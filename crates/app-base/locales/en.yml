@@ -252,6 +252,17 @@ settings:
     code_font_detail: Used for code blocks and inline code
     default_font: Default
     no_matching_fonts: No matching fonts
+    accent: Accent color
+    accent_detail: Used by the Rusty Teams color scheme
+    accent_preset:
+      rust: Rust
+      amber: Amber
+      emerald: Emerald
+      cyan: Cyan
+      blue: Blue
+      violet: Violet
+      pink: Pink
+      red: Red
     theme: Theme
     theme_detail: The theme to use for Teams
     theme_follow_os: Follow operating system theme

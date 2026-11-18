@@ -1,3 +1,4 @@
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
@@ -10,7 +11,7 @@ use crate::active_locale;
 use crate::app_state::AppState;
 use crate::appearance::{AppIcon, ThemeChoice};
 use crate::i18n::tr;
-use crate::theme::{self, Palette};
+use crate::theme::{self, AccentPreset, Palette};
 use crate::views::title_bar::app_icon_image;
 use app_base::ui_locale::LocalePreference;
 
@@ -23,6 +24,9 @@ const PREVIEW_RADIUS: f32 = TILE_RADIUS - TILE_PADDING;
 const PREVIEW_ICON_SIZE: f32 = 48.;
 const THEME_SELECT_WIDTH: f32 = 240.;
 const LANGUAGE_SELECT_WIDTH: f32 = 240.;
+const SWATCH_SIZE: f32 = 24.;
+const SWATCH_DOT_SIZE: f32 = 8.;
+const SWATCH_GAP: f32 = 8.;
 
 fn language_label(pref: LocalePreference) -> String {
     match pref {
@@ -30,6 +34,19 @@ fn language_label(pref: LocalePreference) -> String {
         LocalePreference::Fixed(code) => app_base::ui_locale::native_name(code),
     }
 }
+fn accent_label(preset: AccentPreset) -> String {
+    match preset {
+        AccentPreset::Rust => tr("settings.appearance.accent_preset.rust"),
+        AccentPreset::Amber => tr("settings.appearance.accent_preset.amber"),
+        AccentPreset::Emerald => tr("settings.appearance.accent_preset.emerald"),
+        AccentPreset::Cyan => tr("settings.appearance.accent_preset.cyan"),
+        AccentPreset::Blue => tr("settings.appearance.accent_preset.blue"),
+        AccentPreset::Violet => tr("settings.appearance.accent_preset.violet"),
+        AccentPreset::Pink => tr("settings.appearance.accent_preset.pink"),
+        AccentPreset::Red => tr("settings.appearance.accent_preset.red"),
+    }
+}
+
 fn app_icon_detail() -> String {
     #[cfg(windows)]
     {
@@ -72,6 +89,14 @@ pub fn render(app: &Entity<AppState>, picker: &Entity<FontPicker>, cx: &App) -> 
         .on_click(move |_, _, cx| {
             let store = app.read(cx).store.clone();
             active_appearance::set_color_scheme(scheme, &store, cx);
+        })
+    });
+    let uses_accent = current.color_scheme.id == theme::default_scheme().id;
+    let accent_swatches = AccentPreset::ALL.into_iter().map(|preset| {
+        let app = app.clone();
+        accent_swatch(preset, preset == current.accent).on_click(move |_, _, cx| {
+            let store = app.read(cx).store.clone();
+            active_appearance::set_accent(preset, &store, cx);
         })
     });
     let icon_tiles = AppIcon::ALL.into_iter().map(|icon| {
@@ -134,6 +159,16 @@ pub fn render(app: &Entity<AppState>, picker: &Entity<FontPicker>, cx: &App) -> 
             tr("settings.appearance.color_scheme_detail"),
             scheme_tiles,
         ))
+        .when(uses_accent, |column| {
+            column.child(control_row(
+                tr("settings.appearance.accent"),
+                tr("settings.appearance.accent_detail"),
+                h_flex()
+                    .flex_none()
+                    .gap(px(SWATCH_GAP))
+                    .children(accent_swatches),
+            ))
+        })
         .child(caption(tr("settings.caption.text")))
         .child(font_row(
             FontTarget::Interface,
@@ -239,6 +274,34 @@ fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> 
                 )
                 .child(radio(selected)),
         )
+}
+
+fn accent_swatch(preset: AccentPreset, selected: bool) -> Stateful<Div> {
+    let palette = preset.palette(theme::shade());
+    let label: SharedString = accent_label(preset).into();
+    div()
+        .id(SharedString::from(format!(
+            "settings-accent-{}",
+            preset.key()
+        )))
+        .size(px(SWATCH_SIZE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(theme::color(palette.accent))
+        .hover(|swatch| swatch.opacity(0.85))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .when(selected, |swatch| {
+            swatch.child(
+                div()
+                    .size(px(SWATCH_DOT_SIZE))
+                    .rounded_full()
+                    .bg(theme::color(palette.on_accent)),
+            )
+        })
 }
 
 fn preview_frame(background: Hsla) -> Div {
