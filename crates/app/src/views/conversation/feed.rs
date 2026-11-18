@@ -22,7 +22,7 @@ use crate::views::post_card::{PostAction, post_in_channel_card};
 const FEED_CARD_TOP: f32 = 12.;
 
 pub(super) struct FeedStash {
-    scroller: Entity<MessageScrollerState>,
+    pub(super) scroller: Entity<MessageScrollerState>,
     rows: Rc<RefCell<Vec<Row>>>,
     near_top: bool,
 }

@@ -7,6 +7,7 @@ mod calls;
 mod chats;
 mod devices;
 mod dialog;
+mod font_picker;
 mod general;
 mod google_client_form;
 mod help;

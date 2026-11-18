@@ -104,6 +104,7 @@ settings:
     app_icon: APP-SYMBOL
     appearance_and_sound: DARSTELLUNG UND TON
     sound: TON
+    text: TEXT
   calendar:
     section_google: GOOGLE
     section_caldav: CALDAV
@@ -244,6 +245,13 @@ settings:
   appearance:
     color_scheme: Farbschema
     color_scheme_detail: Die Farben für Rusty Teams
+    search: Suchen
+    ui_font: Schrift der Oberfläche
+    ui_font_detail: Jede auf diesem Gerät installierte Schrift
+    code_font: Schrift für Code
+    code_font_detail: Für Codeblöcke und Inline-Code
+    default_font: Standard
+    no_matching_fonts: Keine passenden Schriften
     theme: Design
     theme_detail: Das Design für Teams
     theme_follow_os: Systemdesign folgen
