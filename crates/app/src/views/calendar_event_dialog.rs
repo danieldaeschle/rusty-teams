@@ -214,7 +214,7 @@ impl EventPeek {
                 div()
                     .w_full()
                     .min_w(px(0.))
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .text_color(theme::text())
                     .child(render_blocks(blocks, "calendar-peek-agenda", false, cx))
                     .into_any_element(),
@@ -230,7 +230,7 @@ impl EventPeek {
                 .w_full()
                 .min_w(px(0.))
                 .whitespace_normal()
-                .text_size(px(13.))
+                .text_size(theme::text_label())
                 .text_color(theme::text_soft())
                 .child(preview)
                 .into_any_element(),
@@ -347,7 +347,7 @@ impl EventPeek {
                 .child(icon(IconName::Calendar, theme::text_muted()))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .text_color(theme::text())
                         .child(name),
                 ),
@@ -368,7 +368,7 @@ impl EventPeek {
                         .gap(px(2.))
                         .children(self.event.reminders.iter().map(|minutes| {
                             div()
-                                .text_size(px(14.))
+                                .text_size(theme::text_body())
                                 .text_color(theme::text())
                                 .child(reminder_label(*minutes))
                         })),
@@ -390,7 +390,7 @@ impl EventPeek {
                         .min_w(px(0.))
                         .child(
                             div()
-                                .text_size(px(14.))
+                                .text_size(theme::text_body())
                                 .text_color(theme::text())
                                 .whitespace_normal()
                                 .child(title),
@@ -398,7 +398,7 @@ impl EventPeek {
                         .child(
                             div()
                                 .id("calendar-peek-view-source")
-                                .text_size(px(12.))
+                                .text_size(theme::text_small())
                                 .text_color(theme::accent_text())
                                 .cursor_pointer()
                                 .child(tr("calendar.peek.view_source"))
@@ -441,7 +441,7 @@ impl EventPeek {
             .gap(px(8.))
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_muted())
                     .child(calendar),
@@ -458,7 +458,7 @@ impl EventPeek {
                 div()
                     .w_full()
                     .whitespace_normal()
-                    .text_size(px(20.))
+                    .text_size(theme::text_title())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
                     .child(self.subject_label()),
@@ -478,7 +478,7 @@ impl EventPeek {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .text_color(theme::text_soft())
                         .child(line),
                 ),
@@ -517,7 +517,7 @@ impl EventPeek {
             .items_center()
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .text_color(theme::text_soft())
                     .child(peek_when_label(&self.event)),
             )
@@ -529,7 +529,7 @@ impl EventPeek {
                         .child(icon(IconName::Repeat, theme::text_muted()))
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(theme::text_label())
                                 .text_color(theme::text_soft())
                                 .child(tr("calendar.peek.series")),
                         ),
@@ -543,7 +543,7 @@ impl EventPeek {
             div()
                 .w_full()
                 .whitespace_normal()
-                .text_size(px(14.))
+                .text_size(theme::text_body())
                 .text_color(theme::text_soft())
                 .child(location)
         })
@@ -776,7 +776,7 @@ impl EventPeek {
                 fact_row(
                     IconName::Users,
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .text_color(theme::text())
                         .child(names),
                 )
@@ -838,7 +838,7 @@ impl EventPeek {
                     .py(px(4.))
                     .rounded_full()
                     .bg(theme::surface_raised())
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(location),
             )
@@ -873,7 +873,7 @@ impl EventPeek {
             .gap(px(SECTION_GAP))
             .child(
                 div()
-                    .text_size(px(16.))
+                    .text_size(theme::text_heading())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text())
                     .child(tr("calendar.peek.tracking")),
@@ -895,7 +895,7 @@ impl EventPeek {
         if let Some(reply) = self.your_reply() {
             panel = panel.child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(reply),
             );
@@ -906,7 +906,7 @@ impl EventPeek {
             return panel
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(theme::text_muted())
                         .child(note),
                 )
@@ -939,7 +939,7 @@ impl EventPeek {
                     ))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text_soft())
                             .child(format!("{}: {}", group_label(group), members.len())),
                     ),
@@ -1048,7 +1048,7 @@ fn fact_row(name: IconName, content: impl IntoElement) -> Div {
 
 fn section_heading(text: String) -> Div {
     div()
-        .text_size(px(14.))
+        .text_size(theme::text_body())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_soft())
         .child(text)
@@ -1071,7 +1071,7 @@ fn avatar(initials: String, size: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px((size * 0.4).round()))
+        .text_size(theme::text_caption())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::accent_text())
         .child(initials)
@@ -1084,14 +1084,14 @@ fn person_row(face: AnyElement, name: &str, role: Option<String>) -> Div {
             .min_w(px(0.))
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(theme::text_body())
                     .text_color(theme::text())
                     .truncate()
                     .child(name.to_owned()),
             )
             .children(role.map(|role| {
                 div()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(role)
             })),
