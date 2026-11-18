@@ -217,7 +217,7 @@ fn guide() -> Div {
 fn guide_line(text: String) -> Div {
     div()
         .w_full()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .line_height(px(16.))
         .text_color(theme::text_muted())
         .child(text)
