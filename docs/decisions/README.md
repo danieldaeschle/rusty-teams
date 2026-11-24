@@ -40,5 +40,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0022](0022-linux-parks-the-idle-teams-tab.md) | Linux parks the idle Teams tab in a Chromium browser |
 | [0023](0023-calendar-slot-selection-for-new-meetings.md) | Picking empty calendar slots for a new meeting |
 | [0024](0024-google-oauth-client-in-settings.md) | A saved Google OAuth client in Settings overrides the built-in client |
+| [0025](0025-people-calendars-through-free-busy.md) | People's calendars come from free/busy, the list stays local |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` is proposed. `0001` follows Daniel's call-window note in `GUARDRAILS.md`.

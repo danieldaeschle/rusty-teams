@@ -6,7 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::caldav_form::{CalDavForm, IcsForm};
+use super::caldav_form::{CalDavForm, IcsForm, PeopleCalendarForm};
 use super::devices::DevicesView;
 use super::google_client_form::GoogleClientForm;
 use super::help::HelpView;
@@ -73,6 +73,7 @@ pub struct SettingsDialog {
     google_client: Option<Entity<GoogleClientForm>>,
     caldav: Option<Entity<CalDavForm>>,
     ics: Option<Entity<IcsForm>>,
+    people: Option<Entity<PeopleCalendarForm>>,
     body_scroll: ScrollHandle,
     focus_handle: FocusHandle,
     search: Entity<InputState>,
@@ -116,6 +117,7 @@ impl SettingsDialog {
             google_client: None,
             caldav: None,
             ics: None,
+            people: None,
             body_scroll: ScrollHandle::new(),
             focus_handle,
             search,
@@ -172,6 +174,10 @@ impl SettingsDialog {
             if self.ics.is_none() {
                 let app = self.app.clone();
                 self.ics = Some(cx.new(|cx| IcsForm::new(app, window, cx)));
+            }
+            if self.people.is_none() {
+                let app = self.app.clone();
+                self.people = Some(cx.new(|cx| PeopleCalendarForm::new(app, window, cx)));
             }
         }
         cx.notify();
@@ -231,6 +237,7 @@ impl SettingsDialog {
                 self.google_client.as_ref(),
                 self.caldav.as_ref(),
                 self.ics.as_ref(),
+                self.people.as_ref(),
                 cx,
             )
             .into_any_element(),
