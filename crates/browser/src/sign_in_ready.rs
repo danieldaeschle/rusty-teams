@@ -114,6 +114,76 @@ pub(crate) fn sign_in_ready(
     }
 }
 
+/// Scope the guest-org probe asks Graph for. A leftover token for another resource does not
+/// satisfy that call, which is why a guest sign-in must not treat every fresh realm token as done.
+pub(crate) const GUEST_GRAPH_SCOPE: &str = "User.ReadBasic.All";
+
+/// Page script for a guest sign-in. Returns `{guestReady}`. A fresh bearer access token of `realm`
+/// counts only when its `target` grants `GUEST_GRAPH_SCOPE`, or when `cachedAt` is at or after
+/// `since_ms` (written during this sign-in). Expired tokens, home tokens and older tokens for
+/// another scope do not count.
+pub(crate) fn guest_page_expression(realm: &str, since_ms: u64) -> String {
+    let realm =
+        serde_json::to_string(&realm.to_ascii_lowercase()).unwrap_or_else(|_| "\"\"".into());
+    GUEST_PAGE_TEMPLATE
+        .replace("__UNSEAL__", session::UNSEAL_SCRIPT)
+        .replace("__REALM__", &realm)
+        .replace("__SINCE__", &since_ms.to_string())
+        .replace("__SCOPE__", GUEST_GRAPH_SCOPE)
+}
+
+const GUEST_PAGE_TEMPLATE: &str = r#"(async () => {
+  const sealed = [];
+  const plain = [];
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index);
+    let entry;
+    try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; }
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.id && entry.nonce && entry.data) sealed.push([key, entry]);
+    else plain.push(entry);
+  }
+  const unsealEntries = __UNSEAL__;
+  const openedEntries = (await unsealEntries(sealed, new Map())).map(([key, entry]) => entry);
+  const now = Date.now();
+  const realm = __REALM__;
+  const since = __SINCE__;
+  const scope = "__SCOPE__".toLowerCase();
+  const wanted = "https://graph.microsoft.com/" + scope;
+  const normalize = (value) => value.toLowerCase().replace(/\/\/+(?=[^/]*$)/, '/');
+  const covers = (value, name) => value === name || value === name + '.all';
+  const grants = (target) => String(target || '').split(' ').some((part) => {
+    const name = normalize(part);
+    return covers(name, wanted) || covers(part.toLowerCase(), scope);
+  });
+  const counts = (entry) => entry && entry.credentialType === 'AccessToken'
+    && String(entry.realm || '').toLowerCase() === realm
+    && (!entry.tokenType || entry.tokenType === 'Bearer')
+    && Number(entry.expiresOn) * 1000 > now
+    && typeof entry.secret === 'string' && entry.secret.length > 0
+    && (grants(entry.target) || (since > 0 && Number(entry.cachedAt) * 1000 >= since));
+  return {guestReady: plain.some(counts) || openedEntries.some(counts)};
+})()"#;
+
+/// What the guest page report says. A missing or old-style report is not ready.
+pub(crate) fn guest_sign_in_ready(value: &Value) -> bool {
+    value
+        .get("guestReady")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Same rule as the page script, for the tests: the refused Graph scope, or a token cached at or
+/// after this sign-in started.
+#[cfg(test)]
+pub(crate) fn guest_token_counts(
+    grants_scope: bool,
+    cached_at_ms: Option<u64>,
+    since_ms: u64,
+) -> bool {
+    grants_scope || (since_ms > 0 && cached_at_ms.is_some_and(|cached_at| cached_at >= since_ms))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,5 +322,34 @@ mod tests {
             &mut wait,
             start + IC3_GRACE
         ));
+    }
+
+    #[test]
+    fn a_guest_realm_and_its_start_go_into_the_script() {
+        let script = guest_page_expression("AAAA-01", 1_700_000_000_000);
+        assert!(script.contains(r#"const realm = "aaaa-01";"#));
+        assert!(script.contains("const since = 1700000000000;"));
+        assert!(script.contains("User.ReadBasic.All"));
+        assert!(!script.contains("__REALM__"));
+        assert!(!script.contains("__SINCE__"));
+    }
+
+    #[test]
+    fn a_guest_report_counts_only_guest_ready() {
+        assert!(guest_sign_in_ready(&json!({"guestReady": true})));
+        assert!(!guest_sign_in_ready(&json!({"guestReady": false})));
+        assert!(!guest_sign_in_ready(&json!({"freshAccess": true})));
+        assert!(!guest_sign_in_ready(&json!({})));
+    }
+
+    #[test]
+    fn a_leftover_guest_token_of_another_scope_does_not_count() {
+        let since = 1_700_000_000_000;
+        assert!(!guest_token_counts(false, Some(since - 60_000), since));
+        assert!(!guest_token_counts(false, None, since));
+        assert!(!guest_token_counts(false, Some(since), 0));
+        assert!(guest_token_counts(true, Some(since - 60_000), since));
+        assert!(guest_token_counts(false, Some(since), since));
+        assert!(guest_token_counts(false, Some(since + 1_000), since));
     }
 }
