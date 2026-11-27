@@ -142,17 +142,8 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                 arguments.open_target = input.next().map(OpenTarget::Conversation)
             }
             app_base::orgs::REFUSED_ORG_FLAG => arguments.refused_org = input.next(),
-            app_base::orgs::OPEN_LINK_FLAG => {
-                arguments.open_link = input.next();
-                arguments.open_target = arguments
-                    .open_link
-                    .as_deref()
-                    .and_then(teams_core::parse_message_link)
-                    .map(|target| OpenTarget::Message {
-                        conversation_id: target.conversation_id,
-                        message_id: target.message_id,
-                    })
-            }
+            // Opened through the remote command: on a cold start `claim` queues it for this process too.
+            app_base::orgs::OPEN_LINK_FLAG => arguments.open_link = input.next(),
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -342,6 +333,9 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending();
+    } else if let Some(link) = &arguments.open_link {
+        // Demo and test databases skip the single-instance claim, which would queue the link.
+        single_instance::queue_command(&RemoteCommand::OpenLink(link.clone()).encode());
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();

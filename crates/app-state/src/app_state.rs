@@ -174,6 +174,8 @@ pub struct AppState {
     /// A failed org restart is told once; the refused guest org asks for it again on every retry.
     pub(crate) org_restart_failure_shown: bool,
     pub pending_jump: Option<(String, String)>,
+    /// A message link waiting until a sync brings its conversation into the sidebar.
+    pub pending_link: Option<teams_core::MessageLinkTarget>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
@@ -378,6 +380,7 @@ impl AppState {
             refused_org: None,
             org_restart_failure_shown: false,
             pending_jump: None,
+            pending_link: None,
             cards: CardState::default(),
             task_dialog: None,
             bot_apps: HashMap::new(),
