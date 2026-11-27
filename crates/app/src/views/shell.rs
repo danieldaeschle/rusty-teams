@@ -95,6 +95,11 @@ pub enum OpenTarget {
     Channel(usize),
     /// A chat or channel by id; waits until a sync has brought it into the sidebar.
     Conversation(String),
+    /// A message of a chat or channel (`--open-link`); waits like `Conversation`, then jumps to the message.
+    Message {
+        conversation_id: String,
+        message_id: String,
+    },
 }
 
 #[derive(Default)]
@@ -695,11 +700,19 @@ impl AppShell {
                 .nth(*index)
                 .map(|channel| Selection::Channel(channel.id.clone())),
             OpenTarget::Conversation(id) => crate::app_state::selection_for(sidebar, id),
+            OpenTarget::Message {
+                conversation_id, ..
+            } => crate::app_state::selection_for(sidebar, conversation_id),
         };
         if let Some(selection) = selection {
-            self.open_target = None;
-            self.state
-                .update(cx, |state, cx| state.select(selection, cx));
+            let message_id = match self.open_target.take() {
+                Some(OpenTarget::Message { message_id, .. }) => Some(message_id),
+                _ => None,
+            };
+            self.state.update(cx, |state, cx| match message_id {
+                Some(message_id) => state.jump_to_message(selection, message_id, cx),
+                None => state.select(selection, cx),
+            });
         }
     }
 

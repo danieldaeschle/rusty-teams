@@ -82,6 +82,7 @@ struct Arguments {
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
     refused_org: Option<String>,
+    open_link: Option<String>,
 }
 
 fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
@@ -141,6 +142,17 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                 arguments.open_target = input.next().map(OpenTarget::Conversation)
             }
             app_base::orgs::REFUSED_ORG_FLAG => arguments.refused_org = input.next(),
+            app_base::orgs::OPEN_LINK_FLAG => {
+                arguments.open_link = input.next();
+                arguments.open_target = arguments
+                    .open_link
+                    .as_deref()
+                    .and_then(teams_core::parse_message_link)
+                    .map(|target| OpenTarget::Message {
+                        conversation_id: target.conversation_id,
+                        message_id: target.message_id,
+                    })
+            }
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -309,10 +321,17 @@ fn main() {
             updater::wait_for_previous_exit(value);
         }
         let relaunched = relaunch_value.is_some();
+        // A running instance opens the link itself; this process then only forwards it and exits.
         let command = arguments
             .remote_command
             .as_ref()
             .map(RemoteCommand::encode)
+            .or_else(|| {
+                arguments
+                    .open_link
+                    .clone()
+                    .map(|link| RemoteCommand::OpenLink(link).encode())
+            })
             .unwrap_or_default();
         if single_instance::claim(
             &store::account::scoped(SINGLE_INSTANCE_NAME),

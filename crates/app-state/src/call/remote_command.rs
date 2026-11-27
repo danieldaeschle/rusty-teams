@@ -21,6 +21,7 @@ const INPUT_COMMAND: &str = "input ";
 const ECHO_COMMAND: &str = "echo";
 const HOLD_COMMAND: &str = "hold";
 const RESUME_COMMAND: &str = "resume";
+const OPEN_LINK_COMMAND: &str = "open-link ";
 const DEFAULT_DEVICE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,8 @@ pub enum RemoteCommand {
     Input(String),
     EchoCall,
     Hold(bool),
+    /// A Teams message link to open at that message (`--open-link` of a second process).
+    OpenLink(String),
 }
 
 impl RemoteCommand {
@@ -58,6 +61,7 @@ impl RemoteCommand {
             RemoteCommand::EchoCall => ECHO_COMMAND.to_owned(),
             RemoteCommand::Hold(true) => HOLD_COMMAND.to_owned(),
             RemoteCommand::Hold(false) => RESUME_COMMAND.to_owned(),
+            RemoteCommand::OpenLink(link) => format!("{OPEN_LINK_COMMAND}{link}"),
         }
     }
 
@@ -79,6 +83,9 @@ impl RemoteCommand {
         }
         if let Some(name) = text.strip_prefix(INPUT_COMMAND).map(str::trim) {
             return (!name.is_empty()).then(|| RemoteCommand::Input(name.to_owned()));
+        }
+        if let Some(link) = text.strip_prefix(OPEN_LINK_COMMAND).map(str::trim) {
+            return (!link.is_empty()).then(|| RemoteCommand::OpenLink(link.to_owned()));
         }
         if let Some(path) = text.strip_prefix(STATS_COMMAND).map(str::trim) {
             return (!path.is_empty()).then(|| RemoteCommand::Stats(path.to_owned()));
@@ -112,10 +119,24 @@ impl AppState {
             Some(RemoteCommand::Input(name)) => self.switch_input_for_test(&name),
             Some(RemoteCommand::EchoCall) => self.start_test_call(cx),
             Some(RemoteCommand::Hold(hold)) => self.send_call_command(CallCommand::Hold(hold)),
+            Some(RemoteCommand::OpenLink(link)) => self.open_message_link(&link, cx),
             Some(RemoteCommand::Stats(path)) => {
                 let _ = std::fs::write(path, self.call_stats().to_string());
             }
             None => {}
+        }
+    }
+
+    /// Opens the chat or channel of a Teams message link at that message. A link to a conversation the
+    /// sidebar does not hold yet does nothing here: on a cold start the shell's open target retries it.
+    pub fn open_message_link(&mut self, link: &str, cx: &mut Context<Self>) {
+        let Some(target) = teams_core::parse_message_link(link) else {
+            return;
+        };
+        if let Some(selection) =
+            crate::app_state::selection_for(&self.sidebar, &target.conversation_id)
+        {
+            self.jump_to_message(selection, target.message_id, cx);
         }
     }
 
@@ -209,10 +230,14 @@ mod tests {
             RemoteCommand::EchoCall,
             RemoteCommand::Hold(true),
             RemoteCommand::Hold(false),
+            RemoteCommand::OpenLink(
+                "msteams:/l/message/19%3Aa%40thread.v2/1?context=%7B%7D".to_owned(),
+            ),
         ] {
             assert_eq!(RemoteCommand::decode(&command.encode()), Some(command));
         }
         assert_eq!(RemoteCommand::decode("join  "), None);
         assert_eq!(RemoteCommand::decode("reboot"), None);
+        assert_eq!(RemoteCommand::decode("open-link  "), None);
     }
 }
