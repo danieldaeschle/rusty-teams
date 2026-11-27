@@ -156,6 +156,15 @@ pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
             .iter()
             .find(|prefix| lower.starts_with(&prefix.to_ascii_lowercase()))?;
         let path = link[prefix.len()..].trim_start_matches('/');
+        // `msteams://teams.microsoft.com/l/message/…` names the host after the scheme.
+        let path = ["teams.microsoft.com/", "teams.cloud.microsoft/"]
+            .iter()
+            .find_map(|host| {
+                path.get(..host.len())
+                    .filter(|head| head.eq_ignore_ascii_case(host))
+                    .map(|_| &path[host.len()..])
+            })
+            .unwrap_or(path);
         let path = path.strip_prefix("l/message/")?;
         path.to_owned()
     };
@@ -254,6 +263,7 @@ mod tests {
         for link in [
             "msteams:/l/message/19%3Aabc_def%40unq.gbl.spaces/1791368000000?context=%7B%22contextType%22%3A%22chat%22%7D",
             "msteams:///l/message/19:abc_def@unq.gbl.spaces/1791368000000",
+            "msteams://teams.microsoft.com/l/message/19:abc_def@unq.gbl.spaces/1791368000000",
             "MSTEAMS:/l/message/19%3aabc_def%40unq.gbl.spaces/1791368000000",
             "https://teams.microsoft.com/l/message/19%3Aabc_def%40unq.gbl.spaces/1791368000000?context=%7B%7D",
             "https://teams.cloud.microsoft/l/message/19:abc_def@unq.gbl.spaces/1791368000000",
