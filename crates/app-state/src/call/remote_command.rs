@@ -127,17 +127,39 @@ impl AppState {
         }
     }
 
-    /// Opens the chat or channel of a Teams message link at that message. A link to a conversation the
-    /// sidebar does not hold yet does nothing here: on a cold start the shell's open target retries it.
+    /// Opens the chat or channel of a Teams message link at that message. A conversation the sidebar does
+    /// not hold yet waits in `pending_link`; the shell retries it on every sidebar update.
     pub fn open_message_link(&mut self, link: &str, cx: &mut Context<Self>) {
-        let Some(target) = teams_core::parse_message_link(link) else {
+        self.pending_link = teams_core::parse_message_link(link);
+        self.open_pending_link(cx);
+    }
+
+    /// Jumps to the pending link once its conversation is in the sidebar. A channel reply that is not in
+    /// the cache opens at its root post: the post fetch loads root posts by id, not replies.
+    pub fn open_pending_link(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = &self.pending_link else {
             return;
         };
-        if let Some(selection) =
+        let Some(selection) =
             crate::app_state::selection_for(&self.sidebar, &target.conversation_id)
-        {
-            self.jump_to_message(selection, target.message_id, cx);
-        }
+        else {
+            return;
+        };
+        let Some(target) = self.pending_link.take() else {
+            return;
+        };
+        let cached = self
+            .store
+            .messages_by_id(
+                &target.conversation_id,
+                std::slice::from_ref(&target.message_id),
+            )
+            .is_ok_and(|found| found.contains_key(&target.message_id));
+        let message_id = match target.parent_message_id {
+            Some(parent) if !cached => parent,
+            _ => target.message_id,
+        };
+        self.jump_to_message(selection, message_id, cx);
     }
 
     fn share_first_screen(&self) {

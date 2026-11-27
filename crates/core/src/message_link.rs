@@ -140,15 +140,17 @@ const MESSAGE_PATH: &str = "/l/message/";
 pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
     let link = link.trim().trim_matches('"');
     let lower = link.to_ascii_lowercase();
-    let launcher = format!("{LINK_HOST}{LAUNCHER_PATH}");
-    let rest = if lower.starts_with(&launcher) {
+    let launcher = [LINK_HOST, DEEP_LINK_HOST]
+        .iter()
+        .any(|host| lower.starts_with(&format!("{host}{LAUNCHER_PATH}")));
+    let rest = if launcher {
         let query = link.split_once('?')?.1;
         let inner = url::form_urlencoded::parse(query.as_bytes())
             .find(|(key, _)| key == "url")?
             .1
             .into_owned();
-        let at = inner.find(MESSAGE_PATH)?;
-        inner[at + MESSAGE_PATH.len()..].to_owned()
+        let path = inner.strip_prefix("/_#").unwrap_or(&inner);
+        path.strip_prefix(MESSAGE_PATH)?.to_owned()
     } else {
         let prefix = LINK_PREFIXES
             .iter()
@@ -257,6 +259,7 @@ mod tests {
             "https://teams.cloud.microsoft/l/message/19:abc_def@unq.gbl.spaces/1791368000000",
             "\"msteams:/l/message/19:abc_def@unq.gbl.spaces/1791368000000\" ",
             "https://teams.microsoft.com/dl/launcher/launcher.html?url=%2F_%23%2Fl%2Fmessage%2F19%3Aabc_def%40unq.gbl.spaces%2F1791368000000%3Fcontext%3D%257B%257D&type=message",
+            "https://teams.cloud.microsoft/dl/launcher/launcher.html?url=%2Fl%2Fmessage%2F19%3Aabc_def%40unq.gbl.spaces%2F1791368000000",
         ] {
             assert_eq!(parse_message_link(link), want, "{link}");
         }
@@ -277,6 +280,7 @@ mod tests {
             "msteams:/l/message/19%3Aab%20c/1791368000000",
             "msteams:/l/message/19%FF/1791368000000",
             "https://teams.microsoft.com/dl/launcher/launcher.html?type=message",
+            "https://teams.microsoft.com/dl/launcher/launcher.html?url=https%3A%2F%2Fexample.com%2Fl%2Fmessage%2F19%3Ax%2F1",
         ] {
             assert_eq!(parse_message_link(link), None, "{link}");
         }
