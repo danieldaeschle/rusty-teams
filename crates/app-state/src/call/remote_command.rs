@@ -22,6 +22,8 @@ const ECHO_COMMAND: &str = "echo";
 const HOLD_COMMAND: &str = "hold";
 const RESUME_COMMAND: &str = "resume";
 const OPEN_LINK_COMMAND: &str = "open-link ";
+/// How long a message link waits for its conversation to sync before it is dropped.
+const LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const DEFAULT_DEVICE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +98,7 @@ impl RemoteCommand {
 }
 
 impl AppState {
-    /// Commands a second `teams` process forwards, used by the call end-to-end test.
+    /// Commands a second `teams` process forwards: a message link to open, and the call end-to-end test.
     pub fn run_remote_command(&mut self, text: &str, cx: &mut Context<Self>) {
         match RemoteCommand::decode(text) {
             Some(RemoteCommand::Join(link)) => {
@@ -130,22 +132,29 @@ impl AppState {
     /// Opens the chat or channel of a Teams message link at that message. A conversation the sidebar does
     /// not hold yet waits in `pending_link`; the shell retries it on every sidebar update.
     pub fn open_message_link(&mut self, link: &str, cx: &mut Context<Self>) {
-        self.pending_link = teams_core::parse_message_link(link);
+        self.pending_link =
+            teams_core::parse_message_link(link).map(|target| (target, std::time::Instant::now()));
         self.open_pending_link(cx);
     }
 
-    /// Jumps to the pending link once its conversation is in the sidebar. A channel reply that is not in
-    /// the cache opens at its root post: the post fetch loads root posts by id, not replies.
+    /// Jumps to the pending link once its conversation is in the sidebar. A link that waited longer than
+    /// `LINK_WAIT` is dropped, so a late sync never pulls the user away from what they opened since.
+    /// A channel reply that is not in the cache opens at its root post: the post fetch loads root posts
+    /// by id, not replies.
     pub fn open_pending_link(&mut self, cx: &mut Context<Self>) {
-        let Some(target) = &self.pending_link else {
+        let Some((target, since)) = &self.pending_link else {
             return;
         };
+        if since.elapsed() > LINK_WAIT {
+            self.pending_link = None;
+            return;
+        }
         let Some(selection) =
             crate::app_state::selection_for(&self.sidebar, &target.conversation_id)
         else {
             return;
         };
-        let Some(target) = self.pending_link.take() else {
+        let Some((target, _)) = self.pending_link.take() else {
             return;
         };
         let cached = self
