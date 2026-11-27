@@ -11,6 +11,8 @@ pub const ORGS_FILE: &str = "orgs.json";
 pub const OPEN_CONVERSATION_FLAG: &str = "--open-conversation";
 /// Start flag that names the guest org whose sign-in Microsoft refused, so the home org can say so.
 pub const REFUSED_ORG_FLAG: &str = "--refused-org";
+/// Start flag that opens a Teams message link at that message, the way the OS hands such a link to the app.
+pub const OPEN_LINK_FLAG: &str = "--open-link";
 const HOME_DATABASE: &str = "cache.sqlite3";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
