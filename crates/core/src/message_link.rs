@@ -119,9 +119,168 @@ pub fn team_link(team_thread_id: &str, group_id: &str, tenant_id: &str) -> Strin
     )
 }
 
+/// Where a Teams message link points: the conversation, the message and, for a channel reply, its root post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageLinkTarget {
+    pub conversation_id: String,
+    pub message_id: String,
+    pub parent_message_id: Option<String>,
+}
+
+const LINK_PREFIXES: [&str; 3] = [LINK_HOST, DEEP_LINK_HOST, "msteams:"];
+const LAUNCHER_PATH: &str = "/dl/launcher/launcher.html";
+const MESSAGE_PATH: &str = "/l/message/";
+
+/// Reads a Teams message link, the reverse of [`chat_message_link`] and [`channel_message_link`].
+///
+/// Takes the forms Teams hands out and the OS passes on: `https://teams.microsoft.com/l/message/…`,
+/// `https://teams.cloud.microsoft/l/message/…`, `msteams:/l/message/…` and the launcher page
+/// (`…/dl/launcher/launcher.html?url=…`). The conversation id may be percent-encoded or raw.
+/// Any other link, a meeting or a chat link included, gives `None`.
+pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
+    let link = link.trim().trim_matches('"');
+    let lower = link.to_ascii_lowercase();
+    let launcher = format!("{LINK_HOST}{LAUNCHER_PATH}");
+    let rest = if lower.starts_with(&launcher) {
+        let query = link.split_once('?')?.1;
+        let inner = url::form_urlencoded::parse(query.as_bytes())
+            .find(|(key, _)| key == "url")?
+            .1
+            .into_owned();
+        let at = inner.find(MESSAGE_PATH)?;
+        inner[at + MESSAGE_PATH.len()..].to_owned()
+    } else {
+        let prefix = LINK_PREFIXES
+            .iter()
+            .find(|prefix| lower.starts_with(&prefix.to_ascii_lowercase()))?;
+        let path = link[prefix.len()..].trim_start_matches('/');
+        let path = path.strip_prefix("l/message/")?;
+        path.to_owned()
+    };
+    let (path, query) = rest.split_once('?').unwrap_or((rest.as_str(), ""));
+    let mut parts = path.split('/');
+    let conversation_id = percent_encoding::percent_decode_str(parts.next()?)
+        .decode_utf8()
+        .ok()?
+        .into_owned();
+    let message_id = parts.next()?.to_owned();
+    let (kind, id) = conversation_id.split_once(':')?;
+    if kind.is_empty()
+        || !kind.bytes().all(|byte| byte.is_ascii_digit())
+        || id.is_empty()
+        || id.chars().any(char::is_whitespace)
+        || message_id.is_empty()
+        || !message_id.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let parent_message_id = url::form_urlencoded::parse(query.as_bytes())
+        .find(|(key, _)| key == "parentMessageId")
+        .map(|(_, value)| value.into_owned())
+        .filter(|parent| {
+            !parent.is_empty()
+                && parent != &message_id
+                && parent.bytes().all(|byte| byte.is_ascii_digit())
+        });
+    Some(MessageLinkTarget {
+        conversation_id,
+        message_id,
+        parent_message_id,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn chat_target(conversation_id: &str, message_id: &str) -> Option<MessageLinkTarget> {
+        Some(MessageLinkTarget {
+            conversation_id: conversation_id.into(),
+            message_id: message_id.into(),
+            parent_message_id: None,
+        })
+    }
+
+    #[test]
+    fn a_built_chat_link_reads_back() {
+        let link = chat_message_link("19:abc@thread.v2", "1791368000000", None);
+        assert_eq!(
+            parse_message_link(&link),
+            chat_target("19:abc@thread.v2", "1791368000000")
+        );
+        let notes = chat_message_link("48:notes", "1791368000000", Some("aa-bb"));
+        assert_eq!(
+            parse_message_link(&notes),
+            chat_target("48:notes", "1791368000000")
+        );
+    }
+
+    #[test]
+    fn a_built_channel_link_reads_back_with_its_root_post() {
+        let input = ChannelLinkInput {
+            tenant_id: "tenant-1".into(),
+            group_id: "group-1".into(),
+            channel_id: "19:chan@thread.tacv2".into(),
+            team_name: "R&D Team".into(),
+            channel_name: "General: News".into(),
+            root_id: "1791368000000".into(),
+            message_id: "1791368000555".into(),
+            created_ms: 1791368000555,
+        };
+        assert_eq!(
+            parse_message_link(&channel_message_link(&input)),
+            Some(MessageLinkTarget {
+                conversation_id: "19:chan@thread.tacv2".into(),
+                message_id: "1791368000555".into(),
+                parent_message_id: Some("1791368000000".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_root_post_link_has_no_parent() {
+        let link = "https://teams.microsoft.com/l/message/19:chan@thread.tacv2/1791368000000?groupId=g&parentMessageId=1791368000000";
+        assert_eq!(
+            parse_message_link(link),
+            chat_target("19:chan@thread.tacv2", "1791368000000")
+        );
+    }
+
+    #[test]
+    fn the_os_handler_forms_read_the_same() {
+        let want = chat_target("19:abc_def@unq.gbl.spaces", "1791368000000");
+        for link in [
+            "msteams:/l/message/19%3Aabc_def%40unq.gbl.spaces/1791368000000?context=%7B%22contextType%22%3A%22chat%22%7D",
+            "msteams:///l/message/19:abc_def@unq.gbl.spaces/1791368000000",
+            "MSTEAMS:/l/message/19%3aabc_def%40unq.gbl.spaces/1791368000000",
+            "https://teams.microsoft.com/l/message/19%3Aabc_def%40unq.gbl.spaces/1791368000000?context=%7B%7D",
+            "https://teams.cloud.microsoft/l/message/19:abc_def@unq.gbl.spaces/1791368000000",
+            "\"msteams:/l/message/19:abc_def@unq.gbl.spaces/1791368000000\" ",
+            "https://teams.microsoft.com/dl/launcher/launcher.html?url=%2F_%23%2Fl%2Fmessage%2F19%3Aabc_def%40unq.gbl.spaces%2F1791368000000%3Fcontext%3D%257B%257D&type=message",
+        ] {
+            assert_eq!(parse_message_link(link), want, "{link}");
+        }
+    }
+
+    #[test]
+    fn other_links_are_not_message_links() {
+        for link in [
+            "",
+            "hello",
+            "https://teams.microsoft.com/l/chat/19:abc@thread.v2/conversations",
+            "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0",
+            "https://example.com/l/message/19:abc@thread.v2/1791368000000",
+            "msteams:/l/message/19:abc@thread.v2",
+            "msteams:/l/message/19:abc@thread.v2/not-a-number",
+            "msteams:/l/message/abc@thread.v2/1791368000000",
+            "msteams:/l/message/19:/1791368000000",
+            "msteams:/l/message/19%3Aab%20c/1791368000000",
+            "msteams:/l/message/19%FF/1791368000000",
+            "https://teams.microsoft.com/dl/launcher/launcher.html?type=message",
+        ] {
+            assert_eq!(parse_message_link(link), None, "{link}");
+        }
+    }
 
     #[test]
     fn chat_link_keeps_ids_raw_and_encodes_context() {
