@@ -77,6 +77,9 @@ struct Inner {
     timeouts: Timeouts,
     operation: Mutex<()>,
     wanted: AtomicBool,
+    /// Teams of this profile runs behind the MCAS proxy, loaded from the marker next to the
+    /// mode file.
+    mcas: AtomicBool,
     /// Set for a Firefox browser, which speaks WebDriver BiDi instead of CDP.
     bidi: Option<Bidi>,
 }
@@ -104,15 +107,10 @@ fn remove_mcas_marker(marker: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// Start URLs without the MCAS proxy, for the interactive sign-in window.
-pub(crate) fn direct_start_urls() -> Vec<String> {
+pub(crate) fn start_urls(mcas: bool) -> Vec<String> {
     APPS.iter()
-        .map(|app| app.direct_start_url().to_owned())
+        .map(|app| app.start_url(mcas).to_owned())
         .collect()
-}
-
-pub(crate) fn start_urls() -> Vec<String> {
-    APPS.iter().map(|app| app.start_url().to_owned()).collect()
 }
 
 pub(crate) fn jitter_between(min: Duration, max: Duration, random: u64) -> Duration {
@@ -145,8 +143,7 @@ impl Browser {
         timeouts: Timeouts,
     ) -> Browser {
         let bidi = (config.engine == Engine::Firefox).then(|| Bidi::new(config.port));
-        // the marker on disk is the truth, also for a second Browser in the same process
-        session::set_behind_mcas(mcas_marker(&config).exists());
+        let mcas = AtomicBool::new(mcas_marker(&config).exists());
         Browser {
             inner: Arc::new(Inner {
                 bidi,
@@ -155,6 +152,7 @@ impl Browser {
                 timeouts,
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
+                mcas,
             }),
         }
     }
@@ -243,11 +241,11 @@ impl Browser {
     /// Once Teams shows up behind the MCAS proxy, later launches and parking go there too.
     /// The marker next to the mode file keeps that across app restarts.
     fn note_mcas(&self, tabs: &[Tab]) {
-        if session::behind_mcas() || !targets::has_mcas_app_tab(tabs) {
+        if self.behind_mcas() || !targets::has_mcas_app_tab(tabs) {
             return;
         }
         log::info!("Teams runs behind the Defender for Cloud Apps proxy: using the proxied origin");
-        session::set_behind_mcas(true);
+        self.inner.mcas.store(true, Ordering::SeqCst);
         let marker = mcas_marker(&self.inner.config);
         if let Err(error) = write_mcas_marker(&marker) {
             log::warn!(
@@ -257,15 +255,20 @@ impl Browser {
         }
     }
 
+    /// True when this profile's Teams runs behind the MCAS proxy: start and park go there.
+    pub fn behind_mcas(&self) -> bool {
+        self.inner.mcas.load(Ordering::SeqCst)
+    }
+
     /// Teams signed in on its own host, so the MCAS proxy is not needed (anymore).
     fn forget_mcas(&self) {
-        if !session::behind_mcas() {
+        if !self.behind_mcas() {
             return;
         }
         log::info!(
             "Teams signed in without the Defender for Cloud Apps proxy: using the plain origin"
         );
-        session::set_behind_mcas(false);
+        self.inner.mcas.store(false, Ordering::SeqCst);
         let marker = mcas_marker(&self.inner.config);
         if let Err(error) = remove_mcas_marker(&marker) {
             log::warn!("could not remove {}: {error}", marker.display());
@@ -300,7 +303,7 @@ impl Browser {
             return self.open_tab(app).await;
         };
         if let Some(bidi) = &self.inner.bidi {
-            let navigate = bidi.navigate(&tab.id, app.start_url());
+            let navigate = bidi.navigate(&tab.id, app.start_url(self.behind_mcas()));
             return tokio::time::timeout(CDP_TIMEOUT, navigate)
                 .await
                 .map_err(|_| BrowserError::Cdp("browsingContext.navigate timed out".into()))?;
@@ -312,7 +315,7 @@ impl Browser {
         cdp_call(
             &url,
             "Page.navigate",
-            json!({ "url": app.start_url() }),
+            json!({ "url": app.start_url(self.behind_mcas()) }),
             CDP_TIMEOUT,
         )
         .await
@@ -416,8 +419,7 @@ impl Browser {
         self.stop_locked(false).await?;
         // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
         // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
-        self.launch_with_urls_locked(false, direct_start_urls())
-            .await
+        self.launch_with_urls_locked(false, start_urls(false)).await
     }
 
     pub async fn headless(&self) -> Result<(), BrowserError> {
@@ -522,11 +524,14 @@ impl Browser {
 
     async fn open_tab(&self, app: App) -> Result<(), BrowserError> {
         if let Some(bidi) = &self.inner.bidi {
-            return tokio::time::timeout(OPEN_TAB_TIMEOUT, bidi.open_tab(app.start_url()))
-                .await
-                .map_err(|_| BrowserError::Cdp("opening the app tab timed out".into()))?;
+            return tokio::time::timeout(
+                OPEN_TAB_TIMEOUT,
+                bidi.open_tab(app.start_url(self.behind_mcas())),
+            )
+            .await
+            .map_err(|_| BrowserError::Cdp("opening the app tab timed out".into()))?;
         }
-        let path = format!("/json/new?{}", app.start_url());
+        let path = format!("/json/new?{}", app.start_url(self.behind_mcas()));
         let response =
             http::request(self.inner.config.port, "PUT", &path, OPEN_TAB_TIMEOUT).await?;
         if response.status != 200 {
@@ -539,7 +544,8 @@ impl Browser {
     }
 
     async fn launch_locked(&self, headless: bool) -> Result<(), BrowserError> {
-        self.launch_with_urls_locked(headless, start_urls()).await
+        self.launch_with_urls_locked(headless, start_urls(self.behind_mcas()))
+            .await
     }
 
     async fn launch_with_urls_locked(
@@ -753,7 +759,8 @@ mod tests {
 
     #[test]
     fn only_teams_starts() {
-        assert_eq!(start_urls(), ["https://teams.cloud.microsoft/"]);
+        assert_eq!(start_urls(false), ["https://teams.cloud.microsoft/"]);
+        assert_eq!(start_urls(true), ["https://teams.cloud.microsoft.mcas.ms/"]);
     }
 
     #[test]

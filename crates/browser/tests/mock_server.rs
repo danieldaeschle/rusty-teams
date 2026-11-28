@@ -502,3 +502,21 @@ async fn hung_stop_falls_back_to_kill_when_close_is_ignored() {
     assert_eq!(*harness.launcher.kills.lock().unwrap(), 1);
     assert_eq!(harness.launcher.requests.lock().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn the_mcas_proxy_is_remembered_per_profile_not_per_process() {
+    let proxied = harness().await;
+    let plain = harness().await;
+    proxied
+        .mock
+        .start(&["https://teams.cloud.microsoft.mcas.ms/v2/"])
+        .await;
+    plain.mock.start(&[TEAMS]).await;
+    proxied.browser.tabs().await.unwrap();
+    plain.browser.tabs().await.unwrap();
+    assert!(proxied.browser.behind_mcas());
+    assert!(proxied.mode_file.with_extension("mcas").exists());
+    // a second profile in the same process does not pick it up
+    assert!(!plain.browser.behind_mcas());
+    assert!(!plain.mode_file.with_extension("mcas").exists());
+}

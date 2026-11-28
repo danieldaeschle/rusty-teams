@@ -34,16 +34,10 @@ pub enum App {
 pub const APPS: [App; 1] = [App::Teams];
 
 impl App {
-    pub fn start_url(self) -> &'static str {
+    /// With `mcas` through the MCAS proxy, else on the app's own host.
+    pub fn start_url(self, mcas: bool) -> &'static str {
         match self {
-            App::Teams => session::App::Teams.start_url(),
-        }
-    }
-
-    /// The start URL on the app's own host, never through the MCAS proxy.
-    pub fn direct_start_url(self) -> &'static str {
-        match self {
-            App::Teams => session::App::Teams.direct_start_url(),
+            App::Teams => session::App::Teams.start_url(mcas),
         }
     }
 

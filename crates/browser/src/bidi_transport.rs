@@ -98,7 +98,9 @@ impl Transport for BidiTransport {
                 return Ok(());
             };
             if app.is_park_url(&context.url) {
-                self.bidi.navigate(&context.id, app.start_url()).await
+                self.bidi
+                    .navigate(&context.id, app.start_url_like(&context.url))
+                    .await
             } else {
                 let params = json!({"context": context.id, "wait": "none"});
                 self.bidi

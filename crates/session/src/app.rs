@@ -1,23 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use serde::Deserialize;
 
 /// Defender for Cloud Apps (Conditional Access App Control) proxies the app on `<host>.mcas.ms`.
 pub const MCAS_SUFFIX: &str = ".mcas.ms";
-
-// The MSAL cache lives on the origin the page ran on. Behind MCAS thats the proxied
-// origin, so headless restarts and parking have to go there too, else the cache is empty.
-static BEHIND_MCAS: AtomicBool = AtomicBool::new(false);
-
-/// Sends start and park navigation through the MCAS proxy from now on.
-pub fn set_behind_mcas(enabled: bool) {
-    BEHIND_MCAS.store(enabled, Ordering::SeqCst);
-}
-
-/// True when start and park navigation go through the MCAS proxy.
-pub fn behind_mcas() -> bool {
-    BEHIND_MCAS.load(Ordering::SeqCst)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum App {
@@ -36,16 +20,9 @@ impl App {
         }
     }
 
-    pub fn start_url(self) -> &'static str {
-        self.start_url_via(behind_mcas())
-    }
-
-    /// The start URL on the app's own host, never through the MCAS proxy.
-    pub fn direct_start_url(self) -> &'static str {
-        self.start_url_via(false)
-    }
-
-    fn start_url_via(self, mcas: bool) -> &'static str {
+    /// With `mcas` the URL goes through the MCAS proxy, where the MSAL cache of a proxied
+    /// tenant lives.
+    pub fn start_url(self, mcas: bool) -> &'static str {
         match (self, mcas) {
             (App::Teams, false) => "https://teams.cloud.microsoft/",
             (App::Teams, true) => "https://teams.cloud.microsoft.mcas.ms/",
@@ -53,20 +30,21 @@ impl App {
     }
 
     /// A static page on the app origin: keeps the MSAL cache reachable without running the app.
-    pub fn park_url(self) -> &'static str {
-        self.park_url_via(behind_mcas())
-    }
-
-    fn park_url_via(self, mcas: bool) -> &'static str {
+    pub fn park_url(self, mcas: bool) -> &'static str {
         match (self, mcas) {
             (App::Teams, false) => "https://teams.cloud.microsoft/robots.txt",
             (App::Teams, true) => "https://teams.cloud.microsoft.mcas.ms/robots.txt",
         }
     }
 
+    /// The start URL on the same origin as `tab_url`, so waking a parked tab keeps its cache.
+    pub fn start_url_like(self, tab_url: &str) -> &'static str {
+        self.start_url(is_mcas_url(tab_url))
+    }
+
     pub fn is_park_url(self, url: &str) -> bool {
         // both origins count, a tab parked before the switch must still be seen as parked
-        [self.park_url_via(false), self.park_url_via(true)]
+        [self.park_url(false), self.park_url(true)]
             .iter()
             .any(|park| url.starts_with(park))
     }
@@ -85,6 +63,16 @@ impl App {
             .iter()
             .any(|origin| origin.strip_prefix("https://") == Some(host))
     }
+}
+
+/// True when `url` is an https page on a host behind the MCAS proxy.
+pub fn is_mcas_url(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|parsed| {
+        parsed.scheme() == "https"
+            && parsed
+                .host_str()
+                .is_some_and(|host| host.len() > MCAS_SUFFIX.len() && host.ends_with(MCAS_SUFFIX))
+    })
 }
 
 impl std::fmt::Display for App {
@@ -175,21 +163,27 @@ mod tests {
     #[test]
     fn mcas_urls_go_through_the_proxy_and_both_park_urls_count() {
         assert_eq!(
-            App::Teams.start_url_via(true),
+            App::Teams.start_url(true),
             "https://teams.cloud.microsoft.mcas.ms/"
         );
         assert_eq!(
-            App::Teams.park_url_via(true),
+            App::Teams.park_url(true),
             "https://teams.cloud.microsoft.mcas.ms/robots.txt"
         );
         assert_eq!(
-            App::Teams.start_url_via(false),
+            App::Teams.start_url(false),
             "https://teams.cloud.microsoft/"
         );
         assert_eq!(
-            App::Teams.direct_start_url(),
-            App::Teams.start_url_via(false)
+            App::Teams.start_url_like("https://teams.cloud.microsoft.mcas.ms/robots.txt"),
+            App::Teams.start_url(true)
         );
+        assert_eq!(
+            App::Teams.start_url_like("https://teams.cloud.microsoft/robots.txt"),
+            App::Teams.start_url(false)
+        );
+        assert!(!is_mcas_url("http://teams.cloud.microsoft.mcas.ms/"));
+        assert!(!is_mcas_url("https://mcas.ms/"));
         assert!(App::Teams.is_park_url("https://teams.cloud.microsoft.mcas.ms/robots.txt"));
         assert!(App::Teams.is_park_url("https://teams.cloud.microsoft/robots.txt"));
         assert!(!App::Teams.is_park_url("https://teams.cloud.microsoft.mcas.ms/v2/"));
