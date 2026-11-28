@@ -82,6 +82,8 @@ struct Inner {
     mcas: AtomicBool,
     /// Set for a Firefox browser, which speaks WebDriver BiDi instead of CDP.
     bidi: Option<Bidi>,
+    /// When the Teams page first had fresh tokens but none for IC3, for the sign-in fallback.
+    other_tokens_since: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 #[derive(Clone)]
@@ -153,6 +155,7 @@ impl Browser {
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
                 mcas,
+                other_tokens_since: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -361,17 +364,35 @@ impl Browser {
             .unwrap_or(false)
     }
 
-    /// True when the Teams page holds a still-valid access token, plain or decrypted from a
-    /// sealed cache entry. Key names and expired unsealed entries do not count.
+    /// True when the Teams page holds a still-valid access token for IC3, plain or decrypted
+    /// from a sealed cache entry. Other fresh tokens count only after `IC3_GRACE`. Key names
+    /// and expired unsealed entries do not count.
     pub async fn teams_sign_in_ready(&self) -> bool {
+        use crate::sign_in_ready::{PageTokens, sign_in_ready};
+        let tokens = self.teams_page_tokens().await;
+        let Ok(mut since) = self.inner.other_tokens_since.lock() else {
+            return tokens == PageTokens::Ic3;
+        };
+        let waited = since.is_some();
+        let ready = sign_in_ready(tokens, &mut since, std::time::Instant::now());
+        if ready && tokens == PageTokens::OnlyOther && waited {
+            log::warn!(
+                "Teams has no chat (IC3) token after sign-in, going on with its other tokens"
+            );
+        }
+        ready
+    }
+
+    async fn teams_page_tokens(&self) -> crate::sign_in_ready::PageTokens {
+        use crate::sign_in_ready::{PageTokens, page_tokens};
         let Ok(tabs) = self.tabs().await else {
-            return false;
+            return PageTokens::None;
         };
         let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
-            return false;
+            return PageTokens::None;
         };
         if tab.parked {
-            return false;
+            return PageTokens::None;
         }
         let ready = self.page_sign_in_ready(tab).await;
         // only forget when no tab at all is proxied, else a plain tab next to a proxied one
@@ -390,8 +411,8 @@ impl Browser {
                 bidi.evaluate(&tab.id, expression),
             );
             return match evaluate.await {
-                Ok(Ok(value)) => crate::sign_in_ready::sign_in_ready_from_page(&value),
-                _ => false,
+                Ok(Ok(value)) => page_tokens(&value),
+                _ => PageTokens::None,
             };
         }
         let url = format!(
@@ -407,7 +428,7 @@ impl Browser {
             .await
             .ok()
             .and_then(|value| value.pointer("/result/value").cloned())
-            .is_some_and(|value| crate::sign_in_ready::sign_in_ready_from_page(&value))
+            .map_or(PageTokens::None, |value| page_tokens(&value))
     }
 
     pub async fn login_window(&self) -> Result<(), BrowserError> {

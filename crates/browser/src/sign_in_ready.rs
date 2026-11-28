@@ -5,11 +5,11 @@
 //! cache still has those names, and treating them as success restarts Chromium and drops the
 //! encryption cookie. Merely decrypting sealed entries is not enough either once the encryption
 //! cookie persists across restarts, because an expired session still unseals its old entries.
-//! And any fresh token is not enough: one service token that is still valid (webshell for
-//! example) made the check pass before Teams got its own tokens after a new sign-in, the
-//! browser restarted headless and the cache stayed full of expired tokens.
+//! Any fresh token is not enough either: one old service token still valid made the check
+//! pass before Teams had its own tokens after a new sign-in.
 
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -40,18 +40,61 @@ const PAGE_TEMPLATE: &str = r#"(async () => {
   return {opened: openedEntries.length, freshResources};
 })()"#;
 
-/// True when the page holds a valid access token for IC3, plain or decrypted from a sealed
-/// entry. Teams always fetches that one after sign-in and the app can not work without it.
-/// Key names, expired entries and tokens for other services are ignored on purpose.
-pub(crate) fn sign_in_ready_from_page(value: &Value) -> bool {
-    value
+/// Without an IC3 token after this long, other fresh tokens are enough. Normaly Teams has it
+/// within a minute, a cloud with an other chat host would else never finish sign-in.
+pub(crate) const IC3_GRACE: Duration = Duration::from_secs(180);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PageTokens {
+    /// A fresh IC3 token: Teams is signed in.
+    Ic3,
+    /// Fresh tokens, but none for IC3 (yet).
+    OnlyOther,
+    None,
+}
+
+/// What the page report holds. Key names, expired entries and a malformed report count as none.
+pub(crate) fn page_tokens(value: &Value) -> PageTokens {
+    let resources = value
         .get("freshResources")
         .and_then(Value::as_array)
-        .is_some_and(|resources| {
+        .map(|resources| {
             resources
                 .iter()
-                .any(|resource| resource.as_str() == Some(session::IC3))
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
         })
+        .unwrap_or_default();
+    if resources.contains(&session::IC3) {
+        PageTokens::Ic3
+    } else if resources.is_empty() {
+        PageTokens::None
+    } else {
+        PageTokens::OnlyOther
+    }
+}
+
+/// Ready on an IC3 token, or on other fresh tokens once they are there for `IC3_GRACE`.
+/// `other_since` is when only other tokens were first seen, kept by the caller.
+pub(crate) fn sign_in_ready(
+    tokens: PageTokens,
+    other_since: &mut Option<Instant>,
+    now: Instant,
+) -> bool {
+    match tokens {
+        PageTokens::Ic3 => {
+            *other_since = None;
+            true
+        }
+        PageTokens::None => {
+            *other_since = None;
+            false
+        }
+        PageTokens::OnlyOther => {
+            let since = *other_since.get_or_insert(now);
+            now.duration_since(since) >= IC3_GRACE
+        }
+    }
 }
 
 #[cfg(test)]
@@ -59,51 +102,98 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const IC3: &str = session::IC3;
+
     #[test]
-    fn key_names_without_a_usable_token_are_not_ready() {
+    fn ic3_is_a_canonical_origin() {
+        // the page reports URL origins, so the constant must be one too
+        assert_eq!(
+            url::Url::parse(IC3).unwrap().origin().ascii_serialization(),
+            IC3
+        );
+    }
+
+    #[test]
+    fn key_names_without_a_usable_token_are_none() {
         let report = json!({"opened": 0, "freshResources": [], "keyNames": true});
-        assert!(!sign_in_ready_from_page(&report));
+        assert_eq!(page_tokens(&report), PageTokens::None);
+        assert_eq!(
+            page_tokens(&json!({"opened": 3, "freshResources": []})),
+            PageTokens::None
+        );
     }
 
     #[test]
-    fn opened_sealed_entries_without_a_fresh_access_token_are_not_ready() {
-        assert!(!sign_in_ready_from_page(
-            &json!({"opened": 3, "freshResources": []})
-        ));
+    fn a_fresh_ic3_token_is_ic3_plain_or_sealed() {
+        assert_eq!(
+            page_tokens(&json!({"opened": 0, "freshResources": [IC3]})),
+            PageTokens::Ic3
+        );
+        assert_eq!(
+            page_tokens(
+                &json!({"opened": 2, "freshResources": ["https://graph.microsoft.com", IC3]})
+            ),
+            PageTokens::Ic3
+        );
     }
 
     #[test]
-    fn a_fresh_ic3_token_is_ready_plain_or_sealed() {
-        assert!(sign_in_ready_from_page(
-            &json!({"opened": 0, "freshResources": ["https://ic3.teams.office.com"]})
-        ));
-        assert!(sign_in_ready_from_page(&json!({
-            "opened": 2,
-            "freshResources": ["https://graph.microsoft.com", "https://ic3.teams.office.com"]
-        })));
-    }
-
-    #[test]
-    fn a_fresh_token_for_an_other_service_alone_is_not_ready() {
+    fn other_services_or_a_look_alike_are_only_other() {
         // the case after a new sign-in: webshell still valid, ic3 long expired
-        assert!(!sign_in_ready_from_page(&json!({
-            "opened": 19,
-            "freshResources": ["https://webshell.suite.office.com"]
-        })));
-        assert!(!sign_in_ready_from_page(
-            &json!({"opened": 1, "freshResources": ["https://ic3.teams.office.com.evil.example"]})
-        ));
+        assert_eq!(
+            page_tokens(
+                &json!({"opened": 19, "freshResources": ["https://webshell.suite.office.com"]})
+            ),
+            PageTokens::OnlyOther
+        );
+        assert_eq!(
+            page_tokens(
+                &json!({"opened": 1, "freshResources": ["https://ic3.teams.office.com.evil.example"]})
+            ),
+            PageTokens::OnlyOther
+        );
     }
 
     #[test]
-    fn a_missing_or_old_style_report_is_not_ready() {
-        assert!(!sign_in_ready_from_page(&json!({})));
-        assert!(!sign_in_ready_from_page(&json!(null)));
-        assert!(!sign_in_ready_from_page(
-            &json!({"opened": 1, "freshAccess": true})
+    fn a_missing_or_old_style_report_is_none() {
+        for report in [
+            json!({}),
+            json!(null),
+            json!({"opened": 1, "freshAccess": true}),
+            json!({"opened": 1, "freshResources": IC3}),
+            json!({"opened": 1, "freshResources": [null, 3]}),
+        ] {
+            assert_eq!(page_tokens(&report), PageTokens::None, "{report}");
+        }
+    }
+
+    #[test]
+    fn ic3_is_ready_at_once_and_other_tokens_only_after_the_grace() {
+        let start = Instant::now();
+        let mut since = None;
+        assert!(!sign_in_ready(PageTokens::OnlyOther, &mut since, start));
+        assert!(!sign_in_ready(
+            PageTokens::OnlyOther,
+            &mut since,
+            start + IC3_GRACE - Duration::from_secs(1)
         ));
-        assert!(!sign_in_ready_from_page(
-            &json!({"opened": 1, "freshResources": "https://ic3.teams.office.com"})
+        assert!(sign_in_ready(
+            PageTokens::OnlyOther,
+            &mut since,
+            start + IC3_GRACE
         ));
+        // no tokens resets the clock
+        assert!(!sign_in_ready(
+            PageTokens::None,
+            &mut since,
+            start + IC3_GRACE
+        ));
+        assert!(!sign_in_ready(
+            PageTokens::OnlyOther,
+            &mut since,
+            start + IC3_GRACE * 2
+        ));
+        assert!(sign_in_ready(PageTokens::Ic3, &mut since, start));
+        assert_eq!(since, None);
     }
 }
