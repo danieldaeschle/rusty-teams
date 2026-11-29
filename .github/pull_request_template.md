@@ -13,7 +13,7 @@
 ## Tests
 
 <!-- Ran: the commands and manual checks that ran. Not run: what you could not run, e.g. Windows-only code without a Windows build.
-     Tested: the app version and the OS where you ran it, e.g. `Tested: 0.6.1 on Linux`. -->
+     Tested: for a change under crates/ or vendor/ opened on or after 2026-11-30, the app version and the OS, e.g. `Tested: 0.6.1 on Linux`. -->
 
 ## Review
 

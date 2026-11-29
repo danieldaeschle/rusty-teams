@@ -16,6 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 TITLE_PATTERN = re.compile(r"^(feat|fix|perf|refactor|docs|test|chore|ci|build)(\([a-z0-9-]+\))?!?: \S")
@@ -35,6 +36,8 @@ TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
 TESTED_ON_PATTERN = re.compile(
     r"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:mac os|macos|linux|windows)\b"
 )
+# Open pull requests from before this instant keep the old Tests rule.
+TESTED_ON_SINCE = datetime(2026, 11, 30, tzinfo=timezone.utc)
 
 MIN_PROBLEM_CHARACTERS = 80
 MIN_REVIEW_LINES = 2
@@ -69,6 +72,7 @@ class PullRequest:
     labels: list[str] = field(default_factory=list)
     files: list[ChangedFile] = field(default_factory=list)
     linked_issue_labels: dict[int, list[str]] = field(default_factory=dict)
+    created_at: str | None = None
 
 
 def strip_comments(text: str) -> str:
@@ -113,6 +117,21 @@ def non_empty_lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
+def needs_tested_line(pull_request: PullRequest) -> bool:
+    """App and vendor diffs opened on or after TESTED_ON_SINCE name the version and OS."""
+    app_change = any(
+        path.startswith("crates/") or path.startswith("vendor/") for path in (changed.path for changed in pull_request.files)
+    )
+    if not app_change:
+        return False
+    if not pull_request.created_at:
+        return True
+    opened = datetime.fromisoformat(pull_request.created_at.replace("Z", "+00:00"))
+    if opened.tzinfo is None:
+        opened = opened.replace(tzinfo=timezone.utc)
+    return opened >= TESTED_ON_SINCE
+
+
 def check(pull_request: PullRequest) -> list[str]:
     """Returns one line per missing item, empty when the PR is ready for review."""
     missing: list[str] = []
@@ -153,7 +172,7 @@ def check(pull_request: PullRequest) -> list[str]:
             )
 
     tests = find_section(sections, "Tests") or ""
-    if tests and not TESTED_ON_PATTERN.search(tests):
+    if tests and needs_tested_line(pull_request) and not TESTED_ON_PATTERN.search(tests):
         missing.append(
             f"**Tests**: name the app version and the OS where you tested, for example `{TESTED_EXAMPLE}`."
         )
@@ -236,7 +255,7 @@ def load_pull_request(github: GitHub, number: int) -> tuple[dict, PullRequest]:
         except urllib.error.HTTPError:
             issue_labels[issue_number] = []
     labels = [label["name"] for label in raw.get("labels", [])]
-    return raw, PullRequest(raw["title"], body, labels, files, issue_labels)
+    return raw, PullRequest(raw["title"], body, labels, files, issue_labels, raw.get("created_at"))
 
 
 def is_exempt(raw: dict, labels: list[str]) -> bool:

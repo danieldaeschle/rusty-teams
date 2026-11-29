@@ -102,6 +102,20 @@ class GateTests(unittest.TestCase):
         self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux", "nightly on macOS"))), [])
         self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", "Not run: Windows."))))
 
+    def test_docs_and_ci_skip_the_tested_line(self):
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        for path in ("docs/macos-smoke.md", ".github/scripts/pr_gate.py", "CONTRIBUTING.md"):
+            self.assertEqual(check(make(body=body, files=[ChangedFile(path, 1, 1)])), [], path)
+
+    def test_prs_opened_before_the_cutoff_skip_the_tested_line(self):
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        old = make(body=body)
+        old.created_at = "2026-11-29T12:00:00Z"
+        self.assertEqual(check(old), [])
+        opened = make(body=body)
+        opened.created_at = "2026-11-30T00:00:00Z"
+        self.assertIn("Tests", missing_keys(opened))
+
     def test_windows_code_needs_windows_note(self):
         windows_file = ChangedFile("crates/calling/src/device.rs", 5, 1, "@@\n+#[cfg(windows)]\n+fn open() {}")
         body = GOOD_BODY.replace("Not run: Windows.", "")
