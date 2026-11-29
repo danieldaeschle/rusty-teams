@@ -42,5 +42,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0024](0024-google-oauth-client-in-settings.md) | A saved Google OAuth client in Settings overrides the built-in client |
 | [0025](0025-personal-teams-path.md) | Refuse personal accounts on the work path until Teams Free (#169) |
 | [0026](0026-linux-withdraws-notifications-of-read-chats.md) | Linux withdraws the notifications of a read chat from the desktop history |
+| [0028](0028-linux-sign-in-uses-the-identity-broker.md) | Linux sign-in uses the identity broker for the account it holds |
 
-Records `0001` to `0021` are the decisions already shipped. `0024`, `0025` and `0026` are proposed. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` is proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
+Records `0001` to `0021` are the decisions already shipped. `0024`, `0025`, `0026` and `0028` are proposed. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` is proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

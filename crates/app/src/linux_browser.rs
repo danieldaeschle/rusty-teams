@@ -405,6 +405,8 @@ pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
         }
     };
     let _ = LINUX_BROWSER.set(browser.clone());
+    #[cfg(target_os = "linux")]
+    app_base::runtime::handle().spawn(browser::broker_sso(browser.clone()));
     let (init_done_tx, init_done_rx) = watch::channel(false);
     let headless_notify = Arc::new(Notify::new());
     let supervisor_browser = browser.clone();

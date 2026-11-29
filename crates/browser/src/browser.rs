@@ -627,6 +627,13 @@ impl Browser {
         targets::parse_version(&response.body).ok()
     }
 
+    pub(crate) async fn devtools_url(&self) -> Option<String> {
+        self.version()
+            .await
+            .map(|info| info.websocket_url)
+            .filter(|url| !url.is_empty())
+    }
+
     fn mode(&self) -> Mode {
         std::fs::read_to_string(&self.inner.config.mode_file)
             .map(|content| Mode::from_mode_file(&content))
