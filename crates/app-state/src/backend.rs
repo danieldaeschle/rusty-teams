@@ -45,6 +45,8 @@ pub enum ConnectionState {
     NoBrowser,
     NoAppTab,
     LoginRequired,
+    /// Work Teams refused a personal Microsoft account (e.g. AADSTS9002332). Do not re-prompt sign-in.
+    UnsupportedAccount,
     Failed(String),
 }
 
@@ -113,8 +115,19 @@ pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
         session::Error::NoBrowser { .. } => ConnectionState::NoBrowser,
         session::Error::NoAppTab => ConnectionState::NoAppTab,
+        session::Error::LoginRequired(detail) if session::is_consumer_token_refused(detail) => {
+            ConnectionState::UnsupportedAccount
+        }
+        session::Error::NoFreshToken { detail, .. }
+            if session::is_consumer_token_refused(detail) =>
+        {
+            ConnectionState::UnsupportedAccount
+        }
         session::Error::LoginRequired(_) | session::Error::NoFreshToken { .. } => {
             ConnectionState::LoginRequired
+        }
+        other if session::is_consumer_token_refused(&other.to_string()) => {
+            ConnectionState::UnsupportedAccount
         }
         other => ConnectionState::Failed(shorten(&other.to_string())),
     }
@@ -806,6 +819,16 @@ mod tests {
         assert_eq!(
             classify_session_error(&session::Error::LoginRequired("x".into())),
             ConnectionState::LoginRequired
+        );
+        assert_eq!(
+            classify_session_error(&session::Error::NoFreshToken {
+                scope: "https://ic3.teams.office.com/Teams.AccessAsUser.All".into(),
+                detail: " (token refresh failed in teams: invalid_request: AADSTS9002332: \
+                    Application 'ic3'(IC3 Gateway) is configured for use by Azure Active Directory \
+                    users only. Please do not use the /consumers endpoint to serve this request.)"
+                    .into(),
+            }),
+            ConnectionState::UnsupportedAccount
         );
         assert_eq!(live_state_for(StatusKind::Connected), LiveState::Live);
     }

@@ -73,6 +73,13 @@ pub fn phase(facts: &StartupFacts) -> Phase {
         running: true,
         hint: late_hint.clone(),
     };
+    if matches!(facts.connection, ConnectionState::UnsupportedAccount) {
+        return Phase::Loading {
+            status: tr("auth.splash.personal_account_unsupported"),
+            running: false,
+            hint: None,
+        };
+    }
     if matches!(facts.connection, ConnectionState::LoginRequired) {
         return Phase::Loading {
             status: tr("auth.splash.awaiting_browser"),
@@ -395,6 +402,20 @@ mod tests {
         assert!(!running);
         let offline = ConnectionState::Failed("down".to_owned());
         assert_eq!(phase(&facts(31_000, &offline)), Phase::Ready);
+    }
+
+    #[test]
+    fn a_personal_account_shows_a_clear_stop_without_reprompting() {
+        let unsupported = ConnectionState::UnsupportedAccount;
+        let Phase::Loading {
+            running, status, ..
+        } = phase(&facts(2_000, &unsupported))
+        else {
+            panic!("still loading")
+        };
+        assert!(!running);
+        assert_translated(&status);
+        assert!(!status.to_ascii_lowercase().contains("browser"));
     }
 
     #[test]
