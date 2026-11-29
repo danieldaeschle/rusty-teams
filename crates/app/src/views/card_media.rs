@@ -49,7 +49,7 @@ pub fn media_view(media: &CardMedia, id: &str) -> AnyElement {
         })
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            cx.open_url(&source_url);
+            app_base::open_link::open_url(cx, &source_url);
         })
         .child(poster)
         .child(

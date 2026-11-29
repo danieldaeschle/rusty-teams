@@ -23,6 +23,7 @@ serde.workspace = true
 webrtc-sys = "=0.3.48"
 serde_json.workspace = true
 session.workspace = true
+url.workspace = true
 thiserror.workspace = true
 tract-onnx = "0.23"
 tokio.workspace = true

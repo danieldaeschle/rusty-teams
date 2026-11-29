@@ -288,9 +288,11 @@ pub fn find_release(
         let releases: Vec<Release> =
             serde_json::from_slice(&get(&client, RELEASES_URL, None).await?)
                 .map_err(|error| error.to_string())?;
-        Ok(newest_release(running_tag, &releases).map(|release| TaggedRelease {
-            tag: release.tag_name.clone(),
-        }))
+        Ok(
+            newest_release(running_tag, &releases).map(|release| TaggedRelease {
+                tag: release.tag_name.clone(),
+            }),
+        )
     })
 }
 

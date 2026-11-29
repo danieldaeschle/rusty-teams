@@ -105,7 +105,12 @@ pub fn find_app_tab(targets: &[Target], app: App) -> Option<&Target> {
 }
 
 pub fn is_login_url(url: &str) -> bool {
-    LOGIN_ORIGINS.iter().any(|origin| url.starts_with(origin))
+    LOGIN_ORIGINS.iter().any(|origin| is_on_origin(url, origin))
+}
+
+pub(crate) fn is_on_origin(url: &str, origin: &str) -> bool {
+    url.strip_prefix(origin)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
 pub fn has_login_tab(targets: &[Target]) -> bool {
@@ -187,6 +192,12 @@ mod tests {
         assert!(App::Teams.is_park_url("https://teams.cloud.microsoft.mcas.ms/robots.txt"));
         assert!(App::Teams.is_park_url("https://teams.cloud.microsoft/robots.txt"));
         assert!(!App::Teams.is_park_url("https://teams.cloud.microsoft.mcas.ms/v2/"));
+    }
+
+    #[test]
+    fn a_lookalike_host_is_not_the_login_page() {
+        assert!(is_login_url("https://login.live.com/oauth"));
+        assert!(!is_login_url("https://login.live.com.evil.example/"));
     }
 
     #[test]

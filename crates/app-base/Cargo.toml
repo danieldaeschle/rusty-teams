@@ -26,6 +26,7 @@ session.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
+url.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 raw-window-handle = "0.6"
 sha2 = "0.10"

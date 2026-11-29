@@ -49,14 +49,19 @@ pub fn save(store: &Store, browser: &ExternalBrowser) {
 }
 
 pub fn open_url(cx: &mut App, store: &Store, url: &str) {
+    let Some(url) = app_base::open_link::openable_url(url) else {
+        app_base::open_link::open_url(cx, url);
+        return;
+    };
+    let url = url.as_str();
     match load(store) {
-        ExternalBrowser::System => cx.open_url(url),
+        ExternalBrowser::System => app_base::open_link::open_url(cx, url),
         ExternalBrowser::Program(program) => {
             let known = available_choices()
                 .iter()
                 .any(|choice| choice.id == program);
             if !known || launch_program(&program, url).is_err() {
-                cx.open_url(url);
+                app_base::open_link::open_url(cx, url);
             }
         }
     }

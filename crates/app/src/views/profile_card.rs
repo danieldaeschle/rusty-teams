@@ -358,7 +358,7 @@ impl ProfileCard {
                 row.child(
                     icon_action("profile-email", IconName::Mail, EMAIL.to_owned()).on_click(
                         cx.listener(move |_, _, _, cx| {
-                            cx.open_url(&mailto_url(&address));
+                            app_base::open_link::open_url(cx, &mailto_url(&address));
                             cx.emit(ProfileCardEvent::Close);
                         }),
                     ),

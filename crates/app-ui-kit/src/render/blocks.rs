@@ -141,7 +141,9 @@ impl Inline {
     pub fn with_trailing_room(&self, width_in_spaces: usize) -> Inline {
         let mut padded = self.clone();
         padded.push(
-            &super::selectable::TIME_ROOM.to_string().repeat(width_in_spaces),
+            &super::selectable::TIME_ROOM
+                .to_string()
+                .repeat(width_in_spaces),
             StyleFlags::default(),
             None,
         );

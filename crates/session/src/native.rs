@@ -7,7 +7,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 
-use crate::app::App;
+use crate::app::{App, is_on_origin};
 use crate::request::{ApiResponse, Method, Request};
 use crate::scope::Scope;
 use crate::session::Session;
@@ -249,18 +249,13 @@ fn eligible(request: &Request) -> bool {
 fn needs_page_cookies(url: &str) -> bool {
     App::ALL.iter().any(|&app| {
         app.origins().iter().any(|origin| {
-            same_origin(url, origin)
+            is_on_origin(url, origin)
                 && !(app == App::Teams
                     && TEAMS_BEARER_PATHS
                         .iter()
                         .any(|path| url[origin.len()..].starts_with(path)))
         })
     })
-}
-
-fn same_origin(url: &str, origin: &str) -> bool {
-    url.strip_prefix(origin)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']))
 }
 
 fn method(method: Method) -> reqwest::Method {

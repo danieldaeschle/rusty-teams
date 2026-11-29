@@ -17,30 +17,8 @@ pub fn open_profile_link(url: &str, position: Point<Pixels>, cx: &mut App) -> bo
     }
 }
 
-const OPENABLE_SCHEMES: [&str; 16] = [
-    "https://",
-    "http://",
-    "mailto:",
-    "tel:",
-    "sip:",
-    "callto:",
-    "msteams:",
-    "onenote:",
-    "ms-word:",
-    "ms-excel:",
-    "ms-powerpoint:",
-    "ms-visio:",
-    "ms-access:",
-    "ms-project:",
-    "ms-publisher:",
-    "ms-infopath:",
-];
-
 pub fn is_openable_link(url: &str) -> bool {
-    let lower = url.trim_start().to_ascii_lowercase();
-    OPENABLE_SCHEMES
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
+    app_base::open_link::is_openable_url(url)
 }
 
 pub fn open_link(url: &str, cx: &mut App) {
@@ -49,7 +27,7 @@ pub fn open_link(url: &str, cx: &mut App) {
     }
     match cx.try_global::<RenderHooks>().copied() {
         Some(hooks) => (hooks.open_link)(url, cx),
-        None => cx.open_url(url),
+        None => app_base::open_link::open_url(cx, url),
     }
 }
 

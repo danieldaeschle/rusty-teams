@@ -169,7 +169,7 @@ impl AppState {
             return;
         };
         if let Some(url) = call.model.whiteboard_url() {
-            cx.open_url(url);
+            app_base::open_link::open_url(cx, url);
             return;
         }
         let title = call.model.title.clone();

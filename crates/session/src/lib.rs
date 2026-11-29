@@ -9,6 +9,7 @@ mod request;
 mod scope;
 mod session;
 mod transport;
+pub mod trusted_url;
 
 pub use app::{App, MCAS_SUFFIX, Target, find_app_tab, has_login_tab, is_login_url, is_mcas_url};
 pub use error::{Error, Result};

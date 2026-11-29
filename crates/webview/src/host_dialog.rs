@@ -444,7 +444,7 @@ fn shadow_calls(webview: &ICoreWebView2) -> windows::core::Result<()> {
     }
 }
 
-fn block_app_launch(webview: &ICoreWebView2) -> windows::core::Result<()> {
+pub(crate) fn block_app_launch(webview: &ICoreWebView2) -> windows::core::Result<()> {
     let Ok(webview) = webview.cast::<ICoreWebView2_18>() else {
         return Ok(());
     };

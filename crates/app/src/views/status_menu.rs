@@ -172,7 +172,7 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .hover(|link| link.text_color(theme::accent_text()))
                         .child(tr("status_menu.view_account"))
                         .child(menu_icon(IconName::ExternalLink).size(px(12.)))
-                        .on_click(|_, _, cx| cx.open_url(VIEW_ACCOUNT_URL)),
+                        .on_click(|_, _, cx| app_base::open_link::open_url(cx, VIEW_ACCOUNT_URL)),
                 )
                 .children(
                     context

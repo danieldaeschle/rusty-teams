@@ -335,7 +335,9 @@ impl McpView {
             this.update(cx, |this, cx| {
                 this.install_busy = None;
                 match result {
-                    Ok(Some(InstallReport::OpenUrl(url))) => cx.open_url(&url),
+                    Ok(Some(InstallReport::OpenUrl(url))) => {
+                        app_base::open_link::open_url(cx, &url)
+                    }
                     Ok(_) => {}
                     Err(error) => {
                         this.install_errors.insert(target, error.to_string());

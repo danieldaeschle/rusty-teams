@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
+use session::trusted_url::{HostRule, trusted_https_url};
 use session::{ApiResponse, App, GRAPH, Method, Request, SPACES, Scope, Session};
+use url::{Position, Url};
 
 use crate::captions::{self, BotAction};
 use crate::error::{Error, Result};
@@ -25,8 +27,7 @@ const ENDPOINT_CAPABILITIES: u64 = 73463;
 const ONE_TO_ONE_THREAD_SUFFIX: &str = "@unq.gbl.spaces";
 const DIRECT_REQUIRED_FEATURES: &str = "nonByPass";
 const CLIENT_ENDPOINT_CAPABILITIES: u64 = 47150826;
-const ALLOWED_HOST_SUFFIXES: [&str; 2] =
-    [".flightproxy.teams.microsoft.com", ".teams.microsoft.com"];
+const TEAMS_HOSTS: [HostRule; 1] = [HostRule::Domain("teams.microsoft.com")];
 const BACKEND_SUFFIX: &str = ".skype.com";
 const AUTHZ_SCOPE_NAME: &str = "authorization.readwrite";
 const FLIGHTPROXY_EP: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep";
@@ -143,25 +144,32 @@ impl Conversation {
     }
 }
 
-fn host_of(url: &str) -> Result<&str> {
-    url.strip_prefix("https://")
-        .and_then(|rest| rest.split(['/', '?']).next())
-        .map(|authority| authority.split(':').next().unwrap_or(authority))
-        .ok_or_else(|| Error::Signaling("link is not https".into()))
+fn plain_https(url: &str) -> Result<Url> {
+    Url::parse(url)
+        .ok()
+        .filter(|parsed| {
+            parsed.scheme() == "https"
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+                && parsed.port().is_none()
+                && parsed.host_str().is_some()
+        })
+        .ok_or_else(|| Error::Signaling("link is not plain https".into()))
 }
 
 /// Bearer requests only go to Teams hosts; links come from server answers.
 pub fn ensure_teams_url(url: &str) -> Result<()> {
-    let host = host_of(url)?;
-    if ALLOWED_HOST_SUFFIXES
-        .iter()
-        .any(|suffix| host.ends_with(suffix))
-        || host == "teams.microsoft.com"
-    {
-        Ok(())
-    } else {
-        Err(Error::Signaling(format!("refusing link to host {host}")))
-    }
+    trusted_teams_url(url).map(|_| ())
+}
+
+fn trusted_teams_url(url: &str) -> Result<Url> {
+    trusted_https_url(url, &TEAMS_HOSTS).ok_or_else(|| {
+        let host = Url::parse(url)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        Error::Signaling(format!("refusing link to host {host}"))
+    })
 }
 
 fn is_backend_host(host: &str) -> bool {
@@ -176,15 +184,12 @@ fn is_backend_host(host: &str) -> bool {
 
 /// Push links may name a backend host directly; the browser always reaches those through flightproxy.
 pub fn routed_url(url: &str) -> Result<String> {
-    let host = host_of(url)?;
+    let parsed = plain_https(url)?;
+    let host = parsed.host_str().unwrap_or_default();
     if !is_backend_host(host) {
-        ensure_teams_url(url)?;
-        return Ok(url.to_owned());
+        return Ok(trusted_teams_url(url)?.into());
     }
-    let rest = &url["https://".len()..];
-    let path = rest
-        .find(['/', '?'])
-        .map_or("", |position| &rest[position..]);
+    let path = &parsed[Position::BeforePath..];
     Ok(format!("{FLIGHTPROXY_EP}/{host}{path}"))
 }
 
@@ -797,8 +802,9 @@ impl Signaling {
     }
 
     async fn bot_command(&self, command_url: &str, body: Value, label: &str) -> Result<u16> {
+        let command_url = trusted_teams_url(command_url)?;
         let arguments = json!({
-            "url": command_url,
+            "url": command_url.as_str(),
             "body": body,
             "recorderResource": captions::RECORDER_RESOURCE,
             "recorderScope": captions::RECORDER_SCOPE,
@@ -1651,6 +1657,14 @@ mod tests {
         assert!(ensure_teams_url("https://conv-euno-06-prod-aks.conv.skype.com/conv/1").is_err());
         assert!(ensure_teams_url("https://evil.example/?x=.teams.microsoft.com").is_err());
         assert!(ensure_teams_url("http://api.flightproxy.teams.microsoft.com/x").is_err());
+        for bypass in [
+            "https://evil.example\\.teams.microsoft.com/x",
+            "https://evil.example#.teams.microsoft.com/x",
+            "https://a.teams.microsoft.com:x@evil.example/",
+        ] {
+            assert!(ensure_teams_url(bypass).is_err(), "{bypass}");
+            assert!(routed_url(bypass).is_err(), "{bypass}");
+        }
     }
 
     #[test]
@@ -1665,7 +1679,12 @@ mod tests {
             "https://api.flightproxy.teams.microsoft.com/api/v2/ep/x/y"
         );
         assert!(routed_url("https://evil.skype.com.example/x").is_err());
-        assert!(routed_url("https://Evil.skype.com/x").is_err());
+        assert_eq!(
+            routed_url("https://CC.skype.com/x").unwrap(),
+            format!("{FLIGHTPROXY_EP}/cc.skype.com/x")
+        );
+        assert!(routed_url("https://cc.skype.com:x@evil.example/x").is_err());
+        assert!(routed_url("https://evil.example\\.cc.skype.com/x").is_err());
         assert!(routed_url("https://user@cc.skype.com/x").is_err());
         assert!(routed_url("http://cc.skype.com/x").is_err());
         assert!(routed_url("https://.skype.com/x").is_err());

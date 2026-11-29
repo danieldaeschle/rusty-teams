@@ -906,7 +906,7 @@ fn click_handler(
     match &action.kind {
         CardActionKind::OpenUrl(url) => {
             let url = url.clone();
-            Some(Rc::new(move |cx| cx.open_url(&url)))
+            Some(Rc::new(move |cx| app_base::open_link::open_url(cx, &url)))
         }
         CardActionKind::Submit(_) | CardActionKind::Execute(_) => {
             let action = action.clone();

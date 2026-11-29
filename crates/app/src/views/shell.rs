@@ -108,7 +108,7 @@ fn open_link(url: &str, cx: &mut App) {
             .clone()
             .update(cx, |state, cx| state.raise_notice(text, None, cx));
     }
-    cx.open_url(url);
+    app_base::open_link::open_url(cx, url);
 }
 
 fn opening_link_text(url: &str) -> String {
@@ -308,7 +308,7 @@ impl AppShell {
                         if !this.open_message(conversation_id, message_id, cx)
                             && let Some(link) = link
                         {
-                            cx.open_url(link);
+                            app_base::open_link::open_url(cx, link);
                         }
                     }
                 },

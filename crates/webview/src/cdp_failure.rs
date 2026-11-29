@@ -9,7 +9,7 @@ pub(crate) fn tab_state(app: App, url: &str) -> &'static str {
         "parked"
     } else if is_login_url(url) {
         "login"
-    } else if app.origins().iter().any(|origin| url.starts_with(origin)) {
+    } else if app.is_app_url(url) {
         "app"
     } else if url.starts_with("about:") {
         "about"

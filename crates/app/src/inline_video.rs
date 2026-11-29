@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::*;
+use session::trusted_url::{HostRule, trusted_https_url};
 
 #[cfg(windows)]
 mod native_windows;
@@ -17,18 +18,20 @@ pub use native::available;
 #[cfg(windows)]
 pub use native::configure;
 
+const SHAREPOINT_DOMAIN: &str = "sharepoint.com";
+const SHAREPOINT_HOSTS: [HostRule; 1] = [HostRule::Domain(SHAREPOINT_DOMAIN)];
 const PERSONAL_SITE: &str = "/personal/";
 const TEAM_SITES: [&str; 2] = ["/sites/", "/teams/"];
 const PLAYER_OPTIONS: &str = "%7B%22ust%22%3Atrue%2C%22hv%22%3A%22CopyEmbedCode%22%7D";
 
 /// SharePoint's embeddable player for a video stored in OneDrive or a team site.
 pub fn player_url(content_url: &str) -> Option<String> {
-    let rest = content_url.strip_prefix("https://")?;
-    let (host, path) = rest.split_once('/')?;
-    if !host.ends_with(".sharepoint.com") {
+    let parsed = trusted_https_url(content_url, &SHAREPOINT_HOSTS)?;
+    let host = parsed.host_str()?;
+    if host == SHAREPOINT_DOMAIN {
         return None;
     }
-    let path = format!("/{}", path.split(['?', '#']).next()?);
+    let path = parsed.path();
     let site_prefix = std::iter::once(PERSONAL_SITE)
         .chain(TEAM_SITES)
         .find(|prefix| path.starts_with(prefix))?;
@@ -67,7 +70,7 @@ pub fn play(key: SharedString, content_url: &str, window: &mut Window, cx: &mut 
     };
     cx.spawn(async move |cx| {
         while let Some(target) = new_windows.recv().await {
-            cx.update(|cx| cx.open_url(&target));
+            cx.update(|cx| app_base::open_link::open_url(cx, &target));
         }
     })
     .detach();
@@ -188,6 +191,14 @@ mod tests {
     #[test]
     fn other_hosts_have_no_inline_player() {
         assert_eq!(player_url("https://example.com/personal/a/clip.mp4"), None);
+        assert_eq!(
+            player_url("https://evil.example?a.sharepoint.com/personal/x/y.mp4"),
+            None
+        );
+        assert_eq!(
+            player_url("https://evil.example\\.sharepoint.com/personal/x/y.mp4"),
+            None
+        );
         assert_eq!(player_url("https://contoso.sharepoint.com/clip.mp4"), None);
         assert_eq!(
             player_url("https://contoso-my.sharepoint.com/personal/"),

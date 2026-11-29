@@ -438,7 +438,7 @@ fn file_view(
                     .bg(theme::accent()),
             )
         })
-        .on_click(move |_, _, cx| cx.open_url(&url))
+        .on_click(move |_, _, cx| app_base::open_link::open_url(cx, &url))
         .into_any_element()
 }
 

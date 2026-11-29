@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
+use session::trusted_url::may_carry_credentials;
 use session::{ApiResponse, App, Request, Scope, Session};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 pub const CSA_RESOURCE: &str = "https://chatsvcagg.teams.microsoft.com";
 pub const CSA_SCOPE: &str = "user_impersonation";
@@ -86,6 +87,12 @@ pub fn skype_fetch_answer(answer: Value) -> ApiResponse {
 
 impl CsaTransport for SkypeTokenTransport {
     async fn send(&self, request: Request) -> Result<ApiResponse> {
+        if !may_carry_credentials(&request.url) {
+            return Err(Error::UnexpectedAnswer(format!(
+                "refusing skype token request to {}",
+                request.url
+            )));
+        }
         let answer = self
             .session
             .run_with_token(

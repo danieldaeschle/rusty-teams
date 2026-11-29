@@ -469,7 +469,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
                                 decline(&open, cx);
                                 set_stage(Stage::Idle, cx);
                                 close_dialog(window, cx);
-                                cx.open_url(&url);
+                                app_base::open_link::open_url(cx, &url);
                             }),
                     ),
             )

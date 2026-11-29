@@ -45,5 +45,5 @@ pub fn open_url_dialog(dialog: UrlDialog, engine: Option<Arc<Engine>>, cx: &mut 
 
 #[cfg(not(windows))]
 pub fn open_url_dialog(dialog: UrlDialog, _engine: Option<Arc<Engine>>, cx: &mut App) {
-    cx.open_url(&dialog.fallback_url);
+    app_base::open_link::open_url(cx, &dialog.fallback_url);
 }

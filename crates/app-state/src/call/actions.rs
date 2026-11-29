@@ -549,7 +549,7 @@ impl AppState {
                 return;
             }
             CallUpdate::WhiteboardUrl(url) => {
-                cx.open_url(&url);
+                app_base::open_link::open_url(cx, &url);
                 return;
             }
             CallUpdate::BreakoutMove(moved) => {

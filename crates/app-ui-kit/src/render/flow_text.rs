@@ -977,7 +977,7 @@ mod tests {
             cx.opened_url().is_some()
         });
         assert!(link_x.is_some());
-        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/"));
     }
 
     struct Links {

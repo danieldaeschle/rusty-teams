@@ -333,7 +333,7 @@ fn watch_loads(webview: &ICoreWebView2, app: App) -> windows::core::Result<()> {
 }
 
 fn is_running_app(app: App, url: &str) -> bool {
-    app.origins().iter().any(|origin| url.starts_with(origin)) && !app.is_park_url(url)
+    app.is_app_url(url) && !app.is_park_url(url)
 }
 
 fn park(shared: &Shared, app: App) {
@@ -443,7 +443,7 @@ fn source_of(webview: &ICoreWebView2) -> String {
 fn on_source_changed(shared: &Shared, app: App, url: String) {
     let window = shared.windows[&app];
     let login = is_login_url(&url);
-    let on_app = app.origins().iter().any(|origin| url.starts_with(origin));
+    let on_app = app.is_app_url(&url);
     shared.state.send_modify(|state| {
         state.urls.insert(app, url);
     });
