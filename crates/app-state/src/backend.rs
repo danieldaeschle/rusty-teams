@@ -205,8 +205,15 @@ async fn supervise(
         match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,
             Err(error) => {
-                let _ = events.send(BackendEvent::Connection(classify_session_error(&error)));
-                tokio::time::sleep(CONNECT_RETRY).await;
+                let state = classify_session_error(&error);
+                let stop = matches!(state, ConnectionState::UnsupportedAccount);
+                let _ = events.send(BackendEvent::Connection(state));
+                if stop {
+                    // Personal MSA on the work path: do not reopen login or retry IC3 forever.
+                    std::future::pending::<()>().await;
+                } else {
+                    tokio::time::sleep(CONNECT_RETRY).await;
+                }
             }
         }
     };
@@ -404,16 +411,21 @@ async fn refresh_loop(
             }
             Err(error) => {
                 // The plain sign-in window shows the home org's Teams and closes again, so the guest org needs its own.
-                let event = match &open_guest {
-                    Some((tenant, home))
-                        if refresh_refused(&error) && chatsvc::list_tenants(home).await.is_ok() =>
-                    {
-                        crate::diagnostics::record(format!("orgs: guest org refused: {error}"));
-                        BackendEvent::GuestOrgRefused(tenant.clone())
-                    }
-                    _ => BackendEvent::Connection(classify_core_error(&error)),
-                };
-                let _ = events.send(event);
+                if let Some((tenant, home)) = &open_guest
+                    && refresh_refused(&error)
+                    && chatsvc::list_tenants(home).await.is_ok()
+                {
+                    crate::diagnostics::record(format!("orgs: guest org refused: {error}"));
+                    let _ = events.send(BackendEvent::GuestOrgRefused(tenant.clone()));
+                    tokio::time::sleep(CONNECT_RETRY).await;
+                    continue;
+                }
+                let state = classify_core_error(&error);
+                let stop = matches!(state, ConnectionState::UnsupportedAccount);
+                let _ = events.send(BackendEvent::Connection(state));
+                if stop {
+                    return;
+                }
                 tokio::time::sleep(CONNECT_RETRY).await;
             }
         }
@@ -828,6 +840,13 @@ mod tests {
                     users only. Please do not use the /consumers endpoint to serve this request.)"
                     .into(),
             }),
+            ConnectionState::UnsupportedAccount
+        );
+        assert_eq!(
+            classify_session_error(&session::Error::LoginRequired(
+                "invalid_request: AADSTS9002332: Application 'ic3' is configured for Azure AD users only"
+                    .into()
+            )),
             ConnectionState::UnsupportedAccount
         );
         assert_eq!(live_state_for(StatusKind::Connected), LiveState::Live);

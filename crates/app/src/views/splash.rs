@@ -62,6 +62,14 @@ pub fn phase(facts: &StartupFacts) -> Phase {
     if facts.elapsed >= MIN_VISIBLE && content_ready && facts.opening.is_none() {
         return Phase::Ready;
     }
+    // Personal MSA refusal must stay on the splash; do not fall through to GIVE_UP_AFTER.
+    if matches!(facts.connection, ConnectionState::UnsupportedAccount) {
+        return Phase::Loading {
+            status: tr("auth.splash.personal_account_unsupported"),
+            running: false,
+            hint: None,
+        };
+    }
     let signing_in = matches!(facts.connection, ConnectionState::LoginRequired);
     if facts.elapsed >= GIVE_UP_AFTER && !(signing_in && !content_ready) {
         return Phase::Ready;
@@ -73,13 +81,6 @@ pub fn phase(facts: &StartupFacts) -> Phase {
         running: true,
         hint: late_hint.clone(),
     };
-    if matches!(facts.connection, ConnectionState::UnsupportedAccount) {
-        return Phase::Loading {
-            status: tr("auth.splash.personal_account_unsupported"),
-            running: false,
-            hint: None,
-        };
-    }
     if matches!(facts.connection, ConnectionState::LoginRequired) {
         return Phase::Loading {
             status: tr("auth.splash.awaiting_browser"),
@@ -416,6 +417,13 @@ mod tests {
         assert!(!running);
         assert_translated(&status);
         assert!(!status.to_ascii_lowercase().contains("browser"));
+        let Phase::Loading {
+            running: still, ..
+        } = phase(&facts(60_000, &unsupported))
+        else {
+            panic!("unsupported account must not give up after 30s")
+        };
+        assert!(!still);
     }
 
     #[test]
