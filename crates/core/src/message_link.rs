@@ -1,5 +1,6 @@
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::json;
+use session::trusted_url::{HostRule, trusted_https_url};
 
 const LINK_HOST: &str = "https://teams.microsoft.com";
 const DEEP_LINK_HOST: &str = "https://teams.cloud.microsoft";
@@ -127,7 +128,12 @@ pub struct MessageLinkTarget {
     pub parent_message_id: Option<String>,
 }
 
-const LINK_PREFIXES: [&str; 3] = [LINK_HOST, DEEP_LINK_HOST, "msteams:"];
+const MSTEAMS_SCHEME: &str = "msteams:";
+const TEAMS_LINK_HOSTS: [&str; 2] = ["teams.microsoft.com", "teams.cloud.microsoft"];
+const TEAMS_LINK_RULES: [HostRule; 2] = [
+    HostRule::Exact(TEAMS_LINK_HOSTS[0]),
+    HostRule::Exact(TEAMS_LINK_HOSTS[1]),
+];
 const LAUNCHER_PATH: &str = "/dl/launcher/launcher.html";
 const MESSAGE_PATH: &str = "/l/message/";
 
@@ -139,34 +145,38 @@ const MESSAGE_PATH: &str = "/l/message/";
 /// Any other link, a meeting or a chat link included, gives `None`.
 pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
     let link = link.trim().trim_matches('"');
-    let lower = link.to_ascii_lowercase();
-    let launcher = [LINK_HOST, DEEP_LINK_HOST]
-        .iter()
-        .any(|host| lower.starts_with(&format!("{host}{LAUNCHER_PATH}")));
-    let rest = if launcher {
-        let query = link.split_once('?')?.1;
-        let inner = url::form_urlencoded::parse(query.as_bytes())
-            .find(|(key, _)| key == "url")?
-            .1
-            .into_owned();
-        let path = inner.strip_prefix("/_#").unwrap_or(&inner);
-        path.strip_prefix(MESSAGE_PATH)?.to_owned()
-    } else {
-        let prefix = LINK_PREFIXES
-            .iter()
-            .find(|prefix| lower.starts_with(&prefix.to_ascii_lowercase()))?;
-        let path = link[prefix.len()..].trim_start_matches('/');
-        // `msteams://teams.microsoft.com/l/message/…` names the host after the scheme.
-        let path = ["teams.microsoft.com/", "teams.cloud.microsoft/"]
-            .iter()
-            .find_map(|host| {
-                path.get(..host.len())
-                    .filter(|head| head.eq_ignore_ascii_case(host))
-                    .map(|_| &path[host.len()..])
-            })
-            .unwrap_or(path);
-        let path = path.strip_prefix("l/message/")?;
-        path.to_owned()
+    let rest = match link.get(..MSTEAMS_SCHEME.len()) {
+        Some(scheme) if scheme.eq_ignore_ascii_case(MSTEAMS_SCHEME) => {
+            let path = link[MSTEAMS_SCHEME.len()..].trim_start_matches('/');
+            // `msteams://teams.microsoft.com/l/message/…` names the host after the scheme.
+            let path = TEAMS_LINK_HOSTS
+                .iter()
+                .find_map(|host| {
+                    path.get(..host.len() + 1)
+                        .filter(|head| head.eq_ignore_ascii_case(&format!("{host}/")))
+                        .map(|_| &path[host.len() + 1..])
+                })
+                .unwrap_or(path);
+            path.strip_prefix("l/message/")?.to_owned()
+        }
+        _ => {
+            let url = trusted_https_url(link, &TEAMS_LINK_RULES)?;
+            if url.path().eq_ignore_ascii_case(LAUNCHER_PATH) {
+                let inner = url
+                    .query_pairs()
+                    .find(|(key, _)| key == "url")?
+                    .1
+                    .into_owned();
+                let path = inner.strip_prefix("/_#").unwrap_or(&inner);
+                path.strip_prefix(MESSAGE_PATH)?.to_owned()
+            } else {
+                let path = url.path().strip_prefix(MESSAGE_PATH)?;
+                match url.query() {
+                    Some(query) => format!("{path}?{query}"),
+                    None => path.to_owned(),
+                }
+            }
+        }
     };
     let (path, query) = rest.split_once('?').unwrap_or((rest.as_str(), ""));
     let mut parts = path.split('/');
@@ -291,6 +301,11 @@ mod tests {
             "msteams:/l/message/19%FF/1791368000000",
             "https://teams.microsoft.com/dl/launcher/launcher.html?type=message",
             "https://teams.microsoft.com/dl/launcher/launcher.html?url=https%3A%2F%2Fexample.com%2Fl%2Fmessage%2F19%3Ax%2F1",
+            "http://teams.microsoft.com/l/message/19:abc@thread.v2/1791368000000",
+            "https://teams.microsoft.com:8443/l/message/19:abc@thread.v2/1791368000000",
+            "https://a@teams.microsoft.com/l/message/19:abc@thread.v2/1791368000000",
+            "https://teams.microsoft.com.evil.example/l/message/19:abc@thread.v2/1791368000000",
+            "https://evil.example\\.teams.microsoft.com/l/message/19:abc@thread.v2/1791368000000",
         ] {
             assert_eq!(parse_message_link(link), None, "{link}");
         }
