@@ -190,7 +190,7 @@ fn create_windows(title: &str) -> windows::core::Result<HashMap<App, HWND>> {
 }
 
 fn load(shared: &Rc<Shared>) {
-    match create_views(shared, |app| app.start_url()) {
+    match create_views(shared, |app| app.start_url(false)) {
         Ok(()) => shared.state.send_modify(|state| {
             state.ready = true;
             state.failure = None;
@@ -342,7 +342,7 @@ fn park(shared: &Shared, app: App) {
     {
         set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
         unsafe {
-            let _ = webview.Navigate(&HSTRING::from(app.park_url()));
+            let _ = webview.Navigate(&HSTRING::from(app.park_url(false)));
         }
     }
 }
@@ -593,7 +593,7 @@ fn wake(shared: &Rc<Shared>, app: App) {
         let _ = if is_running_app(app, &url) {
             webview.Reload()
         } else {
-            webview.Navigate(&HSTRING::from(app.start_url()))
+            webview.Navigate(&HSTRING::from(app.start_url(false)))
         };
     }
 }
@@ -715,9 +715,9 @@ fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
     });
     let outcome = create_views(shared, |app| {
         if Some(app) == full {
-            app.start_url()
+            app.start_url(false)
         } else {
-            app.park_url()
+            app.park_url(false)
         }
     });
     if let Err(reason) = outcome {

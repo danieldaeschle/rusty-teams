@@ -74,7 +74,7 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
             if !browser.teams_has_msal_cache().await || !clock.due(Instant::now()) {
                 continue;
             }
-            match park(&transport).await {
+            match park(&transport, browser.behind_mcas()).await {
                 Ok(true) => log::info!("Teams tab parked"),
                 Ok(false) => {}
                 Err(error) => log::warn!("parking the Teams tab failed: {error}"),
@@ -83,13 +83,13 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
     });
 }
 
-async fn park(transport: &session::CdpTransport) -> session::Result<bool> {
+async fn park(transport: &session::CdpTransport, mcas: bool) -> session::Result<bool> {
     let app = session::App::Teams;
     let Some((control, _)) = transport.open(app, false).await? else {
         return Ok(false);
     };
     control
-        .call("Page.navigate", json!({ "url": app.park_url() }))
+        .call("Page.navigate", json!({ "url": app.park_url(mcas) }))
         .await?;
     Ok(true)
 }

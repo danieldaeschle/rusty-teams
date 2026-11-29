@@ -10,7 +10,7 @@ mod scope;
 mod session;
 mod transport;
 
-pub use app::{App, Target, find_app_tab, has_login_tab, is_login_url};
+pub use app::{App, MCAS_SUFFIX, Target, find_app_tab, has_login_tab, is_login_url, is_mcas_url};
 pub use error::{Error, Result};
 pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use native::ensure_crypto_provider;

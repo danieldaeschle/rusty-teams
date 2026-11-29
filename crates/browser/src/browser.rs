@@ -77,6 +77,9 @@ struct Inner {
     timeouts: Timeouts,
     operation: Mutex<()>,
     wanted: AtomicBool,
+    /// Teams of this profile runs behind the MCAS proxy, loaded from the marker next to the
+    /// mode file.
+    mcas: AtomicBool,
     /// Set for a Firefox browser, which speaks WebDriver BiDi instead of CDP.
     bidi: Option<Bidi>,
 }
@@ -86,8 +89,28 @@ pub struct Browser {
     inner: Arc<Inner>,
 }
 
-pub(crate) fn start_urls() -> Vec<String> {
-    APPS.iter().map(|app| app.start_url().to_owned()).collect()
+/// Marker that Teams runs behind the MCAS proxy, next to the mode file
+/// (`rusty-teams-chrome.mode` gives `rusty-teams-chrome.mcas`).
+fn mcas_marker(config: &Config) -> std::path::PathBuf {
+    config.mode_file.with_extension("mcas")
+}
+
+fn write_mcas_marker(marker: &std::path::Path) -> std::io::Result<()> {
+    std::fs::write(marker, "mcas")
+}
+
+/// A marker that is gone already is fine.
+fn remove_mcas_marker(marker: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(marker) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+pub(crate) fn start_urls(mcas: bool) -> Vec<String> {
+    APPS.iter()
+        .map(|app| app.start_url(mcas).to_owned())
+        .collect()
 }
 
 pub(crate) fn jitter_between(min: Duration, max: Duration, random: u64) -> Duration {
@@ -120,6 +143,7 @@ impl Browser {
         timeouts: Timeouts,
     ) -> Browser {
         let bidi = (config.engine == Engine::Firefox).then(|| Bidi::new(config.port));
+        let mcas = AtomicBool::new(mcas_marker(&config).exists());
         Browser {
             inner: Arc::new(Inner {
                 bidi,
@@ -128,6 +152,7 @@ impl Browser {
                 timeouts,
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
+                mcas,
             }),
         }
     }
@@ -202,12 +227,52 @@ impl Browser {
     }
 
     pub async fn tabs(&self) -> Result<Vec<Tab>, BrowserError> {
-        if let Some(bidi) = &self.inner.bidi {
-            return bidi.tabs().await;
+        let tabs = if let Some(bidi) = &self.inner.bidi {
+            bidi.tabs().await?
+        } else {
+            let response =
+                http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await?;
+            targets::parse_tabs(&response.body)?
+        };
+        self.note_mcas(&tabs);
+        Ok(tabs)
+    }
+
+    /// Once Teams shows up behind the MCAS proxy, later launches and parking go there too.
+    /// The marker next to the mode file keeps that across app restarts.
+    fn note_mcas(&self, tabs: &[Tab]) {
+        if self.behind_mcas() || !targets::has_mcas_app_tab(tabs) {
+            return;
         }
-        let response =
-            http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await?;
-        targets::parse_tabs(&response.body)
+        log::info!("Teams runs behind the Defender for Cloud Apps proxy: using the proxied origin");
+        self.inner.mcas.store(true, Ordering::SeqCst);
+        let marker = mcas_marker(&self.inner.config);
+        if let Err(error) = write_mcas_marker(&marker) {
+            log::warn!(
+                "could not remember the MCAS proxy in {}: {error}",
+                marker.display()
+            );
+        }
+    }
+
+    /// True when this profile's Teams runs behind the MCAS proxy: start and park go there.
+    pub fn behind_mcas(&self) -> bool {
+        self.inner.mcas.load(Ordering::SeqCst)
+    }
+
+    /// Teams signed in on its own host, so the MCAS proxy is not needed (anymore).
+    fn forget_mcas(&self) {
+        if !self.behind_mcas() {
+            return;
+        }
+        log::info!(
+            "Teams signed in without the Defender for Cloud Apps proxy: using the plain origin"
+        );
+        self.inner.mcas.store(false, Ordering::SeqCst);
+        let marker = mcas_marker(&self.inner.config);
+        if let Err(error) = remove_mcas_marker(&marker) {
+            log::warn!("could not remove {}: {error}", marker.display());
+        }
     }
 
     pub async fn ensure_running(&self) -> Result<(), BrowserError> {
@@ -238,7 +303,7 @@ impl Browser {
             return self.open_tab(app).await;
         };
         if let Some(bidi) = &self.inner.bidi {
-            let navigate = bidi.navigate(&tab.id, app.start_url());
+            let navigate = bidi.navigate(&tab.id, app.start_url(self.behind_mcas()));
             return tokio::time::timeout(CDP_TIMEOUT, navigate)
                 .await
                 .map_err(|_| BrowserError::Cdp("browsingContext.navigate timed out".into()))?;
@@ -250,7 +315,7 @@ impl Browser {
         cdp_call(
             &url,
             "Page.navigate",
-            json!({ "url": app.start_url() }),
+            json!({ "url": app.start_url(self.behind_mcas()) }),
             CDP_TIMEOUT,
         )
         .await
@@ -308,6 +373,16 @@ impl Browser {
         if tab.parked {
             return false;
         }
+        let ready = self.page_sign_in_ready(tab).await;
+        // only forget when no tab at all is proxied, else a plain tab next to a proxied one
+        // would flip the flag on every poll
+        if ready && !targets::has_mcas_app_tab(&tabs) {
+            self.forget_mcas();
+        }
+        ready
+    }
+
+    async fn page_sign_in_ready(&self, tab: &Tab) -> bool {
         let expression = crate::sign_in_ready::PAGE_EXPRESSION.as_str();
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
@@ -342,7 +417,9 @@ impl Browser {
         }
         self.inner.wanted.store(true, Ordering::SeqCst);
         self.stop_locked(false).await?;
-        self.launch_with_urls_locked(false, start_urls()).await
+        // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
+        // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
+        self.launch_with_urls_locked(false, start_urls(false)).await
     }
 
     pub async fn headless(&self) -> Result<(), BrowserError> {
@@ -447,11 +524,14 @@ impl Browser {
 
     async fn open_tab(&self, app: App) -> Result<(), BrowserError> {
         if let Some(bidi) = &self.inner.bidi {
-            return tokio::time::timeout(OPEN_TAB_TIMEOUT, bidi.open_tab(app.start_url()))
-                .await
-                .map_err(|_| BrowserError::Cdp("opening the app tab timed out".into()))?;
+            return tokio::time::timeout(
+                OPEN_TAB_TIMEOUT,
+                bidi.open_tab(app.start_url(self.behind_mcas())),
+            )
+            .await
+            .map_err(|_| BrowserError::Cdp("opening the app tab timed out".into()))?;
         }
-        let path = format!("/json/new?{}", app.start_url());
+        let path = format!("/json/new?{}", app.start_url(self.behind_mcas()));
         let response =
             http::request(self.inner.config.port, "PUT", &path, OPEN_TAB_TIMEOUT).await?;
         if response.status != 200 {
@@ -464,7 +544,8 @@ impl Browser {
     }
 
     async fn launch_locked(&self, headless: bool) -> Result<(), BrowserError> {
-        self.launch_with_urls_locked(headless, start_urls()).await
+        self.launch_with_urls_locked(headless, start_urls(self.behind_mcas()))
+            .await
     }
 
     async fn launch_with_urls_locked(
@@ -678,6 +759,21 @@ mod tests {
 
     #[test]
     fn only_teams_starts() {
-        assert_eq!(start_urls(), ["https://teams.cloud.microsoft/"]);
+        assert_eq!(start_urls(false), ["https://teams.cloud.microsoft/"]);
+        assert_eq!(start_urls(true), ["https://teams.cloud.microsoft.mcas.ms/"]);
+    }
+
+    #[test]
+    fn mcas_marker_sits_next_to_the_mode_file_and_comes_and_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mode_file = dir.path().join("rusty-teams-chrome.mode");
+        let marker = mode_file.with_extension("mcas");
+        assert!(marker.ends_with("rusty-teams-chrome.mcas"));
+        write_mcas_marker(&marker).unwrap();
+        assert!(marker.exists());
+        remove_mcas_marker(&marker).unwrap();
+        assert!(!marker.exists());
+        // removing twice is not an error
+        remove_mcas_marker(&marker).unwrap();
     }
 }

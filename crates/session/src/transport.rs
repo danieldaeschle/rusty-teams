@@ -79,7 +79,10 @@ impl Transport for CdpTransport {
                 open(target.websocket_url.as_deref().unwrap_or_default(), false).await?;
             if parked {
                 control
-                    .call("Page.navigate", json!({"url": app.start_url()}))
+                    .call(
+                        "Page.navigate",
+                        json!({"url": app.start_url_like(&target.url)}),
+                    )
                     .await?;
             } else {
                 control
