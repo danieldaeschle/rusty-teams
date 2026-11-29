@@ -104,6 +104,7 @@ impl AppState {
         }
         save_followed(&self.store, &self.followed_presence);
         self.raise_notice(follow_notice(name, follow), None, cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 

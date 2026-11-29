@@ -4,7 +4,7 @@ use app_base::regional::{self, FormatSources, RegionalPrefs, SystemFormat};
 use gpui_kit::Context;
 use store::Store;
 
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 use crate::call::calendar_prefs::{CALENDAR_PREFS_KEY, CalendarPrefs};
 use crate::format::{self, DateStyle};
 
@@ -61,6 +61,7 @@ impl AppState {
         regional::save(&self.store, &prefs);
         self.apply_regional_format();
         self.reanchor_calendar(cx);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 }

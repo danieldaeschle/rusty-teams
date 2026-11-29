@@ -1,7 +1,7 @@
 use gpui_kit::Context;
 use store::Store;
 
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 
 const META_KEY: &str = "call_speed_dial";
 
@@ -73,12 +73,14 @@ impl AppState {
         };
         save(&self.store, &next);
         self.speed_dial = next;
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 
     pub fn remove_from_speed_dial(&mut self, user_id: &str, cx: &mut Context<Self>) {
         self.speed_dial.retain(|entry| entry.user_id != user_id);
         save(&self.store, &self.speed_dial);
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 }

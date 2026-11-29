@@ -77,6 +77,7 @@ fn activity_event(event: &AppEvent) -> bool {
             | AppEvent::Messages(_)
             | AppEvent::Saved
             | AppEvent::Selection
+            | AppEvent::Refresh
     )
 }
 

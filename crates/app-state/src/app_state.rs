@@ -110,6 +110,9 @@ pub enum AppEvent {
     },
     /// A new message in an org that is not open in this window.
     OrgMessage(crate::org_watch::OrgMessage),
+    /// User-visible state changed and no more specific event applies.
+    /// Timers and hover ticks stay on `notify`: call windows still observe those.
+    Refresh,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

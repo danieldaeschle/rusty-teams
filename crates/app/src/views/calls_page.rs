@@ -309,6 +309,7 @@ fn calls_event(event: &AppEvent) -> bool {
             | AppEvent::Status
             | AppEvent::Selection
             | AppEvent::Ring
+            | AppEvent::Refresh
     )
 }
 

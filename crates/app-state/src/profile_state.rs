@@ -72,11 +72,13 @@ impl AppState {
             })
         } else {
             entry.failed = true;
+            cx.emit(AppEvent::Refresh);
             cx.notify();
             return;
         };
         entry.fetching = true;
         entry.failed = false;
+        cx.emit(AppEvent::Refresh);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = receiver
@@ -111,6 +113,7 @@ impl AppState {
             }
             Err(_) => entry.failed = true,
         }
+        cx.emit(AppEvent::Refresh);
         cx.notify();
     }
 

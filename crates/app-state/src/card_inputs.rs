@@ -17,7 +17,7 @@ use teams_core::{
 };
 use tokio::sync::oneshot;
 
-use crate::app_state::{AppHandle, AppState};
+use crate::app_state::{AppEvent, AppHandle, AppState};
 use crate::card_actions::CardTask;
 use crate::card_state::{CardScope, Surface, short_reason};
 use crate::runtime;
@@ -494,6 +494,8 @@ impl AppState {
                         select.set_items(ChoiceList::found(choices, Some(remote)), window, cx);
                         cx.notify();
                     });
+                    cx.emit(AppEvent::Refresh);
+                    cx.notify();
                 }
             }
             Err(_) => {

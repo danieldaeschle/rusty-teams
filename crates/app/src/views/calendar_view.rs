@@ -118,6 +118,7 @@ fn calendar_event(event: &AppEvent) -> bool {
             | AppEvent::Directory
             | AppEvent::Status
             | AppEvent::Selection
+            | AppEvent::Refresh
     )
 }
 

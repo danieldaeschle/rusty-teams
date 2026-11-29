@@ -432,6 +432,7 @@ impl SidebarView {
                     | AppEvent::Messages(_)
                     | AppEvent::Saved
                     | AppEvent::Pins(_)
+                    | AppEvent::Refresh
             ) {
                 cx.notify();
             }

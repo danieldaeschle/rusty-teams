@@ -158,6 +158,7 @@ fn quick_event(event: &AppEvent) -> bool {
             | AppEvent::Messages(_)
             | AppEvent::Selection
             | AppEvent::Activity
+            | AppEvent::Refresh
     )
 }
 

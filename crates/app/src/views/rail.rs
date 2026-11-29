@@ -219,6 +219,7 @@ fn rail_event(event: &AppEvent) -> bool {
             | AppEvent::CallHistory
             | AppEvent::Activity
             | AppEvent::Selection
+            | AppEvent::Refresh
     )
 }
 
