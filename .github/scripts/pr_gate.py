@@ -126,7 +126,10 @@ def needs_tested_line(pull_request: PullRequest) -> bool:
         return False
     if not pull_request.created_at:
         return True
-    opened = datetime.fromisoformat(pull_request.created_at.replace("Z", "+00:00"))
+    try:
+        opened = datetime.fromisoformat(pull_request.created_at.replace("Z", "+00:00"))
+    except ValueError:
+        return True
     if opened.tzinfo is None:
         opened = opened.replace(tzinfo=timezone.utc)
     return opened >= TESTED_ON_SINCE

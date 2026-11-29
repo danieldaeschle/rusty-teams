@@ -115,6 +115,9 @@ class GateTests(unittest.TestCase):
         opened = make(body=body)
         opened.created_at = "2026-11-30T00:00:00Z"
         self.assertIn("Tests", missing_keys(opened))
+        broken = make(body=body)
+        broken.created_at = "yesterday"
+        self.assertIn("Tests", missing_keys(broken))
 
     def test_windows_code_needs_windows_note(self):
         windows_file = ChangedFile("crates/calling/src/device.rs", 5, 1, "@@\n+#[cfg(windows)]\n+fn open() {}")
