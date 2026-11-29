@@ -36,7 +36,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use directories::ProjectDirs;
 use gpui_kit::*;
 use store::Store;
 
@@ -63,6 +62,7 @@ const DEMO_WEBVIEW_FOLDER: &str = "rusty-teams-demo-WebView2";
 #[derive(Default)]
 struct Arguments {
     demo: bool,
+    account: Option<String>,
     read_only: bool,
     database: Option<PathBuf>,
     endpoint: Option<String>,
@@ -83,6 +83,9 @@ fn parse_arguments() -> Arguments {
     while let Some(flag) = input.next() {
         match flag.as_str() {
             "--demo" => arguments.demo = true,
+            store::account::ACCOUNT_FLAG => {
+                arguments.account = Some(input.next().unwrap_or_default())
+            }
             "--read-only" => arguments.read_only = true,
             "--switcher" => {
                 arguments.switcher_query.get_or_insert_with(String::new);
@@ -133,7 +136,7 @@ fn parse_arguments() -> Arguments {
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 fn data_path(name: &str) -> PathBuf {
-    ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
@@ -162,7 +165,7 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return linux_browser::start(session::DEFAULT_ENDPOINT);
+        return linux_browser::start();
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
@@ -180,9 +183,9 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
         cx,
     );
     options.window_min_size = Some(min_size);
-    options.app_id = Some(LINUX_APP_ID.to_owned());
+    options.app_id = Some(::store::account::scoped(LINUX_APP_ID).into_owned());
     if let Some(titlebar) = options.titlebar.as_mut() {
-        titlebar.title = Some(APP_NAME.into());
+        titlebar.title = Some(app_base::app_name().into());
     }
     options
 }
@@ -201,6 +204,13 @@ fn open_store(path: &std::path::Path) -> Store {
 }
 
 fn main() {
+    let arguments = parse_arguments();
+    if let Some(account) = &arguments.account
+        && let Err(error) = store::account::select(account)
+    {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())
@@ -226,7 +236,6 @@ fn main() {
     store::report_slow_locks_to(|message| diagnostics::record(message));
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
-    let arguments = parse_arguments();
     if !arguments.demo && arguments.database.is_none() {
         let relaunch_value = std::env::var(updater::RELAUNCH_ENV).ok();
         if let Some(value) = &relaunch_value {
@@ -238,8 +247,11 @@ fn main() {
             .as_ref()
             .map(RemoteCommand::encode)
             .unwrap_or_default();
-        if single_instance::claim(SINGLE_INSTANCE_NAME, relaunched, &command)
-            == single_instance::Claim::Forwarded
+        if single_instance::claim(
+            &store::account::scoped(SINGLE_INSTANCE_NAME),
+            relaunched,
+            &command,
+        ) == single_instance::Claim::Forwarded
         {
             return;
         }
@@ -253,7 +265,9 @@ fn main() {
     };
     #[cfg(windows)]
     if arguments.demo {
-        inline_video::configure(std::env::temp_dir().join(DEMO_WEBVIEW_FOLDER));
+        inline_video::configure(
+            std::env::temp_dir().join(&*store::account::scoped(DEMO_WEBVIEW_FOLDER)),
+        );
     }
     let orgs = if arguments.demo {
         app_base::orgs::Orgs::default()
@@ -291,7 +305,7 @@ fn main() {
     #[cfg(windows)]
     let sign_in_title = format!(
         "{} - {}",
-        app_base::APP_NAME,
+        app_base::app_name(),
         app_base::ui_locale::tr("auth.sign_in")
     );
     let user_input = user_activity::UserInput::new();

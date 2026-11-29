@@ -44,7 +44,7 @@ pub fn prepare_banner_image(source: &Path) -> Result<PathBuf, String> {
 }
 
 fn banner_directory() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(BANNER_DIRECTORY))
 }
 

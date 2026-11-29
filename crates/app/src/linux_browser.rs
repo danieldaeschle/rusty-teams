@@ -395,9 +395,21 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
     }
 }
 
-pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
-    let browser = match browser::Browser::detect() {
-        Ok(browser) => browser,
+fn account_config(config: browser::Config, port: u16) -> browser::Config {
+    let name = match config.engine {
+        browser::Engine::Chromium => browser::PROFILE_NAME,
+        browser::Engine::Firefox => browser::FIREFOX_PROFILE_NAME,
+    };
+    config
+        .with_profile_name(&store::account::scoped(name))
+        .with_port(port)
+}
+
+pub fn start() -> Arc<dyn session::Transport> {
+    let port = store::account::scoped_port(browser::DEFAULT_PORT);
+    let endpoint = &format!("http://127.0.0.1:{port}");
+    let browser = match browser::Config::detect() {
+        Ok(config) => browser::Browser::new(account_config(config, port)),
         Err(error) => {
             log::warn!("Could not detect Chrome/Chromium on system: {error}");
             publish_sign_in(BrowserSignInState::Failed(error.to_string()));

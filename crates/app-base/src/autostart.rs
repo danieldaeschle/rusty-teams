@@ -13,7 +13,7 @@ pub struct StartupSettings {
 impl StartupSettings {
     pub fn load(store: &store::Store, read_system: bool) -> StartupSettings {
         StartupSettings {
-            auto_start: read_system && is_enabled(crate::APP_NAME),
+            auto_start: read_system && is_enabled(&crate::app_name()),
             open_in_background: store.meta(BACKGROUND_META_KEY).ok().flatten().as_deref()
                 == Some("1"),
         }
@@ -32,7 +32,11 @@ impl StartupSettings {
 }
 
 pub fn launch_command(executable: &Path) -> String {
-    format!("\"{}\" {AUTOSTART_FLAG}", executable.display())
+    let account: String = store::account::arguments()
+        .iter()
+        .map(|argument| format!(" {argument}"))
+        .collect();
+    format!("\"{}\"{account} {AUTOSTART_FLAG}", executable.display())
 }
 
 pub fn desktop_entry(name: &str, executable: &Path) -> String {
@@ -50,7 +54,12 @@ pub fn launched_by_autostart(arguments: impl IntoIterator<Item = String>) -> boo
 
 #[cfg(not(windows))]
 fn entry_path(name: &str) -> Option<std::path::PathBuf> {
-    let file_name = format!("{}.desktop", name.to_lowercase().replace(' ', "-"));
+    let file_name = format!(
+        "{}.desktop",
+        name.to_lowercase()
+            .replace(' ', "-")
+            .replace(['(', ')'], "")
+    );
     directories::BaseDirs::new().map(|base| base.config_dir().join("autostart").join(file_name))
 }
 
