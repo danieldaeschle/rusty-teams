@@ -12,7 +12,8 @@
 
 ## Tests
 
-<!-- Ran: the commands and manual checks that ran. Not run: what you could not run, e.g. Windows-only code without a Windows build. -->
+<!-- Ran: the commands and manual checks that ran. Not run: what you could not run, e.g. Windows-only code without a Windows build.
+     Tested: the app version and the OS where you ran it, e.g. `Tested: 0.6.1 on Linux`. -->
 
 ## Review
 

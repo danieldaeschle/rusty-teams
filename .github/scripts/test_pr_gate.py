@@ -20,7 +20,9 @@ Claude Code, Opus 5.5
 
 ## Tests
 
-Ran: `cargo test -p app image_cache`. Not run: Windows.
+Ran: `cargo test -p app image_cache`.
+Tested: 0.6.1 on Linux.
+Not run: Windows.
 
 ## Review
 
@@ -93,6 +95,13 @@ class GateTests(unittest.TestCase):
         self.assertEqual(check(make(body=ticked, files=[UI_FILE])), [])
         self.assertEqual(check(make(files=[UI_FILE], labels=[LABEL_NO_VISUAL])), [])
 
+    def test_tests_need_app_version_and_os(self):
+        body = GOOD_BODY.replace("Tested: 0.6.1 on Linux.\n", "")
+        self.assertIn("Tests", missing_keys(make(body=body)))
+        self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1", "0.6.1-joe.11"))), [])
+        self.assertEqual(check(make(body=GOOD_BODY.replace("0.6.1 on Linux", "nightly on macOS"))), [])
+        self.assertIn("Tests", missing_keys(make(body=GOOD_BODY.replace("Tested: 0.6.1 on Linux.", "Not run: Windows."))))
+
     def test_windows_code_needs_windows_note(self):
         windows_file = ChangedFile("crates/calling/src/device.rs", 5, 1, "@@\n+#[cfg(windows)]\n+fn open() {}")
         body = GOOD_BODY.replace("Not run: Windows.", "")
@@ -137,10 +146,11 @@ class DocumentationTests(unittest.TestCase):
             f"at least {pr_gate.MIN_PROBLEM_CHARACTERS} characters",
             *(f"{directory}/`" for directory in pr_gate.UI_DIRECTORIES),
             *(f"`## {name}`" for name in pr_gate.REQUIRED_SECTIONS),
+            pr_gate.TESTED_EXAMPLE,
         )
 
     def test_contributing_matches_gate(self):
-        self.assert_mentions("CONTRIBUTING.md", *self.shared_values())
+        self.assert_mentions("CONTRIBUTING.md", *self.shared_values(), pr_gate.TESTED_EXAMPLE)
 
 
 

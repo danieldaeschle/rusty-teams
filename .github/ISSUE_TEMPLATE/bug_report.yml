@@ -22,6 +22,25 @@ body:
       description: What should have happened instead.
     validations:
       required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: App version
+      description: The Rusty Teams version where this happens (Settings → Help, or the release you installed).
+      placeholder: "0.6.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      description: The OS where this happens.
+      options:
+        - Linux
+        - macOS
+        - Windows
+    validations:
+      required: true
   - type: textarea
     id: client
     attributes:

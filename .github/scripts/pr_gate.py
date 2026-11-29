@@ -30,6 +30,11 @@ PLANNING_FOLDERS = ("openspec", ".specify", ".kiro")
 FORBIDDEN_PATH_PATTERN = re.compile(rf"^({'|'.join(re.escape(folder) for folder in PLANNING_FOLDERS)})/")
 WINDOWS_CODE_PATTERN = re.compile(r"^\+.*(cfg\((all\()?windows|target_os\s*=\s*\"windows\")", re.MULTILINE)
 WINDOWS_PATH_PATTERN = re.compile(r"(^|/)(win32|windows)(/|_[a-z]+\.rs$)|_win(dows)?\.rs$")
+# "Not run: Windows" does not count: the line has to say where this build was tested.
+TESTED_EXAMPLE = "Tested: 0.6.1 on Linux"
+TESTED_ON_PATTERN = re.compile(
+    r"(?i)\btested:\s*(?:nightly|v?\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)\s+on\s+(?:mac os|macos|linux|windows)\b"
+)
 
 MIN_PROBLEM_CHARACTERS = 80
 MIN_REVIEW_LINES = 2
@@ -148,6 +153,10 @@ def check(pull_request: PullRequest) -> list[str]:
             )
 
     tests = find_section(sections, "Tests") or ""
+    if tests and not TESTED_ON_PATTERN.search(tests):
+        missing.append(
+            f"**Tests**: name the app version and the OS where you tested, for example `{TESTED_EXAMPLE}`."
+        )
     touches_windows = any(WINDOWS_CODE_PATTERN.search(changed.patch) or WINDOWS_PATH_PATTERN.search(changed.path) for changed in pull_request.files)
     if tests and touches_windows and "windows" not in tests.lower():
         missing.append("**Tests**: the change touches Windows-only code. Say whether you built and ran it on Windows.")
