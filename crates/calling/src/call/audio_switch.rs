@@ -117,13 +117,14 @@ pub(super) fn follow_device_change(
 }
 
 /// A saved microphone that is not present is the system default, silently as in Teams. The
-/// call report still shows it, without the device name.
+/// call report still shows it once per change, without the device name.
 pub(super) fn record_missing_input(
     timeline: &Timeline,
     inputs: &[AudioDevice],
+    previous: &DeviceChoice,
     choice: &DeviceChoice,
 ) {
-    if devices::present_or_default(inputs, choice) != *choice {
+    if devices::missing_input_reported(inputs, previous, choice) {
         timeline.record(
             "input device",
             "saved microphone not present, using the system default",
