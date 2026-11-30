@@ -669,10 +669,7 @@ mod tests {
         recorder.end_if_open();
         let document = recorder.document();
         let json: serde_json::Value = serde_json::from_str(&document.json).unwrap();
-        assert_eq!(
-            json["call"]["end_reason"],
-            "the app was quit during the call"
-        );
+        assert_eq!(json["call"]["end_reason"], "app quit during the call");
         assert!(json["call"]["total_ms"].is_number());
         assert!(!document.markdown.contains("Ended abnormally"));
     }

@@ -211,7 +211,7 @@ mod tests {
         let written = reports(&directory);
         assert_eq!(written.len(), 1);
         let json = read(&directory, &written[0]);
-        assert!(json.contains("\"end_reason\": \"the app was quit during the call\""));
+        assert!(json.contains("\"end_reason\": \"app quit during the call\""));
         assert!(!json.contains("The call stopped unexpectedly"));
         assert!(!json.contains("Ended abnormally"));
     }
@@ -226,7 +226,7 @@ mod tests {
         let written = reports(&directory);
         let json = read(&directory, &written[0]);
         assert!(json.contains("The call stopped unexpectedly"));
-        assert!(!json.contains("the app was quit"));
+        assert!(!json.contains("app quit during the call"));
 
         let closed = TempDir::new().unwrap();
         let report = pending(&closed);
@@ -238,7 +238,7 @@ mod tests {
         assert!(report.write_on_quit().unwrap().is_ok());
         let json = read(&closed, &reports(&closed)[0]);
         assert!(json.contains("The call stopped unexpectedly"));
-        assert!(!json.contains("the app was quit"));
+        assert!(!json.contains("app quit during the call"));
     }
 
     #[test]

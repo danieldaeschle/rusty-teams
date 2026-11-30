@@ -1958,7 +1958,7 @@ mod tests {
         let written = reports(&directory);
         assert_eq!(written.len(), 1);
         let json = std::fs::read_to_string(directory.path().join(&written[0])).unwrap();
-        assert!(json.contains("the app was quit during the call"));
+        assert!(json.contains("app quit during the call"));
         assert!(!json.contains("The call stopped unexpectedly"));
         drop(control);
     }

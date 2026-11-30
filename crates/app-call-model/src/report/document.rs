@@ -193,7 +193,7 @@ fn path_name(path: MediaPath) -> &'static str {
 
 fn end_text(end: &CallEnd) -> String {
     let CallEnd::Engine(reason) = end else {
-        return "the app was quit during the call".to_owned();
+        return "app quit during the call".to_owned();
     };
     match reason {
         EndReason::LocalHangup => "local hangup".to_owned(),
