@@ -173,13 +173,15 @@ It signs you in through a real Teams web page and lets that page make the API ca
 
 ```
 +--------------------------- Rusty Teams (Rust) ---------------------------+
-|  app      GPUI window: sidebar, chat view, composer, Ctrl+K              |
-|  core     sync engine, actions, mapping to view models                   |
-|  store    SQLite cache + FTS5 search index                               |
-|  graph    Microsoft Graph: chats, channels, messages, people, sending    |
-|  chatsvc  Teams chat service: realtime, pins, folders, read receipts     |
-|  session  runs requests inside the Teams page, one Transport trait       |
-|  mcp      local MCP server for agents, permissions, config install       |
+|  app        window: sidebar, conversation, composer, calls               |
+|  app-state  session that window reads and writes                         |
+|  core       sync engine and the draft model                              |
+|  store      SQLite cache and search                                      |
+|  calling    signaling and libwebrtc                                      |
+|  graph      Microsoft Graph                                              |
+|  chatsvc    realtime, pins, folders, receipts                            |
+|  session    requests inside the Teams page                               |
+|  mcp        local MCP server                                             |
 +------------------------------------|-------------------------------------+
                                      | DevTools protocol (CDP)
 +------------------------------------v-------------------------------------+
@@ -207,6 +209,7 @@ It signs you in through a real Teams web page and lets that page make the API ca
 | Step | What happens |
 |---|---|
 | Start | The UI renders from the SQLite cache right away. A chat still syncing shows a progress line in its header. Skeleton bubbles only when the cache has no messages yet |
+| Window | `app` draws. `app-state` holds the session on screen. `app-call-model` holds the call window |
 | Sync | `core` fetches chats and channels from Graph with delta queries, pins and folders from the chat service |
 | Live | `chatsvc` keeps the Trouter WebSocket open. An event only says "something changed", the content is then fetched fresh |
 | Write | Sends, edits and reactions go out through Graph or the chat service, then the cache updates |
@@ -220,15 +223,38 @@ It signs you in through a real Teams web page and lets that page make the API ca
 | Crate | Job |
 |---|---|
 | `app` | GPUI desktop app, binary `teams` |
-| `core` | Sync engine, actions, people ranking, markdown and card rendering |
+| `app-state` | Session the window reads and writes: chats, rows, call actions |
+| `app-call-model` | Call window state: tiles, roster, stage, captions |
+| `app-ui-kit` | Shared widgets: message text, layout, settings controls |
+| `app-base` | Theme, formatting, diagnostics, images, updater |
+| `agents` | Local coding-agent CLIs: profiles, actions, running a prompt |
+| `core` | Sync engine, draft model, people ranking, cards |
 | `store` | SQLite cache, migrations, search, image file cache |
+| `calling` | Native calls: Teams signaling, SDP translation, libwebrtc audio and video |
+| `mcp` | Local MCP server: read chats, propose a reply or a reaction |
 | `graph` | Typed Microsoft Graph client with batching and paging |
 | `chatsvc` | Teams chat service: Trouter realtime, pins, folders, receipts |
-| `calling` | Native calls: Teams signaling, SDP translation, libwebrtc audio and video |
 | `session` | `Transport` trait, CDP session, in-page fetch |
 | `webview` | Hidden WebView2 host (Windows only) |
 | `browser` | Chrome lifecycle and watchdog for the CDP transport |
 | `cli` | `teams-probe`, a read-only end-to-end check |
+
+</details>
+
+<details>
+<summary><b>Where a change lives</b></summary>
+
+The same table is in `AGENTS.md`.
+
+| Change | Files |
+|---|---|
+| Chat list, folders, pins | `crates/app/src/views/sidebar.rs`, state in `crates/app-state/src/sidebar_model.rs` |
+| Messages, send, reactions | `crates/app/src/views/conversation.rs`, rows in `crates/app-state/src/rows.rs`, actions in `crates/app-state/src/message_actions.rs` |
+| Composer, formatting, drafts | `crates/app/src/views/composer.rs`, model `crates/core/src/draft.rs`, saved text `crates/store/src/drafts.rs` |
+| Sync, paging, hide, unread | `crates/core/src/engine.rs`, tests `crates/core/tests/engine.rs`, transport `crates/core/src/remote.rs` and `crates/chatsvc/` |
+| Call window and media | `crates/app/src/views/call_view.rs` and the other `call_*.rs` files, state in `crates/app-call-model/`, actions in `crates/app-state/src/call/actions.rs`, media loop `drive` in `crates/calling/src/call/mod.rs` |
+| Demo data | `crates/app-state/src/demo.rs`. Run `cargo run -p app -- --demo` |
+| Layout overlap rules | `crates/app/src/layout_guard.rs`. Check with `cargo test -p app layout_guard` |
 
 </details>
 
