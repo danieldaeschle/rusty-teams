@@ -21,6 +21,8 @@
 // <some change so we can call this 0.10.4>
 
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
+// rusty-teams patch: silence upstream warnings, path dependencies are not capped.
+#![allow(deprecated, unexpected_cfgs)]
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[macro_use]
@@ -126,6 +128,15 @@ mod internal {
             ) -> *mut std::os::raw::c_void;
 
             pub fn CVPixelBufferGetPixelFormatType(pixelBuffer: CVPixelBufferRef) -> OSType;
+
+            // rusty-teams patch: row stride and size, to hand out tight YUYV rows.
+            pub fn CVPixelBufferGetBytesPerRow(pixelBuffer: CVPixelBufferRef) -> usize;
+
+            pub fn CVPixelBufferGetWidth(pixelBuffer: CVPixelBufferRef) -> usize;
+
+            pub fn CVPixelBufferGetHeight(pixelBuffer: CVPixelBufferRef) -> usize;
+
+            pub fn CVPixelBufferIsPlanar(pixelBuffer: CVPixelBufferRef) -> u8;
         }
 
         #[repr(C)]
@@ -206,8 +217,9 @@ mod internal {
         AVMediaTypeMetadataObject, AVMediaTypeMuxed, AVMediaTypeSubtitle, AVMediaTypeText,
         AVMediaTypeTimecode, AVMediaTypeVideo, CGPoint, CMSampleBufferGetImageBuffer,
         CMVideoFormatDescriptionGetDimensions, CVImageBufferRef, CVPixelBufferGetBaseAddress,
-        CVPixelBufferGetDataSize, CVPixelBufferLockBaseAddress, CVPixelBufferUnlockBaseAddress,
-        NSObject, OSType,
+        CVPixelBufferGetBytesPerRow, CVPixelBufferGetDataSize, CVPixelBufferGetHeight,
+        CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferIsPlanar,
+        CVPixelBufferLockBaseAddress, CVPixelBufferUnlockBaseAddress, NSObject, OSType,
     };
 
     use block::ConcreteBlock;
@@ -368,6 +380,7 @@ mod internal {
         out_vec
     }
 
+    #[allow(dead_code)] // rusty-teams patch: replaced by known_device_formats
     fn try_ns_arr_to_vec<T, TE>(data: *mut Object) -> Result<Vec<T>, TE>
     where
         TE: Error,
@@ -390,20 +403,110 @@ mod internal {
         }
     }
 
+    const fn fourcc(code: &[u8; 4]) -> OSType {
+        u32::from_be_bytes(*code)
+    }
+
+    // rusty-teams patch: pixel formats handled below. Camera extensions such
+    // as OBS Virtual Camera offer only `BGRA`, which upstream rejected for the
+    // whole device ("Unknown FourCharCode 1111970369").
+    const FCC_YUVS: OSType = fourcc(b"yuvs");
+    const FCC_2VUY: OSType = fourcc(b"2vuy");
+    const FCC_BGRA: OSType = fourcc(b"BGRA");
+
+    /// rusty-teams patch: `open_stream` always asks the output for `yuvs`
+    /// (see `AVCaptureVideoDataOutput::set_frame_format`), and AVFoundation
+    /// converts the device format to it. So every known device format is
+    /// reported as `YUYV`, the layout the frames really arrive in. Upstream
+    /// reported 420v as YUYV already, but `jpeg` as MJPEG, which then asked
+    /// the output for compressed frames it does not deliver.
+    /// Unknown formats return `None`; callers skip them instead of failing.
     #[allow(non_upper_case_globals)]
-    fn raw_fcc_to_frameformat(raw: OSType) -> Option<FrameFormat> {
+    pub(crate) fn raw_fcc_to_frameformat(raw: OSType) -> Option<FrameFormat> {
         match raw {
-            kCMVideoCodecType_422YpCbCr8 | kCMPixelFormat_422YpCbCr8_yuvs => {
-                Some(FrameFormat::YUYV)
-            }
-            kCMVideoCodecType_JPEG | kCMVideoCodecType_JPEG_OpenDML => Some(FrameFormat::MJPEG),
-            kCMPixelFormat_8IndexedGray_WhiteIsZero => Some(FrameFormat::GRAY),
-            kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            kCMVideoCodecType_422YpCbCr8
+            | kCMPixelFormat_422YpCbCr8_yuvs
+            | kCMVideoCodecType_JPEG
+            | kCMVideoCodecType_JPEG_OpenDML
+            | kCMPixelFormat_8IndexedGray_WhiteIsZero
+            | kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
             | kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-            | kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange => Some(FrameFormat::YUYV),
-            kCMPixelFormat_24RGB => Some(FrameFormat::RAWRGB),
+            | kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            | kCMPixelFormat_24RGB
+            | FCC_BGRA => Some(FrameFormat::YUYV),
             _ => None,
         }
+    }
+
+    /// rusty-teams patch: turn one delivered pixel buffer into tight YUYV
+    /// rows (`width * 2` bytes each). Covers `yuvs` (what we ask for) and,
+    /// should AVFoundation ignore the request, `2vuy` and `BGRA`. Returns
+    /// `None` for anything else; the raw bytes then go out as before.
+    pub(crate) fn pack_yuyv(
+        pixel_format: OSType,
+        width: usize,
+        height: usize,
+        bytes_per_row: usize,
+        data: &[u8],
+    ) -> Option<Vec<u8>> {
+        if width == 0 || height == 0 || width % 2 != 0 {
+            return None;
+        }
+        let source_row = match pixel_format {
+            FCC_YUVS | FCC_2VUY => width * 2,
+            FCC_BGRA => width * 4,
+            _ => return None,
+        };
+        if bytes_per_row < source_row || data.len() < bytes_per_row * (height - 1) + source_row {
+            return None;
+        }
+        let mut out = Vec::with_capacity(width * 2 * height);
+        for row in 0..height {
+            let line = &data[row * bytes_per_row..row * bytes_per_row + source_row];
+            match pixel_format {
+                FCC_YUVS => out.extend_from_slice(line),
+                FCC_2VUY => {
+                    for pair in line.chunks_exact(4) {
+                        out.extend_from_slice(&[pair[1], pair[0], pair[3], pair[2]]);
+                    }
+                }
+                _ => {
+                    for pair in line.chunks_exact(8) {
+                        let (y0, u0, v0) = bgra_to_yuv(pair[0], pair[1], pair[2]);
+                        let (y1, u1, v1) = bgra_to_yuv(pair[4], pair[5], pair[6]);
+                        let u = ((u16::from(u0) + u16::from(u1) + 1) / 2) as u8;
+                        let v = ((u16::from(v0) + u16::from(v1) + 1) / 2) as u8;
+                        out.extend_from_slice(&[y0, u, y1, v]);
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// BT.601 limited range, the matrix libyuv uses for ARGB to I420.
+    fn bgra_to_yuv(b: u8, g: u8, r: u8) -> (u8, u8, u8) {
+        let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+        let y = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
+        let u = ((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128;
+        let v = ((112 * r - 94 * g - 18 * b + 128) >> 8) + 128;
+        (
+            y.clamp(0, 255) as u8,
+            u.clamp(0, 255) as u8,
+            v.clamp(0, 255) as u8,
+        )
+    }
+
+    /// rusty-teams patch: the formats of a device that `raw_fcc_to_frameformat`
+    /// knows. One unknown format no longer fails the whole device.
+    fn known_device_formats(formats: *mut Object) -> Vec<AVCaptureDeviceFormat> {
+        let length = unsafe { NSArray::count(formats) };
+        (0..length)
+            .filter_map(|index| {
+                let item = unsafe { NSArray::objectAtIndex(formats, index) };
+                AVCaptureDeviceFormat::try_from(item).ok()
+            })
+            .collect()
     }
 
     pub type CompressionData<'a> = (Cow<'a, [u8]>, FrameFormat, Option<Duration>);
@@ -449,10 +552,25 @@ mod internal {
 
                 let buffer_length = unsafe { CVPixelBufferGetDataSize(image_buffer) };
                 let buffer_ptr = unsafe { CVPixelBufferGetBaseAddress(image_buffer) };
-                let buffer_as_vec = unsafe {
-                    std::slice::from_raw_parts_mut(buffer_ptr as *mut u8, buffer_length as usize)
-                        .to_vec()
+                let raw = unsafe {
+                    std::slice::from_raw_parts(buffer_ptr as *const u8, buffer_length as usize)
                 };
+                // rusty-teams patch: drop row padding and convert 2vuy/BGRA,
+                // so the receiver always gets `width * 2` byte YUYV rows.
+                let packed = if unsafe { CVPixelBufferIsPlanar(image_buffer) } == 0 {
+                    unsafe {
+                        pack_yuyv(
+                            CVPixelBufferGetPixelFormatType(image_buffer),
+                            CVPixelBufferGetWidth(image_buffer),
+                            CVPixelBufferGetHeight(image_buffer),
+                            CVPixelBufferGetBytesPerRow(image_buffer),
+                            raw,
+                        )
+                    }
+                } else {
+                    None
+                };
+                let buffer_as_vec = packed.unwrap_or_else(|| raw.to_vec());
 
                 unsafe { CVPixelBufferUnlockBaseAddress(image_buffer, 0) };
 
@@ -953,9 +1071,9 @@ mod internal {
         }
 
         pub fn supported_formats_raw(&self) -> Result<Vec<AVCaptureDeviceFormat>, NokhwaError> {
-            try_ns_arr_to_vec::<AVCaptureDeviceFormat, NokhwaError>(unsafe {
+            Ok(known_device_formats(unsafe {
                 msg_send![self.inner, formats]
-            })
+            }))
         }
 
         pub fn supported_formats(&self) -> Result<Vec<CameraFormat>, NokhwaError> {
@@ -1030,9 +1148,7 @@ mod internal {
         // thank you ffmpeg
         pub fn set_all(&mut self, descriptor: CameraFormat) -> Result<(), NokhwaError> {
             self.lock()?;
-            let format_list = try_ns_arr_to_vec::<AVCaptureDeviceFormat, NokhwaError>(unsafe {
-                msg_send![self.inner, formats]
-            })?;
+            let format_list = known_device_formats(unsafe { msg_send![self.inner, formats] });
             let format_description_sel = sel!(formatDescription);
 
             let mut selected_format: *mut Object = std::ptr::null_mut();
@@ -2468,3 +2584,68 @@ mod internal {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use crate::internal::*;
+
+// rusty-teams patch: tests for the format mapping and the YUYV packing.
+#[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
+mod tests {
+    use crate::internal::{pack_yuyv, raw_fcc_to_frameformat};
+    use nokhwa_core::types::FrameFormat;
+
+    fn fcc(code: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*code)
+    }
+
+    #[test]
+    fn common_camera_formats_are_known_and_arrive_as_yuyv() {
+        for code in [
+            b"BGRA", b"420v", b"420f", b"x420", b"2vuy", b"yuvs", b"jpeg", b"dmb1",
+        ] {
+            assert_eq!(
+                raw_fcc_to_frameformat(fcc(code)),
+                Some(FrameFormat::YUYV),
+                "{}",
+                String::from_utf8_lossy(code)
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_format_is_none_so_it_is_skipped() {
+        assert_eq!(raw_fcc_to_frameformat(fcc(b"avc1")), None);
+        assert_eq!(raw_fcc_to_frameformat(0), None);
+    }
+
+    #[test]
+    fn yuvs_rows_lose_their_padding() {
+        let data = [1, 2, 3, 4, 0, 0, 5, 6, 7, 8, 0, 0];
+        assert_eq!(
+            pack_yuyv(fcc(b"yuvs"), 2, 2, 6, &data),
+            Some(vec![1, 2, 3, 4, 5, 6, 7, 8])
+        );
+    }
+
+    #[test]
+    fn uyvy_is_reordered_to_yuyv() {
+        let data = [10, 20, 30, 40];
+        assert_eq!(
+            pack_yuyv(fcc(b"2vuy"), 2, 1, 4, &data),
+            Some(vec![20, 10, 40, 30])
+        );
+    }
+
+    #[test]
+    fn bgra_white_and_black_become_limited_range_yuyv() {
+        let white_black = [255, 255, 255, 255, 0, 0, 0, 255];
+        assert_eq!(
+            pack_yuyv(fcc(b"BGRA"), 2, 1, 8, &white_black),
+            Some(vec![235, 128, 16, 128])
+        );
+    }
+
+    #[test]
+    fn short_odd_or_unknown_buffers_fall_back_to_raw() {
+        assert_eq!(pack_yuyv(fcc(b"yuvs"), 2, 2, 4, &[0; 7]), None);
+        assert_eq!(pack_yuyv(fcc(b"yuvs"), 3, 1, 6, &[0; 6]), None);
+        assert_eq!(pack_yuyv(fcc(b"420v"), 2, 1, 4, &[0; 8]), None);
+    }
+}
