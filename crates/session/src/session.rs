@@ -13,6 +13,7 @@ use crate::events::TabControl;
 use crate::native::NativeHttp;
 use crate::request::{ApiResponse, Method, Outcome, Request, WireRequest, WireResult};
 use crate::scope::Scope;
+use crate::trace::{self, Phase, RequestTrace, seconds};
 use crate::transport::{CdpTransport, Transport};
 use crate::trusted_url::may_carry_credentials;
 
@@ -162,6 +163,25 @@ impl Session {
 
     /// Requests with credentials to a host outside [`crate::trusted_url::MICROSOFT_HOSTS`] answer status 0 and are never sent.
     pub async fn batch(&self, requests: &[Request], scope: &Scope) -> Result<Vec<ApiResponse>> {
+        self.batch_with(requests, scope, None).await
+    }
+
+    /// [`Session::batch`] that writes each attempt, token fetch, new connection and wait to `trace`.
+    pub async fn batch_traced(
+        &self,
+        requests: &[Request],
+        scope: &Scope,
+        trace: &RequestTrace,
+    ) -> Result<Vec<ApiResponse>> {
+        self.batch_with(requests, scope, Some(trace)).await
+    }
+
+    async fn batch_with(
+        &self,
+        requests: &[Request],
+        scope: &Scope,
+        trace: Option<&RequestTrace>,
+    ) -> Result<Vec<ApiResponse>> {
         let mut results: Vec<Option<ApiResponse>> = vec![None; requests.len()];
         let mut pending: Vec<usize> = Vec::with_capacity(requests.len());
         for (index, request) in requests.iter().enumerate() {
@@ -173,23 +193,52 @@ impl Session {
         }
         // A batch dropped during the reload wait must not leave every later request refreshing its token.
         let mut forced = ForcedRefresh::new(&self.force_refresh);
+        let cancellation = trace.map(RequestTrace::cancellation);
         for attempt in 0..=self.config.max_throttle_retries {
             if pending.is_empty() {
                 break;
             }
             let batch: Vec<&Request> = pending.iter().map(|&index| &requests[index]).collect();
-            let answers = self.run_with_fresh_token(&batch, scope).await?;
+            if let Some(trace) = trace {
+                trace.begin(attempt + 1);
+            }
+            let outcome = trace::attempt(trace, self.run_with_fresh_token(&batch, scope)).await;
+            let (answers, path) = match outcome {
+                Ok(done) => done,
+                Err(error) => {
+                    if let Some(trace) = trace {
+                        trace.failed();
+                    }
+                    if let Some(cancellation) = cancellation {
+                        cancellation.done();
+                    }
+                    return Err(error);
+                }
+            };
+            if let Some(trace) = trace {
+                let statuses: Vec<u16> = answers.iter().map(|answer| answer.status).collect();
+                trace.finish(&statuses, path == Path::Page);
+                trace.set_phase(Phase::RetryWait);
+            }
             let unauthorized_first_try =
                 attempt == 0 && answers.iter().any(|answer| answer.status == 401);
             if unauthorized_first_try {
                 // A CAE-revoked token stays unexpired in the app cache, so only a refresh-token grant replaces it.
                 forced.arm();
+                if let Some(trace) = trace {
+                    trace.record(format!(
+                        "401: reload + {} s",
+                        seconds(self.config.unauthorized_reload_wait)
+                    ));
+                }
                 self.reload_all().await;
                 sleep(self.config.unauthorized_reload_wait).await;
                 self.drop_all().await;
             }
             let mut retry = Vec::new();
+            let mut throttled_any = false;
             for (&index, answer) in pending.iter().zip(answers) {
+                throttled_any |= answer.status == 429;
                 let throttled = answer.status == 429 || (attempt == 0 && answer.status == 401);
                 results[index] = Some(answer);
                 if throttled {
@@ -212,9 +261,21 @@ impl Session {
                     )
                 })
                 .max()
-                .unwrap_or_default();
-            sleep(wait.min(self.config.max_retry_wait)).await;
+                .unwrap_or_default()
+                .min(self.config.max_retry_wait);
+            if let Some(trace) = trace {
+                let why = if throttled_any {
+                    "429: wait"
+                } else {
+                    "retry wait"
+                };
+                trace.record(format!("{why} {} s", seconds(wait)));
+            }
+            sleep(wait).await;
             pending = retry;
+        }
+        if let Some(cancellation) = cancellation {
+            cancellation.done();
         }
         Ok(results.into_iter().flatten().collect())
     }
@@ -236,7 +297,7 @@ impl Session {
         &self,
         requests: &[&Request],
         scope: &Scope,
-    ) -> Result<Vec<ApiResponse>> {
+    ) -> Result<(Vec<ApiResponse>, Path)> {
         let results = self.find_token_and_run(requests, scope).await?;
         self.no_token_until
             .lock()
@@ -249,7 +310,7 @@ impl Session {
         &self,
         requests: &[&Request],
         scope: &Scope,
-    ) -> Result<Vec<ApiResponse>> {
+    ) -> Result<(Vec<ApiResponse>, Path)> {
         if let Some(native) = &self.native
             && let Some(results) = native
                 .run(
@@ -260,11 +321,14 @@ impl Session {
                 )
                 .await
         {
-            return Ok(results);
+            return Ok((results, Path::Native));
+        }
+        if let Some(trace) = trace::current() {
+            trace.set_phase(Phase::Page);
         }
         let mut search = TokenSearch::default();
         if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await? {
-            return Ok(results);
+            return Ok((results, Path::Page));
         }
         if search.ungranted.len() == App::ALL.len() {
             return Err(Error::LoginRequired(format!(
@@ -293,7 +357,7 @@ impl Session {
                     // The caller ahead of us may have found the token.
                     if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await?
                     {
-                        return Ok(results);
+                        return Ok((results, Path::Page));
                     }
                     turn
                 }
@@ -312,7 +376,7 @@ impl Session {
                     self.drop_all().await;
                     if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await?
                     {
-                        return Ok(results);
+                        return Ok((results, Path::Page));
                     }
                 }
                 self.no_token_until.lock().unwrap().insert(
@@ -487,6 +551,13 @@ impl Session {
             let _ = self.transport.wake(app).await;
         }
     }
+}
+
+/// Which way an attempt went out: from Rust or through the app page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Path {
+    Native,
+    Page,
 }
 
 /// The session-wide forced token refresh one batch sets for its 401 retry; lifted on every exit, drop included.
@@ -675,6 +746,67 @@ mod tests {
         let expressions = tab.expressions();
         assert_eq!(expressions.len(), 2);
         assert!(!forced_in(&expressions[1]), "the next request still forces");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_traced_batch_records_each_attempt_and_every_wait() {
+        let tab = ScriptedTab::answering(vec![
+            page_result(401, None),
+            page_result(429, Some("3")),
+            page_result(201, None),
+        ]);
+        let session = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let (trace, lines) = crate::trace::collecting("POST epconv");
+        let answers = session
+            .batch_traced(
+                &[Request::get("https://graph.microsoft.com/v1.0/me")],
+                &Scope::graph("User.Read"),
+                &trace,
+            )
+            .await
+            .unwrap();
+        assert_eq!(answers[0].status, 201);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            vec![
+                "POST epconv attempt 1 HTTP 401 in 0 ms, token and request in page",
+                "POST epconv 401: reload + 5 s",
+                "POST epconv retry wait 2 s",
+                "POST epconv attempt 2 HTTP 429 in 0 ms, token and request in page",
+                "POST epconv 429: wait 3 s",
+                "POST epconv attempt 3 HTTP 201 in 0 ms, token and request in page",
+            ]
+        );
+        let expressions = tab.expressions();
+        assert!(forced_in(&expressions[1]));
+        assert!(!forced_in(&expressions[2]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_traced_batch_says_how_long_it_waited() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let (trace, lines) = crate::trace::collecting("POST epconv");
+        let request = [Request::get("https://graph.microsoft.com/v1.0/me")];
+        let scope = Scope::graph("User.Read");
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(4500),
+            session.batch_traced(&request, &scope, &trace),
+        )
+        .await;
+        assert!(dropped.is_err(), "the page never answers");
+        assert_eq!(
+            *lines.lock().unwrap(),
+            vec![
+                "POST epconv attempt 1 pending 2000 ms, in page",
+                "POST epconv attempt 1 pending 4000 ms, in page",
+                "POST epconv attempt 1 cancelled after 4500 ms, in page",
+            ]
+        );
     }
 
     #[test]

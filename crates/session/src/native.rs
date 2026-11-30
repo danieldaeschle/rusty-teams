@@ -11,6 +11,7 @@ use crate::app::{App, is_on_origin};
 use crate::request::{ApiResponse, Method, Request};
 use crate::scope::Scope;
 use crate::session::Session;
+use crate::trace::{Phase, TimedConnectLayer, TimedResolver, current};
 
 const TOKEN_BODY: &str = "return token;";
 const CONCURRENCY: usize = 6;
@@ -48,7 +49,12 @@ pub(crate) struct NativeHttp {
 impl NativeHttp {
     pub(crate) fn new(timeout: Duration, max_bytes: u64) -> Option<Self> {
         ensure_crypto_provider();
-        let client = reqwest::Client::builder().timeout(timeout).build().ok()?;
+        let client = reqwest::Client::builder()
+            .timeout(timeout)
+            .dns_resolver(std::sync::Arc::new(TimedResolver))
+            .connector_layer(TimedConnectLayer)
+            .build()
+            .ok()?;
         Some(NativeHttp {
             client,
             tokens: Mutex::new(HashMap::new()),
@@ -85,6 +91,9 @@ impl NativeHttp {
         } else {
             Some(self.token(session, scope, force_refresh).await?)
         };
+        if let Some(trace) = current() {
+            trace.set_phase(Phase::Answer);
+        }
         let mut answers = Vec::with_capacity(requests.len());
         for chunk in requests.chunks(CONCURRENCY) {
             let mut pending = Vec::with_capacity(chunk.len());
@@ -105,9 +114,14 @@ impl NativeHttp {
         scope: &Scope,
         force_refresh: bool,
     ) -> Option<(App, String)> {
+        let trace = current();
         if !force_refresh && let Some(held) = self.held(scope) {
+            if let Some(trace) = &trace {
+                trace.token("token cached".into());
+            }
             return Some(held);
         }
+        let started = tokio::time::Instant::now();
         for app in App::ALL {
             let Ok(Value::String(token)) = session
                 .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
@@ -124,6 +138,14 @@ impl NativeHttp {
                     usable_until,
                 },
             );
+            if let Some(trace) = &trace {
+                let how = if force_refresh {
+                    "token refreshed (forced) in"
+                } else {
+                    "token from page in"
+                };
+                trace.token(format!("{how} {} ms", started.elapsed().as_millis()));
+            }
             return Some((app, token));
         }
         None

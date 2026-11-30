@@ -15,6 +15,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
+tower-layer = "0.3"
+tower-service = "0.3"
 url.workspace = true
 
 [dev-dependencies]
