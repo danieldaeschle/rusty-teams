@@ -122,7 +122,7 @@ pub struct CalendarEvent {
     pub reminders: Vec<u32>,
     /// Google `source` title + URL (View source).
     pub source_link: Option<(String, String)>,
-    /// Google `htmlLink` â€” open in Google Calendar.
+    /// Google `htmlLink` — open in Google Calendar.
     pub web_link: Option<String>,
     /// Display name of the calendar that owns the event (Google).
     pub calendar_name: Option<String>,
@@ -549,7 +549,7 @@ pub fn truncate_preview(preview: &str) -> String {
         return trimmed.to_owned();
     }
     let mut cut: String = trimmed.chars().take(MAX_CHARS).collect();
-    cut.push('â€¦');
+    cut.push('…');
     cut
 }
 
