@@ -1011,7 +1011,9 @@ async fn drive(
     if meeting_chat.is_none() {
         meeting_chat = people_thread;
     }
-    let mut start_camera_pending = options.start_camera;
+    // A failed setup preview leaves the button off, so the video call queues nothing.
+    let mut start_camera_pending =
+        queued_camera_holds(options.start_camera, local_video.camera_previewing());
     let mut share_pending: Option<ShareSource> = None;
     let mut portal_pending: Option<ShareKind> = None;
     let mut glare_resend: Option<GlareResend> = None;
@@ -1022,6 +1024,9 @@ async fn drive(
     let mut echo_add_pending = false;
     loop {
         let possible = video_possible(remote_set, layout, negotiator.path());
+        // Whatever stopped the preview also turned the button off: drop the queued start.
+        start_camera_pending =
+            queued_camera_holds(start_camera_pending, local_video.camera_previewing());
         if camera_may_start(start_camera_pending, next.is_some(), possible) {
             start_camera_pending = false;
             control.defer(CallCommand::SetCamera(true));
@@ -1205,6 +1210,7 @@ async fn drive(
                 )
                 .await;
                 if pending.is_none() {
+                    start_camera_pending = false;
                     drop_local_media(&mut local_video, control);
                 }
                 next = pending.or(next);
@@ -1385,6 +1391,7 @@ async fn drive(
                                         } else if upgrade {
                                             let pending = escalate(&factory, &grant, options, outgoing_track(software_audio.as_ref(), &track), &remote, &links, &media_leg_id, &media_links, &mut negotiator, live, timeline).await;
                                             if pending.is_none() {
+                                                start_camera_pending = false;
                                                 drop_local_media(&mut local_video, control);
                                             }
                                             next = pending.or(next);
@@ -1421,6 +1428,7 @@ async fn drive(
                                         pending.session.peer.close();
                                     }
                                     if layout == Layout::OneToOne {
+                                        start_camera_pending = false;
                                         drop_local_media(&mut local_video, control);
                                     }
                                     timeline.record("escalation answer rejected", error.to_string());
@@ -1878,6 +1886,7 @@ async fn drive(
                                 pending.session.peer.close();
                             }
                             if layout == Layout::OneToOne {
+                                start_camera_pending = false;
                                 drop_local_media(&mut local_video, control);
                             }
                             timeline.record("escalation failed", "offer rejected, staying on the old peer connection");
@@ -2152,33 +2161,36 @@ async fn drive(
                 }
                 Some(CallCommand::SetCamera(on)) => {
                     let direct = layout == Layout::OneToOne && negotiator.path() != MediaPath::Mixer;
-                    if on && next.is_some() {
-                        let first = !start_camera_pending;
-                        start_camera_pending = true;
-                        if local_video.is_available()
-                            && !local_video.camera_on()
-                            && !local_video.camera_previewing()
-                            && let Err(error) = local_video.preview_camera(&camera_choice)
-                        {
-                            control.send(CallUpdate::Notice(notice_with_detail(CAMERA_START_NOTICE, error)));
-                        }
-                        if first {
-                            control.send(CallUpdate::Camera(true));
-                        }
-                    } else if !remote_set || (on && !video_possible(remote_set, layout, negotiator.path())) {
-                        if remote_set && next.is_none() && negotiator.begin_conference_upgrade() {
+                    let waits = camera_waits(on, remote_set, next.is_some());
+                    let capture_ready = waits && preview_waiting_camera(&mut local_video, &camera_choice, control);
+                    start_camera_pending = camera_pending_after(on, waits, capture_ready);
+                    if let Some(shown) = waiting_camera_button(waits, capture_ready) {
+                        control.send(CallUpdate::Camera(shown));
+                    } else if !remote_set {
+                        control.send(CallUpdate::Camera(false));
+                    } else if on && !video_possible(remote_set, layout, negotiator.path()) {
+                        if next.is_none() && negotiator.begin_conference_upgrade() {
                             let pending = escalate(&factory, &grant, options, outgoing_track(software_audio.as_ref(), &track), &remote, &links, &media_leg_id, &media_links, &mut negotiator, live, timeline).await;
                             next = pending.or(next);
                         }
-                        if remote_set && on && next.is_some() {
-                            start_camera_pending = true;
+                        // The upgrade queues the camera like a call still connecting: preview and
+                        // button on, so the user can still turn it off before it sends.
+                        if next.is_some() {
+                            let capture_ready = preview_waiting_camera(&mut local_video, &camera_choice, control);
+                            start_camera_pending = camera_pending_after(on, true, capture_ready);
+                            if let Some(shown) = waiting_camera_button(true, capture_ready) {
+                                control.send(CallUpdate::Camera(shown));
+                            }
                         }
                         control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
                     } else if on && consent_pending {
+                        drop_camera_preview(&mut local_video, control);
                         control.send(CallUpdate::Notice(CONSENT_FIRST_NOTICE.into()));
                     } else if local_hold {
+                        drop_camera_preview(&mut local_video, control);
                         control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
                     } else if on && direct && (same_peer.is_some() || glare_resend.is_some()) {
+                        drop_camera_preview(&mut local_video, control);
                         control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
                     } else if on {
                         let started = start_camera_line(&mut local_video, &current.peer, direct.then_some(direct_video_mid.as_deref()).flatten(), &camera_choice);
@@ -2210,7 +2222,10 @@ async fn drive(
                                     timeline,
                                 );
                             }
-                            Err(error) => control.send(CallUpdate::Notice(notice_with_detail(CAMERA_START_NOTICE, error))),
+                            Err(error) => {
+                                drop_camera_preview(&mut local_video, control);
+                                control.send(CallUpdate::Notice(notice_with_detail(CAMERA_START_NOTICE, error)));
+                            }
                         }
                     } else if direct && (same_peer.is_some() || glare_resend.is_some()) {
                         control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
@@ -3013,6 +3028,7 @@ async fn drive(
                     if negotiator.begin_conference_upgrade() {
                         let pending = escalate(&factory, &grant, options, outgoing_track(software_audio.as_ref(), &track), &remote, &links, &media_leg_id, &media_links, &mut negotiator, live, timeline).await;
                         if pending.is_none() {
+                            start_camera_pending = false;
                             drop_local_media(&mut local_video, control);
                         }
                         next = pending.or(next);
@@ -3181,6 +3197,63 @@ mod tests {
         assert!(!camera_may_start(true, true, true));
         assert!(!camera_may_start(false, false, true));
         assert!(!camera_may_start(true, false, false));
+    }
+
+    #[test]
+    fn a_camera_turned_on_before_media_connects_waits_for_it() {
+        assert!(camera_waits(true, false, false));
+        assert!(camera_waits(true, true, true));
+        assert!(!camera_waits(true, true, false));
+        assert!(!camera_waits(false, false, false));
+        assert!(!camera_waits(false, true, true));
+    }
+
+    #[test]
+    fn a_camera_turned_off_or_without_a_picture_is_never_left_waiting() {
+        // On while ringing with a working preview: it waits for media.
+        assert!(camera_pending_after(true, true, true));
+        // On while ringing but the camera is busy: nothing waits, the button shows off.
+        assert!(!camera_pending_after(true, true, false));
+        // Off while a peer escalation runs clears the wait, so the camera never starts later.
+        assert!(!camera_pending_after(
+            false,
+            camera_waits(false, true, true),
+            false
+        ));
+        assert!(!camera_pending_after(false, false, true));
+        // On once media runs goes straight to the camera line.
+        assert!(!camera_pending_after(true, false, true));
+    }
+
+    #[test]
+    fn the_camera_button_follows_the_capture_while_the_camera_waits() {
+        // A video call whose first preview failed waits with the button off. The user
+        // clicks the camera while ringing and the preview now runs: the button shows on,
+        // so the next click turns it off.
+        assert_eq!(waiting_camera_button(true, true), Some(true));
+        assert_eq!(waiting_camera_button(true, false), Some(false));
+        // Not waiting: the camera line branches set the button.
+        assert_eq!(waiting_camera_button(false, true), None);
+        assert_eq!(waiting_camera_button(false, false), None);
+    }
+
+    #[test]
+    fn a_queued_camera_starts_only_while_its_preview_runs() {
+        // A video call with a running preview starts its camera once media is connected.
+        assert!(camera_may_start(
+            queued_camera_holds(true, true),
+            false,
+            true
+        ));
+        // The preview stopped (device change failed) or never ran (setup preview failed):
+        // the button shows off, so nothing is queued and nothing starts.
+        assert!(!queued_camera_holds(true, false));
+        assert!(!camera_may_start(
+            queued_camera_holds(true, false),
+            false,
+            true
+        ));
+        assert!(!queued_camera_holds(false, true));
     }
 
     #[test]
