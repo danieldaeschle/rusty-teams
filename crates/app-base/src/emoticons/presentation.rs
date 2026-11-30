@@ -203,6 +203,14 @@ mod tests {
         assert_eq!(emoji_presentation("\u{270C}"), "\u{270C}\u{FE0F}");
         assert_eq!(emoji_presentation("\u{2600}"), "\u{2600}\u{FE0F}");
         assert_eq!(emoji_presentation("\u{1F5E8}"), "\u{1F5E8}\u{FE0F}");
+        assert_eq!(
+            emoji_presentation("\u{2764}\u{200D}\u{1F525}"),
+            "\u{2764}\u{FE0F}\u{200D}\u{1F525}"
+        );
+        assert_eq!(
+            emoji_presentation("\u{1F3F3}\u{200D}\u{1F308}"),
+            "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}"
+        );
     }
 
     #[test]
