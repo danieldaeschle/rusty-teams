@@ -40,6 +40,37 @@ pub(super) fn camera_pending_after(on: bool, waits: bool, capture_ready: bool) -
     on && waits && capture_ready
 }
 
+/// What the camera button shows after a toggle that waits for media: what the capture does.
+/// `None` when the toggle does not wait and the camera line branches set the button.
+pub(super) fn waiting_camera_button(waits: bool, capture_ready: bool) -> Option<bool> {
+    waits.then_some(capture_ready)
+}
+
+/// Starts the local preview for a camera that waits for media. Returns whether the camera
+/// shows a picture; only then may the start wait.
+pub(super) fn preview_waiting_camera(
+    local_video: &mut LocalVideo,
+    choice: &DeviceChoice,
+    control: &CallControl,
+) -> bool {
+    if local_video.camera_on() || local_video.camera_previewing() {
+        return true;
+    }
+    if !local_video.is_available() {
+        return false;
+    }
+    match local_video.preview_camera(choice) {
+        Ok(()) => true,
+        Err(error) => {
+            control.send(CallUpdate::Notice(notice_with_detail(
+                CAMERA_START_NOTICE,
+                error,
+            )));
+            false
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn start_escalation(
     factory: &PeerConnectionFactory,
