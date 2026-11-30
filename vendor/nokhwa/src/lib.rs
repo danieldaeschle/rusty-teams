@@ -1,6 +1,8 @@
 #![deny(clippy::pedantic)]
 #![warn(clippy::all)]
 #![allow(clippy::module_name_repetitions)]
+// rusty-teams patch: path dependencies do not cap lints; keep upstream quiet.
+#![allow(warnings, clippy::all, clippy::pedantic)]
 /*
  * Copyright 2022 l1npengtul <l1npengtul@protonmail.com> / The Nokhwa Contributors
  *

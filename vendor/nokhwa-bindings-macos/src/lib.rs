@@ -570,9 +570,12 @@ mod internal {
                 } else {
                     None
                 };
-                let buffer_as_vec = packed.unwrap_or_else(|| raw.to_vec());
-
                 unsafe { CVPixelBufferUnlockBaseAddress(image_buffer, 0) };
+                // rusty-teams patch: the receiver reads every frame as YUYV.
+                // A frame in another layout would show as noise, so drop it.
+                let Some(buffer_as_vec) = packed else {
+                    return;
+                };
 
                 // CMSampleBufferGetPresentationTimeStamp returns the sensor
                 // capture instant on a monotonic clock (mach_absolute_time
@@ -607,15 +610,14 @@ mod internal {
                 // AAAAAAAAAAAAAAAAAAAAAAAAA
                 // https://c.tenor.com/0e_zWtFLOzQAAAAC/needy-streamer-overload-needy-girl-overdose.gif
                 let bufferlck_cv: *const c_void = unsafe { msg_send![this, bufferPtr] };
-                let buffer_sndr = unsafe {
+                // rusty-teams patch: the callback only borrows the sender.
+                // Upstream dropped the Arc when `send` failed, one reference
+                // per failed frame, until the sender was freed under its owner.
+                let buffer_sndr = std::mem::ManuallyDrop::new(unsafe {
                     let ptr = bufferlck_cv.cast::<Sender<(Vec<u8>, FrameFormat, Option<Duration>)>>();
                     Arc::from_raw(ptr)
-                };
-                if let Err(_) = buffer_sndr.send((buffer_as_vec, FrameFormat::GRAY, capture_ts)) {
-                    // FIXME: dont, what the fuck???
-                    return;
-                }
-                std::mem::forget(buffer_sndr);
+                });
+                let _ = buffer_sndr.send((buffer_as_vec, FrameFormat::GRAY, capture_ts));
             }
 
             #[allow(non_snake_case)]
@@ -1154,7 +1156,11 @@ mod internal {
             let mut selected_format: *mut Object = std::ptr::null_mut();
             let mut selected_range: *mut Object = std::ptr::null_mut();
 
-            for format in format_list {
+            // rusty-teams patch: take the frame rate range from the format
+            // that is set. Upstream could pair a range of one format with
+            // another format of the same size, which AVFoundation rejects
+            // with an exception.
+            'formats: for format in format_list {
                 let format_desc_ref: CMFormatDescriptionRef =
                     unsafe { msg_send![format.internal, performSelector: format_description_sel] };
                 let dimensions = unsafe { CMVideoFormatDescriptionGetDimensions(format_desc_ref) };
@@ -1162,16 +1168,15 @@ mod internal {
                 if dimensions.height == descriptor.resolution().height() as i32
                     && dimensions.width == descriptor.resolution().width() as i32
                 {
-                    selected_format = format.internal;
-
                     for range in ns_arr_to_vec::<AVFrameRateRange>(unsafe {
                         msg_send![format.internal, videoSupportedFrameRateRanges]
                     }) {
                         let max_fps: f64 = unsafe { msg_send![range.inner, maxFrameRate] };
                         // Older Apple cameras (i.e. iMac 2013) return 29.97000002997 as FPS.
                         if (f64::from(descriptor.frame_rate()) - max_fps).abs() < 0.999 {
+                            selected_format = format.internal;
                             selected_range = range.inner;
-                            break;
+                            break 'formats;
                         }
                     }
                 }
