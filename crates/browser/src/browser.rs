@@ -627,6 +627,7 @@ impl Browser {
         targets::parse_version(&response.body).ok()
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) async fn devtools_url(&self) -> Option<String> {
         self.version()
             .await
