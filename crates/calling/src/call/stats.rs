@@ -61,7 +61,9 @@ impl IntervalLevel {
         let (before, now) = (before?, now?);
         let energy = now.energy - before.energy;
         let duration = now.duration - before.duration;
-        if duration <= 0.0 || energy < 0.0 || !energy.is_finite() {
+        // Written so NaN fails the test too: every comparison with NaN is false.
+        let usable = duration > 0.0 && duration.is_finite() && energy >= 0.0 && energy.is_finite();
+        if !usable {
             return None;
         }
         Some((energy / duration).sqrt().clamp(0.0, 1.0))
@@ -331,6 +333,23 @@ mod tests {
         );
         let rms = level.level(reading(0.1 + 2.0 * 0.09, 8.0), 0.0);
         assert!((rms - 0.3).abs() < 1e-9, "{rms}");
+    }
+
+    #[test]
+    fn counters_that_are_not_numbers_keep_the_snapshot() {
+        let mut level = IntervalLevel::default();
+        level.level(reading(0.0, 0.0), 0.0);
+        assert_eq!(level.level(reading(0.5, f64::NAN), 0.25), 0.25, "duration");
+        let mut level = IntervalLevel::default();
+        level.level(reading(0.0, 0.0), 0.0);
+        assert_eq!(level.level(reading(f64::NAN, 2.0), 0.25), 0.25, "energy");
+        let mut level = IntervalLevel::default();
+        level.level(reading(0.0, 0.0), 0.0);
+        assert_eq!(
+            level.level(reading(0.5, f64::INFINITY), 0.25),
+            0.25,
+            "endless duration"
+        );
     }
 
     fn streams(readings: &[(&str, f64, f64)]) -> Vec<(String, SourceEnergy)> {
