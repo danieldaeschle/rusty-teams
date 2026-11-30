@@ -1022,64 +1022,96 @@ impl SidebarView {
             })
             .group_hover(row_group.clone(), |time| time.invisible())
             .child(item.time_label.clone());
-        let preview_color = if matches!(item.preview, Preview::Typing(_)) {
-            theme::accent_text()
-        } else if unread {
-            theme::text_strong()
-        } else {
-            theme::text_muted()
-        };
-        let preview = match (proposal_agent, local_preview) {
-            (Some(agent), _) => Some(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_size(px(12.5))
-                    .text_color(theme::accent_text())
-                    .child(div().truncate().child(format!("Proposal from {agent}"))),
-            ),
-            (None, Some(local)) => Some(local_preview_row(local, preview_color)),
-            (None, None) => preview_text(&item.preview).map(|(text, italic)| {
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .gap(px(4.))
-                    .items_center()
-                    .text_size(px(12.5))
-                    .when(italic, |preview| preview.italic())
-                    .text_color(preview_color)
-                    .child(div().truncate().child(text))
-            }),
-        };
-        let tooltip = compact.then(|| match (proposal_agent, local_preview) {
-            (Some(agent), _) => Some(format!("Proposal from {agent}")),
-            (_, Some(LocalPreview::Draft(text))) => Some(format!("{} {text}", tr("sidebar.draft_prefix"))),
-            (_, Some(LocalPreview::NotSent)) => Some(tr("sidebar.not_sent")),
-            _ => preview_text(&item.preview).map(|(text, _)| text),
-        }).flatten();
+        let tooltip = compact
+            .then(|| match (proposal_agent, local_preview) {
+                (Some(agent), _) => Some(format!("Proposal from {agent}")),
+                (_, Some(LocalPreview::Draft(text))) => {
+                    Some(format!("{} {text}", tr("sidebar.draft_prefix")))
+                }
+                (_, Some(LocalPreview::NotSent)) => Some(tr("sidebar.not_sent")),
+                _ => preview_text(&item.preview).map(|(text, _)| text),
+            })
+            .flatten();
         let marker = match proposal_agent {
-                        Some(_) => Some(
-                            div()
-                                .size(px(PROPOSAL_DOT_SIZE))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(theme::accent())
-                                .into_any_element(),
-                        ),
-                        None => unread_marker(item.unread, item.muted)
-                            .map(IntoElement::into_any_element),
-                    };
-        let title = h_flex().flex_1().min_w_0().gap(px(8.)).items_baseline().child(name).child(time);
+            Some(_) => Some(
+                div()
+                    .size(px(PROPOSAL_DOT_SIZE))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(theme::accent())
+                    .into_any_element(),
+            ),
+            None => unread_marker(item.unread, item.muted).map(IntoElement::into_any_element),
+        };
+        let title = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(8.))
+            .items_baseline()
+            .child(name)
+            .child(time);
         let lines = if compact {
-            h_flex().flex_1().min_w_0().gap(px(8.)).items_center()
-                .child(title).children(importance_marker(item.importance)).children(marker).into_any_element()
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(8.))
+                .items_center()
+                .child(title)
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .items_center()
+                        .group_hover(row_group.clone(), |markers| markers.invisible())
+                        .children(importance_marker(item.importance))
+                        .children(marker),
+                )
+                .into_any_element()
         } else {
-            v_flex().flex_1().min_w_0().gap(px(2.)).child(title)
-                .child(h_flex().h(px(18.)).gap(px(8.)).items_center()
-                    .child(preview.unwrap_or_else(|| div().flex_1()))
-                    .children(importance_marker(item.importance)).children(marker))
+            let preview_color = if matches!(item.preview, Preview::Typing(_)) {
+                theme::accent_text()
+            } else if unread {
+                theme::text_strong()
+            } else {
+                theme::text_muted()
+            };
+            let preview = match (proposal_agent, local_preview) {
+                (Some(agent), _) => Some(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_size(px(12.5))
+                        .text_color(theme::accent_text())
+                        .child(div().truncate().child(format!("Proposal from {agent}"))),
+                ),
+                (None, Some(local)) => Some(local_preview_row(local, preview_color)),
+                (None, None) => preview_text(&item.preview).map(|(text, italic)| {
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .gap(px(4.))
+                        .items_center()
+                        .text_size(px(12.5))
+                        .when(italic, |preview| preview.italic())
+                        .text_color(preview_color)
+                        .child(div().truncate().child(text))
+                }),
+            };
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(title)
+                .child(
+                    h_flex()
+                        .h(px(18.))
+                        .gap(px(8.))
+                        .items_center()
+                        .child(preview.unwrap_or_else(|| div().flex_1()))
+                        .children(importance_marker(item.importance))
+                        .children(marker),
+                )
                 .into_any_element()
         };
         let state = self.state.clone();
@@ -1152,7 +1184,9 @@ impl SidebarView {
             })
             .child(avatar)
             .child(lines)
-            .when_some(tooltip, |row, text| row.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx)))
+            .when_some(tooltip, |row, text| {
+                row.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+            })
             .child(more_button)
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
@@ -1229,7 +1263,8 @@ impl SidebarView {
         let mut list = v_flex().w_full().pb(px(12.));
         let mut skipped_height = 0.;
         let mut others_end = None;
-        let compact = self.state.read(cx).account_chat_settings().message_density == teams_core::MessageDensity::Compact;
+        let compact = self.state.read(cx).account_chat_settings().message_density
+            == teams_core::MessageDensity::Compact;
         let row_height = chat_row_height(compact);
         let directory_state = self.state.clone();
         if drafting {
