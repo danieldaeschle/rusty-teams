@@ -67,7 +67,7 @@ overrides:
       - libxrandr2
       - xdg-desktop-portal
     suggests:
-      - chromium | google-chrome-stable | firefox | firefox-esr
+      - chromium | google-chrome-stable | microsoft-edge-stable | firefox | firefox-esr
   rpm:
     # Soname provides rather than package names, so the same requirements resolve on Fedora/RHEL
     # (libxkbcommon-x11, libX11, ...) and openSUSE (libxkbcommon-x11-0, libX11-6, ...).
