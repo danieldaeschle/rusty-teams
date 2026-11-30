@@ -867,7 +867,7 @@ pub(super) async fn on_command(
                     )
                     .await;
                 if result.is_err() {
-                    return Ok(DriveStep::Stop);
+                    break;
                 }
             }
             report_organizer_result(
@@ -1015,7 +1015,7 @@ pub(super) async fn on_command(
                         .map(|()| 200),
                 };
                 if result.is_err() {
-                    return Ok(DriveStep::Stop);
+                    break;
                 }
             }
             let notice = if modality == Modality::Mic {
