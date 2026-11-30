@@ -1,0 +1,813 @@
+use super::*;
+
+use super::BULLETS;
+use super::shortcuts::fence_language;
+
+use std::ops::Range;
+
+use crate::table::{TABLE_MARK, Table};
+
+pub(super) fn overlaps(left: &Range<usize>, right: &Range<usize>) -> bool {
+    left.start < right.end && right.start < left.end
+}
+
+pub(super) fn bullet_marker(depth: u8) -> String {
+    format!("{} ", BULLETS[depth as usize % BULLETS.len()])
+}
+
+pub(super) fn marker_text(kind: &LineKind, number: u32) -> String {
+    match kind {
+        LineKind::Bullet(depth) => bullet_marker(*depth),
+        LineKind::Numbered(_) => format!("{number}. "),
+        LineKind::Text
+        | LineKind::Indent(_)
+        | LineKind::Quote
+        | LineKind::Code(_)
+        | LineKind::Heading(_)
+        | LineKind::Table(_)
+        | LineKind::Rule => String::new(),
+    }
+}
+
+pub(super) fn marker_len(kind: &LineKind, line: &str) -> usize {
+    match kind {
+        LineKind::Bullet(depth) => {
+            let marker = bullet_marker(*depth);
+            if line.starts_with(&marker) {
+                marker.len()
+            } else {
+                0
+            }
+        }
+        LineKind::Numbered(_) => numbered_marker(line).map_or(0, |(length, _)| length),
+        LineKind::Code(_) if line.starts_with(CODE_HEADER_MARK) => CODE_HEADER_MARK.len_utf8(),
+        _ => 0,
+    }
+}
+
+/// Byte length and number of a `1. ` marker.
+pub(super) fn numbered_marker(line: &str) -> Option<(usize, u32)> {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 || digits > 9 || !line[digits..].starts_with(". ") {
+        return None;
+    }
+    Some((digits + 2, line[..digits].parse().ok()?))
+}
+
+impl Draft {
+    pub fn line_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges = Vec::with_capacity(self.lines.len());
+        let mut start = 0;
+        for (index, _) in self.text.match_indices('\n') {
+            ranges.push(start..index);
+            start = index + 1;
+        }
+        ranges.push(start..self.text.len());
+        ranges
+    }
+    pub fn line_at(&self, offset: usize) -> usize {
+        let offset = offset.min(self.text.len());
+        self.text.as_bytes()[..offset]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count()
+    }
+    pub fn marker_range(&self, index: usize) -> Range<usize> {
+        let line = self.line_ranges()[index].clone();
+        let length = marker_len(&self.lines[index], &self.text[line.clone()]);
+        line.start..line.start + length
+    }
+    pub fn content_range(&self, index: usize) -> Range<usize> {
+        let line = self.line_ranges()[index].clone();
+        self.marker_range(index).end..line.end
+    }
+    /// Inside a code block line, or strictly inside inline code.
+    pub fn in_code(&self, offset: usize) -> bool {
+        matches!(self.lines[self.line_at(offset)], LineKind::Code(_))
+            || self.marks.iter().any(|mark| {
+                mark.kind == MarkKind::Code && mark.range.start < offset && offset < mark.range.end
+            })
+    }
+    /// A line the selection only touches at its start does not count.
+    pub(super) fn selected_lines(&self, range: &Range<usize>) -> std::ops::RangeInclusive<usize> {
+        let first = self.line_at(range.start);
+        let mut last = self.line_at(range.end);
+        if last > first && self.line_ranges()[last].start == range.end {
+            last -= 1;
+        }
+        first..=last
+    }
+    pub fn line_state(&self, range: Range<usize>, kind: &LineKind) -> FormatState {
+        let lines = self.selected_lines(&range);
+        let count = lines.clone().count();
+        let matching = lines
+            .filter(|index| self.lines[*index].same_format(kind))
+            .count();
+        match matching {
+            0 => FormatState::Off,
+            matching if matching == count => FormatState::On,
+            _ => FormatState::Mixed,
+        }
+    }
+    /// Enter (or Shift+Enter) inside a list, quote or code block, or after a ``` fence.
+    /// `None` leaves the key to the caller: send, or a plain newline.
+    pub fn break_line(&mut self, cursor: usize, shift: bool) -> Option<usize> {
+        self.journal = Journal::default();
+        let index = self.line_at(cursor);
+        let kind = self.lines[index].clone();
+        let content = self.content_range(index);
+        let cursor = cursor.max(content.start);
+        match kind {
+            LineKind::Text => {
+                let language = fence_language(&self.text[content.clone()])?;
+                self.splice(content.clone(), "", &[]);
+                let cursor =
+                    self.set_line_kind(index, LineKind::Code(language), None, content.start);
+                Some(self.repair(cursor))
+            }
+            LineKind::Heading(_) | LineKind::Table(_) | LineKind::Rule => None,
+            LineKind::Indent(_) if !shift => None,
+            LineKind::Indent(_) => {
+                self.splice(cursor..cursor, "\n", &[]);
+                self.lines[index + 1] = kind;
+                Some(cursor + 1)
+            }
+            LineKind::Quote if content.is_empty() && !shift => {
+                self.lines[index] = LineKind::Text;
+                Some(cursor)
+            }
+            LineKind::Quote => {
+                self.splice(cursor..cursor, "\n", &[]);
+                self.lines[index] = LineKind::Quote;
+                self.lines[index + 1] = LineKind::Quote;
+                Some(cursor + 1)
+            }
+            LineKind::Code(_) => {
+                // The third Enter leaves: two empty lines end the block, one stays code.
+                let last_of_block = self.lines.get(index + 1) != Some(&kind);
+                let empty_line_above = index >= 2
+                    && self.lines[index - 1] == kind
+                    && self.lines[index - 2] == kind
+                    && self.content_range(index - 1).is_empty();
+                if content.is_empty() && last_of_block && empty_line_above && !shift {
+                    let above = self.line_ranges()[index - 1].start;
+                    self.splice(above..content.start, "", &[]);
+                    let cursor = self.set_line_kind(index - 1, LineKind::Text, None, above);
+                    return Some(self.repair(cursor));
+                }
+                self.splice(cursor..cursor, "\n", &[]);
+                Some(cursor + 1)
+            }
+            list => {
+                if self.text[content.clone()].trim().is_empty() {
+                    let lifted = match list.depth() {
+                        0 => LineKind::Text,
+                        depth => list.with_depth(depth - 1),
+                    };
+                    let cursor = self.set_line_kind(index, lifted, None, cursor);
+                    return Some(self.repair(cursor));
+                }
+                self.splice(cursor..cursor, "\n", &[]);
+                self.lines[index + 1] = list;
+                let marker = self.expected_marker(index + 1, None);
+                self.splice(cursor + 1..cursor + 1, &marker, &[]);
+                Some(self.repair(cursor + 1 + marker.len()))
+            }
+        }
+    }
+    /// Forward Delete next to a marker: at a line end it joins the next line without its
+    /// marker; inside a marker it deletes the first character of the content instead.
+    pub fn delete_forward(&mut self, cursor: usize) -> Option<usize> {
+        self.journal = Journal::default();
+        let index = self.line_at(cursor);
+        let line = self.line_ranges()[index].clone();
+        let content = self.content_range(index);
+        if cursor >= line.start && cursor < content.start {
+            let next = self.text[content.start..]
+                .chars()
+                .next()
+                .filter(|character| *character != '\n');
+            match next {
+                Some(character) => {
+                    self.splice(content.start..content.start + character.len_utf8(), "", &[]);
+                }
+                None if index + 1 < self.lines.len() => {
+                    let next_content = self.content_range(index + 1);
+                    self.splice(content.end..next_content.start, "", &[]);
+                }
+                None => return Some(content.start),
+            }
+            return Some(self.repair(content.start));
+        }
+        if cursor != line.end || index + 1 >= self.lines.len() {
+            return None;
+        }
+        if self.lines[index + 1].is_table() {
+            return Some(cursor);
+        }
+        if self.lines[index + 1] == LineKind::Rule {
+            let rule = self.line_ranges()[index + 1].clone();
+            self.splice(cursor..rule.end, "", &[]);
+            return Some(self.repair(cursor));
+        }
+        let next_marker = self.marker_range(index + 1);
+        if next_marker.is_empty() {
+            return None;
+        }
+        self.splice(cursor..next_marker.end, "", &[]);
+        Some(self.repair(cursor))
+    }
+    /// Backspace at the start of a formatted line drops (or lifts) its format.
+    pub fn backspace_at_start(&mut self, cursor: usize) -> Option<usize> {
+        self.journal = Journal::default();
+        let index = self.line_at(cursor);
+        let kind = self.lines[index].clone();
+        let line = self.line_ranges()[index].clone();
+        let content = self.content_range(index);
+        if cursor == line.start && index > 0 && self.lines[index - 1] == LineKind::Rule {
+            let rule = self.line_ranges()[index - 1].clone();
+            self.splice(rule.start..line.start, "", &[]);
+            self.lines[index - 1] = kind;
+            return Some(self.repair(rule.start));
+        }
+        match &kind {
+            LineKind::Text | LineKind::Indent(_) | LineKind::Rule => None,
+            LineKind::Code(_) => {
+                (cursor <= content.start && self.first_of_block(index)).then(|| {
+                    let cursor = self.set_line_kind(index, LineKind::Text, None, cursor);
+                    self.repair(cursor)
+                })
+            }
+            LineKind::Table(_) => None,
+            LineKind::Heading(_) => (cursor == line.start).then(|| {
+                self.lines[index] = LineKind::Text;
+                cursor
+            }),
+            LineKind::Quote
+                if cursor == line.start && (index == 0 || self.lines[index - 1] != kind) =>
+            {
+                let joins_previous =
+                    index > 0 && !content.is_empty() && !self.lines[index - 1].is_table();
+                if !joins_previous {
+                    self.lines[index] = LineKind::Text;
+                    return Some(cursor);
+                }
+                self.splice(line.start - 1..line.start, "", &[]);
+                Some(self.repair(line.start - 1))
+            }
+            _ if cursor == line.start && index > 0 => {
+                self.splice(line.start - 1..content.start, "", &[]);
+                Some(self.repair(line.start - 1))
+            }
+            _ if cursor > line.start && cursor <= content.start => {
+                let lifted = match kind.depth() {
+                    depth if depth > 0 => kind.with_depth(depth - 1),
+                    _ => LineKind::Text,
+                };
+                let cursor = self.set_line_kind(index, lifted, None, cursor);
+                Some(self.repair(cursor))
+            }
+            _ => None,
+        }
+    }
+    /// Tab / Shift+Tab on list lines. `false` when a selected line is not a list item.
+    pub fn indent(&mut self, range: Range<usize>, outdent: bool) -> bool {
+        self.journal = Journal::default();
+        let lines = self.selected_lines(&range);
+        if !lines.clone().all(|index| self.lines[index].is_list()) {
+            return false;
+        }
+        for index in lines {
+            let kind = self.lines[index].clone();
+            let depth = kind.depth();
+            let target = match (outdent, depth) {
+                (true, 0) => LineKind::Text,
+                (true, depth) => kind.with_depth(depth - 1),
+                (false, depth) => kind.with_depth((depth + 1).min(MAX_DEPTH)),
+            };
+            self.set_line_kind(index, target, None, 0);
+        }
+        self.repair(0);
+        true
+    }
+    /// Teams' Increase / Decrease indent: list items nest or lift, paragraphs move by one
+    /// block indent step.
+    pub fn indent_blocks(&mut self, range: Range<usize>, outdent: bool) {
+        self.journal = Journal::default();
+        for index in self.selected_lines(&range) {
+            let kind = self.lines[index].clone();
+            let target = match (&kind, outdent) {
+                (list, _) if list.is_list() => match (outdent, list.depth()) {
+                    (true, 0) => LineKind::Text,
+                    (true, depth) => list.with_depth(depth - 1),
+                    (false, depth) => list.with_depth((depth + 1).min(MAX_DEPTH)),
+                },
+                (LineKind::Text, false) => LineKind::Indent(1),
+                (LineKind::Indent(level), false) => LineKind::Indent((level + 1).min(MAX_INDENT)),
+                (LineKind::Indent(1), true) => LineKind::Text,
+                (LineKind::Indent(level), true) => LineKind::Indent(level - 1),
+                _ => continue,
+            };
+            self.set_line_kind(index, target, None, 0);
+        }
+        self.repair(0);
+    }
+    /// Decrease indent has something to lift: a list item or an indented paragraph.
+    pub fn can_outdent(&self, range: Range<usize>) -> bool {
+        self.selected_lines(&range).any(|index| {
+            self.lines[index].is_list() || matches!(self.lines[index], LineKind::Indent(_))
+        })
+    }
+    /// Teams' paragraph style: `None` is Paragraph, otherwise Heading 1 to 3.
+    pub fn set_heading(&mut self, range: Range<usize>, level: Option<u8>) {
+        self.journal = Journal::default();
+        let target = level.map_or(LineKind::Text, |level| {
+            LineKind::Heading(level.clamp(1, MAX_HEADING))
+        });
+        for index in self.selected_lines(&range) {
+            let current = &self.lines[index];
+            if current.object_mark().is_some() || matches!(current, LineKind::Code(_)) {
+                continue;
+            }
+            if *current != target {
+                self.set_line_kind(index, target.clone(), None, 0);
+            }
+        }
+        self.repair(0);
+    }
+    /// The paragraph style of the cursor's line: `None` for Paragraph.
+    pub fn heading_at(&self, offset: usize) -> Option<u8> {
+        match self.lines[self.line_at(offset)] {
+            LineKind::Heading(level) => Some(level),
+            _ => None,
+        }
+    }
+    /// The rule goes in place of an empty text line, otherwise below the cursor's line; the
+    /// cursor goes to the text line after it, added when the rule ends the draft.
+    pub fn insert_rule(&mut self, cursor: usize) -> usize {
+        self.journal = Journal::default();
+        let index = self.line_at(cursor);
+        let line = self.line_ranges()[index].clone();
+        let mark = RULE_MARK.to_string();
+        let replaces_line = self.lines[index] == LineKind::Text && line.is_empty();
+        let rule_index = if replaces_line {
+            self.splice(line, &mark, &[]);
+            index
+        } else {
+            self.splice(line.end..line.end, &format!("\n{mark}"), &[]);
+            index + 1
+        };
+        self.lines[rule_index] = LineKind::Rule;
+        if rule_index + 1 == self.lines.len() {
+            let end = self.text.len();
+            self.splice(end..end, "\n", &[]);
+            self.lines[rule_index + 1] = LineKind::Text;
+        }
+        self.line_ranges()[rule_index + 1].start
+    }
+    /// All selected lines `kind` already: back to text. Otherwise all become `kind`.
+    pub fn toggle_lines(&mut self, range: Range<usize>, kind: LineKind) {
+        self.journal = Journal::default();
+        let lines = self.selected_lines(&range);
+        let all = lines
+            .clone()
+            .all(|index| self.lines[index].same_format(&kind));
+        for index in lines {
+            let current = self.lines[index].clone();
+            if current.is_table() {
+                continue;
+            }
+            let target = if all {
+                LineKind::Text
+            } else if current.same_format(&kind) {
+                current.clone()
+            } else if current.is_list() && kind.is_list() {
+                kind.with_depth(current.depth())
+            } else {
+                kind.clone()
+            };
+            if target != current {
+                self.set_line_kind(index, target, None, 0);
+            }
+        }
+        self.repair(0);
+    }
+    /// The lines of the code block at `cursor`: the run of code lines with one language.
+    pub fn code_block_at(&self, cursor: usize) -> Option<Range<usize>> {
+        let index = self.line_at(cursor);
+        let kind = self.lines.get(index)?;
+        if !matches!(kind, LineKind::Code(_)) {
+            return None;
+        }
+        let start = self.lines[..index]
+            .iter()
+            .rposition(|other| other != kind)
+            .map_or(0, |before| before + 1);
+        let end = index
+            + self.lines[index..]
+                .iter()
+                .take_while(|other| *other == kind)
+                .count();
+        Some(start..end)
+    }
+    /// Only the header marks change: a block that now matches the next one merges with it.
+    pub fn set_code_language(&mut self, cursor: usize, language: Option<String>) {
+        if let Some(block) = self.code_block_at(cursor) {
+            self.journal = Journal::default();
+            for kind in &mut self.lines[block] {
+                *kind = LineKind::Code(language.clone());
+            }
+            self.repair(cursor);
+        }
+    }
+    pub fn table(&self, index: usize) -> Option<&Table> {
+        match self.lines.get(index)? {
+            LineKind::Table(table) => Some(table),
+            _ => None,
+        }
+    }
+    /// Cell edits change no text, so the journal stays as it is.
+    pub fn set_table(&mut self, index: usize, table: Table) {
+        if let Some(kind @ LineKind::Table(_)) = self.lines.get_mut(index) {
+            *kind = LineKind::Table(table);
+        }
+    }
+    /// The table goes in place of an empty text line, otherwise below the cursor's line, and
+    /// a text line follows it. Returns the table's line.
+    pub fn insert_table(&mut self, cursor: usize, table: Table) -> usize {
+        self.journal = Journal::default();
+        let index = self.line_at(cursor);
+        let line = self.line_ranges()[index].clone();
+        let mark = TABLE_MARK.to_string();
+        let replaces_line = self.lines[index] == LineKind::Text && line.is_empty();
+        let table_index = if replaces_line {
+            self.splice(line, &mark, &[]);
+            index
+        } else {
+            self.splice(line.end..line.end, &format!("\n{mark}"), &[]);
+            index + 1
+        };
+        self.lines[table_index] = LineKind::Table(table);
+        if table_index + 1 == self.lines.len() {
+            let end = self.text.len();
+            self.splice(end..end, "\n", &[]);
+            self.lines[table_index + 1] = LineKind::Text;
+        }
+        table_index
+    }
+    /// Returns where the cursor goes: the start of the line that took the table's place.
+    pub fn remove_table(&mut self, index: usize) -> usize {
+        self.journal = Journal::default();
+        let ranges = self.line_ranges();
+        let line = ranges[index].clone();
+        if let Some(next) = ranges.get(index + 1) {
+            let next_kind = self.lines[index + 1].clone();
+            self.splice(line.start..next.start, "", &[]);
+            self.lines[index] = next_kind;
+            return self.repair(line.start);
+        }
+        if index > 0 {
+            let start = ranges[index - 1].end;
+            self.splice(start..line.end, "", &[]);
+            return self.repair(start);
+        }
+        self.splice(line, "", &[]);
+        self.lines[index] = LineKind::Text;
+        0
+    }
+    /// Where the cursor lands when it leaves table `index` downwards or upwards; a text line
+    /// is added when the table is the last or the first line.
+    pub fn line_beside_table(&mut self, index: usize, below: bool) -> usize {
+        self.journal = Journal::default();
+        let ranges = self.line_ranges();
+        if below {
+            if let Some(next) = ranges.get(index + 1) {
+                return next.start;
+            }
+            let end = self.text.len();
+            self.splice(end..end, "\n", &[]);
+            self.lines[index + 1] = LineKind::Text;
+            return end + 1;
+        }
+        if index > 0 {
+            return ranges[index - 1].end;
+        }
+        self.splice(0..0, "\n", &[]);
+        self.lines[0] = LineKind::Text;
+        0
+    }
+    pub fn table_at(&self, offset: usize) -> Option<usize> {
+        let index = self.line_at(offset);
+        self.lines[index].is_table().then_some(index)
+    }
+    /// The table right above, when `cursor` is at the start of its line.
+    pub fn table_before(&self, cursor: usize) -> Option<usize> {
+        let index = self.line_at(cursor);
+        let at_start = self.line_ranges()[index].start == cursor;
+        (at_start && index > 0 && self.lines[index - 1].is_table()).then(|| index - 1)
+    }
+    /// The table right below, when `cursor` is at the end of its line.
+    pub fn table_after(&self, cursor: usize) -> Option<usize> {
+        let index = self.line_at(cursor);
+        let at_end = self.line_ranges()[index].end == cursor;
+        (at_end && self.lines.get(index + 1).is_some_and(LineKind::is_table)).then_some(index + 1)
+    }
+    /// Down or Right at the very end of a quote that ends the draft: a text line below it,
+    /// like the empty paragraph Teams keeps after a quote.
+    pub fn leave_quote_at_end(&mut self, cursor: usize) -> Option<usize> {
+        self.journal = Journal::default();
+        let end = self.text.len();
+        let last = self.lines.len() - 1;
+        if cursor != end || self.lines[last] != LineKind::Quote {
+            return None;
+        }
+        self.splice(end..end, "\n", &[]);
+        self.lines[last + 1] = LineKind::Text;
+        Some(end + 1)
+    }
+    pub fn slice(&self, range: Range<usize>) -> Vec<DraftLine> {
+        let mut lines = Vec::new();
+        for (index, line) in self.line_ranges().into_iter().enumerate() {
+            if line.end < range.start || line.start > range.end {
+                continue;
+            }
+            let content = self.content_range(index);
+            let whole_start = range.start <= content.start;
+            let start = range.start.max(content.start);
+            let end = range.end.min(content.end).max(start);
+            let kind = if whole_start {
+                self.lines[index].clone()
+            } else {
+                LineKind::Text
+            };
+            let number = match kind {
+                LineKind::Numbered(_) => {
+                    numbered_marker(&self.text[line.clone()]).map(|(_, number)| number)
+                }
+                _ => None,
+            };
+            let marks = self
+                .marks
+                .iter()
+                .filter_map(|mark| {
+                    let clipped = mark.range.start.max(start)..mark.range.end.min(end);
+                    (!clipped.is_empty()).then(|| Mark {
+                        range: clipped.start - start..clipped.end - start,
+                        kind: mark.kind.clone(),
+                    })
+                })
+                .collect();
+            lines.push(DraftLine {
+                kind,
+                number,
+                content: self.text[start..end].to_owned(),
+                marks,
+            });
+        }
+        lines
+    }
+    pub fn slice_without_objects(&self, range: Range<usize>) -> Vec<DraftLine> {
+        let mut copy = Draft::from_lines(&self.slice(range));
+        let marks: Vec<usize> = copy
+            .text
+            .match_indices(OBJECT_MARK)
+            .map(|(index, _)| index)
+            .collect();
+        for index in marks.into_iter().rev() {
+            copy.replace(index..index + OBJECT_MARK.len_utf8(), "");
+        }
+        copy.slice(0..usize::MAX)
+    }
+    /// Puts `lines` in place of `range`. Returns the offset after the inserted content.
+    pub fn insert_lines(&mut self, range: Range<usize>, lines: &[DraftLine]) -> usize {
+        self.journal = Journal::default();
+        let index = self.line_at(range.start);
+        let content = self.content_range(index);
+        let start = range.start.max(content.start);
+        let range = start..range.end.max(start);
+        let tail_end = self.line_ranges()[self.line_at(range.end)].end;
+        let line_was_empty = self.lines[index] == LineKind::Text
+            && range.start == content.start
+            && range.end >= tail_end;
+        let separated;
+        let lines = if !line_was_empty && lines.first().is_some_and(|line| line.kind.is_table()) {
+            separated = [&[DraftLine::text("")][..], lines].concat();
+            &separated[..]
+        } else {
+            lines
+        };
+        let joined = lines
+            .iter()
+            .map(|line| line.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.splice(range.clone(), &joined, &[]);
+        let mut offset = range.start;
+        for line in lines {
+            for mark in &line.marks {
+                self.add_mark(
+                    offset + mark.range.start..offset + mark.range.end,
+                    mark.kind.clone(),
+                );
+            }
+            offset += line.content.len() + 1;
+        }
+        let length_before_markers = self.text.len();
+        for (position, line) in lines.iter().enumerate() {
+            let first_and_kept = position == 0 && !line_was_empty;
+            if first_and_kept || line.kind == self.lines[index + position] {
+                continue;
+            }
+            self.set_line_kind(index + position, line.kind.clone(), line.number, 0);
+        }
+        let end =
+            (range.start + joined.len() + self.text.len()).saturating_sub(length_before_markers);
+        self.repair(end)
+    }
+    /// Leading and trailing blank lines and spaces dropped.
+    pub fn trimmed(&self) -> Draft {
+        let mut lines = self.slice(0..self.text.len());
+        let blank =
+            |line: &DraftLine| line.kind == LineKind::Text && line.content.trim().is_empty();
+        while lines.len() > 1 && lines.first().is_some_and(blank) {
+            lines.remove(0);
+        }
+        while lines.len() > 1 && lines.last().is_some_and(blank) {
+            lines.pop();
+        }
+        if let Some(first) = lines.first_mut().filter(|line| line.kind == LineKind::Text) {
+            first.trim_start();
+        }
+        if let Some(last) = lines
+            .last_mut()
+            .filter(|line| !matches!(line.kind, LineKind::Code(_)))
+        {
+            last.trim_end();
+        }
+        Draft::from_lines(&lines)
+    }
+    pub(super) fn previous_number(&self, index: usize, depth: u8) -> Option<u32> {
+        let ranges = self.line_ranges();
+        for previous in (0..index).rev() {
+            match &self.lines[previous] {
+                LineKind::Numbered(previous_depth) if *previous_depth == depth => {
+                    return numbered_marker(&self.text[ranges[previous].clone()])
+                        .map(|(_, number)| number);
+                }
+                kind if kind.is_list() && kind.depth() > depth => continue,
+                _ => return None,
+            }
+        }
+        None
+    }
+    pub(super) fn expected_marker(&self, index: usize, own_number: Option<u32>) -> String {
+        let kind = &self.lines[index];
+        let number = match kind {
+            LineKind::Numbered(depth) => match self.previous_number(index, *depth) {
+                Some(previous) => previous + 1,
+                None => own_number
+                    .or_else(|| {
+                        let line = self.line_ranges()[index].clone();
+                        numbered_marker(&self.text[line]).map(|(_, number)| number)
+                    })
+                    .unwrap_or(1),
+            },
+            LineKind::Code(_) if self.first_of_block(index) => {
+                return CODE_HEADER_MARK.to_string();
+            }
+            _ => 1,
+        };
+        marker_text(kind, number)
+    }
+    pub(super) fn first_of_block(&self, index: usize) -> bool {
+        index == 0 || self.lines[index - 1] != self.lines[index]
+    }
+    /// Only the first line of a code block holds the header mark.
+    pub(super) fn repair_code_headers(&mut self, mut cursor: usize) -> usize {
+        let stray: Vec<usize> = self
+            .text
+            .match_indices(CODE_HEADER_MARK)
+            .map(|(at, _)| at)
+            .filter(|at| {
+                let index = self.line_at(*at);
+                !matches!(self.lines[index], LineKind::Code(_))
+                    || !self.first_of_block(index)
+                    || self.line_ranges()[index].start != *at
+            })
+            .collect();
+        for at in stray.into_iter().rev() {
+            let mark = at..at + CODE_HEADER_MARK.len_utf8();
+            self.splice(mark.clone(), "", &[]);
+            if cursor > at {
+                cursor -= (cursor - at).min(mark.len());
+            }
+        }
+        for index in 0..self.lines.len() {
+            if matches!(self.lines[index], LineKind::Code(_)) {
+                let marker = self.marker_range(index);
+                let expected = self.expected_marker(index, None);
+                cursor = self.replace_marker(marker, &expected, cursor);
+            }
+        }
+        cursor
+    }
+    pub(super) fn set_line_kind(
+        &mut self,
+        index: usize,
+        kind: LineKind,
+        number: Option<u32>,
+        cursor: usize,
+    ) -> usize {
+        let marker = self.marker_range(index);
+        self.lines[index] = kind;
+        let expected = self.expected_marker(index, number);
+        self.replace_marker(marker, &expected, cursor)
+    }
+    pub(super) fn replace_marker(
+        &mut self,
+        marker: Range<usize>,
+        expected: &str,
+        cursor: usize,
+    ) -> usize {
+        if self.text[marker.clone()] == *expected {
+            return cursor;
+        }
+        self.splice(marker.clone(), expected, &[]);
+        if cursor >= marker.end {
+            cursor + expected.len() - marker.len()
+        } else if cursor > marker.start {
+            marker.start + expected.len()
+        } else {
+            cursor
+        }
+    }
+    /// A table or rule line holds its mark alone: text typed next to it moves to its own
+    /// line, a mark without its line kind is dropped and a line without its mark becomes text.
+    pub(super) fn repair_objects(&mut self, mut cursor: usize) -> usize {
+        let mut index = 0;
+        while index < self.lines.len() {
+            let line = self.line_ranges()[index].clone();
+            let kind = self.lines[index].clone();
+            let expected = kind.object_mark();
+            let stray = self.text[line.clone()]
+                .char_indices()
+                .find(|(_, character)| {
+                    [TABLE_MARK, RULE_MARK].contains(character) && Some(*character) != expected
+                });
+            if let Some((at, character)) = stray {
+                let mark = line.start + at..line.start + at + character.len_utf8();
+                self.splice(mark.clone(), "", &[]);
+                cursor = map_offset(&[(mark, String::new())], cursor);
+                continue;
+            }
+            let Some(object_mark) = expected else {
+                index += 1;
+                continue;
+            };
+            let mark_length = object_mark.len_utf8();
+            match self.text[line.clone()].find(object_mark) {
+                None => self.lines[index] = LineKind::Text,
+                Some(at) if at > 0 => {
+                    let split = line.start + at;
+                    self.splice(split..split, "\n", &[]);
+                    self.lines[index] = LineKind::Text;
+                    self.lines[index + 1] = kind;
+                    cursor += usize::from(cursor > split);
+                }
+                Some(_) if line.len() > mark_length => {
+                    let split = line.start + mark_length;
+                    self.splice(split..split, "\n", &[]);
+                    cursor += usize::from(cursor > split);
+                }
+                Some(_) => {}
+            }
+            index += 1;
+        }
+        cursor
+    }
+    /// List items whose marker was edited away become text; numbered items are renumbered.
+    pub(super) fn repair(&mut self, cursor: usize) -> usize {
+        let mut cursor = self.repair_objects(cursor);
+        cursor = self.repair_code_headers(cursor);
+        for index in 0..self.lines.len() {
+            let kind = self.lines[index].clone();
+            if !kind.is_list() {
+                continue;
+            }
+            let line = self.line_ranges()[index].clone();
+            let expected = self.expected_marker(index, None);
+            let current = &self.text[line.clone()];
+            if current.starts_with(&expected) {
+                continue;
+            }
+            match numbered_marker(current) {
+                Some((length, _)) if matches!(kind, LineKind::Numbered(_)) => {
+                    cursor =
+                        self.replace_marker(line.start..line.start + length, &expected, cursor);
+                }
+                _ => self.lines[index] = LineKind::Text,
+            }
+        }
+        cursor
+    }
+}
