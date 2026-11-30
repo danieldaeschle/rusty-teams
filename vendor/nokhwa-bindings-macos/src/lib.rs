@@ -453,10 +453,15 @@ mod internal {
     }
 
     /// rusty-teams patch: the frame rate of a frame duration, `None` for an
-    /// invalid or empty duration.
+    /// invalid, infinite, indefinite or empty duration. `flags` are the
+    /// `CMTime` flags: only a numeric time (`CMTIME_IS_NUMERIC`) counts, the
+    /// value and timescale of an invalid time mean nothing.
     #[allow(clippy::cast_precision_loss)]
-    pub(crate) fn rate_of_duration(value: i64, timescale: i32) -> Option<f64> {
-        (value > 0 && timescale > 0).then(|| f64::from(timescale) / value as f64)
+    pub(crate) fn rate_of_duration(value: i64, timescale: i32, flags: u32) -> Option<f64> {
+        use core_media_sys::{kCMTimeFlags_ImpliedValueFlagsMask, kCMTimeFlags_Valid};
+        let numeric = flags & (kCMTimeFlags_Valid | kCMTimeFlags_ImpliedValueFlagsMask)
+            == kCMTimeFlags_Valid;
+        (numeric && value > 0 && timescale > 0).then(|| f64::from(timescale) / value as f64)
     }
 
     /// rusty-teams patch: how `set_all` reaches a requested frame rate in a
@@ -2560,7 +2565,7 @@ mod internal {
                 unsafe { msg_send![self.inner, activeVideoMinFrameDuration] };
             let fps = active_rate(
                 &avf_format.fps_list,
-                rate_of_duration(duration.value, duration.timescale),
+                rate_of_duration(duration.value, duration.timescale, duration.flags),
             );
             if fps == 0 {
                 return Err(NokhwaError::GetPropertyError {
@@ -2758,6 +2763,11 @@ mod tests {
     };
     use nokhwa_core::types::FrameFormat;
 
+    const VALID: u32 = 1;
+    const HAS_BEEN_ROUNDED: u32 = 1 << 1;
+    const POSITIVE_INFINITY: u32 = 1 << 2;
+    const INDEFINITE: u32 = 1 << 4;
+
     #[test]
     fn frame_rates_round_to_the_nearest_whole_number() {
         assert_eq!(rounded_rate(29.970_000_029_97), 30);
@@ -2793,15 +2803,29 @@ mod tests {
     #[test]
     fn the_active_format_reports_the_set_rate_not_the_top_rate() {
         // A 720p format with 30 and 60 fps, set to 30: 1000/30000 s per frame.
-        let configured = rate_of_duration(1000, 30_000);
+        let configured = rate_of_duration(1000, 30_000, VALID);
         assert_eq!(active_rate(&[30.0, 60.0], configured), 30);
-        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 60)), 60);
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 60, VALID)), 60);
         // 29.97 fps (1001/30000 s) reads as 30.
-        assert_eq!(active_rate(&[29.97], rate_of_duration(1001, 30_000)), 30);
+        assert_eq!(
+            active_rate(&[29.97], rate_of_duration(1001, 30_000, VALID)),
+            30
+        );
         // No valid duration: the top rate, as upstream.
-        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(0, 30_000)), 60);
-        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 0)), 60);
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(0, 30_000, VALID)), 60);
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 0, VALID)), 60);
         assert_eq!(active_rate(&[], None), 0);
+    }
+
+    #[test]
+    fn a_duration_without_the_valid_flag_has_no_rate() {
+        // kCMTimeInvalid can carry leftover numbers; only the flag counts.
+        assert_eq!(rate_of_duration(1, 30, 0), None);
+        // Valid but indefinite or infinite is no frame duration either.
+        assert_eq!(rate_of_duration(1, 30, VALID | INDEFINITE), None);
+        assert_eq!(rate_of_duration(1, 30, VALID | POSITIVE_INFINITY), None);
+        // Rounded is still a number.
+        assert_eq!(rate_of_duration(1, 30, VALID | HAS_BEEN_ROUNDED), Some(30.0));
     }
 
     #[test]
