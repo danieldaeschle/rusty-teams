@@ -805,10 +805,6 @@ pub fn start_camera(
     failed: impl FnOnce(String) + Send + 'static,
 ) -> Result<Capture> {
     let (index, windows_target) = resolve_camera(choice);
-    let device_id = match &index {
-        CameraIndex::String(id) => Some(id.clone()),
-        CameraIndex::Index(_) => None,
-    };
     // A thread that hangs in the driver must not keep the sink (and its
     // hub) or the failure report (and the update channel) alive.
     let deliver = StopSlot::new(deliver);
@@ -820,9 +816,16 @@ pub fn start_camera(
         }
     };
     Capture::spawn_thread("camera", move |stop| {
+        // Queried before the open: a camera that vanished is gone afterwards.
+        let masked = ids_to_mask(&index, || {
+            query_camera_infos()
+                .iter()
+                .map(nokhwa::utils::CameraInfo::misc)
+                .collect()
+        });
         let (mut camera, label) = match open_camera(index.clone(), quality) {
             Ok(opened) => opened,
-            Err(error) => return fail(failure_detail(&error.to_string(), device_id.as_deref())),
+            Err(error) => return fail(failure_detail(&error.to_string(), &masked)),
         };
         let tuning = tune_uvc_controls(&index, &windows_target);
         stats.set_format(&label);
@@ -896,11 +899,22 @@ pub fn start_camera(
 pub const DEFAULT_CAMERA_LABEL: &str = "Default camera";
 
 /// Error text for the notice and the call report. Errors can carry the
-/// device id; reports name a camera only by its format, so the id is masked.
-pub fn failure_detail(reason: &str, key: Option<&str>) -> String {
-    match key {
-        Some(key) if !key.is_empty() => reason.replace(key, "<camera>"),
-        _ => reason.to_owned(),
+/// device id; reports name a camera only by its format, so every id in
+/// `ids` is masked.
+pub fn failure_detail(reason: &str, ids: &[String]) -> String {
+    ids.iter()
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty())
+        .fold(reason.to_owned(), |text, id| text.replace(id, "<camera>"))
+}
+
+/// The ids an open error of `index` may carry. A camera opened by list
+/// index is looked up by the backend (on macOS by its `uniqueID`), so any
+/// known id can show up; `known` lists them.
+fn ids_to_mask(index: &CameraIndex, known: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    match index {
+        CameraIndex::String(id) => vec![id.clone()],
+        CameraIndex::Index(_) => known(),
     }
 }
 
@@ -1082,11 +1096,33 @@ mod tests {
     #[test]
     fn a_failure_detail_hides_the_camera_key() {
         assert_eq!(
-            failure_detail("Could not open device 0x14200: Not Found", Some("0x14200")),
+            failure_detail(
+                "Could not open device 0x14200: Not Found",
+                &["0x14200".to_owned()]
+            ),
             "Could not open device <camera>: Not Found"
         );
-        assert_eq!(failure_detail("busy", None), "busy");
-        assert_eq!(failure_detail("index 1 busy", Some("")), "index 1 busy");
+        assert_eq!(failure_detail("busy", &[]), "busy");
+        assert_eq!(
+            failure_detail("index 1 busy", &[String::new()]),
+            "index 1 busy"
+        );
+    }
+
+    #[test]
+    fn a_camera_opened_by_list_index_masks_every_known_id() {
+        let known = || vec!["0x14200".to_owned(), " ".to_owned(), "0x99".to_owned()];
+        let ids = ids_to_mask(&CameraIndex::Index(1), known);
+        assert_eq!(
+            failure_detail("Could not open device 0x99: Device is null", &ids),
+            "Could not open device <camera>: Device is null"
+        );
+        assert_eq!(
+            ids_to_mask(&CameraIndex::String("0x14200".into()), || panic!(
+                "no query"
+            )),
+            vec!["0x14200".to_owned()]
+        );
     }
 
     #[test]
