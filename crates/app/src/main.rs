@@ -324,6 +324,10 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             cx.on_app_quit(|_| {
+                // On macOS `run` never returns (NSApp terminates the process), so the
+                // cleanup after it never runs. Stop the managed Chrome here instead.
+                #[cfg(target_os = "macos")]
+                linux_browser::stop();
                 updater::exit_after_grace();
                 async {}
             })
