@@ -319,8 +319,12 @@ fn main() {
         application = application.with_http_client(Arc::new(http_client));
     }
     // A Dock click with no window open reopens the main window closed into the tray.
+    // GPUI runs this callback outside an update, so `show`'s deferred work would wait
+    // for the next unrelated update. A spawned task runs it in its own update.
     #[cfg(target_os = "macos")]
-    application.on_reopen(main_window::show);
+    application.on_reopen(|cx| {
+        cx.spawn(async |cx| cx.update(main_window::show)).detach();
+    });
 
     application
         .with_assets(app_base::assets::AppAssets)
