@@ -275,7 +275,10 @@ impl<T: CardTransport> Calendar<T> {
             start.format(QUERY_TIME_FORMAT),
             end.format(QUERY_TIME_FORMAT)
         );
-        let response = self.transport.send(Request::get(url), spaces_scope()).await?;
+        let response = self
+            .transport
+            .send(Request::get(url), spaces_scope())
+            .await?;
         if !matches!(response.status, 403 | 404) {
             return Ok(response);
         }
@@ -1045,20 +1048,34 @@ mod tests {
     async fn classic_calendar_is_used_only_when_the_primary_route_is_unavailable() {
         let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
         for (statuses, expected) in [
-            (vec![403, 200], 200), (vec![404, 200], 200), (vec![403, 404], 403),
-            (vec![401], 401), (vec![429], 429), (vec![500], 500),
+            (vec![403, 200], 200),
+            (vec![404, 200], 200),
+            (vec![403, 404], 403),
+            (vec![401], 401),
+            (vec![429], 429),
+            (vec![500], 500),
         ] {
             let calls = statuses.len();
             let calendar = Calendar::with_transport(
-                Canned { statuses, body: fixture(), sent: Mutex::new(Vec::new()) },
+                Canned {
+                    statuses,
+                    body: fixture(),
+                    sent: Mutex::new(Vec::new()),
+                },
                 "emea",
             );
-            let reply = calendar.view_response(start, start + Duration::days(7)).await.unwrap();
+            let reply = calendar
+                .view_response(start, start + Duration::days(7))
+                .await
+                .unwrap();
             assert_eq!(reply.status, expected);
             let sent = calendar.transport.sent.lock().unwrap();
             assert_eq!(sent.len(), calls);
             if calls == 2 {
-                assert_eq!(sent[1].0.url, "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z");
+                assert_eq!(
+                    sent[1].0.url,
+                    "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z"
+                );
                 assert_eq!(sent[1].1, spaces_scope());
             }
         }
