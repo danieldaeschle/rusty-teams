@@ -62,7 +62,7 @@ impl AppState {
     pub fn dismiss_absence_notice(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.dismissed_absence_notices
             .insert(conversation_id.to_owned());
-        cx.notify();
+        self.changed(cx);
     }
 }
 

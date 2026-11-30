@@ -56,7 +56,7 @@ impl AppState {
         };
         let previous = self.default_reactions();
         let _ = teams_core::store_account_default_reactions(&self.store, Some(&reaction_ids));
-        cx.notify();
+        self.changed(cx);
         let Some(engine) = engine_or_demo else {
             return;
         };
@@ -65,7 +65,7 @@ impl AppState {
             async move { engine.set_default_reactions(&reaction_ids).await },
             move |state, cx| {
                 let _ = teams_core::store_account_default_reactions(&state.store, Some(&previous));
-                cx.notify();
+                state.changed(cx);
             },
             |_, _| {},
             cx,

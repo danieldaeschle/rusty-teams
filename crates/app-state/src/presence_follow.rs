@@ -104,7 +104,7 @@ impl AppState {
         }
         save_followed(&self.store, &self.followed_presence);
         self.raise_notice(follow_notice(name, follow), None, cx);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn watch_followed_presence(&mut self, cx: &mut Context<Self>) {

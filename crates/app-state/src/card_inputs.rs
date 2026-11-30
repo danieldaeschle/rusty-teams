@@ -494,6 +494,7 @@ impl AppState {
                         select.set_items(ChoiceList::found(choices, Some(remote)), window, cx);
                         cx.notify();
                     });
+                    self.changed(cx);
                 }
             }
             Err(_) => {

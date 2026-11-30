@@ -19,7 +19,8 @@ impl AppState {
         // The mailbox language can move the first day of week.
         self.apply_regional_format();
         self.reanchor_calendar(cx);
-        cx.notify();
+        cx.emit(crate::app_state::AppEvent::CallHistory);
+        self.changed(cx);
     }
 
     /// Week start or work days may have moved: show the range that holds the same date.
