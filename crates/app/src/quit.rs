@@ -43,17 +43,27 @@ struct QuitPhase(Phase);
 
 impl Global for QuitPhase {}
 
+/// Where a quit came from, and so where its question shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitFrom {
+    /// Cmd+Q, the menu, closing a window: the window the user is in.
+    ActiveWindow,
+    /// The tray: the app is not in front, so the main window, raised.
+    MainWindow,
+}
+
 /// The window that shows the open question.
 struct QuitDialog(AnyWindowHandle);
 
 impl Global for QuitDialog {}
 
-/// Which window shows the question: the one in front when it is a normal app window
-/// (main, call or pop-out), else the main window. `active` carries whether the window
-/// can be minimized; toasts and call overlays cannot and never get the dialog.
-fn dialog_window<W: Copy>(active: Option<(W, bool)>, main: Option<W>) -> Option<W> {
-    match active {
-        Some((window, true)) => Some(window),
+/// Which window shows the question: for a quit from the active window, that window
+/// when it is a normal app window (main, call or pop-out); else the main window.
+/// `active` carries whether the window can be minimized; toasts and call overlays
+/// cannot and never get the dialog.
+fn dialog_window<W: Copy>(from: QuitFrom, active: Option<(W, bool)>, main: Option<W>) -> Option<W> {
+    match (from, active) {
+        (QuitFrom::ActiveWindow, Some((window, true))) => Some(window),
         _ => main,
     }
 }
@@ -138,14 +148,13 @@ pub fn would_ask(cx: &App) -> bool {
     current_step(cx) != Step::QuitNow
 }
 
-/// Quits, or during a call shows the question first: in the window in front, or in
-/// the main window when no app window is in front (tray). Deferred,
-/// so it runs outside the update of the window the request came from.
-pub fn request(cx: &mut App) {
-    cx.defer(request_now);
+/// Quits, or during a call shows the question first, in the window `from` names.
+/// Deferred, so it runs outside the update of the window the request came from.
+pub fn request(from: QuitFrom, cx: &mut App) {
+    cx.defer(move |cx| request_now(from, cx));
 }
 
-fn request_now(cx: &mut App) {
+fn request_now(from: QuitFrom, cx: &mut App) {
     if phase(cx) == Phase::Asking && !dialog_open(cx) {
         set_phase(Phase::Idle, cx);
     }
@@ -158,8 +167,17 @@ fn request_now(cx: &mut App) {
             };
             set_phase(Phase::Asking, cx);
             let main = crate::main_window::current(cx);
-            match dialog_window(active_window(cx), main) {
+            let active = match from {
+                QuitFrom::ActiveWindow => active_window(cx),
+                QuitFrom::MainWindow => None,
+            };
+            match dialog_window(from, active, main) {
                 Some(window) if Some(window) != main => {
+                    // Bring the window and the app forward so the question is seen.
+                    window
+                        .update(cx, |_, window, _| window.activate_window())
+                        .ok();
+                    cx.activate(true);
                     cx.defer(move |cx| ask(state, Some(window), cx));
                 }
                 // The main window may be closed into the tray: open it first.
@@ -316,19 +334,51 @@ fn hang_up_and_quit(state: Entity<AppState>, cx: &mut App) {
 mod tests {
     use store::Store;
 
-    use super::{Phase, Prompt, Step, dialog_window, load_confirm, save_confirm, step};
+    use super::{Phase, Prompt, QuitFrom, Step, dialog_window, load_confirm, save_confirm, step};
+
+    #[test]
+    fn a_tray_quit_always_asks_in_the_main_window() {
+        const MAIN: u8 = 1;
+        const CALL: u8 = 2;
+        assert_eq!(
+            dialog_window(QuitFrom::MainWindow, Some((CALL, true)), Some(MAIN)),
+            Some(MAIN)
+        );
+        assert_eq!(
+            dialog_window(QuitFrom::MainWindow, None, Some(MAIN)),
+            Some(MAIN)
+        );
+    }
 
     #[test]
     fn the_question_shows_in_the_window_in_front() {
         const MAIN: u8 = 1;
         const CALL: u8 = 2;
         const TOAST: u8 = 3;
-        assert_eq!(dialog_window(Some((CALL, true)), Some(MAIN)), Some(CALL));
-        assert_eq!(dialog_window(Some((MAIN, true)), Some(MAIN)), Some(MAIN));
-        assert_eq!(dialog_window(Some((TOAST, false)), Some(MAIN)), Some(MAIN));
-        assert_eq!(dialog_window(None, Some(MAIN)), Some(MAIN));
-        assert_eq!(dialog_window(Some((CALL, true)), None), Some(CALL));
-        assert_eq!(dialog_window::<u8>(None, None), None);
+        assert_eq!(
+            dialog_window(QuitFrom::ActiveWindow, Some((CALL, true)), Some(MAIN)),
+            Some(CALL)
+        );
+        assert_eq!(
+            dialog_window(QuitFrom::ActiveWindow, Some((MAIN, true)), Some(MAIN)),
+            Some(MAIN)
+        );
+        assert_eq!(
+            dialog_window(QuitFrom::ActiveWindow, Some((TOAST, false)), Some(MAIN)),
+            Some(MAIN)
+        );
+        assert_eq!(
+            dialog_window(QuitFrom::ActiveWindow, None, Some(MAIN)),
+            Some(MAIN)
+        );
+        assert_eq!(
+            dialog_window(QuitFrom::ActiveWindow, Some((CALL, true)), None),
+            Some(CALL)
+        );
+        assert_eq!(
+            dialog_window::<u8>(QuitFrom::ActiveWindow, None, None),
+            None
+        );
     }
 
     #[test]

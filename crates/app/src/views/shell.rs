@@ -62,7 +62,7 @@ fn quit_instead_of_close(cx: &mut App) -> bool {
     if crate::main_window::closes_into_tray(cx) || !crate::quit::would_ask(cx) {
         return false;
     }
-    crate::quit::request(cx);
+    crate::quit::request(crate::quit::QuitFrom::ActiveWindow, cx);
     true
 }
 

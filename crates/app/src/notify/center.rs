@@ -1593,12 +1593,13 @@ impl NotificationCenter {
                     });
                 }
                 TrayCommand::Quit => {
-                    // During a call the question shows in the main window; on Windows
-                    // it may be hidden natively, which only this raise undoes.
+                    // The app is not in front for a tray click, so the question always
+                    // shows in the main window. Raise it here: on Windows it may be
+                    // hidden natively, which only this raise undoes.
                     if crate::quit::would_ask(cx) {
                         self.raise_main_window(cx);
                     }
-                    crate::quit::request(cx);
+                    crate::quit::request(crate::quit::QuitFrom::MainWindow, cx);
                 }
             }
         }
