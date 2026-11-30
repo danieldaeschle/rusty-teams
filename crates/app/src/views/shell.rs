@@ -1163,6 +1163,19 @@ impl Render for AppShell {
             .id("app-shell")
             .key_context("AppShell")
             .track_focus(&self.focus_handle);
+        // Close (cmd-w) in the macOS Window menu takes the path of the close button:
+        // into the tray when the setting says so, otherwise the app quits.
+        #[cfg(target_os = "macos")]
+        let shell = shell.on_action(cx.listener(
+            |this, _: &crate::app_menu::CloseWindow, window, cx| {
+                let hidden = this
+                    .notifications
+                    .update(cx, |notifications, cx| notifications.intercept_close(cx));
+                if !hidden {
+                    window.remove_window();
+                }
+            },
+        ));
         self.team_keys(shell, cx)
             .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| {
                 this.toggle_switcher("", window, cx);

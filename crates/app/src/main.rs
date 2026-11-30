@@ -7,6 +7,8 @@ mod active_appearance;
 mod active_locale;
 mod agent_direct;
 pub mod agents;
+#[cfg(target_os = "macos")]
+mod app_menu;
 pub mod call;
 mod i18n;
 mod inline_video;
@@ -339,6 +341,8 @@ fn main() {
             active_appearance::install(&store, cx);
             active_locale::install(&store, cx);
             theme::apply(cx);
+            #[cfg(target_os = "macos")]
+            app_menu::bind_keys(cx);
             bind_keys(cx);
             let state = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
@@ -347,6 +351,8 @@ fn main() {
                 state
             });
             views::shell::install_globals(&state, user_input, cx);
+            #[cfg(target_os = "macos")]
+            app_menu::install(state.clone(), cx);
             agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
             agents::install(state.clone(), cx);
             agent_direct::install(state.clone(), cx);

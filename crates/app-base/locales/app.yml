@@ -794,6 +794,88 @@ rail:
   shortcut_agents:
     en: Open Agents
     de: Agents öffnen
+app_menu:
+  about:
+    en: About %{app}
+    de: Über %{app}
+  settings:
+    en: Settings…
+    de: Einstellungen…
+  services:
+    en: Services
+    de: Dienste
+  hide:
+    en: Hide %{app}
+    de: "%{app} ausblenden"
+  hide_others:
+    en: Hide Others
+    de: Andere ausblenden
+  show_main_window:
+    en: Show Main Window
+    de: Hauptfenster anzeigen
+  show_all:
+    en: Show All
+    de: Alle einblenden
+  quit:
+    en: Quit %{app}
+    de: "%{app} beenden"
+  undo:
+    en: Undo
+    de: Widerrufen
+  redo:
+    en: Redo
+    de: Wiederholen
+  cut:
+    en: Cut
+    de: Ausschneiden
+  copy:
+    en: Copy
+    de: Kopieren
+  paste:
+    en: Paste
+    de: Einsetzen
+  select_all:
+    en: Select All
+    de: Alles auswählen
+  minimize:
+    en: Minimize
+    de: Im Dock ablegen
+  zoom:
+    en: Zoom
+    de: Zoomen
+  paste_and_match_style:
+    en: Paste and Match Style
+    de: Einsetzen und Stil anpassen
+  delete:
+    en: Delete
+    de: Löschen
+  actual_size:
+    en: Actual Size
+    de: Originalgröße
+  zoom_in:
+    en: Zoom In
+    de: Vergrößern
+  zoom_out:
+    en: Zoom Out
+    de: Verkleinern
+  full_screen:
+    en: Enter Full Screen
+    de: Vollbildmodus aktivieren
+  close:
+    en: Close
+    de: Schließen
+  bring_all_to_front:
+    en: Bring All to Front
+    de: Alle nach vorne bringen
+  help:
+    en: "%{app} Help"
+    de: "%{app} Hilfe"
+  collect_support_files:
+    en: Collect Support Files
+    de: Supportdateien sammeln
+  check_for_updates:
+    en: Check for Updates…
+    de: Nach Updates suchen…
 tray:
   open:
     en: Open
