@@ -18,7 +18,48 @@ const AUTHORITY: &str = "https://login.microsoftonline.com/common";
 const NATIVE_CLIENT_REDIRECT: &str = "https://login.microsoftonline.com/common/oauth2/nativeclient";
 const PRT_SSO_COOKIE: u8 = 8;
 const DEFAULT_COOKIE_NAME: &str = "x-ms-RefreshTokenCredential";
-const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+const ABSENT_ERRORS: [&str; 2] = [
+    "org.freedesktop.DBus.Error.ServiceUnknown",
+    "org.freedesktop.DBus.Error.NameHasNoOwner",
+];
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Timeouts {
+    /// libdbus's default reply timeout, which also bounds the bus starting an activatable broker.
+    pub accounts: Duration,
+    /// Himmelblau asks for the PIN in a dialog when the PRT cannot mint a cookie silently, and
+    /// answers once the user is done with it.
+    pub cookie: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Timeouts {
+        Timeouts {
+            accounts: Duration::from_secs(25),
+            cookie: Duration::from_secs(120),
+        }
+    }
+}
+
+/// D-Bus and broker error messages can quote the request, so a failure keeps only its kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BrokerError {
+    Absent,
+    TimedOut,
+    Failed(String),
+}
+
+impl fmt::Display for BrokerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BrokerError::Absent => formatter.write_str("no identity broker on the session bus"),
+            BrokerError::TimedOut => {
+                formatter.write_str("the identity broker did not answer in time")
+            }
+            BrokerError::Failed(kind) => write!(formatter, "identity broker failed: {kind}"),
+        }
+    }
+}
 
 pub(crate) struct SsoCookie {
     pub name: String,
@@ -37,6 +78,7 @@ impl fmt::Debug for SsoCookie {
 #[derive(Clone)]
 pub(crate) struct Broker {
     connection: zbus::Connection,
+    timeouts: Timeouts,
 }
 
 impl Broker {
@@ -44,19 +86,45 @@ impl Broker {
         let connection = zbus::Connection::session()
             .await
             .map_err(|error| error.to_string())?;
-        Ok(Broker { connection })
+        Ok(Broker::over(connection, Timeouts::default()))
     }
 
-    pub async fn accounts(&self) -> Result<Vec<Value>, String> {
-        accounts_of(&self.invoke("getAccounts", &accounts_request()).await?)
+    pub fn over(connection: zbus::Connection, timeouts: Timeouts) -> Broker {
+        Broker {
+            connection,
+            timeouts,
+        }
     }
 
-    pub async fn sso_cookie(&self, account: &Value, sso_url: &str) -> Result<SsoCookie, String> {
+    pub fn timeouts(&self) -> Timeouts {
+        self.timeouts
+    }
+
+    pub async fn accounts(&self) -> Result<Vec<Value>, BrokerError> {
+        let response = self
+            .invoke("getAccounts", &accounts_request(), self.timeouts.accounts)
+            .await?;
+        accounts_of(&response)
+    }
+
+    pub async fn sso_cookie(
+        &self,
+        account: &Value,
+        sso_url: &str,
+    ) -> Result<SsoCookie, BrokerError> {
         let request = sso_cookie_request(account, sso_url);
-        sso_cookie_of(&self.invoke("acquirePrtSsoCookie", &request).await?)
+        let response = self
+            .invoke("acquirePrtSsoCookie", &request, self.timeouts.cookie)
+            .await?;
+        sso_cookie_of(&response)
     }
 
-    async fn invoke(&self, method: &str, request: &Value) -> Result<Value, String> {
+    async fn invoke(
+        &self,
+        method: &str,
+        request: &Value,
+        timeout: Duration,
+    ) -> Result<Value, BrokerError> {
         let correlation_id = uuid::Uuid::new_v4().to_string();
         let body = (
             PROTOCOL_VERSION,
@@ -66,15 +134,26 @@ impl Broker {
         let call = self
             .connection
             .call_method(Some(NAME), PATH, Some(INTERFACE), method, &body);
-        let reply = tokio::time::timeout(CALL_TIMEOUT, call)
+        let reply = tokio::time::timeout(timeout, call)
             .await
-            .map_err(|_| format!("{method} timed out"))?
-            .map_err(|error| format!("{method}: {error}"))?;
+            .map_err(|_| BrokerError::TimedOut)?
+            .map_err(|error| call_failure(&error))?;
         let text: String = reply
             .body()
             .deserialize()
-            .map_err(|error| format!("{method}: {error}"))?;
-        serde_json::from_str(&text).map_err(|error| format!("{method}: {error}"))
+            .map_err(|_| BrokerError::Failed(format!("{method} answered an unexpected type")))?;
+        serde_json::from_str(&text)
+            .map_err(|_| BrokerError::Failed(format!("{method} answered invalid JSON")))
+    }
+}
+
+fn call_failure(error: &zbus::Error) -> BrokerError {
+    match error {
+        zbus::Error::MethodError(name, _, _) if ABSENT_ERRORS.contains(&name.as_str()) => {
+            BrokerError::Absent
+        }
+        zbus::Error::MethodError(name, _, _) => BrokerError::Failed(name.as_str().to_owned()),
+        _ => BrokerError::Failed("D-Bus transport error".to_owned()),
     }
 }
 
@@ -103,15 +182,21 @@ fn sso_cookie_request(account: &Value, sso_url: &str) -> Value {
 }
 
 /// The broker's error context can name the account, so only its status codes are reported.
-fn broker_error(response: &Value) -> Option<String> {
+fn broker_error(response: &Value) -> Option<BrokerError> {
     let error = response.get("error")?;
-    Some(format!(
-        "broker error (status {}, sub status {})",
-        error["status"], error["subStatus"]
-    ))
+    let code = |field: &str| {
+        error[field]
+            .as_i64()
+            .map_or("?".to_owned(), |code| code.to_string())
+    };
+    Some(BrokerError::Failed(format!(
+        "status {}, sub status {}",
+        code("status"),
+        code("subStatus")
+    )))
 }
 
-fn accounts_of(response: &Value) -> Result<Vec<Value>, String> {
+fn accounts_of(response: &Value) -> Result<Vec<Value>, BrokerError> {
     if let Some(error) = broker_error(response) {
         return Err(error);
     }
@@ -119,7 +204,7 @@ fn accounts_of(response: &Value) -> Result<Vec<Value>, String> {
 }
 
 /// Brokers up to 2.0.1 answer the cookie at the top level, later ones in `cookieItems`.
-fn sso_cookie_of(response: &Value) -> Result<SsoCookie, String> {
+fn sso_cookie_of(response: &Value) -> Result<SsoCookie, BrokerError> {
     if let Some(error) = broker_error(response) {
         return Err(error);
     }
@@ -127,7 +212,7 @@ fn sso_cookie_of(response: &Value) -> Result<SsoCookie, String> {
     let content = item["cookieContent"]
         .as_str()
         .filter(|content| !content.is_empty())
-        .ok_or("broker answered without a cookie")?;
+        .ok_or_else(|| BrokerError::Failed("answered without a cookie".to_owned()))?;
     let name = item["cookieName"]
         .as_str()
         .filter(|name| !name.is_empty())
@@ -152,8 +237,133 @@ pub(crate) fn account_for<'a>(accounts: &'a [Value], username: &str) -> Option<&
 }
 
 #[cfg(test)]
+pub(crate) mod fake {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use futures_util::StreamExt;
+    use serde_json::Value;
+
+    use super::{Broker, Timeouts};
+
+    #[derive(Clone)]
+    pub(crate) enum Answer {
+        Json(Value),
+        After(Duration, Value),
+        Error(&'static str),
+        Silent,
+    }
+
+    #[derive(Clone, Debug)]
+    pub(crate) struct Call {
+        pub destination: Option<String>,
+        pub path: String,
+        pub interface: String,
+        pub method: String,
+        pub signature: String,
+        pub version: String,
+        pub correlation_id: String,
+        pub request: Value,
+    }
+
+    /// A broker on a peer-to-peer connection. It answers one call at a time, as Himmelblau does.
+    pub(crate) struct FakeBroker {
+        calls: Arc<Mutex<Vec<Call>>>,
+    }
+
+    impl FakeBroker {
+        pub fn calls(&self) -> Vec<Call> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        pub fn count(&self, method: &str) -> usize {
+            self.calls()
+                .iter()
+                .filter(|call| call.method == method)
+                .count()
+        }
+    }
+
+    pub(crate) async fn start(
+        timeouts: Timeouts,
+        answer: impl Fn(&Call) -> Answer + Send + 'static,
+    ) -> (Broker, FakeBroker) {
+        let (client_end, server_end) = tokio::net::UnixStream::pair().unwrap();
+        let guid = zbus::Guid::generate();
+        let server = zbus::connection::Builder::unix_stream(server_end)
+            .server(guid)
+            .unwrap()
+            .p2p()
+            .build();
+        let client = zbus::connection::Builder::unix_stream(client_end)
+            .p2p()
+            .build();
+        let (server, client) = tokio::join!(server, client);
+        let (server, client) = (server.unwrap(), client.unwrap());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = calls.clone();
+        let mut messages = zbus::MessageStream::from(&server);
+        tokio::spawn(async move {
+            while let Some(Ok(message)) = messages.next().await {
+                if message.message_type() != zbus::message::Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                let body = message.body();
+                let (version, correlation_id, request) = body
+                    .deserialize::<(String, String, String)>()
+                    .unwrap_or_default();
+                let call = Call {
+                    destination: header.destination().map(|name| name.to_string()),
+                    path: header
+                        .path()
+                        .map(|path| path.to_string())
+                        .unwrap_or_default(),
+                    interface: header
+                        .interface()
+                        .map(|name| name.to_string())
+                        .unwrap_or_default(),
+                    method: header
+                        .member()
+                        .map(|name| name.to_string())
+                        .unwrap_or_default(),
+                    signature: body.signature().to_string_no_parens(),
+                    version,
+                    correlation_id,
+                    request: serde_json::from_str(&request).unwrap_or(Value::Null),
+                };
+                recorded.lock().unwrap().push(call.clone());
+                match answer(&call) {
+                    Answer::Json(value) => {
+                        let _ = server.reply(&header, &value.to_string()).await;
+                    }
+                    Answer::After(delay, value) => {
+                        tokio::time::sleep(delay).await;
+                        let _ = server.reply(&header, &value.to_string()).await;
+                    }
+                    Answer::Error(name) => {
+                        let _ = server
+                            .reply_error(&header, name, &"error naming ada@contoso.example")
+                            .await;
+                    }
+                    Answer::Silent => {}
+                }
+            }
+        });
+        (Broker::over(client, timeouts), FakeBroker { calls })
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    use super::fake::{Answer, start};
+
+    const QUICK: Timeouts = Timeouts {
+        accounts: Duration::from_millis(300),
+        cookie: Duration::from_millis(300),
+    };
 
     fn account(username: &str) -> Value {
         json!({ "username": username, "homeAccountId": "uid.tid", "realm": "tid" })
@@ -216,7 +426,7 @@ mod tests {
         let failed = json!({ "error": {
             "context": "no cookie for ada@contoso.example", "status": 0, "subStatus": 0
         }});
-        let error = sso_cookie_of(&failed).unwrap_err();
+        let error = sso_cookie_of(&failed).unwrap_err().to_string();
         assert!(!error.contains("ada"), "{error}");
         assert!(accounts_of(&failed).is_err());
         assert_eq!(
@@ -234,5 +444,64 @@ mod tests {
             content: "secret-jwt".into(),
         };
         assert!(!format!("{cookie:?}").contains("secret-jwt"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calls_the_broker_by_name_with_three_strings() {
+        let (broker, fake) = start(QUICK, |call| match call.method.as_str() {
+            "getAccounts" => Answer::Json(json!({ "accounts": [account("ada@contoso.example")] })),
+            _ => Answer::Json(json!({ "cookieItems": [{ "cookieContent": "jwt" }] })),
+        })
+        .await;
+        let accounts = broker.accounts().await.unwrap();
+        broker
+            .sso_cookie(&accounts[0], "https://login.microsoftonline.com/")
+            .await
+            .unwrap();
+        let calls = fake.calls();
+        assert_eq!(calls.len(), 2);
+        for call in &calls {
+            assert_eq!(call.destination.as_deref(), Some(NAME));
+            assert_eq!(call.path, PATH);
+            assert_eq!(call.interface, INTERFACE);
+            assert_eq!(call.signature, "sss");
+            assert_eq!(call.version, PROTOCOL_VERSION);
+            assert!(uuid::Uuid::parse_str(&call.correlation_id).is_ok());
+        }
+        assert_eq!(calls[0].method, "getAccounts");
+        assert_eq!(calls[0].request, accounts_request());
+        assert_eq!(calls[1].method, "acquirePrtSsoCookie");
+        assert_eq!(
+            calls[1].request,
+            sso_cookie_request(&accounts[0], "https://login.microsoftonline.com/")
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn bus_errors_keep_only_their_kind() {
+        let (broker, _fake) = start(QUICK, |call| match call.method.as_str() {
+            "getAccounts" => Answer::Error("org.freedesktop.DBus.Error.ServiceUnknown"),
+            _ => Answer::Error("org.example.Broker.Failed"),
+        })
+        .await;
+        assert_eq!(broker.accounts().await.unwrap_err(), BrokerError::Absent);
+        let error = broker
+            .sso_cookie(
+                &account("ada@contoso.example"),
+                "https://login.microsoftonline.com/",
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            BrokerError::Failed("org.example.Broker.Failed".into())
+        );
+        assert!(!error.to_string().contains("ada"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_silent_broker_times_out() {
+        let (broker, _fake) = start(QUICK, |_| Answer::Silent).await;
+        assert_eq!(broker.accounts().await.unwrap_err(), BrokerError::TimedOut);
     }
 }
