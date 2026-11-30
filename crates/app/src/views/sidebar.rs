@@ -14,7 +14,7 @@ use store::{
     ChannelNotificationLevel, ChannelNotifications, ChannelRecord, MessageImportance, SidebarTeam,
     Store,
 };
-use teams_core::team_avatar_key;
+use teams_core::{ChatSection, team_avatar_key};
 
 use super::activity_panel::ActivityPanel;
 use super::avatar::{spec_avatar, team_avatar, with_presence};
@@ -681,8 +681,10 @@ impl SidebarView {
             .size(px(NEW_CHAT_BUTTON_SIZE))
             .rounded(px(8.))
             .tooltip(tr("sidebar.more_options"))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, _, cx| {
                 let (read_state, collapse_state) = (state.clone(), state.clone());
+                let preview_state = state.clone();
+                let previews = state.read(cx).directory.section_settings.enabled(ChatSection::MessagePreviews);
                 let section_ids = section_ids.clone();
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.mark_all_read"))
@@ -699,6 +701,16 @@ impl SidebarView {
                             let ids = section_ids.clone();
                             collapse_state
                                 .update(cx, |state, cx| state.collapse_sections(&ids, cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(tr("sidebar.show_message_previews"))
+                        .checked(previews)
+                        .disabled(read_only)
+                        .on_click(move |_, _, cx| {
+                            preview_state.update(cx, |state, cx| {
+                                state.set_chat_section(ChatSection::MessagePreviews, !previews, cx)
+                            });
                         }),
                 )
                 .separator()
@@ -991,7 +1003,7 @@ impl SidebarView {
             .presence_user
             .as_deref()
             .map(|user_id| directory.presence_of(user_id));
-        let avatar_size = if compact { 24. } else { AVATAR_SIZE };
+        let avatar_size = if compact { 20. } else { AVATAR_SIZE };
         let avatar = spec_avatar(directory, &item.avatar, avatar_size, ring);
         let avatar = match presence {
             Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
@@ -1263,8 +1275,7 @@ impl SidebarView {
         let mut list = v_flex().w_full().pb(px(12.));
         let mut skipped_height = 0.;
         let mut others_end = None;
-        let compact = self.state.read(cx).account_chat_settings().message_density
-            == teams_core::MessageDensity::Compact;
+        let compact = !self.state.read(cx).directory.section_settings.enabled(ChatSection::MessagePreviews);
         let row_height = chat_row_height(compact);
         let directory_state = self.state.clone();
         if drafting {

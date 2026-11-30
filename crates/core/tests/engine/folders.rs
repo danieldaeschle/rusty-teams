@@ -447,6 +447,7 @@ async fn collapse_and_section_settings_go_through_the_source() {
     Arc::get_mut(&mut source).unwrap().settings = ChatSectionSettings {
         muted: Some(false),
         meeting: Some(true),
+        message_previews: Some(false),
         adaptive_rail: Some(true),
     };
     let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
@@ -459,6 +460,7 @@ async fn collapse_and_section_settings_go_through_the_source() {
         ChatSectionSettings {
             muted: Some(false),
             meeting: Some(true),
+            message_previews: Some(false),
             adaptive_rail: Some(true),
         }
     );

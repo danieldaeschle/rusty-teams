@@ -541,6 +541,7 @@ const KIND_MEETING: &str = "MeetingChats";
 const KIND_MUTED: &str = "MutedChats";
 const META_MUTED_SECTION: &str = "chat_section_muted";
 const META_MEETING_SECTION: &str = "chat_section_meeting";
+const META_MESSAGE_PREVIEWS: &str = "chat_list_message_previews";
 const META_ADAPTIVE_RAIL: &str = "adaptive_rail";
 
 fn to_record(folder: &ChatFolder) -> FolderRecord {
@@ -587,6 +588,7 @@ pub fn stored_section_settings(store: &Store) -> ChatSectionSettings {
     ChatSectionSettings {
         muted: read(META_MUTED_SECTION),
         meeting: read(META_MEETING_SECTION),
+        message_previews: read(META_MESSAGE_PREVIEWS),
         adaptive_rail: read(META_ADAPTIVE_RAIL),
     }
 }
@@ -596,6 +598,7 @@ pub fn store_section_settings(store: &Store, settings: &ChatSectionSettings) -> 
         (META_MUTED_SECTION, settings.muted),
         (META_MEETING_SECTION, settings.meeting),
         (META_ADAPTIVE_RAIL, settings.adaptive_rail),
+        (META_MESSAGE_PREVIEWS, settings.message_previews),
     ] {
         let text = value.map(|enabled| enabled.to_string()).unwrap_or_default();
         store.set_meta(key, &text)?;
