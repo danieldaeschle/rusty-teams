@@ -56,6 +56,9 @@ static GUEST_SIGN_IN_TRIES: AtomicU8 = AtomicU8::new(0);
 const GUEST_SIGN_IN_MAX_TRIES: u8 = 2;
 /// Tenant of the guest sign-in in the visible window: it hides only once that tenant has a token.
 static GUEST_SIGN_IN_TENANT: Mutex<Option<String>> = Mutex::new(None);
+/// Guest tenant the shared tab is (or will be) on after a guest sign-in. Survives hide so a later
+/// MFA page in headless does not open the plain home sign-in window.
+static GUEST_SESSION_TENANT: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -178,6 +181,10 @@ pub fn request_guest_sign_in(tenant_id: &str) -> bool {
     }
     GUEST_SIGN_IN_TRIES.store(tries + 1, Ordering::SeqCst);
     let tenant = tenant_id.to_owned();
+    // Before launch: hide_after_login must not run the home IC3 check while the guest window opens.
+    set_guest_sign_in_tenant(Some(tenant.clone()));
+    set_guest_session_tenant(Some(tenant.clone()));
+    set_guest_sign_in_since(unix_millis());
     LOGIN_LAUNCH.store(LoginLaunch::Opening as u8, Ordering::SeqCst);
     publish_sign_in(BrowserSignInState::Opening);
     app_base::runtime::handle().spawn(async move {
@@ -185,12 +192,14 @@ pub fn request_guest_sign_in(tenant_id: &str) -> bool {
             Ok(()) => {
                 GUEST_SIGN_IN_TRIES.store(GUEST_SIGN_IN_MAX_TRIES, Ordering::SeqCst);
                 LOGIN_LAUNCH.store(LoginLaunch::Shown as u8, Ordering::SeqCst);
-                set_guest_sign_in_tenant(Some(tenant));
-                set_guest_sign_in_since(unix_millis());
                 publish_sign_in(BrowserSignInState::AwaitingSignIn);
             }
             Err(error) => {
                 log::warn!("guest org sign-in window failed: {error}");
+                set_guest_sign_in_tenant(None);
+                if let Ok(mut slot) = GUEST_SIGN_IN_SINCE_MS.lock() {
+                    *slot = None;
+                }
                 LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
                 publish_sign_in(BrowserSignInState::Failed(error.to_string()));
             }
@@ -207,6 +216,19 @@ fn set_guest_sign_in_tenant(tenant: Option<String>) {
 
 fn guest_sign_in_tenant() -> Option<String> {
     GUEST_SIGN_IN_TENANT
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
+
+fn set_guest_session_tenant(tenant: Option<String>) {
+    if let Ok(mut slot) = GUEST_SESSION_TENANT.lock() {
+        *slot = tenant;
+    }
+}
+
+fn guest_session_tenant() -> Option<String> {
+    GUEST_SESSION_TENANT
         .lock()
         .ok()
         .and_then(|slot| slot.clone())
@@ -358,6 +380,9 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
                 log::error!("Failed to switch Chrome to headless: {error}");
                 publish_sign_in(BrowserSignInState::Failed(error.to_string()));
             } else {
+                if let Some(realm) = guest {
+                    set_guest_session_tenant(Some(realm));
+                }
                 headless_notify.notify_waiters();
                 trigger_live_retry();
             }
@@ -414,6 +439,19 @@ pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
                 browser::BrowserEvent::LoginRequired => {
                     if supervisor_browser.is_visible_managed() {
                         publish_sign_in(BrowserSignInState::AwaitingSignIn);
+                        continue;
+                    }
+                    // After a guest sign-in the shared tab stays on that tenant. Opening the plain
+                    // home window here would show the home org and hide again (the original trap).
+                    if let Some(tenant) = guest_session_tenant() {
+                        log::info!(
+                            "Teams sign-in required in guest tenant {tenant}: opening that org's window"
+                        );
+                        if !request_guest_sign_in(&tenant) {
+                            log::info!(
+                                "guest org sign-in already used up; not opening the home window"
+                            );
+                        }
                         continue;
                     }
                     log::info!("Teams sign-in required: opening browser window");

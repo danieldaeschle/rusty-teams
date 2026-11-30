@@ -173,8 +173,9 @@ pub(crate) fn guest_sign_in_ready(value: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Same rule as the page script, for the tests: the refused Graph scope, or a token cached at or
-/// after this sign-in started.
+/// Documents the page-script rule for unit tests: the refused Graph scope, or a token cached at or
+/// after this sign-in started. Does not execute the JavaScript; `grants` / `normalize` live only in
+/// the script string.
 #[cfg(test)]
 pub(crate) fn guest_token_counts(
     grants_scope: bool,
