@@ -55,6 +55,13 @@ pub(crate) mod chat_filter_bar;
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
 const ROW_HEIGHT: f32 = 54.;
+fn proposal_label(agent: &str) -> String {
+    tr_args(
+        "sidebar.proposal_from",
+        &HashMap::from([("agent".to_owned(), agent.to_owned())]),
+    )
+}
+
 fn chat_row_height(compact: bool) -> f32 {
     if compact { 32. } else { ROW_HEIGHT }
 }
@@ -684,7 +691,11 @@ impl SidebarView {
             .dropdown_menu(move |menu, _, cx| {
                 let (read_state, collapse_state) = (state.clone(), state.clone());
                 let preview_state = state.clone();
-                let previews = state.read(cx).directory.section_settings.enabled(ChatSection::MessagePreviews);
+                let previews = state
+                    .read(cx)
+                    .directory
+                    .section_settings
+                    .enabled(ChatSection::MessagePreviews);
                 let section_ids = section_ids.clone();
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.mark_all_read"))
@@ -1036,7 +1047,7 @@ impl SidebarView {
             .child(item.time_label.clone());
         let tooltip = compact
             .then(|| match (proposal_agent, local_preview) {
-                (Some(agent), _) => Some(format!("Proposal from {agent}")),
+                (Some(agent), _) => Some(proposal_label(agent)),
                 (_, Some(LocalPreview::Draft(text))) => {
                     Some(format!("{} {text}", tr("sidebar.draft_prefix")))
                 }
@@ -1094,7 +1105,7 @@ impl SidebarView {
                         .overflow_hidden()
                         .text_size(px(12.5))
                         .text_color(theme::accent_text())
-                        .child(div().truncate().child(format!("Proposal from {agent}"))),
+                        .child(div().truncate().child(proposal_label(agent))),
                 ),
                 (None, Some(local)) => Some(local_preview_row(local, preview_color)),
                 (None, None) => preview_text(&item.preview).map(|(text, italic)| {
@@ -1275,7 +1286,12 @@ impl SidebarView {
         let mut list = v_flex().w_full().pb(px(12.));
         let mut skipped_height = 0.;
         let mut others_end = None;
-        let compact = !self.state.read(cx).directory.section_settings.enabled(ChatSection::MessagePreviews);
+        let compact = !self
+            .state
+            .read(cx)
+            .directory
+            .section_settings
+            .enabled(ChatSection::MessagePreviews);
         let row_height = chat_row_height(compact);
         let directory_state = self.state.clone();
         if drafting {

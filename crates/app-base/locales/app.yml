@@ -2018,6 +2018,9 @@ sidebar:
   teams:
     en: Teams
     de: Teams
+  proposal_from:
+    en: Proposal from %{agent}
+    de: Vorschlag von %{agent}
   show_message_previews:
     en: Show message previews
     de: Nachrichtenvorschauen anzeigen

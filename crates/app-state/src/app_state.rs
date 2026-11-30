@@ -611,17 +611,16 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
-        let previous = self.directory.section_settings;
-        let mut updated = previous;
-        updated.set(section, enabled);
-        self.apply_section_settings(updated, cx);
         let Some(engine) = engine_or_demo else {
+            let mut updated = self.directory.section_settings;
+            updated.set(section, enabled);
+            self.apply_section_settings(updated, cx);
             return;
         };
         self.run_chat_action(
             "Chat list setting",
             async move { engine.set_section_enabled(section, enabled).await },
-            move |state, cx| state.apply_section_settings(previous, cx),
+            |_, _| {},
             |_, _| {},
             cx,
         );

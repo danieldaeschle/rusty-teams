@@ -638,6 +638,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn refresh_section_settings(&self, source: &Arc<dyn FolderSource>) {
+        let _guard = self.chat_list_settings_lock.lock().await;
         let outcome = match source.section_settings().await {
             Ok(settings) => self
                 .apply_section_settings(&settings)
@@ -667,9 +668,13 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn set_section_enabled(&self, section: ChatSection, enabled: bool) -> Result<()> {
+        let _guard = self.chat_list_settings_lock.lock().await;
         self.folder_source()?
             .set_section_enabled(section, enabled)
-            .await
+            .await?;
+        let mut settings = stored_section_settings(&self.store);
+        settings.set(section, enabled);
+        self.apply_section_settings(&settings)
     }
 
     pub async fn set_skin_tone(&self, tone: u8) -> Result<()> {

@@ -147,12 +147,11 @@ impl<T: MessageTransport> UserSettings<T> {
 }
 
 fn stored_settings(properties: &Value) -> Map<String, Value> {
-    properties
-        .get(SETTINGS_KEY)
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
+    match properties.get(SETTINGS_KEY) {
+        Some(Value::Object(fields)) => fields.clone(),
+        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+        _ => Map::new(),
+    }
 }
 
 pub fn parse_chat_sections(properties: &Value) -> ChatSectionSettings {
@@ -443,6 +442,12 @@ mod tests {
         let original = properties(r#"{"hasUserEnabledMeetingChatSection":true,"unknown":7}"#);
         assert!(parse_chat_sections(&original).enabled(ChatSection::MessagePreviews));
         let merged = merge_chat_section(&original, ChatSection::MessagePreviews, false);
+        let object_form =
+            json!({SETTINGS_KEY: {"hasUserEnabledMeetingChatSection": true, "unknown": 7}});
+        assert_eq!(
+            merged,
+            merge_chat_section(&object_form, ChatSection::MessagePreviews, false)
+        );
         let object: Value = serde_json::from_str(&merged).unwrap();
         assert_eq!(object["hasUserEnabledMessagePreviews"], false);
         assert_eq!(object["unknown"], 7);
