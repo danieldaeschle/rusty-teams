@@ -970,6 +970,22 @@ fn report_check(
     });
 }
 
+/// Runs one step of the capture loop in its own autorelease pool. The camera
+/// thread is a plain Rust thread without a pool, so an Objective-C object
+/// that AVFoundation autoreleases during a step would otherwise live until
+/// the thread ends. The open stays outside: the bindings keep an
+/// autoreleased device object without retaining it, so a pool around the
+/// open would free the device under the running camera.
+#[cfg(target_os = "macos")]
+fn in_autorelease_pool<T>(step: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| step())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_autorelease_pool<T>(step: impl FnOnce() -> T) -> T {
+    step()
+}
+
 /// `start_camera` with the camera list query and the open passed in. The
 /// query runs on the capture thread, so the caller (the UI thread for a
 /// preview) never waits for a driver.
@@ -1038,46 +1054,53 @@ fn start_camera_with(
         let mut last_frame = Instant::now();
         let mut had_frame = false;
         while !stop.load(Ordering::SeqCst) {
-            let Ok(frame) = camera.frame() else {
-                let waited = last_frame.elapsed();
-                if capture_stalled(waited, had_frame) {
-                    let _ = camera.stop_stream();
-                    return fail(format!("no frames for {} s", waited.as_secs()));
+            // `Some(reason)` ends the capture with a failure.
+            let stalled = in_autorelease_pool(|| {
+                let Ok(frame) = camera.frame() else {
+                    let waited = last_frame.elapsed();
+                    if capture_stalled(waited, had_frame) {
+                        let _ = camera.stop_stream();
+                        return Some(format!("no frames for {} s", waited.as_secs()));
+                    }
+                    std::thread::sleep(RETRY_PAUSE);
+                    return None;
+                };
+                last_frame = Instant::now();
+                had_frame = true;
+                let resolution = frame.resolution();
+                let (width, height) = (resolution.width(), resolution.height());
+                if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
+                    return None;
                 }
-                std::thread::sleep(RETRY_PAUSE);
-                continue;
-            };
-            last_frame = Instant::now();
-            had_frame = true;
-            let resolution = frame.resolution();
-            let (width, height) = (resolution.width(), resolution.height());
-            if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
-                continue;
+                let started = Instant::now();
+                let buffer = match direct_i420(
+                    frame.source_frame_format(),
+                    frame.buffer(),
+                    width,
+                    height,
+                    &mut rgba_scratch,
+                ) {
+                    Some(buffer) => buffer,
+                    None => {
+                        let Ok(decoded) = frame.decode_image::<RgbAFormat>() else {
+                            if !std::mem::replace(&mut warned_undecodable, true) {
+                                eprintln!(
+                                    "calls: camera delivers {} and no decoder is available",
+                                    frame.source_frame_format()
+                                );
+                            }
+                            return None;
+                        };
+                        i420_from_rgba(&decoded.into_raw(), width, height)
+                    }
+                };
+                stats.note_frame(started.elapsed());
+                effects.submit(fit_widescreen(buffer, quality));
+                None
+            });
+            if let Some(reason) = stalled {
+                return fail(reason);
             }
-            let started = Instant::now();
-            let buffer = match direct_i420(
-                frame.source_frame_format(),
-                frame.buffer(),
-                width,
-                height,
-                &mut rgba_scratch,
-            ) {
-                Some(buffer) => buffer,
-                None => {
-                    let Ok(decoded) = frame.decode_image::<RgbAFormat>() else {
-                        if !std::mem::replace(&mut warned_undecodable, true) {
-                            eprintln!(
-                                "calls: camera delivers {} and no decoder is available",
-                                frame.source_frame_format()
-                            );
-                        }
-                        continue;
-                    };
-                    i420_from_rgba(&decoded.into_raw(), width, height)
-                }
-            };
-            stats.note_frame(started.elapsed());
-            effects.submit(fit_widescreen(buffer, quality));
         }
         let _ = camera.stop_stream();
     })
@@ -1597,6 +1620,28 @@ mod tests {
             pick_format(&formats, VideoQuality::P720),
             Some(format(1280, 720, FrameFormat::MJPEG, 30))
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_capture_step_frees_its_autoreleased_objects() {
+        use objc2::rc::{Retained, Weak};
+        use objc2::runtime::NSObject;
+        let object = NSObject::new();
+        let weak = Weak::from_retained(&object);
+        in_autorelease_pool(|| {
+            let _ = Retained::autorelease_ptr(object);
+            assert!(weak.load().is_some(), "freed before the step ended");
+        });
+        assert!(
+            weak.load().is_none(),
+            "the step leaked its autoreleased object"
+        );
+    }
+
+    #[test]
+    fn a_capture_step_returns_its_value() {
+        assert_eq!(in_autorelease_pool(|| 7), 7);
     }
 
     #[test]
