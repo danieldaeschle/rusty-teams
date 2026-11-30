@@ -543,8 +543,8 @@ settings:
       en: Asks before Quit or closing the window ends a running call
       de: Fragt nach, bevor „Beenden“ oder das Schliessen des Fensters einen laufenden Anruf beendet
     confirm_quit_in_call_detail_macos:
-      en: Asks before ⌘Q, Quit or closing the window ends a running call
-      de: Fragt nach, bevor ⌘Q, „Beenden“ oder das Schliessen des Fensters einen laufenden Anruf beendet
+      en: Asks before ⌘Q, Quit in the menu bar or closing the window ends a running call
+      de: Fragt nach, bevor ⌘Q, „Beenden“ in der Menüleiste oder das Schliessen des Fensters einen laufenden Anruf beendet
     sign_in_browser:
       en: Teams session browser
       de: Browser der Teams-Sitzung
