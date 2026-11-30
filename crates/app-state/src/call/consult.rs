@@ -8,7 +8,7 @@ use crate::app_state::{AppEvent, AppState};
 
 const CONSULT_REPORT_NOTE: &str = "consult call, the first call is on hold";
 
-fn send_to(call: &ActiveCall, command: CallCommand) {
+pub(super) fn send_to(call: &ActiveCall, command: CallCommand) {
     if let Some(report) = &call.report {
         report.borrow_mut().command(&command);
     }
@@ -200,6 +200,14 @@ mod tests {
             since: Instant::now(),
         }));
         model
+    }
+
+    #[gpui_kit::test]
+    fn quitting_hangs_up_the_held_call_too(cx: &mut TestAppContext) {
+        let (app, mut held, mut consult) = consulting(cx);
+        cx.update(|cx| app.update(cx, |state, cx| state.hang_up_all(cx)));
+        assert_eq!(consult.try_recv_command(), Some(CallCommand::Hangup));
+        assert_eq!(held.try_recv_command(), Some(CallCommand::Hangup));
     }
 
     fn consulting(cx: &mut TestAppContext) -> (Entity<AppState>, CallControl, CallControl) {

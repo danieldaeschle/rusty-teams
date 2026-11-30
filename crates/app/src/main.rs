@@ -7,6 +7,8 @@ mod active_appearance;
 mod active_locale;
 mod agent_direct;
 pub mod agents;
+#[cfg(target_os = "macos")]
+mod app_menu;
 pub mod call;
 mod i18n;
 mod inline_video;
@@ -21,6 +23,7 @@ mod linux_park;
 mod linux_update;
 mod main_window;
 pub mod notify;
+mod quit;
 mod settings;
 mod views;
 
@@ -331,6 +334,13 @@ fn main() {
     if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(HTTP_USER_AGENT) {
         application = application.with_http_client(Arc::new(http_client));
     }
+    // A Dock click with no window open reopens the main window closed into the tray.
+    // GPUI runs this callback outside an update, so `show`'s deferred work would wait
+    // for the next unrelated update. A spawned task runs it in its own update.
+    #[cfg(target_os = "macos")]
+    application.on_reopen(|cx| {
+        cx.spawn(async |cx| cx.update(main_window::show)).detach();
+    });
 
     application
         .with_assets(app_base::assets::AppAssets)
@@ -349,6 +359,8 @@ fn main() {
             active_appearance::install(&store, cx);
             active_locale::install(&store, cx);
             theme::apply(cx);
+            #[cfg(target_os = "macos")]
+            app_menu::bind_keys(cx);
             bind_keys(cx);
             let state = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
@@ -358,6 +370,8 @@ fn main() {
                 state
             });
             views::shell::install_globals(&state, user_input, cx);
+            #[cfg(target_os = "macos")]
+            app_menu::install(state.clone(), cx);
             agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
             agents::install(state.clone(), cx);
             agent_direct::install(state.clone(), cx);

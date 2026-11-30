@@ -56,6 +56,16 @@ use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
 
+/// Closing the main window quits the app unless it goes to the tray. During a call
+/// that quit asks first: the window stays and the quit question takes over.
+fn quit_instead_of_close(cx: &mut App) -> bool {
+    if crate::main_window::closes_into_tray(cx) || !crate::quit::would_ask(cx) {
+        return false;
+    }
+    crate::quit::request(crate::quit::QuitFrom::ActiveWindow, cx);
+    true
+}
+
 pub fn bind_keys(cx: &mut App) {
     super::composer::bind_keys(cx);
     super::shortcuts::bind_scopes(
@@ -471,7 +481,8 @@ impl AppShell {
         });
         let closing = notifications.clone();
         window.on_window_should_close(cx, move |_, cx| {
-            !closing.update(cx, |notifications, cx| notifications.intercept_close(cx))
+            let hidden = closing.update(cx, |notifications, cx| notifications.intercept_close(cx));
+            !hidden && !quit_instead_of_close(cx)
         });
         let mut shell = AppShell {
             state,
@@ -1224,6 +1235,19 @@ impl Render for AppShell {
             .id("app-shell")
             .key_context("AppShell")
             .track_focus(&self.focus_handle);
+        // Close (cmd-w) in the macOS Window menu takes the path of the close button:
+        // into the tray when the setting says so, otherwise the app quits.
+        #[cfg(target_os = "macos")]
+        let shell = shell.on_action(cx.listener(
+            |this, _: &crate::app_menu::CloseWindow, window, cx| {
+                let hidden = this
+                    .notifications
+                    .update(cx, |notifications, cx| notifications.intercept_close(cx));
+                if !hidden && !quit_instead_of_close(cx) {
+                    window.remove_window();
+                }
+            },
+        ));
         self.team_keys(shell, cx)
             .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| {
                 this.toggle_switcher("", window, cx);
