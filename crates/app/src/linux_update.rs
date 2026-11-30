@@ -362,7 +362,10 @@ fn restart(cx: &mut App) {
     let Some(paths) = updater::current_paths() else {
         return;
     };
-    match updater::install_and_relaunch(&paths) {
+    let open_link = cx
+        .try_global::<AppHandle>()
+        .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
+    match updater::install_and_relaunch(&paths, open_link.as_deref()) {
         Ok(()) => cx.quit(),
         Err(error) => set_stage(Stage::Failed(error), cx),
     }
