@@ -98,16 +98,22 @@ fn spawn_report_writer(report: &PendingReport, cx: &mut Context<AppState>) -> Re
                 })
                 .await;
             if let Some(Err(error)) = outcome {
-                crate::diagnostics::record(format!(
-                    "calls: report not saved kind={:?}",
-                    error.kind()
-                ));
-                log::warn!("call test report not saved: {error}");
+                report_not_saved(&error, "");
             }
         }
     })
     .detach();
     ReportJobs { files, queue }
+}
+
+/// A report write failed: the diagnostics log keeps the error kind (no path, no
+/// names), the debug log the full error. `when` names the moment, e.g. " on quit".
+fn report_not_saved(error: &std::io::Error, when: &str) {
+    crate::diagnostics::record(format!(
+        "calls: report not saved{when} kind={:?}",
+        error.kind()
+    ));
+    log::warn!("call test report not saved{when}: {error}");
 }
 
 pub fn apply_sound_output(choice: &DeviceChoice) {
@@ -453,7 +459,7 @@ impl AppState {
     pub fn write_call_reports_on_quit(&mut self) {
         for report in std::mem::take(&mut self.call_reports) {
             if let Some(Err(error)) = report.write_on_quit() {
-                log::warn!("call test report not saved on quit: {error}");
+                report_not_saved(&error, " on quit");
             }
         }
     }
