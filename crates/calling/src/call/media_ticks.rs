@@ -1,0 +1,632 @@
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
+
+use super::setup::{DriveState, DriveStep};
+use super::*;
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_stats(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    if s.local_video.take_effects_failure() {
+        timeline.record("camera effects failed", "segmentation model did not load");
+        control.send(CallUpdate::Notice(CAMERA_EFFECTS_FAILED_NOTICE.into()));
+    }
+    let speaking =
+        active_speakers::speaking_sources(&active_speakers::audio_sources(&s.current.peer));
+    if speaking != s.speaking_sources {
+        if s.speaking_sources.is_empty() && !s.speaker_sources_seen {
+            s.speaker_sources_seen = true;
+            timeline.record(
+                "active speakers",
+                format!("{} source(s) from RTP", speaking.len()),
+            );
+        }
+        s.speaking_sources = speaking;
+        let mut speakers = s.roster.mris_for_sources(&s.speaking_sources);
+        if speakers.is_empty() && !s.speaking_sources.is_empty() && s.layout == Layout::OneToOne {
+            speakers = s
+                .roster
+                .entries()
+                .into_iter()
+                .map(|entry| entry.mri)
+                .filter(|mri| *mri != s.own_mri)
+                .collect();
+        }
+        if s.video.note_speakers(&speakers) {
+            send_receive_change(control, s.video.reselect(&s.roster));
+        }
+        control.send(CallUpdate::Speakers(speakers));
+    }
+    let snapshot = collect_stats(&s.current.peer, &s.layout_plan.screen_share_mids).await;
+    s.ticks += 1;
+    if s.caption_deadline
+        .is_some_and(|deadline| Instant::now() >= deadline)
+    {
+        s.caption_deadline = None;
+        s.caption_flow.failed();
+        timeline.record("captions", "did not start in time");
+        control.send(CallUpdate::Captions(CaptionState::Failed(
+            "Captions did not start".into(),
+        )));
+    }
+    if s.recording_deadline
+        .is_some_and(|deadline| Instant::now() >= deadline)
+    {
+        s.recording_deadline = None;
+        s.recording_flow.failed();
+        timeline.record("recording", "did not start in time");
+        control.send(CallUpdate::RecordingPending(false));
+        control.send(CallUpdate::Notice(RECORDING_NOT_STARTED_NOTICE.into()));
+    }
+    if s.layout == Layout::Conference
+        && let Some(size) = s.local_video.camera_size()
+        && let Some(url) = s.media_links.get("applyChannelParameters").cloned()
+        && let Some(body) = s.send_capabilities.body_for_mid(
+            s.local_video.camera_mid().as_deref().unwrap_or(CAMERA_MID),
+            size,
+            s.local_video.video_quality(),
+        )
+    {
+        let signaling = s.signaling.clone();
+        let timeline = timeline.clone();
+        tokio::spawn(async move {
+            match signaling
+                .post_json(SEND_CAPABILITIES_LABEL, &url, body)
+                .await
+            {
+                Ok(()) => timeline.record(
+                    "send capabilities",
+                    format!("{}x{} accepted", size.0, size.1),
+                ),
+                Err(error) => timeline.record("send capabilities failed", error.to_string()),
+            }
+        });
+    }
+    for (source, refreshed) in s.local_video.refresh_send_limits() {
+        match refreshed {
+            Ok(Some(plans)) => timeline.record(
+                "send limits",
+                format!("{source:?} {plans:?} after a frame size change"),
+            ),
+            Ok(None) => {}
+            Err(error) => timeline.record("send limits failed", error.to_string()),
+        }
+    }
+    if s.ticks.is_multiple_of(BLUR_TIMING_EVERY_TICKS)
+        && let Some(average_ms) = s.local_video.blur_average_ms()
+    {
+        control.send(CallUpdate::BlurTiming(average_ms));
+        if let Some(model) = s
+            .local_video
+            .blur_model()
+            .filter(|model| Some(*model) != s.segmentation_model)
+        {
+            timeline.record(
+                "segmentation model",
+                format!("{model}, effects {average_ms:.1} ms per frame"),
+            );
+            s.segmentation_model = Some(model);
+        }
+    }
+    if crate::host_load::recorded_on_this_platform() && s.ticks.is_multiple_of(HEALTH_EVERY_TICKS) {
+        let current = crate::host_load::thread_cpu();
+        let deltas = crate::host_load::cpu_deltas(&current, &mut s.host_cpu);
+        timeline.record(
+            "host load",
+            crate::host_load::host_load_line(
+                &deltas,
+                &s.local_video.effects_label(),
+                crate::host_load::thermal_state(),
+            ),
+        );
+    }
+    if s.ticks.is_multiple_of(HEALTH_EVERY_TICKS) {
+        control.send(CallUpdate::Sample(StatsSample {
+            audio_in_packets: snapshot.inbound_packets,
+            audio_out_packets: snapshot.outbound_packets,
+            audio_in_level: snapshot.audio_level,
+            audio_out_level: snapshot.local_level,
+            video: VideoReport {
+                frames_received: live.video_counters.received.load(Ordering::Relaxed),
+                frames_published: live.video_counters.published.load(Ordering::Relaxed),
+                ..snapshot.video.clone()
+            },
+            share_in_packets: snapshot.share_inbound_packets,
+            share_out_packets: snapshot.share_outbound_packets,
+        }));
+    }
+    if s.ticks.is_multiple_of(HEALTH_EVERY_TICKS)
+        && snapshot.selected_pair.is_some()
+        && let Some(sample) = s
+            .health_sampler
+            .sample(std::time::Instant::now(), snapshot.health)
+    {
+        let quality = s
+            .quality_tracker
+            .observe(std::time::Instant::now(), &sample);
+        if s.local_video.camera_on()
+            && snapshot.camera_target_bitrate > 0
+            && s.bitrate_governor.observe(
+                std::time::Instant::now(),
+                snapshot.video.remote_round_trip_ms,
+                sample.loss_percent,
+                snapshot.camera_target_bitrate,
+            )
+        {
+            let cap = s.bitrate_governor.cap_bps();
+            if let Err(error) = s.local_video.cap_camera_bitrate(cap) {
+                timeline.record("bitrate cap failed", error.to_string());
+            } else {
+                timeline.record(
+                    "bitrate cap",
+                    match cap {
+                        Some(bps) => format!("{} kbit/s", bps / 1000),
+                        None => "cleared".into(),
+                    },
+                );
+            }
+        }
+        control.send(CallUpdate::Health(CallHealth {
+            level: quality.level,
+            cpu_limited: quality.cpu_limited,
+            sample,
+            transport: snapshot.transport.clone(),
+            path: s.negotiator.path(),
+        }));
+    }
+    let local_level = if s.muted && s.software_audio.is_none() {
+        0.0
+    } else {
+        snapshot.local_level as f32
+    };
+    control.send(CallUpdate::Levels {
+        local: local_level,
+        remote: snapshot.audio_level as f32,
+    });
+    if snapshot.selected_pair.is_some() {
+        report.selected_pair = snapshot.selected_pair.clone();
+        report.tls_version = snapshot.tls_version.clone();
+        report.dtls_cipher = snapshot.dtls_cipher.clone();
+        report.srtp_cipher = snapshot.srtp_cipher.clone();
+    }
+    report.inbound_packets = snapshot.inbound_packets;
+    report.inbound_bytes = snapshot.inbound_bytes;
+    report.outbound_packets = snapshot.outbound_packets;
+    report.video = VideoReport {
+        frames_received: live.video_counters.received.load(Ordering::Relaxed),
+        frames_published: live.video_counters.published.load(Ordering::Relaxed),
+        ..snapshot.video.clone()
+    };
+    if s.ticks.is_multiple_of(TICKS_PER_SECOND) {
+        s.second += 1;
+        let (decoded_rms, ratio) = {
+            let recording = recording.lock().await;
+            recording.per_second.last().copied().unwrap_or_default()
+        };
+        if snapshot.inbound_packets > s.previous_packets {
+            report.seconds_with_inbound_audio += 1;
+        }
+        s.previous_packets = snapshot.inbound_packets;
+        report.seconds.push(AudioSecond {
+            second: s.second,
+            packets: snapshot.inbound_packets,
+            bytes: snapshot.inbound_bytes,
+            audio_level: snapshot.audio_level,
+            decoded_rms,
+            tone_ratio: ratio,
+        });
+        control.send(CallUpdate::Stats {
+            inbound_packets: snapshot.inbound_packets,
+            outbound_packets: snapshot.outbound_packets,
+        });
+        timeline.record(
+                        "stats",
+                        format!(
+                            "in packets={} bytes={} level={:.3} rms={decoded_rms:.3} tone={ratio:.2} out packets={} mic={:.3} erle={:.1} dtls={} video in packets={} decoded={} {}x{} out packets={} encoded={} {}x{} mixer reports {} (rtt {:.0} ms) out bytes={} sources={:?} video senders={:?}{}{}",
+                            snapshot.inbound_packets, snapshot.inbound_bytes, snapshot.audio_level, snapshot.outbound_packets, snapshot.local_level, snapshot.echo_return_loss_enhancement, snapshot.dtls_state,
+                            snapshot.video.inbound_packets, snapshot.video.inbound_frames_decoded, snapshot.video.inbound_width, snapshot.video.inbound_height,
+                            snapshot.video.outbound_packets, snapshot.video.outbound_frames_encoded, snapshot.video.outbound_width, snapshot.video.outbound_height,
+                            snapshot.video.remote_reports, snapshot.video.remote_round_trip_ms, snapshot.outbound_bytes, snapshot.source_levels, snapshot.video_senders,
+                            snapshot.share_receive.as_ref().filter(|_| snapshot.share_inbound_packets > 0).map(ShareReceive::summary).unwrap_or_default(),
+                            s.local_video.camera_capture_summary().unwrap_or_default()
+                        ),
+                    );
+        #[cfg(not(windows))]
+        if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
+            let listed = devices::list_devices(&s.factory);
+            let previous_ids: Vec<String> = s
+                .device_lists
+                .inputs
+                .iter()
+                .chain(s.device_lists.outputs.iter())
+                .map(|device| device.key())
+                .collect();
+            let current_ids: Vec<String> = listed
+                .inputs
+                .iter()
+                .chain(listed.outputs.iter())
+                .map(|device| device.key())
+                .collect();
+            for id in device_watch::endpoint_delta(&previous_ids, &current_ids) {
+                s.device_debounce.signal_device(Instant::now(), Some(id));
+            }
+        }
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_device(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+    device_id: Option<String>,
+) -> Result<DriveStep> {
+    s.device_debounce.signal_device(Instant::now(), device_id);
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_device_settle(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    if let Some(touched_ids) = s.device_debounce.take_due_devices(Instant::now()) {
+        let previous = std::mem::replace(&mut s.device_lists, devices::list_devices(&s.factory));
+        control.send(CallUpdate::Devices(s.device_lists.clone()));
+        if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
+            let input_changed = follow_device_change(
+                Flow::Capture,
+                (&previous.inputs, &s.device_lists.inputs),
+                &s.input,
+                &mut s.applied_input,
+                &touched_ids,
+                |index| devices::select_input_index(&s.factory, index),
+                timeline,
+                control,
+            );
+            let output_changed = follow_device_change(
+                Flow::Render,
+                (&previous.outputs, &s.device_lists.outputs),
+                &s.output,
+                &mut s.applied_output,
+                &touched_ids,
+                |index| devices::select_output_index(&s.factory, index),
+                timeline,
+                control,
+            );
+            if input_changed || output_changed {
+                record_audio_devices(
+                    timeline,
+                    &s.device_lists,
+                    s.applied_input.as_ref(),
+                    s.applied_output.as_ref(),
+                );
+            }
+            if input_changed && s.software_audio.is_some() {
+                sync_software_audio(
+                    &s.factory,
+                    options,
+                    &s.input,
+                    s.muted || s.local_hold,
+                    s.remote_audio.clone(),
+                    &s.current.peer,
+                    &s.track,
+                    software_wanted(
+                        s.mic_settings,
+                        s.share_sound_wanted,
+                        &s.local_video,
+                        live.audio.as_ref(),
+                    ),
+                    true,
+                    &mut s.software_audio,
+                    s.mic_settings,
+                    control,
+                    timeline,
+                );
+            }
+        }
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_reconnect_timeout(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    advance(state, CallSignal::ReconnectTimedOut, control);
+    return Ok(DriveStep::Stop);
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_leave(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    advance(state, CallSignal::LocalLeave, control);
+    return Ok(DriveStep::Stop);
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_next_peer_timeout(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    if let Some(pending) = s
+        .next
+        .as_mut()
+        .filter(|pending| pending.connected && pending.offered.is_none())
+    {
+        pending.retargeted = true;
+        timeline.record("escalation", "no retargetCompletion, switching anyway");
+    } else if let Some(pending) = s.next.take() {
+        pending.session.peer.close();
+        s.negotiator.escalation_failed();
+        s.start_camera_pending = false;
+        if s.local_video.camera_previewing() {
+            s.local_video.stop_camera();
+            control.send(CallUpdate::Camera(false));
+        }
+        s.share_pending = None;
+        s.portal_pending = None;
+        settle_failed_escalation(
+            pending.offered.is_none(),
+            s.layout,
+            &mut s.negotiator,
+            &mut s.deferred_changes,
+            &mut s.local_video,
+            control,
+        );
+        timeline.record(
+            "escalation failed",
+            "no answer for the new peer connection in time",
+        );
+        control.send(CallUpdate::Notice(VIDEO_FAILED_NOTICE.into()));
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_glare(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    let resend = s.glare_resend.take();
+    if let Some(resend) = resend
+        .as_ref()
+        .filter(|_| s.same_peer.is_some() || s.next.is_some())
+    {
+        timeline.record("glare", "another change took over, ours is dropped");
+        undo_change(resend.change, &mut s.local_video, control);
+    } else if let Some(resend) = resend.as_ref().filter(|resend| {
+        s.layout == Layout::OneToOne
+            && s.negotiator.path() == MediaPath::Mixer
+            && !matches!(resend.change, Change::Hold(_))
+    }) {
+        if s.negotiator.begin_conference_upgrade() {
+            let pending = escalate(
+                &s.factory,
+                &s.grant,
+                options,
+                outgoing_track(s.software_audio.as_ref(), &s.track),
+                &s.remote,
+                &s.links,
+                &s.media_leg_id,
+                &s.media_links,
+                &mut s.negotiator,
+                live,
+                timeline,
+            )
+            .await;
+            if pending.is_none() {
+                s.start_camera_pending = false;
+                drop_local_media(&mut s.local_video, control);
+            }
+            s.next = pending.or(s.next.take());
+        } else {
+            undo_change(resend.change, &mut s.local_video, control);
+        }
+    } else if let Some(resend) = resend {
+        let (hold, camera, share) = match resend.change {
+            Change::Hold(hold) => (
+                hold,
+                !hold && s.local_video.camera_on(),
+                s.local_video.sharing(),
+            ),
+            _ => (
+                s.local_hold,
+                s.local_video.camera_on(),
+                s.local_video.sharing(),
+            ),
+        };
+        match offer_same_peer(
+            &s.current.peer,
+            &s.current.gathered,
+            s.local_video.share_mid(),
+            &s.layout_plan,
+            s.layout,
+            s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+            hold,
+            camera,
+            share,
+            &s.remote,
+            &s.links,
+            &s.media_leg_id,
+            &s.media_links,
+            &mut s.negotiator,
+        )
+        .await
+        {
+            Ok((browser_offer, signaled, reply_tags)) => {
+                timeline.record_sdp("local offer", &signaled.sdp);
+                s.same_peer = Some(SamePeerOffer {
+                    browser_offer,
+                    signaled,
+                    change: resend.change,
+                    reply_tags,
+                });
+                s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
+                s.same_peer_grace_until = None;
+            }
+            Err(error) => {
+                timeline.record("offer after glare failed", error.to_string());
+                undo_change(resend.change, &mut s.local_video, control);
+            }
+        }
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_same_peer_timeout(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    s.same_peer_deadline = None;
+    if s.same_peer.is_some() {
+        s.same_peer_grace_until = Some(Instant::now() + SAME_PEER_LATE_GRACE);
+        timeline.record("same-peer offer", "no answer yet, waiting a little longer");
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_same_peer_grace(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    s.same_peer_grace_until = None;
+    if let Some(pending) = s.same_peer.take() {
+        timeline.record("same-peer offer", "no answer in time");
+        s.negotiator.same_peer_offer_failed();
+        rollback_offer(&s.current.peer).await;
+        undo_change(pending.change, &mut s.local_video, control);
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_outgoing_timeout(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    timeline.record("no answer", "outgoing call timed out");
+    live.cancel_leave = true;
+    advance(state, CallSignal::RemoteEnd(EndKind::NoAnswer), control);
+    return Ok(DriveStep::Stop);
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_keep_alive(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    s.keep_alive_at = Some(Instant::now() + keep_alive_period(s.keep_alive_seconds));
+    let remote = s.remote.clone();
+    let links = s.links.clone();
+    let call_leg = s.keep_alive_link.clone();
+    tokio::spawn(async move {
+        if let Some(url) = call_leg {
+            let _ = remote.signaling.keep_call_alive(&url).await;
+        }
+        let _ = remote
+            .signaling
+            .keep_conversation_alive(&remote.conversation, &remote.participant, &links)
+            .await;
+    });
+
+    Ok(DriveStep::Stay)
+}
