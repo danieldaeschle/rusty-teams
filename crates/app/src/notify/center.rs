@@ -1595,7 +1595,7 @@ impl NotificationCenter {
                 TrayCommand::Quit => {
                     // During a call the question shows in the main window; on Windows
                     // it may be hidden natively, which only this raise undoes.
-                    if self.app.read(cx).in_call() {
+                    if crate::quit::would_ask(cx) {
                         self.raise_main_window(cx);
                     }
                     crate::quit::request(cx);

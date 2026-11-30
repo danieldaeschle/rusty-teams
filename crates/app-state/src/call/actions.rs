@@ -799,10 +799,14 @@ impl AppState {
     }
 
     /// Hangs up the call and a held one, so the server drops us before the app quits.
+    /// A pending breakout move is dropped, so the end of the call joins no room.
     pub fn hang_up_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.pending_move = None;
+        }
         self.leave_call(cx);
         if let Some(held) = &self.held_call {
-            let _ = held.commands.send(CallCommand::Hangup);
+            super::consult::send_to(held, CallCommand::Hangup);
         }
     }
 
@@ -1565,6 +1569,20 @@ mod tests {
             app.update(cx, |state, cx| {
                 assert!(state.in_call());
                 state.hang_up_all(cx);
+            })
+        });
+        assert_eq!(control.try_recv_command(), Some(CallCommand::Hangup));
+    }
+
+    #[gpui_kit::test]
+    fn hanging_up_to_quit_drops_a_pending_room_move(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().meeting_target = Some(main_target());
+                state.apply_call_update(7, CallUpdate::BreakoutMove(room_move(false)), cx);
+                state.hang_up_all(cx);
+                assert!(state.call.as_ref().unwrap().pending_move.is_none());
             })
         });
         assert_eq!(control.try_recv_command(), Some(CallCommand::Hangup));

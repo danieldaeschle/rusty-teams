@@ -1,7 +1,8 @@
-//! Quitting from the app menu (Cmd+Q) or the tray. During a call the app asks first,
-//! unless the user turned that off in the dialog; without a call it quits right away.
-//! "Hang up and quit" leaves the call the normal way, so the server drops us at once
-//! instead of after a timeout, then quits.
+//! Quitting from the app menu (Cmd+Q), the tray, or by closing the main window when
+//! that quits. During a call the app asks first, unless the user turned that off in
+//! the dialog; without a call it quits right away. "Hang up and quit" leaves the
+//! call the normal way, so the server drops us at once instead of after a timeout,
+//! then quits.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -28,17 +29,36 @@ const ICON_SIZE: f32 = 56.;
 const HANG_UP_WAIT: Duration = Duration::from_secs(3);
 const HANG_UP_POLL: Duration = Duration::from_millis(100);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Decision {
-    QuitNow,
-    Ask,
+/// Where a quit stands. Keeps a second Cmd+Q from stacking a second dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Phase {
+    #[default]
+    Idle,
+    Asking,
+    HangingUp,
 }
 
-fn decide(in_call: bool, confirm: bool) -> Decision {
-    if in_call && confirm {
-        Decision::Ask
-    } else {
-        Decision::QuitNow
+#[derive(Default)]
+struct QuitPhase(Phase);
+
+impl Global for QuitPhase {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    QuitNow,
+    Ask,
+    /// The dialog is already open: bring it to the front.
+    ShowDialog,
+    /// "Hang up and quit" is running; the app quits on its own.
+    Wait,
+}
+
+fn step(phase: Phase, in_call: bool, confirm: bool) -> Step {
+    match phase {
+        Phase::Asking => Step::ShowDialog,
+        Phase::HangingUp => Step::Wait,
+        Phase::Idle if in_call && confirm => Step::Ask,
+        Phase::Idle => Step::QuitNow,
     }
 }
 
@@ -52,94 +72,173 @@ fn save_confirm(store: &Store, confirm: bool) {
     }
 }
 
-/// Quits, or during a call shows the question in the main window first.
+/// The checkbox of one open dialog. Its value is kept only by "Hang up and quit";
+/// Cancel and Escape drop it.
+#[derive(Clone)]
+struct Prompt {
+    confirm: Rc<Cell<bool>>,
+}
+
+impl Prompt {
+    fn new() -> Self {
+        Self {
+            confirm: Rc::new(Cell::new(true)),
+        }
+    }
+
+    fn set_confirm(&self, confirm: bool) {
+        self.confirm.set(confirm);
+    }
+
+    fn accept(&self, store: &Store) {
+        save_confirm(store, self.confirm.get());
+    }
+}
+
+fn app_state(cx: &App) -> Option<Entity<AppState>> {
+    cx.try_global::<AppHandle>().map(|handle| handle.0.clone())
+}
+
+fn phase(cx: &App) -> Phase {
+    cx.try_global::<QuitPhase>()
+        .map(|phase| phase.0)
+        .unwrap_or_default()
+}
+
+fn set_phase(phase: Phase, cx: &mut App) {
+    cx.set_global(QuitPhase(phase));
+}
+
+fn current_step(cx: &App) -> Step {
+    let Some(state) = app_state(cx) else {
+        return step(phase(cx), false, false);
+    };
+    let state = state.read(cx);
+    step(phase(cx), state.in_call(), load_confirm(&state.store))
+}
+
+/// True when a quit now would not quit right away (question, or hang-up running).
+/// Callers that would otherwise quit themselves call [`request`] instead.
+pub fn would_ask(cx: &App) -> bool {
+    current_step(cx) != Step::QuitNow
+}
+
+/// Quits, or during a call shows the question in the main window first. Deferred,
+/// so it runs outside the update of the window the request came from.
 pub fn request(cx: &mut App) {
-    let Some(state) = cx.try_global::<AppHandle>().map(|handle| handle.0.clone()) else {
-        cx.quit();
-        return;
-    };
-    let (in_call, confirm) = {
-        let state = state.read(cx);
-        (state.in_call(), load_confirm(&state.store))
-    };
-    match decide(in_call, confirm) {
-        Decision::QuitNow => cx.quit(),
-        Decision::Ask => {
+    cx.defer(request_now);
+}
+
+fn request_now(cx: &mut App) {
+    // The dialog goes away without a callback when its window closes into the tray.
+    if phase(cx) == Phase::Asking && !dialog_open(cx) {
+        set_phase(Phase::Idle, cx);
+    }
+    match current_step(cx) {
+        Step::QuitNow => cx.quit(),
+        Step::Ask => {
+            let Some(state) = app_state(cx) else {
+                cx.quit();
+                return;
+            };
+            set_phase(Phase::Asking, cx);
             crate::main_window::show(cx);
             cx.defer(move |cx| ask(state, cx));
         }
+        Step::ShowDialog => crate::main_window::show(cx),
+        Step::Wait => {}
     }
+}
+
+fn dialog_open(cx: &mut App) -> bool {
+    crate::main_window::current(cx)
+        .and_then(|window| {
+            window
+                .update(cx, |_, window, cx| window.has_active_dialog(cx))
+                .ok()
+        })
+        .unwrap_or(false)
 }
 
 fn ask(state: Entity<AppState>, cx: &mut App) {
     let Some(window) = crate::main_window::current(cx) else {
+        set_phase(Phase::Idle, cx);
         return;
     };
-    let confirm = Rc::new(Cell::new(true));
-    window
-        .update(cx, move |_, window, cx| {
-            window.open_dialog(cx, move |dialog: Dialog, _, cx| {
-                build_dialog(dialog, state.clone(), confirm.clone(), cx)
-            });
-        })
-        .ok();
+    let prompt = Prompt::new();
+    let opened = window.update(cx, move |_, window, cx| {
+        window.open_dialog(cx, move |dialog: Dialog, _, cx| {
+            build_dialog(dialog, state.clone(), prompt.clone(), cx)
+        });
+    });
+    if opened.is_err() {
+        set_phase(Phase::Idle, cx);
+    }
 }
 
-fn build_dialog(
-    dialog: Dialog,
-    state: Entity<AppState>,
-    confirm: Rc<Cell<bool>>,
-    cx: &App,
-) -> Dialog {
+fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &App) -> Dialog {
     let app_icon = crate::active_appearance::current(cx).app_icon;
     let app = [("app", APP_NAME)];
-    let toggle_state = state.clone();
+    let accepted = prompt.clone();
     let footer = DialogFooter::new()
         .child(
             // Cancel is the default; Escape closes the dialog the same way.
             Button::new("quit-cancel")
                 .primary()
                 .label(tr("common.cancel"))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
+                .on_click(|_, window, cx| {
+                    set_phase(Phase::Idle, cx);
+                    window.close_dialog(cx);
+                }),
         )
         .child(
             Button::new("quit-hang-up")
                 .danger()
                 .label(tr("quit.hang_up_and_quit"))
                 .on_click(move |_, window, cx| {
+                    accepted.accept(&state.read(cx).store);
+                    set_phase(Phase::HangingUp, cx);
                     window.close_dialog(cx);
                     hang_up_and_quit(state.clone(), cx);
                 }),
         );
-    dialog.w(px(DIALOG_WIDTH)).footer(footer).child(
-        v_flex()
-            .gap(px(12.))
-            .text_color(theme::text())
-            .child(
-                h_flex().justify_center().child(
-                    img(app_icon_image(app_icon))
-                        .size(px(ICON_SIZE))
-                        .flex_none(),
+    dialog
+        .w(px(DIALOG_WIDTH))
+        // Escape, Enter and the close button end here; Cancel resets it itself.
+        .on_close(|_, _, cx| {
+            if phase(cx) == Phase::Asking {
+                set_phase(Phase::Idle, cx);
+            }
+        })
+        .footer(footer)
+        .child(
+            v_flex()
+                .gap(px(12.))
+                .text_color(theme::text())
+                .child(
+                    h_flex().justify_center().child(
+                        img(app_icon_image(app_icon))
+                            .size(px(ICON_SIZE))
+                            .flex_none(),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr_with("quit.title", &app)),
+                )
+                .child(tr("quit.body"))
+                .child(
+                    Checkbox::new("quit-confirm")
+                        .label(tr("quit.always_ask"))
+                        .checked(prompt.confirm.get())
+                        .on_click(move |checked: &bool, window, _| {
+                            prompt.set_confirm(*checked);
+                            window.refresh();
+                        }),
                 ),
-            )
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr_with("quit.title", &app)),
-            )
-            .child(tr("quit.body"))
-            .child(
-                Checkbox::new("quit-confirm")
-                    .label(tr("quit.always_ask"))
-                    .checked(confirm.get())
-                    .on_click(move |checked: &bool, window, cx| {
-                        confirm.set(*checked);
-                        save_confirm(&toggle_state.read(cx).store, *checked);
-                        window.refresh();
-                    }),
-            ),
-    )
+        )
 }
 
 /// Leaves the call, waits until it has ended (or `HANG_UP_WAIT` passed), then quits.
@@ -163,14 +262,21 @@ fn hang_up_and_quit(state: Entity<AppState>, cx: &mut App) {
 mod tests {
     use store::Store;
 
-    use super::{Decision, decide, load_confirm, save_confirm};
+    use super::{Phase, Prompt, Step, load_confirm, save_confirm, step};
 
     #[test]
     fn asks_only_during_a_call_with_the_setting_on() {
-        assert_eq!(decide(true, true), Decision::Ask);
-        assert_eq!(decide(true, false), Decision::QuitNow);
-        assert_eq!(decide(false, true), Decision::QuitNow);
-        assert_eq!(decide(false, false), Decision::QuitNow);
+        assert_eq!(step(Phase::Idle, true, true), Step::Ask);
+        assert_eq!(step(Phase::Idle, true, false), Step::QuitNow);
+        assert_eq!(step(Phase::Idle, false, true), Step::QuitNow);
+        assert_eq!(step(Phase::Idle, false, false), Step::QuitNow);
+    }
+
+    #[test]
+    fn a_second_quit_does_not_stack_a_second_dialog() {
+        assert_eq!(step(Phase::Asking, true, true), Step::ShowDialog);
+        assert_eq!(step(Phase::HangingUp, true, true), Step::Wait);
+        assert_eq!(step(Phase::HangingUp, false, true), Step::Wait);
     }
 
     #[test]
@@ -181,5 +287,17 @@ mod tests {
         assert!(!load_confirm(&store));
         save_confirm(&store, true);
         assert!(load_confirm(&store));
+    }
+
+    #[test]
+    fn the_checkbox_is_kept_only_by_hang_up_and_quit() {
+        let store = Store::open_in_memory().unwrap();
+        let cancelled = Prompt::new();
+        cancelled.set_confirm(false);
+        assert!(load_confirm(&store), "unticking alone changes nothing");
+        let accepted = Prompt::new();
+        accepted.set_confirm(false);
+        accepted.accept(&store);
+        assert!(!load_confirm(&store));
     }
 }
