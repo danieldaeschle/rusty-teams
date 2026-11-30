@@ -443,9 +443,23 @@ pub(super) async fn answer_offer_with(
                     .set_track(Some(MediaStreamTrack::Video(track.clone())));
             }
         }
-    } else if let (AnswerVideo::Send(camera), Some(_)) = (video, &camera_mid) {
-        peer.add_track(MediaStreamTrack::Video(camera.clone()), &[CAMERA_STREAM])
-            .map_err(|error| Error::Webrtc(error.to_string()))?;
+    } else if let (AnswerVideo::Send(camera), Some(mid)) = (video, &camera_mid) {
+        // A re-offer on a live peer finds the camera on its sender already (set_lines or
+        // the first answer). A second add_track fails with "Sender already exists for
+        // track", and Teams gets a rejection for every offer while the camera is on.
+        let live_line = peer
+            .current_local_description()
+            .and_then(|_| peer_transceiver(peer, mid));
+        if let Some(line) = live_line {
+            line.set_direction(RtpTransceiverDirection::SendRecv)
+                .map_err(|error| Error::Webrtc(error.to_string()))?;
+            line.sender()
+                .set_track(Some(MediaStreamTrack::Video(camera.clone())))
+                .map_err(|error| Error::Webrtc(error.to_string()))?;
+        } else {
+            peer.add_track(MediaStreamTrack::Video(camera.clone()), &[CAMERA_STREAM])
+                .map_err(|error| Error::Webrtc(error.to_string()))?;
+        }
     }
     let answer = peer
         .create_answer(AnswerOptions::default())
@@ -808,5 +822,70 @@ pub(super) fn mask_address(token: &str) -> String {
         "<addr>".to_owned()
     } else {
         token.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod re_offer_tests {
+    use super::*;
+    use libwebrtc::audio_source::native::NativeAudioSource;
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    use libwebrtc::video_source::VideoResolution;
+    use libwebrtc::video_source::native::NativeVideoSource;
+
+    #[tokio::test]
+    async fn a_re_offer_while_the_camera_sends_gets_an_answer_that_keeps_sending() {
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let microphone = factory.create_audio_track("microphone", source);
+        let resolution = VideoResolution {
+            width: 640,
+            height: 360,
+        };
+        let camera =
+            factory.create_video_track("camera", NativeVideoSource::new(resolution, false));
+        let offer = include_str!("../../tests/fixtures/teams_p2p_offer.sdp");
+        let first = answer_offer(
+            &peer,
+            Some(&microphone),
+            offer,
+            AnswerVideo::Send(&camera),
+            None,
+            true,
+            None,
+        )
+        .await;
+        if let Err(error) = first {
+            peer.close();
+            panic!("first answer: {error}");
+        }
+        // Teams re-offers on the same peer (its video on, a data line) while our camera sends.
+        let again = answer_offer_with(
+            &peer,
+            None,
+            offer,
+            AnswerVideo::Send(&camera),
+            None,
+            None,
+            true,
+            None,
+            false,
+            false,
+        )
+        .await;
+        let local = peer
+            .current_local_description()
+            .map(|description| description.to_string());
+        peer.close();
+        let again = again.unwrap_or_else(|error| panic!("re-offer answer: {error}"));
+        let mid = again.camera_mid.expect("the offer has a camera line");
+        let direction = local.and_then(|sdp| direction_of(&sdp, &mid));
+        assert!(
+            matches!(direction.as_deref(), Some("sendrecv" | "sendonly")),
+            "camera line direction after the re-offer: {direction:?}"
+        );
     }
 }
