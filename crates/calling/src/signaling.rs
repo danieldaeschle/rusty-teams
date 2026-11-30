@@ -337,8 +337,11 @@ impl Signaling {
         }
         .remove(0);
         if response.is_success() {
-            self.timeline
-                .record(label, format!("HTTP {}", response.status));
+            // A traced request already wrote "attempt N HTTP 201 in … ms" for its success.
+            if trace.is_none() {
+                self.timeline
+                    .record(label, format!("HTTP {}", response.status));
+            }
             return Ok(response);
         }
         let detail = signaling_failure_detail(response.status, &response.body.to_string());
