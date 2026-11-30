@@ -190,7 +190,7 @@ fn main() {
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())
-        && let Err(error) = app_base::release_signature::set_public_key(key)
+        && let Err(error) = app_base::release_signature::set_public_keys(key)
     {
         log::error!("release public key unusable, updates stay off: {error}");
     }

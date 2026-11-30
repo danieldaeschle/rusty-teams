@@ -8,17 +8,26 @@ use ring::signature::{ED25519, UnparsedPublicKey};
 pub const SIGNATURE_SUFFIX: &str = ".sig";
 const PUBLIC_KEY_BYTES: usize = 32;
 
-static PUBLIC_KEY: OnceLock<[u8; PUBLIC_KEY_BYTES]> = OnceLock::new();
+static PUBLIC_KEYS: OnceLock<Vec<[u8; PUBLIC_KEY_BYTES]>> = OnceLock::new();
 
+/// Takes comma-separated keys so a reserve key can sign when the main key is lost.
 /// A malformed key still makes signatures required, so every update is refused instead of accepted.
-pub fn set_public_key(encoded: &str) -> Result<(), String> {
-    let decoded = decode_public_key(encoded);
-    let _ = PUBLIC_KEY.set(*decoded.as_ref().unwrap_or(&[0; PUBLIC_KEY_BYTES]));
+pub fn set_public_keys(encoded: &str) -> Result<(), String> {
+    let decoded = decode_public_keys(encoded);
+    let _ = PUBLIC_KEYS.set(
+        decoded
+            .clone()
+            .unwrap_or_else(|_| vec![[0; PUBLIC_KEY_BYTES]]),
+    );
     decoded.map(|_| ())
 }
 
 pub fn required() -> bool {
-    PUBLIC_KEY.get().is_some()
+    PUBLIC_KEYS.get().is_some()
+}
+
+fn decode_public_keys(encoded: &str) -> Result<Vec<[u8; PUBLIC_KEY_BYTES]>, String> {
+    encoded.split(',').map(decode_public_key).collect()
 }
 
 fn decode_public_key(encoded: &str) -> Result<[u8; PUBLIC_KEY_BYTES], String> {
@@ -36,10 +45,21 @@ pub fn signature_path(file: &Path) -> PathBuf {
 }
 
 pub fn verify(bytes: &[u8], signature: &str) -> Result<(), String> {
-    match PUBLIC_KEY.get() {
-        Some(key) => verify_with(key, bytes, signature),
+    match PUBLIC_KEYS.get() {
+        Some(keys) => verify_with_any(keys, bytes, signature),
         None => Ok(()),
     }
+}
+
+fn verify_with_any(
+    keys: &[[u8; PUBLIC_KEY_BYTES]],
+    bytes: &[u8],
+    signature: &str,
+) -> Result<(), String> {
+    keys.iter()
+        .map(|key| verify_with(key, bytes, signature))
+        .find(Result::is_ok)
+        .unwrap_or_else(|| Err("update signature does not match".to_owned()))
 }
 
 fn verify_with(key: &[u8], bytes: &[u8], signature: &str) -> Result<(), String> {
@@ -100,6 +120,23 @@ mod tests {
         assert!(decode_public_key(&STANDARD.encode(pair.public_key().as_ref())).is_ok());
         assert!(decode_public_key(&STANDARD.encode([1_u8; 31])).is_err());
         assert!(decode_public_key("%%%").is_err());
+    }
+
+    #[test]
+    fn the_reserve_key_signs_when_the_main_key_is_lost() {
+        let main = key_pair();
+        let reserve = key_pair();
+        let encoded = format!(
+            "{}, {}",
+            STANDARD.encode(main.public_key().as_ref()),
+            STANDARD.encode(reserve.public_key().as_ref())
+        );
+        let keys = decode_public_keys(&encoded).unwrap();
+        let by_reserve = STANDARD.encode(reserve.sign(b"MZ release").as_ref());
+        assert!(verify_with_any(&keys, b"MZ release", &by_reserve).is_ok());
+        let stranger = STANDARD.encode(key_pair().sign(b"MZ release").as_ref());
+        assert!(verify_with_any(&keys, b"MZ release", &stranger).is_err());
+        assert!(decode_public_keys(&format!("{encoded},%%%")).is_err());
     }
 
     #[test]

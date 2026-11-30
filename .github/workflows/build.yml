@@ -340,11 +340,18 @@ jobs:
           set -euo pipefail
           test -n "$RELEASE_SIGNING_KEY"
           key="$(mktemp)"
-          trap 'rm -f "$key"' EXIT
+          public="$(mktemp)"
+          signature="$(mktemp)"
+          trap 'rm -f "$key" "$public" "$signature"' EXIT
           printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          # The public key comes from the variable the app is built with, so a mismatched secret fails here.
+          { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "${TEAMS_RELEASE_PUBLIC_KEY%%,*}" | base64 -d; } \
+            | openssl pkey -pubin -inform DER -out "$public"
           for binary in release/rusty-teams-*-windows-*.exe release/rusty-teams-*-linux-amd64; do
             [ -f "$binary" ] || continue
             openssl pkeyutl -sign -inkey "$key" -rawin -in "$binary" | base64 -w0 > "$binary.sig"
+            base64 -d "$binary.sig" > "$signature"
+            openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$binary" -sigfile "$signature"
           done
 
       - uses: softprops/action-gh-release@v3
