@@ -963,7 +963,7 @@ impl LocalVideo {
         if !self.is_available() {
             return Err(Error::Webrtc("video is switched off".into()));
         }
-        let keep = std::mem::take(&mut self.portal_keep) || self.portal_bound;
+        let keep = self.portal_keep || self.portal_bound;
         if !keep {
             self.portal_armed = false;
             self.portal_generation = self.portal_generation.wrapping_add(1);
@@ -985,6 +985,9 @@ impl LocalVideo {
             self.screen.capture = Some(capture);
         }
         Self::begin_sending_on(&share, &self.screen.track)?;
+        // Only a pick on the line is done waiting. On a send failure the pick
+        // must still count as waiting so the caller stops its capture.
+        self.portal_keep = false;
         let _ = self.tune_share(&share.sender());
         self.record_refreshed_send_limits();
         Ok(())
@@ -1093,6 +1096,57 @@ mod tests {
         assert!(!video.share_live());
         video.stop_share();
         assert!(!video.pick_waiting_for_line() && !video.sharing());
+    }
+
+    #[tokio::test]
+    async fn a_pick_that_cannot_start_sending_still_waits_for_its_stop() {
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let line = |stream: &str| {
+            peer.add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec![stream.into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("transceiver")
+        };
+        let camera = line("camera");
+        let share = line("share");
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .set_lines(VideoLines {
+                camera,
+                share: Some(share.clone()),
+            })
+            .expect("lines");
+        video.arm_portal_for_test();
+        assert!(video.accept_portal(video.portal_generation));
+        // A stopped line refuses to send.
+        share.stop().expect("stop line");
+        let source = ShareSource {
+            id: 1,
+            kind: ShareKind::Screen,
+            title: "Test screen".into(),
+        };
+        assert!(video.start_share(&source).is_err());
+        assert!(
+            video.pick_waiting_for_line(),
+            "a pick that never reached the line must stay droppable"
+        );
+        assert!(video.drop_unstarted_portal());
+        assert!(!video.sharing());
+        peer.close();
     }
 
     #[tokio::test]
