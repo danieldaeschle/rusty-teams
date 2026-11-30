@@ -15,6 +15,7 @@ use gpui_kit::*;
 use super::reaction_picker::{DoneHandler, PickHandler, ReactionPicker};
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
+use crate::emoticons::emoji_presentation;
 use crate::forward_selection::{FORWARD_LABEL, MULTIPLE_MESSAGES_LABEL, THIS_MESSAGE_LABEL};
 use crate::post_follow::follow_label;
 use crate::rows::reaction_glyph;
@@ -102,7 +103,7 @@ pub(super) fn reaction_button(menu: &MessageMenu, glyph: &str, index: usize) -> 
         .text_size(px(17.))
         .font_family(theme::EMOJI_FONT_FAMILY)
         .when(selected, |button| button.bg(theme::reaction_on_own()))
-        .child(glyph.to_owned())
+        .child(emoji_presentation(glyph))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             react(&picked, window, cx);

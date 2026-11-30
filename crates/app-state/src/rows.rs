@@ -1439,6 +1439,21 @@ mod tests {
     }
 
     #[test]
+    fn heart_shows_with_emoji_presentation_but_keeps_its_key() {
+        let shown = app_base::emoticons::emoji_presentation;
+        assert_eq!(reaction_glyph("heart"), "\u{2764}");
+        assert_eq!(reaction_label("heart"), "\u{2764}");
+        assert_eq!(shown(&reaction_glyph("heart")), "\u{2764}\u{FE0F}");
+        assert_eq!(shown(&reaction_label("heart")), "\u{2764}\u{FE0F}");
+        assert_eq!(shown(&reaction_glyph("like")), "\u{1F44D}");
+        assert_eq!(reaction_type_for(&shown(&reaction_glyph("heart"))), "heart");
+        assert_eq!(
+            reaction_glyph(&shown("\u{2764}")),
+            reaction_glyph("\u{2764}")
+        );
+    }
+
+    #[test]
     fn forwarded_messages_are_detected_by_the_forward_blockquote() {
         let mut forwarded = record("f", None, 8, 6);
         forwarded.body_html =
