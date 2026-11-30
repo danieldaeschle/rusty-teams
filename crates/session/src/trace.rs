@@ -6,7 +6,11 @@ use std::time::Duration;
 
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
-use crate::trusted_url::{MICROSOFT_HOSTS, is_trusted_https_url};
+use crate::trusted_url::{HostRule, is_trusted_https_url};
+
+/// Hosts a trace line may name. Call setup goes through flightproxy under teams.microsoft.com;
+/// tenant hosts such as `<tenant>-my.sharepoint.com` would reveal the organisation.
+const TRACE_HOSTS: [HostRule; 1] = [HostRule::Domain("teams.microsoft.com")];
 
 /// How often a running attempt writes a "pending" line.
 pub(crate) const PENDING_EVERY: Duration = Duration::from_secs(2);
@@ -15,7 +19,7 @@ pub(crate) const PENDING_EVERY: Duration = Duration::from_secs(2);
 pub type TraceSink = Arc<dyn Fn(&str, String) + Send + Sync>;
 
 /// Timing lines for one labelled request, so a slow or stuck exchange leaves a trace.
-/// Lines name Microsoft hosts and durations only, never paths, IDs or tokens.
+/// Lines name call setup hosts and durations only, never paths, IDs, tokens or tenant hosts.
 /// One trace follows one batch at a time.
 #[derive(Clone)]
 pub struct RequestTrace {
@@ -51,10 +55,13 @@ impl Phase {
 struct Attempt {
     number: usize,
     started: Option<Instant>,
+    /// Set by its result line; a connect that ends later writes its own line.
+    ended: bool,
     phase: Phase,
     token: Option<String>,
-    dns: Vec<(String, u128)>,
     connections: Vec<String>,
+    /// Connects this attempt started that have not ended yet.
+    connecting: usize,
 }
 
 impl Attempt {
@@ -63,12 +70,9 @@ impl Attempt {
     }
 
     /// ", token cached, new connection to … in 812 ms (dns 9 ms)" for what is known so far.
+    /// A native try that handed over to the page keeps its notes before the page note.
     fn notes(&self, in_page: bool) -> String {
         let mut notes = String::new();
-        if in_page {
-            notes.push_str(", token and request in page");
-            return notes;
-        }
         if let Some(token) = &self.token {
             notes.push_str(", ");
             notes.push_str(token);
@@ -76,6 +80,9 @@ impl Attempt {
         for connection in &self.connections {
             notes.push_str(", ");
             notes.push_str(connection);
+        }
+        if in_page {
+            notes.push_str(", token and request in page");
         }
         notes
     }
@@ -99,7 +106,12 @@ impl RequestTrace {
     }
 
     fn with<T>(&self, change: impl FnOnce(&mut Attempt) -> T) -> T {
-        change(&mut self.attempt.lock().expect("trace lock"))
+        // Also runs from drop guards, which must not panic on a poisoned lock.
+        let mut attempt = self
+            .attempt
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        change(&mut attempt)
     }
 
     pub(crate) fn begin(&self, number: usize) {
@@ -120,37 +132,58 @@ impl RequestTrace {
         self.with(|attempt| attempt.token = Some(source));
     }
 
-    fn resolved(&self, host: &str, took: u128) {
-        self.with(|attempt| attempt.dns.push((host.to_owned(), took)));
-    }
-
-    fn connecting(&self) {
-        self.set_phase(Phase::Connecting);
-    }
-
-    fn connected(&self, ok: bool, took: u128) {
+    /// A connect starts in the current attempt; returns that attempt's number.
+    fn connect_started(&self) -> usize {
         self.with(|attempt| {
-            let dns = (!attempt.dns.is_empty()).then(|| attempt.dns.remove(0));
-            let to = dns
-                .as_ref()
-                .map(|(host, _)| format!(" to {}", shown_host(host)))
-                .unwrap_or_default();
-            let lookup = dns
-                .map(|(_, took)| format!(" (dns {took} ms)"))
-                .unwrap_or_default();
-            let line = if ok {
-                format!("new connection{to} in {took} ms{lookup}")
-            } else {
-                format!("connect{to} failed after {took} ms{lookup}")
+            attempt.connecting += 1;
+            attempt.phase = Phase::Connecting;
+            attempt.number
+        })
+    }
+
+    /// Notes the connect on the attempt that started it, or writes its own line once that attempt has ended.
+    /// hyper finishes a started connect in the background when a pooled connection wins the race.
+    fn connect_ended(&self, started_in: usize, end: ConnectEnd, took: u128, lookup: &SharedLookup) {
+        let (to, dns) = {
+            let lookup = lock(lookup);
+            (lookup.to(), lookup.dns())
+        };
+        let own_line = self.with(|attempt| {
+            if attempt.number != started_in || attempt.ended {
+                return Some(match end {
+                    ConnectEnd::Connected => format!(
+                        "background connect{to} from attempt {started_in} done in {took} ms{dns}"
+                    ),
+                    ConnectEnd::Failed => format!(
+                        "background connect{to} from attempt {started_in} failed after {took} ms{dns}"
+                    ),
+                    ConnectEnd::Abandoned => format!(
+                        "connect{to} from attempt {started_in} abandoned after {took} ms{dns}"
+                    ),
+                });
+            }
+            attempt.connecting = attempt.connecting.saturating_sub(1);
+            let line = match end {
+                ConnectEnd::Connected => format!("new connection{to} in {took} ms{dns}"),
+                ConnectEnd::Failed => format!("connect{to} failed after {took} ms{dns}"),
+                ConnectEnd::Abandoned => format!("connect{to} abandoned after {took} ms{dns}"),
             };
             attempt.connections.push(line);
-            attempt.phase = Phase::Answer;
+            if end != ConnectEnd::Abandoned {
+                attempt.phase = Phase::Answer;
+            }
+            None
         });
+        if let Some(line) = own_line {
+            self.record(line);
+        }
     }
 
     /// "attempt 1 HTTP 201 in 812 ms, token cached, reused connection".
     pub(crate) fn finish(&self, statuses: &[u16], in_page: bool) {
         let line = self.with(|attempt| {
+            attempt.ended = true;
+            let answered = statuses.iter().any(|&status| status != 0);
             let statuses = statuses
                 .iter()
                 .map(|&status| match status {
@@ -161,7 +194,13 @@ impl RequestTrace {
                 .join(" / ");
             let mut notes = attempt.notes(in_page);
             if !in_page && attempt.connections.is_empty() {
-                notes.push_str(", reused connection");
+                // Only an answer without any connect of its own proves a pooled connection.
+                notes.push_str(match (answered, attempt.connecting > 0) {
+                    (true, false) => ", reused connection",
+                    (true, true) => ", reused connection, new connect still running",
+                    (false, true) => ", still connecting",
+                    (false, false) => ", no new connection",
+                });
             }
             format!(
                 "attempt {} {statuses} in {} ms{notes}",
@@ -193,6 +232,7 @@ impl RequestTrace {
 
     fn stopped(&self, how: &str) -> String {
         self.with(|attempt| {
+            attempt.ended = true;
             format!(
                 "attempt {} {how} after {} ms, {}{}",
                 attempt.number,
@@ -273,35 +313,82 @@ pub(crate) fn seconds(duration: Duration) -> String {
     }
 }
 
-/// Microsoft host names are fine in a report; any other host is masked.
+/// Call setup host names are fine in a report; any other host is masked.
 fn shown_host(host: &str) -> &str {
-    if is_trusted_https_url(&format!("https://{host}/"), &MICROSOFT_HOSTS) {
+    if is_trusted_https_url(&format!("https://{host}/"), &TRACE_HOSTS) {
         host
     } else {
         "other host"
     }
 }
 
-/// The system resolver (getaddrinfo, as reqwest's default), timed for the current trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnectEnd {
+    Connected,
+    Failed,
+    Abandoned,
+}
+
+/// The host one connect resolves and how long that took, filled by [`TimedResolver`].
+#[derive(Default)]
+struct Lookup {
+    host: Option<String>,
+    took: Option<u128>,
+}
+
+impl Lookup {
+    fn to(&self) -> String {
+        self.host
+            .as_deref()
+            .map(|host| format!(" to {}", shown_host(host)))
+            .unwrap_or_default()
+    }
+
+    fn dns(&self) -> String {
+        match (&self.host, self.took) {
+            (_, Some(took)) => format!(" (dns {took} ms)"),
+            (Some(_), None) => " (dns still running)".to_owned(),
+            (None, None) => String::new(),
+        }
+    }
+}
+
+type SharedLookup = Arc<Mutex<Lookup>>;
+
+fn lock(lookup: &SharedLookup) -> std::sync::MutexGuard<'_, Lookup> {
+    lookup
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+tokio::task_local! {
+    /// The lookup slot of the connect being polled, so its DNS time pairs with that connect.
+    static CONNECT: SharedLookup;
+}
+
+/// The system resolver (getaddrinfo, as reqwest's default), timed for the connect that asks.
 pub(crate) struct TimedResolver;
 
 impl reqwest::dns::Resolve for TimedResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let trace = current();
         let host = name.as_str().to_owned();
+        let lookup = CONNECT.try_with(Arc::clone).ok();
+        if let Some(lookup) = &lookup {
+            lock(lookup).host = Some(host.clone());
+        }
         Box::pin(async move {
             let started = Instant::now();
-            let lookup = tokio::net::lookup_host((host.as_str(), 0)).await;
-            if let Some(trace) = &trace {
-                trace.resolved(&host, millis(started));
+            let resolved = tokio::net::lookup_host((host.as_str(), 0)).await;
+            if let Some(lookup) = &lookup {
+                lock(lookup).took = Some(millis(started));
             }
-            let addrs: reqwest::dns::Addrs = Box::new(lookup?.collect::<Vec<_>>().into_iter());
+            let addrs: reqwest::dns::Addrs = Box::new(resolved?.collect::<Vec<_>>().into_iter());
             Ok(addrs)
         })
     }
 }
 
-/// Times each new connection (DNS, TCP and TLS); an attempt that opens none reused a pooled one.
+/// Times each new connection (DNS, TCP and TLS); an answered attempt that opens none reused a pooled one.
 #[derive(Clone)]
 pub(crate) struct TimedConnectLayer;
 
@@ -330,19 +417,57 @@ where
     }
 
     fn call(&mut self, request: R) -> Self::Future {
-        let trace = current();
-        if let Some(trace) = &trace {
-            trace.connecting();
-        }
-        let started = Instant::now();
-        let connecting = self.0.call(request);
-        Box::pin(async move {
+        let lookup = SharedLookup::default();
+        let connecting = CONNECT.sync_scope(lookup.clone(), || self.0.call(request));
+        let watch = current().map(|trace| ConnectWatch::start(trace, lookup.clone()));
+        Box::pin(CONNECT.scope(lookup, async move {
             let outcome = connecting.await;
-            if let Some(trace) = &trace {
-                trace.connected(outcome.is_ok(), millis(started));
+            if let Some(watch) = watch {
+                watch.done(outcome.is_ok());
             }
             outcome
-        })
+        }))
+    }
+}
+
+/// One connect of a traced attempt; dropped unfinished it writes "abandoned", e.g. at the request timeout.
+struct ConnectWatch {
+    trace: Option<RequestTrace>,
+    started_in: usize,
+    started: Instant,
+    lookup: SharedLookup,
+}
+
+impl ConnectWatch {
+    fn start(trace: RequestTrace, lookup: SharedLookup) -> Self {
+        let started_in = trace.connect_started();
+        ConnectWatch {
+            trace: Some(trace),
+            started_in,
+            started: Instant::now(),
+            lookup,
+        }
+    }
+
+    fn done(mut self, ok: bool) {
+        let end = if ok {
+            ConnectEnd::Connected
+        } else {
+            ConnectEnd::Failed
+        };
+        self.end(end);
+    }
+
+    fn end(&mut self, end: ConnectEnd) {
+        if let Some(trace) = self.trace.take() {
+            trace.connect_ended(self.started_in, end, millis(self.started), &self.lookup);
+        }
+    }
+}
+
+impl Drop for ConnectWatch {
+    fn drop(&mut self) {
+        self.end(ConnectEnd::Abandoned);
     }
 }
 
@@ -373,21 +498,72 @@ mod tests {
     }
 
     #[test]
-    fn only_microsoft_hosts_are_named() {
+    fn only_call_setup_hosts_are_named() {
         assert_eq!(shown_host(FLIGHTPROXY), FLIGHTPROXY);
+        assert_eq!(shown_host("contoso-my.sharepoint.com"), "other host");
+        assert_eq!(shown_host("login.microsoftonline.com"), "other host");
+        assert_eq!(shown_host("teams.microsoft.com.evil.example"), "other host");
         assert_eq!(shown_host("evil.example.com"), "other host");
         assert_eq!(shown_host("localhost"), "other host");
     }
+
+    /// A connector that resolves `host` in `dns_ms`, then connects after `connect_ms` (never when `None`).
+    #[derive(Clone)]
+    struct Dialer {
+        host: &'static str,
+        dns_ms: u64,
+        connect_ms: Option<u64>,
+        ok: bool,
+    }
+
+    impl Dialer {
+        fn to(host: &'static str, dns_ms: u64, connect_ms: Option<u64>) -> TimedConnect<Self> {
+            TimedConnect(Dialer {
+                host,
+                dns_ms,
+                connect_ms,
+                ok: true,
+            })
+        }
+    }
+
+    impl tower_service::Service<()> for Dialer {
+        type Response = ();
+        type Error = ();
+        type Future = Pin<Box<dyn Future<Output = Result<(), ()>> + Send>>;
+
+        fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn call(&mut self, _: ()) -> Self::Future {
+            let dialer = self.clone();
+            Box::pin(async move {
+                let lookup = CONNECT.with(Arc::clone);
+                lock(&lookup).host = Some(dialer.host.to_owned());
+                tokio::time::sleep(Duration::from_millis(dialer.dns_ms)).await;
+                lock(&lookup).took = Some(dialer.dns_ms.into());
+                let Some(connect_ms) = dialer.connect_ms else {
+                    return std::future::pending().await;
+                };
+                tokio::time::sleep(Duration::from_millis(connect_ms)).await;
+                if dialer.ok { Ok(()) } else { Err(()) }
+            })
+        }
+    }
+
+    use tower_service::Service as _;
 
     #[tokio::test(start_paused = true)]
     async fn a_native_attempt_names_its_token_and_its_new_connection() {
         let (trace, lines) = collecting("POST epconv");
         trace.begin(1);
         trace.token("token cached".into());
-        trace.connecting();
-        trace.resolved(FLIGHTPROXY, 12);
-        tokio::time::advance(Duration::from_millis(6950)).await;
-        trace.connected(true, 6950);
+        let mut connector = Dialer::to(FLIGHTPROXY, 12, Some(6938));
+        CURRENT
+            .scope(trace.clone(), async { connector.call(()).await })
+            .await
+            .unwrap();
         tokio::time::advance(Duration::from_millis(62)).await;
         trace.finish(&[201], false);
         assert_eq!(
@@ -399,22 +575,113 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_attempt_without_a_connect_reused_one_and_a_failed_one_says_so() {
+    async fn only_an_answer_without_a_connect_counts_as_a_reused_connection() {
         let (trace, lines) = collecting("POST epconv");
         trace.begin(1);
         trace.token("token from page in 85 ms".into());
-        trace.finish(&[0], false);
+        trace.finish(&[201], false);
         trace.begin(2);
         trace.token("token cached".into());
-        trace.connecting();
-        trace.resolved("other.example.com", 3);
-        trace.connected(false, 40);
+        trace.finish(&[0], false);
+        trace.begin(3);
+        trace.token("token cached".into());
+        let mut connector = TimedConnect(Dialer {
+            ok: false,
+            ..Dialer::to("other.example.com", 3, Some(40)).0
+        });
+        let refused = CURRENT
+            .scope(trace.clone(), async { connector.call(()).await })
+            .await;
+        assert!(refused.is_err());
         trace.finish(&[0], false);
         assert_eq!(
             *lines.lock().unwrap(),
             vec![
-                "POST epconv attempt 1 no answer in 0 ms, token from page in 85 ms, reused connection",
-                "POST epconv attempt 2 no answer in 0 ms, token cached, connect to other host failed after 40 ms (dns 3 ms)",
+                "POST epconv attempt 1 HTTP 201 in 0 ms, token from page in 85 ms, reused connection",
+                "POST epconv attempt 2 no answer in 0 ms, token cached, no new connection",
+                "POST epconv attempt 3 no answer in 43 ms, token cached, connect to other host failed after 43 ms (dns 3 ms)",
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connect_cut_off_by_the_request_timeout_says_abandoned() {
+        let (trace, lines) = collecting("POST epconv");
+        trace.begin(1);
+        trace.token("token cached".into());
+        let mut connector = Dialer::to(FLIGHTPROXY, 12, None);
+        let mut stuck_in_dns = Dialer::to(FLIGHTPROXY, 5000, None);
+        let timed_out = attempt(Some(&trace), async {
+            let first = tokio::time::timeout(Duration::from_millis(3000), connector.call(())).await;
+            let second =
+                tokio::time::timeout(Duration::from_millis(1000), stuck_in_dns.call(())).await;
+            first.is_err() && second.is_err()
+        })
+        .await;
+        assert!(timed_out);
+        trace.finish(&[0], false);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            vec![
+                "POST epconv attempt 1 pending 2000 ms, connecting, token cached".to_owned(),
+                format!(
+                    "POST epconv attempt 1 no answer in 4000 ms, token cached, connect to {FLIGHTPROXY} abandoned after 3000 ms (dns 12 ms), connect to {FLIGHTPROXY} abandoned after 1000 ms (dns still running)"
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connect_that_finishes_after_its_attempt_writes_its_own_line() {
+        let (trace, lines) = collecting("POST epconv");
+        trace.begin(1);
+        trace.token("token cached".into());
+        let mut connector = Dialer::to(FLIGHTPROXY, 12, Some(500));
+        let connect = CURRENT.sync_scope(trace.clone(), || connector.call(()));
+        // hyper lets a started connect finish in the background when a pooled connection wins.
+        let background = tokio::spawn(connect);
+        trace.finish(&[201], false);
+        trace.begin(2);
+        trace.token("token cached".into());
+        background.await.unwrap().unwrap();
+        trace.finish(&[201], false);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            vec![
+                "POST epconv attempt 1 HTTP 201 in 0 ms, token cached, reused connection, new connect still running".to_owned(),
+                format!(
+                    "POST epconv background connect to {FLIGHTPROXY} from attempt 1 done in 512 ms (dns 12 ms)"
+                ),
+                "POST epconv attempt 2 HTTP 201 in 512 ms, token cached, reused connection".to_owned(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_resolver_times_the_lookup_of_the_connect_that_asked() {
+        use reqwest::dns::Resolve as _;
+        let lookup = SharedLookup::default();
+        let resolved = CONNECT
+            .scope(lookup.clone(), async {
+                TimedResolver.resolve("localhost".parse().unwrap()).await
+            })
+            .await;
+        assert!(resolved.is_ok());
+        let lookup = lock(&lookup);
+        assert_eq!(lookup.host.as_deref(), Some("localhost"));
+        assert!(lookup.took.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_native_try_keeps_its_notes_when_the_page_takes_over() {
+        let (trace, lines) = collecting("POST epconv");
+        trace.begin(1);
+        trace.token("no native token after 40 ms".into());
+        trace.finish(&[201], true);
+        assert_eq!(
+            *lines.lock().unwrap(),
+            vec![
+                "POST epconv attempt 1 HTTP 201 in 0 ms, no native token after 40 ms, token and request in page"
             ]
         );
     }
@@ -426,7 +693,7 @@ mod tests {
         trace.token("token cached".into());
         let guard = trace.cancellation();
         let stuck = attempt(Some(&trace), async {
-            current().expect("trace visible").connecting();
+            current().expect("trace visible").connect_started();
             std::future::pending::<()>().await;
         });
         let _ = tokio::time::timeout(Duration::from_millis(4500), stuck).await;

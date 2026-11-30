@@ -129,7 +129,9 @@ impl NativeHttp {
             else {
                 continue;
             };
-            let usable_until = usable_until(&token, session.config.refresh_margin)?;
+            let Some(usable_until) = usable_until(&token, session.config.refresh_margin) else {
+                break;
+            };
             self.tokens.lock().expect("token lock").insert(
                 TokenKey::of(scope),
                 HeldToken {
@@ -147,6 +149,12 @@ impl NativeHttp {
                 trace.token(format!("{how} {} ms", started.elapsed().as_millis()));
             }
             return Some((app, token));
+        }
+        if let Some(trace) = &trace {
+            trace.token(format!(
+                "no native token after {} ms",
+                started.elapsed().as_millis()
+            ));
         }
         None
     }
