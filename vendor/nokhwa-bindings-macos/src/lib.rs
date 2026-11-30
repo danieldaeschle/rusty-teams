@@ -491,6 +491,29 @@ mod internal {
         }
     }
 
+    /// rusty-teams patch: the frame rate a call asks for. A range that runs
+    /// it strictly inside lists it, so it can be picked.
+    const CALL_RATE: u32 = 30;
+
+    /// rusty-teams patch: the frame rates a device frame rate range lists.
+    /// As upstream: both bounds, only the top for a range from 0 or 1 fps.
+    /// New: 30 fps too when it lies inside the range, which `set_all` sets
+    /// as `RateInRange::Between`. Upstream listed a 1..60 range as 60 only,
+    /// so a 30 fps request could not pick it.
+    #[allow(clippy::float_cmp)]
+    pub(crate) fn listed_rates(min: f64, max: f64) -> Vec<f64> {
+        let mut rates = Vec::with_capacity(3);
+        if min != 0_f64 && min != 1_f64 {
+            rates.push(min);
+        }
+        if rate_in_range(CALL_RATE, min, max) == Some(RateInRange::Between) {
+            rates.push(f64::from(CALL_RATE));
+        }
+        rates.push(max);
+        rates.dedup();
+        rates
+    }
+
     /// rusty-teams patch: the range `set_all` takes among the matches of
     /// every format of the size, in device order. A top match wins over a
     /// bottom match, and a bottom match over a rate inside a range; among
@@ -1063,13 +1086,9 @@ mod internal {
                 msg_send![value, videoSupportedFrameRateRanges]
             })
             .into_iter()
-            .flat_map(|v| {
-                if v.min() != 0_f64 && v.min() != 1_f64 {
-                    vec![v.min(), v.max()]
-                } else {
-                    vec![v.max()] // this gets deduped!
-                }
-            })
+            // rusty-teams patch: a range lists 30 fps too when it runs it
+            // inside (`listed_rates`).
+            .flat_map(|v| listed_rates(v.min(), v.max()))
             .collect::<Vec<f64>>();
             fps_list.sort_by(|n, m| n.partial_cmp(m).unwrap_or(Ordering::Equal));
             fps_list.dedup();
@@ -2734,7 +2753,7 @@ pub use crate::internal::*;
 #[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
 mod tests {
     use crate::internal::{
-        active_rate, best_rate_match, locked_bytes, longer_than, pack_yuyv, rate_in_range, rate_of_duration,
+        active_rate, best_rate_match, listed_rates, locked_bytes, longer_than, pack_yuyv, rate_in_range, rate_of_duration,
         raw_fcc_to_frameformat, rounded_rate, RateInRange,
     };
     use nokhwa_core::types::FrameFormat;
@@ -2767,7 +2786,7 @@ mod tests {
         assert_eq!(rate_in_range(45, 30.0, 60.0), Some(RateInRange::Between));
         assert_eq!(rate_in_range(25, 30.0, 60.0), None);
         assert_eq!(rate_in_range(61, 30.0, 60.0), None);
-        // A range from 1 fps lists only its top; a request below it still fits.
+        // A range from 1 fps lists 30 inside it (`listed_rates`), set as an inside rate.
         assert_eq!(rate_in_range(30, 1.0, 60.0), Some(RateInRange::Between));
     }
 
@@ -2783,6 +2802,26 @@ mod tests {
         assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(0, 30_000)), 60);
         assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 0)), 60);
         assert_eq!(active_rate(&[], None), 0);
+    }
+
+    #[test]
+    fn a_range_that_covers_30_fps_lists_30() {
+        // A range from 1 fps listed only its top, so 30 could not be picked.
+        assert_eq!(listed_rates(1.0, 60.0), vec![30.0, 60.0]);
+        assert_eq!(listed_rates(0.0, 60.0), vec![30.0, 60.0]);
+        assert_eq!(listed_rates(15.0, 60.0), vec![15.0, 30.0, 60.0]);
+        // 30 lies inside the range, so `set_all` sets it.
+        assert_eq!(rate_in_range(30, 1.0, 60.0), Some(RateInRange::Between));
+    }
+
+    #[test]
+    fn a_range_without_30_fps_inside_lists_its_bounds_as_upstream() {
+        assert_eq!(listed_rates(1.0, 30.0), vec![30.0]);
+        assert_eq!(listed_rates(30.0, 60.0), vec![30.0, 60.0]);
+        assert_eq!(listed_rates(1.0, 15.0), vec![15.0]);
+        let ntsc = 30_000.0 / 1001.0;
+        assert_eq!(listed_rates(1.0, ntsc), vec![ntsc]);
+        assert_eq!(listed_rates(ntsc, ntsc), vec![ntsc]);
     }
 
     #[test]
