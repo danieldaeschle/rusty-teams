@@ -54,6 +54,26 @@ pub fn take_reply() -> Option<fn(bool)> {
     }
 }
 
+/// Answers a waiting `applicationShouldTerminate:`; false when none waits.
+///
+/// A no goes out at once: AppKit then only stops waiting, without ending the app or
+/// calling back into it. Sent later, it could answer a log out that arrived in the
+/// meantime (`take_reply` already cleared the wait, so the log out waits anew) and
+/// refuse it. A yes goes to `later`, which sends it outside any borrow of the app:
+/// it ends in `applicationWillTerminate:`. A log out arriving before that yes waits
+/// anew, and the yes, whichever `terminate:` AppKit takes it for, quits the app.
+pub fn answer(quit: bool, later: impl FnOnce(fn(bool))) -> bool {
+    let Some(reply) = take_reply() else {
+        return false;
+    };
+    if quit {
+        later(reply);
+    } else {
+        reply(false);
+    }
+    true
+}
+
 /// Notes that the app asked to quit or restart.
 pub fn mark() {
     *MARKED_AT.lock().unwrap_or_else(|error| error.into_inner()) = Some(Instant::now());
@@ -73,9 +93,23 @@ fn counts(marked_at: Option<Instant>, now: Instant) -> bool {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{MARK_LIFETIME, counts, set_replier, take_reply, wait, waiting};
+    use std::cell::RefCell;
+
+    use super::{MARK_LIFETIME, answer, counts, set_replier, take_reply, wait, waiting};
 
     fn reply(_: bool) {}
+
+    thread_local! {
+        static SENT: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+    }
+
+    fn record(quit: bool) {
+        SENT.with(|sent| sent.borrow_mut().push(quit));
+    }
+
+    fn sent() -> Vec<bool> {
+        SENT.with(|sent| sent.borrow_mut().drain(..).collect())
+    }
 
     #[test]
     fn without_a_mark_the_app_did_not_ask_to_quit() {
@@ -136,5 +170,38 @@ mod tests {
         wait();
         assert!(take_reply().is_none());
         assert!(!waiting());
+    }
+
+    #[test]
+    fn a_no_is_sent_at_once() {
+        set_replier(record);
+        wait();
+        assert!(answer(false, |_| panic!("a no must not wait")));
+        assert_eq!(sent(), [false]);
+        // A log out arriving right after waits anew; no stray no is left to refuse it.
+        wait();
+        assert!(waiting());
+        assert_eq!(sent(), Vec::<bool>::new());
+        assert!(take_reply().is_some());
+    }
+
+    #[test]
+    fn a_yes_is_handed_on_to_be_sent_later() {
+        set_replier(record);
+        wait();
+        let mut later = None;
+        assert!(answer(true, |reply| later = Some(reply)));
+        assert_eq!(sent(), Vec::<bool>::new());
+        assert!(!waiting());
+        later.expect("the yes")(true);
+        assert_eq!(sent(), [true]);
+    }
+
+    #[test]
+    fn without_a_waiting_quit_no_answer_is_sent() {
+        set_replier(record);
+        assert!(!answer(false, |_| panic!("nothing waits")));
+        assert!(!answer(true, |_| panic!("nothing waits")));
+        assert_eq!(sent(), Vec::<bool>::new());
     }
 }

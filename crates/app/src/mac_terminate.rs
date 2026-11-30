@@ -161,16 +161,19 @@ mod glue {
     }
 
     /// Answers a waiting `applicationShouldTerminate:`. Returns false when none waits.
-    /// The answer goes out from its own task: a yes ends in `applicationWillTerminate:`,
-    /// which needs the app not to be borrowed.
+    /// A no goes out at once, so a log out right after is not refused by it; a yes goes
+    /// out from its own task: it ends in `applicationWillTerminate:`, which needs the
+    /// app not to be borrowed (see `app_quit::answer`).
+    ///
+    /// The no is sent from inside an app update. `replyToApplicationShouldTerminate:NO`
+    /// ends AppKit's wait and returns; it calls no delegate method, so GPUI is not
+    /// entered again. The wait itself unwinds once control is back in the run loop.
     pub(crate) fn reply(quit: bool, cx: &App) -> bool {
-        let Some(send) = app_base::app_quit::take_reply() else {
-            return false;
-        };
-        cx.foreground_executor()
-            .spawn(async move { send(quit) })
-            .detach();
-        true
+        app_base::app_quit::answer(quit, |send| {
+            cx.foreground_executor()
+                .spawn(async move { send(true) })
+                .detach();
+        })
     }
 
     fn send_reply(quit: bool) {
@@ -191,6 +194,10 @@ mod glue {
     ///   the wait, whichever `terminate:` it was meant for.
     /// - Dropped: the earlier question stays and its answer ends the wait. A log out
     ///   then waits for the user, which macOS reports as an interrupted log out.
+    ///
+    /// Either way the app assumes AppKit takes each answer for whichever `terminate:` it
+    /// waits on at that moment. A no is therefore sent at once (`reply`), never queued
+    /// behind a log out that arrives after the user kept the app open.
     extern "C-unwind" fn should_terminate(
         _this: &AnyObject,
         _cmd: Sel,
