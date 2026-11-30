@@ -32,11 +32,47 @@ fn wait_for_stopping_captures() {
     }
 }
 
+/// Callbacks a capture thread uses until it is stopped. Stopping drops them,
+/// so a thread that hangs in a driver call no longer holds what they own,
+/// such as a video sink with its hub and the call's update channel.
+pub struct StopSlot<T>(Arc<Mutex<Option<T>>>);
+
+impl<T> Clone for StopSlot<T> {
+    fn clone(&self) -> Self {
+        StopSlot(self.0.clone())
+    }
+}
+
+impl<T> StopSlot<T> {
+    pub fn new(value: T) -> Self {
+        StopSlot(Arc::new(Mutex::new(Some(value))))
+    }
+
+    /// Runs `use_it` unless the slot was released.
+    pub fn with<R>(&self, use_it: impl FnOnce(&mut T) -> R) -> Option<R> {
+        let mut slot = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        slot.as_mut().map(use_it)
+    }
+
+    pub fn take(&self) -> Option<T> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+}
+
+type Release = Box<dyn FnOnce() + Send + Sync>;
+
 /// A running frame source; dropping it stops the capture.
 pub enum Capture {
     Thread {
         stop: Arc<AtomicBool>,
         thread: Option<JoinHandle<()>>,
+        release: Option<Release>,
     },
     Task(TaskHandle<()>),
 }
@@ -57,15 +93,31 @@ impl Capture {
         Ok(Capture::Thread {
             stop,
             thread: Some(thread),
+            release: None,
         })
+    }
+
+    /// `release` runs when the capture is stopped, even if its thread hangs.
+    pub fn on_stop(mut self, run: impl FnOnce() + Send + Sync + 'static) -> Self {
+        if let Capture::Thread { release, .. } = &mut self {
+            *release = Some(Box::new(run));
+        }
+        self
     }
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
         match self {
-            Capture::Thread { stop, thread } => {
+            Capture::Thread {
+                stop,
+                thread,
+                release,
+            } => {
                 stop.store(true, Ordering::SeqCst);
+                if let Some(release) = release.take() {
+                    release();
+                }
                 if let Some(thread) = thread.take() {
                     STOPPING
                         .lock()
@@ -82,7 +134,37 @@ impl Drop for Capture {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::Capture;
+    use std::sync::Arc;
+
+    use super::{Capture, StopSlot};
+
+    #[test]
+    fn stopping_a_hanging_capture_releases_its_callbacks() {
+        let hub = Arc::new(());
+        let slot = StopSlot::new(hub.clone());
+        let thread_slot = slot.clone();
+        let capture = Capture::spawn_thread("hanging", move |_| {
+            let _ = thread_slot.with(|_| ());
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        })
+        .unwrap()
+        .on_stop(move || drop(slot.take()));
+        assert_eq!(Arc::strong_count(&hub), 2);
+        let started = Instant::now();
+        drop(capture);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(Arc::strong_count(&hub), 1, "the hub is free after stop");
+    }
+
+    #[test]
+    fn a_released_slot_skips_its_callback() {
+        let slot = StopSlot::new(5);
+        assert_eq!(slot.with(|value| *value), Some(5));
+        assert_eq!(slot.take(), Some(5));
+        assert_eq!(slot.with(|value| *value), None);
+    }
 
     #[test]
     fn a_stuck_capture_thread_does_not_hold_up_the_caller() {

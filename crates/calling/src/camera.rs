@@ -18,7 +18,7 @@ use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 use crate::blur::BlurSettings;
-use crate::capture::Capture;
+use crate::capture::{Capture, StopSlot};
 use crate::devices::{DeviceChoice, DeviceEntry};
 use crate::effects::EffectsThread;
 use crate::error::{Error, Result};
@@ -767,10 +767,20 @@ pub fn start_camera(
         CameraIndex::String(id) => Some(id.clone()),
         CameraIndex::Index(_) => None,
     };
+    // A thread that hangs in the driver must not keep the sink (and its
+    // hub) or the failure report (and the update channel) alive.
+    let deliver = StopSlot::new(deliver);
+    let failed = StopSlot::new(failed);
+    let (thread_deliver, thread_failed) = (deliver.clone(), failed.clone());
+    let fail = move |reason: String| {
+        if let Some(failed) = thread_failed.take() {
+            failed(reason);
+        }
+    };
     Capture::spawn_thread("camera", move |stop| {
         let (mut camera, label) = match open_camera(index.clone(), quality) {
             Ok(opened) => opened,
-            Err(error) => return failed(failure_detail(&error.to_string(), device_id.as_deref())),
+            Err(error) => return fail(failure_detail(&error.to_string(), device_id.as_deref())),
         };
         let tuning = tune_uvc_controls(&index, &windows_target);
         stats.set_format(&label);
@@ -778,9 +788,11 @@ pub fn start_camera(
             Some(tuning) => format!("{label}; tuning: {tuning}"),
             None => label,
         });
-        let effects = match EffectsThread::spawn(blur, deliver) {
+        let effects = match EffectsThread::spawn(blur, move |buffer| {
+            let _ = thread_deliver.with(|deliver| deliver(buffer));
+        }) {
             Ok(effects) => effects,
-            Err(error) => return failed(format!("effects thread: {error}")),
+            Err(error) => return fail(format!("effects thread: {error}")),
         };
         let mut warned_undecodable = false;
         let mut rgba_scratch = Vec::new();
@@ -820,6 +832,12 @@ pub fn start_camera(
             effects.submit(fit_widescreen(buffer, quality));
         }
         let _ = camera.stop_stream();
+    })
+    .map(|capture| {
+        capture.on_stop(move || {
+            drop(deliver.take());
+            drop(failed.take());
+        })
     })
     .map_err(|error| Error::Webrtc(format!("camera thread: {error}")))
 }

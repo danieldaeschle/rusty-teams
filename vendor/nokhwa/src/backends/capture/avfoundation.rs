@@ -36,6 +36,21 @@ use std::{ffi::CString, sync::Arc, time::Duration};
 
 use std::{borrow::Cow, collections::HashMap};
 
+/// rusty-teams patch: how long `frame` waits for the next frame. Upstream
+/// waited forever, so a capture loop never saw its stop flag when the device
+/// stopped delivering, and the thread, its session and its callbacks stayed.
+#[cfg(target_os = "macos")]
+const FRAME_WAIT: Duration = Duration::from_millis(500);
+
+/// rusty-teams patch: wait at most `wait` for the next frame, then fail with
+/// `ReadFrameError` so the caller can retry or stop.
+#[cfg(target_os = "macos")]
+fn recv_frame<T>(receiver: &Receiver<T>, wait: Duration) -> Result<T, NokhwaError> {
+    receiver
+        .recv_timeout(wait)
+        .map_err(|why| NokhwaError::ReadFrameError(why.to_string()))
+}
+
 /// The backend struct that interfaces with V4L2.
 /// To see what this does, please see [`CaptureBackendTrait`].
 /// # Quirks
@@ -282,21 +297,14 @@ impl CaptureBackendTrait for AVFoundationCaptureDevice {
     fn frame(&mut self) -> Result<Buffer, NokhwaError> {
         self.refresh_camera_format()?;
         let cfmt = self.camera_format();
-        let (bytes, _fmt, capture_ts) = self
-            .frame_buffer_receiver
-            .recv()
-            .map_err(|why| NokhwaError::ReadFrameError(why.to_string()))?;
+        let (bytes, _fmt, capture_ts) = recv_frame(&self.frame_buffer_receiver, FRAME_WAIT)?;
         let buffer = Buffer::with_timestamp(cfmt.resolution(), &bytes, cfmt.format(), capture_ts);
         let _ = self.frame_buffer_receiver.drain();
         Ok(buffer)
     }
 
     fn frame_raw(&mut self) -> Result<Cow<'_, [u8]>, NokhwaError> {
-        let result = match self.frame_buffer_receiver.recv() {
-            Ok(recv) => Ok(Cow::from(recv.0)),
-            Err(why) => Err(NokhwaError::ReadFrameError(why.to_string())),
-        };
-        result
+        recv_frame(&self.frame_buffer_receiver, FRAME_WAIT).map(|recv| Cow::from(recv.0))
     }
 
     fn stop_stream(&mut self) -> Result<(), NokhwaError> {
@@ -498,5 +506,29 @@ impl CaptureBackendTrait for AVFoundationCaptureDevice {
 impl Drop for AVFoundationCaptureDevice {
     fn drop(&mut self) {
         todo!()
+    }
+}
+
+// rusty-teams patch: a silent device must not block `frame` forever.
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::recv_frame;
+    use nokhwa_core::error::NokhwaError;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_silent_device_returns_a_read_error_after_the_wait() {
+        let (_sender, receiver) = flume::unbounded::<u8>();
+        let started = Instant::now();
+        let result = recv_frame(&receiver, Duration::from_millis(50));
+        assert!(matches!(result, Err(NokhwaError::ReadFrameError(_))));
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_waiting_frame_comes_back_at_once() {
+        let (sender, receiver) = flume::unbounded::<u8>();
+        sender.send(7).unwrap();
+        assert_eq!(recv_frame(&receiver, Duration::from_secs(5)).unwrap(), 7);
     }
 }
