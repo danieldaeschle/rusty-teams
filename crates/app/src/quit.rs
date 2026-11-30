@@ -25,7 +25,8 @@ use crate::views::title_bar::app_icon_image;
 const CONFIRM_KEY: &str = "confirm_quit_in_call";
 const DIALOG_WIDTH: f32 = 420.;
 const ICON_SIZE: f32 = 56.;
-/// How long "Hang up and quit" waits for the call to end before it quits anyway.
+/// How long "Hang up and quit" waits for the call to end and its report to get the
+/// engine diagnostics before it quits anyway.
 const HANG_UP_WAIT: Duration = Duration::from_secs(3);
 const HANG_UP_POLL: Duration = Duration::from_millis(100);
 
@@ -313,14 +314,24 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
         )
 }
 
-/// Leaves the call, waits until it has ended (or `HANG_UP_WAIT` passed), then quits.
+/// "Hang up and quit" may quit: the call has ended and no call report still waits
+/// for the engine diagnostics (they come after the teardown), or `HANG_UP_WAIT` passed.
+fn hang_up_done(in_call: bool, report_waits: bool, waited: Duration) -> bool {
+    (!in_call && !report_waits) || waited >= HANG_UP_WAIT
+}
+
+/// Leaves the call, waits until it has ended and its report is complete (or
+/// `HANG_UP_WAIT` passed), then quits.
 fn hang_up_and_quit(state: Entity<AppState>, cx: &mut App) {
     state.update(cx, |state, cx| state.hang_up_all(cx));
     let started = Instant::now();
     cx.spawn(async move |cx| {
         loop {
-            let ended = cx.update(|cx| !state.read(cx).in_call());
-            if ended || started.elapsed() >= HANG_UP_WAIT {
+            let (in_call, report_waits) = cx.update(|cx| {
+                let state = state.read(cx);
+                (state.in_call(), state.call_reports_awaiting_diagnostics())
+            });
+            if hang_up_done(in_call, report_waits, started.elapsed()) {
                 break;
             }
             cx.background_executor().timer(HANG_UP_POLL).await;
@@ -334,7 +345,12 @@ fn hang_up_and_quit(state: Entity<AppState>, cx: &mut App) {
 mod tests {
     use store::Store;
 
-    use super::{Phase, Prompt, QuitFrom, Step, dialog_window, load_confirm, save_confirm, step};
+    use std::time::Duration;
+
+    use super::{
+        HANG_UP_WAIT, Phase, Prompt, QuitFrom, Step, dialog_window, hang_up_done, load_confirm,
+        save_confirm, step,
+    };
 
     #[test]
     fn a_tray_quit_always_asks_in_the_main_window() {
@@ -394,6 +410,21 @@ mod tests {
         assert_eq!(step(Phase::Asking, true, true), Step::ShowDialog);
         assert_eq!(step(Phase::HangingUp, true, true), Step::Wait);
         assert_eq!(step(Phase::HangingUp, false, true), Step::Wait);
+    }
+
+    #[test]
+    fn hang_up_and_quit_waits_for_the_end_and_the_report() {
+        let early = Duration::from_millis(100);
+        assert!(!hang_up_done(true, false, early), "call still running");
+        assert!(
+            !hang_up_done(false, true, early),
+            "call ended, report still waits for its diagnostics"
+        );
+        assert!(hang_up_done(false, false, early));
+        assert!(
+            hang_up_done(true, true, HANG_UP_WAIT),
+            "never longer than the wait"
+        );
     }
 
     #[test]

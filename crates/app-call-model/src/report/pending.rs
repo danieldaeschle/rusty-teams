@@ -104,6 +104,12 @@ impl PendingReport {
         self.finish.borrow().settled() && !ReportFiles::lock(&self.files).owed()
     }
 
+    /// The report still waits for the engine's diagnostics: its call runs, or it
+    /// ended and neither the diagnostics, the fallback nor a closed channel wrote it.
+    pub fn awaits_diagnostics(&self) -> bool {
+        !self.finish.borrow().written()
+    }
+
     /// The app quits: writes now what the writer task would write later.
     /// `None` when the files are already up to date.
     pub fn write_on_quit(&self) -> Option<io::Result<()>> {

@@ -440,6 +440,14 @@ impl AppState {
         }
     }
 
+    /// A call report still waits for the engine's diagnostics. "Hang up and quit"
+    /// waits for them, so the report it writes on quit carries them.
+    pub fn call_reports_awaiting_diagnostics(&self) -> bool {
+        self.call_reports
+            .iter()
+            .any(PendingReport::awaits_diagnostics)
+    }
+
     /// The app quits: writes every call report still owed now, as the process ends
     /// before the writer tasks and the diagnostics fallback would run.
     pub fn write_call_reports_on_quit(&mut self) {
@@ -2027,6 +2035,33 @@ mod tests {
         });
         assert_eq!(cx.update(|cx| app.read(cx).call_reports.len()), 1);
         drop(next);
+    }
+
+    #[gpui_kit::test]
+    fn a_report_waits_for_its_diagnostics_until_they_come(cx: &mut TestAppContext) {
+        let (app, control, _directory) = app_with_report(cx);
+        let waiting = |cx: &mut TestAppContext| {
+            cx.update(|cx| app.read(cx).call_reports_awaiting_diagnostics())
+        };
+        assert!(waiting(cx), "during the call");
+        end_call(&control);
+        cx.run_until_parked();
+        assert!(waiting(cx), "after the end, before the diagnostics");
+        send_diagnostics(&control);
+        cx.run_until_parked();
+        assert!(!waiting(cx));
+        drop(control);
+    }
+
+    #[gpui_kit::test]
+    fn a_report_the_fallback_wrote_does_not_hold_up_a_quit(cx: &mut TestAppContext) {
+        let (app, control, _directory) = app_with_report(cx);
+        end_call(&control);
+        cx.run_until_parked();
+        cx.executor().advance_clock(REPORT_FALLBACK);
+        cx.run_until_parked();
+        assert!(!cx.update(|cx| app.read(cx).call_reports_awaiting_diagnostics()));
+        drop(control);
     }
 
     #[gpui_kit::test]
