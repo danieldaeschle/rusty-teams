@@ -20,8 +20,7 @@ impl AppState {
         self.apply_regional_format();
         self.reanchor_calendar(cx);
         cx.emit(crate::app_state::AppEvent::CallHistory);
-        cx.emit(crate::app_state::AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     /// Week start or work days may have moved: show the range that holds the same date.

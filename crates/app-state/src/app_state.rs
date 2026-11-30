@@ -111,7 +111,8 @@ pub enum AppEvent {
     /// A new message in an org that is not open in this window.
     OrgMessage(crate::org_watch::OrgMessage),
     /// User-visible state changed and no more specific event applies.
-    /// Timers and hover ticks stay on `notify`: call windows still observe those.
+    /// Prefer [`AppState::changed`]. Plain `notify` stays for presence, typing,
+    /// and call timers/chrome (call windows still observe those).
     Refresh,
 }
 
@@ -291,6 +292,15 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
 }
 
 impl AppState {
+    /// Emit [`AppEvent::Refresh`] and notify observers.
+    ///
+    /// Use for state changes that filtered views (chat, list, shell, …) must see.
+    /// Keep plain `cx.notify()` for presence, typing, and call timers/chrome.
+    pub fn changed(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::Refresh);
+        cx.notify();
+    }
+
     pub fn new(store: Arc<Store>, mode: Mode) -> Self {
         let sidebar = store.sidebar().unwrap_or_default();
         let speed_dial = crate::call::speed_dial::load(&store);
@@ -749,7 +759,7 @@ impl AppState {
                             log::warn!("image from {host} not loaded: {failure}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
-                                cx.notify();
+                                state.changed(cx);
                             })
                             .ok();
                         }

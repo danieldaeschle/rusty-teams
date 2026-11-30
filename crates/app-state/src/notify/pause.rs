@@ -2,7 +2,7 @@ use chrono::{DateTime, Local, Utc};
 use gpui_kit::Context;
 use store::Store;
 
-use crate::app_state::{AppEvent, AppState};
+use crate::app_state::AppState;
 use crate::own_status::until_label;
 
 const META_KEY: &str = "notify_paused_until";
@@ -36,15 +36,13 @@ impl AppState {
     pub fn pause_notifications(&mut self, until: DateTime<Utc>, cx: &mut Context<Self>) {
         let _ = self.store.set_meta(META_KEY, &until.to_rfc3339());
         self.notifications_paused_until = Some(until);
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn resume_notifications(&mut self, cx: &mut Context<Self>) {
         let _ = self.store.set_meta(META_KEY, "");
         self.notifications_paused_until = None;
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
     }
 }
 

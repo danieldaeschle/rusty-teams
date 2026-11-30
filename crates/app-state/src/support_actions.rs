@@ -85,14 +85,14 @@ impl AppState {
                 self.call_report_enabled,
             );
         }
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn clear_diagnostic_logs(&mut self, cx: &mut Context<Self>) {
         if let Err(error) = app_base::diagnostics::clear_logs() {
             app_base::diagnostics::record(format!("clear logs: {error}"));
         }
-        cx.notify();
+        self.changed(cx);
     }
 }
 

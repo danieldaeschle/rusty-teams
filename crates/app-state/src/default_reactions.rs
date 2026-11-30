@@ -1,6 +1,6 @@
 use gpui_kit::Context;
 
-use crate::app_state::{AppEvent, AppState};
+use crate::app_state::AppState;
 use crate::emoticons;
 
 pub fn quick_reaction_glyphs(reaction_ids: &[String], skin_tone: u8) -> Vec<String> {
@@ -56,8 +56,7 @@ impl AppState {
         };
         let previous = self.default_reactions();
         let _ = teams_core::store_account_default_reactions(&self.store, Some(&reaction_ids));
-        cx.emit(AppEvent::Refresh);
-        cx.notify();
+        self.changed(cx);
         let Some(engine) = engine_or_demo else {
             return;
         };
@@ -66,8 +65,7 @@ impl AppState {
             async move { engine.set_default_reactions(&reaction_ids).await },
             move |state, cx| {
                 let _ = teams_core::store_account_default_reactions(&state.store, Some(&previous));
-                cx.emit(AppEvent::Refresh);
-                cx.notify();
+                state.changed(cx);
             },
             |_, _| {},
             cx,
