@@ -17,8 +17,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::background::BackgroundPicture;
 use crate::blur::BlurSettings;
 use crate::camera::{
-    CameraCaptureStats, CameraCheck, MISSING_CAMERA_DETAIL, camera_present_or_default,
-    camera_restart_needed, list_cameras, missing_camera_changed, start_camera,
+    CameraCaptureStats, CameraCheck, CameraDevice, MISSING_CAMERA_DETAIL,
+    camera_present_or_default, camera_restart_needed, missing_camera_changed, start_camera,
 };
 use crate::capture::Capture;
 use crate::control::{CallCommand, CallUpdate};
@@ -829,26 +829,42 @@ impl LocalVideo {
         self.camera_stats.summary()
     }
 
-    /// Whether picking `wanted` can leave the running camera alone: it
-    /// resolves to the camera that runs, e.g. a missing camera while the
-    /// default camera runs. The pick is then reported as if the capture had
-    /// restarted. Lists the cameras on the caller's thread (the call loop),
-    /// only for a pick of a named camera while a camera runs.
-    pub fn keeps_camera_for(&self, wanted: &DeviceChoice) -> bool {
+    /// The camera the running capture resolved to, once it listed the
+    /// cameras. `None` without a platform camera capture.
+    fn running_camera(&self) -> Option<DeviceChoice> {
         if self.mode != VideoMode::Platform || self.camera.capture.is_none() {
-            return false;
+            return None;
         }
-        let running = self
-            .camera_target
+        self.camera_target
             .lock()
             .ok()
-            .and_then(|target| target.clone());
-        let cameras = match wanted {
-            DeviceChoice::SystemDefault => Vec::new(),
-            DeviceChoice::Device(_) if running.is_some() => list_cameras(),
-            DeviceChoice::Device(_) => return false,
-        };
-        if camera_restart_needed(&cameras, running.as_ref(), wanted) {
+            .and_then(|target| target.clone())
+    }
+
+    /// Stands for a platform camera capture that resolved to `target`,
+    /// without opening a camera.
+    #[cfg(test)]
+    pub(crate) fn fake_running_camera(&mut self, target: DeviceChoice) {
+        self.camera.capture = Some(Capture::Task(tokio::spawn(async {})));
+        self.camera_target = Arc::new(std::sync::Mutex::new(Some(target)));
+    }
+
+    /// Whether `keeps_camera_for` needs the camera list to decide on a
+    /// pick of `wanted`: a camera other than the default while a camera
+    /// runs. Listing opens every /dev/video* node on Linux, so the caller
+    /// lists off its own thread.
+    pub fn camera_list_needed_for(&self, wanted: &DeviceChoice) -> bool {
+        matches!(wanted, DeviceChoice::Device(_)) && self.running_camera().is_some()
+    }
+
+    /// Whether picking `wanted` can leave the running camera alone: it
+    /// resolves to the camera that runs, e.g. a missing camera while the
+    /// default camera runs. `cameras` is the list the caller fetched when
+    /// `camera_list_needed_for` asked for it, else empty. The pick is then
+    /// reported as if the capture had restarted.
+    pub fn keeps_camera_for(&self, wanted: &DeviceChoice, cameras: Vec<CameraDevice>) -> bool {
+        let running = self.running_camera();
+        if running.is_none() || camera_restart_needed(&cameras, running.as_ref(), wanted) {
             return false;
         }
         let saved_missing = camera_present_or_default(&cameras, wanted) != *wanted;

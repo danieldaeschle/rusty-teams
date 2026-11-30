@@ -1431,7 +1431,8 @@ mod tests {
             &mut local_video,
             &DeviceChoice::Device("1".into()),
             &control,
-        );
+        )
+        .await;
 
         assert!(local_video.camera_on(), "the running camera stays");
         let mut updates = Vec::new();
@@ -1465,8 +1466,95 @@ mod tests {
             &mut local_video,
             &DeviceChoice::Device("1".into()),
             &control,
-        );
+        )
+        .await;
         assert!(!local_video.camera_previewing() && !local_video.camera_on());
         assert!(handle.updates.try_recv().is_err());
+    }
+
+    fn platform_video_with_default_camera_running() -> LocalVideo {
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut local_video = LocalVideo::new(
+            &factory,
+            VideoMode::Platform,
+            crate::video_frame::VideoHub::new(sender.clone()),
+            sender,
+        );
+        local_video.fake_running_camera(DeviceChoice::SystemDefault);
+        local_video
+    }
+
+    fn camera(key: &str) -> CameraDevice {
+        CameraDevice {
+            key: key.into(),
+            name: "Camera".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_camera_pick_restarts_the_capture_when_the_camera_list_hangs() {
+        let local_video = platform_video_with_default_camera_running();
+        let gone = DeviceChoice::Device("0x1100000046d0892".into());
+        let started = std::time::Instant::now();
+        let kept = camera_kept_for(
+            &local_video,
+            &gone,
+            || {
+                // Stands for a /dev/video* driver that hangs.
+                std::thread::sleep(Duration::from_millis(600));
+                vec![camera("0x8020000005ac8514")]
+            },
+            Duration::from_millis(50),
+        )
+        .await;
+        assert!(!kept, "without a list in time the capture restarts");
+        assert!(
+            started.elapsed() < Duration::from_millis(400),
+            "the call loop does not wait for the driver"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_camera_pick_keeps_the_default_camera_listed_off_the_loop_thread() {
+        let local_video = platform_video_with_default_camera_running();
+        let gone = DeviceChoice::Device("0x1100000046d0892".into());
+        let caller = std::thread::current().id();
+        let (listed_on, listed) = std::sync::mpsc::channel();
+        let kept = camera_kept_for(
+            &local_video,
+            &gone,
+            move || {
+                let _ = listed_on.send(std::thread::current().id());
+                vec![camera("0x8020000005ac8514")]
+            },
+            CAMERA_PICK_LIST_LIMIT,
+        )
+        .await;
+        assert!(kept, "a missing camera resolves to the default that runs");
+        assert_ne!(listed.recv().unwrap(), caller);
+        // A camera that is listed and does not run needs a restart.
+        let present = DeviceChoice::Device("0x8020000005ac8514".into());
+        let kept = camera_kept_for(
+            &local_video,
+            &present,
+            || vec![camera("0x8020000005ac8514")],
+            CAMERA_PICK_LIST_LIMIT,
+        )
+        .await;
+        assert!(!kept);
+    }
+
+    #[tokio::test]
+    async fn picking_the_default_camera_while_it_runs_lists_nothing() {
+        let local_video = platform_video_with_default_camera_running();
+        let kept = camera_kept_for(
+            &local_video,
+            &DeviceChoice::SystemDefault,
+            || panic!("the default camera needs no list"),
+            CAMERA_PICK_LIST_LIMIT,
+        )
+        .await;
+        assert!(kept);
     }
 }
