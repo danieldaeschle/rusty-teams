@@ -430,8 +430,7 @@ pub(super) async fn answer_offer_with(
         peer.add_track(MediaStreamTrack::Audio(track.clone()), &[MIC_STREAM])
             .map_err(|error| Error::Webrtc(error.to_string()))?;
     }
-    // Local hold: answer every line inactive, as our own hold offer does, and send no camera.
-    let sends_camera = !hold && (camera_on || matches!(video, AnswerVideo::Send(_)));
+    let sends_camera = camera_on || matches!(video, AnswerVideo::Send(_));
     if mixer {
         // Keep camera sendrecv so a later set_track / updateMediaDescriptions
         // can start sending without renegotiation. Do NOT force folded
@@ -457,7 +456,7 @@ pub(super) async fn answer_offer_with(
                     .set_track(Some(MediaStreamTrack::Video(track.clone())));
             }
         }
-    } else if let (false, AnswerVideo::Send(camera), Some(mid)) = (hold, video, &camera_mid) {
+    } else if let (AnswerVideo::Send(camera), Some(mid)) = (video, &camera_mid) {
         // A re-offer on a live peer finds the camera on its sender already (set_lines or
         // the first answer). A second add_track fails with "Sender already exists for
         // track", and Teams gets a rejection for every offer while the camera is on.
@@ -489,9 +488,6 @@ pub(super) async fn answer_offer_with(
     if !mixer && let Some(mid) = camera_mid.as_deref().filter(|_| !sends_camera) {
         answer_text = stop_sending_on(&answer_text, mid);
     }
-    if hold {
-        answer_text = crate::hold::all_inactive(&answer_text);
-    }
     peer.set_local_description(parse_sdp(&answer_text, SdpType::Answer)?)
         .await
         .map_err(|error| Error::Webrtc(error.to_string()))?;
@@ -513,7 +509,15 @@ pub(super) async fn answer_offer_with(
             )
         });
     let mut numbers = random_u32;
-    let signaled = to_teams_answer(&answer_text, &remote, &mut numbers)?;
+    // During local hold the answer to Teams mirrors the hold (all lines inactive), while
+    // the local description stays active like after our own hold offer: libwebrtc does
+    // not restart a send stream that an inactive local answer stopped.
+    let signaled_text = if hold {
+        crate::hold::all_inactive(&answer_text)
+    } else {
+        answer_text
+    };
+    let signaled = to_teams_answer(&signaled_text, &remote, &mut numbers)?;
     Ok(AnsweredMedia {
         remote,
         offer_sdp: teams_offer.to_owned(),
@@ -878,6 +882,7 @@ mod re_offer_tests {
 
     struct Answered {
         local: String,
+        teams_answer: String,
         camera_mid: Option<String>,
         camera_sender_track: Option<String>,
         moved: Option<String>,
@@ -940,6 +945,7 @@ mod re_offer_tests {
                     .current_local_description()
                     .map(|description| description.to_string())
                     .unwrap_or_default(),
+                teams_answer: answered.answer_sdp,
                 camera_mid: answered.camera_mid,
                 camera_sender_track,
                 moved,
@@ -1017,14 +1023,25 @@ mod re_offer_tests {
     }
 
     #[tokio::test]
-    async fn a_re_offer_during_local_hold_sends_nothing() {
+    async fn a_re_offer_during_local_hold_signals_hold_and_keeps_local_media() {
         let answered = answer_twice(OFFER, true)
             .await
             .unwrap_or_else(|error| panic!("{error}"));
-        let lines = directions(&answered.local, "");
+        // libwebrtc never restarts a send stream an inactive local answer stopped:
+        // the mic must keep running locally, like after our own hold offer.
+        let audio = directions(&answered.local, "audio");
         assert!(
-            lines.iter().all(|(_, direction)| direction == "inactive"),
-            "held answer directions: {lines:?}"
+            audio.iter().all(|(_, direction)| direction == "sendrecv"),
+            "local audio during hold: {audio:?}"
+        );
+        // Teams still sees the call held.
+        let signaled = directions(&answered.teams_answer, "");
+        assert!(
+            !signaled.is_empty()
+                && signaled
+                    .iter()
+                    .all(|(_, direction)| direction == "inactive"),
+            "answer to Teams during hold: {signaled:?}"
         );
     }
 }
