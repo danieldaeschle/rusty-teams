@@ -60,6 +60,8 @@ pub enum PopupMenuItem {
         action: Option<Box<dyn Action>>,
         render: Box<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>,
         handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+        /// Keep the menu open after a click, for toggles such as a switch row.
+        keep_open: bool,
     },
     /// A submenu item that opens another popup menu.
     Submenu {
@@ -100,6 +102,7 @@ impl PopupMenuItem {
             action: None,
             render: Box::new(move |window, cx| builder(window, cx).into_any_element()),
             handler: None,
+            keep_open: false,
         }
     }
 
@@ -213,6 +216,32 @@ impl PopupMenuItem {
             _ => {}
         }
         self
+    }
+
+    /// Keep the menu open after this item is clicked or confirmed.
+    ///
+    /// For toggles, such as a switch row: the user flips several options and
+    /// then picks an item that closes the menu. The menu re-renders after the
+    /// click, so the item's render closure should read the live state.
+    ///
+    /// Only works for [`PopupMenuItem::ElementItem`].
+    pub fn keep_open(mut self, keep_open: bool) -> Self {
+        if let PopupMenuItem::ElementItem { keep_open: k, .. } = &mut self {
+            *k = keep_open;
+        }
+        self
+    }
+
+    /// Whether a click on this item leaves the menu open.
+    #[inline]
+    pub fn keeps_open(&self) -> bool {
+        matches!(
+            self,
+            PopupMenuItem::ElementItem {
+                keep_open: true,
+                ..
+            }
+        )
     }
 
     /// Create a link menu item.
@@ -890,14 +919,23 @@ impl PopupMenu {
                         self.dismiss(&Cancel, window, cx)
                     }
                     Some(PopupMenuItem::ElementItem {
-                        handler, action, ..
+                        handler,
+                        action,
+                        keep_open,
+                        ..
                     }) => {
+                        let keep_open = *keep_open;
                         if let Some(handler) = handler {
                             handler(&ClickEvent::default(), window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
                         }
-                        self.dismiss(&Cancel, window, cx)
+                        if keep_open {
+                            // Re-render so the row shows the new state.
+                            cx.notify();
+                        } else {
+                            self.dismiss(&Cancel, window, cx)
+                        }
                     }
                     _ => {}
                 }

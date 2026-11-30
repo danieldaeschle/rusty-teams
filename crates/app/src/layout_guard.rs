@@ -3082,6 +3082,43 @@ mod frames {
             }
         }
     }
+
+    /// A switch in the call's Share menu toggles in place: the menu stays
+    /// open, and a second click flips the switch back from the live state.
+    #[gpui_kit::test]
+    fn share_menu_switches_keep_the_menu_open(cx: &mut TestAppContext) {
+        const SOUND_ROW: &str = "popup-menu/item-0/label";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = gallery_call();
+                call.model
+                    .apply(CallUpdate::SharePicker(calling::SharePicker::Portal));
+                state.call = Some(call);
+                state.call_share_sound = false;
+                cx.notify();
+            })
+        });
+        let mut call_window = call_window_context(&mut visual);
+        call_window.update(|_, cx| app.update(cx, |state, cx| state.set_call_share_menu(true, cx)));
+        collect(&mut call_window, Some(SOUND_ROW));
+        let sound =
+            |window: &mut VisualTestContext| window.update(|_, cx| app.read(cx).call_share_sound);
+        for expected in [true, false] {
+            let row = call_window
+                .debug_bounds(SOUND_ROW)
+                .expect("the share menu stays open");
+            call_window.simulate_click(row.center(), Default::default());
+            collect(&mut call_window, None);
+            assert_eq!(sound(&mut call_window), expected);
+            assert!(
+                call_window.debug_bounds(SOUND_ROW).is_some(),
+                "clicking a switch closed the share menu"
+            );
+        }
+    }
 }
 
 #[test]

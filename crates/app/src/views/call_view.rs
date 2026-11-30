@@ -35,7 +35,7 @@ use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, split_chevron,
     tool_face, tool_trigger,
 };
-use super::call_view_menu::view_button;
+use super::call_view_menu::{switch_item, view_button};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
@@ -529,39 +529,13 @@ fn camera_action(
     })
 }
 
-fn sound_switch_item(app: &Entity<AppState>, sound: bool) -> PopupMenuItem {
+/// The "Show me over my content" row. It needs the camera, so it carries a
+/// hint and stays disabled while the camera is off.
+fn standout_switch_item(app: &Entity<AppState>, camera_on: bool) -> PopupMenuItem {
+    let render_app = app.clone();
     let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
-        h_flex()
-            .id("call-share-sound-row")
-            .w_full()
-            .gap(px(16.))
-            .items_center()
-            .justify_between()
-            .child(SHARE_SOUND_LABEL)
-            .child(Switch::new("call-share-sound").checked(sound))
-    })
-    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_call_share_sound(!sound, cx)))
-}
-
-fn motion_switch_item(app: &Entity<AppState>, motion: bool) -> PopupMenuItem {
-    let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
-        h_flex()
-            .id("call-share-motion-row")
-            .w_full()
-            .gap(px(16.))
-            .items_center()
-            .justify_between()
-            .child(SHARE_MOTION_LABEL)
-            .child(Switch::new("call-share-motion").checked(motion))
-    })
-    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_call_share_motion(!motion, cx)))
-}
-
-fn standout_switch_item(app: &Entity<AppState>, standout: bool, camera_on: bool) -> PopupMenuItem {
-    let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
+    PopupMenuItem::element(move |_, cx| {
+        let standout = render_app.read(cx).call_share_standout;
         v_flex()
             .id("call-share-standout-row")
             .w_full()
@@ -585,9 +559,34 @@ fn standout_switch_item(app: &Entity<AppState>, standout: bool, camera_on: bool)
             })
     })
     .disabled(!camera_on)
+    .keep_open(true)
     .on_click(move |_, _, cx| {
-        app.update(cx, |state, cx| state.set_call_share_standout(!standout, cx))
+        app.update(cx, |state, cx| {
+            state.set_call_share_standout(!state.call_share_standout, cx)
+        })
     })
+}
+
+/// The switch rows at the top of the share menu. They toggle in place and
+/// keep the menu open; only picking what to share closes it.
+fn share_switch_items(app: &Entity<AppState>, camera_on: bool) -> [PopupMenuItem; 3] {
+    [
+        switch_item(
+            "call-share-sound",
+            SHARE_SOUND_LABEL,
+            app,
+            |state| state.call_share_sound,
+            |state, cx| state.set_call_share_sound(!state.call_share_sound, cx),
+        ),
+        switch_item(
+            "call-share-motion",
+            SHARE_MOTION_LABEL,
+            app,
+            |state| state.call_share_motion,
+            |state, cx| state.set_call_share_motion(!state.call_share_motion, cx),
+        ),
+        standout_switch_item(app, camera_on),
+    ]
 }
 
 fn music_mode_item(app: &Entity<AppState>, mic: MicSettings) -> PopupMenuItem {
@@ -638,35 +637,12 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
     })
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct ShareOptions {
-    pub sound: bool,
-    pub motion: bool,
-    pub standout: bool,
-}
-
-impl ShareOptions {
-    pub(super) fn of(state: &AppState) -> Self {
-        ShareOptions {
-            sound: state.call_share_sound,
-            motion: state.call_share_motion,
-            standout: state.call_share_standout,
-        }
+fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+    let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
+    for item in share_switch_items(app, model.camera_on) {
+        popup = popup.item(item);
     }
-}
-
-fn share_items(
-    popup: PopupMenu,
-    app: &Entity<AppState>,
-    model: &CallModel,
-    options: ShareOptions,
-) -> PopupMenu {
-    let mut popup = popup
-        .min_w(px(SHARE_MENU_WIDTH))
-        .item(sound_switch_item(app, options.sound))
-        .item(motion_switch_item(app, options.motion))
-        .item(standout_switch_item(app, options.standout, model.camera_on))
-        .separator();
+    popup = popup.separator();
     if model.uses_portal_picker() {
         let screen_app = app.clone();
         let window_app = app.clone();
@@ -768,12 +744,7 @@ fn share_source_item(
     })
 }
 
-fn share_button(
-    app: &Entity<AppState>,
-    model: &CallModel,
-    options: ShareOptions,
-    menu_open: bool,
-) -> AnyElement {
+fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> AnyElement {
     if model.local_share.is_some() {
         let app = app.clone();
         return tool_face("call-share-stop", IconName::ScreenShareOff, "Stop", true)
@@ -797,7 +768,7 @@ fn share_button(
     let model = model.clone();
     tool_trigger("call-share", face)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            share_items(popup, &app, &model, options)
+            share_items(popup, &app, &model)
         })
         .open(menu_open)
         .on_open_change(move |open, _, cx| {
@@ -1445,12 +1416,7 @@ pub fn render_call_view(
                 .child(toolbar_camera(app, model))
                 .children(camera_menu_button(app, model, CameraMenu::of(state))),
         )
-        .child(share_button(
-            app,
-            model,
-            ShareOptions::of(state),
-            call.share_menu_open,
-        ));
+        .child(share_button(app, model, call.share_menu_open));
     let controls = h_flex()
         .debug_selector(|| "shell/islands/main/call-header/controls".into())
         .flex_none()
@@ -1627,7 +1593,26 @@ pub fn side_panel(
 
 #[cfg(test)]
 mod tests {
-    use super::{TileSize, name_plate_metrics};
+    use std::sync::Arc;
+
+    use gpui_kit::component::menu::PopupMenuItem;
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use store::Store;
+
+    use super::{TileSize, name_plate_metrics, share_switch_items};
+    use crate::app_state::{AppState, Mode};
+
+    /// The share menu's switches toggle in place: the menu stays open so the
+    /// user can set several options before picking what to share.
+    #[gpui_kit::test]
+    fn share_switches_keep_the_menu_open(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        for camera_on in [true, false] {
+            let items = cx.update(|_| share_switch_items(&app, camera_on));
+            assert!(items.iter().all(PopupMenuItem::keeps_open));
+        }
+    }
 
     #[test]
     fn small_strip_tiles_get_a_compact_name_plate() {
