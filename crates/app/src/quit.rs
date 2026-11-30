@@ -320,6 +320,10 @@ fn dialog_open(cx: &mut App) -> bool {
 }
 
 fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
+    // The quit moved on while the window opened (log out hangs up, or it was settled).
+    if phase(cx) != Phase::Asking {
+        return;
+    }
     let Some(window) = window else {
         cancel(cx);
         return;
@@ -429,7 +433,10 @@ fn hang_up_and_quit(state: Entity<AppState>, cx: &mut App) {
 }
 
 /// Log out, restart or shutdown during a call: no question, leave the call, then quit.
-/// An open question goes away; a hang-up already running quits on its own.
+/// An open question goes away, and one still opening never shows (`ask` checks the
+/// phase); a hang-up already running quits on its own. This also covers a log out
+/// that arrives while a Dock quit still waits for its answer: the hang-up sends the
+/// one yes AppKit waits for (see `mac_terminate::should_terminate`).
 #[cfg(target_os = "macos")]
 pub(crate) fn hang_up_for_system(cx: &mut App) {
     if phase(cx) == Phase::HangingUp {

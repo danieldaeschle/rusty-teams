@@ -158,6 +158,16 @@ mod glue {
         }
     }
 
+    /// A `terminate:` can arrive while AppKit still waits for the answer to an earlier
+    /// one, e.g. a log out while the Dock question shows. AppKit does not document
+    /// whether it then calls this again or drops the second `terminate:`. Both work:
+    ///
+    /// - Called again: it decides like the first time. A log out hangs up (closing the
+    ///   question), a second Dock quit brings the question forward, the app's own quit
+    ///   goes through. Only one answer is ever sent (`app_quit::take_reply`); it ends
+    ///   the wait, whichever `terminate:` it was meant for.
+    /// - Dropped: the earlier question stays and its answer ends the wait. A log out
+    ///   then waits for the user, which macOS reports as an interrupted log out.
     extern "C-unwind" fn should_terminate(
         _this: &AnyObject,
         _cmd: Sel,
@@ -165,7 +175,8 @@ mod glue {
     ) -> usize {
         let reason = quit_reason(current_quit_reason());
         let decision = decide(app_base::app_quit::requested(), IN_CALL.get(), reason);
-        log::info!("applicationShouldTerminate: {reason:?} -> {decision:?}");
+        let waiting = app_base::app_quit::waiting();
+        log::info!("applicationShouldTerminate: {reason:?} -> {decision:?} (waiting: {waiting})");
         if decision == Terminate::Now {
             return NS_TERMINATE_NOW;
         }
@@ -243,6 +254,13 @@ mod tests {
 
     #[test]
     fn a_dock_quit_during_a_call_asks_and_a_log_out_hangs_up() {
+        assert_eq!(decide(false, true, QuitReason::User), Terminate::Ask);
+        assert_eq!(decide(false, true, QuitReason::System), Terminate::HangUp);
+    }
+
+    #[test]
+    fn a_log_out_while_a_dock_quit_waits_hangs_up() {
+        // The Dock quit asked; a log out arriving meanwhile must not wait for the user.
         assert_eq!(decide(false, true, QuitReason::User), Terminate::Ask);
         assert_eq!(decide(false, true, QuitReason::System), Terminate::HangUp);
     }
