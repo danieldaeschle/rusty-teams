@@ -869,7 +869,7 @@ app_menu:
     de: Alle nach vorne bringen
   help:
     en: "%{app} Help"
-    de: "%{app} Hilfe"
+    de: "%{app}-Hilfe"
   collect_support_files:
     en: Collect Support Files
     de: Supportdateien sammeln

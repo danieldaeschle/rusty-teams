@@ -77,6 +77,21 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     cx.on_action(|_: &ShowAllApps, cx| cx.unhide_other_apps());
     cx.on_action(|_: &ShowMainWindow, cx| crate::main_window::show(cx));
     cx.on_action(|_: &QuitApp, cx| cx.quit());
+    register_window_actions(cx);
+    cx.on_action(|_: &OpenHelp, cx| open_help(cx));
+    cx.on_action(|_: &CollectSupportFiles, cx| collect_support_files(cx));
+    // The update notices show in the main window, so bring it up first.
+    cx.on_action(|_: &CheckForUpdates, cx| {
+        crate::main_window::show(cx);
+        cx.defer(|cx| crate::linux_update::check(true, cx));
+    });
+    cx.set_global(MenuState(state));
+    set_menus(cx);
+    cx.observe_global::<ActiveLocale>(set_menus).detach();
+}
+
+/// Full screen, Minimize, Zoom and Bring All to Front act on the windows themselves.
+fn register_window_actions(cx: &mut App) {
     cx.on_action(|_: &ToggleFullScreen, cx| {
         with_active_window(cx, |window| window.toggle_fullscreen())
     });
@@ -85,12 +100,6 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     });
     cx.on_action(|_: &ZoomWindow, cx| with_active_window(cx, |window| window.zoom_window()));
     cx.on_action(|_: &BringAllToFront, cx| bring_all_to_front(cx));
-    cx.on_action(|_: &OpenHelp, cx| cx.open_url(HELP_URL));
-    cx.on_action(|_: &CollectSupportFiles, cx| collect_support_files(cx));
-    cx.on_action(|_: &CheckForUpdates, cx| crate::linux_update::check(true, cx));
-    cx.set_global(MenuState(state));
-    set_menus(cx);
-    cx.observe_global::<ActiveLocale>(set_menus).detach();
 }
 
 fn set_menus(cx: &mut App) {
@@ -115,6 +124,15 @@ fn open_settings(section: SettingsSection, cx: &mut App) {
     cx.defer(move |cx| state.update(cx, |state, cx| state.open_settings(section, cx)));
 }
 
+/// Opens the README in the browser chosen in Settings, like other links in the app.
+fn open_help(cx: &mut App) {
+    let Some(state) = app_state(cx) else {
+        return;
+    };
+    let store = state.read(cx).store.clone();
+    crate::external_browser::open_url(cx, &store, HELP_URL);
+}
+
 /// Same as "Create support bundle" in Settings > Help: write it and show it in Finder.
 fn collect_support_files(cx: &mut App) {
     let Some(state) = app_state(cx) else {
@@ -126,28 +144,37 @@ fn collect_support_files(cx: &mut App) {
     }
 }
 
-fn with_active_window(cx: &mut App, act: impl FnOnce(&mut Window)) {
-    if let Some(window) = cx.active_window() {
-        window.update(cx, |_, window, _| act(window)).ok();
-    }
+/// Menu and shortcut actions run inside the update of the window in front, and GPUI
+/// cannot update a window from within its own update. Deferred, the call runs after it.
+fn with_active_window(cx: &mut App, act: impl FnOnce(&mut Window) + 'static) {
+    let Some(handle) = cx.active_window() else {
+        return;
+    };
+    cx.defer(move |cx| {
+        handle.update(cx, |_, window, _| act(window)).ok();
+    });
 }
 
-/// Raises every window, keeping the one in front on top.
+/// Raises every window, then the one in front again so it stays on top. Toasts and
+/// call overlays cannot be minimized; they are left alone so they never take focus.
 fn bring_all_to_front(cx: &mut App) {
     let active = cx.active_window();
-    for window in cx.windows() {
-        if Some(window) != active {
+    cx.defer(move |cx| {
+        let others = cx
+            .windows()
+            .into_iter()
+            .filter(|window| Some(*window) != active);
+        for window in others.chain(active).collect::<Vec<_>>() {
             window
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |_, window, _| {
+                    if window.is_minimizable() {
+                        window.activate_window();
+                    }
+                })
                 .ok();
         }
-    }
-    if let Some(active) = active {
-        active
-            .update(cx, |_, window, _| window.activate_window())
-            .ok();
-    }
-    cx.activate(true);
+        cx.activate(true);
+    });
 }
 
 /// The menu bar in the current UI language. `updates` adds "Check for Updates…",
@@ -179,16 +206,18 @@ pub fn menus(updates: bool) -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action(tr_with("app_menu.quit", &app), QuitApp),
         ]),
+        // The OS actions also reach native dialogs (file picker); in our windows macOS
+        // hands them back to GPUI as the text field actions.
         Menu::new("Edit").items([
-            MenuItem::action(tr("app_menu.undo"), Undo),
-            MenuItem::action(tr("app_menu.redo"), Redo),
+            MenuItem::os_action(tr("app_menu.undo"), Undo, OsAction::Undo),
+            MenuItem::os_action(tr("app_menu.redo"), Redo, OsAction::Redo),
             MenuItem::separator(),
-            MenuItem::action(tr("app_menu.cut"), Cut),
-            MenuItem::action(tr("app_menu.copy"), Copy),
-            MenuItem::action(tr("app_menu.paste"), Paste),
+            MenuItem::os_action(tr("app_menu.cut"), Cut, OsAction::Cut),
+            MenuItem::os_action(tr("app_menu.copy"), Copy, OsAction::Copy),
+            MenuItem::os_action(tr("app_menu.paste"), Paste, OsAction::Paste),
             MenuItem::action(tr("app_menu.paste_and_match_style"), PastePlainText),
             MenuItem::action(tr("app_menu.delete"), Delete),
-            MenuItem::action(tr("app_menu.select_all"), SelectAll),
+            MenuItem::os_action(tr("app_menu.select_all"), SelectAll, OsAction::SelectAll),
         ]),
         Menu::new("View").items([
             MenuItem::action(tr("app_menu.actual_size"), ZoomReset),
@@ -212,14 +241,65 @@ pub fn menus(updates: bool) -> Vec<Menu> {
 mod tests {
     use app_base::APP_NAME;
     use gpui_kit::component::input::{Copy, Cut, Delete, Paste, Redo, SelectAll, Undo};
-    use gpui_kit::{Action, MenuItem, TestAppContext};
+    use gpui_kit::{
+        Action, AnyWindowHandle, App, AppContext as _, Bounds, Empty, MenuItem, TestAppContext,
+        WindowBounds, WindowOptions, point, px, size,
+    };
 
     use super::{
         AboutApp, BringAllToFront, CheckForUpdates, CloseWindow, CollectSupportFiles, HideApp,
         HideOtherApps, MinimizeWindow, OpenHelp, OpenSettings, PastePlainText, QuitApp,
         ShowAllApps, ShowMainWindow, ToggleFullScreen, ZoomIn, ZoomOut, ZoomReset, ZoomWindow,
-        bind_keys, menus,
+        bind_keys, menus, register_window_actions,
     };
+
+    fn open(cx: &mut TestAppContext, is_minimizable: bool) -> AnyWindowHandle {
+        cx.update(|cx: &mut App| {
+            let bounds = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(300.)));
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    is_minimizable,
+                    ..Default::default()
+                },
+                |_, cx| cx.new(|_| Empty),
+            )
+            .unwrap()
+            .into()
+        })
+    }
+
+    fn activate(cx: &mut TestAppContext, window: AnyWindowHandle) {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn full_screen_reaches_the_window_it_was_chosen_in(cx: &mut TestAppContext) {
+        cx.update(register_window_actions);
+        let window = open(cx, true);
+        activate(cx, window);
+        cx.dispatch_action(window, ToggleFullScreen);
+        cx.run_until_parked();
+        let full = window
+            .update(cx, |_, window, _| window.is_fullscreen())
+            .unwrap();
+        assert!(full);
+    }
+
+    #[gpui_kit::test]
+    fn bring_all_to_front_keeps_the_front_window_on_top(cx: &mut TestAppContext) {
+        cx.update(register_window_actions);
+        let front = open(cx, true);
+        let _other = open(cx, true);
+        let toast = open(cx, false);
+        activate(cx, toast);
+        activate(cx, front);
+        cx.dispatch_action(front, BringAllToFront);
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| cx.active_window()), Some(front));
+    }
 
     /// One entry per item: the action name, "-" for a separator, "services" for the OS submenu.
     fn outline(items: &[MenuItem]) -> Vec<&'static str> {
