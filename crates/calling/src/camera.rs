@@ -194,8 +194,18 @@ pub fn migrated_camera_choice(
 /// How long an open camera may deliver nothing before the capture fails.
 const STALL_LIMIT: Duration = Duration::from_secs(5);
 
-fn capture_stalled(since_last_frame: Duration) -> bool {
-    since_last_frame >= STALL_LIMIT
+/// How long a camera may take for its first frame after it opened. Some
+/// warm up slowly, such as Continuity Camera or a virtual camera.
+const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(10);
+
+/// `since_last_frame` counts from the open until the first frame arrives.
+fn capture_stalled(since_last_frame: Duration, had_frame: bool) -> bool {
+    let limit = if had_frame {
+        STALL_LIMIT
+    } else {
+        FIRST_FRAME_LIMIT
+    };
+    since_last_frame >= limit
 }
 
 fn query_camera_infos() -> Vec<nokhwa::utils::CameraInfo> {
@@ -829,16 +839,19 @@ pub fn start_camera(
         let mut warned_undecodable = false;
         let mut rgba_scratch = Vec::new();
         let mut last_frame = Instant::now();
+        let mut had_frame = false;
         while !stop.load(Ordering::SeqCst) {
             let Ok(frame) = camera.frame() else {
-                if capture_stalled(last_frame.elapsed()) {
+                let waited = last_frame.elapsed();
+                if capture_stalled(waited, had_frame) {
                     let _ = camera.stop_stream();
-                    return fail(format!("no frames for {} s", STALL_LIMIT.as_secs()));
+                    return fail(format!("no frames for {} s", waited.as_secs()));
                 }
                 std::thread::sleep(RETRY_PAUSE);
                 continue;
             };
             last_frame = Instant::now();
+            had_frame = true;
             let resolution = frame.resolution();
             let (width, height) = (resolution.width(), resolution.height());
             if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
@@ -1039,8 +1052,15 @@ mod tests {
 
     #[test]
     fn a_camera_without_frames_for_five_seconds_counts_as_stalled() {
-        assert!(!capture_stalled(Duration::from_millis(4_900)));
-        assert!(capture_stalled(Duration::from_secs(5)));
+        assert!(!capture_stalled(Duration::from_millis(4_900), true));
+        assert!(capture_stalled(Duration::from_secs(5), true));
+    }
+
+    #[test]
+    fn a_camera_gets_ten_seconds_for_its_first_frame() {
+        assert!(!capture_stalled(Duration::from_secs(5), false));
+        assert!(!capture_stalled(Duration::from_millis(9_900), false));
+        assert!(capture_stalled(Duration::from_secs(10), false));
     }
 
     #[test]
