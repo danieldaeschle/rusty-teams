@@ -780,6 +780,7 @@ pub(super) async fn on_callback(
                         gathered,
                         keep_slots,
                         keep_slots,
+                        s.local_hold,
                     )
                     .await
                     {

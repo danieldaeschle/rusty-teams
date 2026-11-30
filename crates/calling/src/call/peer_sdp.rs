@@ -362,6 +362,7 @@ pub(super) async fn answer_offer(
         gathered,
         false,
         false,
+        false,
     )
     .await
 }
@@ -378,6 +379,7 @@ pub(super) async fn answer_offer_with(
     gathered: Option<&Gathered>,
     keep_receive_slots: bool,
     mixer: bool,
+    hold: bool,
 ) -> Result<AnsweredMedia> {
     let remote = from_teams_offer(teams_offer)?;
     let description = parse_sdp(&remote.browser_sdp, SdpType::Offer)?;
@@ -417,7 +419,8 @@ pub(super) async fn answer_offer_with(
         peer.add_track(MediaStreamTrack::Audio(track.clone()), &[MIC_STREAM])
             .map_err(|error| Error::Webrtc(error.to_string()))?;
     }
-    let sends_camera = camera_on || matches!(video, AnswerVideo::Send(_));
+    // Local hold: answer every line inactive, as our own hold offer does, and send no camera.
+    let sends_camera = !hold && (camera_on || matches!(video, AnswerVideo::Send(_)));
     if mixer {
         // Keep camera sendrecv so a later set_track / updateMediaDescriptions
         // can start sending without renegotiation. Do NOT force folded
@@ -443,7 +446,7 @@ pub(super) async fn answer_offer_with(
                     .set_track(Some(MediaStreamTrack::Video(track.clone())));
             }
         }
-    } else if let (AnswerVideo::Send(camera), Some(mid)) = (video, &camera_mid) {
+    } else if let (false, AnswerVideo::Send(camera), Some(mid)) = (hold, video, &camera_mid) {
         // A re-offer on a live peer finds the camera on its sender already (set_lines or
         // the first answer). A second add_track fails with "Sender already exists for
         // track", and Teams gets a rejection for every offer while the camera is on.
@@ -474,6 +477,9 @@ pub(super) async fn answer_offer_with(
     }
     if !mixer && let Some(mid) = camera_mid.as_deref().filter(|_| !sends_camera) {
         answer_text = stop_sending_on(&answer_text, mid);
+    }
+    if hold {
+        answer_text = crate::hold::all_inactive(&answer_text);
     }
     peer.set_local_description(parse_sdp(&answer_text, SdpType::Answer)?)
         .await
@@ -833,8 +839,40 @@ mod re_offer_tests {
     use libwebrtc::video_source::VideoResolution;
     use libwebrtc::video_source::native::NativeVideoSource;
 
-    #[tokio::test]
-    async fn a_re_offer_while_the_camera_sends_gets_an_answer_that_keeps_sending() {
+    const OFFER: &str = include_str!("../../tests/fixtures/teams_p2p_offer.sdp");
+
+    /// The data line Teams adds in a re-offer (synthetic values).
+    const DATA_LINE: &str = "m=x-data 3480 RTP/SAVP 127\r\nc=IN IP4 192.0.2.1\r\na=x-data-protocol:sctp\r\na=x-ssrc-range:60300-60300\r\na=rtpmap:127 x-data/90000\r\na=setup:actpass\r\na=mid:data_2\r\na=sendrecv\r\na=ice-ufrag:abcd\r\na=ice-pwd:abcdefghijklmnopqrstuvwx\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=rtcp-mux\r\na=label:data\r\na=sctp-port:5000\r\n";
+
+    fn with_line(offer: &str, mid: &str, section: &str) -> String {
+        let offer = offer.replace(
+            "a=group:BUNDLE audio_0 video_1",
+            &format!("a=group:BUNDLE audio_0 video_1 {mid}"),
+        );
+        let newline = if offer.contains("\r\n") { "\r\n" } else { "\n" };
+        let section = section.replace("\r\n", newline);
+        format!("{}{newline}{section}", offer.trim_end())
+    }
+
+    /// The fixture's video line again, as a second (screen share) video line.
+    fn with_second_video_line(offer: &str) -> String {
+        let video = &offer[offer.find("m=video").unwrap()..];
+        let second = video
+            .replace("a=mid:video_1", "a=mid:video_2")
+            .replace("main-video", "applicationsharing-video")
+            .replace("60083-60182", "60400-60499")
+            .replace("FID 60083 60133", "FID 60400 60450");
+        with_line(offer, "video_2", &second)
+    }
+
+    struct Answered {
+        local: String,
+        camera_mid: Option<String>,
+        camera_sender_track: Option<String>,
+    }
+
+    /// Answers `OFFER` with the camera on, then `re_offer` on the same peer.
+    async fn answer_twice(re_offer: &str, hold: bool) -> Result<Answered> {
         let factory = devices::shared_factory();
         let peer = factory
             .create_peer_connection(RtcConfiguration::default())
@@ -847,45 +885,111 @@ mod re_offer_tests {
         };
         let camera =
             factory.create_video_track("camera", NativeVideoSource::new(resolution, false));
-        let offer = include_str!("../../tests/fixtures/teams_p2p_offer.sdp");
-        let first = answer_offer(
-            &peer,
-            Some(&microphone),
-            offer,
-            AnswerVideo::Send(&camera),
-            None,
-            true,
-            None,
-        )
-        .await;
-        if let Err(error) = first {
-            peer.close();
-            panic!("first answer: {error}");
+        let answered = async {
+            answer_offer(
+                &peer,
+                Some(&microphone),
+                OFFER,
+                AnswerVideo::Send(&camera),
+                None,
+                true,
+                None,
+            )
+            .await?;
+            answer_offer_with(
+                &peer,
+                None,
+                re_offer,
+                AnswerVideo::Send(&camera),
+                None,
+                None,
+                true,
+                None,
+                false,
+                false,
+                hold,
+            )
+            .await
         }
-        // Teams re-offers on the same peer (its video on, a data line) while our camera sends.
-        let again = answer_offer_with(
-            &peer,
-            None,
-            offer,
-            AnswerVideo::Send(&camera),
-            None,
-            None,
-            true,
-            None,
-            false,
-            false,
-        )
         .await;
-        let local = peer
-            .current_local_description()
-            .map(|description| description.to_string());
+        let result = answered.map(|answered| {
+            let camera_sender_track = answered
+                .camera_mid
+                .as_deref()
+                .and_then(|mid| peer_transceiver(&peer, mid))
+                .and_then(|line| line.sender().track())
+                .map(|track| track.id());
+            Answered {
+                local: peer
+                    .current_local_description()
+                    .map(|description| description.to_string())
+                    .unwrap_or_default(),
+                camera_mid: answered.camera_mid,
+                camera_sender_track,
+            }
+        });
         peer.close();
-        let again = again.unwrap_or_else(|error| panic!("re-offer answer: {error}"));
-        let mid = again.camera_mid.expect("the offer has a camera line");
-        let direction = local.and_then(|sdp| direction_of(&sdp, &mid));
+        result
+    }
+
+    fn directions(sdp: &str, kind: &str) -> Vec<(String, String)> {
+        crate::sdp::parse(sdp)
+            .unwrap()
+            .media
+            .iter()
+            .filter(|line| kind.is_empty() || line.kind == kind)
+            .map(|line| {
+                (
+                    line.value("mid").unwrap_or_default().to_owned(),
+                    line.direction().unwrap_or("none").to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_re_offer_while_the_camera_sends_keeps_one_camera_sender() {
+        for (name, re_offer, lines) in [
+            ("same lines", OFFER.to_owned(), 2),
+            ("added data line", with_line(OFFER, "data_2", DATA_LINE), 3),
+            ("added video line", with_second_video_line(OFFER), 3),
+        ] {
+            let answered = answer_twice(&re_offer, false)
+                .await
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(
+                directions(&answered.local, "").len(),
+                lines,
+                "{name}: answered lines"
+            );
+            let mid = answered.camera_mid.expect("the offer has a camera line");
+            let sending: Vec<String> = directions(&answered.local, "video")
+                .into_iter()
+                .filter(|(_, direction)| matches!(direction.as_str(), "sendrecv" | "sendonly"))
+                .map(|(mid, _)| mid)
+                .collect();
+            assert_eq!(
+                sending,
+                vec![mid],
+                "{name}: only the camera line sends video"
+            );
+            assert_eq!(
+                answered.camera_sender_track.as_deref(),
+                Some("camera"),
+                "{name}: the camera line carries the camera track"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_re_offer_during_local_hold_sends_nothing() {
+        let answered = answer_twice(OFFER, true)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let lines = directions(&answered.local, "");
         assert!(
-            matches!(direction.as_deref(), Some("sendrecv" | "sendonly")),
-            "camera line direction after the re-offer: {direction:?}"
+            lines.iter().all(|(_, direction)| direction == "inactive"),
+            "held answer directions: {lines:?}"
         );
     }
 }

@@ -193,6 +193,7 @@ pub(super) async fn answer_on_new_peer(
         None,
         true,
         true,
+        false,
     )
     .await?;
     Ok((session, answered))
