@@ -1321,4 +1321,57 @@ mod tests {
         });
         assert!(meeting.is_meeting() && !meeting.is_people());
     }
+
+    #[tokio::test]
+    async fn a_camera_switch_that_fails_at_once_stops_the_camera_and_reports_it() {
+        let (mut handle, control) = crate::control::call_channel();
+        let factory = crate::devices::shared_factory();
+        let mut local_video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            control.video.clone(),
+            control.updates(),
+        );
+        let timeline = Timeline::new(false);
+        local_video.attach_timeline(timeline.clone());
+        local_video
+            .preview_camera(&DeviceChoice::SystemDefault)
+            .unwrap();
+        assert!(local_video.camera_previewing());
+
+        camera_switch_failed(&mut local_video, &control, "device busy");
+
+        assert!(!local_video.camera_previewing() && !local_video.camera_on());
+        assert_eq!(local_video.camera_capture_summary(), None);
+        let mut updates = Vec::new();
+        while let Ok(update) = handle.updates.try_recv() {
+            updates.push(update);
+        }
+        assert!(updates.iter().any(
+            |update| matches!(update, CallUpdate::Notice(text) if text.contains("device busy"))
+        ));
+        assert!(matches!(updates.last(), Some(CallUpdate::Camera(false))));
+        assert!(timeline.entries().iter().any(|entry| {
+            entry.label == crate::video_send::CAMERA_FAILED_EVENT && entry.detail == "device busy"
+        }));
+    }
+
+    #[tokio::test]
+    async fn selecting_a_camera_while_it_is_off_changes_nothing() {
+        let (mut handle, control) = crate::control::call_channel();
+        let factory = crate::devices::shared_factory();
+        let mut local_video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            control.video.clone(),
+            control.updates(),
+        );
+        select_camera(
+            &mut local_video,
+            &DeviceChoice::Device("1".into()),
+            &control,
+        );
+        assert!(!local_video.camera_previewing() && !local_video.camera_on());
+        assert!(handle.updates.try_recv().is_err());
+    }
 }

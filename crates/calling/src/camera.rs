@@ -63,6 +63,18 @@ impl CameraCaptureStats {
         self.decode_ns.store(0, Ordering::Relaxed);
     }
 
+    /// A failed open must not leave the previous camera's format in the report.
+    pub fn reset(&self) {
+        if let Ok(mut slot) = self.format.lock() {
+            slot.clear();
+        }
+        if let Ok(mut started) = self.started.lock() {
+            *started = None;
+        }
+        self.frames.store(0, Ordering::Relaxed);
+        self.decode_ns.store(0, Ordering::Relaxed);
+    }
+
     fn note_frame(&self, decode: Duration) {
         self.frames.fetch_add(1, Ordering::Relaxed);
         self.decode_ns
@@ -125,12 +137,33 @@ fn camera_device(info: nokhwa::utils::CameraInfo) -> CameraDevice {
             misc
         }
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let key = stable_key(&info.misc()).unwrap_or(fallback_key);
+    #[cfg(not(any(windows, target_os = "macos")))]
     let key = fallback_key;
     CameraDevice {
         key,
         name: info.human_name(),
     }
+}
+
+/// The AVFoundation `uniqueID` stays the same when cameras come and go; the
+/// list index does not.
+#[cfg(any(target_os = "macos", test))]
+fn stable_key(unique_id: &str) -> Option<String> {
+    let unique_id = unique_id.trim();
+    (!unique_id.is_empty()).then(|| unique_id.to_owned())
+}
+
+/// A saved key names a listed camera by its stable key. Older saves hold the
+/// list index ("0", "1"), which still opens by index.
+#[cfg(any(not(windows), test))]
+fn index_for_key(key: &str, stable_keys: &[String]) -> CameraIndex {
+    if stable_keys.iter().any(|known| known == key) {
+        return CameraIndex::String(key.to_owned());
+    }
+    key.parse()
+        .map_or_else(|_| CameraIndex::String(key.to_owned()), CameraIndex::Index)
 }
 
 fn query_camera_infos() -> Vec<nokhwa::utils::CameraInfo> {
@@ -268,16 +301,28 @@ fn resolve_camera(choice: &DeviceChoice) -> (CameraIndex, String) {
             }
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let keys: Vec<String> = query_camera_infos()
+            .into_iter()
+            .filter_map(|info| stable_key(&info.misc()))
+            .collect();
+        let index = match choice {
+            DeviceChoice::SystemDefault => keys.first().map_or(CameraIndex::Index(0), |key| {
+                CameraIndex::String(key.clone())
+            }),
+            DeviceChoice::Device(key) => index_for_key(key, &keys),
+        };
+        (index, String::new())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let index = match choice {
             DeviceChoice::SystemDefault => query_camera_infos()
                 .first()
                 .map(|info| info.index().clone())
                 .unwrap_or(CameraIndex::Index(0)),
-            DeviceChoice::Device(key) => key
-                .parse()
-                .map_or_else(|_| CameraIndex::String(key.clone()), CameraIndex::Index),
+            DeviceChoice::Device(key) => index_for_key(key, &[]),
         };
         (index, String::new())
     }
@@ -718,10 +763,14 @@ pub fn start_camera(
     failed: impl FnOnce(String) + Send + 'static,
 ) -> Result<Capture> {
     let (index, windows_target) = resolve_camera(choice);
+    let device_id = match &index {
+        CameraIndex::String(id) => Some(id.clone()),
+        CameraIndex::Index(_) => None,
+    };
     Capture::spawn_thread("camera", move |stop| {
         let (mut camera, label) = match open_camera(index.clone(), quality) {
             Ok(opened) => opened,
-            Err(error) => return failed(error.to_string()),
+            Err(error) => return failed(failure_detail(&error.to_string(), device_id.as_deref())),
         };
         let tuning = tune_uvc_controls(&index, &windows_target);
         stats.set_format(&label);
@@ -776,6 +825,15 @@ pub fn start_camera(
 }
 
 pub const DEFAULT_CAMERA_LABEL: &str = "Default camera";
+
+/// Error text for the notice and the call report. Errors can carry the
+/// device id; reports name a camera only by its format, so the id is masked.
+pub fn failure_detail(reason: &str, key: Option<&str>) -> String {
+    match key {
+        Some(key) if !key.is_empty() => reason.replace(key, "<camera>"),
+        _ => reason.to_owned(),
+    }
+}
 
 pub fn camera_entries(cameras: &[CameraDevice]) -> Vec<DeviceEntry> {
     let default_entry = DeviceEntry {
@@ -840,6 +898,51 @@ mod tests {
         assert_eq!(listed[0].key, "0");
         assert_eq!(listed[0].name, "Logitech Webcam C930e");
         assert!(keeps_when_capture_known(None));
+    }
+
+    #[test]
+    fn a_listed_stable_key_opens_by_id_and_an_old_index_key_still_opens_by_index() {
+        let keys = vec!["0x1420000046d0825".to_owned(), "1234".to_owned()];
+        assert_eq!(
+            index_for_key("0x1420000046d0825", &keys),
+            CameraIndex::String("0x1420000046d0825".into())
+        );
+        assert_eq!(
+            index_for_key("1234", &keys),
+            CameraIndex::String("1234".into()),
+            "a numeric unique id is not a list index"
+        );
+        assert_eq!(index_for_key("1", &keys), CameraIndex::Index(1));
+        assert_eq!(
+            index_for_key("gone-camera", &keys),
+            CameraIndex::String("gone-camera".into())
+        );
+    }
+
+    #[test]
+    fn the_unique_id_is_the_key_unless_it_is_empty() {
+        assert_eq!(stable_key(" ABC-123 "), Some("ABC-123".to_owned()));
+        assert_eq!(stable_key("  "), None);
+    }
+
+    #[test]
+    fn a_failure_clears_the_capture_stats() {
+        let stats = CameraCaptureStats::new();
+        stats.set_format("YUYV 1280x720 @30");
+        assert!(stats.summary().is_some());
+        stats.reset();
+        assert_eq!(stats.summary(), None);
+        assert_eq!(stats.format_label(), "");
+    }
+
+    #[test]
+    fn a_failure_detail_hides_the_camera_key() {
+        assert_eq!(
+            failure_detail("Could not open device 0x14200: Not Found", Some("0x14200")),
+            "Could not open device <camera>: Not Found"
+        );
+        assert_eq!(failure_detail("busy", None), "busy");
+        assert_eq!(failure_detail("index 1 busy", Some("")), "index 1 busy");
     }
 
     #[test]
@@ -1054,6 +1157,8 @@ mod tests {
 
     #[test]
     fn camera_choices_map_to_indices_or_names() {
+        // macOS opens the default camera by its unique id.
+        #[cfg(not(target_os = "macos"))]
         assert!(matches!(
             resolve_camera(&DeviceChoice::SystemDefault).0,
             CameraIndex::Index(_)

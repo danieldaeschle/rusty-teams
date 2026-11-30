@@ -829,6 +829,7 @@ impl LocalVideo {
             )),
             _ => {
                 let timeline = self.timeline.clone();
+                let failed = self.camera_failure();
                 start_camera(
                     choice,
                     self.quality,
@@ -842,14 +843,39 @@ impl LocalVideo {
                         }
                     },
                     move |buffer| sink.push(buffer),
-                    self.report_failure(
-                        CAMERA_STOPPED_NOTICE,
-                        &self.camera_generation,
-                        CallCommand::SetCamera(false),
-                    ),
+                    failed,
                 )?
             }
         })
+    }
+
+    /// A capture thread that cannot open its camera reports it in the call
+    /// timeline, clears the capture stats and switches the camera off.
+    /// Only the newest capture thread may clear the stats.
+    fn camera_failure(&self) -> impl FnOnce(String) + Send + 'static {
+        let failed = self.report_failure(
+            CAMERA_STOPPED_NOTICE,
+            &self.camera_generation,
+            CallCommand::SetCamera(false),
+        );
+        let started = self.camera_generation.load(Ordering::SeqCst);
+        let generation = self.camera_generation.clone();
+        let stats = self.camera_stats.clone();
+        let timeline = self.timeline.clone();
+        move |reason| {
+            record_camera_failure(timeline.as_ref(), &reason);
+            if generation.load(Ordering::SeqCst) == started {
+                stats.reset();
+            }
+            failed(reason);
+        }
+    }
+
+    /// The camera could not be switched: stop it and forget its stats.
+    pub fn camera_failed(&mut self, reason: &str) {
+        record_camera_failure(self.timeline.as_ref(), reason);
+        self.stop_camera();
+        self.camera_stats.reset();
     }
 
     /// Restart capture with the current quality if the camera is already running.
@@ -1016,6 +1042,15 @@ impl LocalVideo {
     pub fn stop_all(&mut self) {
         self.stop_camera();
         self.stop_share();
+    }
+}
+
+pub(crate) const CAMERA_FAILED_EVENT: &str = "camera capture failed";
+
+fn record_camera_failure(timeline: Option<&Timeline>, reason: &str) {
+    match timeline {
+        Some(timeline) => timeline.record(CAMERA_FAILED_EVENT, reason),
+        None => eprintln!("calls: {CAMERA_FAILED_EVENT}: {reason}"),
     }
 }
 

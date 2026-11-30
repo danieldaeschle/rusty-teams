@@ -651,6 +651,38 @@ pub(super) fn drop_camera_preview(local_video: &mut LocalVideo, control: &CallCo
     }
 }
 
+/// Switch a running camera or preview to `choice`. If that fails at once,
+/// the camera goes off like an undone change, with the reason in the report.
+pub(super) fn select_camera(
+    local_video: &mut LocalVideo,
+    choice: &DeviceChoice,
+    control: &CallControl,
+) {
+    let switched = if local_video.camera_previewing() {
+        local_video.preview_camera(choice)
+    } else if local_video.camera_on() {
+        local_video.start_camera(choice)
+    } else {
+        return;
+    };
+    if let Err(error) = switched {
+        camera_switch_failed(local_video, control, &error.to_string());
+    }
+}
+
+pub(super) fn camera_switch_failed(
+    local_video: &mut LocalVideo,
+    control: &CallControl,
+    reason: &str,
+) {
+    local_video.camera_failed(reason);
+    control.send(CallUpdate::Notice(notice_with_detail(
+        CAMERA_START_NOTICE,
+        reason,
+    )));
+    control.send(CallUpdate::Camera(false));
+}
+
 pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control: &CallControl) {
     match change {
         Change::Camera(true) => {
