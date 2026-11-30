@@ -927,6 +927,7 @@ pub fn start_camera(
         failed,
         checked,
         query_camera_infos,
+        open_camera,
     )
 }
 
@@ -949,9 +950,9 @@ fn report_check(
     });
 }
 
-/// `start_camera` with the camera list query passed in. The query runs on
-/// the capture thread, so the caller (the UI thread for a preview) never
-/// waits for a driver.
+/// `start_camera` with the camera list query and the open passed in. The
+/// query runs on the capture thread, so the caller (the UI thread for a
+/// preview) never waits for a driver.
 #[allow(clippy::too_many_arguments)]
 fn start_camera_with(
     choice: &DeviceChoice,
@@ -963,6 +964,12 @@ fn start_camera_with(
     failed: impl FnOnce(String) + Send + 'static,
     checked: impl FnOnce(CameraCheck) + Send + 'static,
     query_infos: impl FnOnce() -> Vec<nokhwa::utils::CameraInfo> + Send + 'static,
+    open: impl FnOnce(
+        CameraIndex,
+        VideoQuality,
+    ) -> std::result::Result<(Camera, String), nokhwa::NokhwaError>
+    + Send
+    + 'static,
 ) -> Result<Capture> {
     let choice = choice.clone();
     // A thread that hangs in the driver must not keep the sink (and its
@@ -990,7 +997,7 @@ fn start_camera_with(
             // Replaced or stopped while listing: the camera stays closed.
             return;
         }
-        let (mut camera, label) = match open_camera(index.clone(), quality) {
+        let (mut camera, label) = match open(index.clone(), quality) {
             Ok(opened) => opened,
             Err(error) => return fail(failure_detail(&error.to_string(), &masked)),
         };
@@ -1268,36 +1275,82 @@ mod tests {
         assert!(camera_restart_needed(&[], Some(&default), &gone));
     }
 
-    #[test]
-    fn the_camera_list_is_queried_on_the_capture_thread_not_by_the_caller() {
-        use std::sync::mpsc;
-        let caller = std::thread::current().id();
-        let (queried_on, queried) = mpsc::channel();
-        let (release, released) = mpsc::channel::<()>();
-        let started = Instant::now();
-        let capture = start_camera_with(
+    /// Starts a capture whose list query waits for `release` and whose open
+    /// only reports to `opened`: no real camera is touched.
+    fn capture_with_fake_camera(
+        queried_on: std::sync::mpsc::Sender<std::thread::ThreadId>,
+        released: std::sync::mpsc::Receiver<()>,
+        checked: std::sync::mpsc::Sender<CameraCheck>,
+        opened: std::sync::mpsc::Sender<()>,
+    ) -> Capture {
+        start_camera_with(
             &saved("0x1100000046d0892"),
             VideoQuality::default(),
             Arc::new(BlurSettings::default()),
             CameraCaptureStats::new(),
-            |_| panic!("no camera opens in this test"),
             |_| {},
             |_| {},
             |_| {},
+            move |check| {
+                let _ = checked.send(check);
+            },
             move || {
                 let _ = queried_on.send(std::thread::current().id());
                 // Stands for a driver that hangs; the caller must not wait.
                 let _ = released.recv_timeout(Duration::from_secs(5));
                 Vec::new()
             },
+            move |_, _| {
+                let _ = opened.send(());
+                Err(nokhwa::NokhwaError::GeneralError("fake camera".into()))
+            },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn the_camera_list_is_queried_on_the_capture_thread_not_by_the_caller() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let caller = std::thread::current().id();
+        let (queried_on, queried) = channel();
+        let (release, released) = channel::<()>();
+        let (checked_tx, checked) = channel();
+        let (opened_tx, opened) = channel();
+        let started = Instant::now();
+        let capture = capture_with_fake_camera(queried_on, released, checked_tx, opened_tx);
         assert!(started.elapsed() < Duration::from_secs(2));
         let thread = queried.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_ne!(thread, caller);
-        // Stopped while listing: the thread must not open the camera.
+        // Stopped while listing: the thread ends without a check and
+        // without an open. Each sender drops with the thread, so a closed
+        // channel without a message proves it.
         drop(capture);
         let _ = release.send(());
+        assert_eq!(
+            opened.recv_timeout(Duration::from_secs(5)),
+            Err(RecvTimeoutError::Disconnected),
+            "a stopped capture must not open the camera"
+        );
+        assert_eq!(
+            checked.recv_timeout(Duration::from_secs(5)),
+            Err(RecvTimeoutError::Disconnected),
+            "a stopped capture must not report its check"
+        );
+    }
+
+    #[test]
+    fn a_running_capture_reports_its_check_and_opens_the_camera() {
+        // The counterpart of the test above: the same fake camera does
+        // report an open, so a closed channel there means no open.
+        use std::sync::mpsc::channel;
+        let (queried_on, _queried) = channel();
+        let (release, released) = channel::<()>();
+        let (checked_tx, checked) = channel();
+        let (opened_tx, opened) = channel();
+        let _capture = capture_with_fake_camera(queried_on, released, checked_tx, opened_tx);
+        let _ = release.send(());
+        assert!(checked.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert_eq!(opened.recv_timeout(Duration::from_secs(5)), Ok(()));
     }
 
     #[test]
