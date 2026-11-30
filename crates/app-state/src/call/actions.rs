@@ -793,6 +793,19 @@ impl AppState {
         self.send_call_command(CallCommand::Hangup);
     }
 
+    /// A call is running or on hold, including one still connecting or ringing out.
+    pub fn in_call(&self) -> bool {
+        self.call.is_some() || self.held_call.is_some()
+    }
+
+    /// Hangs up the call and a held one, so the server drops us before the app quits.
+    pub fn hang_up_all(&mut self, cx: &mut Context<Self>) {
+        self.leave_call(cx);
+        if let Some(held) = &self.held_call {
+            let _ = held.commands.send(CallCommand::Hangup);
+        }
+    }
+
     pub fn end_meeting_for_all(&mut self, _cx: &mut Context<Self>) {
         let allowed = self
             .call
@@ -1543,6 +1556,18 @@ mod tests {
             })
         });
         app
+    }
+
+    #[gpui_kit::test]
+    fn quitting_in_a_call_hangs_it_up(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                assert!(state.in_call());
+                state.hang_up_all(cx);
+            })
+        });
+        assert_eq!(control.try_recv_command(), Some(CallCommand::Hangup));
     }
 
     fn app_with_commands(

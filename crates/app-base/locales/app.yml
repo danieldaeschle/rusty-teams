@@ -876,6 +876,19 @@ app_menu:
   check_for_updates:
     en: Check for Updates…
     de: Nach Updates suchen…
+quit:
+  title:
+    en: Quit %{app}?
+    de: "%{app} beenden?"
+  body:
+    en: You are still in a call. Quitting hangs up.
+    de: Du bist noch in einem Anruf. Beim Beenden legst du auf.
+  always_ask:
+    en: Always ask before quitting
+    de: Vor dem Beenden immer fragen
+  hang_up_and_quit:
+    en: Hang up and quit
+    de: Auflegen und beenden
 tray:
   open:
     en: Open

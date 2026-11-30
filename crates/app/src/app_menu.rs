@@ -76,7 +76,7 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
     cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAllApps, cx| cx.unhide_other_apps());
     cx.on_action(|_: &ShowMainWindow, cx| crate::main_window::show(cx));
-    cx.on_action(|_: &QuitApp, cx| cx.quit());
+    cx.on_action(|_: &QuitApp, cx| crate::quit::request(cx));
     register_window_actions(cx);
     cx.on_action(|_: &OpenHelp, cx| open_help(cx));
     cx.on_action(|_: &CollectSupportFiles, cx| collect_support_files(cx));

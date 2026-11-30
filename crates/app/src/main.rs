@@ -23,6 +23,7 @@ mod linux_park;
 mod linux_update;
 mod main_window;
 pub mod notify;
+mod quit;
 mod settings;
 mod views;
 
