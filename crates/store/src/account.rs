@@ -11,6 +11,7 @@ use crate::store::DATA_DIR_NAME;
 pub const ACCOUNT_FLAG: &str = "--account";
 const MAX_NAME_LENGTH: usize = 32;
 const PORT_SPAN: u32 = 1000;
+const PORT_PROBES: u32 = 8;
 
 static ACCOUNT: OnceLock<String> = OnceLock::new();
 
@@ -43,8 +44,9 @@ pub fn scoped(base: &str) -> Cow<'_, str> {
     scoped_for(base, current())
 }
 
-pub fn scoped_port(base: u16) -> u16 {
-    port_for(base, current())
+/// The ports this account's sign-in browser may use, in the order to try them.
+pub fn port_candidates(base: u16) -> Vec<u16> {
+    ports_for(base, current())
 }
 
 /// The flags that start this same account again.
@@ -58,7 +60,7 @@ pub fn project_dirs() -> Option<ProjectDirs> {
     ProjectDirs::from("", "", &scoped(DATA_DIR_NAME))
 }
 
-fn scoped_for<'a>(base: &'a str, account: Option<&str>) -> Cow<'a, str> {
+pub fn scoped_for<'a>(base: &'a str, account: Option<&str>) -> Cow<'a, str> {
     match account {
         Some(name) => Cow::Owned(format!("{base}-{name}")),
         None => Cow::Borrowed(base),
@@ -66,12 +68,16 @@ fn scoped_for<'a>(base: &'a str, account: Option<&str>) -> Cow<'a, str> {
 }
 
 /// Stable across runs and builds, so a restarted instance finds the browser it left running.
-fn port_for(base: u16, account: Option<&str>) -> u16 {
+/// An account never gets `base`, the port of the default account.
+fn ports_for(base: u16, account: Option<&str>) -> Vec<u16> {
     let Some(name) = account else {
-        return base;
+        return vec![base];
     };
-    let offset = 1 + fnv1a(name.as_bytes()) % PORT_SPAN;
-    u16::try_from(u32::from(base) + offset).unwrap_or(base)
+    let room = u32::from(u16::MAX - base).saturating_sub(PORT_PROBES - 1);
+    let first = u32::from(base) + 1 + fnv1a(name.as_bytes()) % PORT_SPAN.min(room).max(1);
+    (first..first + PORT_PROBES)
+        .filter_map(|port| u16::try_from(port).ok())
+        .collect()
 }
 
 fn fnv1a(bytes: &[u8]) -> u32 {
@@ -87,7 +93,7 @@ mod tests {
     #[test]
     fn without_a_profile_names_and_ports_stay_the_default() {
         assert_eq!(scoped_for("rusty-teams", None), "rusty-teams");
-        assert_eq!(port_for(9222, None), 9222);
+        assert_eq!(ports_for(9222, None), [9222]);
     }
 
     #[test]
@@ -100,13 +106,26 @@ mod tests {
 
     #[test]
     fn a_profile_port_is_stable_and_never_the_default() {
-        let port = port_for(9222, Some("work"));
-        assert_eq!(port, port_for(9222, Some("work")));
-        assert!((9223..=9222 + PORT_SPAN as u16).contains(&port));
-        assert_ne!(
-            port_for(9222, Some("work")),
-            port_for(9222, Some("menicon"))
-        );
+        let ports = ports_for(9222, Some("work"));
+        assert_eq!(ports, ports_for(9222, Some("work")));
+        assert_eq!(ports.len(), PORT_PROBES as usize);
+        assert!(ports.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        assert!((9223..=9222 + (PORT_SPAN + PORT_PROBES) as u16).contains(&ports[0]));
+        assert_ne!(ports[0], ports_for(9222, Some("home"))[0]);
+    }
+
+    #[test]
+    fn colliding_names_share_their_probe_order() {
+        assert_eq!(ports_for(9222, Some("bad")), ports_for(9222, Some("work")));
+    }
+
+    #[test]
+    fn ports_near_the_top_of_the_range_stay_valid_and_skip_the_base() {
+        for base in [65000, 65530, u16::MAX - 1] {
+            let ports = ports_for(base, Some("work"));
+            assert!(!ports.is_empty(), "{base}");
+            assert!(ports.iter().all(|port| *port > base), "{base}");
+        }
     }
 
     #[test]

@@ -395,27 +395,38 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
     }
 }
 
-fn account_config(config: browser::Config, port: u16) -> browser::Config {
+fn account_config(config: browser::Config, account: Option<&str>) -> browser::Config {
     let name = match config.engine {
         browser::Engine::Chromium => browser::PROFILE_NAME,
         browser::Engine::Firefox => browser::FIREFOX_PROFILE_NAME,
     };
-    config
-        .with_profile_name(&store::account::scoped(name))
-        .with_port(port)
+    config.with_profile_name(&store::account::scoped_for(name, account))
+}
+
+fn with_own_port(config: browser::Config, candidates: &[u16]) -> browser::Config {
+    let launcher = browser::SystemLauncher::new(config.clone());
+    let port = browser::own_port(&launcher, candidates).unwrap_or(candidates[0]);
+    config.with_port(port)
+}
+
+fn endpoint(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
 }
 
 pub fn start() -> Arc<dyn session::Transport> {
-    let port = store::account::scoped_port(browser::DEFAULT_PORT);
-    let endpoint = &format!("http://127.0.0.1:{port}");
+    let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
     let browser = match browser::Config::detect() {
-        Ok(config) => browser::Browser::new(account_config(config, port)),
+        Ok(config) => {
+            let config = account_config(config, store::account::current());
+            browser::Browser::new(with_own_port(config, &candidates))
+        }
         Err(error) => {
             log::warn!("Could not detect Chrome/Chromium on system: {error}");
             publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-            return Arc::new(session::CdpTransport::new(endpoint));
+            return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
         }
     };
+    let endpoint = &endpoint(browser.config().port);
     let _ = LINUX_BROWSER.set(browser.clone());
     let (init_done_tx, init_done_rx) = watch::channel(false);
     let headless_notify = Arc::new(Notify::new());
@@ -674,6 +685,35 @@ mod tests {
             mode,
             tabs,
             login_state,
+        }
+    }
+
+    #[test]
+    fn an_account_has_its_own_sign_in_profile_for_either_engine() {
+        let to_local = |path: &str| path.to_owned();
+        let inputs = browser::ConfigInputs {
+            windows_variables: Default::default(),
+            linux_data_dir: Some("/data".into()),
+            home_dir: None,
+            to_local: &to_local,
+        };
+        let chromium =
+            browser::Config::resolve(browser::Platform::Linux, browser::DEFAULT_PORT, &inputs)
+                .unwrap();
+        let mut firefox = chromium.clone();
+        firefox.engine = browser::Engine::Firefox;
+        for (config, account, profile) in [
+            (&chromium, None, "/data/rusty-teams-chrome"),
+            (&chromium, Some("work"), "/data/rusty-teams-chrome-work"),
+            (&firefox, None, "/data/rusty-teams-firefox"),
+            (&firefox, Some("work"), "/data/rusty-teams-firefox-work"),
+        ] {
+            let config = account_config(config.clone(), account);
+            assert_eq!(config.profile, profile);
+            assert_eq!(
+                config.mode_file,
+                std::path::PathBuf::from(format!("{profile}.mode"))
+            );
         }
     }
 
