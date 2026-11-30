@@ -3,16 +3,31 @@ use store::Store;
 
 use super::runs::AgentRun;
 
+const LEGACY_SETTINGS_KEY: &str = "agents.settings";
 const RUNS_KEY: &str = "agents.runs";
 pub const RUNS_HISTORY_LIMIT: usize = 50;
 
 pub fn load_settings(store: &Store) -> AgentSettings {
+    if let Ok(Some(json)) = store.meta(SETTINGS_KEY) {
+        return AgentSettings::from_json(&json).unwrap_or_default();
+    }
+
+    // The old key may contain either agent JSON or the MCP policy.
+    let legacy = store
+        .meta(LEGACY_SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| AgentSettings::from_json(&json).ok());
+    let Some(settings) = legacy else {
+        return AgentSettings::default();
+    };
+    let _ = store.set_meta_if_absent(SETTINGS_KEY, &settings.to_json());
     store
         .meta(SETTINGS_KEY)
         .ok()
         .flatten()
         .and_then(|json| AgentSettings::from_json(&json).ok())
-        .unwrap_or_default()
+        .unwrap_or(settings)
 }
 
 pub fn save_settings(store: &Store, settings: &AgentSettings) {
@@ -60,6 +75,43 @@ mod tests {
         let mut settings = AgentSettings::default();
         settings.actions.push(AgentAction::build_this("copilot"));
         settings.actions[0].label = "Ask".to_owned();
+        save_settings(&store, &settings);
+        assert_eq!(load_settings(&store), settings);
+    }
+
+    #[test]
+    fn agent_profiles_and_mcp_policy_can_be_saved_independently() {
+        let store = Store::open_in_memory().unwrap();
+        let policy = mcp::AgentPolicy {
+            enabled: true,
+            chats: mcp::Access::All,
+            ..Default::default()
+        };
+        mcp::save_policy(&store, &policy);
+        assert_eq!(load_settings(&store), AgentSettings::default());
+
+        let mut settings = AgentSettings::default();
+        settings.agents[0].name = "Local agent".to_owned();
+        save_settings(&store, &settings);
+        assert_eq!(mcp::load_policy(&store), policy);
+
+        mcp::save_policy(&store, &mcp::AgentPolicy::default());
+        assert_eq!(load_settings(&store), settings);
+    }
+
+    #[test]
+    fn migrates_legacy_profiles_before_mcp_reuses_the_old_key() {
+        let store = Store::open_in_memory().unwrap();
+        let mut settings = AgentSettings::default();
+        settings.agents[0].name = "Legacy agent".to_owned();
+        store
+            .set_meta(LEGACY_SETTINGS_KEY, &settings.to_json())
+            .unwrap();
+        assert_eq!(load_settings(&store), settings);
+        mcp::save_policy(&store, &mcp::AgentPolicy::default());
+        assert_eq!(load_settings(&store), settings);
+
+        settings.agents[0].name = "New agent".to_owned();
         save_settings(&store, &settings);
         assert_eq!(load_settings(&store), settings);
     }

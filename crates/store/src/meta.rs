@@ -7,7 +7,7 @@ use crate::time::{from_millis, to_millis};
 
 impl Store {
     pub fn meta(&self, key: &str) -> Result<Option<String>> {
-        let connection = self.read()?;
+        let connection = self.lock()?;
         Ok(connection
             .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
                 row.get(0)
@@ -19,6 +19,15 @@ impl Store {
         let connection = self.lock()?;
         connection.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_meta_if_absent(&self, key: &str, value: &str) -> Result<()> {
+        let connection = self.lock()?;
+        connection.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO NOTHING",
             params![key, value],
         )?;
         Ok(())

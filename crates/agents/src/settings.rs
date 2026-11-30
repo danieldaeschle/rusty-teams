@@ -6,7 +6,7 @@ use crate::action::AgentAction;
 use crate::profile::{AgentBackend, AgentProfile};
 use crate::template::{is_known_placeholder, placeholders_in};
 
-pub const SETTINGS_KEY: &str = "agents.settings";
+pub const SETTINGS_KEY: &str = "agents.profiles";
 pub const RECENT_WORKING_DIR_LIMIT: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
