@@ -779,13 +779,16 @@ fn open_picked_format(
     Ok((camera, format_label(&format)))
 }
 
+/// Windows and macOS list a device's formats without a running stream, so
+/// the format is picked first and the camera opens once. The probes below
+/// stay as the fallback.
+const LIST_BEFORE_OPEN: bool = cfg!(any(windows, target_os = "macos"));
+
 fn open_camera(
     index: CameraIndex,
     quality: VideoQuality,
 ) -> std::result::Result<(Camera, String), nokhwa::NokhwaError> {
-    if cfg!(windows)
-        && let Ok(opened) = open_picked_format(index.clone(), quality)
-    {
+    if LIST_BEFORE_OPEN && let Ok(opened) = open_picked_format(index.clone(), quality) {
         return Ok(opened);
     }
     // Probe the device list without committing to a slow Closest(NV12) open.
@@ -1585,6 +1588,43 @@ mod tests {
             pick_format(&formats, VideoQuality::P720),
             Some(format(1280, 720, FrameFormat::MJPEG, 30))
         );
+    }
+
+    #[test]
+    fn a_macos_like_list_picks_720_at_30_fps() {
+        // AVFoundation reports every format as YUYV, a size once per rate.
+        let formats = [
+            format(640, 480, FrameFormat::YUYV, 30),
+            format(1280, 720, FrameFormat::YUYV, 30),
+            format(1280, 720, FrameFormat::YUYV, 60),
+            format(1920, 1080, FrameFormat::YUYV, 30),
+        ];
+        assert_eq!(
+            pick_format(&formats, VideoQuality::Auto),
+            Some(format(1280, 720, FrameFormat::YUYV, 30))
+        );
+        assert_eq!(
+            pick_format(&formats, VideoQuality::P1080),
+            Some(format(1920, 1080, FrameFormat::YUYV, 30))
+        );
+    }
+
+    #[test]
+    fn a_camera_that_only_runs_720_at_59_94_fps_opens_at_that_rate() {
+        // 59.94 fps arrives as 59; the bindings accept it within one fps.
+        let formats = [
+            format(1280, 720, FrameFormat::YUYV, 59),
+            format(1920, 1080, FrameFormat::YUYV, 59),
+        ];
+        assert_eq!(
+            pick_format(&formats, VideoQuality::Auto),
+            Some(format(1280, 720, FrameFormat::YUYV, 59))
+        );
+    }
+
+    #[test]
+    fn windows_and_macos_pick_from_the_list_before_they_open() {
+        assert_eq!(LIST_BEFORE_OPEN, cfg!(windows) || cfg!(target_os = "macos"));
     }
 
     #[test]

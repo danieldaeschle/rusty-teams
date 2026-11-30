@@ -136,6 +136,30 @@ impl AVFoundationCaptureDevice {
     }
 }
 
+/// rusty-teams patch: the sizes and frame rates of the formats with the
+/// asked FourCC. Upstream kept every format except that FourCC; the bindings
+/// report every format as YUYV, so the list was always empty and callers
+/// could not pick a format. Frame rates are sorted and listed once: several
+/// device formats of one size (420v, 420f, yuvs) report the same rates.
+#[cfg(any(target_os = "macos", test))]
+fn resolutions_of(
+    formats: impl IntoIterator<Item = CameraFormat>,
+    fourcc: FrameFormat,
+) -> HashMap<Resolution, Vec<u32>> {
+    let mut res_list: HashMap<Resolution, Vec<u32>> = HashMap::new();
+    for format in formats.into_iter().filter(|x| x.format() == fourcc) {
+        res_list
+            .entry(format.resolution())
+            .or_default()
+            .push(format.frame_rate());
+    }
+    for fpses in res_list.values_mut() {
+        fpses.sort_unstable();
+        fpses.dedup();
+    }
+    res_list
+}
+
 #[cfg(target_os = "macos")]
 impl CaptureBackendTrait for AVFoundationCaptureDevice {
     fn backend(&self) -> ApiBackend {
@@ -167,21 +191,7 @@ impl CaptureBackendTrait for AVFoundationCaptureDevice {
         &mut self,
         fourcc: FrameFormat,
     ) -> Result<HashMap<Resolution, Vec<u32>>, NokhwaError> {
-        let supported_cfmt = self
-            .device
-            .supported_formats()?
-            .into_iter()
-            .filter(|x| x.format() != fourcc);
-        let mut res_list = HashMap::new();
-        for format in supported_cfmt {
-            match res_list.get_mut(&format.resolution()) {
-                Some(fpses) => Vec::push(fpses, format.frame_rate()),
-                None => {
-                    res_list.insert(format.resolution(), vec![format.frame_rate()]);
-                }
-            }
-        }
-        Ok(res_list)
+        Ok(resolutions_of(self.device.supported_formats()?, fourcc))
     }
 
     fn compatible_fourcc(&mut self) -> Result<Vec<FrameFormat>, NokhwaError> {
@@ -530,5 +540,40 @@ mod tests {
         let (sender, receiver) = flume::unbounded::<u8>();
         sender.send(7).unwrap();
         assert_eq!(recv_frame(&receiver, Duration::from_secs(5)).unwrap(), 7);
+    }
+}
+
+// rusty-teams patch: the format list keeps the formats of the asked FourCC.
+#[cfg(test)]
+mod format_list_tests {
+    use super::resolutions_of;
+    use nokhwa_core::types::{CameraFormat, FrameFormat, Resolution};
+
+    fn yuyv(width: u32, height: u32, fps: u32) -> CameraFormat {
+        CameraFormat::new(Resolution::new(width, height), FrameFormat::YUYV, fps)
+    }
+
+    #[test]
+    fn the_asked_fourcc_keeps_its_formats() {
+        // The bindings report every device format as YUYV.
+        let formats = [yuyv(1280, 720, 30), yuyv(1920, 1080, 30), yuyv(1280, 720, 60)];
+        let list = resolutions_of(formats, FrameFormat::YUYV);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[&Resolution::new(1280, 720)], vec![30, 60]);
+        assert_eq!(list[&Resolution::new(1920, 1080)], vec![30]);
+        assert!(resolutions_of(formats, FrameFormat::MJPEG).is_empty());
+    }
+
+    #[test]
+    fn frame_rates_of_one_size_are_listed_once_and_sorted() {
+        // 420v, 420f and yuvs of one size all arrive as YUYV.
+        let formats = [
+            yuyv(1280, 720, 60),
+            yuyv(1280, 720, 30),
+            yuyv(1280, 720, 30),
+            yuyv(1280, 720, 59),
+        ];
+        let list = resolutions_of(formats, FrameFormat::YUYV);
+        assert_eq!(list[&Resolution::new(1280, 720)], vec![30, 59, 60]);
     }
 }
