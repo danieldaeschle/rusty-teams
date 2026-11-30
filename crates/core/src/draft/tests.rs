@@ -1,0 +1,958 @@
+use super::lines::bullet_marker;
+use super::*;
+use crate::html_to_spans;
+
+fn typed(draft: &mut Draft, text: &str) {
+    let mut typing: Option<TypingStyle> = None;
+    for character in text.chars() {
+        let cursor = draft.text().len();
+        let mut next = draft.text().to_owned();
+        next.push(character);
+        let cursor = draft.apply_edit(&next, cursor + character.len_utf8(), typing.as_ref());
+        typing = draft.convert_typed(cursor).map(|(_, style)| style);
+        draft.take_edits();
+    }
+}
+
+#[test]
+fn object_marks_stay_in_the_html_and_leave_the_plain_text() {
+    let draft = Draft::plain("a \u{FFFC} b");
+    assert_eq!(draft.plain_text(), "a b");
+    assert_eq!(draft.to_html(), "a \u{FFFC} b");
+    assert!(Draft::plain("\u{FFFC}").is_blank());
+}
+
+#[test]
+fn slices_without_objects_keep_the_formatting_of_the_rest() {
+    let mut draft = Draft::plain("ab\u{FFFC}cd");
+    draft.toggle(0..draft.text().len(), MarkKind::Bold);
+    let lines = draft.slice_without_objects(0..draft.text().len());
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].content, "abcd");
+    assert_eq!(
+        lines[0].marks,
+        [Mark {
+            range: 0..4,
+            kind: MarkKind::Bold
+        }]
+    );
+}
+
+#[test]
+fn lines_round_trip_through_json_with_formatting() {
+    let mut draft = Draft::plain("bold\nitem\nafter");
+    draft.toggle(0..4, MarkKind::Bold);
+    draft.set_line_kind(1, LineKind::Bullet(0), None, 0);
+    let json = serde_json::to_string(&draft.to_lines()).unwrap();
+    let lines: Vec<DraftLine> = serde_json::from_str(&json).unwrap();
+    let restored = Draft::from_lines(&lines);
+    assert_eq!(restored.text(), draft.text());
+    assert_eq!(restored.to_html(), draft.to_html());
+    assert_eq!(restored.lines(), draft.lines());
+}
+
+fn typed_draft(text: &str) -> Draft {
+    let mut draft = Draft::default();
+    typed(&mut draft, text);
+    draft
+}
+
+fn mark(range: Range<usize>, kind: MarkKind) -> Mark {
+    Mark { range, kind }
+}
+
+#[test]
+fn typed_markdown_becomes_formatting() {
+    let draft = typed_draft("a **bold** and *it* or _it_ ~~gone~~ `code`");
+    assert_eq!(draft.text(), "a bold and it or it gone code");
+    assert_eq!(
+        draft.marks(),
+        [
+            mark(2..6, MarkKind::Bold),
+            mark(11..13, MarkKind::Bold),
+            mark(17..19, MarkKind::Italic),
+            mark(20..24, MarkKind::Strike),
+            mark(25..29, MarkKind::Code),
+        ]
+    );
+}
+
+#[test]
+fn typed_link_keeps_the_label_and_carries_the_url() {
+    let draft = typed_draft("see [docs](https://example.com)");
+    assert_eq!(draft.text(), "see docs");
+    assert_eq!(
+        draft.marks(),
+        [mark(4..8, MarkKind::Link("https://example.com".into()))]
+    );
+}
+
+fn typed_autolinked(draft: &mut Draft, text: &str) {
+    for character in text.chars() {
+        let mut next = draft.text().to_owned();
+        next.push(character);
+        let cursor = next.len();
+        draft.apply_edit(&next, cursor, None);
+        draft.autolink_typed(cursor);
+        draft.take_edits();
+    }
+}
+
+fn autolinked(text: &str) -> Draft {
+    let mut draft = Draft::default();
+    typed_autolinked(&mut draft, text);
+    draft
+}
+
+fn edited(draft: &mut Draft, range: Range<usize>, replacement: &str) {
+    let mut next = draft.text().to_owned();
+    next.replace_range(range.clone(), replacement);
+    draft.apply_edit(&next, range.start + replacement.len(), None);
+}
+
+#[test]
+fn typed_url_followed_by_a_space_becomes_a_link() {
+    let draft = autolinked("https://example.com ");
+    assert_eq!(
+        draft.marks(),
+        [mark(0..19, MarkKind::Link("https://example.com".into()))]
+    );
+}
+
+#[test]
+fn typed_url_followed_by_a_newline_becomes_a_link() {
+    let draft = autolinked("a mailto:x@y.de\n");
+    assert_eq!(
+        draft.marks(),
+        [mark(2..15, MarkKind::Link("mailto:x@y.de".into()))]
+    );
+}
+
+#[test]
+fn autolink_leaves_trailing_punctuation_out_and_adds_the_scheme() {
+    let draft = autolinked("see www.x.de. ");
+    assert_eq!(
+        draft.marks(),
+        [mark(4..12, MarkKind::Link("https://www.x.de".into()))]
+    );
+    let wiki = autolinked("https://a.b/x_(y) ");
+    assert_eq!(
+        wiki.marks(),
+        [mark(0..17, MarkKind::Link("https://a.b/x_(y)".into()))]
+    );
+    let bracketed = autolinked("https://a.b) ");
+    assert_eq!(
+        bracketed.marks(),
+        [mark(0..11, MarkKind::Link("https://a.b".into()))]
+    );
+}
+
+#[test]
+fn autolink_starts_after_any_non_alphanumeric_character() {
+    let bracketed = autolinked("(https://a.b) ");
+    assert_eq!(
+        bracketed.marks(),
+        [mark(1..12, MarkKind::Link("https://a.b".into()))]
+    );
+    let quoted = autolinked("\"www.x.de\" ");
+    assert_eq!(
+        quoted.marks(),
+        [mark(1..9, MarkKind::Link("https://www.x.de".into()))]
+    );
+    let colon = autolinked("see:https://a.b ");
+    assert_eq!(
+        colon.marks(),
+        [mark(4..15, MarkKind::Link("https://a.b".into()))]
+    );
+    assert!(autolinked("xhttps://a.b ").marks().is_empty());
+}
+
+#[test]
+fn a_link_labelled_with_a_bare_domain_keeps_its_url_when_relabelled() {
+    let mut draft = Draft::plain("example.com");
+    draft.set_link(0..11, "example.com");
+    edited(&mut draft, 0..11, "our site");
+    assert_eq!(
+        draft.marks(),
+        [mark(0..8, MarkKind::Link("https://example.com".into()))]
+    );
+}
+
+#[test]
+fn autolink_skips_plain_words_code_and_existing_links() {
+    assert!(autolinked("example.com ").marks().is_empty());
+    assert!(autolinked("http:// ").marks().is_empty());
+    let mut block = Draft::from_markdown("```\nhttps://a.b");
+    typed_autolinked(&mut block, " ");
+    assert!(block.marks().is_empty());
+    let mut code = Draft::plain("https://a.b");
+    code.toggle(0..11, MarkKind::Code);
+    typed_autolinked(&mut code, " ");
+    assert_eq!(code.marks(), [mark(0..11, MarkKind::Code)]);
+    let mut linked = Draft::plain("https://a.b");
+    linked.set_link(0..11, "https://other.de");
+    typed_autolinked(&mut linked, " ");
+    assert_eq!(
+        linked.marks(),
+        [mark(0..11, MarkKind::Link("https://other.de".into()))]
+    );
+}
+
+#[test]
+fn markdown_import_links_bare_urls_outside_code_and_labels() {
+    let draft = Draft::from_markdown("go to https://a.b now");
+    assert_eq!(
+        draft.marks(),
+        [mark(6..17, MarkKind::Link("https://a.b".into()))]
+    );
+    assert_eq!(
+        Draft::from_markdown("run `https://a.b` now").marks(),
+        [mark(4..15, MarkKind::Code)]
+    );
+    let labelled = Draft::from_markdown("[https://a.b](https://c.d)");
+    assert_eq!(
+        labelled.marks(),
+        [mark(0..11, MarkKind::Link("https://c.d".into()))]
+    );
+    assert!(has_markdown("x https://a.b y"));
+}
+
+#[test]
+fn editing_an_auto_link_moves_its_url() {
+    let mut draft = autolinked("https://a.bc ");
+    edited(&mut draft, 11..12, "d");
+    assert_eq!(
+        draft.marks(),
+        [mark(0..12, MarkKind::Link("https://a.bd".into()))]
+    );
+    edited(&mut draft, 11..11, "e");
+    assert_eq!(
+        draft.marks(),
+        [mark(0..13, MarkKind::Link("https://a.bed".into()))]
+    );
+}
+
+#[test]
+fn editing_a_labelled_link_keeps_its_url() {
+    let mut draft = typed_draft("[docs](https://example.com)");
+    edited(&mut draft, 2..2, "x");
+    assert_eq!(
+        draft.marks(),
+        [mark(0..5, MarkKind::Link("https://example.com".into()))]
+    );
+}
+
+#[test]
+fn breaking_an_auto_link_into_non_url_text_removes_it() {
+    let mut draft = autolinked("https://a.bc ");
+    edited(&mut draft, 9..9, " ");
+    assert!(draft.marks().is_empty());
+}
+
+#[test]
+fn an_auto_link_can_be_relabelled_or_unlinked() {
+    let mut draft = autolinked("https://a.bc ");
+    assert_eq!(draft.link_in(0..4), Some("https://a.bc".into()));
+    draft.set_link(0..12, "https://other.de");
+    assert_eq!(
+        draft.marks(),
+        [mark(0..12, MarkKind::Link("https://other.de".into()))]
+    );
+    edited(&mut draft, 12..12, "x");
+    draft.set_link(0..12, "");
+    assert!(draft.marks().is_empty());
+}
+
+#[test]
+fn snake_case_and_spaced_stars_stay_text() {
+    assert_eq!(typed_draft("snake_case_name").text(), "snake_case_name");
+    assert_eq!(typed_draft("2 * 3 * 4").text(), "2 * 3 * 4");
+    assert!(typed_draft("a** b**").marks().is_empty());
+}
+
+#[test]
+fn typing_at_the_end_of_bold_continues_it_but_not_after_a_link() {
+    let mut draft = Draft::plain("b");
+    draft.toggle(0..1, MarkKind::Bold);
+    typed(&mut draft, "x");
+    assert_eq!(draft.marks(), [mark(0..2, MarkKind::Bold)]);
+    let converted = typed_draft("**b**x");
+    assert_eq!(converted.marks(), [mark(0..1, MarkKind::Bold)]);
+    let mut linked = typed_draft("[a](u)");
+    typed(&mut linked, "b");
+    assert_eq!(
+        linked.marks(),
+        [mark(0..1, MarkKind::Link("https://u".into()))]
+    );
+}
+
+#[test]
+fn typing_style_switches_bold_on_and_off_for_the_next_text() {
+    let mut draft = Draft::plain("ab");
+    let typing = TypingStyle {
+        at: 2,
+        add: vec![MarkKind::Bold],
+        remove: Vec::new(),
+    };
+    draft.apply_edit("abc", 3, Some(&typing));
+    assert_eq!(draft.marks(), [mark(2..3, MarkKind::Bold)]);
+    let off = TypingStyle {
+        at: 3,
+        add: Vec::new(),
+        remove: vec![MarkKind::Bold],
+    };
+    draft.apply_edit("abcd", 4, Some(&off));
+    assert_eq!(draft.marks(), [mark(2..3, MarkKind::Bold)]);
+}
+
+#[test]
+fn toggle_on_a_mixed_selection_formats_all_then_clears() {
+    let mut draft = Draft::plain("hello world");
+    draft.toggle(0..5, MarkKind::Bold);
+    assert_eq!(draft.state(0..11, &MarkKind::Bold), FormatState::Mixed);
+    draft.toggle(0..11, MarkKind::Bold);
+    assert_eq!(draft.state(0..11, &MarkKind::Bold), FormatState::On);
+    draft.toggle(0..11, MarkKind::Bold);
+    assert_eq!(draft.state(0..11, &MarkKind::Bold), FormatState::Off);
+    assert!(draft.marks().is_empty());
+}
+
+#[test]
+fn deleting_inside_and_across_marks_shifts_and_clips() {
+    let mut draft = Draft::plain("aa bold cc");
+    draft.toggle(3..7, MarkKind::Bold);
+    draft.apply_edit("aa bld cc", 4, None);
+    assert_eq!(draft.marks(), [mark(3..6, MarkKind::Bold)]);
+    draft.apply_edit("ald cc", 1, None);
+    assert_eq!(draft.marks(), [mark(1..3, MarkKind::Bold)]);
+    draft.apply_edit("XXald cc", 2, None);
+    assert_eq!(draft.marks(), [mark(3..5, MarkKind::Bold)]);
+}
+
+#[test]
+fn repeated_characters_are_attributed_to_the_cursor() {
+    let mut draft = Draft::plain("aa");
+    draft.toggle(0..1, MarkKind::Bold);
+    draft.apply_edit("aaa", 2, None);
+    assert_eq!(draft.marks(), [mark(0..2, MarkKind::Bold)]);
+}
+
+#[test]
+fn list_shortcuts_turn_lines_into_items() {
+    let draft = typed_draft("- one");
+    assert_eq!(draft.text(), "• one");
+    assert_eq!(draft.lines(), [LineKind::Bullet(0)]);
+    let numbered = typed_draft("1. one");
+    assert_eq!(numbered.text(), "1. one");
+    assert_eq!(numbered.lines(), [LineKind::Numbered(0)]);
+    let quote = typed_draft(">said");
+    assert_eq!(quote.text(), "said");
+    assert_eq!(quote.lines(), [LineKind::Quote]);
+    let spaced = typed_draft("> said");
+    assert_eq!(spaced.text(), " said");
+    assert_eq!(spaced.lines(), [LineKind::Quote]);
+}
+
+#[test]
+fn enter_continues_a_list_and_ends_it_on_an_empty_item() {
+    let mut draft = typed_draft("1. one");
+    let cursor = draft.break_line(draft.text().len(), false).unwrap();
+    assert_eq!(draft.text(), "1. one\n2. ");
+    assert_eq!(cursor, draft.text().len());
+    typed(&mut draft, "two");
+    let cursor = draft.break_line(draft.text().len(), false).unwrap();
+    let cursor = draft.break_line(cursor, false).unwrap();
+    assert_eq!(draft.text(), "1. one\n2. two\n");
+    assert_eq!(cursor, draft.text().len());
+    assert_eq!(draft.lines()[2], LineKind::Text);
+    assert_eq!(Draft::plain("x").break_line(1, false), None);
+}
+
+#[test]
+fn enter_in_the_middle_of_an_item_splits_it_and_renumbers() {
+    let mut draft = Draft::from_markdown("1. ab\n2. c");
+    draft.break_line(4, false).unwrap();
+    assert_eq!(draft.text(), "1. a\n2. b\n3. c");
+    let edits = draft.take_edits();
+    assert_eq!(map_offset(&edits, 4), 8);
+}
+
+#[test]
+fn tab_nests_and_shift_tab_lifts_list_items() {
+    let mut draft = Draft::from_markdown("- a\n- b");
+    assert!(draft.indent(6..6, false));
+    assert_eq!(draft.lines(), [LineKind::Bullet(0), LineKind::Bullet(1)]);
+    assert_eq!(draft.text(), "• a\n◦ b");
+    assert!(draft.indent(draft.text().len()..draft.text().len(), true));
+    assert!(draft.indent(draft.text().len()..draft.text().len(), true));
+    assert_eq!(draft.text(), "• a\nb");
+    assert!(!Draft::plain("x").indent(0..0, false));
+}
+
+#[test]
+fn nested_numbering_counts_per_level() {
+    let draft = Draft::from_markdown("1. a\n  1. x\n  2. y\n2. b");
+    assert_eq!(draft.text(), "1. a\n1. x\n2. y\n2. b");
+}
+
+#[test]
+fn backspace_at_an_item_start_drops_the_bullet() {
+    let mut draft = Draft::from_markdown("- a");
+    let cursor = draft.backspace_at_start(bullet_marker(0).len()).unwrap();
+    assert_eq!((draft.text(), cursor), ("a", 0));
+    assert_eq!(draft.lines(), [LineKind::Text]);
+}
+
+#[test]
+fn typing_before_a_bullet_lands_after_it() {
+    let mut draft = Draft::from_markdown("- a");
+    let marker = bullet_marker(0);
+    let cursor = draft.apply_edit(&format!("x{marker}a"), 1, None);
+    assert_eq!(draft.text(), format!("{marker}xa"));
+    assert_eq!(cursor, marker.len() + 1);
+    assert_eq!(
+        draft.take_edits(),
+        [
+            (0..1, String::new()),
+            (marker.len() + 1..marker.len() + 1, "x".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn a_damaged_marker_turns_the_line_into_text() {
+    let mut draft = Draft::from_markdown("- a");
+    draft.apply_edit("•a", 1, None);
+    assert_eq!(draft.lines(), [LineKind::Text]);
+}
+
+#[test]
+fn fence_and_enter_open_a_code_block_that_enter_continues() {
+    let mut draft = Draft::plain("```rust");
+    let cursor = draft.break_line(draft.text().len(), false).unwrap();
+    assert_eq!((draft.text(), cursor), ("\u{FFF9}", 3));
+    assert_eq!(draft.lines(), [LineKind::Code(Some("rust".into()))]);
+    typed(&mut draft, "fn x() {}");
+    let cursor = draft.break_line(draft.text().len(), false).unwrap();
+    assert_eq!(draft.lines().len(), 2);
+    let cursor = draft.break_line(cursor, false).unwrap();
+    assert_eq!(draft.lines().len(), 3, "one empty line stays code");
+    assert_eq!(draft.lines()[2], LineKind::Code(Some("rust".into())));
+    let end = draft.break_line(cursor, false).unwrap();
+    assert_eq!(
+        draft.lines().len(),
+        2,
+        "the third Enter drops both empty lines"
+    );
+    assert_eq!(draft.lines()[1], LineKind::Text);
+    assert_eq!(end, draft.line_ranges()[1].start);
+    assert_eq!(
+        draft.to_html(),
+        "<pre class=\"language-rust skipProofing\" spellcheck=\"false\"><code>fn x() {}</code></pre>"
+    );
+}
+
+#[test]
+fn a_fence_opens_a_code_block_only_alone_on_a_plain_line() {
+    assert_eq!(typed_draft("a ```").lines(), [LineKind::Text]);
+    assert_eq!(typed_draft("> ```").lines(), [LineKind::Quote]);
+    let mut draft = Draft::plain("x");
+    draft.apply_edit("```x", 3, None);
+    assert!(draft.convert_typed(3).is_none());
+    assert_eq!(draft.text(), "```x");
+}
+
+#[test]
+fn a_language_goes_to_the_whole_code_block_at_the_cursor_only() {
+    let mut draft = Draft::from_markdown("```\na\nb\n```\nx\n```\nc\n```");
+    draft.set_code_language(0, Some("go".into()));
+    assert_eq!(
+        draft.lines(),
+        [
+            LineKind::Code(Some("go".into())),
+            LineKind::Code(Some("go".into())),
+            LineKind::Text,
+            LineKind::Code(None),
+        ]
+    );
+    assert_eq!(
+        draft.code_block_at(draft.text().find('b').unwrap()),
+        Some(0..2)
+    );
+    assert_eq!(draft.code_block_at(draft.text().len() - 1), Some(3..4));
+    draft.set_code_language(draft.text().find('x').unwrap(), Some("c".into()));
+    assert_eq!(draft.lines()[2], LineKind::Text);
+    assert!(draft.to_html().starts_with("<pre class=\"language-go "));
+}
+
+#[test]
+fn the_block_keeps_its_first_line_when_enter_leaves_it() {
+    let mut draft = typed_draft("```");
+    let cursor = draft.break_line(draft.text().len(), false).unwrap();
+    let cursor = draft.break_line(cursor, false).unwrap();
+    draft.break_line(cursor, false).unwrap();
+    assert_eq!(draft.lines(), [LineKind::Code(None), LineKind::Text]);
+}
+
+#[test]
+fn a_fence_above_a_block_of_its_language_joins_it_under_one_header() {
+    let mut draft = Draft::from_markdown("x\n```python\nb\n```");
+    let fenced = format!("```python{}", &draft.text()[1..]);
+    draft.apply_edit(&fenced, "```python".len(), None);
+    draft.break_line("```python".len(), false).unwrap();
+    assert_eq!(draft.text().matches(CODE_HEADER_MARK).count(), 1);
+    assert!(draft.to_html().contains("language-python"));
+    let docker = Draft::from_lines(&[DraftLine {
+        kind: LineKind::Code(Some("dockerFile".into())),
+        number: None,
+        content: "FROM x".into(),
+        marks: Vec::new(),
+    }]);
+    assert!(
+        docker
+            .to_html()
+            .starts_with("<pre class=\"language-dockerFile ")
+    );
+}
+
+#[test]
+fn markdown_inside_code_stays_literal() {
+    let mut draft = typed_draft("```");
+    assert_eq!(
+        (draft.text(), draft.lines()),
+        ("\u{FFF9}", &[LineKind::Code(None)][..])
+    );
+    typed(&mut draft, "a **b**");
+    assert_eq!(draft.text(), "\u{FFF9}a **b**");
+    assert!(draft.marks().is_empty());
+}
+
+#[test]
+fn html_nests_overlapping_marks_and_escapes() {
+    let mut draft = Draft::plain("a<b & c");
+    draft.toggle(0..4, MarkKind::Bold);
+    draft.toggle(2..7, MarkKind::Italic);
+    assert_eq!(draft.to_html(), "<b>a&lt;<i>b </i></b><i>&amp; c</i>");
+}
+
+fn long_url(length: usize) -> String {
+    let head = "https://portal.example/#@contoso/blade/";
+    format!("{head}{}", "a".repeat(length - head.len()))
+}
+
+#[test]
+fn html_shortens_a_long_link_that_shows_its_own_url() {
+    let url = long_url(140);
+    let draft = Draft::from_markdown(&format!("see {url} now"));
+    assert_eq!(
+        draft.to_html(),
+        format!(
+            "see <a href=\"{url}\" title=\"{url}\">{}…</a> now",
+            &url[..99]
+        )
+    );
+    let www = format!("www.{}", &url["https://".len()..]);
+    let draft = Draft::from_markdown(&www);
+    assert_eq!(
+        draft.to_html(),
+        format!(
+            "<a href=\"https://{www}\" title=\"https://{www}\">{}…</a>",
+            &www[..99]
+        )
+    );
+}
+
+#[test]
+fn html_keeps_short_links_and_labels_whole() {
+    let exact = long_url(100);
+    assert_eq!(
+        Draft::from_markdown(&exact).to_html(),
+        format!("<a href=\"{exact}\">{exact}</a>")
+    );
+    let label = "l".repeat(120);
+    let url = long_url(140);
+    assert_eq!(
+        Draft::from_markdown(&format!("[{label}]({url})")).to_html(),
+        format!("<a href=\"{url}\">{label}</a>")
+    );
+}
+
+#[test]
+fn html_shortening_moves_the_marks_after_the_link() {
+    let url = long_url(130);
+    let mut draft = Draft::from_markdown(&format!("{url} tail"));
+    let length = draft.text().len();
+    draft.toggle(90..length, MarkKind::Bold);
+    draft.toggle(120..125, MarkKind::Italic);
+    assert_eq!(
+        draft.to_html(),
+        format!(
+            "<a href=\"{url}\" title=\"{url}\">{}<b>{}…</b></a><b> tail</b>",
+            &url[..90],
+            &url[90..99]
+        )
+    );
+}
+
+#[test]
+fn html_covers_every_format() {
+    let draft = Draft::from_markdown(
+        "**b** *i* ~~s~~ `c` [l](https://x.test/?a=1&b=2)\n> q1\n> q2\n- a\n  - b\n1. x\n2. y\n```py\nprint(1)\n```",
+    );
+    let mut underlined = draft.clone();
+    underlined.toggle(0..1, MarkKind::Underline);
+    assert_eq!(
+        underlined.to_html(),
+        "<b><u>b</u></b> <i>i</i> <s>s</s> <code>c</code> <a href=\"https://x.test/?a=1&amp;b=2\">l</a>\
+         <blockquote>q1<br>q2</blockquote>\
+         <ul><li>a<ul><li>b</li></ul></li></ul>\
+         <ol><li>x</li><li>y</li></ol>\
+         <pre class=\"language-python skipProofing\" spellcheck=\"false\"><code>print(1)</code></pre>"
+    );
+}
+
+#[test]
+fn script_and_size_marks_export_teams_html() {
+    let mut draft = Draft::plain("x2 H2O big tiny");
+    draft.toggle(1..2, MarkKind::Superscript);
+    draft.toggle(4..5, MarkKind::Subscript);
+    draft.set_size(7..10, Some(SizeStep::Large));
+    draft.set_size(11..15, Some(SizeStep::Small));
+    assert_eq!(
+        draft.to_html(),
+        "x<sup>2</sup> H<sub>2</sub>O <span style=\"font-size:x-large;\">big</span> \
+         <span style=\"font-size:xx-small;\">tiny</span>"
+    );
+}
+
+#[test]
+fn script_and_size_marks_round_trip_through_html() {
+    let mut source = Draft::plain("x2 H2O big tiny");
+    source.toggle(1..2, MarkKind::Superscript);
+    source.toggle(4..5, MarkKind::Subscript);
+    source.toggle(7..10, MarkKind::Bold);
+    source.set_size(7..10, Some(SizeStep::Large));
+    source.set_size(11..15, Some(SizeStep::Small));
+    let back = Draft::from_spans(&html_to_spans(&source.to_html()));
+    assert_eq!(back.text(), source.text());
+    assert_eq!(back.marks(), source.marks());
+}
+
+#[test]
+fn inherit_and_pixel_sizes_import_without_a_size_mark() {
+    let spans = html_to_spans(
+        "<span style=\"font-size:inherit;\">a</span><span style=\"font-size:14px\">b</span>",
+    );
+    assert!(Draft::from_spans(&spans).marks().is_empty());
+}
+
+#[test]
+fn superscript_and_subscript_exclude_each_other() {
+    let mut draft = Draft::plain("abcdef");
+    draft.toggle(0..4, MarkKind::Superscript);
+    draft.toggle(2..6, MarkKind::Subscript);
+    assert_eq!(
+        draft.marks(),
+        [
+            mark(0..2, MarkKind::Superscript),
+            mark(2..6, MarkKind::Subscript)
+        ]
+    );
+}
+
+#[test]
+fn typing_style_switches_between_script_marks() {
+    let mut style = TypingStyle::default();
+    style.toggle(MarkKind::Subscript, &[MarkKind::Superscript]);
+    assert_eq!(
+        style.apply(vec![MarkKind::Superscript]),
+        vec![MarkKind::Subscript]
+    );
+}
+
+#[test]
+fn size_changes_on_a_partial_range_split_the_mark() {
+    let mut draft = Draft::plain("abcdef");
+    draft.set_size(0..6, Some(SizeStep::Large));
+    draft.set_size(2..4, Some(SizeStep::Small));
+    assert_eq!(
+        draft.marks(),
+        [
+            mark(2..4, MarkKind::Size(SizeStep::Small)),
+            mark(0..2, MarkKind::Size(SizeStep::Large)),
+            mark(4..6, MarkKind::Size(SizeStep::Large)),
+        ]
+    );
+    assert_eq!(draft.size_in(2..4), Some(SizeStep::Small));
+    assert_eq!(draft.size_in(0..6), None);
+    draft.set_size(0..6, None);
+    assert!(draft.marks().is_empty());
+}
+
+#[test]
+fn ordered_lists_keep_their_start() {
+    let draft = Draft::from_markdown("3. c\n4. d");
+    assert_eq!(draft.to_html(), "<ol start=\"3\"><li>c</li><li>d</li></ol>");
+}
+
+#[test]
+fn spans_round_trip_through_html() {
+    let source = Draft::from_markdown(
+        "hi **bold _both_** `c` [l](https://x.test)\n> quoted\n- a\n  - b\n2. two\n3. three\n```rs\nlet x = 1;\n```\nend",
+    );
+    let back = Draft::from_spans(&html_to_spans(&source.to_html()));
+    assert_eq!(back.text(), source.text());
+    assert_eq!(back.lines(), source.lines());
+    assert_eq!(back.marks(), source.marks());
+}
+
+#[test]
+fn mentions_from_html_come_back_as_at_text() {
+    let draft = Draft::from_spans(&html_to_spans("hi <at id=\"0\">Ada</at> <b>now</b>"));
+    assert_eq!(draft.text(), "hi @Ada now");
+    assert_eq!(draft.marks(), [mark(8..11, MarkKind::Bold)]);
+}
+
+#[test]
+fn pasted_markdown_is_detected() {
+    assert!(has_markdown("see **this**"));
+    assert!(has_markdown("- a\n- b"));
+    assert!(has_markdown("```\nx\n```"));
+    assert!(!has_markdown("plain text, 2*3=6 and snake_case"));
+}
+
+#[test]
+fn slices_carry_formatting_into_another_draft() {
+    let source = Draft::from_markdown("intro **bold**\n- one\n- two");
+    let end = source.text().len();
+    let fragment = source.slice(6..end);
+    assert_eq!(fragment[0].kind, LineKind::Text);
+    assert_eq!(fragment[1].kind, LineKind::Bullet(0));
+    let mut target = Draft::plain("x ");
+    let cursor = target.insert_lines(2..2, &fragment);
+    assert_eq!(target.text(), "x bold\n• one\n• two");
+    assert_eq!(cursor, target.text().len());
+    assert_eq!(target.marks(), [mark(2..6, MarkKind::Bold)]);
+    assert_eq!(
+        target.lines()[1..],
+        [LineKind::Bullet(0), LineKind::Bullet(0)]
+    );
+}
+
+#[test]
+fn markdown_pasted_on_its_own_line_converts_from_the_first_line() {
+    let raw = "- a\n- b";
+    let mut draft = Draft::plain("");
+    draft.apply_edit(raw, raw.len(), None);
+    let lines = Draft::from_markdown(raw).slice(0..usize::MAX);
+    let cursor = draft.insert_lines(0..raw.len(), &lines);
+    assert_eq!(draft.text(), "• a\n• b");
+    assert_eq!(cursor, draft.text().len());
+    let mut inline = Draft::plain("x ");
+    inline.apply_edit("x **b**", 7, None);
+    let lines = Draft::from_markdown("**b**").slice(0..usize::MAX);
+    inline.insert_lines(2..7, &lines);
+    assert_eq!(inline.text(), "x b");
+    assert_eq!(inline.marks(), [mark(2..3, MarkKind::Bold)]);
+}
+
+#[test]
+fn a_paste_inside_a_line_puts_the_cursor_after_the_pasted_text() {
+    let lines = Draft::from_markdown("**big**").slice(0..usize::MAX);
+    let mut plain = Draft::plain("hello world");
+    assert_eq!(plain.insert_lines(6..6, &lines), 9);
+    assert_eq!(plain.text(), "hello bigworld");
+    let mut item = Draft::from_markdown("- item one");
+    let before_one = bullet_marker(0).len() + "item ".len();
+    assert_eq!(
+        item.insert_lines(before_one..before_one, &lines),
+        before_one + 3
+    );
+}
+
+#[test]
+fn a_selection_ending_at_the_next_line_start_leaves_that_line_alone() {
+    let mut draft = Draft::plain("first\nsecond");
+    assert_eq!(
+        draft.line_state(0..6, &LineKind::Bullet(0)),
+        FormatState::Off
+    );
+    draft.toggle_lines(0..6, LineKind::Bullet(0));
+    assert_eq!(draft.lines(), [LineKind::Bullet(0), LineKind::Text]);
+    let end_of_first = draft.line_ranges()[1].start;
+    assert_eq!(
+        draft.line_state(0..end_of_first, &LineKind::Bullet(0)),
+        FormatState::On
+    );
+    assert!(draft.indent(0..end_of_first, false));
+    assert_eq!(draft.lines()[1], LineKind::Text);
+}
+
+#[test]
+fn links_only_take_http_https_and_mailto() {
+    assert_eq!(link_url("example.com"), Some("https://example.com".into()));
+    assert_eq!(link_url("mailto:a@b.test"), Some("mailto:a@b.test".into()));
+    assert_eq!(link_url("javascript:alert(1)"), None);
+    assert_eq!(link_url("data:text/html,x"), None);
+    let typed = typed_draft("[x](javascript:alert)");
+    assert!(typed.marks().is_empty());
+    let pasted = Draft::from_markdown("[x](javascript:alert) [y](example.com)");
+    assert_eq!(
+        pasted.marks(),
+        [mark(22..23, MarkKind::Link("https://example.com".into()))]
+    );
+    let mut set = Draft::plain("go");
+    set.set_link(0..2, "javascript:alert(1)");
+    assert!(set.marks().is_empty());
+    let spans = Draft::from_spans(&html_to_spans("<a href=\"javascript:x\">bad</a>"));
+    assert!(spans.marks().is_empty());
+}
+
+#[test]
+fn code_lines_hold_only_their_content() {
+    let mut draft = Draft::from_markdown("```\nlet a = 1;\n\u{2003}b\n```");
+    assert_eq!(draft.text(), "\u{FFF9}let a = 1;\n\u{2003}b");
+    assert_eq!(
+        draft.to_html(),
+        "<pre class=\"language-plaintext skipProofing\" spellcheck=\"false\"><code>let a = 1;<br>\u{2003}b</code></pre>"
+    );
+    assert_eq!(draft.backspace_at_start(draft.line_ranges()[1].start), None);
+    assert_eq!(draft.backspace_at_start(0), Some(0));
+    assert_eq!(draft.lines()[0], LineKind::Text);
+}
+
+#[test]
+fn in_code_covers_code_lines_and_the_inside_of_inline_code() {
+    let draft = Draft::from_markdown("a `cd` e\n```\nx\n```");
+    assert!(!draft.in_code(2));
+    assert!(draft.in_code(3));
+    assert!(!draft.in_code(4));
+    assert!(draft.in_code(draft.text().len()));
+}
+
+#[test]
+fn code_indentation_is_kept_on_paste_split_and_send() {
+    let mut draft = Draft::plain("```py");
+    let cursor = draft.break_line(draft.text().len(), false).unwrap();
+    let pasted = "def f():\n    return 1";
+    let mut next = draft.text().to_owned();
+    next.insert_str(cursor, pasted);
+    draft.apply_edit(&next, cursor + pasted.len(), None);
+    assert_eq!(
+        draft.to_html(),
+        "<pre class=\"language-python skipProofing\" spellcheck=\"false\"><code>def f():<br>    return 1</code></pre>"
+    );
+    let mut split = Draft::from_markdown("```\n   a    b\n```");
+    let after_a = "\u{FFF9}   a".len();
+    split.break_line(after_a, false).unwrap();
+    assert_eq!(
+        split.to_html(),
+        "<pre class=\"language-plaintext skipProofing\" spellcheck=\"false\"><code>   a<br>    b</code></pre>"
+    );
+}
+
+#[test]
+fn delete_at_a_line_end_joins_the_next_item_without_its_bullet() {
+    let mut draft = Draft::from_markdown("- a\n- b");
+    let end_of_first = draft.line_ranges()[0].end;
+    assert_eq!(draft.delete_forward(end_of_first), Some(end_of_first));
+    assert_eq!(draft.text(), "• ab");
+    assert_eq!(draft.delete_forward(0), Some(bullet_marker(0).len()));
+    assert_eq!(draft.text(), "• b");
+    assert_eq!(Draft::plain("a\nb").delete_forward(1), None);
+}
+
+#[test]
+fn host_and_port_links_are_schemeless() {
+    assert_eq!(
+        link_url("localhost:3000"),
+        Some("https://localhost:3000".into())
+    );
+    assert_eq!(
+        link_url("example.com:8080/x"),
+        Some("https://example.com:8080/x".into())
+    );
+    assert_eq!(link_url("javascript:alert(1)"), None);
+    assert_eq!(link_url("tel:0123456"), None);
+}
+
+#[test]
+fn a_quote_stays_a_quote_when_split_or_joined() {
+    let mut draft = Draft::from_markdown("> a\n> b");
+    let second = draft.line_ranges()[1].start;
+    assert_eq!(draft.break_line(second, true), Some(second + 1));
+    assert_eq!(
+        draft.lines(),
+        [LineKind::Quote, LineKind::Quote, LineKind::Quote]
+    );
+    let mut joined = Draft::from_markdown("> a\n> b");
+    let second = joined.line_ranges()[1].start;
+    assert_eq!(joined.backspace_at_start(second), Some(second - 1));
+    assert_eq!(
+        (joined.text(), joined.lines()),
+        ("ab", &[LineKind::Quote][..])
+    );
+    assert_eq!(joined.backspace_at_start(0), Some(0));
+    assert_eq!(joined.lines(), [LineKind::Text]);
+}
+
+#[test]
+fn journal_merges_edits_into_ranges_of_the_old_text() {
+    let mut draft = Draft::plain("a **b** c");
+    draft.splice(5..7, "", &[]);
+    draft.splice(2..4, "", &[]);
+    draft.splice(0..0, "X", &[]);
+    let edits = draft.take_edits();
+    assert_eq!(
+        edits,
+        [
+            (0..0, "X".to_owned()),
+            (2..4, String::new()),
+            (5..7, String::new())
+        ]
+    );
+    assert_eq!(
+        reverse_edits(&edits, "a **b** c")[1],
+        (3..3, "**".to_owned())
+    );
+    let mut touching = Draft::plain("abc");
+    touching.splice(1..2, "XY", &[]);
+    touching.splice(3..3, "Z", &[]);
+    assert_eq!(touching.take_edits(), [(1..2, "XYZ".to_owned())]);
+}
+
+#[test]
+fn trimming_drops_blank_lines_and_outer_spaces() {
+    let mut draft = Draft::plain("\n  hi **x**  \n\n");
+    draft.toggle(6..11, MarkKind::Bold);
+    let trimmed = draft.trimmed();
+    assert_eq!(trimmed.text(), "hi **x**");
+    assert_eq!(trimmed.marks(), [mark(3..8, MarkKind::Bold)]);
+}
+
+#[test]
+fn toolbar_line_toggles_apply_to_every_selected_line() {
+    let mut draft = Draft::plain("a\nb");
+    draft.toggle_lines(0..3, LineKind::Numbered(0));
+    assert_eq!(draft.text(), "1. a\n2. b");
+    assert_eq!(
+        draft.line_state(0..4, &LineKind::Numbered(0)),
+        FormatState::On
+    );
+    draft.toggle_lines(0..9, LineKind::Bullet(0));
+    assert_eq!(draft.text(), "• a\n• b");
+    let end = draft.text().len();
+    draft.toggle_lines(0..end, LineKind::Bullet(0));
+    assert_eq!(draft.text(), "a\nb");
+}
+
+#[test]
+fn links_are_set_replaced_and_removed() {
+    let mut draft = Draft::plain("go here");
+    draft.set_link(3..7, "https://a.test");
+    assert_eq!(draft.link_in(4..4), Some("https://a.test".into()));
+    draft.set_link(3..7, "");
+    assert!(draft.marks().is_empty());
+    let end = draft.insert_link(7, " https://b.test", "https://b.test");
+    assert_eq!(end, draft.text().len());
+}
