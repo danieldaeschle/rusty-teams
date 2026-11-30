@@ -325,6 +325,17 @@ pub(super) fn main_video_mid(remote: &RemoteOffer) -> Option<String> {
         .or_else(|| main.into_iter().next())
 }
 
+/// The camera line when a re-offer moved the main video to another mid. The answer
+/// stops the old line, so local video and later camera offers must follow the new one.
+pub(super) fn moved_camera_line(
+    peer: &PeerConnection,
+    known: Option<&str>,
+    answered: Option<&str>,
+) -> Option<(String, RtpTransceiver)> {
+    let mid = answered.filter(|mid| known.is_some_and(|known| known != *mid))?;
+    peer_transceiver(peer, mid).map(|line| (mid.to_owned(), line))
+}
+
 pub(super) fn share_mids(remote: &RemoteOffer) -> Vec<String> {
     remote
         .lines
@@ -869,6 +880,7 @@ mod re_offer_tests {
         local: String,
         camera_mid: Option<String>,
         camera_sender_track: Option<String>,
+        moved: Option<String>,
     }
 
     /// Answers `OFFER` with the camera on, then `re_offer` on the same peer.
@@ -886,7 +898,7 @@ mod re_offer_tests {
         let camera =
             factory.create_video_track("camera", NativeVideoSource::new(resolution, false));
         let answered = async {
-            answer_offer(
+            let first = answer_offer(
                 &peer,
                 Some(&microphone),
                 OFFER,
@@ -896,7 +908,7 @@ mod re_offer_tests {
                 None,
             )
             .await?;
-            answer_offer_with(
+            let again = answer_offer_with(
                 &peer,
                 None,
                 re_offer,
@@ -909,10 +921,14 @@ mod re_offer_tests {
                 false,
                 hold,
             )
-            .await
+            .await?;
+            Ok((first.camera_mid, again))
         }
         .await;
-        let result = answered.map(|answered| {
+        let result = answered.map(|(first_mid, answered)| {
+            let moved =
+                moved_camera_line(&peer, first_mid.as_deref(), answered.camera_mid.as_deref())
+                    .map(|(mid, _)| mid);
             let camera_sender_track = answered
                 .camera_mid
                 .as_deref()
@@ -926,6 +942,7 @@ mod re_offer_tests {
                     .unwrap_or_default(),
                 camera_mid: answered.camera_mid,
                 camera_sender_track,
+                moved,
             }
         });
         peer.close();
@@ -978,7 +995,25 @@ mod re_offer_tests {
                 Some("camera"),
                 "{name}: the camera line carries the camera track"
             );
+            assert_eq!(answered.moved, None, "{name}: the camera line stays");
         }
+    }
+
+    #[tokio::test]
+    async fn a_re_offer_that_moves_the_main_video_moves_the_camera_line() {
+        let video = &OFFER[OFFER.find("m=video").unwrap()..];
+        let moved = video
+            .replace("a=mid:video_1", "a=mid:video_2\na=sendrecv")
+            .replace("60083-60182", "60400-60499")
+            .replace("FID 60083 60133", "FID 60400 60450");
+        let old_line_off = OFFER.replace("a=mid:video_1", "a=mid:video_1\na=inactive");
+        let re_offer = with_line(&old_line_off, "video_2", &moved);
+        let answered = answer_twice(&re_offer, false)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(answered.camera_mid.as_deref(), Some("video_2"));
+        assert_eq!(answered.moved.as_deref(), Some("video_2"));
+        assert_eq!(answered.camera_sender_track.as_deref(), Some("camera"));
     }
 
     #[tokio::test]

@@ -842,6 +842,27 @@ pub(super) async fn on_callback(
                                     &s.roster,
                                 );
                             } else if s.layout == Layout::OneToOne {
+                                if let Some((mid, camera)) = moved_camera_line(
+                                    &s.current.peer,
+                                    s.direct_video_mid.as_deref(),
+                                    answered.camera_mid.as_deref(),
+                                ) {
+                                    let share = s.local_video.share_mid().and_then(|share| {
+                                        peer_transceiver(&s.current.peer, &share)
+                                    });
+                                    if let Some(old) = &s.direct_video_mid {
+                                        let key = s.video.router().key_for(old);
+                                        s.video.router().set(old, None);
+                                        s.video.router().set(&mid, key);
+                                    }
+                                    s.direct_video_mid = Some(mid);
+                                    if let Err(error) =
+                                        s.local_video.set_lines(VideoLines { camera, share })
+                                    {
+                                        timeline
+                                            .record("video lines not attached", error.to_string());
+                                    }
+                                }
                                 if answered.receiving_share_mid != s.remote_direct_share {
                                     if let Some(mid) = &s.remote_direct_share {
                                         s.video.router().set(mid, None);
