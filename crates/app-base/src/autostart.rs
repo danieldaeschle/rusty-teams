@@ -32,7 +32,11 @@ impl StartupSettings {
 }
 
 pub fn launch_command(executable: &Path) -> String {
-    let account: String = store::account::arguments()
+    command_with(executable, &store::account::arguments())
+}
+
+fn command_with(executable: &Path, account: &[String]) -> String {
+    let account: String = account
         .iter()
         .map(|argument| format!(" {argument}"))
         .collect();
@@ -54,13 +58,21 @@ pub fn launched_by_autostart(arguments: impl IntoIterator<Item = String>) -> boo
 
 #[cfg(not(windows))]
 fn entry_path(name: &str) -> Option<std::path::PathBuf> {
-    let file_name = format!(
+    directories::BaseDirs::new().map(|base| {
+        base.config_dir()
+            .join("autostart")
+            .join(entry_file_name(name))
+    })
+}
+
+#[cfg(any(not(windows), test))]
+fn entry_file_name(name: &str) -> String {
+    format!(
         "{}.desktop",
         name.to_lowercase()
             .replace(' ', "-")
             .replace(['(', ')'], "")
-    );
-    directories::BaseDirs::new().map(|base| base.config_dir().join("autostart").join(file_name))
+    )
 }
 
 #[cfg(not(windows))]
@@ -152,7 +164,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        AUTOSTART_FLAG, StartupSettings, desktop_entry, launch_command, launched_by_autostart,
+        AUTOSTART_FLAG, StartupSettings, command_with, desktop_entry, entry_file_name,
+        launch_command, launched_by_autostart,
     };
 
     #[test]
@@ -188,6 +201,20 @@ mod tests {
         assert!(entry.starts_with("[Desktop Entry]\n"));
         assert!(entry.contains(&format!("Exec=\"/opt/teams\" {AUTOSTART_FLAG}\n")));
         assert!(entry.contains("Name=Rusty Teams\n"));
+    }
+
+    #[test]
+    fn an_account_starts_itself_and_has_its_own_entry() {
+        let account = ["--account".to_owned(), "work".to_owned()];
+        assert_eq!(
+            command_with(Path::new("/opt/teams"), &account),
+            format!("\"/opt/teams\" --account work {AUTOSTART_FLAG}")
+        );
+        assert_eq!(entry_file_name("Rusty Teams"), "rusty-teams.desktop");
+        assert_eq!(
+            entry_file_name("Rusty Teams (work)"),
+            "rusty-teams-work.desktop"
+        );
     }
 
     #[test]

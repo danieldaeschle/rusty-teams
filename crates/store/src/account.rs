@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use directories::ProjectDirs;
 
@@ -13,7 +14,42 @@ const MAX_NAME_LENGTH: usize = 32;
 const PORT_SPAN: u32 = 1000;
 const PORT_PROBES: u32 = 8;
 
-static ACCOUNT: OnceLock<String> = OnceLock::new();
+static SELECTION: Selection = Selection::new();
+
+/// Once anything has read the account, selecting one would leave names already derived from
+/// the default behind, so `select` refuses.
+struct Selection {
+    name: OnceLock<String>,
+    read: AtomicBool,
+}
+
+impl Selection {
+    const fn new() -> Selection {
+        Selection {
+            name: OnceLock::new(),
+            read: AtomicBool::new(false),
+        }
+    }
+
+    fn select(&self, name: &str) -> Result<(), String> {
+        if !is_valid_name(name) {
+            return Err(format!(
+                "invalid account name {name:?}: use 1 to {MAX_NAME_LENGTH} characters from a-z, 0-9, - and _"
+            ));
+        }
+        if self.read.load(Ordering::SeqCst) {
+            return Err("the account was read before it was selected".to_owned());
+        }
+        self.name
+            .set(name.to_owned())
+            .map_err(|_| "the account is already set".to_owned())
+    }
+
+    fn current(&self) -> Option<&str> {
+        self.read.store(true, Ordering::SeqCst);
+        self.name.get().map(String::as_str)
+    }
+}
 
 /// The name ends up in paths, socket names and the window class.
 pub fn is_valid_name(name: &str) -> bool {
@@ -26,18 +62,11 @@ pub fn is_valid_name(name: &str) -> bool {
 
 /// Set once at start, before anything resolves a path.
 pub fn select(name: &str) -> Result<(), String> {
-    if !is_valid_name(name) {
-        return Err(format!(
-            "invalid account name {name:?}: use 1 to {MAX_NAME_LENGTH} characters from a-z, 0-9, - and _"
-        ));
-    }
-    ACCOUNT
-        .set(name.to_owned())
-        .map_err(|_| "the account is already set".to_owned())
+    SELECTION.select(name)
 }
 
 pub fn current() -> Option<&'static str> {
-    ACCOUNT.get().map(String::as_str)
+    SELECTION.current()
 }
 
 pub fn scoped(base: &str) -> Cow<'_, str> {
@@ -51,13 +80,21 @@ pub fn port_candidates(base: u16) -> Vec<u16> {
 
 /// The flags that start this same account again.
 pub fn arguments() -> Vec<String> {
-    current()
+    arguments_for(current())
+}
+
+pub fn project_dirs() -> Option<ProjectDirs> {
+    project_dirs_for(current())
+}
+
+fn arguments_for(account: Option<&str>) -> Vec<String> {
+    account
         .map(|name| vec![ACCOUNT_FLAG.to_owned(), name.to_owned()])
         .unwrap_or_default()
 }
 
-pub fn project_dirs() -> Option<ProjectDirs> {
-    ProjectDirs::from("", "", &scoped(DATA_DIR_NAME))
+fn project_dirs_for(account: Option<&str>) -> Option<ProjectDirs> {
+    ProjectDirs::from("", "", &scoped_for(DATA_DIR_NAME, account))
 }
 
 pub fn scoped_for<'a>(base: &'a str, account: Option<&str>) -> Cow<'a, str> {
@@ -126,6 +163,43 @@ mod tests {
             assert!(!ports.is_empty(), "{base}");
             assert!(ports.iter().all(|port| *port > base), "{base}");
         }
+    }
+
+    #[test]
+    fn an_account_is_selected_once_and_only_before_it_is_read() {
+        let selection = Selection::new();
+        assert!(selection.select("Work").is_err());
+        selection.select("work").unwrap();
+        assert!(selection.select("other").is_err());
+        assert_eq!(selection.current(), Some("work"));
+
+        let late = Selection::new();
+        assert_eq!(late.current(), None);
+        assert_eq!(
+            late.select("work"),
+            Err("the account was read before it was selected".to_owned())
+        );
+        assert_eq!(late.current(), None);
+    }
+
+    #[test]
+    fn an_account_gets_a_sibling_data_folder_and_restart_flags() {
+        let default = project_dirs_for(None).expect("home directory");
+        let work = project_dirs_for(Some("work")).expect("home directory");
+        let as_default = |path: &std::path::Path| {
+            path.to_string_lossy()
+                .replace("ms-teams-linux-work", "ms-teams-linux")
+        };
+        for (work, default) in [
+            (work.data_dir(), default.data_dir()),
+            (work.data_local_dir(), default.data_local_dir()),
+            (work.cache_dir(), default.cache_dir()),
+        ] {
+            assert_ne!(work, default);
+            assert_eq!(as_default(work), default.to_string_lossy());
+        }
+        assert!(arguments_for(None).is_empty());
+        assert_eq!(arguments_for(Some("work")), ["--account", "work"]);
     }
 
     #[test]
