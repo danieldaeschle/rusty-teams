@@ -121,11 +121,19 @@ mod glue {
         }
     }
 
-    /// Gives the handler the app and keeps its call state current.
+    /// Gives the handler the app and keeps its call state current. A quit AppKit
+    /// waits for is answered by the question; when the call ends or a window closes
+    /// (which may take the question with it), `quit::settle` answers it instead.
     pub(crate) fn attach(state: &Entity<AppState>, cx: &mut App) {
         APP.with(|app| *app.borrow_mut() = Some(cx.to_async()));
         IN_CALL.set(state.read(cx).in_call());
-        cx.observe(state, |state, cx| IN_CALL.set(state.read(cx).in_call()))
+        cx.observe(state, |state, cx| {
+            IN_CALL.set(state.read(cx).in_call());
+            crate::quit::settle(cx);
+        })
+        .detach();
+        // Deferred: a call window closes as its call ends; settle sees the call gone.
+        cx.on_window_closed(|cx, _| cx.defer(crate::quit::settle))
             .detach();
     }
 
