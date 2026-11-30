@@ -82,6 +82,8 @@ struct Inner {
     mcas: AtomicBool,
     /// Set for a Firefox browser, which speaks WebDriver BiDi instead of CDP.
     bidi: Option<Bidi>,
+    /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
+    other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
 }
 
 #[derive(Clone)]
@@ -153,6 +155,7 @@ impl Browser {
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
                 mcas,
+                other_wait: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -361,28 +364,47 @@ impl Browser {
             .unwrap_or(false)
     }
 
-    /// True when the Teams page holds a still-valid access token, plain or decrypted from a
-    /// sealed cache entry. Key names and expired unsealed entries do not count.
+    /// True when the Teams page holds a still-valid access token for IC3, plain or decrypted
+    /// from a sealed cache entry. Other fresh tokens count only after `IC3_GRACE`. Key names
+    /// and expired unsealed entries do not count.
     pub async fn teams_sign_in_ready(&self) -> bool {
-        let Ok(tabs) = self.tabs().await else {
-            return false;
+        use crate::sign_in_ready::{PageTokens, sign_in_ready};
+        let tokens = self.teams_page_tokens().await;
+        let Ok(mut wait) = self.inner.other_wait.lock() else {
+            return tokens == PageTokens::Ic3;
         };
-        let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
-            return false;
-        };
-        if tab.parked {
-            return false;
-        }
-        let ready = self.page_sign_in_ready(tab).await;
-        // only forget when no tab at all is proxied, else a plain tab next to a proxied one
-        // would flip the flag on every poll
-        if ready && !targets::has_mcas_app_tab(&tabs) {
-            self.forget_mcas();
+        let waited = wait.is_some();
+        let ready = sign_in_ready(tokens, &mut wait, std::time::Instant::now());
+        if ready && tokens == PageTokens::OnlyOther && waited {
+            log::warn!(
+                "Teams has no chat (IC3) token after sign-in, going on with its other tokens"
+            );
         }
         ready
     }
 
-    async fn page_sign_in_ready(&self, tab: &Tab) -> bool {
+    async fn teams_page_tokens(&self) -> crate::sign_in_ready::PageTokens {
+        use crate::sign_in_ready::PageTokens;
+        let Ok(tabs) = self.tabs().await else {
+            return PageTokens::None;
+        };
+        let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
+            return PageTokens::None;
+        };
+        if tab.parked {
+            return PageTokens::None;
+        }
+        let tokens = self.page_tokens_of(tab).await;
+        // only forget when no tab at all is proxied, else a plain tab next to a proxied one
+        // would flip the flag on every poll. any fresh token shows the plain host works
+        if tokens != PageTokens::None && !targets::has_mcas_app_tab(&tabs) {
+            self.forget_mcas();
+        }
+        tokens
+    }
+
+    async fn page_tokens_of(&self, tab: &Tab) -> crate::sign_in_ready::PageTokens {
+        use crate::sign_in_ready::{PageTokens, page_tokens};
         let expression = crate::sign_in_ready::PAGE_EXPRESSION.as_str();
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
@@ -390,8 +412,8 @@ impl Browser {
                 bidi.evaluate(&tab.id, expression),
             );
             return match evaluate.await {
-                Ok(Ok(value)) => crate::sign_in_ready::sign_in_ready_from_page(&value),
-                _ => false,
+                Ok(Ok(value)) => page_tokens(&value),
+                _ => PageTokens::None,
             };
         }
         let url = format!(
@@ -407,7 +429,7 @@ impl Browser {
             .await
             .ok()
             .and_then(|value| value.pointer("/result/value").cloned())
-            .is_some_and(|value| crate::sign_in_ready::sign_in_ready_from_page(&value))
+            .map_or(PageTokens::None, |value| page_tokens(&value))
     }
 
     pub async fn login_window(&self) -> Result<(), BrowserError> {
