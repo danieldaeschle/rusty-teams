@@ -74,25 +74,42 @@ pub(crate) fn page_tokens(value: &Value) -> PageTokens {
     }
 }
 
-/// Ready on an IC3 token, or on other fresh tokens once they are there for `IC3_GRACE`.
-/// `other_since` is when only other tokens were first seen, kept by the caller.
+/// Longest pause between two checks that still counts as one wait. The caller checks every
+/// half second while it waits, a longer pause means it stopped checking (the login page was
+/// open), so the grace starts over. Else a slow MFA sign-in uses up the grace in advance.
+/// Well above the 5s probe timeout, so a slow browser does not restart the wait each check.
+pub(crate) const MAX_CHECK_GAP: Duration = Duration::from_secs(20);
+
+/// How long only other tokens are seen, over checks that follow each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OtherWait {
+    since: Instant,
+    last: Instant,
+}
+
+/// Ready on an IC3 token, or on other fresh tokens once they are there for `IC3_GRACE`
+/// without a pause longer than `MAX_CHECK_GAP`. `wait` is kept by the caller.
 pub(crate) fn sign_in_ready(
     tokens: PageTokens,
-    other_since: &mut Option<Instant>,
+    wait: &mut Option<OtherWait>,
     now: Instant,
 ) -> bool {
     match tokens {
         PageTokens::Ic3 => {
-            *other_since = None;
+            *wait = None;
             true
         }
         PageTokens::None => {
-            *other_since = None;
+            *wait = None;
             false
         }
         PageTokens::OnlyOther => {
-            let since = *other_since.get_or_insert(now);
-            now.duration_since(since) >= IC3_GRACE
+            let since = match *wait {
+                Some(w) if now.saturating_duration_since(w.last) <= MAX_CHECK_GAP => w.since,
+                _ => now,
+            };
+            *wait = Some(OtherWait { since, last: now });
+            now.saturating_duration_since(since) >= IC3_GRACE
         }
     }
 }
@@ -167,33 +184,73 @@ mod tests {
         }
     }
 
+    /// Checks `OnlyOther` every half second from `from` until `until`, the last result.
+    fn poll_other(wait: &mut Option<OtherWait>, from: Instant, until: Instant) -> bool {
+        let step = Duration::from_millis(500);
+        let mut now = from;
+        let mut ready = sign_in_ready(PageTokens::OnlyOther, wait, now);
+        while now + step <= until {
+            now += step;
+            ready = sign_in_ready(PageTokens::OnlyOther, wait, now);
+        }
+        ready
+    }
+
     #[test]
     fn ic3_is_ready_at_once_and_other_tokens_only_after_the_grace() {
         let start = Instant::now();
-        let mut since = None;
-        assert!(!sign_in_ready(PageTokens::OnlyOther, &mut since, start));
-        assert!(!sign_in_ready(
-            PageTokens::OnlyOther,
-            &mut since,
+        let mut wait = None;
+        assert!(!sign_in_ready(PageTokens::OnlyOther, &mut wait, start));
+        assert!(!poll_other(
+            &mut wait,
+            start,
             start + IC3_GRACE - Duration::from_secs(1)
         ));
-        assert!(sign_in_ready(
-            PageTokens::OnlyOther,
-            &mut since,
-            start + IC3_GRACE
-        ));
+        assert!(poll_other(&mut wait, start, start + IC3_GRACE));
         // no tokens resets the clock
         assert!(!sign_in_ready(
             PageTokens::None,
-            &mut since,
+            &mut wait,
             start + IC3_GRACE
         ));
         assert!(!sign_in_ready(
             PageTokens::OnlyOther,
-            &mut since,
+            &mut wait,
             start + IC3_GRACE * 2
         ));
-        assert!(sign_in_ready(PageTokens::Ic3, &mut since, start));
-        assert_eq!(since, None);
+        assert!(sign_in_ready(PageTokens::Ic3, &mut wait, start));
+        assert_eq!(wait, None);
+    }
+
+    #[test]
+    fn a_gap_between_checks_starts_the_grace_again() {
+        // old webshell token seen, then the login page, the user takes longer than the grace
+        let start = Instant::now();
+        let mut wait = None;
+        assert!(!sign_in_ready(PageTokens::OnlyOther, &mut wait, start));
+        let back = start + IC3_GRACE + Duration::from_secs(60);
+        assert!(!sign_in_ready(PageTokens::OnlyOther, &mut wait, back));
+        assert!(!poll_other(
+            &mut wait,
+            back,
+            back + IC3_GRACE - Duration::from_secs(1)
+        ));
+        assert!(poll_other(&mut wait, back, back + IC3_GRACE));
+    }
+
+    #[test]
+    fn a_short_gap_keeps_the_wait() {
+        let start = Instant::now();
+        let mut wait = None;
+        assert!(!poll_other(
+            &mut wait,
+            start,
+            start + IC3_GRACE - MAX_CHECK_GAP
+        ));
+        assert!(sign_in_ready(
+            PageTokens::OnlyOther,
+            &mut wait,
+            start + IC3_GRACE
+        ));
     }
 }

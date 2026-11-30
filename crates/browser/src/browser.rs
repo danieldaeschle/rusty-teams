@@ -83,7 +83,7 @@ struct Inner {
     /// Set for a Firefox browser, which speaks WebDriver BiDi instead of CDP.
     bidi: Option<Bidi>,
     /// When the Teams page first had fresh tokens but none for IC3, for the sign-in fallback.
-    other_tokens_since: std::sync::Mutex<Option<std::time::Instant>>,
+    other_tokens_since: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
 }
 
 #[derive(Clone)]
@@ -384,7 +384,7 @@ impl Browser {
     }
 
     async fn teams_page_tokens(&self) -> crate::sign_in_ready::PageTokens {
-        use crate::sign_in_ready::{PageTokens, page_tokens};
+        use crate::sign_in_ready::PageTokens;
         let Ok(tabs) = self.tabs().await else {
             return PageTokens::None;
         };
@@ -394,16 +394,17 @@ impl Browser {
         if tab.parked {
             return PageTokens::None;
         }
-        let ready = self.page_sign_in_ready(tab).await;
+        let tokens = self.page_tokens_of(tab).await;
         // only forget when no tab at all is proxied, else a plain tab next to a proxied one
-        // would flip the flag on every poll
-        if ready && !targets::has_mcas_app_tab(&tabs) {
+        // would flip the flag on every poll. any fresh token shows the plain host works
+        if tokens != PageTokens::None && !targets::has_mcas_app_tab(&tabs) {
             self.forget_mcas();
         }
-        ready
+        tokens
     }
 
-    async fn page_sign_in_ready(&self, tab: &Tab) -> bool {
+    async fn page_tokens_of(&self, tab: &Tab) -> crate::sign_in_ready::PageTokens {
+        use crate::sign_in_ready::{PageTokens, page_tokens};
         let expression = crate::sign_in_ready::PAGE_EXPRESSION.as_str();
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
