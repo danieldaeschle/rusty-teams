@@ -2,6 +2,7 @@ mod common_words;
 mod document;
 mod finish;
 mod markdown;
+mod pending;
 pub mod scrub;
 mod series;
 mod storage;
@@ -18,7 +19,10 @@ use calling::{
 use chrono::{DateTime, Utc};
 
 pub use document::Document;
-pub use finish::{REPORT_FALLBACK, ReportFinish, ReportStep, missing_diagnostics_notice};
+pub use finish::{
+    REPORT_FALLBACK, ReportFinish, ReportStep, missing_diagnostics_notice, quit_notice,
+};
+pub use pending::{PendingReport, ReportFiles, SharedFiles};
 pub use storage::{SavedReport, report_directory, rewrite_report, save_report};
 pub use web_shadow::WebShadow;
 

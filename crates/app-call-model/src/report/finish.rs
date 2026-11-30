@@ -4,7 +4,8 @@
 //! - when the engine sends its diagnostics (the last thing `run` sends, also when it stops
 //!   before the call started),
 //! - or [`REPORT_FALLBACK`] after the call ended, when the diagnostics never come,
-//! - or when the update channel closes before either.
+//! - or when the update channel closes before either,
+//! - or when the app quits before any of these (see [`super::pending`]).
 //!
 //! When the fallback wrote the report and the diagnostics arrive later (a teardown slower
 //! than the fallback), the same files are written once more with them. Nothing else
@@ -21,6 +22,11 @@ pub fn missing_diagnostics_notice() -> String {
         "Report written without engine diagnostics: they did not arrive within {} s after the call ended",
         REPORT_FALLBACK.as_secs()
     )
+}
+
+/// The notice in a report the app wrote while quitting, before the diagnostics came.
+pub fn quit_notice() -> String {
+    "Report written without engine diagnostics: the app quit before they arrived".to_owned()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +92,17 @@ impl ReportFinish {
         }
     }
 
+    /// The app quits. Writes the report when nothing has written it yet; a report the
+    /// fallback wrote stays as it is.
+    pub fn quit(&mut self) -> ReportStep {
+        self.channel_closed()
+    }
+
+    /// Nothing more can change the report: it waits for no write and no rewrite.
+    pub fn settled(&self) -> bool {
+        self.phase == Phase::Final
+    }
+
     pub fn written(&self) -> bool {
         matches!(self.phase, Phase::WrittenWithout | Phase::Final)
     }
@@ -139,6 +156,26 @@ mod tests {
     fn the_missing_diagnostics_notice_names_the_fallback_time() {
         let seconds = format!("within {} s", REPORT_FALLBACK.as_secs());
         assert!(missing_diagnostics_notice().contains(&seconds));
+    }
+
+    #[test]
+    fn a_quit_writes_only_a_report_nothing_wrote_yet() {
+        let mut finish = ReportFinish::default();
+        assert_eq!(finish.observe(&ended()), ReportStep::StartFallback);
+        assert_eq!(finish.quit(), ReportStep::Write);
+        assert!(finish.settled());
+        assert_eq!(finish.quit(), ReportStep::Wait);
+        assert_eq!(finish.fallback_elapsed(), ReportStep::Wait);
+        assert_eq!(finish.observe(&diagnostics()), ReportStep::Wait);
+
+        let mut fallback = ReportFinish::default();
+        fallback.observe(&ended());
+        fallback.fallback_elapsed();
+        assert_eq!(fallback.quit(), ReportStep::Wait);
+
+        let mut done = ReportFinish::default();
+        done.observe(&diagnostics());
+        assert_eq!(done.quit(), ReportStep::Wait);
     }
 
     #[test]
