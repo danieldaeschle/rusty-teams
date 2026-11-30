@@ -3,7 +3,7 @@ use std::sync::Arc;
 use chrono::Duration;
 use graph::{Message, MessageExtras};
 use serde_json::json;
-use teams_core::{ChannelPrivacy, CoreEvent, Error, FolderSource, SyncConfig, SyncEngine};
+use teams_core::{ChannelPrivacy, CoreEvent, Error, SyncConfig, SyncEngine};
 
 use super::common::*;
 use super::folders::FakeFolders;

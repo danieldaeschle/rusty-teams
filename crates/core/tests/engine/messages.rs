@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use chrono::{Duration, TimeZone};
+use chrono::Duration;
 use graph::{HostedImage, Message, MessageExtras, User};
 use serde_json::json;
 use store::Store;
 use teams_core::{
     CoreEvent, Error, MentionCandidate, MentionInput, MentionTarget, NOTES_CHAT_ID, PersonSource,
-    Remote, SyncConfig, SyncEngine, substrate_search,
+    SyncConfig, SyncEngine, substrate_search,
 };
 
 use super::channels::channel_engine;

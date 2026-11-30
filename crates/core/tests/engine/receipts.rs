@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::{Duration, TimeZone};
+use chrono::Duration;
 use graph::{Chat, Message};
 use serde_json::json;
 use teams_core::{CoreEvent, SyncEngine};

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use graph::{HostedImage, Message, MessageExtras, UploadedFile};
-use teams_core::{CoreEvent, Error, Remote};
+use teams_core::{CoreEvent, Error};
 
 use super::channels::channel_engine;
 use super::common::*;

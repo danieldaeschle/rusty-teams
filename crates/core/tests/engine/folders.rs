@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use store::{ChannelLayoutRecord, ChannelRecord, ChannelTabRecord, TeamLayoutRecord, TeamRecord};
 use teams_core::{
     BoxFuture, ChatFolder, ChatSection, ChatSectionSettings, CoreEvent, Error, FolderChange,
-    FolderKind, FolderSource, Remote, Result, SyncConfig, SyncEngine,
+    FolderKind, FolderSource, Result, SyncConfig, SyncEngine,
 };
 
 use super::common::*;

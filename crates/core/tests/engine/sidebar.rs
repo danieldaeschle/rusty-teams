@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, TimeZone};
+use chrono::{DateTime, Duration};
 use graph::{Chat, Message};
 use serde_json::json;
 use store::{ChannelLayoutRecord, ChannelRecord, TeamLayoutRecord, TeamRecord};
-use teams_core::{CoreEvent, Remote, SyncConfig, SyncEngine};
+use teams_core::{CoreEvent, SyncConfig, SyncEngine};
 
 use super::channels::{channel_engine, thread};
 use super::common::*;

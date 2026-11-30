@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use chrono::{Duration, TimeZone};
-use teams_core::{CoreEvent, NOTES_CHAT_ID, Remote, SyncConfig};
+use chrono::Duration;
+use teams_core::{CoreEvent, NOTES_CHAT_ID, SyncConfig};
 
 use super::common::*;
 use super::messages::{list_notes_chat, own_note};
