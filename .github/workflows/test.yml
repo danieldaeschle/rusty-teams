@@ -1,6 +1,6 @@
 # Tests per README "Quick start": `cargo test`. Linux and Windows are the supported
 # targets (README "Status"); macOS runs no tests here (its Ctrl/Cmd bindings fail the
-# key tests), it only builds - see build.yml.
+# key tests), it only type-checks, so a break shows before a release tag.
 name: Test
 
 # Tests gate pushes to main and pull requests; releases build from tags in build.yml.
@@ -81,3 +81,19 @@ jobs:
 
       - name: Tests
         run: cargo test --config "patch.crates-io.gpui-pre-windows.path=\"$GPUI_PRE_WINDOWS_PATCHED\""
+
+  macos:
+    name: macOS check
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test
+
+      - name: Check
+        run: cargo check -p app --all-targets
