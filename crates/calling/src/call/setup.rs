@@ -67,6 +67,7 @@ pub(super) struct DriveState {
     pub(super) segmentation_model: Option<&'static str>,
     pub(super) health_sampler: HealthSampler,
     pub(super) out_level: IntervalLevel,
+    pub(super) in_level: StreamLevels,
     pub(super) quality_tracker: QualityTracker,
     pub(super) second: u32,
     pub(super) echo_thread: Option<String>,
@@ -542,6 +543,7 @@ pub(super) async fn prepare(
     let mut segmentation_model: Option<&'static str> = None;
     let mut health_sampler = HealthSampler::default();
     let out_level = IntervalLevel::default();
+    let in_level = StreamLevels::default();
     let mut quality_tracker = QualityTracker::default();
     let mut second = 0u32;
     let echo_thread = thread_id;
@@ -682,6 +684,7 @@ pub(super) async fn prepare(
         segmentation_model,
         health_sampler,
         out_level,
+        in_level,
         quality_tracker,
         second,
         echo_thread,

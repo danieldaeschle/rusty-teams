@@ -10,6 +10,9 @@ pub(super) struct StatsSnapshot {
     pub(super) video_senders: Vec<String>,
     pub(super) audio_level: f64,
     pub(super) local_level: f64,
+    /// `totalAudioEnergy` and `totalSamplesDuration` of each inbound audio stream,
+    /// keyed by its stats id.
+    pub(super) inbound_energy: Vec<(String, SourceEnergy)>,
     /// Sum of `totalAudioEnergy` and `totalSamplesDuration` over the local audio
     /// sources; `None` when the stats hold no local audio source.
     pub(super) local_energy: Option<SourceEnergy>,
@@ -50,16 +53,45 @@ impl IntervalLevel {
     /// The RMS level since the last call, or `snapshot` when there is no earlier
     /// reading to compare or the counters did not grow (stats missing, source restarted).
     pub(super) fn level(&mut self, now: Option<SourceEnergy>, snapshot: f64) -> f64 {
+        self.rms(now).unwrap_or(snapshot)
+    }
+
+    fn rms(&mut self, now: Option<SourceEnergy>) -> Option<f64> {
         let before = std::mem::replace(&mut self.last, now);
-        let (Some(before), Some(now)) = (before, now) else {
-            return snapshot;
-        };
+        let (before, now) = (before?, now?);
         let energy = now.energy - before.energy;
         let duration = now.duration - before.duration;
         if duration <= 0.0 || energy < 0.0 || !energy.is_finite() {
-            return snapshot;
+            return None;
         }
-        (energy / duration).sqrt().clamp(0.0, 1.0)
+        Some((energy / duration).sqrt().clamp(0.0, 1.0))
+    }
+}
+
+/// The receive level over the interval between two report samples: the
+/// [`IntervalLevel`] of each inbound audio stream, the loudest one counts, as
+/// `audioLevel` of the snapshot takes the loudest stream too. Summing the streams
+/// would let a silent stream halve the level of the one that carries speech.
+#[derive(Debug, Default)]
+pub(super) struct StreamLevels {
+    streams: std::collections::HashMap<String, IntervalLevel>,
+}
+
+impl StreamLevels {
+    /// The loudest RMS level since the last call, or `snapshot` when no stream has
+    /// a usable interval (first reading, stats missing, counters restarted).
+    pub(super) fn level(&mut self, now: &[(String, SourceEnergy)], snapshot: f64) -> f64 {
+        self.streams
+            .retain(|id, _| now.iter().any(|(stream, _)| stream == id));
+        now.iter()
+            .filter_map(|(id, energy)| {
+                self.streams
+                    .entry(id.clone())
+                    .or_default()
+                    .rms(Some(*energy))
+            })
+            .reduce(f64::max)
+            .unwrap_or(snapshot)
     }
 }
 
@@ -114,6 +146,13 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
                 snapshot.inbound_packets += inbound.received.packets_received;
                 snapshot.inbound_bytes += inbound.inbound.bytes_received;
                 snapshot.audio_level = snapshot.audio_level.max(inbound.inbound.audio_level);
+                snapshot.inbound_energy.push((
+                    inbound.rtc.id.clone(),
+                    SourceEnergy {
+                        energy: inbound.inbound.total_audio_energy,
+                        duration: inbound.inbound.total_samples_duration,
+                    },
+                ));
             }
             RtcStats::MediaSource(source) if source.source.kind == "audio" => {
                 snapshot.local_level = snapshot.local_level.max(source.audio.audio_level);
@@ -251,7 +290,7 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
 
 #[cfg(test)]
 mod tests {
-    use super::{IntervalLevel, SourceEnergy};
+    use super::{IntervalLevel, SourceEnergy, StreamLevels};
 
     fn reading(energy: f64, duration: f64) -> Option<SourceEnergy> {
         Some(SourceEnergy { energy, duration })
@@ -291,6 +330,55 @@ mod tests {
             "counters restarted"
         );
         let rms = level.level(reading(0.1 + 2.0 * 0.09, 8.0), 0.0);
+        assert!((rms - 0.3).abs() < 1e-9, "{rms}");
+    }
+
+    fn streams(readings: &[(&str, f64, f64)]) -> Vec<(String, SourceEnergy)> {
+        readings
+            .iter()
+            .map(|&(id, energy, duration)| (id.to_owned(), SourceEnergy { energy, duration }))
+            .collect()
+    }
+
+    #[test]
+    fn the_receive_level_is_the_loudest_stream_over_the_interval() {
+        let mut level = StreamLevels::default();
+        let first = streams(&[("a", 0.0, 0.0), ("b", 0.0, 0.0)]);
+        assert_eq!(level.level(&first, 0.0), 0.0);
+        // Stream a spoke at 0.2 for one of two seconds, b stayed silent; the moment is silent.
+        let rms = level.level(&streams(&[("a", 0.2 * 0.2, 2.0), ("b", 0.0, 2.0)]), 0.0);
+        assert!((rms - (0.02_f64).sqrt()).abs() < 1e-9, "{rms}");
+    }
+
+    #[test]
+    fn without_a_usable_receive_interval_the_snapshot_stays() {
+        let mut level = StreamLevels::default();
+        assert_eq!(
+            level.level(&streams(&[("a", 1.0, 4.0)]), 0.25),
+            0.25,
+            "first"
+        );
+        assert_eq!(level.level(&[], 0.5), 0.5, "no inbound audio");
+        assert_eq!(
+            level.level(&streams(&[("a", 1.0, 4.0)]), 0.125),
+            0.125,
+            "after a gap"
+        );
+        assert_eq!(
+            level.level(&streams(&[("a", 1.0, 4.0)]), 0.0625),
+            0.0625,
+            "no time passed"
+        );
+        assert_eq!(
+            level.level(&streams(&[("a", 0.1, 6.0)]), 0.75),
+            0.75,
+            "restarted"
+        );
+        // A new stream has no earlier reading; the one with an interval counts.
+        let rms = level.level(
+            &streams(&[("a", 0.1 + 2.0 * 0.09, 8.0), ("c", 5.0, 1.0)]),
+            0.0,
+        );
         assert!((rms - 0.3).abs() < 1e-9, "{rms}");
     }
 }

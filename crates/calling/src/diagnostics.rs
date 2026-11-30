@@ -26,6 +26,8 @@ pub struct SdpSummary {
 pub struct StatsSample {
     pub audio_in_packets: u64,
     pub audio_out_packets: u64,
+    /// RMS receive level (0..1) over the interval since the previous sample, of the
+    /// loudest inbound audio stream; the momentary level when the counters are missing.
     pub audio_in_level: f64,
     /// RMS send level (0..1) over the interval since the previous sample, from the
     /// audio source's energy counters; the momentary level when they are missing.
