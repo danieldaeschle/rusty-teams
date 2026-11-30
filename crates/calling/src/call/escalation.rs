@@ -28,6 +28,12 @@ pub(super) fn camera_may_start(pending: bool, next_is_some: bool, possible: bool
     pending && !next_is_some && possible
 }
 
+/// A queued camera start holds only while its preview runs. When the button went off
+/// (preview failed or stopped), nothing may start later.
+pub(super) fn queued_camera_holds(pending: bool, previewing: bool) -> bool {
+    pending && previewing
+}
+
 /// A camera turned on before media is connected, or while a peer escalation runs,
 /// waits in `start_camera_pending` like a video call's start camera.
 pub(super) fn camera_waits(on: bool, remote_set: bool, next_is_some: bool) -> bool {

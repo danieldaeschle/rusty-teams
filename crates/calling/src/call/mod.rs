@@ -1011,7 +1011,9 @@ async fn drive(
     if meeting_chat.is_none() {
         meeting_chat = people_thread;
     }
-    let mut start_camera_pending = options.start_camera;
+    // A failed setup preview leaves the button off, so the video call queues nothing.
+    let mut start_camera_pending =
+        queued_camera_holds(options.start_camera, local_video.camera_previewing());
     let mut share_pending: Option<ShareSource> = None;
     let mut portal_pending: Option<ShareKind> = None;
     let mut glare_resend: Option<GlareResend> = None;
@@ -1022,6 +1024,9 @@ async fn drive(
     let mut echo_add_pending = false;
     loop {
         let possible = video_possible(remote_set, layout, negotiator.path());
+        // Whatever stopped the preview also turned the button off: drop the queued start.
+        start_camera_pending =
+            queued_camera_holds(start_camera_pending, local_video.camera_previewing());
         if camera_may_start(start_camera_pending, next.is_some(), possible) {
             start_camera_pending = false;
             control.defer(CallCommand::SetCamera(true));
@@ -1962,8 +1967,6 @@ async fn drive(
                             pending.session.peer.close();
                             negotiator.escalation_failed();
                             settle_failed_escalation(pending.offered.is_none(), layout, &mut negotiator, &mut deferred_changes, &mut local_video, control);
-                            // A dropped preview takes its queued start with it.
-                            start_camera_pending &= local_video.camera_previewing();
                             timeline.record("escalation failed", "retarget rejected, staying on the old peer connection");
                         }
                     }
@@ -2080,8 +2083,6 @@ async fn drive(
                     if let Some(pending) = next.take() {
                         pending.session.peer.close();
                         settle_failed_escalation(pending.offered.is_none(), layout, &mut negotiator, &mut deferred_changes, &mut local_video, control);
-                        // A dropped preview takes its queued start with it.
-                        start_camera_pending &= local_video.camera_previewing();
                     }
                     timeline.record("escalation failed", "new peer connection failed, staying on the old one");
                 }
@@ -3234,6 +3235,25 @@ mod tests {
         // Not waiting: the camera line branches set the button.
         assert_eq!(waiting_camera_button(false, true), None);
         assert_eq!(waiting_camera_button(false, false), None);
+    }
+
+    #[test]
+    fn a_queued_camera_starts_only_while_its_preview_runs() {
+        // A video call with a running preview starts its camera once media is connected.
+        assert!(camera_may_start(
+            queued_camera_holds(true, true),
+            false,
+            true
+        ));
+        // The preview stopped (device change failed) or never ran (setup preview failed):
+        // the button shows off, so nothing is queued and nothing starts.
+        assert!(!queued_camera_holds(true, false));
+        assert!(!camera_may_start(
+            queued_camera_holds(true, false),
+            false,
+            true
+        ));
+        assert!(!queued_camera_holds(false, true));
     }
 
     #[test]
