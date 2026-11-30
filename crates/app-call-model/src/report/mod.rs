@@ -1,5 +1,6 @@
 mod common_words;
 mod document;
+mod finish;
 mod markdown;
 pub mod scrub;
 mod series;
@@ -17,6 +18,7 @@ use calling::{
 use chrono::{DateTime, Utc};
 
 pub use document::Document;
+pub use finish::{MISSING_DIAGNOSTICS_NOTICE, REPORT_FALLBACK, ReportFinish, ReportStep};
 pub use storage::{report_directory, save_report};
 pub use web_shadow::WebShadow;
 

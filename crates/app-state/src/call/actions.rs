@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use app_base::ui_locale::localize_notice;
@@ -23,8 +26,8 @@ use super::mic::save_mic;
 use super::model::{ActiveCall, CallKind, CallModel, ConsultTransfer, ended_notice};
 use super::prejoin::{DemoMeeting, MeetingJoin};
 use super::report::{
-    CallRecorder, OwnIdentity, SETTING_META_KEY, SharedRecorder, report_directory, save_report,
-    shared,
+    CallRecorder, MISSING_DIAGNOSTICS_NOTICE, OwnIdentity, REPORT_FALLBACK, ReportFinish,
+    ReportStep, SETTING_META_KEY, SharedRecorder, save_report, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
 use super::target::{is_echo_chat, is_organizer, plan_for_chat};
@@ -51,6 +54,39 @@ pub const SHARE_SOUND_META_KEY: &str = "call_share_sound";
 const CAMERA_META_KEY: &str = "call_camera";
 const VIDEO_QUALITY_META_KEY: &str = "call_video_quality";
 const INPUT_META_KEY: &str = "call_input";
+
+/// The real report folder for the app. Tests of this crate get a temporary folder,
+/// so a test call never lands among the user's reports.
+#[cfg(not(test))]
+pub(crate) fn default_report_directory() -> PathBuf {
+    super::report::report_directory()
+}
+
+#[cfg(test)]
+pub(crate) fn default_report_directory() -> PathBuf {
+    std::env::temp_dir().join("rusty-teams-test-call-reports")
+}
+
+async fn write_call_report(
+    report: &SharedRecorder,
+    directory: &Path,
+    this: WeakEntity<AppState>,
+    cx: &mut AsyncApp,
+) {
+    let recorder = report.borrow().clone();
+    let directory = directory.to_path_buf();
+    let saved = cx
+        .background_executor()
+        .spawn(async move { save_report(&directory, &recorder.document()) })
+        .await;
+    match saved {
+        Ok(saved) => {
+            let _ = this.update(cx, |state, cx| state.report_saved(saved.json, cx));
+        }
+        Err(error) => log::warn!("call test report not saved: {error}"),
+    }
+}
+
 pub fn apply_sound_output(choice: &DeviceChoice) {
     let device_key = match choice {
         DeviceChoice::SystemDefault => None,
@@ -415,36 +451,60 @@ impl AppState {
         report: Option<SharedRecorder>,
         cx: &mut Context<Self>,
     ) {
+        let finish = Rc::new(RefCell::new(ReportFinish::default()));
+        let directory = self.call_report_dir.clone();
         cx.spawn(async move |this, cx| {
             while let Some(update) = updates.recv().await {
-                if let Some(report) = &report {
-                    report.borrow_mut().observe(&update);
-                }
+                let step = match &report {
+                    Some(report) => {
+                        report.borrow_mut().observe(&update);
+                        finish.borrow_mut().observe(&update)
+                    }
+                    None => ReportStep::Wait,
+                };
                 let alive =
                     this.update(cx, |state, cx| state.apply_call_update(call_id, update, cx));
                 if alive.is_err() {
                     return;
+                }
+                match (step, &report) {
+                    (ReportStep::Write, Some(report)) => {
+                        write_call_report(report, &directory, this.clone(), cx).await;
+                    }
+                    (ReportStep::StartFallback, Some(report)) => {
+                        let (report, finish, directory, this) = (
+                            report.clone(),
+                            finish.clone(),
+                            directory.clone(),
+                            this.clone(),
+                        );
+                        cx.spawn(async move |cx| {
+                            cx.background_executor().timer(REPORT_FALLBACK).await;
+                            if finish.borrow_mut().fallback_elapsed() != ReportStep::Write {
+                                return;
+                            }
+                            report.borrow_mut().observe(&CallUpdate::Notice(
+                                MISSING_DIAGNOSTICS_NOTICE.to_owned(),
+                            ));
+                            write_call_report(&report, &directory, this, cx).await;
+                        })
+                        .detach();
+                    }
+                    _ => {}
                 }
             }
             let _ = this.update(cx, |state, cx| state.end_orphaned_call(call_id, cx));
             let Some(report) = report else {
                 return;
             };
+            if finish.borrow_mut().channel_closed() != ReportStep::Write {
+                return;
+            }
             let reason = EndReason::Failed("The call stopped unexpectedly".to_owned());
             report
                 .borrow_mut()
                 .observe(&CallUpdate::State(CallState::Ended { reason }));
-            let recorder = report.borrow().clone();
-            let saved = cx
-                .background_executor()
-                .spawn(async move { save_report(&report_directory(), &recorder.document()) })
-                .await;
-            match saved {
-                Ok(saved) => {
-                    let _ = this.update(cx, |state, cx| state.report_saved(saved.json, cx));
-                }
-                Err(error) => log::warn!("call test report not saved: {error}"),
-            }
+            write_call_report(&report, &directory, this, cx).await;
         })
         .detach();
         cx.spawn(async move |this, cx| {
@@ -1528,10 +1588,11 @@ mod tests {
     };
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::{ChatRecord, MemberRecord, Store};
+    use tempfile::TempDir;
 
     use super::{
-        ActiveCall, CallModel, load_camera, load_camera_effects, load_input, load_output,
-        load_video_quality,
+        ActiveCall, CallModel, REPORT_FALLBACK, load_camera, load_camera_effects, load_input,
+        load_output, load_video_quality,
     };
     use crate::app_state::{AppEvent, AppState, Mode, Selection};
     use crate::call::TransferCandidate;
@@ -1746,6 +1807,126 @@ mod tests {
             cx.update(|cx| reopened.read(cx).call_output.clone()),
             DeviceChoice::Device("headset".into())
         );
+    }
+
+    fn app_with_report(cx: &mut TestAppContext) -> (Entity<AppState>, CallControl, TempDir) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let directory = TempDir::new().unwrap();
+        let (handle, control) = call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call_report_dir = directory.path().to_path_buf();
+                state.begin_call(handle, CallModel::test(), None, cx)
+            })
+        });
+        (app, control, directory)
+    }
+
+    fn reports(directory: &TempDir) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(directory.path())
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.ends_with(".json"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    fn end_call(control: &CallControl) {
+        control.send(CallUpdate::State(CallState::Ended {
+            reason: EndReason::LocalHangup,
+        }));
+    }
+
+    fn send_diagnostics(control: &CallControl) {
+        control.send(CallUpdate::Diagnostics(Box::default()));
+    }
+
+    #[gpui_kit::test]
+    fn the_report_is_written_on_diagnostics_while_a_sender_is_still_alive(cx: &mut TestAppContext) {
+        let (_app, control, directory) = app_with_report(cx);
+        end_call(&control);
+        cx.run_until_parked();
+        assert!(reports(&directory).is_empty());
+        send_diagnostics(&control);
+        cx.run_until_parked();
+        assert_eq!(reports(&directory).len(), 1);
+        drop(control);
+    }
+
+    #[gpui_kit::test]
+    fn the_report_is_written_ten_seconds_after_the_end_without_diagnostics(
+        cx: &mut TestAppContext,
+    ) {
+        let (_app, control, directory) = app_with_report(cx);
+        end_call(&control);
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(REPORT_FALLBACK - Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(reports(&directory).is_empty());
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        let written = reports(&directory);
+        assert_eq!(written.len(), 1);
+        let json = std::fs::read_to_string(directory.path().join(&written[0])).unwrap();
+        assert!(json.contains("did not arrive within 10 s"));
+        drop(control);
+    }
+
+    #[gpui_kit::test]
+    fn a_finished_report_is_never_written_twice(cx: &mut TestAppContext) {
+        let (app, control, directory) = app_with_report(cx);
+        end_call(&control);
+        send_diagnostics(&control);
+        cx.run_until_parked();
+        cx.executor().advance_clock(REPORT_FALLBACK * 2);
+        cx.run_until_parked();
+        send_diagnostics(&control);
+        drop(control);
+        cx.update(|cx| app.update(cx, |state, _| state.call = None));
+        cx.run_until_parked();
+        assert_eq!(reports(&directory).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn late_diagnostics_after_the_fallback_do_not_write_again(cx: &mut TestAppContext) {
+        let (app, control, directory) = app_with_report(cx);
+        end_call(&control);
+        cx.run_until_parked();
+        cx.executor().advance_clock(REPORT_FALLBACK);
+        cx.run_until_parked();
+        send_diagnostics(&control);
+        drop(control);
+        cx.update(|cx| app.update(cx, |state, _| state.call = None));
+        cx.run_until_parked();
+        assert_eq!(reports(&directory).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_call_whose_engine_stops_without_an_end_still_gets_a_report(cx: &mut TestAppContext) {
+        let (app, control, directory) = app_with_report(cx);
+        drop(control);
+        cx.update(|cx| app.update(cx, |state, _| state.call = None));
+        cx.run_until_parked();
+        let written = reports(&directory);
+        assert_eq!(written.len(), 1);
+        let json = std::fs::read_to_string(directory.path().join(&written[0])).unwrap();
+        assert!(json.contains("The call stopped unexpectedly"));
+    }
+
+    #[test]
+    fn tests_of_this_crate_never_use_the_real_report_folder() {
+        assert_ne!(
+            super::default_report_directory(),
+            crate::call::report::report_directory()
+        );
+        assert!(super::default_report_directory().starts_with(std::env::temp_dir()));
     }
 
     #[gpui_kit::test]
