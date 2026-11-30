@@ -491,6 +491,28 @@ mod internal {
         }
     }
 
+    /// rusty-teams patch: the range `set_all` takes among the matches of
+    /// every format of the size, in device order. A top match wins over a
+    /// bottom match, and a bottom match over a rate inside a range; among
+    /// equal matches the first wins. Taking the first top or bottom match
+    /// let a bottom match of an earlier format pick another device format
+    /// than a top match of a later one.
+    pub(crate) fn best_rate_match<T>(
+        matches: impl IntoIterator<Item = (T, RateInRange)>,
+    ) -> Option<(T, RateInRange)> {
+        fn rank(how: RateInRange) -> u8 {
+            match how {
+                RateInRange::Max => 2,
+                RateInRange::Min => 1,
+                RateInRange::Between => 0,
+            }
+        }
+        matches.into_iter().fold(None, |best, (item, how)| match best {
+            Some((_, kept)) if rank(kept) >= rank(how) => best,
+            _ => Some((item, how)),
+        })
+    }
+
     /// rusty-teams patch: whether the new frame duration `new` is longer than
     /// the device's current maximum duration, so the maximum must be set
     /// first (min duration <= max duration at every step).
@@ -1267,11 +1289,11 @@ mod internal {
             // another format of the same size, which AVFoundation rejects
             // with an exception.
             // rusty-teams patch: a rate matches the top or the bottom of a
-            // range (both are listed), or lies inside it. Upstream matched
-            // only the top, so a 30..60 range rejected 30. A top or bottom
-            // match of any format wins over an inside match.
-            let mut exact: Option<(*mut Object, *mut Object, RateInRange)> = None;
-            let mut inside: Option<(*mut Object, *mut Object, RateInRange)> = None;
+            // range, or lies inside it. Upstream matched only the top, so a
+            // 30..60 range rejected 30. Every format of the size is looked
+            // at: a top match of any format wins over a bottom match, a
+            // bottom match over an inside match (`best_rate_match`).
+            let mut matches: Vec<((*mut Object, *mut Object), RateInRange)> = Vec::new();
             for format in format_list {
                 let format_desc_ref: CMFormatDescriptionRef =
                     unsafe { msg_send![format.internal, performSelector: format_description_sel] };
@@ -1283,27 +1305,15 @@ mod internal {
                     for range in ns_arr_to_vec::<AVFrameRateRange>(unsafe {
                         msg_send![format.internal, videoSupportedFrameRateRanges]
                     }) {
-                        match rate_in_range(descriptor.frame_rate(), range.min(), range.max()) {
-                            Some(RateInRange::Between) => {
-                                if inside.is_none() {
-                                    inside =
-                                        Some((format.internal, range.inner, RateInRange::Between));
-                                }
-                            }
-                            Some(how) => {
-                                if exact.is_none() {
-                                    exact = Some((format.internal, range.inner, how));
-                                }
-                            }
-                            None => {}
+                        if let Some(how) =
+                            rate_in_range(descriptor.frame_rate(), range.min(), range.max())
+                        {
+                            matches.push(((format.internal, range.inner), how));
                         }
                     }
                 }
-                if exact.is_some() {
-                    break;
-                }
             }
-            let Some((selected_format, selected_range, how)) = exact.or(inside) else {
+            let Some(((selected_format, selected_range), how)) = best_rate_match(matches) else {
                 return Err(NokhwaError::SetPropertyError {
                     property: "CameraFormat".to_string(),
                     value: descriptor.to_string(),
@@ -2724,7 +2734,7 @@ pub use crate::internal::*;
 #[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
 mod tests {
     use crate::internal::{
-        active_rate, locked_bytes, longer_than, pack_yuyv, rate_in_range, rate_of_duration,
+        active_rate, best_rate_match, locked_bytes, longer_than, pack_yuyv, rate_in_range, rate_of_duration,
         raw_fcc_to_frameformat, rounded_rate, RateInRange,
     };
     use nokhwa_core::types::FrameFormat;
@@ -2773,6 +2783,28 @@ mod tests {
         assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(0, 30_000)), 60);
         assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 0)), 60);
         assert_eq!(active_rate(&[], None), 0);
+    }
+
+    #[test]
+    fn a_top_match_of_a_later_format_wins_over_a_bottom_match() {
+        // Format 0 has 30..60 (bottom match), format 1 has 15..30 (top match).
+        let matches = [(0, RateInRange::Min), (1, RateInRange::Max)];
+        assert_eq!(best_rate_match(matches), Some((1, RateInRange::Max)));
+    }
+
+    #[test]
+    fn a_bottom_match_wins_over_a_rate_inside_a_range() {
+        let matches = [(0, RateInRange::Between), (1, RateInRange::Min)];
+        assert_eq!(best_rate_match(matches), Some((1, RateInRange::Min)));
+        let matches = [(0, RateInRange::Between), (1, RateInRange::Between)];
+        assert_eq!(best_rate_match(matches), Some((0, RateInRange::Between)));
+    }
+
+    #[test]
+    fn the_first_of_equal_matches_wins() {
+        let matches = [(0, RateInRange::Max), (1, RateInRange::Max), (2, RateInRange::Min)];
+        assert_eq!(best_rate_match(matches), Some((0, RateInRange::Max)));
+        assert_eq!(best_rate_match(std::iter::empty::<(u8, RateInRange)>()), None);
     }
 
     #[test]
