@@ -21,6 +21,8 @@ pub type Engine = SyncEngine<Graph>;
 
 const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
+/// Personal accounts stay on the stop message. A later work sign-in in the same browser is picked up without a restart, and without the 8s sign-in loop.
+const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const PINS_INTERVAL: Duration = Duration::from_secs(90);
@@ -45,7 +47,7 @@ pub enum ConnectionState {
     NoBrowser,
     NoAppTab,
     LoginRequired,
-    /// Work Teams refused a personal Microsoft account (e.g. AADSTS9002332). Do not re-prompt sign-in.
+    /// Work Teams refused a personal Microsoft account (e.g. AADSTS9002332). Do not re-prompt sign-in; retry about once a minute.
     UnsupportedAccount,
     Failed(String),
 }
@@ -140,6 +142,14 @@ pub fn classify_core_error(error: &teams_core::Error) -> ConnectionState {
     }
 }
 
+/// How long to wait before the next connect or refresh after `state`.
+fn retry_after(state: &ConnectionState) -> Duration {
+    match state {
+        ConnectionState::UnsupportedAccount => UNSUPPORTED_RETRY,
+        _ => CONNECT_RETRY,
+    }
+}
+
 fn refresh_refused(error: &teams_core::Error) -> bool {
     matches!(error, teams_core::Error::Graph(graph::Error::Session(inner)) if inner.refresh_refused())
 }
@@ -206,14 +216,10 @@ async fn supervise(
             Ok(session) => break session,
             Err(error) => {
                 let state = classify_session_error(&error);
-                let stop = matches!(state, ConnectionState::UnsupportedAccount);
+                let wait = retry_after(&state);
                 let _ = events.send(BackendEvent::Connection(state));
-                if stop {
-                    // Personal MSA on the work path: do not reopen login or retry IC3 forever.
-                    std::future::pending::<()>().await;
-                } else {
-                    tokio::time::sleep(CONNECT_RETRY).await;
-                }
+                // UnsupportedAccount waits a minute: no sign-in loop, and a work account in the same browser is picked up.
+                tokio::time::sleep(wait).await;
             }
         }
     };
@@ -421,12 +427,9 @@ async fn refresh_loop(
                     continue;
                 }
                 let state = classify_core_error(&error);
-                let stop = matches!(state, ConnectionState::UnsupportedAccount);
+                let wait = retry_after(&state);
                 let _ = events.send(BackendEvent::Connection(state));
-                if stop {
-                    return;
-                }
-                tokio::time::sleep(CONNECT_RETRY).await;
+                tokio::time::sleep(wait).await;
             }
         }
     }
@@ -744,6 +747,8 @@ async fn pins_loop(session: Session, events: EventSender) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn event(kind: EventKind, conversation: Option<&str>, message: Option<&str>) -> MessageEvent {
@@ -850,6 +855,22 @@ mod tests {
             ConnectionState::UnsupportedAccount
         );
         assert_eq!(live_state_for(StatusKind::Connected), LiveState::Live);
+    }
+
+    #[test]
+    fn a_personal_account_retries_slowly_and_other_failures_keep_the_short_wait() {
+        assert_eq!(
+            retry_after(&ConnectionState::UnsupportedAccount),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            retry_after(&ConnectionState::LoginRequired),
+            Duration::from_secs(8)
+        );
+        assert_eq!(
+            retry_after(&ConnectionState::Failed("down".into())),
+            Duration::from_secs(8)
+        );
     }
 
     #[test]

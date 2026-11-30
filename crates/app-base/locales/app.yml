@@ -1827,8 +1827,8 @@ auth:
       en: Cannot reach Teams, trying again
       de: Teams nicht erreichbar, erneuter Versuch
     personal_account_unsupported:
-      en: Personal Microsoft accounts are not supported yet. Sign in with a work or school account.
-      de: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an.
+      en: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+      de: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an. Die App prüft etwa einmal pro Minute erneut.
   banner:
     connecting:
       en: Connecting...
@@ -1846,8 +1846,8 @@ auth:
       en: "Back to %{name}"
       de: "Zurück zu %{name}"
     personal_account_unsupported:
-      en: Personal Microsoft accounts are not supported yet. Sign in with a work or school account.
-      de: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an.
+      en: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+      de: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an. Die App prüft etwa einmal pro Minute erneut.
     live_unavailable:
       en: Live updates unavailable
       de: Live-Updates nicht verfügbar
