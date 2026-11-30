@@ -300,7 +300,7 @@ pub struct CallModel {
     pub camera: DeviceChoice,
     pub local_share: Option<String>,
     pub share_picker: SharePicker,
-    pub share_kind: Option<ShareKind>,
+    pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
     pub last_sample: Option<StatsSample>,
@@ -372,7 +372,7 @@ impl CallModel {
             camera: DeviceChoice::SystemDefault,
             local_share: None,
             share_picker: SharePicker::List,
-            share_kind: None,
+            local_share_source: None,
             share_sources: Vec::new(),
             share_thumbnails: Vec::new(),
             last_sample: None,
@@ -506,14 +506,14 @@ impl CallModel {
             CallUpdate::VideoReady | CallUpdate::VideoStopped(_) | CallUpdate::Notice(_) => {}
             CallUpdate::Camera(on) => self.camera_on = on,
             CallUpdate::Cameras(cameras) => self.cameras = cameras,
-            CallUpdate::LocalShare(label) => {
-                if label.is_none() {
+            CallUpdate::LocalShare(source) => {
+                if source.is_none() {
                     self.share_sound = false;
                 }
-                self.local_share = label;
+                self.local_share = source.as_ref().map(ShareSource::label);
+                self.local_share_source = source;
             }
             CallUpdate::SharePicker(picker) => self.share_picker = picker,
-            CallUpdate::ShareKind(kind) => self.share_kind = kind,
             CallUpdate::ShareSources(sources) => {
                 self.share_thumbnails
                     .retain(|(source, _)| sources.contains(source));
@@ -1971,11 +1971,14 @@ mod tests {
     #[test]
     fn computer_sound_follows_the_share() {
         let mut model = connected_model();
-        model.apply(CallUpdate::LocalShare(Some("Screen".into())));
+        let selected = calling::ShareSource { id: 2, kind: calling::ShareKind::Screen, title: String::new() };
+        model.apply(CallUpdate::LocalShare(Some(selected.clone())));
+        assert_eq!(model.local_share_source.as_ref(), Some(&selected));
         model.apply(CallUpdate::ShareSound(true));
         assert!(model.share_sound);
         model.apply(CallUpdate::LocalShare(None));
         assert!(!model.share_sound);
+        assert!(model.local_share_source.is_none());
     }
 
     #[test]

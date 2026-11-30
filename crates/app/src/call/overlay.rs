@@ -61,7 +61,6 @@ impl Placed {
         if self.rect == Some(rect) {
             return;
         }
-        self.rect = Some(rect);
         let Some(native) = self.native else {
             return;
         };
@@ -70,6 +69,16 @@ impl Placed {
                 platform::place_rect(native, rect.left, rect.top, rect.width(), rect.height())
             }
             None => platform::place(native, rect.left, rect.top, rect.width(), rect.height()),
+        }
+        // A mixed-DPI monitor transition can resize the native window during SetWindowPos.
+        // Retry on the next layout pass until the actual frame matches the requested frame.
+        #[cfg(windows)]
+        {
+            self.rect = platform::window_rect(native).filter(|actual| *actual == rect);
+        }
+        #[cfg(not(windows))]
+        {
+            self.rect = Some(rect);
         }
         // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
         self.handle
@@ -451,20 +460,8 @@ impl CallWindows {
 
     fn local_share(&self, cx: &App) -> Option<Option<ShareSource>> {
         let model = &self.app.read(cx).call.as_ref()?.model;
-        let label = model.local_share.as_ref()?;
-        if let Some(source) = model
-            .share_sources
-            .iter()
-            .find(|source| &source.label() == label)
-            .cloned()
-        {
-            return Some(Some(source));
-        }
-        Some(model.share_kind.map(|kind| ShareSource {
-            id: 0,
-            kind,
-            title: label.clone(),
-        }))
+        model.local_share.as_ref()?;
+        Some(model.local_share_source.clone())
     }
 
     fn portal_picker(&self, cx: &App) -> bool {
@@ -766,6 +763,12 @@ impl CallWindows {
     ) {
         match self.windows.get_mut(&role) {
             Some(placed) => {
+                #[cfg(windows)]
+                if matches!(role, Role::Border(_)) && placed.rect == Some(rect)
+                    && placed.native.and_then(platform::window_rect) != Some(rect)
+                {
+                    placed.rect = None;
+                }
                 if placed.rect.is_none() || follow && placed.rect != Some(rect) {
                     placed.place(rect, cx);
                 }

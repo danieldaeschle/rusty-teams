@@ -52,6 +52,17 @@ fn capturer(kind: ShareKind) -> Option<DesktopCapturer> {
     DesktopCapturer::new(options)
 }
 
+#[cfg(windows)]
+fn selectable_window(id: u64) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+
+    let style = unsafe { GetWindowLongPtrW(HWND(id as usize as *mut _), GWL_EXSTYLE) };
+    style & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize == 0
+}
+
 fn sources_of(kind: ShareKind) -> Vec<(ShareSource, CaptureSource)> {
     let Some(capturer) = capturer(kind) else {
         return Vec::new();
@@ -59,6 +70,13 @@ fn sources_of(kind: ShareKind) -> Vec<(ShareSource, CaptureSource)> {
     capturer
         .get_source_list()
         .into_iter()
+        .filter(|_source| {
+            #[cfg(windows)]
+            if kind == ShareKind::Window {
+                return selectable_window(_source.id());
+            }
+            true
+        })
         .map(|source| {
             (
                 ShareSource {

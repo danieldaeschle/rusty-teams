@@ -67,7 +67,7 @@ pub const NO_CAMERA_HINT: &str = "No camera found";
 pub const NO_SHARE_HINT: &str = "Sharing starts once the call is connected";
 pub const NO_WINDOWS_HINT: &str = "No windows found";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
-const MAX_WINDOW_ITEMS: usize = 12;
+const SHARE_MENU_MAX_HEIGHT: f32 = 460.;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
@@ -663,6 +663,8 @@ fn share_items(
 ) -> PopupMenu {
     let mut popup = popup
         .min_w(px(SHARE_MENU_WIDTH))
+        .max_h(px(SHARE_MENU_MAX_HEIGHT))
+        .scrollable(true)
         .item(sound_switch_item(app, options.sound))
         .item(motion_switch_item(app, options.motion))
         .item(standout_switch_item(app, options.standout, model.camera_on))
@@ -712,7 +714,7 @@ fn share_items(
     if windows.is_empty() {
         return popup.item(PopupMenuItem::new(NO_WINDOWS_HINT).disabled(true));
     }
-    for source in windows.into_iter().take(MAX_WINDOW_ITEMS) {
+    for source in windows {
         let label = source.label();
         let thumbnail = model.share_thumbnail(source);
         let source = source.clone();
