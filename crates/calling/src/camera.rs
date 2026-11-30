@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use libwebrtc::native::yuv_helper::{abgr_to_i420, nv12_to_i420, yuy2_to_i420};
@@ -930,6 +930,25 @@ pub fn start_camera(
     )
 }
 
+/// Hands the check to `checked` unless the capture was stopped. The stop
+/// flag is read while the slot is held, so a check that has not started
+/// when the capture stops never runs: a stale capture thread sends no
+/// camera list and writes no report line.
+fn report_check(
+    checked: &StopSlot<Option<impl FnOnce(CameraCheck)>>,
+    stop: &AtomicBool,
+    check: CameraCheck,
+) {
+    checked.with(|slot| {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(checked) = slot.take() {
+            checked(check);
+        }
+    });
+}
+
 /// `start_camera` with the camera list query passed in. The query runs on
 /// the capture thread, so the caller (the UI thread for a preview) never
 /// waits for a driver.
@@ -950,7 +969,7 @@ fn start_camera_with(
     // hub) or the failure report (and the update channel) alive.
     let deliver = StopSlot::new(deliver);
     let failed = StopSlot::new(failed);
-    let checked = StopSlot::new(checked);
+    let checked = StopSlot::new(Some(checked));
     let (thread_deliver, thread_failed) = (deliver.clone(), failed.clone());
     let thread_checked = checked.clone();
     let fail = move |reason: String| {
@@ -966,12 +985,10 @@ fn start_camera_with(
             masked,
             check,
         } = resolve_from(&choice, query_infos());
+        report_check(&thread_checked, &stop, check);
         if stop.load(Ordering::SeqCst) {
             // Replaced or stopped while listing: the camera stays closed.
             return;
-        }
-        if let Some(checked) = thread_checked.take() {
-            checked(check);
         }
         let (mut camera, label) = match open_camera(index.clone(), quality) {
             Ok(opened) => opened,
@@ -1281,6 +1298,38 @@ mod tests {
         // Stopped while listing: the thread must not open the camera.
         drop(capture);
         let _ = release.send(());
+    }
+
+    #[test]
+    fn a_stopped_capture_does_not_report_its_check() {
+        use std::sync::atomic::AtomicUsize;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let check = || CameraCheck {
+            saved_missing: true,
+            cameras: vec![device("0x8020000005ac8514")],
+        };
+        let counting = |calls: &Arc<AtomicUsize>| {
+            let calls = calls.clone();
+            StopSlot::new(Some(move |_: CameraCheck| {
+                calls.fetch_add(1, Ordering::SeqCst);
+            }))
+        };
+        // Stopped, but the slot is not released yet: the race between the
+        // stop flag and the release.
+        let stopped = AtomicBool::new(true);
+        report_check(&counting(&calls), &stopped, check());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // Released: nothing runs either.
+        let released = counting(&calls);
+        released.release();
+        report_check(&released, &AtomicBool::new(false), check());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // Running: the check runs once.
+        let running = counting(&calls);
+        let not_stopped = AtomicBool::new(false);
+        report_check(&running, &not_stopped, check());
+        report_check(&running, &not_stopped, check());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
