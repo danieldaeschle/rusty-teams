@@ -43,6 +43,21 @@ struct QuitPhase(Phase);
 
 impl Global for QuitPhase {}
 
+/// The window that shows the open question.
+struct QuitDialog(AnyWindowHandle);
+
+impl Global for QuitDialog {}
+
+/// Which window shows the question: the one in front when it is a normal app window
+/// (main, call or pop-out), else the main window. `active` carries whether the window
+/// can be minimized; toasts and call overlays cannot and never get the dialog.
+fn dialog_window<W: Copy>(active: Option<(W, bool)>, main: Option<W>) -> Option<W> {
+    match active {
+        Some((window, true)) => Some(window),
+        _ => main,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     QuitNow,
@@ -123,14 +138,14 @@ pub fn would_ask(cx: &App) -> bool {
     current_step(cx) != Step::QuitNow
 }
 
-/// Quits, or during a call shows the question in the main window first. Deferred,
+/// Quits, or during a call shows the question first: in the window in front, or in
+/// the main window when no app window is in front (tray). Deferred,
 /// so it runs outside the update of the window the request came from.
 pub fn request(cx: &mut App) {
     cx.defer(request_now);
 }
 
 fn request_now(cx: &mut App) {
-    // The dialog goes away without a callback when its window closes into the tray.
     if phase(cx) == Phase::Asking && !dialog_open(cx) {
         set_phase(Phase::Idle, cx);
     }
@@ -142,16 +157,54 @@ fn request_now(cx: &mut App) {
                 return;
             };
             set_phase(Phase::Asking, cx);
-            crate::main_window::show(cx);
-            cx.defer(move |cx| ask(state, cx));
+            let main = crate::main_window::current(cx);
+            match dialog_window(active_window(cx), main) {
+                Some(window) if Some(window) != main => {
+                    cx.defer(move |cx| ask(state, Some(window), cx));
+                }
+                // The main window may be closed into the tray: open it first.
+                _ => {
+                    crate::main_window::show(cx);
+                    cx.defer(move |cx| {
+                        let main = crate::main_window::current(cx);
+                        ask(state, main, cx);
+                    });
+                }
+            }
         }
-        Step::ShowDialog => crate::main_window::show(cx),
+        Step::ShowDialog => show_dialog_window(cx),
         Step::Wait => {}
     }
 }
 
+/// The window in front and whether it is a normal (minimizable) app window.
+fn active_window(cx: &mut App) -> Option<(AnyWindowHandle, bool)> {
+    let window = cx.active_window()?;
+    window
+        .update(cx, |_, window, _| window.is_minimizable())
+        .ok()
+        .map(|normal| (window, normal))
+}
+
+fn dialog_window_handle(cx: &App) -> Option<AnyWindowHandle> {
+    cx.try_global::<QuitDialog>().map(|dialog| dialog.0)
+}
+
+fn show_dialog_window(cx: &mut App) {
+    match dialog_window_handle(cx) {
+        Some(window) if Some(window) != crate::main_window::current(cx) => {
+            window
+                .update(cx, |_, window, _| window.activate_window())
+                .ok();
+        }
+        _ => crate::main_window::show(cx),
+    }
+}
+
+/// Whether the question is still on screen. It goes away without a callback when its
+/// window closes (into the tray, or a call window when the call ends).
 fn dialog_open(cx: &mut App) -> bool {
-    crate::main_window::current(cx)
+    dialog_window_handle(cx)
         .and_then(|window| {
             window
                 .update(cx, |_, window, cx| window.has_active_dialog(cx))
@@ -160,11 +213,12 @@ fn dialog_open(cx: &mut App) -> bool {
         .unwrap_or(false)
 }
 
-fn ask(state: Entity<AppState>, cx: &mut App) {
-    let Some(window) = crate::main_window::current(cx) else {
+fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
+    let Some(window) = window else {
         set_phase(Phase::Idle, cx);
         return;
     };
+    cx.set_global(QuitDialog(window));
     let prompt = Prompt::new();
     let opened = window.update(cx, move |_, window, cx| {
         window.open_dialog(cx, move |dialog: Dialog, _, cx| {
@@ -262,7 +316,20 @@ fn hang_up_and_quit(state: Entity<AppState>, cx: &mut App) {
 mod tests {
     use store::Store;
 
-    use super::{Phase, Prompt, Step, load_confirm, save_confirm, step};
+    use super::{Phase, Prompt, Step, dialog_window, load_confirm, save_confirm, step};
+
+    #[test]
+    fn the_question_shows_in_the_window_in_front() {
+        const MAIN: u8 = 1;
+        const CALL: u8 = 2;
+        const TOAST: u8 = 3;
+        assert_eq!(dialog_window(Some((CALL, true)), Some(MAIN)), Some(CALL));
+        assert_eq!(dialog_window(Some((MAIN, true)), Some(MAIN)), Some(MAIN));
+        assert_eq!(dialog_window(Some((TOAST, false)), Some(MAIN)), Some(MAIN));
+        assert_eq!(dialog_window(None, Some(MAIN)), Some(MAIN));
+        assert_eq!(dialog_window(Some((CALL, true)), None), Some(CALL));
+        assert_eq!(dialog_window::<u8>(None, None), None);
+    }
 
     #[test]
     fn asks_only_during_a_call_with_the_setting_on() {
