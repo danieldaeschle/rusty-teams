@@ -9,6 +9,8 @@ pub mod personal_account;
 mod request;
 mod scope;
 mod session;
+#[cfg(test)]
+mod test_tab;
 mod transport;
 pub mod trusted_url;
 

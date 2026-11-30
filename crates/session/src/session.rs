@@ -171,27 +171,19 @@ impl Session {
                 results[index] = Some(refused_untrusted_host());
             }
         }
-        let mut forced_here = false;
+        // A batch dropped during the reload wait must not leave every later request refreshing its token.
+        let mut forced = ForcedRefresh::new(&self.force_refresh);
         for attempt in 0..=self.config.max_throttle_retries {
             if pending.is_empty() {
                 break;
             }
             let batch: Vec<&Request> = pending.iter().map(|&index| &requests[index]).collect();
-            let answers = match self.run_with_fresh_token(&batch, scope).await {
-                Ok(answers) => answers,
-                Err(error) => {
-                    if forced_here {
-                        self.force_refresh.store(false, Ordering::SeqCst);
-                    }
-                    return Err(error);
-                }
-            };
+            let answers = self.run_with_fresh_token(&batch, scope).await?;
             let unauthorized_first_try =
                 attempt == 0 && answers.iter().any(|answer| answer.status == 401);
             if unauthorized_first_try {
                 // A CAE-revoked token stays unexpired in the app cache, so only a refresh-token grant replaces it.
-                self.force_refresh.store(true, Ordering::SeqCst);
-                forced_here = true;
+                forced.arm();
                 self.reload_all().await;
                 sleep(self.config.unauthorized_reload_wait).await;
                 self.drop_all().await;
@@ -204,9 +196,8 @@ impl Session {
                     retry.push(index);
                 }
             }
-            if forced_here && !unauthorized_first_try {
-                self.force_refresh.store(false, Ordering::SeqCst);
-                forced_here = false;
+            if !unauthorized_first_try {
+                forced.release();
             }
             if retry.is_empty() || attempt == self.config.max_throttle_retries {
                 break;
@@ -498,6 +489,36 @@ impl Session {
     }
 }
 
+/// The session-wide forced token refresh one batch sets for its 401 retry; lifted on every exit, drop included.
+struct ForcedRefresh<'a> {
+    flag: &'a AtomicBool,
+    armed: bool,
+}
+
+impl<'a> ForcedRefresh<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        ForcedRefresh { flag, armed: false }
+    }
+
+    fn arm(&mut self) {
+        self.flag.store(true, Ordering::SeqCst);
+        self.armed = true;
+    }
+
+    fn release(&mut self) {
+        if self.armed {
+            self.flag.store(false, Ordering::SeqCst);
+            self.armed = false;
+        }
+    }
+}
+
+impl Drop for ForcedRefresh<'_> {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 pub struct TabHold {
     transport: Arc<dyn Transport>,
     app: App,
@@ -544,6 +565,7 @@ mod tests {
     use std::sync::Mutex as StdMutex;
 
     use super::*;
+    use crate::test_tab::{ScriptedTab, page_result};
     use crate::transport::{BoxFuture, Diagnosis, OpenedTab};
 
     #[derive(Default)]
@@ -623,6 +645,36 @@ mod tests {
         assert_eq!(tenant_of(&home), Value::Null);
         assert_eq!(tenant_of(&guest), json!("aaaa-guest"));
         assert_eq!(home.tenant(), None);
+    }
+
+    fn forced_in(expression: &str) -> bool {
+        expression.contains("\"forceRefresh\":true")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_abandoned_unauthorized_retry_does_not_force_later_refreshes() {
+        let tab = ScriptedTab::answering(vec![page_result(401, None)]);
+        let config = SessionConfig {
+            unauthorized_reload_wait: Duration::from_secs(30),
+            ..SessionConfig::default()
+        };
+        let session = Session::with_transport(tab.clone(), config).await.unwrap();
+        let request = Request::get("https://graph.microsoft.com/v1.0/me");
+        let scope = Scope::graph("User.Read");
+        let abandoned = tokio::time::timeout(
+            Duration::from_millis(100),
+            session.batch(std::slice::from_ref(&request), &scope),
+        )
+        .await;
+        assert!(abandoned.is_err(), "the 401 path waits for the reload");
+        tab.push(page_result(200, None));
+        session
+            .batch(std::slice::from_ref(&request), &scope)
+            .await
+            .unwrap();
+        let expressions = tab.expressions();
+        assert_eq!(expressions.len(), 2);
+        assert!(!forced_in(&expressions[1]), "the next request still forces");
     }
 
     #[test]
