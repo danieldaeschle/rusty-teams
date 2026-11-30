@@ -18,14 +18,15 @@ use calling::{
 use chrono::{DateTime, Utc};
 
 pub use document::Document;
-pub use finish::{MISSING_DIAGNOSTICS_NOTICE, REPORT_FALLBACK, ReportFinish, ReportStep};
-pub use storage::{report_directory, save_report};
+pub use finish::{REPORT_FALLBACK, ReportFinish, ReportStep, missing_diagnostics_notice};
+pub use storage::{SavedReport, report_directory, rewrite_report, save_report};
 pub use web_shadow::WebShadow;
 
 use super::model::CallKind;
 use series::StatsSeries;
 
 pub const SETTING_META_KEY: &str = "call_test_report";
+const UNEXPECTED_STOP: &str = "The call stopped unexpectedly";
 
 pub type SharedRecorder = Rc<RefCell<CallRecorder>>;
 
@@ -217,9 +218,19 @@ impl CallRecorder {
                     .observe_sample(sample, self.others_unmuted, self.own_unmuted);
             }
             CallUpdate::Diagnostics(diagnostics) => {
-                self.diagnostics = Some((**diagnostics).clone())
+                self.diagnostics = Some((**diagnostics).clone());
+                let missing = missing_diagnostics_notice();
+                self.notices.retain(|(_, text)| *text != missing);
             }
             _ => {}
+        }
+    }
+
+    /// Gives a call that never reported its end the reason the app shows for it.
+    pub fn end_if_open(&mut self) {
+        if self.ended.is_none() {
+            let reason = EndReason::Failed(UNEXPECTED_STOP.to_owned());
+            self.observe(&CallUpdate::State(CallState::Ended { reason }));
         }
     }
 
@@ -584,6 +595,46 @@ mod tests {
             }
             assert!(text.contains("person-1"));
         }
+    }
+
+    #[test]
+    fn diagnostics_retract_the_missing_diagnostics_notice() {
+        let mut recorder = finished_call();
+        recorder.observe(&CallUpdate::Notice(missing_diagnostics_notice()));
+        recorder.observe(&CallUpdate::Notice("Camera unavailable".to_owned()));
+        recorder.observe(&diagnostics());
+        let document = recorder.document();
+        assert!(!document.json.contains("without engine diagnostics"));
+        assert!(document.json.contains("Camera unavailable"));
+    }
+
+    #[test]
+    fn a_call_without_an_end_is_closed_as_an_unexpected_stop() {
+        let mut recorder = recorder();
+        recorder.observe(&CallUpdate::State(CallState::Connecting));
+        recorder.end_if_open();
+        let json: serde_json::Value = serde_json::from_str(&recorder.document().json).unwrap();
+        assert_eq!(
+            json["call"]["end_reason"],
+            "failed: The call stopped unexpectedly"
+        );
+    }
+
+    #[test]
+    fn closing_an_ended_call_keeps_its_end_reason() {
+        let mut recorder = recorder();
+        recorder.observe(&CallUpdate::State(CallState::Ended {
+            reason: EndReason::LocalHangup,
+        }));
+        let before = recorder.document().json;
+        recorder.end_if_open();
+        let json: serde_json::Value = serde_json::from_str(&recorder.document().json).unwrap();
+        let earlier: serde_json::Value = serde_json::from_str(&before).unwrap();
+        assert_eq!(json["call"]["end_reason"], earlier["call"]["end_reason"]);
+        assert_ne!(
+            json["call"]["end_reason"],
+            "failed: The call stopped unexpectedly"
+        );
     }
 
     #[test]

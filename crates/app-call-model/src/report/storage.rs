@@ -38,6 +38,12 @@ pub fn save_report(directory: &Path, document: &Document) -> io::Result<SavedRep
     Ok(saved)
 }
 
+/// Writes a newer version of a saved report over its own two files.
+pub fn rewrite_report(saved: &SavedReport, document: &Document) -> io::Result<()> {
+    fs::write(&saved.json, &document.json)?;
+    fs::write(&saved.markdown, &document.markdown)
+}
+
 fn free_stem(directory: &Path, stem: &str) -> String {
     let taken = |candidate: &str| {
         directory
@@ -108,6 +114,19 @@ mod tests {
         assert_eq!(names.len(), 60);
         assert_eq!(names[0], "20260101T000003Z-1to1.json");
         assert_eq!(names[59], "20260101T000032Z-1to1.md");
+    }
+
+    #[test]
+    fn a_rewritten_report_replaces_its_own_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = save_report(directory.path(), &document("20260101T000000Z-1to1")).unwrap();
+        let mut newer = document("20260101T000000Z-1to1");
+        newer.json = "{\"diagnostics\":true}".to_owned();
+        newer.markdown = "# newer".to_owned();
+        rewrite_report(&first, &newer).unwrap();
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+        assert_eq!(fs::read_to_string(&first.json).unwrap(), newer.json);
+        assert_eq!(fs::read_to_string(&first.markdown).unwrap(), newer.markdown);
     }
 
     #[test]

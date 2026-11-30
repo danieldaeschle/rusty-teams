@@ -1,13 +1,14 @@
 //! Decides when a call report is written.
 //!
-//! The report is written once per call, as soon as the call is over:
-//! - when the engine sends its diagnostics (the last thing `run` sends after teardown),
+//! The report is written as soon as the call is over:
+//! - when the engine sends its diagnostics (the last thing `run` sends, also when it stops
+//!   before the call started),
 //! - or [`REPORT_FALLBACK`] after the call ended, when the diagnostics never come,
 //! - or when the update channel closes before either.
 //!
-//! A written report is final. Updates that arrive later never rewrite it: a second write
-//! would race the first on the same files and raise a second notice. A report written by
-//! the fallback says that the diagnostics were missing, which is itself the finding.
+//! When the fallback wrote the report and the diagnostics arrive later (a teardown slower
+//! than the fallback), the same files are written once more with them. Nothing else
+//! rewrites a written report.
 
 use std::time::Duration;
 
@@ -15,13 +16,19 @@ use calling::{CallState, CallUpdate};
 
 pub const REPORT_FALLBACK: Duration = Duration::from_secs(10);
 
-pub const MISSING_DIAGNOSTICS_NOTICE: &str = "Report written without engine diagnostics: they did not arrive within 10 s after the call ended";
+pub fn missing_diagnostics_notice() -> String {
+    format!(
+        "Report written without engine diagnostics: they did not arrive within {} s after the call ended",
+        REPORT_FALLBACK.as_secs()
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportStep {
     Wait,
     StartFallback,
     Write,
+    Rewrite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -29,7 +36,8 @@ enum Phase {
     #[default]
     Running,
     Ended,
-    Written,
+    WrittenWithout,
+    Final,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -40,8 +48,16 @@ pub struct ReportFinish {
 impl ReportFinish {
     pub fn observe(&mut self, update: &CallUpdate) -> ReportStep {
         match (self.phase, update) {
-            (Phase::Written, _) => ReportStep::Wait,
-            (_, CallUpdate::Diagnostics(_)) => self.write(),
+            (Phase::Final, _) => ReportStep::Wait,
+            (Phase::WrittenWithout, CallUpdate::Diagnostics(_)) => {
+                self.phase = Phase::Final;
+                ReportStep::Rewrite
+            }
+            (Phase::WrittenWithout, _) => ReportStep::Wait,
+            (_, CallUpdate::Diagnostics(_)) => {
+                self.phase = Phase::Final;
+                ReportStep::Write
+            }
             (Phase::Running, CallUpdate::State(CallState::Ended { .. })) => {
                 self.phase = Phase::Ended;
                 ReportStep::StartFallback
@@ -52,22 +68,26 @@ impl ReportFinish {
 
     pub fn fallback_elapsed(&mut self) -> ReportStep {
         match self.phase {
-            Phase::Written => ReportStep::Wait,
-            _ => self.write(),
+            Phase::Running | Phase::Ended => {
+                self.phase = Phase::WrittenWithout;
+                ReportStep::Write
+            }
+            Phase::WrittenWithout | Phase::Final => ReportStep::Wait,
         }
     }
 
     pub fn channel_closed(&mut self) -> ReportStep {
-        self.fallback_elapsed()
+        match self.phase {
+            Phase::Running | Phase::Ended => {
+                self.phase = Phase::Final;
+                ReportStep::Write
+            }
+            Phase::WrittenWithout | Phase::Final => ReportStep::Wait,
+        }
     }
 
     pub fn written(&self) -> bool {
-        self.phase == Phase::Written
-    }
-
-    fn write(&mut self) -> ReportStep {
-        self.phase = Phase::Written;
-        ReportStep::Write
+        matches!(self.phase, Phase::WrittenWithout | Phase::Final)
     }
 }
 
@@ -99,12 +119,26 @@ mod tests {
     }
 
     #[test]
-    fn the_fallback_writes_when_diagnostics_never_come() {
+    fn late_diagnostics_after_the_fallback_rewrite_the_report_once() {
         let mut finish = ReportFinish::default();
         assert_eq!(finish.observe(&ended()), ReportStep::StartFallback);
         assert_eq!(finish.fallback_elapsed(), ReportStep::Write);
+        assert_eq!(finish.observe(&diagnostics()), ReportStep::Rewrite);
         assert_eq!(finish.observe(&diagnostics()), ReportStep::Wait);
         assert_eq!(finish.channel_closed(), ReportStep::Wait);
+    }
+
+    #[test]
+    fn diagnostics_without_an_end_write_at_once() {
+        let mut finish = ReportFinish::default();
+        assert_eq!(finish.observe(&diagnostics()), ReportStep::Write);
+        assert_eq!(finish.channel_closed(), ReportStep::Wait);
+    }
+
+    #[test]
+    fn the_missing_diagnostics_notice_names_the_fallback_time() {
+        let seconds = format!("within {} s", REPORT_FALLBACK.as_secs());
+        assert!(missing_diagnostics_notice().contains(&seconds));
     }
 
     #[test]

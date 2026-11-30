@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -26,8 +26,8 @@ use super::mic::save_mic;
 use super::model::{ActiveCall, CallKind, CallModel, ConsultTransfer, ended_notice};
 use super::prejoin::{DemoMeeting, MeetingJoin};
 use super::report::{
-    CallRecorder, MISSING_DIAGNOSTICS_NOTICE, OwnIdentity, REPORT_FALLBACK, ReportFinish,
-    ReportStep, SETTING_META_KEY, SharedRecorder, save_report, shared,
+    CallRecorder, OwnIdentity, REPORT_FALLBACK, ReportFinish, ReportStep, SETTING_META_KEY,
+    SavedReport, SharedRecorder, missing_diagnostics_notice, rewrite_report, save_report, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
 use super::target::{is_echo_chat, is_organizer, plan_for_chat};
@@ -67,24 +67,49 @@ pub(crate) fn default_report_directory() -> PathBuf {
     std::env::temp_dir().join("rusty-teams-test-call-reports")
 }
 
-async fn write_call_report(
-    report: &SharedRecorder,
-    directory: &Path,
-    this: WeakEntity<AppState>,
-    cx: &mut AsyncApp,
-) {
-    let recorder = report.borrow().clone();
-    let directory = directory.to_path_buf();
-    let saved = cx
-        .background_executor()
-        .spawn(async move { save_report(&directory, &recorder.document()) })
-        .await;
-    match saved {
-        Ok(saved) => {
-            let _ = this.update(cx, |state, cx| state.report_saved(saved.json, cx));
+type ReportJobs = tokio::sync::mpsc::UnboundedSender<ReportStep>;
+
+/// Writes the report for one call. Jobs run one after the other, so a rewrite always
+/// lands on the files of the write before it.
+fn spawn_report_writer(
+    report: SharedRecorder,
+    directory: PathBuf,
+    cx: &mut Context<AppState>,
+) -> ReportJobs {
+    let (jobs, mut queue) = tokio::sync::mpsc::unbounded_channel::<ReportStep>();
+    cx.spawn(async move |this, cx| {
+        let mut saved: Option<SavedReport> = None;
+        while let Some(step) = queue.recv().await {
+            report.borrow_mut().end_if_open();
+            let recorder = report.borrow().clone();
+            let directory = directory.clone();
+            let earlier = saved.clone().filter(|_| step == ReportStep::Rewrite);
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let document = recorder.document();
+                    match earlier {
+                        Some(earlier) => {
+                            rewrite_report(&earlier, &document).map(|()| (earlier, false))
+                        }
+                        None => save_report(&directory, &document).map(|fresh| (fresh, true)),
+                    }
+                })
+                .await;
+            match outcome {
+                Ok((written, fresh)) => {
+                    if fresh {
+                        let path = written.json.clone();
+                        let _ = this.update(cx, |state, cx| state.report_saved(path, cx));
+                    }
+                    saved = Some(written);
+                }
+                Err(error) => log::warn!("call test report not saved: {error}"),
+            }
         }
-        Err(error) => log::warn!("call test report not saved: {error}"),
-    }
+    })
+    .detach();
+    jobs
 }
 
 pub fn apply_sound_output(choice: &DeviceChoice) {
@@ -452,7 +477,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let finish = Rc::new(RefCell::new(ReportFinish::default()));
-        let directory = self.call_report_dir.clone();
+        let jobs = report
+            .clone()
+            .map(|report| spawn_report_writer(report, self.call_report_dir.clone(), cx));
         cx.spawn(async move |this, cx| {
             while let Some(update) = updates.recv().await {
                 let step = match &report {
@@ -467,44 +494,35 @@ impl AppState {
                 if alive.is_err() {
                     return;
                 }
-                match (step, &report) {
-                    (ReportStep::Write, Some(report)) => {
-                        write_call_report(report, &directory, this.clone(), cx).await;
+                let (Some(report), Some(jobs)) = (&report, &jobs) else {
+                    continue;
+                };
+                match step {
+                    ReportStep::Write | ReportStep::Rewrite => {
+                        let _ = jobs.send(step);
                     }
-                    (ReportStep::StartFallback, Some(report)) => {
-                        let (report, finish, directory, this) = (
-                            report.clone(),
-                            finish.clone(),
-                            directory.clone(),
-                            this.clone(),
-                        );
+                    ReportStep::StartFallback => {
+                        let (report, finish, jobs) = (report.clone(), finish.clone(), jobs.clone());
                         cx.spawn(async move |cx| {
                             cx.background_executor().timer(REPORT_FALLBACK).await;
-                            if finish.borrow_mut().fallback_elapsed() != ReportStep::Write {
-                                return;
+                            if finish.borrow_mut().fallback_elapsed() == ReportStep::Write {
+                                report
+                                    .borrow_mut()
+                                    .observe(&CallUpdate::Notice(missing_diagnostics_notice()));
+                                let _ = jobs.send(ReportStep::Write);
                             }
-                            report.borrow_mut().observe(&CallUpdate::Notice(
-                                MISSING_DIAGNOSTICS_NOTICE.to_owned(),
-                            ));
-                            write_call_report(&report, &directory, this, cx).await;
                         })
                         .detach();
                     }
-                    _ => {}
+                    ReportStep::Wait => {}
                 }
             }
             let _ = this.update(cx, |state, cx| state.end_orphaned_call(call_id, cx));
-            let Some(report) = report else {
-                return;
-            };
-            if finish.borrow_mut().channel_closed() != ReportStep::Write {
-                return;
+            if let Some(jobs) = &jobs
+                && finish.borrow_mut().channel_closed() == ReportStep::Write
+            {
+                let _ = jobs.send(ReportStep::Write);
             }
-            let reason = EndReason::Failed("The call stopped unexpectedly".to_owned());
-            report
-                .borrow_mut()
-                .observe(&CallUpdate::State(CallState::Ended { reason }));
-            write_call_report(&report, &directory, this, cx).await;
         })
         .detach();
         cx.spawn(async move |this, cx| {
@@ -1582,9 +1600,9 @@ mod tests {
     use std::path::PathBuf;
 
     use calling::{
-        BackgroundChoice, CallCommand, CallControl, CallState, CallUpdate, CameraEffects,
-        DeviceChoice, EndKind, EndReason, EngineEvent, HoldState, Reaction, RecordingKind,
-        StopScope, VideoQuality, call_channel,
+        BackgroundChoice, CallCommand, CallControl, CallDiagnostics, CallState, CallUpdate,
+        CameraEffects, DeviceChoice, EndKind, EndReason, EngineEvent, HoldState, Reaction,
+        RecordingKind, StopScope, VideoQuality, call_channel,
     };
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::{ChatRecord, MemberRecord, Store};
@@ -1895,17 +1913,42 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn late_diagnostics_after_the_fallback_do_not_write_again(cx: &mut TestAppContext) {
+    fn late_diagnostics_after_the_fallback_rewrite_the_same_report(cx: &mut TestAppContext) {
         let (app, control, directory) = app_with_report(cx);
         end_call(&control);
         cx.run_until_parked();
         cx.executor().advance_clock(REPORT_FALLBACK);
         cx.run_until_parked();
-        send_diagnostics(&control);
+        let written = reports(&directory);
+        assert_eq!(written.len(), 1);
+        let first = std::fs::read_to_string(directory.path().join(&written[0])).unwrap();
+        assert!(first.contains("without engine diagnostics"));
+        let notices = cx.update(|cx| app.read(cx).notice_count);
+        control.send(CallUpdate::Diagnostics(Box::new(CallDiagnostics {
+            tls_version: "TLS-late-diagnostics".to_owned(),
+            ..CallDiagnostics::default()
+        })));
+        cx.run_until_parked();
         drop(control);
         cx.update(|cx| app.update(cx, |state, _| state.call = None));
         cx.run_until_parked();
-        assert_eq!(reports(&directory).len(), 1);
+        assert_eq!(reports(&directory), written);
+        let rewritten = std::fs::read_to_string(directory.path().join(&written[0])).unwrap();
+        assert!(rewritten.contains("TLS-late-diagnostics"));
+        assert!(!rewritten.contains("without engine diagnostics"));
+        assert_eq!(cx.update(|cx| app.read(cx).notice_count), notices);
+    }
+
+    #[gpui_kit::test]
+    fn diagnostics_without_an_end_report_an_unexpected_stop(cx: &mut TestAppContext) {
+        let (_app, control, directory) = app_with_report(cx);
+        send_diagnostics(&control);
+        cx.run_until_parked();
+        let written = reports(&directory);
+        assert_eq!(written.len(), 1);
+        let json = std::fs::read_to_string(directory.path().join(&written[0])).unwrap();
+        assert!(json.contains("The call stopped unexpectedly"));
+        drop(control);
     }
 
     #[gpui_kit::test]
