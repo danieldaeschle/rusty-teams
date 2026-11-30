@@ -28,6 +28,12 @@ pub(super) fn camera_may_start(pending: bool, next_is_some: bool, possible: bool
     pending && !next_is_some && possible
 }
 
+/// A camera turned on before media is connected, or while a peer escalation runs,
+/// waits in `start_camera_pending` like a video call's start camera.
+pub(super) fn camera_waits(on: bool, remote_set: bool, next_is_some: bool) -> bool {
+    on && (!remote_set || next_is_some)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn start_escalation(
     factory: &PeerConnectionFactory,

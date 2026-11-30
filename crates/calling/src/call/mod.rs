@@ -2152,7 +2152,7 @@ async fn drive(
                 }
                 Some(CallCommand::SetCamera(on)) => {
                     let direct = layout == Layout::OneToOne && negotiator.path() != MediaPath::Mixer;
-                    if on && next.is_some() {
+                    if camera_waits(on, remote_set, next.is_some()) {
                         let first = !start_camera_pending;
                         start_camera_pending = true;
                         if local_video.is_available()
@@ -2165,7 +2165,10 @@ async fn drive(
                         if first {
                             control.send(CallUpdate::Camera(true));
                         }
-                    } else if !remote_set || (on && !video_possible(remote_set, layout, negotiator.path())) {
+                    } else if !remote_set {
+                        start_camera_pending = false;
+                        control.send(CallUpdate::Camera(false));
+                    } else if on && !video_possible(remote_set, layout, negotiator.path()) {
                         if remote_set && next.is_none() && negotiator.begin_conference_upgrade() {
                             let pending = escalate(&factory, &grant, options, outgoing_track(software_audio.as_ref(), &track), &remote, &links, &media_leg_id, &media_links, &mut negotiator, live, timeline).await;
                             next = pending.or(next);
@@ -3181,6 +3184,15 @@ mod tests {
         assert!(!camera_may_start(true, true, true));
         assert!(!camera_may_start(false, false, true));
         assert!(!camera_may_start(true, false, false));
+    }
+
+    #[test]
+    fn a_camera_turned_on_before_media_connects_waits_for_it() {
+        assert!(camera_waits(true, false, false));
+        assert!(camera_waits(true, true, true));
+        assert!(!camera_waits(true, true, false));
+        assert!(!camera_waits(false, false, false));
+        assert!(!camera_waits(false, true, true));
     }
 
     #[test]
