@@ -441,7 +441,8 @@ mod internal {
     /// rusty-teams patch: turn one delivered pixel buffer into tight YUYV
     /// rows (`width * 2` bytes each). Covers `yuvs` (what we ask for) and,
     /// should AVFoundation ignore the request, `2vuy` and `BGRA`. Returns
-    /// `None` for anything else; the raw bytes then go out as before.
+    /// `None` for any other layout and for a buffer too short or with an odd
+    /// width; the frame callback then drops the frame.
     pub(crate) fn pack_yuyv(
         pixel_format: OSType,
         width: usize,
@@ -2648,7 +2649,7 @@ mod tests {
     }
 
     #[test]
-    fn short_odd_or_unknown_buffers_fall_back_to_raw() {
+    fn short_odd_or_unknown_buffers_are_not_packed_so_the_frame_is_dropped() {
         assert_eq!(pack_yuyv(fcc(b"yuvs"), 2, 2, 4, &[0; 7]), None);
         assert_eq!(pack_yuyv(fcc(b"yuvs"), 3, 1, 6, &[0; 6]), None);
         assert_eq!(pack_yuyv(fcc(b"420v"), 2, 1, 4, &[0; 8]), None);
