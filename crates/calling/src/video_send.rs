@@ -608,6 +608,29 @@ impl LocalVideo {
         self.portal_armed || self.portal_keep
     }
 
+    /// Stops a picker that is open, or a pick that never reached the line.
+    /// Returns whether there was one.
+    pub fn drop_unstarted_portal(&mut self) -> bool {
+        if !self.portal_awaiting_start() {
+            return false;
+        }
+        self.stop_share();
+        true
+    }
+
+    /// What `open_portal` leaves behind while the picker is open, without
+    /// opening the system picker.
+    #[cfg(test)]
+    pub(crate) fn arm_portal_for_test(&mut self) {
+        self.portal_generation = self.portal_generation.wrapping_add(1);
+        self.portal_armed = true;
+        self.screen.capture = Some(Capture::Task(spawn_pattern(
+            self.screen_sink(),
+            PatternKind::Screen,
+            None,
+        )));
+    }
+
     /// A share the far side may be told about in offers and answers. An open
     /// picker already holds the capture, so `sharing()` alone is too early.
     pub fn share_live(&self) -> bool {
@@ -1013,6 +1036,26 @@ mod tests {
         assert!(video.share_live(), "a started portal share is live");
         video.stop_share();
         assert!(!video.sharing() && !video.share_live() && !video.portal_awaiting_start());
+    }
+
+    #[tokio::test]
+    async fn dropping_an_unstarted_pick_stops_its_capture_and_leaves_others_alone() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        assert!(!video.drop_unstarted_portal());
+        video.arm_portal_for_test();
+        assert!(video.drop_unstarted_portal());
+        assert!(!video.sharing() && !video.portal_awaiting_start());
+        video.arm_portal_for_test();
+        assert!(video.accept_portal(video.portal_generation));
+        assert!(video.drop_unstarted_portal(), "a bound pick is dropped too");
+        assert!(!video.sharing());
     }
 
     #[tokio::test]

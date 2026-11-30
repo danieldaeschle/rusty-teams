@@ -1032,6 +1032,30 @@ mod tests {
     }
 
     #[test]
+    fn a_second_portal_share_waits_while_a_pick_is_open_or_queued() {
+        assert!(!portal_share_busy(false, false));
+        assert!(portal_share_busy(true, false));
+        assert!(portal_share_busy(false, true));
+        assert!(portal_share_busy(true, true));
+    }
+
+    #[tokio::test]
+    async fn share_sound_waits_for_the_pick_to_reach_the_line() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            crate::video_send::VideoMode::Pattern,
+            crate::video_frame::VideoHub::new(sender.clone()),
+            sender,
+        );
+        video.arm_portal_for_test();
+        assert!(video.sharing());
+        assert!(software_wanted(MicSettings::default(), true, &video, None).is_none());
+        video.stop_share();
+    }
+
+    #[test]
     fn leg_switch_keeps_mixer_control_links_when_renegotiation_omits_them() {
         let mut media_links = BTreeMap::from([
             (
