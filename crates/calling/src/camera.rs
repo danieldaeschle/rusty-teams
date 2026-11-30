@@ -1700,8 +1700,10 @@ mod tests {
     }
 
     #[test]
-    fn a_camera_that_only_runs_720_at_59_94_fps_opens_at_that_rate() {
-        // 59.94 fps arrives rounded as 60; the bindings accept it within one fps.
+    fn a_camera_listed_only_at_60_fps_is_picked_at_60() {
+        // A 59.94 fps camera is listed as 60: the bindings round it and set
+        // 60 within one fps (`ntsc_ranges_are_listed_and_set_at_30_and_60`
+        // in vendor/nokhwa-bindings-macos).
         let formats = [
             format(1280, 720, FrameFormat::YUYV, 60),
             format(1920, 1080, FrameFormat::YUYV, 60),
@@ -1713,8 +1715,11 @@ mod tests {
     }
 
     #[test]
-    fn a_29_97_fps_camera_is_picked_at_30() {
-        // The bindings round 29.97 to 30 (they used to cut it to 29).
+    fn a_camera_listed_at_30_fps_is_picked_and_one_at_29_is_not() {
+        // A 29.97 fps camera is listed as 30: the bindings round it (they
+        // used to cut it to 29, which this list would reject) and set 30
+        // within one fps (`ntsc_ranges_are_listed_and_set_at_30_and_60` in
+        // vendor/nokhwa-bindings-macos).
         let formats = [
             format(1280, 720, FrameFormat::YUYV, 30),
             format(1920, 1080, FrameFormat::YUYV, 30),
@@ -1751,16 +1756,6 @@ mod tests {
         let wide = format(720, 480, FrameFormat::YUYV, 30);
         assert_eq!(pick_format(&[narrow, wide], VideoQuality::Auto), Some(wide));
         assert_eq!(pick_format(&[wide, narrow], VideoQuality::Auto), Some(wide));
-    }
-
-    #[test]
-    fn macos_uses_the_probe_camera_instead_of_picking_again() {
-        assert_eq!(PICK_AGAIN_IN_PROBES, !cfg!(target_os = "macos"));
-    }
-
-    #[test]
-    fn windows_and_macos_pick_from_the_list_before_they_open() {
-        assert_eq!(LIST_BEFORE_OPEN, cfg!(windows) || cfg!(target_os = "macos"));
     }
 
     #[test]

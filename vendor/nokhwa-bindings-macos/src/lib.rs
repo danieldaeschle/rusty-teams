@@ -2780,12 +2780,29 @@ mod tests {
     }
 
     #[test]
-    fn a_29_97_fps_range_matches_a_30_fps_request() {
+    fn ntsc_ranges_are_listed_and_set_at_30_and_60() {
+        // The path of a 29.97 or 59.94 fps camera: the range is listed,
+        // rounded for the format list, the pick is matched back to the range
+        // and read back after the open.
+        let listed = |min: f64, max: f64| -> Vec<u32> {
+            listed_rates(min, max).into_iter().map(rounded_rate).collect()
+        };
         let ntsc = 30_000.0 / 1001.0;
+        assert_eq!(listed(ntsc, ntsc), vec![30]);
+        assert_eq!(listed(1.0, ntsc), vec![30]);
         assert_eq!(rate_in_range(30, ntsc, ntsc), Some(RateInRange::Max));
         assert_eq!(rate_in_range(30, 1.0, ntsc), Some(RateInRange::Max));
+        assert_eq!(
+            active_rate(&[ntsc], rate_of_duration(1001, 30_000, VALID)),
+            30
+        );
         let ntsc60 = 60_000.0 / 1001.0;
+        assert_eq!(listed(ntsc60, ntsc60), vec![60]);
         assert_eq!(rate_in_range(60, ntsc60, ntsc60), Some(RateInRange::Max));
+        assert_eq!(
+            active_rate(&[ntsc60], rate_of_duration(1001, 60_000, VALID)),
+            60
+        );
     }
 
     #[test]
