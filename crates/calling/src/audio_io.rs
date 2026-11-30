@@ -84,7 +84,9 @@ impl AudioSetup {
         if platform_acquired {
             factory.set_adm_recording_enabled(has_input);
             factory.set_adm_playout_enabled(has_output);
-            if has_input && *input != DeviceChoice::SystemDefault {
+            // The ADM keeps the index picked in an earlier call and indexes shift when devices
+            // come and go, so the input is selected every time, the system default included.
+            if has_input {
                 devices::select_input(factory, input);
             }
             if has_output && *output != DeviceChoice::SystemDefault {

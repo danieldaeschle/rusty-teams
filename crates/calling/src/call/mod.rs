@@ -589,8 +589,14 @@ async fn drive(
     let mut device_lists = devices::list_devices(&factory);
     let mut applied_input = devices::applied_device(
         &device_lists.inputs,
-        &input,
+        &devices::present_or_default(&device_lists.inputs, &input),
         devices::system_default_id(Flow::Capture).as_deref(),
+    );
+    record_missing_input(
+        timeline,
+        &device_lists.inputs,
+        &DeviceChoice::SystemDefault,
+        &input,
     );
     let mut applied_output = devices::applied_device(
         &device_lists.outputs,
@@ -2118,9 +2124,16 @@ async fn drive(
                 }
                 Some(CallCommand::SelectInput(choice)) => {
                     if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
-                        timeline.record("input device", format!("{choice:?} applied={}", devices::select_input(&factory, &choice)));
-                        applied_input = devices::applied_device(&device_lists.inputs, &choice, devices::system_default_id(Flow::Capture).as_deref());
-                        record_audio_devices(timeline, &device_lists, applied_input.as_ref(), applied_output.as_ref());
+                        if devices::unknown_device(&device_lists.inputs, &choice) {
+                            device_lists = devices::list_devices(&factory);
+                            control.send(CallUpdate::Devices(device_lists.clone()));
+                        }
+                        record_missing_input(timeline, &device_lists.inputs, &input, &choice);
+                        if let Some(target) = devices::input_switch(&device_lists.inputs, &input, &choice) {
+                            timeline.record("input device", format!("{choice:?} applied={}", devices::select_input(&factory, &target)));
+                            applied_input = devices::applied_device(&device_lists.inputs, &target, devices::system_default_id(Flow::Capture).as_deref());
+                            record_audio_devices(timeline, &device_lists, applied_input.as_ref(), applied_output.as_ref());
+                        }
                     }
                     input = choice;
                     control.send(CallUpdate::Selected { input: input.clone(), output: output.clone() });

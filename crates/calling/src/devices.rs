@@ -201,19 +201,97 @@ pub fn reselect(
     }
 }
 
+/// Names the device that went away. `None` when the saved device was already missing before
+/// the change: it was the system default all along, so nothing is announced.
 pub fn disconnect_notice(
     previous: &[AudioDevice],
     choice: &DeviceChoice,
     fallback: Option<&AudioDevice>,
-) -> String {
-    let lost = previous
-        .iter()
-        .find(|device| matches!(choice, DeviceChoice::Device(key) if device.key() == *key))
-        .map_or("Device", |device| device.name.as_str());
-    match fallback {
+) -> Option<String> {
+    let lost = &listed(previous, choice)?.name;
+    Some(match fallback {
         Some(device) => format!("{lost} disconnected. Using {}.", device.name),
         None => format!("{lost} disconnected."),
+    })
+}
+
+fn listed<'a>(devices: &'a [AudioDevice], choice: &DeviceChoice) -> Option<&'a AudioDevice> {
+    let DeviceChoice::Device(key) = choice else {
+        return None;
+    };
+    devices
+        .iter()
+        .find(|device| device.key().eq_ignore_ascii_case(key))
+}
+
+/// The device to use for a saved choice. Saved keys go stale (a macOS AudioDeviceID changes
+/// when a device reconnects), and Teams uses the system default for a saved device that is not
+/// present, without a message. The saved key itself stays: where the key is stable (Windows
+/// endpoint ids, Linux device names) the device is used again once it is back. On macOS the
+/// returning device usually gets a new AudioDeviceID, so it has to be picked again. An empty
+/// list means the devices could not be listed, so the choice is kept.
+pub fn present_or_default(devices: &[AudioDevice], choice: &DeviceChoice) -> DeviceChoice {
+    match choice {
+        DeviceChoice::Device(_) if !devices.is_empty() && listed(devices, choice).is_none() => {
+            DeviceChoice::SystemDefault
+        }
+        _ => choice.clone(),
     }
+}
+
+/// The microphone our own capture opens, with the device name it is matched by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureInput {
+    pub choice: DeviceChoice,
+    pub label: Option<String>,
+}
+
+pub fn capture_input(devices: &[AudioDevice], choice: &DeviceChoice) -> CaptureInput {
+    let choice = present_or_default(devices, choice);
+    let label = listed(devices, &choice).map(|device| device.name.clone());
+    CaptureInput { choice, label }
+}
+
+/// The input to select when `wanted` replaces `current`. `None` when nothing changes: a missing
+/// saved device while the system default already runs leaves the running default alone.
+pub fn input_switch(
+    devices: &[AudioDevice],
+    current: &DeviceChoice,
+    wanted: &DeviceChoice,
+) -> Option<DeviceChoice> {
+    let target = present_or_default(devices, wanted);
+    let missing = target != *wanted;
+    let running_default = present_or_default(devices, current) == DeviceChoice::SystemDefault;
+    (!(missing && running_default)).then_some(target)
+}
+
+/// The ADM index for a saved choice; a missing device resolves to the system default.
+pub fn input_index(
+    devices: &[AudioDevice],
+    choice: &DeviceChoice,
+    system_default: Option<&str>,
+) -> Option<u16> {
+    resolve_index(
+        devices,
+        &present_or_default(devices, choice),
+        system_default,
+    )
+}
+
+/// A picked device the cached list does not know, e.g. one plugged in just now: list the
+/// devices again before deciding.
+pub fn unknown_device(devices: &[AudioDevice], choice: &DeviceChoice) -> bool {
+    matches!(choice, DeviceChoice::Device(_)) && listed(devices, choice).is_none()
+}
+
+/// Whether the call report gets the "saved microphone not present" line: once, when the
+/// choice changes to a missing device.
+pub fn missing_input_reported(
+    devices: &[AudioDevice],
+    previous: &DeviceChoice,
+    choice: &DeviceChoice,
+) -> bool {
+    choice != previous && present_or_default(devices, choice) != *choice
 }
 
 fn enumerate(factory: &PeerConnectionFactory) -> DeviceLists {
@@ -253,22 +331,17 @@ pub fn device_switch_applied(selected: bool, started: bool) -> bool {
     selected && started
 }
 
-pub fn input_label(factory: &PeerConnectionFactory, choice: &DeviceChoice) -> Option<String> {
-    let DeviceChoice::Device(key) = choice else {
-        return None;
-    };
-    enumerate(factory)
-        .inputs
-        .into_iter()
-        .find(|device| device.key().eq_ignore_ascii_case(key))
-        .map(|device| device.name)
+pub fn input_for_capture(factory: &PeerConnectionFactory, choice: &DeviceChoice) -> CaptureInput {
+    capture_input(&enumerate(factory).inputs, choice)
 }
 
 pub fn select_input(factory: &PeerConnectionFactory, choice: &DeviceChoice) -> bool {
-    let Some(index) = resolve_index(
-        &enumerate(factory).inputs,
+    let inputs = enumerate(factory).inputs;
+    let target = present_or_default(&inputs, choice);
+    let Some(index) = input_index(
+        &inputs,
         choice,
-        default_for(choice, Flow::Capture).as_deref(),
+        default_for(&target, Flow::Capture).as_deref(),
     ) else {
         return false;
     };
@@ -569,9 +642,156 @@ mod tests {
         let (before, after) = headset_lists();
         let explicit = DeviceChoice::Device("{h}".into());
         assert_eq!(
-            disconnect_notice(&after, &explicit, before.first()),
-            "Headset disconnected. Using Speakers."
+            disconnect_notice(&after, &explicit, before.first()).as_deref(),
+            Some("Headset disconnected. Using Speakers.")
         );
+    }
+
+    fn stale_mac_lists() -> Vec<AudioDevice> {
+        vec![
+            device(0, "MacBook Pro Microphone", "73"),
+            device(1, "USB Headset", "81"),
+        ]
+    }
+
+    #[test]
+    fn a_saved_device_that_is_not_present_is_the_system_default() {
+        let devices = stale_mac_lists();
+        assert_eq!(
+            present_or_default(&devices, &DeviceChoice::Device("55".into())),
+            DeviceChoice::SystemDefault
+        );
+        assert_eq!(
+            present_or_default(&devices, &DeviceChoice::Device("81".into())),
+            DeviceChoice::Device("81".into())
+        );
+        assert_eq!(
+            present_or_default(&devices, &DeviceChoice::SystemDefault),
+            DeviceChoice::SystemDefault
+        );
+    }
+
+    #[test]
+    fn an_empty_device_list_keeps_the_saved_device() {
+        assert_eq!(
+            present_or_default(&[], &DeviceChoice::Device("55".into())),
+            DeviceChoice::Device("55".into())
+        );
+    }
+
+    #[test]
+    fn software_audio_captures_the_default_for_a_missing_device() {
+        let devices = stale_mac_lists();
+        assert_eq!(
+            capture_input(&devices, &DeviceChoice::Device("55".into())),
+            CaptureInput {
+                choice: DeviceChoice::SystemDefault,
+                label: None,
+            }
+        );
+        assert_eq!(
+            capture_input(&devices, &DeviceChoice::Device("81".into())),
+            CaptureInput {
+                choice: DeviceChoice::Device("81".into()),
+                label: Some("USB Headset".into()),
+            }
+        );
+        assert_eq!(
+            capture_input(&devices, &DeviceChoice::SystemDefault),
+            CaptureInput {
+                choice: DeviceChoice::SystemDefault,
+                label: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_missing_saved_device_does_not_touch_a_default_that_already_runs() {
+        let devices = stale_mac_lists();
+        let missing = DeviceChoice::Device("55".into());
+        assert_eq!(
+            input_switch(&devices, &DeviceChoice::SystemDefault, &missing),
+            None
+        );
+        assert_eq!(
+            input_switch(&devices, &DeviceChoice::Device("81".into()), &missing),
+            Some(DeviceChoice::SystemDefault)
+        );
+        assert_eq!(
+            input_switch(
+                &devices,
+                &DeviceChoice::SystemDefault,
+                &DeviceChoice::Device("81".into())
+            ),
+            Some(DeviceChoice::Device("81".into()))
+        );
+        assert_eq!(
+            input_switch(
+                &devices,
+                &DeviceChoice::SystemDefault,
+                &DeviceChoice::SystemDefault
+            ),
+            Some(DeviceChoice::SystemDefault)
+        );
+    }
+
+    #[test]
+    fn a_device_missing_before_the_change_falls_back_without_a_notice() {
+        let (before, _) = headset_lists();
+        let stale = DeviceChoice::Device("55".into());
+        assert_eq!(disconnect_notice(&before, &stale, before.first()), None);
+    }
+
+    #[test]
+    fn the_adm_always_gets_an_input_index_at_call_start() {
+        // The ADM keeps the last selected index across calls, so the call start selects one
+        // for the system default too.
+        let devices = [
+            device(0, "default (MacBook Pro Microphone)", "73"),
+            device(1, "MacBook Pro Microphone", "73"),
+            device(2, "USB Headset", "81"),
+        ];
+        assert_eq!(
+            input_index(&devices, &DeviceChoice::Device("55".into()), None),
+            Some(0)
+        );
+        assert_eq!(
+            input_index(&devices, &DeviceChoice::SystemDefault, None),
+            Some(0)
+        );
+        assert_eq!(
+            input_index(&devices, &DeviceChoice::Device("81".into()), None),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn an_unknown_device_refreshes_the_list_before_the_switch() {
+        let devices = stale_mac_lists();
+        assert!(unknown_device(&devices, &DeviceChoice::Device("55".into())));
+        assert!(unknown_device(&[], &DeviceChoice::Device("81".into())));
+        assert!(!unknown_device(
+            &devices,
+            &DeviceChoice::Device("81".into())
+        ));
+        assert!(!unknown_device(&devices, &DeviceChoice::SystemDefault));
+    }
+
+    #[test]
+    fn a_missing_input_is_reported_once_per_change() {
+        let devices = stale_mac_lists();
+        let missing = DeviceChoice::Device("55".into());
+        assert!(missing_input_reported(
+            &devices,
+            &DeviceChoice::SystemDefault,
+            &missing
+        ));
+        assert!(!missing_input_reported(&devices, &missing, &missing));
+        assert!(!missing_input_reported(
+            &devices,
+            &missing,
+            &DeviceChoice::Device("81".into())
+        ));
     }
 
     #[test]
