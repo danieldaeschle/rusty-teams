@@ -173,10 +173,15 @@ impl SvgRenderer {
                 default_fallback_selection(ch, fonts, db)
             },
         );
+        // Rusty Teams: SVGs can come from chat messages; an <image href> must never read a local or UNC path.
         let options = usvg::Options {
             font_resolver: usvg::FontResolver {
                 select_font: font_resolver,
                 select_fallback: fallback_selection,
+            },
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _| None),
             },
             ..Default::default()
         };

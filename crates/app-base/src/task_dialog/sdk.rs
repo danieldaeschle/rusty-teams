@@ -260,8 +260,8 @@ impl HostPage<'_> {
         let safe_config = config.to_string().replace('<', "\\u003c");
         HOST_PAGE_TEMPLATE
             .replace("__BACKGROUND__", &format!("#{:06x}", self.background))
-            .replace("__CONFIG__", &safe_config)
             .replace("__ACQUIRE__", self.token_acquirer_script)
+            .replace("__CONFIG__", &safe_config)
     }
 }
 

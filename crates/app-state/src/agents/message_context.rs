@@ -295,7 +295,8 @@ mod tests {
         let state = state_with(&[message("m1", None, 1, "Ada")]);
         let action = AgentAction::answer_this("claude");
         let prompt = preview_prompt(&state, &action, "19:chat", "m1", "").unwrap();
-        assert!(prompt.starts_with("Ada asked me in the Teams chat \"Ops\""));
+        assert!(prompt.starts_with("I was asked something in a Teams chat."));
+        assert!(prompt.contains("From: Ada\nChat: Ops\n"));
         assert!(prompt.contains("session_id \"(session id)\""));
     }
 

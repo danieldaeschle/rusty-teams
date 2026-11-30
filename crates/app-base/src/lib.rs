@@ -37,6 +37,7 @@ pub mod read_state;
 pub mod recap;
 pub mod regional;
 pub mod release_feed;
+pub mod release_signature;
 pub mod remote_image;
 pub mod runtime;
 pub mod schedule_time;

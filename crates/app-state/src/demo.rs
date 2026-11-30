@@ -1519,6 +1519,7 @@ fn bot_app() -> ChatApp {
         small_image_url: None,
         accent_color: None,
         web_application_resource: None,
+        valid_domains: Vec::new(),
     }
 }
 

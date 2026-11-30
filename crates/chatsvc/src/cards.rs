@@ -112,9 +112,15 @@ pub struct ChatApp {
     pub small_image_url: Option<String>,
     pub accent_color: Option<String>,
     pub web_application_resource: Option<String>,
+    pub valid_domains: Vec<String>,
 }
 
 impl ChatApp {
+    /// Teams loads a task dialog page only over https and, when the manifest lists them, only from its valid domains.
+    pub fn allows_task_url(&self, url: &str) -> bool {
+        task_url_allowed(&self.valid_domains, url)
+    }
+
     pub fn has_bot(&self, bot_id: &str) -> bool {
         self.bot_ids
             .iter()
@@ -311,6 +317,35 @@ fn text_of(value: &Value) -> String {
     }
 }
 
+pub fn task_url_allowed(valid_domains: &[String], url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str().filter(|_| parsed.scheme() == "https") else {
+        return false;
+    };
+    valid_domains.is_empty()
+        || valid_domains
+            .iter()
+            .any(|domain| domain_allows(domain, host))
+}
+
+fn domain_allows(domain: &str, host: &str) -> bool {
+    let domain = domain
+        .trim()
+        .trim_start_matches("https://")
+        .split(['/', ':'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match domain.strip_prefix("*.") {
+        Some(parent) => host
+            .strip_suffix(parent)
+            .is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('.')),
+        None => !domain.is_empty() && host == domain,
+    }
+}
+
 pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
     let definitions = body
         .pointer("/value/definitions")
@@ -342,6 +377,13 @@ pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
                     .pointer("/webApplicationInfo/resource")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                valid_domains: definition
+                    .get("validDomains")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|domain| domain.as_str().map(str::to_owned))
+                    .collect(),
             })
         })
         .collect())
@@ -484,6 +526,34 @@ mod tests {
             parse_invoke_response(&json!({"other": 1})),
             InvokeResponse::Empty
         );
+    }
+
+    fn app_with_domains(domains: &[&str]) -> ChatApp {
+        ChatApp {
+            app_id: "a".into(),
+            name: "A".into(),
+            bot_ids: Vec::new(),
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: None,
+            valid_domains: domains.iter().map(|domain| (*domain).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn task_dialog_urls_need_https_and_a_valid_domain() {
+        let app = app_with_domains(&["bot.example", "*.contoso.com", "https://tabs.example/app"]);
+        assert!(app.allows_task_url("https://bot.example/task"));
+        assert!(app.allows_task_url("https://eu.contoso.com/x"));
+        assert!(app.allows_task_url("https://tabs.example/app/x"));
+        assert!(!app.allows_task_url("https://contoso.com.evil.example/"));
+        assert!(!app.allows_task_url("https://evil.example/"));
+        assert!(!app.allows_task_url("javascript:alert(document.cookie)"));
+        assert!(!app.allows_task_url("http://bot.example/task"));
+        let open = app_with_domains(&[]);
+        assert!(open.allows_task_url("https://anything.example/"));
+        assert!(!open.allows_task_url("javascript:alert(1)"));
+        assert!(!open.allows_task_url("data:text/html,x"));
     }
 
     #[test]

@@ -310,6 +310,7 @@ name = "app-base"
 version = "0.6.1"
 dependencies = [
  "agents",
+ "base64 0.22.1",
  "calling",
  "chatsvc",
  "chrono",
@@ -328,6 +329,7 @@ dependencies = [
  "mcp",
  "raw-window-handle",
  "resvg 0.46.0",
+ "ring",
  "rodio",
  "rust-i18n",
  "serde",

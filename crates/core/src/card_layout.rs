@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::adaptive_card::{
-    ContainerStyle, VerticalAlignment, bool_field, is_supported_url, parse_container_style,
+    ContainerStyle, VerticalAlignment, bool_field, is_remote_image_url, parse_container_style,
     parse_vertical_alignment, pixel_field, string_field,
 };
 
@@ -51,7 +51,7 @@ pub(crate) fn parse_horizontal_alignment(value: Option<&str>) -> Option<Horizont
 fn parse_background_image(value: &Value) -> Option<String> {
     let image = value.get("backgroundImage")?;
     let url = image.as_str().or_else(|| string_field(image, "url"))?;
-    is_supported_url(url).then(|| url.to_owned())
+    is_remote_image_url(url).then(|| url.to_owned())
 }
 
 /// `#RRGGBB` or `#AARRGGBB` as `0xRRGGBBAA`.

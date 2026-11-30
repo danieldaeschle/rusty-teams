@@ -20,7 +20,6 @@ use crate::spans::{FontSize, Span, html_to_spans};
 use crate::stored::push_plain;
 
 const SUPPORTED_URL_SCHEMES: [&str; 2] = ["https://", "http://"];
-const IMAGE_URL_SCHEME: &str = "https://";
 const SUPPORTED_CARD_VERSION: (u32, u32) = (1, 6);
 const ADAPTIVE_CARDS_FEATURE: &str = "adaptiveCards";
 const FALLBACK_DROP: &str = "drop";
@@ -935,7 +934,7 @@ fn run_color(color: Option<&str>, subtle: bool) -> Option<u32> {
 }
 
 fn parse_image(value: &Value) -> Option<CardImage> {
-    let url = string_field(value, "url").filter(|url| is_supported_url(url))?;
+    let url = string_field(value, "url").filter(|url| is_remote_image_url(url))?;
     Some(CardImage {
         url: url.to_owned(),
         size: parse_image_size(string_field(value, "size")),
@@ -1039,7 +1038,7 @@ fn parse_media(value: &Value) -> Option<CardMedia> {
         .find(|url| is_supported_url(url))?;
     Some(CardMedia {
         poster_url: string_field(value, "poster")
-            .filter(|url| url.starts_with(IMAGE_URL_SCHEME))
+            .filter(|url| is_remote_image_url(url))
             .map(str::to_owned)
             .or_else(|| crate::youtube::poster_url(source_url)),
         source_url: source_url.to_owned(),
@@ -1187,9 +1186,7 @@ fn parse_action_icon(icon_url: &str) -> Option<CardActionIcon> {
         Some(name) => Some(name.split(',').next()?.trim())
             .filter(|name| !name.is_empty())
             .map(|name| CardActionIcon::Named(name.to_owned())),
-        None => icon_url
-            .starts_with(IMAGE_URL_SCHEME)
-            .then(|| CardActionIcon::Url(icon_url.to_owned())),
+        None => is_remote_image_url(icon_url).then(|| CardActionIcon::Url(icon_url.to_owned())),
     }
 }
 
@@ -1255,6 +1252,39 @@ fn parse_toggle_targets(value: Option<&Value>) -> Vec<ToggleTarget> {
 
 fn is_bold_weight(weight: &str) -> bool {
     weight.eq_ignore_ascii_case("bolder") || weight.eq_ignore_ascii_case("bold")
+}
+
+/// Card images load without a click, so they may not reach plain http, this machine or the local network.
+pub(crate) fn is_remote_image_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    match parsed.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name.contains('.') && name != "localhost" && !name.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(address)) => {
+            !(address.is_private()
+                || address.is_loopback()
+                || address.is_link_local()
+                || address.is_unspecified()
+                || address.is_broadcast()
+                || address.octets()[0] == 100 && (64..128).contains(&address.octets()[1]))
+        }
+        Some(url::Host::Ipv6(address)) => {
+            let first = address.segments()[0];
+            !(address.is_loopback()
+                || address.is_unspecified()
+                || (first & 0xfe00) == 0xfc00
+                || (first & 0xffc0) == 0xfe80
+                || address.to_ipv4_mapped().is_some())
+        }
+        None => false,
+    }
 }
 
 pub(crate) fn is_supported_url(url: &str) -> bool {
@@ -1389,5 +1419,32 @@ pub(crate) fn parse_vertical_alignment(value: Option<&str>) -> VerticalAlignment
         Some("center") => VerticalAlignment::Center,
         Some("bottom") => VerticalAlignment::Bottom,
         _ => VerticalAlignment::Top,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_remote_image_url;
+
+    #[test]
+    fn card_images_only_load_from_public_https_hosts() {
+        assert!(is_remote_image_url("https://cdn.contoso.com/a.png"));
+        for url in [
+            "http://cdn.contoso.com/a.png",
+            "https://localhost/a.png",
+            "https://printer/a.png",
+            "https://127.0.0.1/a.png",
+            "https://10.0.0.5/a.png",
+            "https://192.168.1.1/a.png",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.0.1/a.png",
+            "https://[::1]/a.png",
+            "https://[fd00::1]/a.png",
+            "https://[::ffff:10.0.0.1]/a.png",
+            "file:///C:/a.png",
+            "data:image/png;base64,AAAA",
+        ] {
+            assert!(!is_remote_image_url(url), "{url}");
+        }
     }
 }

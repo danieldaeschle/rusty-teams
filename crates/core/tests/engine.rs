@@ -4903,6 +4903,7 @@ fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::ChatApp {
         small_image_url: None,
         accent_color: None,
         web_application_resource: None,
+        valid_domains: Vec::new(),
     }
 }
 

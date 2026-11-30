@@ -13,6 +13,7 @@ use gpui_kit::{App, Task};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use crate::release_signature;
 use crate::updater::UpdatePaths;
 
 pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
@@ -217,9 +218,44 @@ fn partial_path(path: &std::path::Path) -> std::path::PathBuf {
 fn already_staged(paths: &UpdatePaths, tag: &str) -> bool {
     paths.update_exe.exists()
         && fs::read_to_string(&paths.version_file).is_ok_and(|staged| staged.trim() == tag)
+        && release_signature::verify_file(&paths.update_exe).is_ok()
 }
 
-fn stage(paths: &UpdatePaths, tag: &str, bytes: &[u8]) -> Result<(), String> {
+fn signature_asset(release: &Release, asset: &ReleaseAsset) -> Option<String> {
+    let name = format!("{}{}", asset.name, release_signature::SIGNATURE_SUFFIX);
+    release
+        .assets
+        .iter()
+        .find(|candidate| candidate.name == name)
+        .map(|candidate| candidate.browser_download_url.clone())
+}
+
+async fn download_verified(
+    client: &HttpClient,
+    update: &AvailableUpdate,
+    progress: Option<&AtomicU64>,
+) -> Result<(Vec<u8>, Option<String>), String> {
+    let bytes = get(client, &update.asset.browser_download_url, progress).await?;
+    verify_download(&update.asset, &bytes)?;
+    if !release_signature::required() {
+        return Ok((bytes, None));
+    }
+    let url = update
+        .signature_url
+        .as_deref()
+        .ok_or_else(|| "release has no signature".to_owned())?;
+    let signature = String::from_utf8(get(client, url, None).await?)
+        .map_err(|_| "release signature is not text".to_owned())?;
+    release_signature::verify(&bytes, &signature)?;
+    Ok((bytes, Some(signature)))
+}
+
+fn stage(
+    paths: &UpdatePaths,
+    tag: &str,
+    bytes: &[u8],
+    signature: Option<&str>,
+) -> Result<(), String> {
     let directory = paths
         .update_exe
         .parent()
@@ -234,7 +270,12 @@ fn stage(paths: &UpdatePaths, tag: &str, bytes: &[u8]) -> Result<(), String> {
         fs::set_permissions(&partial, fs::Permissions::from_mode(0o755))
             .map_err(|error| error.to_string())?;
     }
+    let signature_file = release_signature::signature_path(&paths.update_exe);
+    let _ = fs::remove_file(&signature_file);
     fs::rename(&partial, &paths.update_exe).map_err(|error| error.to_string())?;
+    if let Some(signature) = signature {
+        fs::write(&signature_file, signature).map_err(|error| error.to_string())?;
+    }
     fs::write(&paths.version_file, tag).map_err(|error| error.to_string())
 }
 
@@ -243,6 +284,7 @@ fn stage(paths: &UpdatePaths, tag: &str, bytes: &[u8]) -> Result<(), String> {
 pub struct AvailableUpdate {
     pub tag: String,
     pub asset: ReleaseAsset,
+    pub signature_url: Option<String>,
 }
 
 type HttpClient = std::sync::Arc<dyn gpui_kit::http_client::HttpClient>;
@@ -310,6 +352,7 @@ pub fn find_update(
             newest_update(running_tag, &releases).map(|(release, asset)| AvailableUpdate {
                 tag: release.tag_name.clone(),
                 asset: asset.clone(),
+                signature_url: signature_asset(release, asset),
             }),
         )
     })
@@ -328,9 +371,8 @@ pub fn download_update(
             progress.store(update.asset.size, AtomicOrdering::Relaxed);
             return Ok(());
         }
-        let bytes = get(&client, &update.asset.browser_download_url, Some(&progress)).await?;
-        verify_download(&update.asset, &bytes)?;
-        stage(&paths, &update.tag, &bytes)
+        let (bytes, signature) = download_verified(&client, &update, Some(&progress)).await?;
+        stage(&paths, &update.tag, &bytes, signature.as_deref())
     })
 }
 
@@ -349,9 +391,8 @@ pub fn fetch_update(
         if already_staged(&paths, &update.tag) {
             return Ok(None);
         }
-        let bytes = get(&client, &update.asset.browser_download_url, None).await?;
-        verify_download(&update.asset, &bytes)?;
-        stage(&paths, &update.tag, &bytes)?;
+        let (bytes, signature) = download_verified(&client, &update, None).await?;
+        stage(&paths, &update.tag, &bytes, signature.as_deref())?;
         Ok(Some(update.tag))
     })
 }
@@ -502,7 +543,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
         assert!(!already_staged(&paths, "v0.2.0"));
-        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC).unwrap();
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, None).unwrap();
         assert_eq!(fs::read(&paths.update_exe).unwrap(), EXECUTABLE_MAGIC);
         #[cfg(unix)]
         {

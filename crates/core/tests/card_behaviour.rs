@@ -98,12 +98,12 @@ fn text_runs_carry_highlight_color_size_and_monospace() {
 #[test]
 fn images_carry_alt_text_alignment_and_background() {
     let CardElement::Image(image) = first_element(json!({
-        "type": "Image", "url": "http://img.example/a.png", "altText": "Logo",
+        "type": "Image", "url": "https://img.example/a.png", "altText": "Logo",
         "horizontalAlignment": "right", "backgroundColor": "#80102030"
     })) else {
         panic!("image")
     };
-    assert_eq!(image.url, "http://img.example/a.png");
+    assert_eq!(image.url, "https://img.example/a.png");
     assert_eq!(image.alt_text.as_deref(), Some("Logo"));
     assert_eq!(image.alignment, HorizontalAlignment::Right);
     assert_eq!(image.background_color, Some(0x10203080));

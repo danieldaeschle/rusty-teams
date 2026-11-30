@@ -83,6 +83,9 @@ impl AgentSettings {
         for agent in &mut settings.agents {
             agent.migrate_open_session_command();
         }
+        for action in &mut settings.actions {
+            action.migrate_defaults();
+        }
         Ok(settings)
     }
 

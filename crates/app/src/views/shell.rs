@@ -162,7 +162,9 @@ fn watch_releases(running_tag: &'static str, cx: &mut App) {
             };
             let fetch = cx.update(|cx| release_feed::fetch_update(running_tag, paths, cx));
             match fetch.await {
-                Ok(Some(tag)) => log::info!("release {tag} downloaded for the next restart"),
+                Ok(Some(tag)) => {
+                    log::info!("release {tag} downloaded, installs once the app is idle")
+                }
                 Ok(None) => {}
                 Err(error) => log::warn!("release check failed: {error}"),
             }
@@ -535,7 +537,9 @@ impl AppShell {
         .detach();
         // Linux asks before downloading (`linux_update`); Windows downloads quietly.
         #[cfg(windows)]
-        if let Some(running_tag) = app_base::version::release_tag() {
+        if let Some(running_tag) = app_base::version::release_tag()
+            && !updater::updates_disabled()
+        {
             watch_releases(running_tag, cx);
         }
         shell

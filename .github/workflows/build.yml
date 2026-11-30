@@ -21,6 +21,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Public half of the update signing key (repository variable). Builds with it refuse unsigned updates.
+  TEAMS_RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
 
 jobs:
   linux:
@@ -328,6 +330,22 @@ jobs:
             echo "complete=true" >> "$GITHUB_OUTPUT"
             echo "missing=" >> "$GITHUB_OUTPUT"
           fi
+
+      # Signs the binaries the self-update installs. A build that carries the public key refuses an update without its .sig.
+      - name: Sign update binaries
+        if: steps.package.outputs.publish == 'true' && vars.RELEASE_PUBLIC_KEY != ''
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY"
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          for binary in release/rusty-teams-*-windows-*.exe release/rusty-teams-*-linux-amd64; do
+            [ -f "$binary" ] || continue
+            openssl pkeyutl -sign -inkey "$key" -rawin -in "$binary" | base64 -w0 > "$binary.sig"
+          done
 
       - uses: softprops/action-gh-release@v3
         if: steps.package.outputs.publish == 'true'
