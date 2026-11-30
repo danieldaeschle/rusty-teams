@@ -984,7 +984,14 @@ impl LocalVideo {
             };
             self.screen.capture = Some(capture);
         }
-        Self::begin_sending_on(&share, &self.screen.track)?;
+        if let Err(error) = Self::begin_sending_on(share, &self.screen.track) {
+            // A capture started here has no Stop button yet. Stop it so a
+            // later offer cannot send it. A pick stays for the caller.
+            if !keep {
+                self.stop_share();
+            }
+            return Err(error);
+        }
         // Only a pick on the line is done waiting. On a send failure the pick
         // must still count as waiting so the caller stops its capture.
         self.portal_keep = false;
@@ -1146,6 +1153,53 @@ mod tests {
         );
         assert!(video.drop_unstarted_portal());
         assert!(!video.sharing());
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_new_capture_that_cannot_start_sending_is_stopped() {
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let line = |stream: &str| {
+            peer.add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec![stream.into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("transceiver")
+        };
+        let camera = line("camera");
+        let share = line("share");
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .set_lines(VideoLines {
+                camera,
+                share: Some(share.clone()),
+            })
+            .expect("lines");
+        // A stopped line refuses to send.
+        share.stop().expect("stop line");
+        let source = ShareSource {
+            id: 1,
+            kind: ShareKind::Screen,
+            title: "Test screen".into(),
+        };
+        assert!(video.start_share(&source).is_err());
+        assert!(
+            !video.sharing() && !video.share_live(),
+            "a capture without a Stop button must not keep running"
+        );
         peer.close();
     }
 
