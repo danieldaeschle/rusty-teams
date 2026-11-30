@@ -8,8 +8,8 @@
 //! - or when the app quits before any of these (see [`super::pending`]).
 //!
 //! When the fallback wrote the report and the diagnostics arrive later (a teardown slower
-//! than the fallback), the same files are written once more with them. Nothing else
-//! rewrites a written report.
+//! than the fallback), the same files are written once more with them, until the update
+//! channel closes. Nothing else rewrites a written report.
 
 use std::time::Duration;
 
@@ -82,13 +82,20 @@ impl ReportFinish {
         }
     }
 
+    /// The engine's update channel closed. Writes the report when nothing has
+    /// written it yet. A report the fallback wrote stays as it is and becomes final:
+    /// its diagnostics can no longer come, so the app need not keep it.
     pub fn channel_closed(&mut self) -> ReportStep {
         match self.phase {
             Phase::Running | Phase::Ended => {
                 self.phase = Phase::Final;
                 ReportStep::Write
             }
-            Phase::WrittenWithout | Phase::Final => ReportStep::Wait,
+            Phase::WrittenWithout => {
+                self.phase = Phase::Final;
+                ReportStep::Wait
+            }
+            Phase::Final => ReportStep::Wait,
         }
     }
 
@@ -143,6 +150,16 @@ mod tests {
         assert_eq!(finish.observe(&diagnostics()), ReportStep::Rewrite);
         assert_eq!(finish.observe(&diagnostics()), ReportStep::Wait);
         assert_eq!(finish.channel_closed(), ReportStep::Wait);
+    }
+
+    #[test]
+    fn a_closed_channel_settles_a_report_the_fallback_wrote() {
+        let mut finish = ReportFinish::default();
+        finish.observe(&ended());
+        assert_eq!(finish.fallback_elapsed(), ReportStep::Write);
+        assert!(!finish.settled(), "late diagnostics may still come");
+        assert_eq!(finish.channel_closed(), ReportStep::Wait);
+        assert!(finish.settled(), "no diagnostics can come any more");
     }
 
     #[test]

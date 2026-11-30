@@ -468,6 +468,8 @@ impl AppState {
         let pending =
             report.map(|recorder| PendingReport::new(recorder, self.call_report_dir.clone()));
         let jobs = pending.as_ref().map(|pending| {
+            // Settled: final with its diagnostics, or its channel closed after the
+            // fallback wrote it. A later quit has nothing left to write for it.
             self.call_reports.retain(|report| !report.settled());
             self.call_reports.push(pending.clone());
             spawn_report_writer(pending, cx)
@@ -2004,6 +2006,27 @@ mod tests {
         assert!(rewritten.contains("TLS-late-diagnostics"));
         assert!(!rewritten.contains("without engine diagnostics"));
         assert_eq!(cx.update(|cx| app.read(cx).notice_count), notices);
+    }
+
+    #[gpui_kit::test]
+    fn a_report_without_diagnostics_is_dropped_once_its_call_is_gone(cx: &mut TestAppContext) {
+        let (app, control, directory) = app_with_report(cx);
+        end_call(&control);
+        cx.run_until_parked();
+        cx.executor().advance_clock(REPORT_FALLBACK);
+        cx.run_until_parked();
+        assert_eq!(reports(&directory).len(), 1);
+        drop(control);
+        cx.update(|cx| app.update(cx, |state, _| state.call = None));
+        cx.run_until_parked();
+        let (handle, next) = call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.begin_call(handle, CallModel::test(), None, cx)
+            })
+        });
+        assert_eq!(cx.update(|cx| app.read(cx).call_reports.len()), 1);
+        drop(next);
     }
 
     #[gpui_kit::test]
