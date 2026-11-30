@@ -244,6 +244,44 @@ impl Roster {
             .map(|member| member.in_lobby)
     }
 
+    /// Mute, lobby and stream directions per member for the call report: own entry
+    /// first, the others by position. No names, MRIs or source ids.
+    pub fn diagnostic_summary(&self, own_mri: &str) -> String {
+        let mut peers = 0;
+        let mut parts: Vec<String> = Vec::new();
+        for member in &self.members {
+            let own = member.mri == own_mri;
+            let tag = if own {
+                "self".to_owned()
+            } else {
+                peers += 1;
+                format!("peer {peers}")
+            };
+            // Stream summaries read "<type> source <id> <direction> request <id>".
+            let streams: Vec<String> = member
+                .streams
+                .iter()
+                .filter_map(|stream| {
+                    let words: Vec<&str> = stream.split_whitespace().collect();
+                    Some(format!("{} {}", words.first()?, words.get(3)?))
+                })
+                .collect();
+            let part = format!(
+                "{tag}: muted={} server_muted={} lobby={} streams=[{}]",
+                member.muted,
+                member.server_muted,
+                member.in_lobby,
+                streams.join(", ")
+            );
+            if own {
+                parts.insert(0, part);
+            } else {
+                parts.push(part);
+            }
+        }
+        parts.join("; ")
+    }
+
     pub fn stream_summaries(&self, mri: &str) -> Vec<String> {
         self.members
             .iter()
@@ -659,6 +697,24 @@ mod tests {
         streams.push(json!({"type": "video", "label": "main-video", "sourceId": video.unwrap_or(202), "direction": if video.is_some() { "sendonly" } else { "inactive" }}));
         streams.push(json!({"type": "applicationsharing-video", "label": "applicationsharing-video", "sourceId": screen.unwrap_or(212), "direction": if screen.is_some() { "sendrecv" } else { "recvonly" }}));
         person
+    }
+
+    #[test]
+    fn the_diagnostic_summary_names_nobody() {
+        let mut roster = Roster::default();
+        roster.apply(&delta(json!({
+            "8:orgid:me": sending(participant("Me", 1, "active", false, 201), Some(250), None),
+            "8:orgid:a": sending(participant("Ana", 1, "active", true, 301), None, Some(311)),
+        })));
+        let summary = roster.diagnostic_summary("8:orgid:me");
+        assert_eq!(
+            summary,
+            "self: muted=false server_muted=false lobby=false streams=[audio sendrecv, video sendonly, applicationsharing-video recvonly]; \
+             peer 1: muted=true server_muted=false lobby=false streams=[audio sendrecv, video inactive, applicationsharing-video sendrecv]"
+        );
+        for private in ["orgid", "Me", "Ana", "201", "250", "301", "311"] {
+            assert!(!summary.contains(private), "{private} in {summary}");
+        }
     }
 
     #[test]
