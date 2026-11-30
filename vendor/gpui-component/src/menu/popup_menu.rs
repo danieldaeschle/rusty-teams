@@ -224,10 +224,15 @@ impl PopupMenuItem {
     /// then picks an item that closes the menu. The menu re-renders after the
     /// click, so the item's render closure should read the live state.
     ///
-    /// Only works for [`PopupMenuItem::ElementItem`].
+    /// Only works for [`PopupMenuItem::ElementItem`] with an
+    /// [`on_click`](Self::on_click) handler. A [`PopupMenuItem::Item`] does
+    /// not support it. An item that dispatches an [`action`](Self::action)
+    /// instead still closes the menu: the action moves focus to the action
+    /// context, and a menu left open without focus no longer takes keys.
     pub fn keep_open(mut self, keep_open: bool) -> Self {
-        if let PopupMenuItem::ElementItem { keep_open: k, .. } = &mut self {
-            *k = keep_open;
+        match &mut self {
+            PopupMenuItem::ElementItem { keep_open: k, .. } => *k = keep_open,
+            _ => debug_assert!(!keep_open, "keep_open only works on element items"),
         }
         self
     }
@@ -906,6 +911,11 @@ impl PopupMenu {
         match self.selected_index {
             Some(index) => {
                 let item = self.menu_items.get(index);
+                // The pointer selects a disabled row on hover; Enter must not
+                // trigger it.
+                if item.is_some_and(|item| !item.is_clickable()) {
+                    return;
+                }
                 match item {
                     Some(PopupMenuItem::Item {
                         handler, action, ..
@@ -924,7 +934,11 @@ impl PopupMenu {
                         keep_open,
                         ..
                     }) => {
-                        let keep_open = *keep_open;
+                        debug_assert!(
+                            !*keep_open || handler.is_some(),
+                            "keep_open needs an on_click handler, not an action"
+                        );
+                        let keep_open = *keep_open && handler.is_some();
                         if let Some(handler) = handler {
                             handler(&ClickEvent::default(), window, cx);
                         } else if let Some(action) = action.as_ref() {

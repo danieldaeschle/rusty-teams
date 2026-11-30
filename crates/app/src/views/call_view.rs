@@ -35,7 +35,7 @@ use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, group_divider, split_chevron,
     tool_face, tool_trigger,
 };
-use super::call_view_menu::{switch_item, view_button};
+use super::call_view_menu::{menu_switch, switch_item, view_button};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::REACTION_SHOWN;
@@ -529,13 +529,23 @@ fn camera_action(
     })
 }
 
+fn camera_on(state: &AppState) -> bool {
+    state.call.as_ref().is_some_and(|call| call.model.camera_on)
+}
+
 /// The "Show me over my content" row. It needs the camera, so it carries a
 /// hint and stays disabled while the camera is off.
-fn standout_switch_item(app: &Entity<AppState>, camera_on: bool) -> PopupMenuItem {
+///
+/// The menu is built once, so `camera_on` only sets whether the row starts
+/// disabled. The row reads the camera live, and a click does nothing while
+/// the camera is off.
+fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> PopupMenuItem {
     let render_app = app.clone();
     let app = app.clone();
     PopupMenuItem::element(move |_, cx| {
-        let standout = render_app.read(cx).call_share_standout;
+        let state = render_app.read(cx);
+        let standout = state.call_share_standout;
+        let camera_on = camera_on(state);
         v_flex()
             .id("call-share-standout-row")
             .w_full()
@@ -547,7 +557,7 @@ fn standout_switch_item(app: &Entity<AppState>, camera_on: bool) -> PopupMenuIte
                     .items_center()
                     .justify_between()
                     .child(SHARE_STANDOUT_LABEL)
-                    .child(Switch::new("call-share-standout").checked(standout && camera_on)),
+                    .child(menu_switch("call-share-standout", standout && camera_on)),
             )
             .when(!camera_on, |row| {
                 row.child(
@@ -558,11 +568,13 @@ fn standout_switch_item(app: &Entity<AppState>, camera_on: bool) -> PopupMenuIte
                 )
             })
     })
-    .disabled(!camera_on)
+    .disabled(!camera_on_at_open)
     .keep_open(true)
     .on_click(move |_, _, cx| {
         app.update(cx, |state, cx| {
-            state.set_call_share_standout(!state.call_share_standout, cx)
+            if camera_on(state) {
+                state.set_call_share_standout(!state.call_share_standout, cx)
+            }
         })
     })
 }

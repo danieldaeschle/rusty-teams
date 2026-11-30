@@ -69,10 +69,19 @@ pub(super) fn switch_item(
             .items_center()
             .justify_between()
             .child(label.clone())
-            .child(Switch::new(id).checked(on(render_app.read(cx))))
+            .child(menu_switch(id, on(render_app.read(cx))))
     })
     .keep_open(true)
     .on_click(move |_, _, cx| app.update(cx, |state, cx| toggle(state, cx)))
+}
+
+/// The switch of a menu row. The row's click toggles it, so the switch
+/// itself takes no focus: focus stays in the menu for the arrow keys, and
+/// the switch shows no focus ring after a click on its track.
+pub(super) fn menu_switch(id: &'static str, checked: bool) -> impl IntoElement {
+    div()
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        .child(Switch::new(id).checked(checked).tab_stop(false))
 }
 
 fn call_view(state: &AppState) -> Option<&crate::call::ViewSettings> {
