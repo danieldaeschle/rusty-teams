@@ -27,6 +27,8 @@ pub struct StatsSample {
     pub audio_in_packets: u64,
     pub audio_out_packets: u64,
     pub audio_in_level: f64,
+    /// RMS send level (0..1) over the interval since the previous sample, from the
+    /// audio source's energy counters; the momentary level when they are missing.
     pub audio_out_level: f64,
     pub video: VideoReport,
     pub share_in_packets: u64,

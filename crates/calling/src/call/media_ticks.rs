@@ -135,7 +135,9 @@ pub(super) async fn on_stats(
             audio_in_packets: snapshot.inbound_packets,
             audio_out_packets: snapshot.outbound_packets,
             audio_in_level: snapshot.audio_level,
-            audio_out_level: snapshot.local_level,
+            audio_out_level: s
+                .out_level
+                .level(snapshot.local_energy, snapshot.local_level),
             video: VideoReport {
                 frames_received: live.video_counters.received.load(Ordering::Relaxed),
                 frames_published: live.video_counters.published.load(Ordering::Relaxed),

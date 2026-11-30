@@ -6,7 +6,7 @@ const SUMMARY_METRICS: [(&str, &str); 14] = [
     ("audio_in_packets", "Audio in, packets"),
     ("audio_out_packets", "Audio out, packets"),
     ("audio_in_level", "Audio in, level"),
-    ("audio_out_level", "Audio out, level"),
+    ("audio_out_level", "Audio out, level (RMS per 2 s)"),
     ("video_in_packets", "Video in, packets"),
     ("video_in_frames_decoded", "Video in, frames decoded"),
     ("video_out_packets", "Video out, packets"),

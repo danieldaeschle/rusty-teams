@@ -10,6 +10,9 @@ pub(super) struct StatsSnapshot {
     pub(super) video_senders: Vec<String>,
     pub(super) audio_level: f64,
     pub(super) local_level: f64,
+    /// Sum of `totalAudioEnergy` and `totalSamplesDuration` over the local audio
+    /// sources; `None` when the stats hold no local audio source.
+    pub(super) local_energy: Option<SourceEnergy>,
     pub(super) echo_return_loss_enhancement: f64,
     pub(super) video: VideoReport,
     pub(super) camera_target_bitrate: u64,
@@ -23,6 +26,41 @@ pub(super) struct StatsSnapshot {
     pub(super) selected_pair: Option<String>,
     pub(super) health: HealthCounters,
     pub(super) transport: TransportDetails,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) struct SourceEnergy {
+    pub(super) energy: f64,
+    pub(super) duration: f64,
+}
+
+/// The local send level over the interval between two report samples.
+///
+/// `audioLevel` is the level of the last few milliseconds: in a speech pause it is 0
+/// even when the microphone works. `totalAudioEnergy` adds up `audioLevel²` times
+/// the duration of every captured frame, so the root of the energy gained divided by
+/// the duration gained is the RMS level of the whole interval (WebRTC stats spec,
+/// RTCAudioSourceStats). On the same 0..1 scale as `audioLevel`.
+#[derive(Debug, Default)]
+pub(super) struct IntervalLevel {
+    last: Option<SourceEnergy>,
+}
+
+impl IntervalLevel {
+    /// The RMS level since the last call, or `snapshot` when there is no earlier
+    /// reading to compare or the counters did not grow (stats missing, source restarted).
+    pub(super) fn level(&mut self, now: Option<SourceEnergy>, snapshot: f64) -> f64 {
+        let before = std::mem::replace(&mut self.last, now);
+        let (Some(before), Some(now)) = (before, now) else {
+            return snapshot;
+        };
+        let energy = now.energy - before.energy;
+        let duration = now.duration - before.duration;
+        if duration <= 0.0 || energy < 0.0 || !energy.is_finite() {
+            return snapshot;
+        }
+        (energy / duration).sqrt().clamp(0.0, 1.0)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -79,6 +117,9 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
             }
             RtcStats::MediaSource(source) if source.source.kind == "audio" => {
                 snapshot.local_level = snapshot.local_level.max(source.audio.audio_level);
+                let energy = snapshot.local_energy.get_or_insert_default();
+                energy.energy += source.audio.total_audio_energy;
+                energy.duration += source.audio.total_samples_duration;
                 snapshot.source_levels.push(format!(
                     "{}={:.3}",
                     source.source.track_identifier, source.audio.audio_level
@@ -206,4 +247,50 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
         }
     }
     snapshot
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IntervalLevel, SourceEnergy};
+
+    fn reading(energy: f64, duration: f64) -> Option<SourceEnergy> {
+        Some(SourceEnergy { energy, duration })
+    }
+
+    #[test]
+    fn the_level_covers_the_whole_interval_not_the_last_moment() {
+        let mut level = IntervalLevel::default();
+        assert_eq!(level.level(reading(0.0, 0.0), 0.0), 0.0);
+        // Two seconds: one at level 0.2, one silent. The moment of the sample is silent.
+        let rms = level.level(reading(0.2 * 0.2, 2.0), 0.0);
+        assert!((rms - (0.02_f64).sqrt()).abs() < 1e-9, "{rms}");
+        assert!(rms > 0.1);
+    }
+
+    #[test]
+    fn a_silent_interval_reads_zero() {
+        let mut level = IntervalLevel::default();
+        level.level(reading(0.5, 10.0), 0.3);
+        assert_eq!(level.level(reading(0.5, 12.0), 0.3), 0.0);
+    }
+
+    #[test]
+    fn without_a_usable_interval_the_snapshot_stays() {
+        let mut level = IntervalLevel::default();
+        assert_eq!(level.level(reading(1.0, 4.0), 0.25), 0.25, "first reading");
+        assert_eq!(level.level(None, 0.5), 0.5, "stats missing");
+        assert_eq!(level.level(reading(1.0, 4.0), 0.125), 0.125, "after a gap");
+        assert_eq!(
+            level.level(reading(1.0, 4.0), 0.0625),
+            0.0625,
+            "no time passed"
+        );
+        assert_eq!(
+            level.level(reading(0.1, 6.0), 0.75),
+            0.75,
+            "counters restarted"
+        );
+        let rms = level.level(reading(0.1 + 2.0 * 0.09, 8.0), 0.0);
+        assert!((rms - 0.3).abs() < 1e-9, "{rms}");
+    }
 }
