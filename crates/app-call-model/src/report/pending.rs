@@ -111,11 +111,16 @@ impl PendingReport {
         let mut recorder = self.recorder.borrow_mut();
         let quit = self.finish.borrow_mut().quit();
         if quit == ReportStep::Write {
+            // The quit itself causes this write: the call ends with the quit.
             recorder.observe(&CallUpdate::Notice(quit_notice()));
-        } else if !files.owed() {
+            recorder.end_on_quit();
+        } else if files.owed() {
+            // The engine already decided this write (diagnostics without an end, or a
+            // closed channel); the quit only runs it early, as the writer would.
+            recorder.end_if_open();
+        } else {
             return None;
         }
-        recorder.end_on_quit();
         Some(files.catch_up(&recorder.document()))
     }
 }
@@ -209,6 +214,31 @@ mod tests {
         assert!(json.contains("\"end_reason\": \"the app was quit during the call\""));
         assert!(!json.contains("The call stopped unexpectedly"));
         assert!(!json.contains("Ended abnormally"));
+    }
+
+    #[test]
+    fn a_quit_before_a_booked_write_does_not_blame_the_quit() {
+        let directory = TempDir::new().unwrap();
+        let report = pending(&directory);
+        assert_eq!(observe(&report, diagnostics()), ReportStep::Write);
+        ReportFiles::lock(&report.files).book();
+        assert!(report.write_on_quit().unwrap().is_ok());
+        let written = reports(&directory);
+        let json = read(&directory, &written[0]);
+        assert!(json.contains("The call stopped unexpectedly"));
+        assert!(!json.contains("the app was quit"));
+
+        let closed = TempDir::new().unwrap();
+        let report = pending(&closed);
+        assert_eq!(
+            report.finish.borrow_mut().channel_closed(),
+            ReportStep::Write
+        );
+        ReportFiles::lock(&report.files).book();
+        assert!(report.write_on_quit().unwrap().is_ok());
+        let json = read(&closed, &reports(&closed)[0]);
+        assert!(json.contains("The call stopped unexpectedly"));
+        assert!(!json.contains("the app was quit"));
     }
 
     #[test]
