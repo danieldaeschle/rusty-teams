@@ -1,0 +1,985 @@
+use super::*;
+
+use super::BUTTON_ICON_SCALE;
+use super::COMPOSER_ACTIONS_TAG;
+use super::COMPOSER_BOX_TAG;
+use super::COMPOSER_BUTTON_INSET;
+use super::COMPOSER_BUTTON_SIZE;
+use super::COMPOSER_FORMAT_TAG;
+use super::COMPOSER_ICON_SIZE;
+use super::COMPOSER_INPUT_TAG;
+use super::COMPOSER_SEND_TAG;
+use super::COMPOSER_STACKED_ACTIONS_TAG;
+use super::LINK_PREVIEW_DEBOUNCE;
+use super::SEND_DIVIDER_HEIGHT;
+use super::STACKED_ACTIONS_WIDTH;
+
+use super::super::actions::{
+    COMPOSER_KEY_CONTEXT, DeleteTable, DeleteTableColumn, DeleteTableRow, EditLastMessage,
+    EditLink, InsertTableColumnLeft, InsertTableColumnRight, InsertTableLine, InsertTableRowAbove,
+    InsertTableRowBelow, PastePlainText, RemoveTableLine, ScheduleSend, SetHeading1, SetHeading2,
+    SetHeading3, SetParagraph, ToggleBold, ToggleCode, ToggleCodeBlock, ToggleFormatBar,
+    ToggleItalic, ToggleQuote, ToggleStrike, ToggleSubscript, ToggleSuperscript, ToggleUnderline,
+};
+use super::super::attachment_tray::{inline_preview, render_tray};
+use super::super::format_toolbar::{self};
+use super::super::link_preview::{draft_link, link_preview_card, meeting_join_chip};
+use super::super::widgets::{icon, symbol};
+use super::code_language::is_code_header_token;
+use super::rule::{is_rule_token, render_rule_token};
+use super::table::{TableKey, TableLineMenu, is_table_token};
+use crate::runtime;
+use crate::scheduled_rows::scheduled_label;
+use crate::theme::{self};
+use chrono::Utc;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    button::{Button, ButtonCustomVariant},
+    h_flex,
+    input::{
+        Backspace, Copy, Cut, Delete, Enter, Escape, IndentInline, MoveDown, MoveRight, MoveUp,
+        OutdentInline, Redo, Textarea, Undo,
+    },
+    popover::Popover,
+    tooltip::Tooltip,
+    v_flex,
+};
+use std::rc::Rc;
+use teams_core::{LineKind, LinkPreview, MarkKind, TableEdit};
+
+fn send_divider() -> Div {
+    div()
+        .flex_none()
+        .w(px(1.))
+        .h(px(SEND_DIVIDER_HEIGHT))
+        .ml(px(COMPOSER_BUTTON_INSET))
+        .bg(theme::border())
+}
+
+pub(super) fn looks_like_url(text: &str) -> bool {
+    ["https://", "http://", "www."]
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+        && !text.contains(char::is_whitespace)
+}
+
+impl Composer {
+    pub(super) fn update_link_preview(&mut self, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            self.link.reset();
+            return;
+        }
+        let draft = self.current_draft(cx);
+        let meeting = teams_core::meeting_link_in_html(&draft.to_html());
+        if let Some(url) = self.link.observe(draft_link(&draft), draft.is_blank()) {
+            self.fetch_link_preview(url, cx);
+        }
+        self.link.meeting = meeting;
+        cx.notify();
+    }
+    pub(super) fn fetch_link_preview(&mut self, url: String, cx: &mut Context<Self>) {
+        let (demo, engine) = {
+            let state = self.app.read(cx);
+            (state.mode.demo, state.engine.clone())
+        };
+        if demo {
+            let preview = crate::demo::link_preview(&url);
+            self.finish_link_preview(&url, preview, cx);
+            return;
+        }
+        let Some(engine) = engine else {
+            return;
+        };
+        self.link.lookup = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LINK_PREVIEW_DEBOUNCE).await;
+            let task_url = url.clone();
+            let receiver = runtime::spawn(async move { engine.link_preview_for(&task_url).await });
+            if let Ok(Ok(preview)) = receiver.await {
+                this.update(cx, |this, cx| this.finish_link_preview(&url, preview, cx))
+                    .ok();
+            }
+        }));
+    }
+    pub(super) fn finish_link_preview(
+        &mut self,
+        url: &str,
+        preview: Option<LinkPreview>,
+        cx: &mut Context<Self>,
+    ) {
+        let image = preview.as_ref().and_then(LinkPreview::image);
+        if !self.link.apply(url, preview) {
+            return;
+        }
+        if let Some(image) = image {
+            self.app
+                .update(cx, |state, cx| state.request_images(vec![image], cx));
+        }
+        cx.notify();
+    }
+    pub(super) fn link_image_pending(&self, cx: &App) -> bool {
+        self.link
+            .shown()
+            .and_then(LinkPreview::image)
+            .is_some_and(|image| self.app.read(cx).directory.image(&image.url).is_none())
+    }
+    pub(super) fn render_meeting_chip(&self) -> Option<Div> {
+        let url = self.link.meeting.clone()?;
+        Some(
+            h_flex()
+                .w_full()
+                .mb(px(6.))
+                .child(meeting_join_chip("composer-meeting-join".to_owned(), url)),
+        )
+    }
+    pub(super) fn render_link_preview(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let preview = self.link.shown()?;
+        let composer = cx.weak_entity();
+        let close: super::super::link_preview::CloseHandler = Rc::new(move |_, cx| {
+            composer
+                .update(cx, |this, cx| {
+                    this.link.dismiss();
+                    cx.notify();
+                })
+                .ok();
+        });
+        Some(div().w_full().mb(px(6.)).child(link_preview_card(
+            preview,
+            "composer-link-preview".to_owned(),
+            &self.app.read(cx).directory,
+            true,
+            Some(close),
+        )))
+    }
+    pub(super) fn render_paste_hint(&self) -> Option<Div> {
+        self.paste_hint.as_ref()?;
+        Some(
+            h_flex()
+                .mt(px(6.))
+                .gap(px(6.))
+                .items_center()
+                .text_size(px(12.))
+                .text_color(theme::text_muted())
+                .child("Formatted from Markdown")
+                .child(
+                    div()
+                        .px(px(4.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(theme::surface_raised())
+                        .text_size(px(11.))
+                        .text_color(theme::text())
+                        .child("Ctrl+Z"),
+                )
+                .child("plain text"),
+        )
+    }
+    pub(super) fn render_edit_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let edit = self.editing.as_ref()?;
+        Some(
+            h_flex()
+                .w_full()
+                .h(px(52.))
+                .mb(px(8.))
+                .gap(px(12.))
+                .items_center()
+                .px(px(12.))
+                .rounded(px(10.))
+                .bg(theme::row_hover())
+                .child(match edit.scheduled {
+                    Some(_) => {
+                        symbol("schedule_send", 14., theme::accent_text()).into_any_element()
+                    }
+                    None => icon(IconName::Pencil, 14., theme::accent_text()).into_any_element(),
+                })
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::accent_text())
+                                .child(match edit.scheduled {
+                                    Some(send_at) => format!(
+                                        "Editing scheduled message - {}",
+                                        scheduled_label(send_at, Utc::now())
+                                    ),
+                                    None => "Editing message".to_owned(),
+                                }),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(edit.excerpt.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("edit-close")
+                        .size(px(28.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .hover(|button| button.bg(theme::row_hover()))
+                        .child(icon(IconName::Close, 14., theme::text_muted()))
+                        .on_click(cx.listener(|this, _, window, cx| this.cancel_edit(window, cx))),
+                ),
+        )
+    }
+    pub(super) fn render_reply_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let reply = self.reply.as_ref()?;
+        Some(
+            h_flex()
+                .w_full()
+                .h(px(52.))
+                .mb(px(8.))
+                .gap(px(12.))
+                .items_center()
+                .px(px(12.))
+                .rounded(px(10.))
+                .bg(theme::row_hover())
+                .child(icon(IconName::Undo2, 14., theme::accent_text()))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::accent_text())
+                                .child(format!("Replying to {}", reply.author)),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(reply.excerpt.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("reply-close")
+                        .size(px(28.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .hover(|button| button.bg(theme::row_hover()))
+                        .child(icon(IconName::Close, 14., theme::text_muted()))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_reply(None, cx))),
+                ),
+        )
+    }
+}
+
+impl Render for Composer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.input.focus_handle(cx).contains_focused(window, cx);
+        let can_send = self.can_send(cx);
+        let can_attach = self.editing.is_none();
+        let send = div()
+            .id("composer-send")
+            .debug_selector(|| COMPOSER_SEND_TAG.into())
+            .size(px(COMPOSER_BUTTON_SIZE))
+            .ml(px(COMPOSER_BUTTON_INSET))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .child(symbol("send", COMPOSER_ICON_SIZE, theme::text()))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| this.open_schedule_menu(cx)),
+            )
+            .when(!can_send, |button| button.opacity(0.4))
+            .when(can_send, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(|button| button.bg(theme::popup_hover()))
+                    .on_click(cx.listener(|this, _, window, cx| this.submit_current(window, cx)))
+            });
+        let fun = can_attach.then(|| {
+            let picker = self.fun_picker.clone();
+            let reset_picker = self.fun_picker.clone();
+            Popover::new("composer-fun-popover")
+                .anchor(Anchor::BottomRight)
+                .offset(px(10.))
+                .p_0()
+                .trigger(
+                    Button::new("composer-fun")
+                        .custom(
+                            ButtonCustomVariant::new(cx)
+                                .hover(theme::popup_hover())
+                                .active(theme::popup_hover()),
+                        )
+                        .rounded(px(8.))
+                        .with_size(px(COMPOSER_ICON_SIZE / BUTTON_ICON_SCALE))
+                        .size(px(COMPOSER_BUTTON_SIZE))
+                        .tooltip("Emoji, GIFs und Sticker")
+                        .icon(symbol("mood", COMPOSER_ICON_SIZE, theme::text_muted())),
+                )
+                .on_open_change(move |open, window, cx| {
+                    if *open {
+                        reset_picker.update(cx, |picker, cx| picker.reset(window, cx));
+                    }
+                })
+                .content(move |_, _, cx| {
+                    let popover = cx.entity().downgrade();
+                    picker.update(cx, |picker, _| picker.set_popover(popover));
+                    picker.clone()
+                })
+        });
+        let attach = can_attach.then(|| self.render_attach_button(cx));
+        let markdown_mode = self.app.read(cx).markdown_mode;
+        let post_layout = self.post_layout();
+        let format_open = (self.format_bar_open() || post_layout) && !markdown_mode;
+        let format_toggle = (!markdown_mode && !post_layout).then(|| {
+            div()
+                .id("composer-format")
+                .debug_selector(|| COMPOSER_FORMAT_TAG.into())
+                .size(px(COMPOSER_BUTTON_SIZE))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .when(format_open, |button| button.bg(theme::popup_hover()))
+                .hover(|button| button.bg(theme::popup_hover()))
+                .tooltip(move |window, cx| {
+                    Tooltip::new(format_toolbar::toggle_tooltip(format_open)).build(window, cx)
+                })
+                .child(symbol(
+                    format_toolbar::toggle_symbol(format_open),
+                    COMPOSER_ICON_SIZE,
+                    if format_open {
+                        theme::accent_soft()
+                    } else {
+                        theme::text_muted()
+                    },
+                ))
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_format_bar(window, cx)))
+        });
+        let format_bar = format_open.then(|| self.render_format_bar(window, cx));
+        let actions = h_flex()
+            .debug_selector(|| COMPOSER_ACTIONS_TAG.into())
+            .flex_none()
+            .gap(px(COMPOSER_BUTTON_INSET))
+            .children(format_toggle)
+            .children(fun)
+            .children(attach)
+            .children(self.render_rewrite_button(cx))
+            .children(self.render_plus_button(cx));
+        // Teams gives a code block the full width and keeps the actions right, beside Send.
+        let below_code = self
+            .draft
+            .lines()
+            .iter()
+            .any(|kind| matches!(kind, LineKind::Code(_)));
+        let stacked = !post_layout
+            && (below_code
+                || self
+                    .composer_bounds
+                    .get()
+                    .is_some_and(|bounds| f32::from(bounds.size.width) < STACKED_ACTIONS_WIDTH));
+        let mut send = Some(send);
+        let (row_actions, stacked_actions, post_footer) = if post_layout {
+            (
+                None,
+                None,
+                Some(self.render_post_footer(actions, can_send, cx)),
+            )
+        } else if stacked {
+            (None, Some((actions, send.take())), None)
+        } else {
+            (Some(actions.ml(px(COMPOSER_BUTTON_INSET))), None, None)
+        };
+        let post_header = self.render_post_header(cx);
+        let composer = cx.weak_entity();
+        let tokens_composer = composer.clone();
+        let input = Textarea::new(&self.input)
+            .line_box_height(px(COMPOSER_BUTTON_SIZE))
+            .appearance(false)
+            .bordered(false)
+            .on_paste(move |item, window, cx| {
+                composer
+                    .update(cx, |this, cx| this.paste(item, window, cx))
+                    .unwrap_or(false)
+            })
+            .token(move |context, _, cx| {
+                if context.is_block() && is_code_header_token(context.token()) {
+                    let weak = tokens_composer.clone();
+                    let (at, width) = (context.range().start, context.available_width());
+                    if let Ok(header) = tokens_composer
+                        .read_with(cx, |this, _| this.render_code_header(weak, at, width))
+                    {
+                        return header;
+                    }
+                }
+                if context.is_block() && is_rule_token(context.token()) {
+                    return render_rule_token(
+                        context.available_width(),
+                        context.line_height(),
+                        context.is_selected(),
+                    );
+                }
+                if context.is_block() && is_table_token(context.token()) {
+                    let token_id = context.token().id().to_string();
+                    let width = context.available_width();
+                    let selected = context.is_selected();
+                    if let Some(table) = tokens_composer
+                        .read_with(cx, |this, _| {
+                            this.render_table_token(&token_id, width, selected)
+                        })
+                        .ok()
+                        .flatten()
+                    {
+                        return table;
+                    }
+                }
+                if let Some(id) = context
+                    .is_block()
+                    .then(|| super::image_id(context.token()))
+                    .flatten()
+                {
+                    let preview = tokens_composer
+                        .read_with(cx, |this, _| this.tray.image(id))
+                        .ok()
+                        .flatten();
+                    let remove_composer = tokens_composer.clone();
+                    return inline_preview(
+                        id,
+                        preview,
+                        context.available_width(),
+                        context.is_selected(),
+                        Rc::new(move |window, cx| {
+                            remove_composer
+                                .update(cx, |this, cx| this.remove_image_token(id, window, cx))
+                                .ok();
+                        }),
+                    );
+                }
+                div()
+                    .h(context.line_height())
+                    .px(px(5.))
+                    .rounded(px(5.))
+                    .bg(if context.is_selected() {
+                        theme::accent().opacity(0.4)
+                    } else {
+                        theme::mention_background(false)
+                    })
+                    .text_color(theme::mention_text())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(context.token().label().clone())
+                    .into_any_element()
+            });
+        let tray = can_attach
+            .then(|| {
+                render_tray(
+                    &self.tray,
+                    Self::remove_attachment,
+                    Self::retry_attachment,
+                    cx,
+                )
+            })
+            .flatten();
+        let notice = self.tray.notice().filter(|_| can_attach).map(|notice| {
+            div()
+                .w_full()
+                .mb(px(6.))
+                .text_size(px(12.))
+                .text_color(theme::amber())
+                .child(notice.to_owned())
+        });
+        let composer_bounds = self.composer_bounds.clone();
+        let single_line = {
+            let state = self.input.read(cx);
+            state
+                .line_height()
+                .is_none_or(|line_height| state.input_bounds().size.height < line_height * 2.)
+        };
+        let (inset, top, bottom) = if self.inline {
+            (0., 0., 0.)
+        } else {
+            (20., 0., 16.)
+        };
+        v_flex()
+            .w_full()
+            .flex_none()
+            .px(px(inset))
+            .pt(px(top))
+            .pb(px(bottom))
+            .key_context(COMPOSER_KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &ToggleBold, window, cx| {
+                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
+                    this.toggle_mark(MarkKind::Bold, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleItalic, window, cx| {
+                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
+                    this.toggle_mark(MarkKind::Italic, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleUnderline, window, cx| {
+                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
+                    this.toggle_mark(MarkKind::Underline, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleStrike, window, cx| {
+                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
+                    this.toggle_mark(MarkKind::Strike, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSuperscript, window, cx| {
+                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
+                    this.toggle_mark(MarkKind::Superscript, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSubscript, window, cx| {
+                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
+                    this.toggle_mark(MarkKind::Subscript, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCode, window, cx| {
+                if this.link_editor.is_none() && !this.cell_has_focus(window, cx) {
+                    this.toggle_mark(MarkKind::Code, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &EditLink, window, cx| {
+                if !this.cell_has_focus(window, cx) {
+                    this.edit_link(window, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|this, _: &PastePlainText, window, cx| this.paste_plain(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &InsertTableRowAbove, window, cx| {
+                this.edit_table(TableEdit::InsertRowAbove, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &InsertTableRowBelow, window, cx| {
+                this.edit_table(TableEdit::InsertRowBelow, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &InsertTableColumnLeft, window, cx| {
+                this.edit_table(TableEdit::InsertColumnLeft, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &InsertTableColumnRight, window, cx| {
+                this.edit_table(TableEdit::InsertColumnRight, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteTableRow, window, cx| {
+                this.edit_table(TableEdit::DeleteRow, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteTableColumn, window, cx| {
+                this.edit_table(TableEdit::DeleteColumn, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteTable, window, cx| {
+                this.edit_table(TableEdit::DeleteTable, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScheduleSend, _, cx| this.open_schedule_picker(cx)))
+            .on_action(cx.listener(|this, _: &ToggleFormatBar, window, cx| {
+                this.toggle_format_bar(window, cx)
+            }))
+            .on_action(
+                cx.listener(|_, _: &EditLastMessage, _, cx| cx.emit(ComposerEvent::EditLast)),
+            )
+            .on_action(cx.listener(|this, _: &InsertTableLine, window, cx| {
+                this.open_table_menu(TableLineMenu::Insert, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RemoveTableLine, window, cx| {
+                this.open_table_menu(TableLineMenu::Remove, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SetParagraph, window, cx| {
+                this.set_paragraph_style(None, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SetHeading1, window, cx| {
+                this.set_paragraph_style(Some(1), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SetHeading2, window, cx| {
+                this.set_paragraph_style(Some(2), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SetHeading3, window, cx| {
+                this.set_paragraph_style(Some(3), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCodeBlock, window, cx| {
+                this.toggle_code_block(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleQuote, window, cx| {
+                if !this.cell_has_focus(window, cx) {
+                    this.toggle_lines(LineKind::Quote, window, cx)
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Undo, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.link_editor.is_none() {
+                    this.step_history(true, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Redo, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.link_editor.is_none() {
+                    this.step_history(false, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Copy, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.link_editor.is_none()
+                    && !this.cell_has_focus(window, cx)
+                    && this.copy_selection(cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Cut, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.link_editor.is_none()
+                    && !this.cell_has_focus(window, cx)
+                    && this.copy_selection(cx)
+                {
+                    this.input
+                        .update(cx, |state, cx| state.replace("", window, cx));
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if let Some(menu) = this.table_menu.as_mut() {
+                    menu.step(-1);
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if this.cell_has_focus(window, cx) {
+                    if this.table_key(TableKey::Up, window, cx) {
+                        cx.stop_propagation();
+                    }
+                } else if this.link_editor.is_some() {
+                } else if this.schedule.is_some() {
+                    this.move_schedule_highlight(-1, window, cx);
+                    cx.stop_propagation();
+                } else if this.popup_is_open() {
+                    this.move_highlight(-1, cx);
+                    cx.stop_propagation();
+                } else if this.editing.is_none()
+                    && this.is_empty(cx)
+                    && let Some(event) =
+                        up_arrow_event(this.app.read(cx).account_chat_settings().up_arrow)
+                {
+                    cx.emit(event);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if let Some(menu) = this.table_menu.as_mut() {
+                    menu.step(1);
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if this.cell_has_focus(window, cx) {
+                    if this.table_key(TableKey::Down, window, cx) {
+                        cx.stop_propagation();
+                    }
+                } else if this.link_editor.is_some() {
+                } else if this.schedule.is_some() {
+                    this.move_schedule_highlight(1, window, cx);
+                    cx.stop_propagation();
+                } else if this.popup_is_open() {
+                    this.move_highlight(1, cx);
+                    cx.stop_propagation();
+                } else if this.leave_quote(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.link_editor.is_none()
+                    && !this.cell_has_focus(window, cx)
+                    && this.leave_quote(window, cx)
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, action: &Enter, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.table_menu.is_some() {
+                    this.accept_table_menu(None, window, cx);
+                    cx.stop_propagation();
+                } else if this.cell_has_focus(window, cx) {
+                } else if this.link_editor.is_some() {
+                    this.apply_link(window, cx);
+                    cx.stop_propagation();
+                } else if this.schedule.is_some() {
+                    this.activate_schedule_row(window, cx);
+                    cx.stop_propagation();
+                } else if this.popup_is_open() {
+                    this.accept_popup(window, cx);
+                    cx.stop_propagation();
+                } else if this.break_line(action.shift, window, cx) {
+                    cx.stop_propagation();
+                } else if enter_starts_line(
+                    enter_behavior(
+                        this.app.read(cx).account_chat_settings().enter_key,
+                        this.format_bar_open() && !this.app.read(cx).markdown_mode,
+                    ),
+                    action.shift,
+                    action.secondary,
+                ) {
+                    cx.stop_propagation();
+                    window.dispatch_action(
+                        Box::new(Enter {
+                            secondary: false,
+                            shift: true,
+                        }),
+                        cx,
+                    );
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.table_key(TableKey::Next, window, cx) {
+                    cx.stop_propagation();
+                } else if this.link_editor.is_some() {
+                } else if this.popup_is_open() {
+                    this.accept_popup(window, cx);
+                    cx.stop_propagation();
+                } else if this.indent(false, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &OutdentInline, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.table_key(TableKey::Previous, window, cx)
+                    || (this.link_editor.is_none() && this.indent(true, window, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.link_editor.is_none()
+                    && !this.cell_has_focus(window, cx)
+                    && (this.undo_conversion(window, cx)
+                        || this.backspace_at_start(window, cx)
+                        || this.enter_table_beside(true, window, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Delete, window, cx| {
+                if this.side_input_focused(window, cx) {
+                    return;
+                }
+                if this.link_editor.is_none()
+                    && !this.cell_has_focus(window, cx)
+                    && (this.enter_table_beside(false, window, cx)
+                        || this.delete_forward(window, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.table_picker.take().is_some()
+                    || this.table_menu.take().is_some()
+                    || this.code_language_menu.take().is_some()
+                {
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.schedule.is_some() {
+                    this.close_schedule(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.link_editor.is_some() {
+                    this.close_link_editor(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.close_attach_menu(window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.close_rewrite() {
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.toolbar_requested(cx) && !this.format_bar_open() {
+                    this.toolbar_dismissed = Some(this.selection(cx));
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                if let Some(popup) = &this.emoji_popup {
+                    this.emoji_dismissed_at = Some(popup.range.start);
+                }
+                if this.slash_popup.is_some() {
+                    this.slash_dismissed = true;
+                }
+                if this.popup.is_some() || this.emoji_popup.is_some() || this.slash_popup.is_some()
+                {
+                    this.close_popup();
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if this.editing.is_some() {
+                    this.cancel_edit(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .children(notice)
+            .children(self.render_reply_strip(cx))
+            .children(self.render_edit_strip(cx))
+            .children(self.render_urgent_banner(cx))
+            .children(self.render_audience_hint())
+            .children(self.render_meeting_chip())
+            .children(self.render_link_preview(cx))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .children(self.render_popup(window, cx))
+                    .children(self.render_slash_popup(cx))
+                    .children(self.render_emoji_popup(window, cx))
+                    .children(self.render_toolbar(focused, cx))
+                    .children(self.render_code_language_menu(cx))
+                    .children(self.render_schedule(cx))
+                    .children(self.render_delivery_menu(cx))
+                    .children(self.render_plus_menu(cx))
+                    .children(self.render_attach_menu(cx))
+                    .children(self.cloud_picker.as_ref().map(|(picker, _)| picker.clone()))
+                    .children(self.render_rewrite_panel(cx))
+                    .child(
+                        v_flex()
+                            .debug_selector(|| COMPOSER_BOX_TAG.into())
+                            .relative()
+                            .w_full()
+                            .rounded(px(12.))
+                            .bg(theme::surface_raised())
+                            .border_1()
+                            .border_color(if focused {
+                                theme::accent()
+                            } else {
+                                transparent_black()
+                            })
+                            .child(
+                                canvas(
+                                    move |bounds, window, _| {
+                                        let previous = composer_bounds.replace(Some(bounds));
+                                        if previous.map(|previous| previous.size.width)
+                                            != Some(bounds.size.width)
+                                        {
+                                            window.refresh();
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .children(post_header)
+                            .children(format_bar)
+                            .children(self.render_importance_label(cx))
+                            .children(tray)
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .map(|row| {
+                                        if single_line {
+                                            row.items_center()
+                                        } else {
+                                            row.items_end()
+                                        }
+                                    })
+                                    .py(px(COMPOSER_BUTTON_INSET))
+                                    .px(px(COMPOSER_BUTTON_INSET))
+                                    .child(
+                                        div()
+                                            .debug_selector(|| COMPOSER_INPUT_TAG.into())
+                                            .flex_1()
+                                            .min_w_0()
+                                            .capture_any_mouse_down(cx.listener(
+                                                |this, _: &MouseDownEvent, _, _| {
+                                                    this.mouse_selecting = true;
+                                                    this.toolbar_dismissed = None;
+                                                    this.link_editor = None;
+                                                },
+                                            ))
+                                            .capture_any_mouse_up(cx.listener(
+                                                |this, _: &MouseUpEvent, _, cx| {
+                                                    this.mouse_selecting = false;
+                                                    cx.notify();
+                                                },
+                                            ))
+                                            .on_mouse_up_out(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.mouse_selecting = false;
+                                                    cx.notify();
+                                                }),
+                                            )
+                                            .child(input),
+                                    )
+                                    .children(row_actions)
+                                    .when_some(send.filter(|_| !post_layout), |row, send| {
+                                        row.child(send_divider()).child(send)
+                                    }),
+                            )
+                            .children(stacked_actions.map(|(actions, send)| {
+                                h_flex()
+                                    .debug_selector(|| COMPOSER_STACKED_ACTIONS_TAG.into())
+                                    .w_full()
+                                    .items_center()
+                                    .px(px(COMPOSER_BUTTON_INSET))
+                                    .pb(px(COMPOSER_BUTTON_INSET))
+                                    .when(below_code, |row| row.child(div().flex_1()))
+                                    .child(actions)
+                                    .when(!below_code, |row| row.child(div().flex_1()))
+                                    .when(below_code && send.is_some(), |row| {
+                                        row.child(send_divider())
+                                    })
+                                    .children(send)
+                            }))
+                            .children(post_footer),
+                    ),
+            )
+            .children(self.render_paste_hint())
+    }
+}

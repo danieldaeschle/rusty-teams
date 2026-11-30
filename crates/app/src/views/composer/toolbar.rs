@@ -1,0 +1,548 @@
+use super::*;
+
+use super::COMPOSER_BUTTON_INSET;
+use super::COMPOSER_BUTTON_SIZE;
+use super::COMPOSER_FORMAT_BAR_TAG;
+use super::COMPOSER_FORMAT_DIVIDER_TAG;
+use super::LinkEditor;
+use super::StepKind;
+
+use super::super::actions::OpenSwitcher;
+use super::super::format_toolbar::{self, ButtonState, FormatButton};
+use super::format_menus::{FormatPopup, paragraph_label};
+use super::table::TableLineMenu;
+use crate::theme::{self};
+use gpui_kit::component::{
+    h_flex,
+    input::{InputEvent, InputState},
+    v_flex,
+};
+use std::ops::Range;
+use std::rc::Rc;
+use teams_core::{FormatState, LineKind, MarkKind, SizeStep, TypingStyle, link_url};
+
+impl Composer {
+    pub(super) fn toggle_mark(&mut self, kind: MarkKind, cx: &mut Context<Self>) {
+        let selection = self.selection(cx);
+        if selection.is_empty() {
+            let cursor = selection.start;
+            let mut pending = self
+                .pending_style
+                .take()
+                .filter(|pending| pending.at == cursor)
+                .unwrap_or(TypingStyle {
+                    at: cursor,
+                    ..TypingStyle::default()
+                });
+            pending.toggle(kind, &self.draft.style_at(cursor));
+            self.pending_style = (!pending.is_empty()).then_some(pending);
+        } else {
+            self.draft.toggle(selection, kind);
+            self.draft.take_edits();
+            self.record(StepKind::Other, cx);
+            self.refresh_style(cx);
+            self.schedule_draft_save(cx);
+        }
+        cx.notify();
+    }
+    pub(super) fn set_size(&mut self, size: Option<SizeStep>, cx: &mut Context<Self>) {
+        let selection = self.selection(cx);
+        if selection.is_empty() {
+            let cursor = selection.start;
+            let mut pending = self
+                .pending_style
+                .take()
+                .filter(|pending| pending.at == cursor)
+                .unwrap_or(TypingStyle {
+                    at: cursor,
+                    ..TypingStyle::default()
+                });
+            pending.set_size(size, &self.draft.style_at(cursor));
+            self.pending_style = (!pending.is_empty()).then_some(pending);
+        } else {
+            self.draft.set_size(selection, size);
+            self.draft.take_edits();
+            self.record(StepKind::Other, cx);
+            self.refresh_style(cx);
+            self.schedule_draft_save(cx);
+        }
+        cx.notify();
+    }
+    pub(super) fn normal_size_state(&self, range: Range<usize>) -> FormatState {
+        let sized = [SizeStep::Small, SizeStep::Large]
+            .into_iter()
+            .any(|step| self.draft.state(range.clone(), &MarkKind::Size(step)) != FormatState::Off);
+        if sized {
+            FormatState::Off
+        } else {
+            FormatState::On
+        }
+    }
+    pub(super) fn toggle_lines(
+        &mut self,
+        kind: LineKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = self.selection(cx);
+        self.draft.toggle_lines(selection, kind);
+        self.commit(None, window, cx);
+        cx.notify();
+    }
+    pub(super) fn press_format(
+        &mut self,
+        button: FormatButton,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !button.opens_popup() {
+            self.format_overflow = false;
+        }
+        match button {
+            FormatButton::Bold => self.toggle_mark(MarkKind::Bold, cx),
+            FormatButton::Italic => self.toggle_mark(MarkKind::Italic, cx),
+            FormatButton::Underline => self.toggle_mark(MarkKind::Underline, cx),
+            FormatButton::Strike => self.toggle_mark(MarkKind::Strike, cx),
+            FormatButton::Superscript => self.toggle_mark(MarkKind::Superscript, cx),
+            FormatButton::Subscript => self.toggle_mark(MarkKind::Subscript, cx),
+            FormatButton::SizeSmall => self.set_size(Some(SizeStep::Small), cx),
+            FormatButton::SizeNormal => self.set_size(None, cx),
+            FormatButton::SizeLarge => self.set_size(Some(SizeStep::Large), cx),
+            FormatButton::Code => self.toggle_mark(MarkKind::Code, cx),
+            FormatButton::Link => self.open_link_editor(window, cx),
+            FormatButton::Bulleted => self.toggle_lines(LineKind::Bullet(0), window, cx),
+            FormatButton::Numbered => self.toggle_lines(LineKind::Numbered(0), window, cx),
+            FormatButton::Quote => self.toggle_lines(LineKind::Quote, window, cx),
+            FormatButton::Table => {
+                self.table_menu = None;
+                self.toolbar_dismissed = Some(self.selection(cx));
+                self.open_table_picker(cx);
+            }
+            FormatButton::TableInsertLine => {
+                self.open_table_menu(TableLineMenu::Insert, window, cx);
+            }
+            FormatButton::TableRemoveLine => {
+                self.open_table_menu(TableLineMenu::Remove, window, cx);
+            }
+            FormatButton::Highlight => self.toggle_format_popup(FormatPopup::Highlight, cx),
+            FormatButton::FontColor => self.toggle_format_popup(FormatPopup::FontColor, cx),
+            FormatButton::ParagraphStyle => {
+                self.toggle_format_popup(FormatPopup::ParagraphStyle, cx)
+            }
+            FormatButton::ClearFormatting => self.clear_formatting(window, cx),
+            FormatButton::Outdent => self.indent_blocks(true, window, cx),
+            FormatButton::Indent => self.indent_blocks(false, window, cx),
+            FormatButton::CodeBlock => self.toggle_code_block(window, cx),
+            FormatButton::Rule => self.insert_rule(window, cx),
+            FormatButton::FontSize => self.toggle_format_popup(FormatPopup::FontSize, cx),
+            FormatButton::More => self.toggle_format_overflow(cx),
+        }
+    }
+    pub(super) fn typing_state(&self, cursor: usize, kind: &MarkKind) -> FormatState {
+        let style = self.draft.style_at(cursor);
+        let style = match self.pending_style.as_ref() {
+            Some(pending) if pending.at == cursor => pending.apply(style),
+            _ => style,
+        };
+        if style.iter().any(|active| active.same_format(kind)) {
+            FormatState::On
+        } else {
+            FormatState::Off
+        }
+    }
+    pub(super) fn format_state(
+        &self,
+        button: FormatButton,
+        selection: &Range<usize>,
+    ) -> FormatState {
+        let range = selection.clone();
+        let mark = match button {
+            FormatButton::Bold => Some(MarkKind::Bold),
+            FormatButton::Italic => Some(MarkKind::Italic),
+            FormatButton::Underline => Some(MarkKind::Underline),
+            FormatButton::Strike => Some(MarkKind::Strike),
+            FormatButton::Superscript => Some(MarkKind::Superscript),
+            FormatButton::Subscript => Some(MarkKind::Subscript),
+            FormatButton::SizeSmall => Some(MarkKind::Size(SizeStep::Small)),
+            FormatButton::SizeLarge => Some(MarkKind::Size(SizeStep::Large)),
+            FormatButton::Code => Some(MarkKind::Code),
+            FormatButton::Link => Some(MarkKind::Link(String::new())),
+            _ => None,
+        };
+        if range.is_empty() {
+            if let Some(kind) = &mark {
+                return self.typing_state(range.start, kind);
+            }
+            if button == FormatButton::SizeNormal {
+                let sized = [SizeStep::Small, SizeStep::Large].into_iter().any(|step| {
+                    self.typing_state(range.start, &MarkKind::Size(step)) == FormatState::On
+                });
+                return if sized {
+                    FormatState::Off
+                } else {
+                    FormatState::On
+                };
+            }
+        }
+        match button {
+            FormatButton::Bold => self.draft.state(range, &MarkKind::Bold),
+            FormatButton::Italic => self.draft.state(range, &MarkKind::Italic),
+            FormatButton::Underline => self.draft.state(range, &MarkKind::Underline),
+            FormatButton::Strike => self.draft.state(range, &MarkKind::Strike),
+            FormatButton::Superscript => self.draft.state(range, &MarkKind::Superscript),
+            FormatButton::Subscript => self.draft.state(range, &MarkKind::Subscript),
+            FormatButton::SizeSmall => self.draft.state(range, &MarkKind::Size(SizeStep::Small)),
+            FormatButton::SizeLarge => self.draft.state(range, &MarkKind::Size(SizeStep::Large)),
+            FormatButton::SizeNormal => self.normal_size_state(range),
+            FormatButton::Code => self.draft.state(range, &MarkKind::Code),
+            FormatButton::Link => self.draft.state(range, &MarkKind::Link(String::new())),
+            FormatButton::Bulleted => self.draft.line_state(range, &LineKind::Bullet(0)),
+            FormatButton::Numbered => self.draft.line_state(range, &LineKind::Numbered(0)),
+            FormatButton::Quote => self.draft.line_state(range, &LineKind::Quote),
+            FormatButton::Table if self.table_picker.is_some() => FormatState::On,
+            FormatButton::TableInsertLine
+                if self
+                    .table_menu
+                    .is_some_and(|menu| menu.kind == TableLineMenu::Insert) =>
+            {
+                FormatState::On
+            }
+            FormatButton::TableRemoveLine
+                if self
+                    .table_menu
+                    .is_some_and(|menu| menu.kind == TableLineMenu::Remove) =>
+            {
+                FormatState::On
+            }
+            FormatButton::Table | FormatButton::TableInsertLine | FormatButton::TableRemoveLine => {
+                FormatState::Off
+            }
+            FormatButton::Highlight if self.format_popup == Some(FormatPopup::Highlight) => {
+                FormatState::On
+            }
+            FormatButton::FontColor if self.format_popup == Some(FormatPopup::FontColor) => {
+                FormatState::On
+            }
+            FormatButton::ParagraphStyle
+                if self.format_popup == Some(FormatPopup::ParagraphStyle) =>
+            {
+                FormatState::On
+            }
+            FormatButton::FontSize if self.format_popup == Some(FormatPopup::FontSize) => {
+                FormatState::On
+            }
+            FormatButton::More if self.format_overflow => FormatState::On,
+            FormatButton::CodeBlock => self.draft.line_state(range, &LineKind::Code(None)),
+            FormatButton::Highlight
+            | FormatButton::FontColor
+            | FormatButton::FontSize
+            | FormatButton::More
+            | FormatButton::ParagraphStyle
+            | FormatButton::ClearFormatting
+            | FormatButton::Outdent
+            | FormatButton::Indent
+            | FormatButton::Rule => FormatState::Off,
+        }
+    }
+    pub(super) fn button_state(
+        &self,
+        button: FormatButton,
+        selection: &Range<usize>,
+        in_table: bool,
+    ) -> ButtonState {
+        let enabled = match button {
+            FormatButton::TableInsertLine | FormatButton::TableRemoveLine => in_table,
+            FormatButton::Table | FormatButton::More => true,
+            FormatButton::Outdent => !in_table && self.draft.can_outdent(selection.clone()),
+            _ => !in_table,
+        };
+        let state = if enabled {
+            ButtonState::enabled(self.format_state(button, selection))
+        } else {
+            ButtonState::disabled()
+        };
+        match button {
+            FormatButton::ParagraphStyle => {
+                state.with_label(paragraph_label(self.draft.heading_at(selection.start)))
+            }
+            _ => state,
+        }
+    }
+    pub(super) fn format_bar_open(&self) -> bool {
+        self.format_bar
+            .contains(self.conversation_id.as_deref().unwrap_or_default())
+    }
+    pub(super) fn set_format_bar(&mut self, open: bool, cx: &mut Context<Self>) {
+        let key = self.conversation_id.clone().unwrap_or_default();
+        if open {
+            self.format_bar.insert(key);
+        } else {
+            self.format_bar.remove(&key);
+            self.table_picker = None;
+            self.table_menu = None;
+            self.format_popup = None;
+            self.format_overflow = false;
+        }
+        cx.notify();
+    }
+    pub(super) fn toggle_format_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = !self.format_bar_open();
+        self.set_format_bar(open, cx);
+        if !self.cell_has_focus(window, cx) {
+            self.focus(window, cx);
+        }
+    }
+    pub(super) fn edit_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.link_editor.is_some() {
+            return;
+        }
+        if self.draft.is_blank() && self.selection(cx).is_empty() {
+            window.dispatch_action(Box::new(OpenSwitcher), cx);
+            return;
+        }
+        self.open_link_editor(window, cx);
+    }
+    pub(super) fn open_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let range = self.selection(cx);
+        let prefill = self
+            .draft
+            .link_in(range.clone())
+            .or_else(|| {
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .map(|text| text.trim().to_owned())
+                    .filter(|text| super::render::looks_like_url(text))
+            })
+            .unwrap_or_default();
+        let field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste or type a link")
+                .default_value(prefill)
+        });
+        field.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        let edits = cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(editor) = this.link_editor.as_mut()
+            {
+                editor.refused = false;
+                cx.notify();
+            }
+        });
+        self.link_editor = Some(LinkEditor {
+            range,
+            field,
+            refused: false,
+            _edits: edits,
+        });
+        cx.notify();
+    }
+    pub(super) fn apply_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.link_editor.take() else {
+            return;
+        };
+        let typed = editor.field.read(cx).value().trim().to_owned();
+        let url = if typed.is_empty() {
+            String::new()
+        } else if let Some(url) = link_url(&typed) {
+            url
+        } else {
+            self.link_editor = Some(LinkEditor {
+                refused: true,
+                ..editor
+            });
+            cx.notify();
+            return;
+        };
+        self.focus(window, cx);
+        if editor.range.is_empty() {
+            if !url.is_empty() {
+                let end = self.draft.insert_link(editor.range.start, &url, &url);
+                self.commit(Some(end), window, cx);
+            }
+        } else {
+            self.draft.set_link(editor.range.clone(), &url);
+            self.draft.take_edits();
+            self.refresh_style(cx);
+            self.input.update(cx, |state, cx| {
+                state.set_selected_range(editor.range.clone(), cx)
+            });
+            self.record(StepKind::Other, cx);
+            self.toolbar_dismissed = Some(editor.range);
+        }
+        cx.notify();
+    }
+    pub(super) fn close_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.link_editor.take() else {
+            return;
+        };
+        self.focus(window, cx);
+        self.input
+            .update(cx, |state, cx| state.set_selected_range(editor.range, cx));
+        cx.notify();
+    }
+    pub(super) fn toolbar_requested(&self, cx: &App) -> bool {
+        let selection = self.selection(cx);
+        !selection.is_empty()
+            && !self.mouse_selecting
+            && self.toolbar_dismissed.as_ref() != Some(&selection)
+            && !self.popup_is_open()
+    }
+    pub(super) fn render_toolbar(
+        &self,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let composer = cx.entity().downgrade();
+        let floating = focused
+            && self.toolbar_requested(cx)
+            && !self.format_bar_open()
+            && !self.app.read(cx).markdown_mode;
+        if self.link_editor.is_none() && !floating {
+            return None;
+        }
+        let state = self.input.read(cx);
+        let range = self
+            .link_editor
+            .as_ref()
+            .map_or_else(|| state.selected_range(), |editor| editor.range.clone());
+        let start = state.range_to_bounds(&(range.start..range.start))?;
+        let end = state.range_to_bounds(&(range.end..range.end))?;
+        let input_bounds = state.input_bounds();
+        let center_x = if start.origin.y == end.origin.y {
+            (start.origin.x + end.origin.x) / 2.
+        } else {
+            input_bounds.center().x
+        };
+        let edges = self
+            .composer_bounds
+            .get()
+            .map_or((input_bounds.left(), input_bounds.right()), |bounds| {
+                (bounds.left(), bounds.right())
+            });
+        let width = match self.link_editor {
+            Some(_) => format_toolbar::link_width(),
+            None => format_toolbar::bar_width(),
+        };
+        let placement = format_toolbar::place(center_x, start.origin.y, edges, width);
+        let element = match &self.link_editor {
+            Some(editor) => format_toolbar::render(
+                placement,
+                format_toolbar::Mode::Link {
+                    field: &editor.field,
+                    refused: editor.refused,
+                    on_apply: Rc::new(move |window, cx| {
+                        composer
+                            .update(cx, |this, cx| this.apply_link(window, cx))
+                            .ok();
+                    }),
+                },
+            ),
+            None => {
+                let state_of = |button| ButtonState::enabled(self.format_state(button, &range));
+                let mut overlay = |button| match button {
+                    FormatButton::FontSize => self.render_format_popup(FormatPopup::FontSize, cx),
+                    _ => None,
+                };
+                format_toolbar::render(
+                    placement,
+                    format_toolbar::Mode::Bar {
+                        state: &state_of,
+                        on_press: Rc::new(move |button, window, cx| {
+                            composer
+                                .update(cx, |this, cx| this.press_format(button, window, cx))
+                                .ok();
+                        }),
+                        overlay: &mut overlay,
+                    },
+                )
+            }
+        };
+        Some(element)
+    }
+    pub(super) fn format_press_handler(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> format_toolbar::PressHandler {
+        let composer = cx.weak_entity();
+        Rc::new(move |button, window, cx| {
+            composer
+                .update(cx, |this, cx| this.press_format(button, window, cx))
+                .ok();
+        })
+    }
+    pub(super) fn format_bar_fit(&self) -> format_toolbar::BarFit {
+        let toggle_width = if self.post_layout() {
+            COMPOSER_BUTTON_SIZE
+        } else {
+            0.
+        };
+        let available = self.composer_bounds.get().map_or(f32::INFINITY, |bounds| {
+            f32::from(bounds.size.width) - 2. * (COMPOSER_BUTTON_INSET + 1.) - toggle_width
+        });
+        format_toolbar::fit_groups(available, &format_toolbar::BAR_GROUPS)
+    }
+    pub(super) fn render_format_overlay(
+        &self,
+        button: FormatButton,
+        overflow: &[Vec<FormatButton>],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match button {
+            FormatButton::Table => self.render_table_picker(cx),
+            FormatButton::TableInsertLine => self.render_table_menu(TableLineMenu::Insert, cx),
+            FormatButton::TableRemoveLine => self.render_table_menu(TableLineMenu::Remove, cx),
+            FormatButton::Highlight => self.render_format_popup(FormatPopup::Highlight, cx),
+            FormatButton::FontColor => self.render_format_popup(FormatPopup::FontColor, cx),
+            FormatButton::FontSize => self.render_format_popup(FormatPopup::FontSize, cx),
+            FormatButton::ParagraphStyle => {
+                self.render_format_popup(FormatPopup::ParagraphStyle, cx)
+            }
+            FormatButton::More if self.format_overflow => {
+                let selection = self.selection(cx);
+                let in_table = self.in_table(window, cx);
+                let state_of = |button| self.button_state(button, &selection, in_table);
+                let on_press = self.format_press_handler(cx);
+                let mut overlay = |button| self.render_format_overlay(button, &[], window, cx);
+                let menu = format_toolbar::render_overflow_menu(
+                    overflow,
+                    &state_of,
+                    on_press,
+                    &mut overlay,
+                );
+                Some(self.render_overflow_surface(menu, cx))
+            }
+            _ => None,
+        }
+    }
+    pub(super) fn render_format_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let selection = self.selection(cx);
+        let in_table = self.in_table(window, cx);
+        let state_of = |button| self.button_state(button, &selection, in_table);
+        let on_press = self.format_press_handler(cx);
+        let fit = self.format_bar_fit();
+        let mut overlay = |button| self.render_format_overlay(button, &fit.overflow, window, cx);
+        let row = format_toolbar::render_format_bar(&fit, &state_of, on_press, &mut overlay);
+        v_flex()
+            .debug_selector(|| COMPOSER_FORMAT_BAR_TAG.into())
+            .w_full()
+            .child(
+                h_flex()
+                    .w_full()
+                    .p(px(COMPOSER_BUTTON_INSET))
+                    .child(row.flex_1().min_w_0())
+                    .children(self.render_announcement_toggle(cx)),
+            )
+            .child(
+                div()
+                    .debug_selector(|| COMPOSER_FORMAT_DIVIDER_TAG.into())
+                    .w_full()
+                    .h(px(1.))
+                    .bg(theme::border()),
+            )
+            .into_any_element()
+    }
+}
