@@ -132,7 +132,34 @@ fn system_idle() -> Option<Duration> {
     crate::linux_idle::system_idle()
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn system_idle() -> Option<Duration> {
+    idle_from_seconds(macos_idle::seconds_since_last_input())
+}
+
+#[cfg(target_os = "macos")]
+mod macos_idle {
+    const COMBINED_SESSION_STATE: i32 = 0;
+    const ANY_INPUT_EVENT_TYPE: u32 = u32::MAX;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(source_state: i32, event_type: u32) -> f64;
+    }
+
+    pub fn seconds_since_last_input() -> f64 {
+        unsafe {
+            CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT_TYPE)
+        }
+    }
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn idle_from_seconds(seconds: f64) -> Option<Duration> {
+    Duration::try_from_secs_f64(seconds).ok()
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn system_idle() -> Option<Duration> {
     None
 }
@@ -212,6 +239,15 @@ mod tests {
             Some(now - seconds(20))
         );
         assert_eq!(latest_input(None, None, now), None);
+    }
+
+    #[test]
+    fn idle_seconds_convert_only_when_valid() {
+        assert_eq!(idle_from_seconds(42.5), Some(Duration::from_millis(42_500)));
+        assert_eq!(idle_from_seconds(0.0), Some(Duration::ZERO));
+        assert_eq!(idle_from_seconds(-1.0), None);
+        assert_eq!(idle_from_seconds(f64::NAN), None);
+        assert_eq!(idle_from_seconds(f64::INFINITY), None);
     }
 
     #[test]
