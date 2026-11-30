@@ -126,6 +126,8 @@ pub struct MessageLinkTarget {
     pub conversation_id: String,
     pub message_id: String,
     pub parent_message_id: Option<String>,
+    /// The org of a channel link (`tenantId`); chat links do not name one.
+    pub tenant_id: Option<String>,
 }
 
 const MSTEAMS_SCHEME: &str = "msteams:";
@@ -195,18 +197,22 @@ pub fn parse_message_link(link: &str) -> Option<MessageLinkTarget> {
     {
         return None;
     }
-    let parent_message_id = url::form_urlencoded::parse(query.as_bytes())
-        .find(|(key, _)| key == "parentMessageId")
-        .map(|(_, value)| value.into_owned())
-        .filter(|parent| {
-            !parent.is_empty()
-                && parent != &message_id
-                && parent.bytes().all(|byte| byte.is_ascii_digit())
-        });
+    let parameter = |name: &str| {
+        url::form_urlencoded::parse(query.as_bytes())
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+    };
+    let parent_message_id = parameter("parentMessageId").filter(|parent| {
+        !parent.is_empty()
+            && parent != &message_id
+            && parent.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    let tenant_id = parameter("tenantId").filter(|tenant| !tenant.trim().is_empty());
     Some(MessageLinkTarget {
         conversation_id,
         message_id,
         parent_message_id,
+        tenant_id,
     })
 }
 
@@ -219,6 +225,7 @@ mod tests {
             conversation_id: conversation_id.into(),
             message_id: message_id.into(),
             parent_message_id: None,
+            tenant_id: None,
         })
     }
 
@@ -254,6 +261,7 @@ mod tests {
                 conversation_id: "19:chan@thread.tacv2".into(),
                 message_id: "1791368000555".into(),
                 parent_message_id: Some("1791368000000".into()),
+                tenant_id: Some("tenant-1".into()),
             })
         );
     }

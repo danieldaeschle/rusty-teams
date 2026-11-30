@@ -1,6 +1,10 @@
+use std::time::Instant;
+
+use app_base::orgs::Orgs;
 use calling::{CallCommand, DeviceChoice, MuteCommand, ShareKind};
 use gpui_kit::*;
 use serde_json::json;
+use teams_core::MessageLinkTarget;
 
 use super::join::JoinMode;
 use crate::app_state::AppState;
@@ -24,6 +28,8 @@ const RESUME_COMMAND: &str = "resume";
 const OPEN_LINK_COMMAND: &str = "open-link ";
 /// How long a message link waits for its conversation to sync before it is dropped.
 const LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const LINK_UNREADABLE_NOTICE: &str = "This link does not open a Teams message";
+const LINK_NOT_FOUND_NOTICE: &str = "Could not find that message";
 const DEFAULT_DEVICE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +103,36 @@ impl RemoteCommand {
     }
 }
 
+/// A message link waiting for its conversation to sync. `link` is kept as given, so a restart passes
+/// it on unchanged.
+#[derive(Debug, Clone)]
+pub struct PendingLink {
+    pub link: String,
+    pub target: MessageLinkTarget,
+    pub since: Instant,
+}
+
+/// What the user sees when a message link does not open: `None` for a link that is not a Teams
+/// message link, else the target whose conversation never synced. A channel link names its org; when
+/// that is another org of the account, the notice says to switch there.
+fn link_failure_notice(target: Option<&MessageLinkTarget>, orgs: &Orgs) -> String {
+    let Some(target) = target else {
+        return LINK_UNREADABLE_NOTICE.to_owned();
+    };
+    let other_org = target.tenant_id.as_deref().and_then(|tenant_id| {
+        orgs.list
+            .iter()
+            .find(|org| org.id.eq_ignore_ascii_case(tenant_id) && !orgs.is_active(org))
+    });
+    match other_org {
+        Some(org) => format!(
+            "That message is in {name}. Switch to {name} and open the link again",
+            name = org.name
+        ),
+        None => LINK_NOT_FOUND_NOTICE.to_owned(),
+    }
+}
+
 impl AppState {
     /// Commands a second `teams` process forwards: a message link to open, and the call end-to-end test.
     pub fn run_remote_command(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -130,10 +166,34 @@ impl AppState {
     }
 
     /// Opens the chat or channel of a Teams message link at that message. A conversation the sidebar does
-    /// not hold yet waits in `pending_link`; the shell retries it on every sidebar update.
+    /// not hold yet waits in `pending_link`; the shell retries it on every sidebar update, and a timer
+    /// drops it after `LINK_WAIT` even when no update comes.
     pub fn open_message_link(&mut self, link: &str, cx: &mut Context<Self>) {
-        self.pending_link =
-            teams_core::parse_message_link(link).map(|target| (target, std::time::Instant::now()));
+        let Some(target) = teams_core::parse_message_link(link) else {
+            self.raise_notice(link_failure_notice(None, &self.orgs), None, cx);
+            return;
+        };
+        let since = Instant::now();
+        self.pending_link = Some(PendingLink {
+            link: link.trim().to_owned(),
+            target,
+            since,
+        });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LINK_WAIT).await;
+            this.update(cx, |state, cx| {
+                // Only the link this timer was started for; a newer one has its own timer.
+                if state
+                    .pending_link
+                    .as_ref()
+                    .is_some_and(|pending| pending.since == since)
+                {
+                    state.drop_pending_link(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
         self.open_pending_link(cx);
     }
 
@@ -142,19 +202,19 @@ impl AppState {
     /// A channel reply that is not in the cache opens at its root post: the post fetch loads root posts
     /// by id, not replies.
     pub fn open_pending_link(&mut self, cx: &mut Context<Self>) {
-        let Some((target, since)) = &self.pending_link else {
+        let Some(pending) = &self.pending_link else {
             return;
         };
-        if since.elapsed() > LINK_WAIT {
-            self.pending_link = None;
+        if pending.since.elapsed() >= LINK_WAIT {
+            self.drop_pending_link(cx);
             return;
         }
         let Some(selection) =
-            crate::app_state::selection_for(&self.sidebar, &target.conversation_id)
+            crate::app_state::selection_for(&self.sidebar, &pending.target.conversation_id)
         else {
             return;
         };
-        let Some((target, _)) = self.pending_link.take() else {
+        let Some(PendingLink { target, .. }) = self.pending_link.take() else {
             return;
         };
         let cached = self
@@ -169,6 +229,22 @@ impl AppState {
             _ => target.message_id,
         };
         self.jump_to_message(selection, message_id, cx);
+    }
+
+    /// The link still waiting for its chat, for the next process of a restart (org switch, update).
+    pub fn pending_link_to_keep(&self) -> Option<&str> {
+        self.pending_link
+            .as_ref()
+            .filter(|pending| pending.since.elapsed() < LINK_WAIT)
+            .map(|pending| pending.link.as_str())
+    }
+
+    /// The conversation never showed up: the window stays where it is and says so.
+    fn drop_pending_link(&mut self, cx: &mut Context<Self>) {
+        if let Some(pending) = self.pending_link.take() {
+            let text = link_failure_notice(Some(&pending.target), &self.orgs);
+            self.raise_notice(text, None, cx);
+        }
     }
 
     fn share_first_screen(&self) {
@@ -241,7 +317,12 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::RemoteCommand;
+    use app_base::orgs::{Org, Orgs};
+    use teams_core::MessageLinkTarget;
+
+    use super::{
+        LINK_NOT_FOUND_NOTICE, LINK_UNREADABLE_NOTICE, RemoteCommand, link_failure_notice,
+    };
 
     #[test]
     fn commands_survive_the_trip_through_the_pipe() {
@@ -270,5 +351,72 @@ mod tests {
         assert_eq!(RemoteCommand::decode("join  "), None);
         assert_eq!(RemoteCommand::decode("reboot"), None);
         assert_eq!(RemoteCommand::decode("open-link  "), None);
+    }
+
+    const HOME: &str = "aaaa-01";
+    const GUEST: &str = "bbbb-02";
+
+    fn orgs(active: Option<&str>) -> Orgs {
+        Orgs {
+            active: active.map(str::to_owned),
+            list: vec![
+                Org {
+                    id: HOME.into(),
+                    name: "Contoso".into(),
+                    guest: false,
+                },
+                Org {
+                    id: GUEST.into(),
+                    name: "Fabrikam".into(),
+                    guest: true,
+                },
+            ],
+        }
+    }
+
+    fn target(tenant_id: Option<&str>) -> MessageLinkTarget {
+        MessageLinkTarget {
+            conversation_id: "19:ch@thread.tacv2".into(),
+            message_id: "1791368000000".into(),
+            parent_message_id: None,
+            tenant_id: tenant_id.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_link_that_is_not_a_message_link_says_so() {
+        assert_eq!(
+            link_failure_notice(None, &orgs(None)),
+            LINK_UNREADABLE_NOTICE
+        );
+    }
+
+    #[test]
+    fn a_link_whose_chat_never_synced_is_not_found() {
+        // A chat link names no org; a channel link of the open org or of a tenant outside the account
+        // gives no better hint.
+        for tenant_id in [None, Some(HOME), Some("cccc-03")] {
+            assert_eq!(
+                link_failure_notice(Some(&target(tenant_id)), &orgs(None)),
+                LINK_NOT_FOUND_NOTICE,
+                "{tenant_id:?}"
+            );
+        }
+        assert_eq!(
+            link_failure_notice(Some(&target(Some(GUEST))), &orgs(Some(GUEST))),
+            LINK_NOT_FOUND_NOTICE
+        );
+    }
+
+    #[test]
+    fn a_link_into_another_org_of_the_account_names_it() {
+        assert_eq!(
+            link_failure_notice(Some(&target(Some("BBBB-02"))), &orgs(None)),
+            "That message is in Fabrikam. Switch to Fabrikam and open the link again"
+        );
+        assert_eq!(
+            link_failure_notice(Some(&target(Some(HOME))), &orgs(Some(GUEST))),
+            "That message is in Contoso. Switch to Contoso and open the link again"
+        );
     }
 }
