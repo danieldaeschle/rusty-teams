@@ -1439,17 +1439,31 @@ mod tests {
     }
 
     #[test]
-    fn heart_shows_with_emoji_presentation_but_keeps_its_key() {
-        let shown = app_base::emoticons::emoji_presentation;
+    fn heart_key_stays_bare_with_or_without_the_variation_selector() {
         assert_eq!(reaction_glyph("heart"), "\u{2764}");
-        assert_eq!(reaction_label("heart"), "\u{2764}");
-        assert_eq!(shown(&reaction_glyph("heart")), "\u{2764}\u{FE0F}");
-        assert_eq!(shown(&reaction_label("heart")), "\u{2764}\u{FE0F}");
-        assert_eq!(shown(&reaction_glyph("like")), "\u{1F44D}");
-        assert_eq!(reaction_type_for(&shown(&reaction_glyph("heart"))), "heart");
+        assert_eq!(reaction_glyph("\u{2764}\u{FE0F}"), "\u{2764}");
+        assert_eq!(reaction_glyph("\u{2764}"), "\u{2764}");
+        assert_eq!(reaction_type_for("\u{2764}"), "heart");
+        assert_eq!(reaction_type_for("\u{2764}\u{FE0F}"), "heart");
+    }
+
+    #[test]
+    fn heart_chip_label_draws_with_emoji_presentation() {
+        let reaction = |kind: &str| ReactionInfo {
+            reaction_type: kind.into(),
+            user_id: None,
+            user_name: None,
+            created_at: None,
+        };
+        let chips = reaction_chips(
+            &[reaction("heart"), reaction("\u{2764}\u{FE0F}")],
+            &context(),
+        );
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].label, "\u{2764}");
         assert_eq!(
-            reaction_glyph(&shown("\u{2764}")),
-            reaction_glyph("\u{2764}")
+            app_base::emoticons::emoji_presentation(&chips[0].label),
+            "\u{2764}\u{FE0F}"
         );
     }
 

@@ -148,9 +148,23 @@ fn is_text_default(character: char) -> bool {
         .is_ok()
 }
 
-/// The glyph as it should be drawn: U+FE0F after every text-default emoji code point that has
-/// no variation selector or skin tone after it. Everything else stays as it is.
-pub fn emoji_presentation(glyph: &str) -> String {
+/// Text-default emoji that read as pictures: symbols, dingbats, clocks and the
+/// supplementary pictographs. Leaves out ©, ®, ™, ‼, ⁉, ℹ, arrows, geometric shapes and
+/// the like, which a plain message uses as ordinary text.
+fn is_pictorial(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0x2328
+            | 0x23CF..=0x23FA
+            | 0x2600..=0x27A0
+            | 0x27A2..=0x27BF
+            | 0x3297
+            | 0x3299
+            | 0x1F000..
+    )
+}
+
+fn with_emoji_variation(glyph: &str, wanted: impl Fn(char) -> bool) -> String {
     let mut shown = String::with_capacity(glyph.len() + 3);
     let mut characters = glyph.chars().peekable();
     while let Some(character) = characters.next() {
@@ -158,11 +172,24 @@ pub fn emoji_presentation(glyph: &str) -> String {
         let selected = characters.peek().is_some_and(|next| {
             *next == EMOJI_VARIATION || *next == TEXT_VARIATION || SKIN_TONES.contains(next)
         });
-        if is_text_default(character) && !selected {
+        if is_text_default(character) && wanted(character) && !selected {
             shown.push(EMOJI_VARIATION);
         }
     }
     shown
+}
+
+/// The glyph as it should be drawn: U+FE0F after every text-default emoji code point that has
+/// no variation selector or skin tone after it. Everything else stays as it is.
+pub fn emoji_presentation(glyph: &str) -> String {
+    with_emoji_variation(glyph, |_| true)
+}
+
+/// Like [`emoji_presentation`], for a message drawn as big emoji. The jumbo check also counts
+/// ©, ™, arrows and similar text symbols as emoji; those keep text presentation so a message
+/// of only "™" does not turn into a colored picture.
+pub fn jumbo_presentation(glyph: &str) -> String {
+    with_emoji_variation(glyph, is_pictorial)
 }
 
 #[cfg(test)]
@@ -196,6 +223,21 @@ mod tests {
         ] {
             assert_eq!(emoji_presentation(glyph), glyph);
         }
+    }
+
+    #[test]
+    fn jumbo_colors_pictures_but_not_text_symbols() {
+        for glyph in ["\u{2764}", "\u{263A}", "\u{270C}", "\u{2600}", "\u{1F5E8}"] {
+            assert_eq!(jumbo_presentation(glyph), format!("{glyph}\u{FE0F}"));
+        }
+        for glyph in [
+            "\u{00A9}", "\u{00AE}", "\u{2122}", "\u{203C}", "\u{2049}", "\u{2139}", "\u{2194}",
+            "\u{27A1}", "\u{2B05}", "\u{25B6}", "#", "1",
+        ] {
+            assert_eq!(jumbo_presentation(glyph), glyph);
+        }
+        assert_eq!(jumbo_presentation("\u{2764}\u{FE0F}"), "\u{2764}\u{FE0F}");
+        assert_eq!(jumbo_presentation("\u{1F44D}"), "\u{1F44D}");
     }
 
     #[test]
