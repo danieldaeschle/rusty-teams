@@ -84,7 +84,7 @@ use crate::push::CallNotification;
 use crate::recording::{Consent, RecordingPlan, RecordingStatus};
 use crate::relay::{DEFAULT_RELAY_HOST, RelayGrant};
 use crate::renegotiation::{MediaAction, MediaNegotiator, MediaPath, RejectedOffer};
-use crate::roster::{Roster, direct_roster};
+use crate::roster::{Roster, RosterReport, direct_roster};
 use crate::screen::{
     ShareKind, SharePicker, ShareSource, current_share_picker, list_share_sources,
     share_sources_for_menu, share_thumbnail,

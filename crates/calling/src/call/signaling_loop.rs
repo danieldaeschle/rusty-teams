@@ -946,14 +946,9 @@ pub(super) async fn on_callback(
         Ok(CallEvent::RosterUpdate(body)) => {
             if s.roster.apply(&body) {
                 let entries = s.roster.entries();
-                timeline.record(
-                    "roster",
-                    format!(
-                        "{} participant(s): {}",
-                        entries.len(),
-                        s.roster.diagnostic_summary(&s.own_mri)
-                    ),
-                );
+                if let Some(line) = s.roster_report.line(&s.roster, &s.own_mri) {
+                    timeline.record("roster", line);
+                }
                 control.send(CallUpdate::Roster(entries));
                 let own_server_muted = s
                     .roster
