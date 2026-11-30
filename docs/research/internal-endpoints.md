@@ -185,6 +185,10 @@ Teams on the web links (opened in a window, not requested by us): `crates/app-st
 
 `crates/chatsvc/src/calendar/reminders.rs` (`/me/reminderView`, snooze, dismiss), `crates/chatsvc/src/calendar/schedule.rs` (`/me/events`, RSVP, iCalUId lookup), `crates/chatsvc/src/recap.rs` and `crates/chatsvc/src/transcripts.rs` (`/chats/{id}/messages`, `/chats/{id}`, `/me/onlineMeetings`, attendance reports), `crates/calling/src/signaling.rs` (`/me`). These are Graph already.
 
+## Personal Teams Free (not listed yet)
+
+No `teams.live.com` / `msgapi.teams.live.com` rows are committed here yet. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) and ADR 0025 require a sanitised live capture of the consumer web client before hosts, auth headers and paths are added. Until then the work path refuses personal accounts (`AADSTS9002332` → `UnsupportedAccount`).
+
 ## Open follow-ups
 
 - Graph calls above live in `chatsvc` and `calling`, not in the `graph` crate.
