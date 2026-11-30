@@ -658,6 +658,7 @@ pub(super) fn select_camera(
     choice: &DeviceChoice,
     control: &CallControl,
 ) {
+    let was_sending = local_video.camera_on();
     let switched = if local_video.camera_previewing() {
         local_video.preview_camera(choice)
     } else if local_video.camera_on() {
@@ -676,14 +677,19 @@ pub(super) fn select_camera(
             error,
         )));
     } else {
-        camera_switch_failed(local_video, control, &error.to_string());
+        camera_switch_failed(local_video, control, &error.to_string(), was_sending);
     }
 }
 
+/// Stop the camera at once and show it off. A camera that was being sent
+/// (`was_sending`) also takes the normal off path through the call loop, so
+/// the server or the peer learns that the camera line is off, as when a
+/// capture fails later.
 pub(super) fn camera_switch_failed(
     local_video: &mut LocalVideo,
     control: &CallControl,
     reason: &str,
+    was_sending: bool,
 ) {
     local_video.camera_failed(reason);
     control.send(CallUpdate::Notice(notice_with_detail(
@@ -691,6 +697,9 @@ pub(super) fn camera_switch_failed(
         reason,
     )));
     control.send(CallUpdate::Camera(false));
+    if was_sending {
+        let _ = control.command_sender().send(CallCommand::SetCamera(false));
+    }
 }
 
 pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control: &CallControl) {

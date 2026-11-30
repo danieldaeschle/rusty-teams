@@ -1339,7 +1339,7 @@ mod tests {
             .unwrap();
         assert!(local_video.camera_previewing());
 
-        camera_switch_failed(&mut local_video, &control, "device busy");
+        camera_switch_failed(&mut local_video, &control, "device busy", false);
 
         assert!(!local_video.camera_previewing() && !local_video.camera_on());
         assert_eq!(local_video.camera_capture_summary(), None);
@@ -1354,6 +1354,39 @@ mod tests {
         assert!(timeline.entries().iter().any(|entry| {
             entry.label == crate::video_send::CAMERA_FAILED_EVENT && entry.detail == "device busy"
         }));
+        let mut control = control;
+        assert!(
+            control.try_recv_command().is_none(),
+            "a preview was never announced, so nothing goes to the server"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sent_camera_that_fails_to_switch_goes_off_for_the_others_too() {
+        let (mut handle, mut control) = crate::control::call_channel();
+        let factory = crate::devices::shared_factory();
+        let mut local_video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            control.video.clone(),
+            control.updates(),
+        );
+
+        camera_switch_failed(&mut local_video, &control, "device busy", true);
+
+        assert!(!local_video.camera_previewing() && !local_video.camera_on());
+        let mut updates = Vec::new();
+        while let Ok(update) = handle.updates.try_recv() {
+            updates.push(update);
+        }
+        assert!(matches!(updates.last(), Some(CallUpdate::Camera(false))));
+        assert!(
+            matches!(
+                control.try_recv_command(),
+                Some(CallCommand::SetCamera(false))
+            ),
+            "the full off path tells the server the camera line is off"
+        );
     }
 
     #[tokio::test]
