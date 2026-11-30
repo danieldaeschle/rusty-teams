@@ -34,6 +34,12 @@ pub(super) fn camera_waits(on: bool, remote_set: bool, next_is_some: bool) -> bo
     on && (!remote_set || next_is_some)
 }
 
+/// What `start_camera_pending` holds after a camera toggle. `waits` is `camera_waits`,
+/// `capture_ready` says the camera already previews or sends. Off always clears it.
+pub(super) fn camera_pending_after(on: bool, waits: bool, capture_ready: bool) -> bool {
+    on && waits && capture_ready
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn start_escalation(
     factory: &PeerConnectionFactory,
@@ -559,7 +565,15 @@ pub(super) fn drop_local_media(local_video: &mut LocalVideo, control: &CallContr
         local_video.stop_share();
         clear_share(control);
     }
-    if local_video.camera_on() {
+    if local_video.camera_on() || local_video.camera_previewing() {
+        local_video.stop_camera();
+        control.send(CallUpdate::Camera(false));
+    }
+}
+
+/// A queued camera start that the loop refuses must not leave the preview and the camera light on.
+pub(super) fn drop_camera_preview(local_video: &mut LocalVideo, control: &CallControl) {
+    if local_video.camera_previewing() {
         local_video.stop_camera();
         control.send(CallUpdate::Camera(false));
     }
