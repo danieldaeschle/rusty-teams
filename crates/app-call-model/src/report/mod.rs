@@ -514,6 +514,19 @@ mod tests {
     }
 
     #[test]
+    fn the_stats_name_the_interval_the_engine_samples() {
+        let seconds = calling::diagnostics::STATS_SAMPLE_SECONDS;
+        let markdown = finished_call().document().markdown;
+        assert!(markdown.contains(&format!("samples, every {seconds} s)")));
+        for label in ["Audio in, level", "Audio out, level"] {
+            assert!(
+                markdown.contains(&format!("| {label} (RMS per {seconds} s) |")),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
     fn a_call_where_everyone_else_is_muted_reports_no_inbound_stall() {
         let mut recorder = recorder();
         recorder.observe(&CallUpdate::Roster(vec![RosterEntry {

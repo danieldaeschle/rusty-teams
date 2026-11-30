@@ -22,6 +22,10 @@ pub struct SdpSummary {
     pub lines: Vec<SdpLine>,
 }
 
+/// Seconds between two [`StatsSample`]s. The interval levels cover this span, and the
+/// call report names it.
+pub const STATS_SAMPLE_SECONDS: u32 = 2;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StatsSample {
     pub audio_in_packets: u64,
