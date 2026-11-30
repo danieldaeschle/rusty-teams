@@ -1,0 +1,340 @@
+use super::*;
+
+use super::super::avatar::{bot_tile, person_avatar, spec_avatar, team_avatar, with_presence};
+use super::super::call_controls::header_call_controls;
+use super::super::channel_tabs::HEADER_TITLE_MAX_WIDTH;
+use super::super::chat_members::members_popover;
+use super::super::chat_pop_out;
+use super::super::find_panel::{FindPanel, FindPanelEvent};
+use super::super::group_name::group_name_button;
+use super::super::profile_card::opens_profile;
+use super::super::widgets::icon;
+use crate::app_state::Selection;
+use crate::data::{is_one_on_one, one_on_one_bot, others};
+use crate::sidebar_model::{AvatarSpec, Face};
+use crate::theme;
+use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH, SIDEBAR_WIDTH};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{button::Button, h_flex, v_flex};
+use teams_core::is_notes_chat;
+
+impl ConversationView {
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pinned || self.draft_active {
+            return;
+        }
+        let Some(selection) = self
+            .current
+            .as_ref()
+            .map(|current| current.selection.clone())
+        else {
+            return;
+        };
+        self.channel_details_open = false;
+        self.close_copilot();
+        if let Some(panel) = &self.find_panel {
+            panel.update(cx, |panel, cx| panel.focus(window, cx));
+            return;
+        }
+        let app = self.app.clone();
+        let panel = cx.new(|cx| FindPanel::new(app, selection.clone(), window, cx));
+        let subscription = cx.subscribe_in(
+            &panel,
+            window,
+            move |this, _, event: &FindPanelEvent, window, cx| match event {
+                FindPanelEvent::Close => this.close_find(window, cx),
+                FindPanelEvent::Jump(message_id) => {
+                    let (selection, message_id) = (selection.clone(), message_id.clone());
+                    this.app.update(cx, |state, cx| {
+                        state.jump_to_message(selection, message_id, cx)
+                    });
+                }
+            },
+        );
+        panel.update(cx, |panel, cx| panel.focus(window, cx));
+        self.find_panel = Some(panel);
+        self.find_subscription = Some(subscription);
+        cx.notify();
+    }
+    pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_panel = None;
+        self.find_subscription = None;
+        self.composer
+            .update(cx, |composer, cx| composer.focus(window, cx));
+        cx.notify();
+    }
+    pub(super) fn header_width(&self, window: &Window) -> f32 {
+        match self.header_width.get() {
+            width if width > 0. => width,
+            _ => {
+                f32::from(window.viewport_size().width)
+                    - RAIL_WIDTH
+                    - SIDEBAR_WIDTH
+                    - 2. * ISLAND_GAP
+            }
+        }
+    }
+    pub(super) fn tabs_below_title(&self, window: &Window) -> bool {
+        self.header_width(window) < TABS_INLINE_MIN_WIDTH
+    }
+    pub(super) fn render_header(
+        &self,
+        current: &Current,
+        tabs: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let app = self.app.read(cx);
+        let directory = &app.directory;
+        let me = directory.me.as_ref();
+        let mut lead: Option<AnyElement> = None;
+        let mut subline = String::new();
+        let mut stack: Option<AnyElement> = None;
+        let mut rename: Option<AnyElement> = None;
+        let mut names_title: Option<Div> = None;
+        let mut external: Option<Div> = None;
+        let mut header_title = current.title.clone();
+        match &current.selection {
+            Selection::Chat(chat_id) => {
+                if let Some(chat) = app.sidebar.chats.iter().find(|chat| &chat.id == chat_id) {
+                    let faces = others(chat, me);
+                    let face = |(user_id, name): (Option<String>, String)| Face { user_id, name };
+                    let first = faces.first().cloned().map(face);
+                    if let Some(bot) = one_on_one_bot(chat, me) {
+                        lead = Some(bot_tile(directory, &face(bot), 36.));
+                    } else if is_one_on_one(chat) || faces.len() < 2 {
+                        let name = first
+                            .as_ref()
+                            .map_or(current.title.as_str(), |face| face.name.as_str());
+                        let user_id = first.as_ref().and_then(|face| face.user_id.as_deref());
+                        let avatar = person_avatar(directory, user_id, name, 36.);
+                        let presence = user_id.map(|id| directory.presence_of(id));
+                        let avatar = match presence {
+                            Some(kind) => with_presence(avatar, kind, 36., theme::surface())
+                                .into_any_element(),
+                            None => avatar,
+                        };
+                        lead = Some(
+                            opens_profile(div().id("header-avatar").flex_none(), user_id)
+                                .child(avatar)
+                                .into_any_element(),
+                        );
+                        subline = match (user_id, presence) {
+                            (Some(id), Some(presence)) => {
+                                directory.status_label(id, presence).to_owned()
+                            }
+                            _ => String::new(),
+                        };
+                        if is_one_on_one(chat) && !is_notes_chat(chat_id) {
+                            stack = Some(add_people_button(&self.app, chat_id));
+                        }
+                        if user_id.is_some_and(|id| directory.is_external(id)) {
+                            external = Some(chat_header_actions::external_badge());
+                        }
+                    } else {
+                        if chat.kind == GROUP_KIND
+                            && me.is_some_and(|me| {
+                                chat.members
+                                    .iter()
+                                    .any(|member| member.user_id.as_deref() == Some(&me.user_id))
+                            })
+                        {
+                            rename = Some(group_name_button(
+                                &self.app,
+                                &self.group_name,
+                                chat_id,
+                                &chat.title,
+                            ));
+                        }
+                        if chat.title.trim().is_empty() {
+                            names_title = Some(chat_header_actions::group_title(directory, &faces));
+                        }
+                        let pair = AvatarSpec::Pair(face(faces[0].clone()), face(faces[1].clone()));
+                        lead = Some(spec_avatar(directory, &pair, 36., theme::surface()));
+                        stack = Some(members_popover(
+                            &self.app,
+                            chat_id,
+                            chat_header_actions::member_count(chat.members.len())
+                                .debug_selector(|| MEMBERS_BUTTON.into()),
+                        ));
+                    }
+                }
+            }
+            Selection::Channel(channel_id) => {
+                let team = app.sidebar.teams.iter().find(|entry| {
+                    entry
+                        .channels
+                        .iter()
+                        .any(|channel| &channel.id == channel_id)
+                });
+                let (name, key) = team
+                    .map_or((current.title.as_str(), current.title.as_str()), |entry| {
+                        (entry.team.name.as_str(), entry.team.id.as_str())
+                    });
+                let photo = team.and_then(|entry| {
+                    app.directory
+                        .avatar(&teams_core::team_avatar_key(&entry.team.id))
+                });
+                lead = Some(team_avatar(photo, name, key, 36., 9.));
+                if let Some(channel) = team.and_then(|entry| {
+                    entry
+                        .channels
+                        .iter()
+                        .find(|channel| &channel.id == channel_id)
+                }) {
+                    header_title = channel.name.clone();
+                }
+            }
+        }
+        let mut header = h_flex()
+            .w_full()
+            .h(px(HEADER_HEIGHT))
+            .flex_none()
+            .px(px(HEADER_PADDING))
+            .gap(px(HEADER_GAP))
+            .items_center();
+        if matches!(current.mode, ViewMode::Thread(_)) {
+            header = header.child(
+                h_flex()
+                    .id("back-to-channel")
+                    .flex_none()
+                    .gap(px(2.))
+                    .pl(px(4.))
+                    .pr(px(8.))
+                    .py(px(4.))
+                    .items_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::accent_text())
+                    .hover(|button| button.bg(theme::row_hover()))
+                    .on_click(cx.listener(|this, _, _, cx| this.back_to_threads(cx)))
+                    .child(icon(IconName::ChevronLeft, 16., theme::accent_text()))
+                    .child("Back to channel"),
+            );
+        }
+        let channel_note = match current.mode {
+            ViewMode::Flat => None,
+            ViewMode::ThreadList => Some("Posts"),
+            ViewMode::Thread(_) => Some("Conversation"),
+        };
+        if let Some(note) = channel_note {
+            subline = note.to_owned();
+        }
+        let call_controls = if self.pinned && !self.popped_out {
+            Vec::new()
+        } else {
+            header_call_controls(&self.app, app, &current.selection, self.header_overflows())
+        };
+        let sync = &current.sync;
+        let loading_window = current.window_request.is_some();
+        if sync.failed {
+            subline = "Not up to date".to_owned();
+        } else if loading_window {
+            subline = "Loading message ...".to_owned();
+        } else if sync.shown_at.is_some() {
+            subline = if sync.slow {
+                "Taking longer than usual ..."
+            } else {
+                "Loading messages ..."
+            }
+            .to_owned();
+        }
+        let inline_tabs = tabs.map(|tabs| h_flex().h_full().flex_1().child(tabs));
+        let overflow = self.header_overflows();
+        let divided = !overflow
+            && matches!(current.selection, Selection::Chat(_))
+            && (!call_controls.is_empty() || stack.is_some());
+        header
+            .relative()
+            .child(record_width(&self.header_width))
+            .when(sync.shown_at.is_some() || loading_window, |header| {
+                header.child(progress_bar())
+            })
+            .when(overflow, |header| header.gap(px(HEADER_COMPACT_GAP)))
+            .when(!overflow, |header| header.children(lead))
+            .child(
+                v_flex()
+                    .map(|column| match inline_tabs {
+                        Some(_) => column.flex_shrink(1.).max_w(px(HEADER_TITLE_MAX_WIDTH)),
+                        None => column.flex_1(),
+                    })
+                    .min_w_0()
+                    .overflow_hidden()
+                    .gap(px(1.))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .items_center()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::text())
+                                    .map(|title| match names_title {
+                                        Some(names) => title.child(names),
+                                        None => title.child(header_title),
+                                    }),
+                            )
+                            .children(external)
+                            .children(rename),
+                    )
+                    .when(!subline.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(subline),
+                        )
+                    }),
+            )
+            .children(inline_tabs)
+            .children(call_controls)
+            .children(stack)
+            .when(divided, |header| header.child(header_divider()))
+            .when(!overflow, |header| {
+                header
+                    .children(self.copilot_button(cx))
+                    .children(self.chat_find_button(cx))
+            })
+            .children(self.channel_find_button(cx))
+            .when(!overflow, |header| {
+                header.children(self.channel_details_button(cx))
+            })
+            .children(self.channel_more_button(cx))
+            .children(self.chat_more_button(overflow, cx))
+            .children(self.pop_in_button(current))
+    }
+    pub(super) fn pop_in_button(&self, current: &Current) -> Option<AnyElement> {
+        let Selection::Chat(chat_id) = &current.selection else {
+            return None;
+        };
+        if !self.popped_out {
+            return None;
+        }
+        let (app, chat_id) = (self.app.clone(), chat_id.clone());
+        Some(
+            Button::new("chat-pop-in")
+                .icon(IconName::SquareArrowDownLeft)
+                .ghost()
+                .size(px(POP_IN_BUTTON_SIZE))
+                .rounded(px(8.))
+                .tooltip(chat_pop_out::POP_IN_TOOLTIP)
+                .on_click(move |_, window, cx| {
+                    chat_pop_out::return_to_main_window(&app, &chat_id, window, cx)
+                })
+                .into_any_element(),
+        )
+    }
+}
+
+fn header_divider() -> Div {
+    div()
+        .w(px(1.))
+        .h(px(HEADER_DIVIDER_HEIGHT))
+        .mx(px(4.))
+        .flex_none()
+        .bg(theme::border())
+}
