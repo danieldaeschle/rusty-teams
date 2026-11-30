@@ -21,6 +21,8 @@ mod linux_install;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
 mod linux_update;
+#[cfg(any(target_os = "macos", test))]
+mod mac_terminate;
 mod main_window;
 pub mod notify;
 mod quit;
@@ -342,6 +344,10 @@ fn main() {
         cx.spawn(async |cx| cx.update(main_window::show)).detach();
     });
 
+    // The Dock menu's Quit, a `quit` Apple Event and log out ask or hang up like Cmd+Q.
+    #[cfg(target_os = "macos")]
+    mac_terminate::install();
+
     application
         .with_assets(app_base::assets::AppAssets)
         .run(move |cx| {
@@ -376,6 +382,8 @@ fn main() {
                 state
             });
             views::shell::install_globals(&state, user_input, cx);
+            #[cfg(target_os = "macos")]
+            mac_terminate::attach(&state, cx);
             #[cfg(target_os = "macos")]
             app_menu::install(state.clone(), cx);
             agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);

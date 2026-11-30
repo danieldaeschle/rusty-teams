@@ -212,6 +212,7 @@ impl Platform for ZoomPlatform {
     }
 
     fn quit(&self) {
+        crate::app_quit::mark();
         self.inner.quit()
     }
 
@@ -224,6 +225,7 @@ impl Platform for ZoomPlatform {
     }
 
     fn restart(&self, binary_path: Option<PathBuf>, arguments: Vec<OsString>) {
+        crate::app_quit::mark();
         self.inner.restart(binary_path, arguments)
     }
 

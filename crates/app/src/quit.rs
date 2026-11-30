@@ -2,7 +2,8 @@
 //! that quits. During a call the app asks first, unless the user turned that off in
 //! the dialog; without a call it quits right away. "Hang up and quit" leaves the
 //! call the normal way, so the server drops us at once instead of after a timeout,
-//! then quits.
+//! then quits. On macOS the Dock menu, a `quit` Apple Event and log out take the same
+//! path through `mac_terminate`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -135,6 +136,23 @@ fn set_phase(phase: Phase, cx: &mut App) {
     cx.set_global(QuitPhase(phase));
 }
 
+/// Ends a quit. A quit macOS started (Dock menu, Apple Event, log out) waits for an
+/// answer: give it, and AppKit quits. Else quit.
+fn quit_now(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    if crate::mac_terminate::reply(true, cx) {
+        return;
+    }
+    cx.quit();
+}
+
+/// The user kept the app open, or the question could not show.
+fn cancel(cx: &mut App) {
+    set_phase(Phase::Idle, cx);
+    #[cfg(target_os = "macos")]
+    crate::mac_terminate::reply(false, cx);
+}
+
 fn current_step(cx: &App) -> Step {
     let Some(state) = app_state(cx) else {
         return step(phase(cx), false, false);
@@ -160,10 +178,10 @@ fn request_now(from: QuitFrom, cx: &mut App) {
         set_phase(Phase::Idle, cx);
     }
     match current_step(cx) {
-        Step::QuitNow => cx.quit(),
+        Step::QuitNow => quit_now(cx),
         Step::Ask => {
             let Some(state) = app_state(cx) else {
-                cx.quit();
+                quit_now(cx);
                 return;
             };
             set_phase(Phase::Asking, cx);
@@ -234,7 +252,7 @@ fn dialog_open(cx: &mut App) -> bool {
 
 fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
     let Some(window) = window else {
-        set_phase(Phase::Idle, cx);
+        cancel(cx);
         return;
     };
     cx.set_global(QuitDialog(window));
@@ -245,7 +263,7 @@ fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
         });
     });
     if opened.is_err() {
-        set_phase(Phase::Idle, cx);
+        cancel(cx);
     }
 }
 
@@ -260,7 +278,7 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
                 .primary()
                 .label(tr("common.cancel"))
                 .on_click(|_, window, cx| {
-                    set_phase(Phase::Idle, cx);
+                    cancel(cx);
                     window.close_dialog(cx);
                 }),
         )
@@ -280,7 +298,7 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
         // Escape, Enter and the close button end here; Cancel resets it itself.
         .on_close(|_, _, cx| {
             if phase(cx) == Phase::Asking {
-                set_phase(Phase::Idle, cx);
+                cancel(cx);
             }
         })
         .footer(footer)
@@ -336,9 +354,30 @@ fn hang_up_and_quit(state: Entity<AppState>, cx: &mut App) {
             }
             cx.background_executor().timer(HANG_UP_POLL).await;
         }
-        cx.update(|cx| cx.quit());
+        cx.update(quit_now);
     })
     .detach();
+}
+
+/// Log out, restart or shutdown during a call: no question, leave the call, then quit.
+/// An open question goes away; a hang-up already running quits on its own.
+#[cfg(target_os = "macos")]
+pub(crate) fn hang_up_for_system(cx: &mut App) {
+    if phase(cx) == Phase::HangingUp {
+        return;
+    }
+    let Some(state) = app_state(cx) else {
+        quit_now(cx);
+        return;
+    };
+    let asking = phase(cx) == Phase::Asking;
+    set_phase(Phase::HangingUp, cx);
+    if asking && let Some(window) = dialog_window_handle(cx) {
+        window
+            .update(cx, |_, window, cx| window.close_dialog(cx))
+            .ok();
+    }
+    hang_up_and_quit(state, cx);
 }
 
 #[cfg(test)]
