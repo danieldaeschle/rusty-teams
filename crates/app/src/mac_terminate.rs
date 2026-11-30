@@ -91,13 +91,12 @@ mod glue {
         static APP: RefCell<Option<AsyncApp>> = const { RefCell::new(None) };
         /// Mirrors `AppState::in_call`; AppKit asks while the app cannot be borrowed.
         static IN_CALL: Cell<bool> = const { Cell::new(false) };
-        /// AppKit waits for `replyToApplicationShouldTerminate:`.
-        static PENDING: Cell<bool> = const { Cell::new(false) };
     }
 
     /// Adds `applicationShouldTerminate:` to GPUI's app delegate. Call it before the app
     /// runs: AppKit may cache what the delegate answers when it is set.
     pub(crate) fn install() {
+        app_base::app_quit::set_replier(send_reply);
         let Some(class) = AnyClass::get(DELEGATE_CLASS) else {
             log::warn!("{DELEGATE_CLASS:?} not found: Dock quit will not ask during a call");
             return;
@@ -134,11 +133,11 @@ mod glue {
     /// The answer goes out from its own task: a yes ends in `applicationWillTerminate:`,
     /// which needs the app not to be borrowed.
     pub(crate) fn reply(quit: bool, cx: &App) -> bool {
-        if !PENDING.replace(false) {
+        let Some(send) = app_base::app_quit::take_reply() else {
             return false;
-        }
+        };
         cx.foreground_executor()
-            .spawn(async move { send_reply(quit) })
+            .spawn(async move { send(quit) })
             .detach();
         true
     }
@@ -165,7 +164,7 @@ mod glue {
         let Some(app) = APP.with(|app| app.borrow().clone()) else {
             return NS_TERMINATE_NOW;
         };
-        PENDING.set(true);
+        app_base::app_quit::wait();
         // AppKit may call this from inside its own event handling: run the quit flow
         // from a task, where the app can be borrowed.
         app.spawn(async move |cx| {

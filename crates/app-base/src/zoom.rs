@@ -213,6 +213,15 @@ impl Platform for ZoomPlatform {
 
     fn quit(&self) {
         crate::app_quit::mark();
+        // AppKit already waits for an answer (a Dock quit, log out): answer yes. A second
+        // `terminate:` inside the waiting one is undocumented AppKit behaviour.
+        if let Some(reply) = crate::app_quit::take_reply() {
+            self.shared
+                .executor
+                .spawn(async move { reply(true) })
+                .detach();
+            return;
+        }
         self.inner.quit()
     }
 
@@ -225,6 +234,16 @@ impl Platform for ZoomPlatform {
     }
 
     fn restart(&self, binary_path: Option<PathBuf>, arguments: Vec<OsString>) {
+        // GPUI's restart starts its script, then sends `terminate:` itself. When AppKit
+        // already waits for an answer, the yes goes out first: it is queued before that
+        // `terminate:`, and the app quits on it. Should the `terminate:` still arrive
+        // first, the mark lets it through at once.
+        if let Some(reply) = crate::app_quit::take_reply() {
+            self.shared
+                .executor
+                .spawn(async move { reply(true) })
+                .detach();
+        }
         crate::app_quit::mark();
         self.inner.restart(binary_path, arguments)
     }
