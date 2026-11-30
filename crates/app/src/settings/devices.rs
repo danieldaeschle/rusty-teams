@@ -154,6 +154,12 @@ impl DevicesView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                if let Some(camera) = view
+                    .app
+                    .update(cx, |state, _| state.adopt_camera_list(&cameras))
+                {
+                    view.camera = camera;
+                }
                 view.cameras = camera_entries(&cameras);
                 if let Some(audio_devices) = audio_devices {
                     view.audio_devices = audio_devices;
