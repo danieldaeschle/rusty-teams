@@ -415,7 +415,7 @@ pub(super) async fn on_command(
                 control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
             } else if portal_share_busy(
                 s.share_pending.is_some(),
-                s.local_video.portal_awaiting_start(),
+                s.local_video.pick_waiting_for_line(),
             ) {
                 control.send(CallUpdate::Notice(SHARE_QUEUED_NOTICE.into()));
             } else if !s.local_video.sharing() && s.next.is_some() {
@@ -703,6 +703,31 @@ pub(super) async fn on_command(
                         error,
                     ))),
                 }
+            }
+            // A pick that neither started nor waits in the queue has no
+            // Stop button: stop its capture so share works again.
+            if s.share_pending.is_none() && s.local_video.pick_waiting_for_line() {
+                s.local_video.stop_share();
+                sync_software_audio(
+                    &s.factory,
+                    options,
+                    &s.input,
+                    s.muted || s.local_hold,
+                    s.remote_audio.clone(),
+                    &s.current.peer,
+                    &s.track,
+                    software_wanted(
+                        s.mic_settings,
+                        s.share_sound_wanted,
+                        &s.local_video,
+                        live.audio.as_ref(),
+                    ),
+                    false,
+                    &mut s.software_audio,
+                    s.mic_settings,
+                    control,
+                    timeline,
+                );
             }
         }
         Some(CallCommand::StopShare) => {

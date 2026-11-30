@@ -608,6 +608,13 @@ impl LocalVideo {
         self.portal_armed || self.portal_keep
     }
 
+    /// A pick is bound to the capture but `start_share` has not put it on
+    /// the line. An open picker without a pick does not count: a new share
+    /// click may reopen it.
+    pub fn pick_waiting_for_line(&self) -> bool {
+        self.portal_keep
+    }
+
     /// Stops a picker that is open, or a pick that never reached the line.
     /// Returns whether there was one.
     pub fn drop_unstarted_portal(&mut self) -> bool {
@@ -1056,6 +1063,36 @@ mod tests {
         assert!(video.accept_portal(video.portal_generation));
         assert!(video.drop_unstarted_portal(), "a bound pick is dropped too");
         assert!(!video.sharing());
+    }
+
+    #[tokio::test]
+    async fn only_a_bound_pick_waits_for_the_line_and_reopening_drops_the_old_one() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        video.arm_portal_for_test();
+        let first = video.portal_generation;
+        assert!(
+            !video.pick_waiting_for_line(),
+            "an open picker may be reopened"
+        );
+        // A second click reopens the picker; the first pick is stale.
+        video.arm_portal_for_test();
+        assert!(
+            !video.accept_portal(first),
+            "the old picker's pick is dropped"
+        );
+        assert!(!video.share_live());
+        assert!(video.accept_portal(video.portal_generation));
+        assert!(video.pick_waiting_for_line());
+        assert!(!video.share_live());
+        video.stop_share();
+        assert!(!video.pick_waiting_for_line() && !video.sharing());
     }
 
     #[tokio::test]

@@ -1032,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_portal_share_waits_while_a_pick_is_open_or_queued() {
+    fn a_second_portal_share_waits_while_a_pick_is_bound_or_queued() {
         assert!(!portal_share_busy(false, false));
         assert!(portal_share_busy(true, false));
         assert!(portal_share_busy(false, true));

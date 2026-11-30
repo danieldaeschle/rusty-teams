@@ -47,10 +47,11 @@ pub(super) fn share_may_start(
     camera_may_start(pending, next_is_some || change_running, possible)
 }
 
-/// A second share click while a pick is open or queued would reopen the picker
-/// and drop the bound capture, so it is refused.
-pub(super) fn portal_share_busy(share_pending: bool, awaiting_start: bool) -> bool {
-    share_pending || awaiting_start
+/// A second share click while a pick is bound or queued would reopen the
+/// picker and drop the bound capture, so it is refused. A picker that is only
+/// open may be reopened: that resets a picker the system never closed.
+pub(super) fn portal_share_busy(share_pending: bool, pick_waiting: bool) -> bool {
+    share_pending || pick_waiting
 }
 
 /// Re-queuing while `next` is set spins the call task (defer -> pending -> defer...).
