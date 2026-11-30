@@ -730,9 +730,16 @@ fn tune_uvc_controls(index: &CameraIndex, windows_target: &str) -> Option<String
     }
 }
 
+/// Whether an opened camera runs fast enough for a call. Every open path
+/// checks this, the format list pick too: a camera can run at another rate
+/// than the one it was asked for.
+fn runs_at_capture_rate(format: &CameraFormat) -> bool {
+    format.frame_rate() >= CAPTURE_FPS
+}
+
 fn accept_opened(mut camera: Camera) -> Option<(Camera, String)> {
     let got = camera.camera_format();
-    if got.frame_rate() < CAPTURE_FPS {
+    if !runs_at_capture_rate(&got) {
         let _ = camera.stop_stream();
         return None;
     }
@@ -778,9 +785,10 @@ fn open_picked_format(
         RequestedFormatType::Exact(format),
     ))?;
     camera.open_stream()?;
-    // The label is what the camera runs at, which can differ from the pick.
-    let label = format_label(&camera.camera_format());
-    Ok((camera, label))
+    // The camera can run at another rate than the pick (macOS reads it back
+    // after the start). Below 30 fps the probes below take over.
+    accept_opened(camera)
+        .ok_or_else(|| nokhwa::NokhwaError::GeneralError("camera opened below 30 fps".to_owned()))
 }
 
 /// Windows and macOS list a device's formats without a running stream, so
@@ -1642,6 +1650,34 @@ mod tests {
     #[test]
     fn a_capture_step_returns_its_value() {
         assert_eq!(in_autorelease_pool(|| 7), 7);
+    }
+
+    #[test]
+    fn a_camera_that_opened_below_30_fps_is_not_accepted() {
+        assert!(!runs_at_capture_rate(&format(
+            1280,
+            720,
+            FrameFormat::YUYV,
+            29
+        )));
+        assert!(!runs_at_capture_rate(&format(
+            1280,
+            720,
+            FrameFormat::YUYV,
+            15
+        )));
+        assert!(runs_at_capture_rate(&format(
+            1280,
+            720,
+            FrameFormat::YUYV,
+            30
+        )));
+        assert!(runs_at_capture_rate(&format(
+            1280,
+            720,
+            FrameFormat::YUYV,
+            60
+        )));
     }
 
     #[test]
