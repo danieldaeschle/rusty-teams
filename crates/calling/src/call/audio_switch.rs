@@ -109,11 +109,26 @@ pub(super) fn follow_device_change(
     }
     if fell_back {
         let fallback = current.iter().find(|device| device.index == index);
-        control.send(CallUpdate::Notice(devices::disconnect_notice(
-            previous, choice, fallback,
-        )));
+        if let Some(notice) = devices::disconnect_notice(previous, choice, fallback) {
+            control.send(CallUpdate::Notice(notice));
+        }
     }
     selected
+}
+
+/// A saved microphone that is not present is the system default, silently as in Teams. The
+/// call report still shows it, without the device name.
+pub(super) fn record_missing_input(
+    timeline: &Timeline,
+    inputs: &[AudioDevice],
+    choice: &DeviceChoice,
+) {
+    if devices::present_or_default(inputs, choice) != *choice {
+        timeline.record(
+            "input device",
+            "saved microphone not present, using the system default",
+        );
+    }
 }
 
 pub(super) fn apply_mute(

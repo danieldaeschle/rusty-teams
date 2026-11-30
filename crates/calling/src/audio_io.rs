@@ -84,7 +84,9 @@ impl AudioSetup {
         if platform_acquired {
             factory.set_adm_recording_enabled(has_input);
             factory.set_adm_playout_enabled(has_output);
-            if has_input && *input != DeviceChoice::SystemDefault {
+            if has_input
+                && devices::input_present_or_default(factory, input) != DeviceChoice::SystemDefault
+            {
                 devices::select_input(factory, input);
             }
             if has_output && *output != DeviceChoice::SystemDefault {

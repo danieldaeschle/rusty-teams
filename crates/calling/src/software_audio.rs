@@ -171,7 +171,12 @@ impl SoftwareAudio {
                 (FrameSource::Silence, None)
             };
             let microphone_queue = SampleQueue::default();
-            let label = crate::devices::input_label(factory, input);
+            // A saved microphone that is not present is the system default, as in Teams.
+            let crate::devices::CaptureInput {
+                choice: input,
+                label,
+            } = crate::devices::input_for_capture(factory, input);
+            let input = &input;
             let microphone =
                 match start_microphone(input, label.as_deref(), microphone_queue.clone()) {
                     Ok(started) => {
