@@ -36,6 +36,10 @@ impl ClipboardImage {
         if windows_clipboard::write(&self.png, &self.dib).is_ok() {
             return;
         }
+        #[cfg(target_os = "linux")]
+        if wayland_clipboard::write(&self.png) {
+            return;
+        }
         cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
             ImageFormat::Png,
             self.png,
@@ -66,6 +70,27 @@ pub fn dib_bytes(rgba: &image::RgbaImage) -> Vec<u8> {
         }
     }
     dib
+}
+
+/// gpui's Wayland clipboard only ever offers text, so a copied image reached no other app.
+/// Needs a compositor with data control (wlroots, Hyprland, KDE); elsewhere gpui's path stays.
+#[cfg(target_os = "linux")]
+mod wayland_clipboard {
+    use wl_clipboard_rs::copy::{MimeType, Options, Source};
+
+    pub fn write(png: &[u8]) -> bool {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return false;
+        }
+        let source = Source::Bytes(png.into());
+        match Options::new().copy(source, MimeType::Specific("image/png".to_owned())) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("Wayland image copy failed: {error}");
+                false
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
