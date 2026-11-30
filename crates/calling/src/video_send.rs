@@ -861,8 +861,9 @@ impl LocalVideo {
 
     /// What a capture does with the check before its open: note the camera
     /// it resolved to in `target`, and report a missing saved camera once
-    /// per change. A missing camera also sends the camera list it saw, so
-    /// the camera menu ticks the camera that runs.
+    /// per change. The camera list it saw goes to the camera menu, so the
+    /// menu ticks the camera that runs: the default camera for a missing
+    /// one, and a camera that is back once it is found again.
     fn camera_checked(
         &self,
         choice: DeviceChoice,
@@ -880,7 +881,7 @@ impl LocalVideo {
                 });
             }
             record_missing_camera(timeline.as_ref(), &reported, &choice, check.saved_missing);
-            if check.saved_missing {
+            if !check.cameras.is_empty() {
                 let _ = updates.send(CallUpdate::Cameras(check.cameras));
             }
         }
@@ -1179,7 +1180,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_missing_camera_sends_the_list_it_saw_and_notes_the_default_as_running() {
+    async fn a_camera_check_sends_the_list_it_saw_and_notes_the_camera_that_runs() {
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let factory = crate::devices::shared_factory();
         let mut video = LocalVideo::new(
@@ -1210,13 +1211,24 @@ mod tests {
         let present = DeviceChoice::Device("0x8020000005ac8514".into());
         video.camera_checked(present.clone(), Arc::clone(&target))(CameraCheck {
             saved_missing: false,
-            cameras,
+            cameras: cameras.clone(),
         });
-        assert_eq!(*target.lock().unwrap(), Some(present));
-        assert!(
-            receiver.try_recv().is_err(),
-            "a present camera sends no list"
-        );
+        assert_eq!(*target.lock().unwrap(), Some(present.clone()));
+        // A camera that is back sends the list too, so the menu ticks it
+        // again instead of the default camera.
+        let mut sent = Vec::new();
+        while let Ok(update) = receiver.try_recv() {
+            if let CallUpdate::Cameras(list) = update {
+                sent.push(list);
+            }
+        }
+        assert_eq!(sent, [cameras]);
+        // An empty list says nothing about the cameras and is not sent.
+        video.camera_checked(present, Arc::clone(&target))(CameraCheck {
+            saved_missing: false,
+            cameras: Vec::new(),
+        });
+        assert!(receiver.try_recv().is_err(), "an empty list is not sent");
     }
 
     #[tokio::test]
