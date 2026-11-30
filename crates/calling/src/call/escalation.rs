@@ -24,8 +24,9 @@ pub(super) fn video_possible(remote_set: bool, layout: Layout, path: MediaPath) 
 }
 
 /// Whether a system-picker share has to wait for a conference upgrade before
-/// the picker opens. A direct 1:1 call never does: its fresh share line has no
-/// direction until the same-peer offer that follows the pick (`StartShare`).
+/// the picker opens. A direct 1:1 call never does: its fresh share line gets a
+/// direction only once the far side answers the same-peer offer that
+/// `StartShare` sends after the pick.
 pub(super) fn portal_share_needs_upgrade(
     direct: bool,
     sharing: bool,
@@ -33,6 +34,17 @@ pub(super) fn portal_share_needs_upgrade(
     share_sending: bool,
 ) -> bool {
     !direct && !sharing && (!possible || !share_sending)
+}
+
+/// A queued share starts only once no peer escalation and no same-peer change
+/// runs; starting it earlier hits "change running" and loses the source.
+pub(super) fn share_may_start(
+    pending: bool,
+    next_is_some: bool,
+    change_running: bool,
+    possible: bool,
+) -> bool {
+    camera_may_start(pending, next_is_some || change_running, possible)
 }
 
 /// Re-queuing while `next` is set spins the call task (defer -> pending -> defer...).
@@ -359,7 +371,7 @@ pub(super) fn tell_bound_share(
     request_id: &mut u32,
     timeline: &Timeline,
 ) {
-    if !local_video.sharing() {
+    if !local_video.share_live() {
         return;
     }
     let mid = local_video

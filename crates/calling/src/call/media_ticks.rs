@@ -491,12 +491,12 @@ pub(super) async fn on_glare(
             Change::Hold(hold) => (
                 hold,
                 !hold && s.local_video.camera_on(),
-                s.local_video.sharing(),
+                s.local_video.share_live(),
             ),
             _ => (
                 s.local_hold,
                 s.local_video.camera_on(),
-                s.local_video.sharing(),
+                s.local_video.share_live(),
             ),
         };
         match offer_same_peer(

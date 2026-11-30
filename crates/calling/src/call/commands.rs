@@ -272,7 +272,7 @@ pub(super) async fn on_command(
                             s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
                             false,
                             true,
-                            s.local_video.sharing(),
+                            s.local_video.share_live(),
                             &s.remote,
                             &s.links,
                             &s.media_leg_id,
@@ -335,7 +335,7 @@ pub(super) async fn on_command(
                     s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
                     false,
                     false,
-                    s.local_video.sharing(),
+                    s.local_video.share_live(),
                     &s.remote,
                     &s.links,
                     &s.media_leg_id,
@@ -499,7 +499,14 @@ pub(super) async fn on_command(
                     ))),
                 }
             } else if direct && (s.same_peer.is_some() || s.glare_resend.is_some()) {
-                control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                if s.local_video.portal_awaiting_start() {
+                    // The picked capture is already bound: keep the
+                    // pick and start it once the change settles.
+                    s.share_pending = Some(source);
+                    control.send(CallUpdate::Notice(SHARE_QUEUED_NOTICE.into()));
+                } else {
+                    control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                }
             } else if direct
                 && !s.local_video.has_share_line()
                 && let Err(error) = attach_share_line(
@@ -652,7 +659,7 @@ pub(super) async fn on_command(
             let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
             s.share_pending = None;
             s.portal_pending = None;
-            if s.local_video.portal_is_open() {
+            if s.local_video.portal_awaiting_start() {
                 s.local_video.stop_share();
             } else if direct
                 && s.local_video.sharing()
@@ -1267,7 +1274,7 @@ pub(super) async fn on_command(
                 s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
                 hold,
                 camera,
-                s.local_video.sharing(),
+                s.local_video.share_live(),
                 &s.remote,
                 &s.links,
                 &s.media_leg_id,

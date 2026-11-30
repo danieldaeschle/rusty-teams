@@ -1023,6 +1023,15 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_share_waits_for_a_running_same_peer_change() {
+        assert!(share_may_start(true, false, false, true));
+        assert!(!share_may_start(true, false, true, true));
+        assert!(!share_may_start(true, true, false, true));
+        assert!(!share_may_start(false, false, false, true));
+        assert!(!share_may_start(true, false, false, false));
+    }
+
+    #[test]
     fn leg_switch_keeps_mixer_control_links_when_renegotiation_omits_them() {
         let mut media_links = BTreeMap::from([
             (

@@ -602,6 +602,18 @@ impl LocalVideo {
         self.portal_armed
     }
 
+    /// The system picker is open, or its pick is bound but `start_share` has
+    /// not put it on the line yet.
+    pub fn portal_awaiting_start(&self) -> bool {
+        self.portal_armed || self.portal_keep
+    }
+
+    /// A share the far side may be told about in offers and answers. An open
+    /// picker already holds the capture, so `sharing()` alone is too early.
+    pub fn share_live(&self) -> bool {
+        self.sharing() && !self.portal_awaiting_start()
+    }
+
     pub fn set_lines(&mut self, lines: VideoLines) -> Result<()> {
         self.clear_lines();
         if self.camera_on() {
@@ -973,6 +985,35 @@ mod tests {
     use libwebrtc::MediaType;
     use libwebrtc::peer_connection_factory::RtcConfiguration;
     use libwebrtc::rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit};
+
+    #[tokio::test]
+    async fn an_open_or_unstarted_portal_pick_is_not_a_live_share() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        // What `open_portal` leaves behind: the capture runs, the picker is open.
+        video.portal_generation = 7;
+        video.portal_armed = true;
+        video.screen.capture = Some(Capture::Task(spawn_pattern(
+            video.screen_sink(),
+            PatternKind::Screen,
+            None,
+        )));
+        assert!(video.sharing() && video.portal_awaiting_start());
+        assert!(!video.share_live(), "an open picker is no share yet");
+        assert!(video.accept_portal(7));
+        assert!(video.portal_awaiting_start());
+        assert!(!video.share_live(), "a pick waits for StartShare");
+        video.portal_keep = false;
+        assert!(video.share_live(), "a started portal share is live");
+        video.stop_share();
+        assert!(!video.sharing() && !video.share_live() && !video.portal_awaiting_start());
+    }
 
     #[tokio::test]
     async fn a_camera_preview_runs_without_a_line_and_stops_cleanly() {

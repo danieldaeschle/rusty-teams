@@ -25,8 +25,12 @@ pub(super) async fn promote_escalation(
         s.start_camera_pending = false;
         control.defer(CallCommand::SetCamera(true));
     }
-    if camera_may_start(s.share_pending.is_some(), s.next.is_some(), possible)
-        && let Some(source) = s.share_pending.take()
+    if share_may_start(
+        s.share_pending.is_some(),
+        s.next.is_some(),
+        s.same_peer.is_some() || s.glare_resend.is_some(),
+        possible,
+    ) && let Some(source) = s.share_pending.take()
     {
         control.defer(CallCommand::StartShare(source));
     }
@@ -530,7 +534,7 @@ pub(super) async fn on_callback(
                         if answer.from_mixer {
                             s.media_links.extend(answer.links.clone());
                             let wants_video = !s.local_hold
-                                && (s.local_video.camera_on() || s.local_video.sharing());
+                                && (s.local_video.camera_on() || s.local_video.share_live());
                             let upgrade = wants_video
                                 && (s.negotiator.escalate_after_mixer_answer()
                                     || (s.layout == Layout::OneToOne
@@ -684,7 +688,7 @@ pub(super) async fn on_callback(
                         &renegotiation.sdp,
                         s.local_video.camera_on(),
                         s.local_video.camera_on().then_some(&camera_track),
-                        s.local_video.sharing().then_some(&share_track),
+                        s.local_video.share_live().then_some(&share_track),
                     )
                     .await
                     {
@@ -772,10 +776,10 @@ pub(super) async fn on_callback(
                         &renegotiation.sdp,
                         video_answer,
                         s.local_video
-                            .sharing()
+                            .share_live()
                             .then(|| s.local_video.share_mid())
                             .flatten(),
-                        s.local_video.sharing().then_some(&share_track),
+                        s.local_video.share_live().then_some(&share_track),
                         s.local_video.camera_on(),
                         gathered,
                         keep_slots,
@@ -1299,7 +1303,7 @@ pub(super) async fn on_callback(
                             timeline,
                         );
                     }
-                    if s.local_video.sharing() {
+                    if s.local_video.share_live() {
                         tell_bound_share(
                             &s.remote,
                             &s.media_links,
