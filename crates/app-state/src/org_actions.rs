@@ -101,7 +101,7 @@ impl AppState {
         }
         match std::env::current_exe().and_then(|exe| {
             std::process::Command::new(exe)
-                .args(restart_arguments(std::env::args_os().skip(1), added))
+                .args(app_base::start_flags::current_restart_arguments(added))
                 .env(
                     app_base::updater::RELAUNCH_ENV,
                     std::process::id().to_string(),
@@ -140,52 +140,5 @@ impl AppState {
             ));
         }
         matches!(saved, Some(Ok(())))
-    }
-}
-
-/// The process's own flags without the earlier start-up flags of a switch, plus the one for this start.
-fn restart_arguments(
-    current: impl Iterator<Item = std::ffi::OsString>,
-    added: Option<(&str, &str)>,
-) -> Vec<std::ffi::OsString> {
-    let mut arguments = Vec::new();
-    let mut current = current;
-    while let Some(argument) = current.next() {
-        if argument == OPEN_CONVERSATION_FLAG || argument == REFUSED_ORG_FLAG {
-            current.next();
-            continue;
-        }
-        arguments.push(argument);
-    }
-    if let Some((flag, value)) = added {
-        arguments.push(flag.into());
-        arguments.push(value.into());
-    }
-    arguments
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_restart_keeps_the_flags_and_replaces_the_open_target() {
-        let current = ["--endpoint", "x", OPEN_CONVERSATION_FLAG, "19:old"].map(Into::into);
-        assert_eq!(
-            restart_arguments(
-                current.into_iter(),
-                Some((OPEN_CONVERSATION_FLAG, "19:new"))
-            ),
-            ["--endpoint", "x", OPEN_CONVERSATION_FLAG, "19:new"].map(std::ffi::OsString::from)
-        );
-    }
-
-    #[test]
-    fn a_later_switch_drops_the_refused_org_of_the_earlier_one() {
-        let current = ["--endpoint", "x", REFUSED_ORG_FLAG, "bbbb-02"].map(Into::into);
-        assert_eq!(
-            restart_arguments(current.into_iter(), None),
-            ["--endpoint", "x"].map(std::ffi::OsString::from)
-        );
     }
 }
