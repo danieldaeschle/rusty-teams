@@ -10,6 +10,9 @@ const SENDING_DIRECTIONS: [&str; 2] = ["sendonly", "sendrecv"];
 const RAISE_HANDS: &str = "raiseHands";
 const SPOTLIGHT: &str = "spotlight";
 const ROLE_KEYS: [&str; 2] = ["meetingRole", "role"];
+/// Peers the call report lists per roster change. Meetings with hundreds of
+/// members would otherwise write one huge line on every join, mute and hand raise.
+const DIAGNOSTIC_PEERS: usize = 3;
 const MIC_BLOCKED: &str = "attendeeAudioRestricted";
 const MIC_RELEASED: &str = "attendeeModalitiesUnrestricted";
 const CAMERA_BLOCKED: &str = "attendeeVideoRestricted";
@@ -245,7 +248,8 @@ impl Roster {
     }
 
     /// Mute, lobby and stream directions per member for the call report: own entry
-    /// first, the others by position. No names, MRIs or source ids.
+    /// first, the others by position. No names, MRIs or source ids. Lists at most
+    /// `DIAGNOSTIC_PEERS` peers and counts the rest as `+N more`.
     pub fn diagnostic_summary(&self, own_mri: &str) -> String {
         let mut peers = 0;
         let mut parts: Vec<String> = Vec::new();
@@ -255,6 +259,9 @@ impl Roster {
                 "self".to_owned()
             } else {
                 peers += 1;
+                if peers > DIAGNOSTIC_PEERS {
+                    continue;
+                }
                 format!("peer {peers}")
             };
             // Stream summaries read "<type> source <id> <direction> request <id>".
@@ -278,6 +285,9 @@ impl Roster {
             } else {
                 parts.push(part);
             }
+        }
+        if peers > DIAGNOSTIC_PEERS {
+            parts.push(format!("+{} more", peers - DIAGNOSTIC_PEERS));
         }
         parts.join("; ")
     }
@@ -715,6 +725,34 @@ mod tests {
         for private in ["orgid", "Me", "Ana", "201", "250", "301", "311"] {
             assert!(!summary.contains(private), "{private} in {summary}");
         }
+    }
+
+    #[test]
+    fn the_diagnostic_summary_stays_short_in_a_large_meeting() {
+        let mut roster = Roster::default();
+        let mut people = serde_json::Map::new();
+        people.insert(
+            "8:orgid:me".into(),
+            participant("Me", 1, "active", false, 201),
+        );
+        for index in 0..300 {
+            people.insert(
+                format!("8:orgid:p{index}"),
+                participant("Peer", 1, "active", false, 1000 + index),
+            );
+        }
+        roster.apply(&delta(Value::Object(people)));
+        let summary = roster.diagnostic_summary("8:orgid:me");
+        assert!(summary.starts_with("self: "), "{summary}");
+        assert_eq!(
+            summary.matches("peer ").count(),
+            DIAGNOSTIC_PEERS,
+            "{summary}"
+        );
+        assert!(
+            summary.ends_with(&format!("; +{} more", 300 - DIAGNOSTIC_PEERS)),
+            "{summary}"
+        );
     }
 
     #[test]
