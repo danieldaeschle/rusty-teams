@@ -82,8 +82,8 @@ struct Inner {
     mcas: AtomicBool,
     /// Set for a Firefox browser, which speaks WebDriver BiDi instead of CDP.
     bidi: Option<Bidi>,
-    /// When the Teams page first had fresh tokens but none for IC3, for the sign-in fallback.
-    other_tokens_since: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
+    /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
+    other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
 }
 
 #[derive(Clone)]
@@ -155,7 +155,7 @@ impl Browser {
                 operation: Mutex::new(()),
                 wanted: AtomicBool::new(false),
                 mcas,
-                other_tokens_since: std::sync::Mutex::new(None),
+                other_wait: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -370,11 +370,11 @@ impl Browser {
     pub async fn teams_sign_in_ready(&self) -> bool {
         use crate::sign_in_ready::{PageTokens, sign_in_ready};
         let tokens = self.teams_page_tokens().await;
-        let Ok(mut since) = self.inner.other_tokens_since.lock() else {
+        let Ok(mut wait) = self.inner.other_wait.lock() else {
             return tokens == PageTokens::Ic3;
         };
-        let waited = since.is_some();
-        let ready = sign_in_ready(tokens, &mut since, std::time::Instant::now());
+        let waited = wait.is_some();
+        let ready = sign_in_ready(tokens, &mut wait, std::time::Instant::now());
         if ready && tokens == PageTokens::OnlyOther && waited {
             log::warn!(
                 "Teams has no chat (IC3) token after sign-in, going on with its other tokens"
