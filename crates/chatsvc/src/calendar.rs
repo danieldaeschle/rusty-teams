@@ -275,6 +275,17 @@ impl<T: CardTransport> Calendar<T> {
             start.format(QUERY_TIME_FORMAT),
             end.format(QUERY_TIME_FORMAT)
         );
+        let response = self.transport.send(Request::get(url), spaces_scope()).await?;
+        if !matches!(response.status, 401 | 403 | 404) {
+            return Ok(response);
+        }
+        // Some Exchange mailboxes are accessible only through the classic Teams calendar.
+        let url = format!(
+            "https://teams.cloud.microsoft/api/mt/{}/beta/me/calendarEvents?StartDate={}&EndDate={}",
+            self.mt_region,
+            start.format(QUERY_TIME_FORMAT),
+            end.format(QUERY_TIME_FORMAT),
+        );
         self.transport.send(Request::get(url), spaces_scope()).await
     }
 }
