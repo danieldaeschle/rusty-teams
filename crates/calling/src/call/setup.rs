@@ -66,7 +66,7 @@ pub(super) struct DriveState {
     pub(super) host_cpu: std::collections::HashMap<u64, u64>,
     pub(super) segmentation_model: Option<&'static str>,
     pub(super) health_sampler: HealthSampler,
-    pub(super) out_level: IntervalLevel,
+    pub(super) out_level: StreamLevels,
     pub(super) in_level: StreamLevels,
     pub(super) quality_tracker: QualityTracker,
     pub(super) second: u32,
@@ -542,7 +542,7 @@ pub(super) async fn prepare(
     let mut host_cpu = std::collections::HashMap::new();
     let mut segmentation_model: Option<&'static str> = None;
     let mut health_sampler = HealthSampler::default();
-    let out_level = IntervalLevel::default();
+    let out_level = StreamLevels::default();
     let in_level = StreamLevels::default();
     let mut quality_tracker = QualityTracker::default();
     let mut second = 0u32;

@@ -33,8 +33,8 @@ pub struct StatsSample {
     /// RMS receive level (0..1) over the interval since the previous sample, of the
     /// loudest inbound audio stream; the momentary level when the counters are missing.
     pub audio_in_level: f64,
-    /// RMS send level (0..1) over the interval since the previous sample, from the
-    /// audio source's energy counters; the momentary level when they are missing.
+    /// RMS send level (0..1) over the interval since the previous sample, of the
+    /// loudest local audio source; the momentary level when the counters are missing.
     pub audio_out_level: f64,
     pub video: VideoReport,
     pub share_in_packets: u64,

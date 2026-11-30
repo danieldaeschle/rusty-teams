@@ -13,9 +13,9 @@ pub(super) struct StatsSnapshot {
     /// `totalAudioEnergy` and `totalSamplesDuration` of each inbound audio stream,
     /// keyed by its stats id.
     pub(super) inbound_energy: Vec<(String, SourceEnergy)>,
-    /// Sum of `totalAudioEnergy` and `totalSamplesDuration` over the local audio
-    /// sources; `None` when the stats hold no local audio source.
-    pub(super) local_energy: Option<SourceEnergy>,
+    /// `totalAudioEnergy` and `totalSamplesDuration` of each local audio source,
+    /// keyed by its stats id.
+    pub(super) local_energy: Vec<(String, SourceEnergy)>,
     pub(super) echo_return_loss_enhancement: f64,
     pub(super) video: VideoReport,
     pub(super) camera_target_bitrate: u64,
@@ -37,7 +37,8 @@ pub(super) struct SourceEnergy {
     pub(super) duration: f64,
 }
 
-/// The local send level over the interval between two report samples.
+/// The level of one audio stream or source over the interval between two report
+/// samples.
 ///
 /// `audioLevel` is the level of the last few milliseconds: in a speech pause it is 0
 /// even when the microphone works. `totalAudioEnergy` adds up `audioLevel²` times
@@ -52,7 +53,8 @@ pub(super) struct IntervalLevel {
 impl IntervalLevel {
     /// The RMS level since the last call, or `snapshot` when there is no earlier
     /// reading to compare or the counters did not grow (stats missing, source restarted).
-    pub(super) fn level(&mut self, now: Option<SourceEnergy>, snapshot: f64) -> f64 {
+    #[cfg(test)]
+    fn level(&mut self, now: Option<SourceEnergy>, snapshot: f64) -> f64 {
         self.rms(now).unwrap_or(snapshot)
     }
 
@@ -70,10 +72,11 @@ impl IntervalLevel {
     }
 }
 
-/// The receive level over the interval between two report samples: the
-/// [`IntervalLevel`] of each inbound audio stream, the loudest one counts, as
-/// `audioLevel` of the snapshot takes the loudest stream too. Summing the streams
-/// would let a silent stream halve the level of the one that carries speech.
+/// The send or receive level over the interval between two report samples: the
+/// [`IntervalLevel`] of each local audio source or inbound audio stream, the loudest
+/// one counts, as `local_level` and `audio_level` of the snapshot take the loudest
+/// too. Summing them would let a silent one of the same duration lower the level of
+/// the one that carries speech to about 0.71 of it (the root of one half).
 #[derive(Debug, Default)]
 pub(super) struct StreamLevels {
     streams: std::collections::HashMap<String, IntervalLevel>,
@@ -158,9 +161,13 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
             }
             RtcStats::MediaSource(source) if source.source.kind == "audio" => {
                 snapshot.local_level = snapshot.local_level.max(source.audio.audio_level);
-                let energy = snapshot.local_energy.get_or_insert_default();
-                energy.energy += source.audio.total_audio_energy;
-                energy.duration += source.audio.total_samples_duration;
+                snapshot.local_energy.push((
+                    source.rtc.id.clone(),
+                    SourceEnergy {
+                        energy: source.audio.total_audio_energy,
+                        duration: source.audio.total_samples_duration,
+                    },
+                ));
                 snapshot.source_levels.push(format!(
                     "{}={:.3}",
                     source.source.track_identifier, source.audio.audio_level
@@ -367,6 +374,17 @@ mod tests {
         // Stream a spoke at 0.2 for one of two seconds, b stayed silent; the moment is silent.
         let rms = level.level(&streams(&[("a", 0.2 * 0.2, 2.0), ("b", 0.0, 2.0)]), 0.0);
         assert!((rms - (0.02_f64).sqrt()).abs() < 1e-9, "{rms}");
+    }
+
+    #[test]
+    fn a_silent_second_source_does_not_lower_the_send_level() {
+        let mut level = StreamLevels::default();
+        level.level(&streams(&[("mic", 0.0, 0.0), ("idle", 0.0, 0.0)]), 0.0);
+        let rms = level.level(
+            &streams(&[("mic", 0.3 * 0.3 * 2.0, 2.0), ("idle", 0.0, 2.0)]),
+            0.0,
+        );
+        assert!((rms - 0.3).abs() < 1e-9, "{rms}");
     }
 
     #[test]
