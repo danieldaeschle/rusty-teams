@@ -1,0 +1,673 @@
+use std::sync::Arc;
+
+use chrono::{DateTime, Duration};
+use graph::{Chat, Message};
+use serde_json::json;
+use store::{ChannelLayoutRecord, ChannelRecord, TeamLayoutRecord, TeamRecord};
+use teams_core::{CoreEvent, SyncConfig, SyncEngine};
+
+use super::channels::{channel_engine, thread};
+use super::common::*;
+use super::folders::FakeFolders;
+use super::presence::ids;
+
+#[tokio::test]
+async fn refresh_sidebar_fills_chats_teams_and_channels() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![
+        chat("19:read@thread.v2", Some("Read"), 10, 10, "user-ada", false),
+        chat("19:unread@thread.v2", None, 30, 10, "user-ada", false),
+        chat("19:mine@thread.v2", Some("Mine"), 20, 5, ME, false),
+        chat(
+            "19:hidden@thread.v2",
+            Some("Hidden"),
+            40,
+            1,
+            "user-ada",
+            true,
+        ),
+    ];
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+
+    let summary = engine.refresh_sidebar().await.unwrap();
+    assert_eq!(
+        (
+            summary.chats,
+            summary.teams,
+            summary.channels,
+            summary.failed_teams
+        ),
+        (4, 1, 1, 0)
+    );
+    let sent: Vec<CoreEvent> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert!(sent.contains(&CoreEvent::SidebarChanged), "{sent:?}");
+
+    let sidebar = engine.sidebar().unwrap();
+    let order: Vec<(&str, bool)> = sidebar
+        .chats
+        .iter()
+        .map(|chat| (chat.title.as_str(), chat.unread))
+        .collect();
+    assert_eq!(
+        order,
+        [("Ada Example", true), ("Mine", false), ("Read", false)]
+    );
+    assert_eq!(sidebar.chats[0].kind, "oneOnOne");
+    assert_eq!(sidebar.chats[1].member_summary, "Ada Example");
+    assert_eq!(sidebar.teams[0].channels[0].name, "General");
+}
+#[tokio::test]
+async fn channel_unread_comes_from_the_read_horizon_and_opening_marks_it_read() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    fake.read_states.lock().unwrap().push((
+        CHANNEL.to_owned(),
+        chatsvc::ReadHorizon {
+            consumed_until_ms: 5,
+            last_message_ms: 9,
+            last_message_from: Some("8:orgid:user-ada".to_owned()),
+            ..chatsvc::ReadHorizon::default()
+        },
+    ));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine.refresh_sidebar().await.unwrap();
+    let channel = engine.store().channel(CHANNEL).unwrap().unwrap();
+    assert!(channel.unread);
+    assert_eq!(channel.last_message_at, DateTime::from_timestamp_millis(9));
+
+    engine.mark_read(CHANNEL).await.unwrap();
+
+    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    let call = fake.calls().last().unwrap().clone();
+    assert!(
+        call.starts_with(&format!("read horizon {CHANNEL} 9;")),
+        "{call}"
+    );
+    assert!(call.ends_with(";0"), "{call}");
+}
+#[tokio::test]
+async fn refresh_sidebar_marks_muted_chats_and_keeps_flags_when_the_lookup_fails() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
+    fake.muted_states
+        .lock()
+        .unwrap()
+        .push((CHAT.to_owned(), true));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.sidebar().unwrap().chats[0].muted);
+
+    *fake.muted_fails.lock().unwrap() = true;
+    fake.muted_states.lock().unwrap().clear();
+    let mut events = engine.subscribe();
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.sidebar().unwrap().chats[0].muted);
+    let mut reported = false;
+    while let Ok(event) = events.try_recv() {
+        reported |= matches!(event, CoreEvent::Error { .. });
+    }
+    assert!(reported);
+
+    *fake.muted_fails.lock().unwrap() = false;
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.sidebar().unwrap().chats[0].muted);
+
+    fake.muted_states
+        .lock()
+        .unwrap()
+        .push((CHAT.to_owned(), false));
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!engine.sidebar().unwrap().chats[0].muted);
+}
+#[tokio::test]
+async fn failing_channel_listing_is_reported_not_fatal() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() = vec![
+        serde_json::from_value(json!({"id": "team-ok", "displayName": "Fine"})).unwrap(),
+        serde_json::from_value(json!({"id": "team-bad", "displayName": "Broken"})).unwrap(),
+    ];
+    *fake.failing_team.lock().unwrap() = Some("team-bad".to_owned());
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+    let summary = engine.refresh_sidebar().await.unwrap();
+    assert_eq!(
+        (summary.teams, summary.channels, summary.failed_teams),
+        (2, 1, 1)
+    );
+    let sent: Vec<CoreEvent> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert!(
+        sent.iter()
+            .any(|event| matches!(event, CoreEvent::Error { .. })),
+        "{sent:?}"
+    );
+    assert!(sent.contains(&CoreEvent::SidebarChanged), "{sent:?}");
+}
+fn many_chats(count: i64) -> Vec<Chat> {
+    (1..=count)
+        .map(|index| {
+            chat(
+                &format!("19:c{index:03}@thread.v2"),
+                Some("Topic"),
+                index,
+                index,
+                "user-ada",
+                false,
+            )
+        })
+        .collect()
+}
+#[tokio::test]
+async fn warm_refresh_stops_after_the_first_unchanged_page() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(120);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_page_size: 25,
+            ..SyncConfig::default()
+        },
+    );
+    let cold = engine.refresh_sidebar().await.unwrap();
+    assert!(cold.full_chat_refresh);
+    assert_eq!(cold.chat_pages, 5);
+    assert_eq!(engine.store().chat_count().unwrap(), 120);
+
+    *fake.chat_page_calls.lock().unwrap() = 0;
+    *fake.team_calls.lock().unwrap() = 0;
+    let warm = engine.refresh_sidebar().await.unwrap();
+    assert!(!warm.full_chat_refresh);
+    assert_eq!(warm.chat_pages, 1);
+    assert_eq!(*fake.chat_page_calls.lock().unwrap(), 1);
+    assert_eq!(*fake.team_calls.lock().unwrap(), 0);
+    assert!(!warm.teams_refreshed);
+}
+#[tokio::test]
+async fn warm_refresh_walks_on_while_pages_hold_new_activity() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(120);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            chat_page_size: 25,
+            ..SyncConfig::default()
+        },
+    );
+    engine.refresh_sidebar().await.unwrap();
+
+    let mut chats = many_chats(120);
+    for chat in chats.iter_mut().take(30) {
+        *chat = self::chat(&chat.id.clone(), Some("Topic"), 500, 1, "user-ada", false);
+    }
+    *fake.chats.lock().unwrap() = chats;
+    *fake.chat_page_calls.lock().unwrap() = 0;
+    let warm = engine.refresh_sidebar().await.unwrap();
+    assert_eq!(warm.chat_pages, 3);
+}
+#[tokio::test]
+async fn full_refresh_prunes_chats_the_user_left() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = many_chats(5);
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(engine.store().chat_count().unwrap(), 5);
+
+    *fake.chats.lock().unwrap() = many_chats(3);
+    engine.refresh_sidebar_full().await.unwrap();
+    assert_eq!(engine.store().chat_count().unwrap(), 3);
+}
+#[tokio::test]
+async fn teams_refresh_is_skipped_inside_the_interval() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let engine = engine_with(&fake, SyncConfig::default());
+    assert!(engine.refresh_sidebar().await.unwrap().teams_refreshed);
+    assert!(!engine.refresh_sidebar().await.unwrap().teams_refreshed);
+    assert!(engine.refresh_sidebar_full().await.unwrap().teams_refreshed);
+    assert_eq!(*fake.team_calls.lock().unwrap(), 2);
+}
+#[tokio::test]
+async fn a_message_in_a_channel_not_yet_listed_lists_the_teams_again() {
+    let fake = Arc::new(Fake::default());
+    *fake.team_threads.lock().unwrap() = vec![CHANNEL.to_owned()];
+    *fake.channel_pages.lock().unwrap() = vec![vec![thread(30, 30, 1)]];
+    let engine = engine_with(&fake, small_pages());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    assert_eq!(*fake.team_calls.lock().unwrap(), 1);
+    let sidebar = engine.sidebar().unwrap();
+    assert!(sidebar.chats.iter().all(|chat| chat.id != CHANNEL));
+    assert_eq!(sidebar.teams[0].channels[0].id, CHANNEL);
+}
+#[tokio::test]
+async fn a_channel_stored_as_a_chat_leaves_the_chats_when_the_teams_list_it() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine
+        .store()
+        .upsert_chats(&[store::ChatRecord {
+            id: CHANNEL.into(),
+            ..Default::default()
+        }])
+        .unwrap();
+
+    engine.refresh_sidebar_full().await.unwrap();
+
+    assert!(
+        engine
+            .sidebar()
+            .unwrap()
+            .chats
+            .iter()
+            .all(|chat| chat.id != CHANNEL)
+    );
+}
+#[tokio::test]
+async fn new_chats_are_cached_and_people_are_searched() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    let one_on_one = engine.create_one_on_one("user-ada").await.unwrap();
+    let group = engine
+        .create_group(
+            &["user-ada".to_owned(), "user-bob".to_owned()],
+            Some("Crew"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (one_on_one.as_str(), group.as_str()),
+        ("19:new@thread.v2", "19:group@thread.v2")
+    );
+    assert_eq!(engine.store().chat_count().unwrap(), 2);
+    assert_eq!(
+        fake.calls()[1],
+        format!("group {ME} user-ada,user-bob Some(\"Crew\")")
+    );
+    assert_eq!(engine.search_people("ada").await.unwrap().len(), 1);
+}
+fn chat_with_preview(
+    id: &str,
+    minute: i64,
+    content_type: &str,
+    content: &str,
+    deleted: bool,
+) -> Chat {
+    let mut chat = chat(id, Some("Planning"), minute, 0, "user-ada", false);
+    let preview = chat.last_message_preview.as_mut().unwrap();
+    preview.body = Some(graph::Body {
+        content_type: content_type.to_owned(),
+        content: Some(content.to_owned()),
+    });
+    preview.from =
+        serde_json::from_value(json!({"user": {"id": "user-ada", "displayName": "Ada Example"}}))
+            .unwrap();
+    preview.message_type = Some("message".to_owned());
+    if deleted {
+        preview.deleted_date_time = Some(base());
+    }
+    chat
+}
+#[tokio::test]
+async fn sidebar_sync_fills_the_last_message_preview() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![
+        chat_with_preview(
+            "c-html",
+            5,
+            "html",
+            "<p>Hello <b>team</b></p><p>second</p>",
+            false,
+        ),
+        chat_with_preview("c-gone", 4, "html", "<p>secret</p>", true),
+        chat_with_preview("c-image", 3, "html", "<p><img src=\"x\"></p>", false),
+        chat_with_preview("c-text", 2, "text", &"x".repeat(500), false),
+    ];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let chats = engine.sidebar().unwrap().chats;
+    let by_id = |id: &str| chats.iter().find(|chat| chat.id == id).unwrap().clone();
+    let html = by_id("c-html");
+    assert_eq!(
+        html.last_message_preview.as_deref(),
+        Some("Hello team second")
+    );
+    assert_eq!(
+        html.last_message_sender_name.as_deref(),
+        Some("Ada Example")
+    );
+    assert_eq!(html.last_message_sender_id.as_deref(), Some("user-ada"));
+    assert!(!html.last_message_deleted);
+    let gone = by_id("c-gone");
+    assert!(gone.last_message_deleted);
+    assert_eq!(gone.last_message_preview, None);
+    assert_eq!(
+        by_id("c-image").last_message_preview.as_deref(),
+        Some("Sent an image")
+    );
+    assert_eq!(
+        by_id("c-text")
+            .last_message_preview
+            .unwrap()
+            .chars()
+            .count(),
+        200
+    );
+    assert!(
+        html.members
+            .iter()
+            .all(|member| member.user_id.is_some() && !member.display_name.is_empty())
+    );
+}
+#[tokio::test]
+async fn a_newer_message_updates_the_preview_and_announces_the_sidebar() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut events = engine.subscribe();
+    let mut all = numbered(3);
+    all.push(message(4, 40, "<p>brand <i>new</i></p>"));
+    fake.set_chat_messages(all);
+    engine.fetch_newer(CHAT).await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview.as_deref(), Some("brand new"));
+    assert_eq!(
+        record.last_message_sender_name.as_deref(),
+        Some("Ada Example")
+    );
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        seen.push(event);
+    }
+    assert!(seen.contains(&CoreEvent::SidebarChanged));
+}
+#[tokio::test]
+async fn a_card_line_survives_the_graph_chat_refresh() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    let body = r#"<attachment id="a1"></attachment>"#;
+    let card: Message = serde_json::from_value(json!({
+        "id": "card", "messageType": "message",
+        "createdDateTime": (base() + Duration::minutes(5)).to_rfc3339(),
+        "from": {"user": {"id": "user-ada", "displayName": "Ada Example"}},
+        "body": {"contentType": "html", "content": body},
+        "attachments": [{
+            "id": "a1", "contentType": "application/vnd.microsoft.card.adaptive",
+            "content": json!({"type": "AdaptiveCard", "body": [
+                {"type": "TextBlock", "text": "Ada edited Engine Notes"},
+            ]}).to_string(),
+        }],
+    }))
+    .unwrap();
+    fake.set_chat_messages(vec![card]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    let line = |engine: &SyncEngine<Handle>| {
+        engine
+            .sidebar()
+            .unwrap()
+            .chats
+            .remove(0)
+            .last_message_preview
+    };
+    assert_eq!(line(&engine).as_deref(), Some("Ada edited Engine Notes"));
+    *fake.chats.lock().unwrap() = vec![chat_with_preview(CHAT, 5, "html", body, false)];
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(line(&engine).as_deref(), Some("Ada edited Engine Notes"));
+}
+#[tokio::test]
+async fn a_newer_call_event_keeps_the_line_and_moves_the_time() {
+    let fake = Arc::new(Fake::default());
+    let mut before = numbered(3);
+    before.push(message(4, 30, "<p>before the call</p>"));
+    fake.set_chat_messages(before.clone());
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let call: Message = serde_json::from_value(json!({
+        "id": "call", "messageType": "systemEventMessage",
+        "createdDateTime": (base() + Duration::minutes(40)).to_rfc3339(),
+        "body": {"contentType": "html", "content": "<systemEventMessage/>"},
+        "eventDetail": {
+            "@odata.type": "#microsoft.graph.callEndedEventMessageDetail",
+            "callId": "c1", "callDuration": "PT1M2S", "callEventType": "call",
+            "callParticipants": [],
+        },
+    }))
+    .unwrap();
+    before.push(call);
+    fake.set_chat_messages(before);
+    engine.fetch_newer(CHAT).await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+}
+#[tokio::test]
+async fn a_departed_partner_keeps_their_name_from_the_chat_history() {
+    let fake = Arc::new(Fake::default());
+    let departed = "19:user-ada_user-me@unq.gbl.spaces";
+    let mut alone = chat(departed, None, 5, 5, ME, false);
+    alone
+        .members
+        .retain(|member| member.user_id.as_deref() == Some(ME));
+    *fake.chats.lock().unwrap() = vec![alone];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(engine.sidebar().unwrap().chats[0].title, "Unknown User");
+    fake.set_chat_messages(numbered(1));
+    engine.fetch_newer(departed).await.unwrap();
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(engine.sidebar().unwrap().chats[0].title, "Ada Example");
+}
+#[tokio::test]
+async fn a_partner_graph_lists_as_question_mark_keeps_their_name_from_the_chat_history() {
+    let fake = Arc::new(Fake::default());
+    let departed = "19:user-ada_user-me@unq.gbl.spaces";
+    let mut unnamed = chat(departed, None, 5, 5, ME, false);
+    for member in &mut unnamed.members {
+        if member.user_id.as_deref() == Some("user-ada") {
+            member.display_name = Some("?".to_owned());
+        }
+    }
+    *fake.chats.lock().unwrap() = vec![unnamed];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(engine.sidebar().unwrap().chats[0].title, "Unknown User");
+    fake.set_chat_messages(numbered(1));
+    engine.fetch_newer(departed).await.unwrap();
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(engine.sidebar().unwrap().chats[0].title, "Ada Example");
+}
+#[tokio::test]
+async fn an_edited_old_message_leaves_the_preview_alone() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, SyncConfig::default()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let before = engine.sidebar().unwrap().chats.remove(0);
+    let mut all = numbered(3);
+    all[0] = message(1, 1, "<p>edited early</p>");
+    fake.set_chat_messages(all);
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert_eq!(engine.sidebar().unwrap().chats.remove(0), before);
+}
+#[tokio::test]
+async fn me_is_known_after_the_first_sync() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    assert_eq!(engine.me(), None);
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
+    engine.refresh_sidebar().await.unwrap();
+    let me = engine.me().unwrap();
+    assert_eq!(me.user_id, ME);
+    assert_eq!(me.display_name, "Me Myself");
+}
+#[tokio::test]
+async fn unread_count_uses_cached_messages_after_the_read_time() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 10, 2, "user-ada", false)];
+    fake.set_chat_messages(numbered(5));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(engine.unread_count(CHAT), 1);
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert_eq!(engine.unread_count(CHAT), 3);
+    assert_eq!(engine.unread_count("unknown"), 0);
+    engine.mark_read(CHAT).await.unwrap();
+    assert_eq!(engine.unread_count(CHAT), 0);
+}
+#[tokio::test]
+async fn team_order_follows_teams_order_and_survives_a_failing_order_lookup() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    let team = |id: &str| TeamLayoutRecord {
+        rights: Default::default(),
+        team_id: id.into(),
+        hidden: false,
+        channels: Vec::new(),
+    };
+    Arc::get_mut(&mut source).unwrap().layout = vec![team("a"), team("b"), team("c")];
+    *source.team_order.lock().unwrap() = Some(vec![("c".to_owned(), 0), ("b".to_owned(), 1)]);
+    let engine = engine_with(
+        &fake,
+        SyncConfig {
+            team_layout_refresh_interval: Duration::zero(),
+            ..SyncConfig::default()
+        },
+    )
+    .with_folder_source(source.clone());
+    let record = |id: &str| TeamRecord {
+        id: id.into(),
+        name: id.into(),
+    };
+    engine
+        .store()
+        .upsert_teams(&[record("a"), record("b"), record("c")])
+        .unwrap();
+    let order = |engine: &SyncEngine<Handle>| -> Vec<String> {
+        let teams = engine.store().sidebar().unwrap().teams;
+        teams.into_iter().map(|entry| entry.team.id).collect()
+    };
+
+    engine.refresh_folders().await.unwrap();
+    assert_eq!(order(&engine), ["c", "b", "a"]);
+
+    *source.team_order.lock().unwrap() = None;
+    let mut events = engine.subscribe();
+    engine.refresh_folders().await.unwrap();
+    assert_eq!(order(&engine), ["c", "b", "a"]);
+    let mut reported = false;
+    while let Ok(event) = events.try_recv() {
+        reported |= matches!(event, CoreEvent::Error { .. });
+    }
+    assert!(reported);
+}
+#[tokio::test]
+async fn team_layout_from_teams_orders_and_hides_the_sidebar() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    Arc::get_mut(&mut source).unwrap().layout = vec![
+        TeamLayoutRecord {
+            rights: Default::default(),
+            team_id: "zeta".into(),
+            hidden: false,
+            channels: vec![ChannelLayoutRecord {
+                substrate_group_id: None,
+                channel_id: "zeta-old".into(),
+                general: false,
+                hidden: true,
+                tabs: Vec::new(),
+                notifications: Default::default(),
+            }],
+        },
+        TeamLayoutRecord {
+            rights: Default::default(),
+            team_id: "alpha".into(),
+            hidden: true,
+            channels: Vec::new(),
+        },
+    ];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    let team = |id: &str| TeamRecord {
+        id: id.into(),
+        name: id.into(),
+    };
+    engine
+        .store()
+        .upsert_teams(&[team("alpha"), team("zeta")])
+        .unwrap();
+    let channel = |id: &str, name: &str| ChannelRecord {
+        id: id.into(),
+        team_id: "zeta".into(),
+        name: name.into(),
+        membership_type: None,
+        last_message_at: None,
+        unread: false,
+    };
+    engine
+        .store()
+        .upsert_channels(&[
+            channel("zeta-old", "Archiv"),
+            channel("zeta-general", "General"),
+        ])
+        .unwrap();
+    let mut events = engine.subscribe();
+
+    engine.refresh_folders().await.unwrap();
+
+    let teams = engine.store().sidebar().unwrap().teams;
+    let order: Vec<&str> = teams.iter().map(|entry| entry.team.id.as_str()).collect();
+    assert_eq!(order, ["zeta", "alpha"]);
+    assert!(teams[1].hidden);
+    assert_eq!(teams[0].channels[0].id, "zeta-general");
+    assert_eq!(teams[0].hidden_channel_ids, ids(&["zeta-old"]));
+    let received: Vec<CoreEvent> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert!(received.contains(&CoreEvent::SidebarChanged));
+}
+#[tokio::test]
+async fn first_unread_is_the_first_message_from_others_after_the_read_time() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 10, 2, "user-ada", false)];
+    fake.set_chat_messages(numbered(5));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert_eq!(
+        engine.first_unread_message_id(CHAT).as_deref(),
+        Some("m0003")
+    );
+    assert!(engine.first_unread_message_id("unknown").is_none());
+    engine.mark_read(CHAT).await.unwrap();
+    assert!(engine.first_unread_message_id(CHAT).is_none());
+}
+#[tokio::test]
+async fn a_read_chat_has_no_first_unread_message() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 10, 10, "user-ada", false)];
+    fake.set_chat_messages(numbered(5));
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+    assert!(engine.first_unread_message_id(CHAT).is_none());
+}
+#[tokio::test]
+async fn mark_unread_from_a_message_backs_up_one_millisecond() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let created_at = base() + Duration::minutes(2);
+    engine.mark_unread_from(CHAT, created_at).await.unwrap();
+    assert!(fake.calls().last().unwrap().starts_with(&format!(
+        "read bookmark {CHAT} {};",
+        created_at.timestamp_millis() - 1
+    )));
+}

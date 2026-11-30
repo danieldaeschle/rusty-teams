@@ -1,0 +1,362 @@
+use std::sync::Arc;
+
+use chrono::Duration;
+use graph::{Message, MessageExtras};
+use serde_json::json;
+use teams_core::{ChannelPrivacy, CoreEvent, Error, SyncConfig, SyncEngine};
+
+use super::common::*;
+use super::folders::FakeFolders;
+
+pub(crate) fn thread(id: u32, minute: i64, reply_count: u32) -> Message {
+    let mut value = json!({
+        "id": format!("m{id:04}"),
+        "messageType": "message",
+        "createdDateTime": (base() + Duration::minutes(minute)).to_rfc3339(),
+        "body": {"contentType": "html", "content": "<p>root</p>"},
+        "replies": (0..reply_count).map(|reply| json!({
+            "id": format!("r{id:04}-{reply}"),
+            "messageType": "message",
+            "replyToId": format!("m{id:04}"),
+            "createdDateTime": (base() + Duration::minutes(minute + 1 + i64::from(reply))).to_rfc3339(),
+            "body": {"contentType": "html", "content": "<p>reply</p>"}
+        })).collect::<Vec<_>>()
+    });
+    value["from"] = json!({"user": {"id": "user-ada", "displayName": "Ada Example"}});
+    serde_json::from_value(value).unwrap()
+}
+#[tokio::test]
+async fn channel_threads_are_flattened_and_paged_by_cursor() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    *fake.channel_pages.lock().unwrap() = vec![
+        vec![thread(30, 30, 2), thread(20, 20, 0)],
+        vec![thread(10, 10, 1)],
+    ];
+    let engine = engine_with(&fake, small_pages());
+    engine.refresh_sidebar().await.unwrap();
+
+    let delta = engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(delta.added.len(), 4);
+    let reply = delta
+        .added
+        .iter()
+        .find(|record| record.message_id == "r0030-1")
+        .unwrap();
+    assert_eq!(reply.reply_to_id.as_deref(), Some("m0030"));
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert_eq!(state.older_cursor.as_deref(), Some("page:1"));
+    assert!(state.has_more);
+
+    let older = engine.load_older(CHANNEL).await.unwrap();
+    assert_eq!(older.len(), 2);
+    assert!(
+        !engine
+            .store()
+            .sync_state(CHANNEL)
+            .unwrap()
+            .unwrap()
+            .has_more
+    );
+    assert!(engine.load_older(CHANNEL).await.unwrap().is_empty());
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 6);
+
+    assert!(matches!(
+        engine.send_message(CHANNEL, "x", None).await,
+        Err(Error::Unsupported(_))
+    ));
+}
+pub(crate) async fn channel_engine(fake: &Arc<Fake>) -> SyncEngine<Handle> {
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    *fake.channel_pages.lock().unwrap() = vec![vec![thread(30, 30, 1)]];
+    let engine = engine_with(fake, small_pages());
+    engine.refresh_sidebar().await.unwrap();
+    engine
+}
+#[tokio::test]
+async fn refreshing_a_thread_stores_every_reply_of_that_root() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let root_id = engine.open_conversation(CHANNEL).unwrap()[0]
+        .message_id
+        .clone();
+    let reply = |id: u32, minute: i64, root: &str| -> Message {
+        let mut reply = message(id, minute, &format!("<p>reply {id}</p>"));
+        reply.reply_to_id = Some(root.to_owned());
+        reply
+    };
+    *fake.thread_replies.lock().unwrap() = vec![
+        reply(7001, 90, &root_id),
+        reply(7002, 91, &root_id),
+        reply(7003, 92, "other-root"),
+    ];
+    let delta = engine.refresh_thread(CHANNEL, &root_id).await.unwrap();
+    assert_eq!(delta.added.len(), 2);
+    let thread = engine.store().thread_messages(CHANNEL, &root_id).unwrap();
+    assert_eq!(thread.len(), 4);
+}
+#[tokio::test]
+async fn opening_an_uncached_post_stores_it_with_its_replies_in_one_go() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let root_id = fake.channel_pages.lock().unwrap()[0][0].id.clone();
+    let reply = |id: u32, minute: i64| -> Message {
+        let mut reply = message(id, minute, &format!("<p>reply {id}</p>"));
+        reply.reply_to_id = Some(root_id.clone());
+        reply
+    };
+    *fake.thread_replies.lock().unwrap() = vec![reply(7001, 90), reply(7002, 91)];
+    let post = engine.open_post(CHANNEL, &root_id).await.unwrap().unwrap();
+    assert_eq!(post.record.message_id, root_id);
+    assert!(post.replies_loaded);
+    let thread = engine.store().thread_messages(CHANNEL, &root_id).unwrap();
+    assert_eq!(thread.len(), 3);
+}
+#[tokio::test]
+async fn channel_delta_picks_up_new_and_edited_posts_and_stores_the_link() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert_eq!(state.delta_link.as_deref(), Some("delta:1"));
+
+    let mut edited = thread(30, 30, 0);
+    edited.body =
+        serde_json::from_value(json!({"contentType": "html", "content": "<p>edited root</p>"}))
+            .unwrap();
+    *fake.delta_items.lock().unwrap() = vec![edited, thread(40, 40, 0)];
+    let delta = engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        delta
+            .added
+            .iter()
+            .map(|record| record.message_id.as_str())
+            .collect::<Vec<_>>(),
+        ["m0040"]
+    );
+    assert_eq!(delta.updated.len(), 1);
+    assert_eq!(delta.updated[0].body_html, "<p>edited root</p>");
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| call == "channel_delta_at delta:1")
+    );
+    assert_eq!(
+        engine
+            .store()
+            .sync_state(CHANNEL)
+            .unwrap()
+            .unwrap()
+            .delta_link
+            .as_deref(),
+        Some("delta:2")
+    );
+}
+#[tokio::test]
+async fn channel_delta_failure_falls_back_to_the_first_page() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    *fake.delta_fails.lock().unwrap() = true;
+    *fake.channel_pages.lock().unwrap() = vec![vec![thread(50, 50, 0), thread(30, 30, 1)]];
+    let delta = engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(
+        delta
+            .added
+            .iter()
+            .map(|record| record.message_id.as_str())
+            .collect::<Vec<_>>(),
+        ["m0050"]
+    );
+    assert_eq!(
+        engine
+            .store()
+            .sync_state(CHANNEL)
+            .unwrap()
+            .unwrap()
+            .delta_link,
+        None
+    );
+}
+#[tokio::test]
+async fn an_announcement_posts_through_graph_then_adds_the_banner_card() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("banner.png");
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend_from_slice(&1317u32.to_be_bytes());
+    png.extend_from_slice(&366u32.to_be_bytes());
+    std::fs::write(&path, &png).unwrap();
+    let banner = teams_core::AnnouncementBanner {
+        title: "Ship it".to_owned(),
+        background: teams_core::BannerBackground::LocalImage(path.to_string_lossy().into_owned()),
+    };
+    let record = engine
+        .post_announcement(
+            CHANNEL,
+            "<p>hi</p>",
+            Some("Topic"),
+            &[],
+            &MessageExtras::default(),
+            &banner,
+        )
+        .await
+        .unwrap();
+    let calls: Vec<String> = fake
+        .calls()
+        .into_iter()
+        .filter(|call| !call.starts_with("channel_delta"))
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0].starts_with(&format!("ams upload {CHANNEL} MicrosoftTeams-image.png")));
+    assert_eq!(calls[1], "post subject=Some(\"Topic\")");
+    assert!(calls[2].starts_with(&format!("cards {CHANNEL} m9001 ")));
+    assert!(calls[2].contains("\"imageHeight\":366"));
+    let shown = teams_core::AnnouncementBanner::from_attachments(&teams_core::attachments(&record));
+    assert_eq!(
+        shown.map(|banner| banner.background),
+        Some(teams_core::BannerBackground::Image(
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-ams/views/imgpsh_fullsize"
+                .to_owned()
+        ))
+    );
+}
+#[tokio::test]
+async fn a_refused_banner_card_still_keeps_the_post() {
+    let fake = Arc::new(Fake::default());
+    *fake.failing_cards.lock().unwrap() = true;
+    let engine = channel_engine(&fake).await;
+    let banner = teams_core::AnnouncementBanner {
+        title: "Ship it".to_owned(),
+        background: teams_core::BannerBackground::Color("rose".to_owned()),
+    };
+    let posted = engine
+        .post_announcement(
+            CHANNEL,
+            "<p>hi</p>",
+            None,
+            &[],
+            &MessageExtras::default(),
+            &banner,
+        )
+        .await;
+    assert!(matches!(
+        posted,
+        Err(teams_core::Error::PostedWithoutBanner)
+    ));
+    let tries = fake
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("cards "))
+        .count();
+    assert_eq!(tries, 3);
+    let cached = engine.store().messages(CHANNEL, None, 10).unwrap();
+    assert!(cached.iter().any(|record| record.message_id == "m9001"));
+}
+#[tokio::test]
+async fn channel_sends_post_and_reply_through_graph() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    engine
+        .post_to_channel(CHANNEL, "hello", Some("Topic"))
+        .await
+        .unwrap();
+    let reply = engine
+        .send_message(CHANNEL, "answer", Some("m0030"))
+        .await
+        .unwrap();
+    assert_eq!(reply.message_id, "m9002");
+    let sends: Vec<String> = fake
+        .calls()
+        .into_iter()
+        .filter(|call| !call.starts_with("channel_delta"))
+        .collect();
+    assert_eq!(sends, ["post subject=Some(\"Topic\")", "reply to m0030"]);
+    assert!(engine.post_to_channel(CHAT, "x", None).await.is_err());
+}
+#[tokio::test]
+async fn create_channel_sends_the_team_thread_and_own_mailbox_then_refreshes() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    let mut events = engine.subscribe();
+
+    engine
+        .create_channel("alpha", "  Planning ", " Roadmap ", ChannelPrivacy::Private)
+        .await
+        .unwrap();
+    let calls = source.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls[0],
+        format!("create 19:general@thread.tacv2 alpha Planning 'Roadmap' Private {ME}@tenant-1")
+    );
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| event == CoreEvent::SidebarChanged)
+    );
+    assert!(
+        engine
+            .create_channel("alpha", "   ", "", ChannelPrivacy::Standard)
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
+async fn edit_channel_sends_the_trimmed_name_and_keeps_an_unloaded_description() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+
+    engine
+        .edit_channel("19:secret@thread.tacv2", " Renamed ", None)
+        .await
+        .unwrap();
+    let calls = source.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls[0],
+        "edit 19:general@thread.tacv2 19:secret@thread.tacv2 None 'Renamed' None"
+    );
+    let renamed = engine
+        .store()
+        .channel("19:secret@thread.tacv2")
+        .unwrap()
+        .unwrap();
+    assert_eq!(renamed.name, "Renamed");
+    assert!(
+        engine
+            .edit_channel("19:secret@thread.tacv2", "  ", None)
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
+async fn a_deleted_channel_stays_gone_while_graph_still_lists_it() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+    engine.refresh_sidebar_full().await.unwrap();
+    assert!(engine.store().channel(CHANNEL).unwrap().is_some());
+
+    engine.delete_channel(CHANNEL).await.unwrap();
+    assert_eq!(
+        source.calls.lock().unwrap().last().unwrap(),
+        &format!("delete {CHANNEL} {CHANNEL}")
+    );
+    assert!(engine.store().channel(CHANNEL).unwrap().is_none());
+    engine.refresh_sidebar_full().await.unwrap();
+    assert!(engine.store().channel(CHANNEL).unwrap().is_none());
+}
