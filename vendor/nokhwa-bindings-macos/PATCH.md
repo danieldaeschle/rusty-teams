@@ -14,7 +14,11 @@ Upstream: crates.io `nokhwa-bindings-macos 0.2.4`. Wired in via `[patch.crates-i
 | `locked_bytes`, frame callback | Drop a sample without an image buffer or whose pixel buffer has no base address; unlock the buffer before returning | Upstream built a slice from a null pointer, which is undefined behaviour |
 | frame callback | The sender `Arc` is wrapped in `ManuallyDrop` | Upstream dropped the borrowed `Arc` when `send` failed, one reference per failed frame, until the sender was freed while its owner still used it |
 | `set_all` | The frame rate range comes from the format that is set | Upstream could pair a range of one format with another format of the same size, which AVFoundation rejects with an exception |
-| `tests` module | Tests for the mapping and the packing | |
+| `rounded_rate`, `supported_formats` | Frame rates round to the nearest whole number | Upstream cut the fraction, so 29.97 fps was listed as 29 and missed a 30 fps request |
+| `rate_in_range`, `set_all` | A requested rate matches the top or the bottom of a range (within 0.999 fps), or lies inside it. A top or bottom match of any format of the size wins over an inside match. The range's own `minFrameDuration` (top) or `maxFrameDuration` (bottom) is set, a rate inside gets `1 / fps` | A range with a minimum other than 0 or 1 is listed with both bounds, but upstream matched only the top: a 30..60 range rejected 30 |
+| `set_all`, `longer_than` | Sets `activeVideoMinFrameDuration` and `activeVideoMaxFrameDuration` with the `CMTime` setters instead of key-value coding. A duration longer than the current maximum sets the maximum first | The bottom and inside rates need a duration the range does not hand out as an object. The order keeps min duration <= max duration at every step |
+| `active_format`, `active_rate`, `rate_of_duration` | Reports the rate of `activeVideoMinFrameDuration`, the top rate only when that duration is invalid | Upstream always reported the top rate of the active format, so `open_stream` set a 30 fps pick to 60 and every frame reported the wrong rate |
+| `tests` module | Tests for the mapping, the packing and the frame rate helpers | |
 | crate attributes | `allow(deprecated, unexpected_cfgs)` | A path dependency does not cap lints, upstream code prints 188 warnings |
 
 ## Known and left as is

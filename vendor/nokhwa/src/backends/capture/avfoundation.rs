@@ -160,6 +160,13 @@ fn resolutions_of(
     res_list
 }
 
+/// rusty-teams patch: the format a stream reports after it opened: the
+/// device's active format, or the requested one when it cannot be read.
+#[cfg(any(target_os = "macos", test))]
+fn format_after_open(requested: CameraFormat, active: Option<CameraFormat>) -> CameraFormat {
+    active.unwrap_or(requested)
+}
+
 #[cfg(target_os = "macos")]
 impl CaptureBackendTrait for AVFoundationCaptureDevice {
     fn backend(&self) -> ApiBackend {
@@ -265,8 +272,10 @@ impl CaptureBackendTrait for AVFoundationCaptureDevice {
     }
 
     fn open_stream(&mut self) -> Result<(), NokhwaError> {
-        self.refresh_camera_format()?;
-
+        // rusty-teams patch: no refresh before `set_all`. Upstream read the
+        // active format back first, which reported the top frame rate of the
+        // format, and then set that rate: a 30 fps pick in a format with 30
+        // and 60 fps ran at 60. The requested format is set as it is.
         let input = AVCaptureDeviceInput::new(&self.device)?;
         let session = AVCaptureSession::new();
         session.begin_configuration();
@@ -282,6 +291,9 @@ impl CaptureBackendTrait for AVFoundationCaptureDevice {
         session.add_output(&output)?;
         session.commit_configuration();
         session.start()?;
+        // rusty-teams patch: report what the device runs at after the start
+        // (the bindings read the configured frame duration).
+        self.format = format_after_open(self.format, self.device.active_format().ok());
 
         self.dev_input = Some(input);
         self.session = Some(session);
@@ -546,7 +558,7 @@ mod tests {
 // rusty-teams patch: the format list keeps the formats of the asked FourCC.
 #[cfg(test)]
 mod format_list_tests {
-    use super::resolutions_of;
+    use super::{format_after_open, resolutions_of};
     use nokhwa_core::types::{CameraFormat, FrameFormat, Resolution};
 
     fn yuyv(width: u32, height: u32, fps: u32) -> CameraFormat {
@@ -575,5 +587,14 @@ mod format_list_tests {
         ];
         let list = resolutions_of(formats, FrameFormat::YUYV);
         assert_eq!(list[&Resolution::new(1280, 720)], vec![30, 59, 60]);
+    }
+
+    #[test]
+    fn an_open_stream_reports_the_active_format_or_keeps_the_request() {
+        let picked = yuyv(1280, 720, 30);
+        assert_eq!(format_after_open(picked, None), picked);
+        assert_eq!(format_after_open(picked, Some(yuyv(1280, 720, 30))), picked);
+        let other = yuyv(640, 480, 30);
+        assert_eq!(format_after_open(picked, Some(other)), other);
     }
 }

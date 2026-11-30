@@ -438,6 +438,87 @@ mod internal {
         }
     }
 
+    /// rusty-teams patch: a reported frame rate as a whole number, rounded
+    /// to the nearest. Upstream cut the fraction, so a 29.97 fps camera was
+    /// listed at 29 and missed a 30 fps request. `set_all` matches the
+    /// device's ranges with a tolerance below one fps, so 30 (29.97) and
+    /// 60 (59.94) still find their range.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub(crate) fn rounded_rate(fps: f64) -> u32 {
+        if fps.is_finite() && fps > 0.0 {
+            fps.round() as u32
+        } else {
+            0
+        }
+    }
+
+    /// rusty-teams patch: the frame rate of a frame duration, `None` for an
+    /// invalid or empty duration.
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn rate_of_duration(value: i64, timescale: i32) -> Option<f64> {
+        (value > 0 && timescale > 0).then(|| f64::from(timescale) / value as f64)
+    }
+
+    /// rusty-teams patch: how `set_all` reaches a requested frame rate in a
+    /// device frame rate range.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(crate) enum RateInRange {
+        /// The range's top rate: its own `minFrameDuration` (exact, 29.97 too).
+        Max,
+        /// The range's bottom rate: its own `maxFrameDuration`.
+        Min,
+        /// A rate strictly inside the range: a duration of `1 / fps`.
+        Between,
+    }
+
+    /// rusty-teams patch: the tolerance of a rate match. Older Apple cameras
+    /// report 29.97000002997 and are asked for 30.
+    const RATE_TOLERANCE: f64 = 0.999;
+
+    /// rusty-teams patch: whether and how `requested` fps lies in the range
+    /// `min..=max`. Upstream matched only the top rate, so a 30..60 range
+    /// (listed as 30 and 60) rejected a 30 fps request.
+    pub(crate) fn rate_in_range(requested: u32, min: f64, max: f64) -> Option<RateInRange> {
+        let requested = f64::from(requested);
+        if (requested - max).abs() < RATE_TOLERANCE {
+            Some(RateInRange::Max)
+        } else if (requested - min).abs() < RATE_TOLERANCE {
+            Some(RateInRange::Min)
+        } else if requested > min && requested < max {
+            Some(RateInRange::Between)
+        } else {
+            None
+        }
+    }
+
+    /// rusty-teams patch: whether the new frame duration `new` is longer than
+    /// the device's current maximum duration, so the maximum must be set
+    /// first (min duration <= max duration at every step).
+    pub(crate) fn longer_than(new: (i64, i32), current_max: (i64, i32)) -> bool {
+        let (new_value, new_scale) = new;
+        let (max_value, max_scale) = current_max;
+        if new_scale <= 0 || max_scale <= 0 || max_value <= 0 {
+            return false;
+        }
+        i128::from(new_value) * i128::from(max_scale) > i128::from(max_value) * i128::from(new_scale)
+    }
+
+    /// rusty-teams patch: the frame rate an active format runs at. The
+    /// configured frame duration wins; without one, the top rate of the
+    /// format (upstream always reported the top rate, so a 720p format
+    /// with 30 and 60 fps read as 60 although 30 was set).
+    pub(crate) fn active_rate(fps_list: &[f64], configured: Option<f64>) -> u32 {
+        match configured.map(rounded_rate) {
+            Some(rate) if rate > 0 => rate,
+            _ => fps_list
+                .iter()
+                .copied()
+                .map(rounded_rate)
+                .max()
+                .unwrap_or(0),
+        }
+    }
+
     /// rusty-teams patch: turn one delivered pixel buffer into tight YUYV
     /// rows (`width * 2` bytes each). Covers `yuvs` (what we ask for) and,
     /// should AVFoundation ignore the request, `2vuy` and `BGRA`. Returns
@@ -1112,7 +1193,8 @@ mod internal {
                 .flat_map(|av_fmt| {
                     let resolution = av_fmt.resolution;
                     av_fmt.fps_list.iter().map(move |fps_f64| {
-                        let fps = *fps_f64 as u32;
+                        // rusty-teams patch: round, 29.97 is 30 (upstream cut it to 29).
+                        let fps = rounded_rate(*fps_f64);
 
                         let resolution =
                             Resolution::new(resolution.width as u32, resolution.height as u32); // FIXME: what the fuck?
@@ -1180,14 +1262,17 @@ mod internal {
             let format_list = known_device_formats(unsafe { msg_send![self.inner, formats] });
             let format_description_sel = sel!(formatDescription);
 
-            let mut selected_format: *mut Object = std::ptr::null_mut();
-            let mut selected_range: *mut Object = std::ptr::null_mut();
-
             // rusty-teams patch: take the frame rate range from the format
             // that is set. Upstream could pair a range of one format with
             // another format of the same size, which AVFoundation rejects
             // with an exception.
-            'formats: for format in format_list {
+            // rusty-teams patch: a rate matches the top or the bottom of a
+            // range (both are listed), or lies inside it. Upstream matched
+            // only the top, so a 30..60 range rejected 30. A top or bottom
+            // match of any format wins over an inside match.
+            let mut exact: Option<(*mut Object, *mut Object, RateInRange)> = None;
+            let mut inside: Option<(*mut Object, *mut Object, RateInRange)> = None;
+            for format in format_list {
                 let format_desc_ref: CMFormatDescriptionRef =
                     unsafe { msg_send![format.internal, performSelector: format_description_sel] };
                 let dimensions = unsafe { CMVideoFormatDescriptionGetDimensions(format_desc_ref) };
@@ -1198,38 +1283,60 @@ mod internal {
                     for range in ns_arr_to_vec::<AVFrameRateRange>(unsafe {
                         msg_send![format.internal, videoSupportedFrameRateRanges]
                     }) {
-                        let max_fps: f64 = unsafe { msg_send![range.inner, maxFrameRate] };
-                        // Older Apple cameras (i.e. iMac 2013) return 29.97000002997 as FPS.
-                        if (f64::from(descriptor.frame_rate()) - max_fps).abs() < 0.999 {
-                            selected_format = format.internal;
-                            selected_range = range.inner;
-                            break 'formats;
+                        match rate_in_range(descriptor.frame_rate(), range.min(), range.max()) {
+                            Some(RateInRange::Between) => {
+                                if inside.is_none() {
+                                    inside =
+                                        Some((format.internal, range.inner, RateInRange::Between));
+                                }
+                            }
+                            Some(how) => {
+                                if exact.is_none() {
+                                    exact = Some((format.internal, range.inner, how));
+                                }
+                            }
+                            None => {}
                         }
                     }
                 }
+                if exact.is_some() {
+                    break;
+                }
             }
-            if selected_range.is_null() || selected_format.is_null() {
+            let Some((selected_format, selected_range, how)) = exact.or(inside) else {
                 return Err(NokhwaError::SetPropertyError {
                     property: "CameraFormat".to_string(),
                     value: descriptor.to_string(),
                     error: "Not Found/Rejected/Unsupported".to_string(),
                 });
-            }
+            };
 
             let activefmtkey = str_to_nsstr("activeFormat");
-            let min_frame_duration = str_to_nsstr("minFrameDuration");
-            let active_video_min_frame_duration = str_to_nsstr("activeVideoMinFrameDuration");
-            let active_video_max_frame_duration = str_to_nsstr("activeVideoMaxFrameDuration");
             let _: () =
                 unsafe { msg_send![self.inner, setValue:selected_format forKey:activefmtkey] };
-            let min_frame_duration: *mut Object =
-                unsafe { msg_send![selected_range, valueForKey: min_frame_duration] };
-            let _: () = unsafe {
-                msg_send![self.inner, setValue:min_frame_duration forKey:active_video_min_frame_duration]
+            // rusty-teams patch: one fixed frame duration for the asked rate.
+            // The range's own durations keep odd rates such as 29.97 exact.
+            let duration: CMTime = match how {
+                RateInRange::Max => unsafe { msg_send![selected_range, minFrameDuration] },
+                RateInRange::Min => unsafe { msg_send![selected_range, maxFrameDuration] },
+                RateInRange::Between => unsafe {
+                    crate::core_media::CMTimeMake(1, descriptor.frame_rate() as i32)
+                },
             };
-            let _: () = unsafe {
-                msg_send![self.inner, setValue:min_frame_duration forKey:active_video_max_frame_duration]
-            };
+            // Keep min duration <= max duration at every step: a longer
+            // duration than the current maximum sets the maximum first.
+            let current_max: CMTime =
+                unsafe { msg_send![self.inner, activeVideoMaxFrameDuration] };
+            if longer_than(
+                (duration.value, duration.timescale),
+                (current_max.value, current_max.timescale),
+            ) {
+                let _: () = unsafe { msg_send![self.inner, setActiveVideoMaxFrameDuration: duration] };
+                let _: () = unsafe { msg_send![self.inner, setActiveVideoMinFrameDuration: duration] };
+            } else {
+                let _: () = unsafe { msg_send![self.inner, setActiveVideoMinFrameDuration: duration] };
+                let _: () = unsafe { msg_send![self.inner, setActiveVideoMaxFrameDuration: duration] };
+            }
             self.unlock();
             Ok(())
         }
@@ -2417,27 +2524,23 @@ mod internal {
             let avf_format = AVCaptureDeviceFormat::try_from(af)?;
             let resolution = avf_format.resolution;
             let fourcc = avf_format.fourcc;
-            let mut a = avf_format
-                .fps_list
-                .into_iter()
-                .map(move |fps_f64| {
-                    let fps = fps_f64 as u32;
-
-                    let resolution =
-                        Resolution::new(resolution.width as u32, resolution.height as u32); // FIXME: what the fuck?
-                    CameraFormat::new(resolution, fourcc, fps)
-                })
-                .collect::<Vec<_>>();
-            a.sort_by(|a, b| a.frame_rate().cmp(&b.frame_rate()));
-
-            if a.len() != 0 {
-                Ok(a[a.len() - 1])
-            } else {
-                Err(NokhwaError::GetPropertyError {
+            // rusty-teams patch: report the configured frame rate, not the
+            // top rate of the format. `open_stream` reads this back, so a
+            // 30 fps pick in a 30 and 60 fps format no longer reads as 60.
+            let duration: CMTime =
+                unsafe { msg_send![self.inner, activeVideoMinFrameDuration] };
+            let fps = active_rate(
+                &avf_format.fps_list,
+                rate_of_duration(duration.value, duration.timescale),
+            );
+            if fps == 0 {
+                return Err(NokhwaError::GetPropertyError {
                     property: "activeFormat".to_string(),
                     error: "None??".to_string(),
-                })
+                });
             }
+            let resolution = Resolution::new(resolution.width as u32, resolution.height as u32);
+            Ok(CameraFormat::new(resolution, fourcc, fps))
         }
     }
 
@@ -2620,8 +2723,66 @@ pub use crate::internal::*;
 // rusty-teams patch: tests for the format mapping and the YUYV packing.
 #[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
 mod tests {
-    use crate::internal::{locked_bytes, pack_yuyv, raw_fcc_to_frameformat};
+    use crate::internal::{
+        active_rate, locked_bytes, longer_than, pack_yuyv, rate_in_range, rate_of_duration,
+        raw_fcc_to_frameformat, rounded_rate, RateInRange,
+    };
     use nokhwa_core::types::FrameFormat;
+
+    #[test]
+    fn frame_rates_round_to_the_nearest_whole_number() {
+        assert_eq!(rounded_rate(29.970_000_029_97), 30);
+        assert_eq!(rounded_rate(30_000.0 / 1001.0), 30);
+        assert_eq!(rounded_rate(60_000.0 / 1001.0), 60);
+        assert_eq!(rounded_rate(7.5), 8);
+        assert_eq!(rounded_rate(15.0), 15);
+        assert_eq!(rounded_rate(0.0), 0);
+        assert_eq!(rounded_rate(f64::NAN), 0);
+    }
+
+    #[test]
+    fn a_29_97_fps_range_matches_a_30_fps_request() {
+        let ntsc = 30_000.0 / 1001.0;
+        assert_eq!(rate_in_range(30, ntsc, ntsc), Some(RateInRange::Max));
+        assert_eq!(rate_in_range(30, 1.0, ntsc), Some(RateInRange::Max));
+        let ntsc60 = 60_000.0 / 1001.0;
+        assert_eq!(rate_in_range(60, ntsc60, ntsc60), Some(RateInRange::Max));
+    }
+
+    #[test]
+    fn every_rate_of_a_30_to_60_range_can_be_set() {
+        // Listed as 30 and 60; upstream matched only 60.
+        assert_eq!(rate_in_range(30, 30.0, 60.0), Some(RateInRange::Min));
+        assert_eq!(rate_in_range(60, 30.0, 60.0), Some(RateInRange::Max));
+        assert_eq!(rate_in_range(45, 30.0, 60.0), Some(RateInRange::Between));
+        assert_eq!(rate_in_range(25, 30.0, 60.0), None);
+        assert_eq!(rate_in_range(61, 30.0, 60.0), None);
+        // A range from 1 fps lists only its top; a request below it still fits.
+        assert_eq!(rate_in_range(30, 1.0, 60.0), Some(RateInRange::Between));
+    }
+
+    #[test]
+    fn the_active_format_reports_the_set_rate_not_the_top_rate() {
+        // A 720p format with 30 and 60 fps, set to 30: 1000/30000 s per frame.
+        let configured = rate_of_duration(1000, 30_000);
+        assert_eq!(active_rate(&[30.0, 60.0], configured), 30);
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 60)), 60);
+        // 29.97 fps (1001/30000 s) reads as 30.
+        assert_eq!(active_rate(&[29.97], rate_of_duration(1001, 30_000)), 30);
+        // No valid duration: the top rate, as upstream.
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(0, 30_000)), 60);
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 0)), 60);
+        assert_eq!(active_rate(&[], None), 0);
+    }
+
+    #[test]
+    fn a_longer_duration_than_the_current_maximum_sets_the_maximum_first() {
+        // From 60 fps to 30 fps: 1/30 s is longer than 1/60 s.
+        assert!(longer_than((1, 30), (1, 60)));
+        assert!(!longer_than((1, 60), (1, 30)));
+        assert!(!longer_than((1, 30), (1000, 30_000)));
+        assert!(!longer_than((1, 30), (0, 0)));
+    }
 
     fn fcc(code: &[u8; 4]) -> u32 {
         u32::from_be_bytes(*code)

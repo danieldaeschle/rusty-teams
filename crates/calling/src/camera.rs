@@ -571,6 +571,8 @@ fn pick_format(formats: &[CameraFormat], quality: VideoQuality) -> Option<Camera
                 std::cmp::Reverse(format.height().abs_diff(capture_height)),
                 format_rank(format.format()),
                 std::cmp::Reverse(format.frame_rate()),
+                // Ties (lists come from a HashMap) go to the wider format.
+                format.width(),
             )
         })
 }
@@ -776,13 +778,20 @@ fn open_picked_format(
         RequestedFormatType::Exact(format),
     ))?;
     camera.open_stream()?;
-    Ok((camera, format_label(&format)))
+    // The label is what the camera runs at, which can differ from the pick.
+    let label = format_label(&camera.camera_format());
+    Ok((camera, label))
 }
 
 /// Windows and macOS list a device's formats without a running stream, so
 /// the format is picked first and the camera opens once. The probes below
 /// stay as the fallback.
 const LIST_BEFORE_OPEN: bool = cfg!(any(windows, target_os = "macos"));
+
+/// macOS lists the same formats in every probe as before the open, so a
+/// pick from a probe's list repeats the pick that already failed. The probe
+/// camera itself is used instead of a second capture session.
+const PICK_AGAIN_IN_PROBES: bool = !cfg!(target_os = "macos");
 
 fn open_camera(
     index: CameraIndex,
@@ -796,7 +805,7 @@ fn open_camera(
         let Ok(mut camera) = try_exact_or_closest(index.clone(), probe) else {
             continue;
         };
-        if let Ok(formats) = camera.compatible_camera_formats() {
+        if PICK_AGAIN_IN_PROBES && let Ok(formats) = camera.compatible_camera_formats() {
             let _ = camera.stop_stream();
             drop(camera);
             if let Some(opened) = open_from_list(index.clone(), quality, &formats) {
@@ -1611,15 +1620,61 @@ mod tests {
 
     #[test]
     fn a_camera_that_only_runs_720_at_59_94_fps_opens_at_that_rate() {
-        // 59.94 fps arrives as 59; the bindings accept it within one fps.
+        // 59.94 fps arrives rounded as 60; the bindings accept it within one fps.
         let formats = [
-            format(1280, 720, FrameFormat::YUYV, 59),
-            format(1920, 1080, FrameFormat::YUYV, 59),
+            format(1280, 720, FrameFormat::YUYV, 60),
+            format(1920, 1080, FrameFormat::YUYV, 60),
         ];
         assert_eq!(
             pick_format(&formats, VideoQuality::Auto),
-            Some(format(1280, 720, FrameFormat::YUYV, 59))
+            Some(format(1280, 720, FrameFormat::YUYV, 60))
         );
+    }
+
+    #[test]
+    fn a_29_97_fps_camera_is_picked_at_30() {
+        // The bindings round 29.97 to 30 (they used to cut it to 29).
+        let formats = [
+            format(1280, 720, FrameFormat::YUYV, 30),
+            format(1920, 1080, FrameFormat::YUYV, 30),
+        ];
+        assert_eq!(
+            pick_format(&formats, VideoQuality::Auto),
+            Some(format(1280, 720, FrameFormat::YUYV, 30))
+        );
+        assert_eq!(
+            pick_format(
+                &[format(1280, 720, FrameFormat::YUYV, 29)],
+                VideoQuality::Auto
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_30_to_60_range_picks_its_bottom_rate() {
+        // A 30..60 fps range is listed as 30 and 60; the bindings set either.
+        let formats = [
+            format(1280, 720, FrameFormat::YUYV, 60),
+            format(1280, 720, FrameFormat::YUYV, 30),
+        ];
+        assert_eq!(
+            pick_format(&formats, VideoQuality::Auto),
+            Some(format(1280, 720, FrameFormat::YUYV, 30))
+        );
+    }
+
+    #[test]
+    fn equal_formats_pick_the_same_one_in_any_list_order() {
+        let narrow = format(640, 480, FrameFormat::YUYV, 30);
+        let wide = format(720, 480, FrameFormat::YUYV, 30);
+        assert_eq!(pick_format(&[narrow, wide], VideoQuality::Auto), Some(wide));
+        assert_eq!(pick_format(&[wide, narrow], VideoQuality::Auto), Some(wide));
+    }
+
+    #[test]
+    fn macos_uses_the_probe_camera_instead_of_picking_again() {
+        assert_eq!(PICK_AGAIN_IN_PROBES, !cfg!(target_os = "macos"));
     }
 
     #[test]
