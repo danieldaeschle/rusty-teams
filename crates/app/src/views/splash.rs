@@ -53,6 +53,15 @@ pub enum Phase {
 }
 
 pub fn phase(facts: &StartupFacts) -> Phase {
+    // Personal MSA refusal wins over a still-open managed browser (AwaitingSignIn
+    // after the user signed in with a consumer account) and over GIVE_UP_AFTER.
+    if matches!(facts.connection, ConnectionState::UnsupportedAccount) {
+        return Phase::Loading {
+            status: tr("auth.splash.personal_account_unsupported"),
+            running: false,
+            hint: None,
+        };
+    }
     // Managed-browser phases must win over a warm cache, or re-auth would
     // skip the splash and never show opening/awaiting/finishing/failed copy.
     if let Some(phase) = browser_phase(facts) {
@@ -61,14 +70,6 @@ pub fn phase(facts: &StartupFacts) -> Phase {
     let content_ready = facts.has_chats || facts.synced || facts.demo;
     if facts.elapsed >= MIN_VISIBLE && content_ready && facts.opening.is_none() {
         return Phase::Ready;
-    }
-    // Personal MSA refusal must stay on the splash; do not fall through to GIVE_UP_AFTER.
-    if matches!(facts.connection, ConnectionState::UnsupportedAccount) {
-        return Phase::Loading {
-            status: tr("auth.splash.personal_account_unsupported"),
-            running: false,
-            hint: None,
-        };
     }
     let signing_in = matches!(facts.connection, ConnectionState::LoginRequired);
     if facts.elapsed >= GIVE_UP_AFTER && !(signing_in && !content_ready) {
@@ -424,6 +425,17 @@ mod tests {
             panic!("unsupported account must not give up after 30s")
         };
         assert!(!still);
+        // Stale AwaitingSignIn after the MSA signed in must not keep «awaiting browser».
+        let awaiting = BrowserSignInState::AwaitingSignIn;
+        let Phase::Loading {
+            status: over_browser,
+            ..
+        } = phase(&facts_with(2_000, &unsupported, &awaiting))
+        else {
+            panic!("unsupported account must win over managed browser state")
+        };
+        assert!(!over_browser.to_ascii_lowercase().contains("browser"));
+        assert_translated(&over_browser);
     }
 
     #[test]

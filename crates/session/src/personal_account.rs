@@ -33,4 +33,12 @@ mod tests {
             "invalid_grant: AADSTS70043: The refresh token has expired"
         ));
     }
+
+    #[test]
+    fn detects_consumers_wording_without_the_aadsts_code() {
+        assert!(is_consumer_token_refused(
+            "Application 'ic3' is configured for use by Azure Active Directory users only. \
+             Please do not use the /consumers endpoint to serve this request."
+        ));
+    }
 }

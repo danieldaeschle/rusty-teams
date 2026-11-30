@@ -38,6 +38,11 @@ pub fn banner_kind(
     live: LiveState,
     browser_sign_in: &BrowserSignInState,
 ) -> Option<BannerKind> {
+    // A refused personal account must not keep the Sign-in banner (and its re-prompt)
+    // while the managed browser is still AwaitingSignIn / Opening.
+    if matches!(connection, ConnectionState::UnsupportedAccount) {
+        return Some(BannerKind::UnsupportedAccount);
+    }
     match browser_sign_in {
         BrowserSignInState::AwaitingSignIn => return Some(BannerKind::SignIn),
         BrowserSignInState::Opening | BrowserSignInState::Finishing => {
@@ -344,6 +349,14 @@ mod tests {
         );
         assert_eq!(
             banner_kind(&ConnectionState::UnsupportedAccount, LiveState::Live, &idle),
+            Some(BannerKind::UnsupportedAccount)
+        );
+        assert_eq!(
+            banner_kind(
+                &ConnectionState::UnsupportedAccount,
+                LiveState::Live,
+                &crate::browser_sign_in::BrowserSignInState::AwaitingSignIn
+            ),
             Some(BannerKind::UnsupportedAccount)
         );
         assert!(

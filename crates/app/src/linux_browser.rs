@@ -105,6 +105,11 @@ pub fn note_backend_event(event: &BackendEvent) {
             LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
             publish_sign_in(BrowserSignInState::Idle);
         }
+        BackendEvent::Connection(crate::backend::ConnectionState::UnsupportedAccount) => {
+            // Clear stale AwaitingSignIn / Opening so splash and banner show the stop.
+            LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
+            publish_sign_in(BrowserSignInState::Idle);
+        }
         BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired) => {
             request_login_window(false);
         }
