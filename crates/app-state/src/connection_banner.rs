@@ -19,6 +19,7 @@ pub enum BannerKind {
     Reconnecting,
     Offline,
     SignIn,
+    UnsupportedAccount,
     LiveUnavailable,
 }
 
@@ -37,6 +38,11 @@ pub fn banner_kind(
     live: LiveState,
     browser_sign_in: &BrowserSignInState,
 ) -> Option<BannerKind> {
+    // A refused personal account must not keep the Sign-in banner (and its re-prompt)
+    // while the managed browser is still AwaitingSignIn / Opening.
+    if matches!(connection, ConnectionState::UnsupportedAccount) {
+        return Some(BannerKind::UnsupportedAccount);
+    }
     match browser_sign_in {
         BrowserSignInState::AwaitingSignIn => return Some(BannerKind::SignIn),
         BrowserSignInState::Opening | BrowserSignInState::Finishing => {
@@ -48,6 +54,7 @@ pub fn banner_kind(
     match connection {
         ConnectionState::Connecting => return Some(BannerKind::Connecting),
         ConnectionState::LoginRequired => return Some(BannerKind::SignIn),
+        ConnectionState::UnsupportedAccount => return Some(BannerKind::UnsupportedAccount),
         ConnectionState::NoBrowser | ConnectionState::NoAppTab | ConnectionState::Failed(_) => {
             return Some(BannerKind::Offline);
         }
@@ -97,6 +104,7 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
             }
             banner
         }
+        BannerKind::UnsupportedAccount => text("auth.banner.personal_account_unsupported"),
         BannerKind::LiveUnavailable => BannerText {
             action: Some(app_base::ui_locale::tr("common.retry")),
             ..text("auth.banner.live_unavailable")
@@ -338,6 +346,23 @@ mod tests {
         assert_eq!(
             banner_kind(&ConnectionState::LoginRequired, LiveState::Live, &idle),
             Some(BannerKind::SignIn)
+        );
+        assert_eq!(
+            banner_kind(&ConnectionState::UnsupportedAccount, LiveState::Live, &idle),
+            Some(BannerKind::UnsupportedAccount)
+        );
+        assert_eq!(
+            banner_kind(
+                &ConnectionState::UnsupportedAccount,
+                LiveState::Live,
+                &crate::browser_sign_in::BrowserSignInState::AwaitingSignIn
+            ),
+            Some(BannerKind::UnsupportedAccount)
+        );
+        assert!(
+            banner_text(BannerKind::UnsupportedAccount, None)
+                .action
+                .is_none()
         );
         assert_eq!(
             banner_kind(&ConnectionState::Failed("x".into()), LiveState::Off, &idle),

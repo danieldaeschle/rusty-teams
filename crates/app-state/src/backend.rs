@@ -21,6 +21,8 @@ pub type Engine = SyncEngine<Graph>;
 
 const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
+/// Personal accounts stay on the stop message. A later work sign-in in the same browser is picked up without a restart, and without the 8s sign-in loop.
+const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const PINS_INTERVAL: Duration = Duration::from_secs(90);
@@ -45,6 +47,8 @@ pub enum ConnectionState {
     NoBrowser,
     NoAppTab,
     LoginRequired,
+    /// Work Teams refused a personal Microsoft account (e.g. AADSTS9002332). Do not re-prompt sign-in; retry about once a minute.
+    UnsupportedAccount,
     Failed(String),
 }
 
@@ -113,8 +117,19 @@ pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
         session::Error::NoBrowser { .. } => ConnectionState::NoBrowser,
         session::Error::NoAppTab => ConnectionState::NoAppTab,
+        session::Error::LoginRequired(detail) if session::is_consumer_token_refused(detail) => {
+            ConnectionState::UnsupportedAccount
+        }
+        session::Error::NoFreshToken { detail, .. }
+            if session::is_consumer_token_refused(detail) =>
+        {
+            ConnectionState::UnsupportedAccount
+        }
         session::Error::LoginRequired(_) | session::Error::NoFreshToken { .. } => {
             ConnectionState::LoginRequired
+        }
+        other if session::is_consumer_token_refused(&other.to_string()) => {
+            ConnectionState::UnsupportedAccount
         }
         other => ConnectionState::Failed(shorten(&other.to_string())),
     }
@@ -124,6 +139,14 @@ pub fn classify_core_error(error: &teams_core::Error) -> ConnectionState {
     match error {
         teams_core::Error::Graph(graph::Error::Session(inner)) => classify_session_error(inner),
         other => ConnectionState::Failed(shorten(&other.to_string())),
+    }
+}
+
+/// How long to wait before the next connect or refresh after `state`.
+fn retry_after(state: &ConnectionState) -> Duration {
+    match state {
+        ConnectionState::UnsupportedAccount => UNSUPPORTED_RETRY,
+        _ => CONNECT_RETRY,
     }
 }
 
@@ -192,8 +215,11 @@ async fn supervise(
         match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,
             Err(error) => {
-                let _ = events.send(BackendEvent::Connection(classify_session_error(&error)));
-                tokio::time::sleep(CONNECT_RETRY).await;
+                let state = classify_session_error(&error);
+                let wait = retry_after(&state);
+                let _ = events.send(BackendEvent::Connection(state));
+                // UnsupportedAccount waits a minute: no sign-in loop, and a work account in the same browser is picked up.
+                tokio::time::sleep(wait).await;
             }
         }
     };
@@ -391,17 +417,19 @@ async fn refresh_loop(
             }
             Err(error) => {
                 // The plain sign-in window shows the home org's Teams and closes again, so the guest org needs its own.
-                let event = match &open_guest {
-                    Some((tenant, home))
-                        if refresh_refused(&error) && chatsvc::list_tenants(home).await.is_ok() =>
-                    {
-                        crate::diagnostics::record(format!("orgs: guest org refused: {error}"));
-                        BackendEvent::GuestOrgRefused(tenant.clone())
-                    }
-                    _ => BackendEvent::Connection(classify_core_error(&error)),
-                };
-                let _ = events.send(event);
-                tokio::time::sleep(CONNECT_RETRY).await;
+                if let Some((tenant, home)) = &open_guest
+                    && refresh_refused(&error)
+                    && chatsvc::list_tenants(home).await.is_ok()
+                {
+                    crate::diagnostics::record(format!("orgs: guest org refused: {error}"));
+                    let _ = events.send(BackendEvent::GuestOrgRefused(tenant.clone()));
+                    tokio::time::sleep(CONNECT_RETRY).await;
+                    continue;
+                }
+                let state = classify_core_error(&error);
+                let wait = retry_after(&state);
+                let _ = events.send(BackendEvent::Connection(state));
+                tokio::time::sleep(wait).await;
             }
         }
     }
@@ -719,6 +747,8 @@ async fn pins_loop(session: Session, events: EventSender) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     fn event(kind: EventKind, conversation: Option<&str>, message: Option<&str>) -> MessageEvent {
@@ -807,7 +837,40 @@ mod tests {
             classify_session_error(&session::Error::LoginRequired("x".into())),
             ConnectionState::LoginRequired
         );
+        assert_eq!(
+            classify_session_error(&session::Error::NoFreshToken {
+                scope: "https://ic3.teams.office.com/Teams.AccessAsUser.All".into(),
+                detail: " (token refresh failed in teams: invalid_request: AADSTS9002332: \
+                    Application 'ic3'(IC3 Gateway) is configured for use by Azure Active Directory \
+                    users only. Please do not use the /consumers endpoint to serve this request.)"
+                    .into(),
+            }),
+            ConnectionState::UnsupportedAccount
+        );
+        assert_eq!(
+            classify_session_error(&session::Error::LoginRequired(
+                "invalid_request: AADSTS9002332: Application 'ic3' is configured for Azure AD users only"
+                    .into()
+            )),
+            ConnectionState::UnsupportedAccount
+        );
         assert_eq!(live_state_for(StatusKind::Connected), LiveState::Live);
+    }
+
+    #[test]
+    fn a_personal_account_retries_slowly_and_other_failures_keep_the_short_wait() {
+        assert_eq!(
+            retry_after(&ConnectionState::UnsupportedAccount),
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            retry_after(&ConnectionState::LoginRequired),
+            Duration::from_secs(8)
+        );
+        assert_eq!(
+            retry_after(&ConnectionState::Failed("down".into())),
+            Duration::from_secs(8)
+        );
     }
 
     #[test]
