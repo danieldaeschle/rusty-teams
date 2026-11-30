@@ -148,6 +148,7 @@ mod macos_idle {
     }
 
     pub fn seconds_since_last_input() -> f64 {
+        // SAFETY: plain value arguments, no pointers; the call only reads session state.
         unsafe {
             CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT_TYPE)
         }
@@ -248,6 +249,12 @@ mod tests {
         assert_eq!(idle_from_seconds(-1.0), None);
         assert_eq!(idle_from_seconds(f64::NAN), None);
         assert_eq!(idle_from_seconds(f64::INFINITY), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_reports_a_system_idle_time() {
+        assert!(system_idle().is_some());
     }
 
     #[test]
