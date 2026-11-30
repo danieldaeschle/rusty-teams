@@ -318,6 +318,9 @@ fn main() {
     if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(HTTP_USER_AGENT) {
         application = application.with_http_client(Arc::new(http_client));
     }
+    // A Dock click with no window open reopens the main window closed into the tray.
+    #[cfg(target_os = "macos")]
+    application.on_reopen(main_window::show);
 
     application
         .with_assets(app_base::assets::AppAssets)
