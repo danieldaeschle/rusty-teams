@@ -485,6 +485,23 @@ mod internal {
         Some(out)
     }
 
+    /// rusty-teams patch: the bytes of a locked pixel buffer, or `None` when
+    /// CoreVideo gives no base address. Upstream built a slice from a null
+    /// pointer, which is undefined behaviour.
+    ///
+    /// # Safety
+    /// A non-null `base` must point to at least `len` readable bytes that
+    /// stay valid while the slice lives.
+    pub(crate) unsafe fn locked_bytes<'a>(
+        base: *const std::os::raw::c_void,
+        len: usize,
+    ) -> Option<&'a [u8]> {
+        if base.is_null() {
+            return None;
+        }
+        Some(unsafe { std::slice::from_raw_parts(base.cast::<u8>(), len) })
+    }
+
     /// BT.601 limited range, the matrix libyuv uses for ARGB to I420.
     fn bgra_to_yuv(b: u8, g: u8, r: u8) -> (u8, u8, u8) {
         let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
@@ -547,14 +564,23 @@ mod internal {
             ) {
                 let image_buffer: CVImageBufferRef =
                     unsafe { CMSampleBufferGetImageBuffer(didOutputSampleBuffer) };
+                // rusty-teams patch: a sample without an image buffer, or a
+                // buffer without a base address, is dropped. Upstream built
+                // a slice from the null pointer.
+                if image_buffer.is_null() {
+                    return;
+                }
                 unsafe {
                     CVPixelBufferLockBaseAddress(image_buffer, 0);
                 };
 
                 let buffer_length = unsafe { CVPixelBufferGetDataSize(image_buffer) };
                 let buffer_ptr = unsafe { CVPixelBufferGetBaseAddress(image_buffer) };
-                let raw = unsafe {
-                    std::slice::from_raw_parts(buffer_ptr as *const u8, buffer_length as usize)
+                let Some(raw) =
+                    (unsafe { locked_bytes(buffer_ptr.cast_const(), buffer_length as usize) })
+                else {
+                    unsafe { CVPixelBufferUnlockBaseAddress(image_buffer, 0) };
+                    return;
                 };
                 // rusty-teams patch: drop row padding and convert 2vuy/BGRA,
                 // so the receiver always gets `width * 2` byte YUYV rows.
@@ -2594,7 +2620,7 @@ pub use crate::internal::*;
 // rusty-teams patch: tests for the format mapping and the YUYV packing.
 #[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
 mod tests {
-    use crate::internal::{pack_yuyv, raw_fcc_to_frameformat};
+    use crate::internal::{locked_bytes, pack_yuyv, raw_fcc_to_frameformat};
     use nokhwa_core::types::FrameFormat;
 
     fn fcc(code: &[u8; 4]) -> u32 {
@@ -2645,6 +2671,16 @@ mod tests {
         assert_eq!(
             pack_yuyv(fcc(b"BGRA"), 2, 1, 8, &white_black),
             Some(vec![235, 128, 16, 128])
+        );
+    }
+
+    #[test]
+    fn a_null_base_address_gives_no_bytes() {
+        assert_eq!(unsafe { locked_bytes(std::ptr::null(), 16) }, None);
+        let data = [1u8, 2, 3];
+        assert_eq!(
+            unsafe { locked_bytes(data.as_ptr().cast(), data.len()) },
+            Some(&data[..])
         );
     }
 
