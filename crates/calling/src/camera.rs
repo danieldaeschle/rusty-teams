@@ -226,17 +226,44 @@ pub fn camera_present_or_default(cameras: &[CameraDevice], choice: &DeviceChoice
     }
 }
 
-/// Whether the call report gets the missing camera line: once per saved
-/// choice that is not present.
-pub fn missing_camera_first_seen(
+/// Whether the call report gets the missing camera line: once per change.
+/// `reported` holds the choice last named as missing; a camera that is
+/// present again, or another choice, clears it.
+pub fn missing_camera_changed(
     reported: &mut Option<DeviceChoice>,
     choice: &DeviceChoice,
+    missing: bool,
 ) -> bool {
+    if !missing {
+        *reported = None;
+        return false;
+    }
     if reported.as_ref() == Some(choice) {
         return false;
     }
     *reported = Some(choice.clone());
     true
+}
+
+/// Whether picking `wanted` needs a restart of the capture that opened
+/// `running`: the camera it resolved to, `None` while it is still listing.
+/// Resolving to the same camera keeps it, so a missing camera while the
+/// default camera runs does not restart the default camera, as for
+/// microphones (`input_switch`).
+pub fn camera_restart_needed(
+    cameras: &[CameraDevice],
+    running: Option<&DeviceChoice>,
+    wanted: &DeviceChoice,
+) -> bool {
+    running != Some(&camera_present_or_default(cameras, wanted))
+}
+
+/// What the capture thread found before opening: whether the saved camera
+/// was missing so the default camera opens, and the camera list it saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraCheck {
+    pub saved_missing: bool,
+    pub cameras: Vec<CameraDevice>,
 }
 
 /// How long an open camera may deliver nothing before the capture fails.
@@ -335,23 +362,37 @@ struct V4l2Capability {
     reserved: [u32; 3],
 }
 
-/// The camera an open uses, the Windows tuning target, and whether a saved
-/// camera was missing so the default camera opens instead.
+/// The camera an open uses, the Windows tuning target, the ids an open
+/// error may carry, and what the check before the open found.
 struct ResolvedCamera {
     index: CameraIndex,
     windows_target: String,
-    saved_missing: bool,
+    masked: Vec<String>,
+    check: CameraCheck,
 }
 
+#[cfg(test)]
 fn resolve_camera(choice: &DeviceChoice) -> ResolvedCamera {
-    let infos = query_camera_infos();
+    resolve_from(choice, query_camera_infos())
+}
+
+/// Resolves `choice` against one camera list. It is queried once, on the
+/// capture thread: listing opens every node on Linux, and a driver that
+/// hangs there must not hang the caller.
+fn resolve_from(choice: &DeviceChoice, infos: Vec<nokhwa::utils::CameraInfo>) -> ResolvedCamera {
     let cameras: Vec<CameraDevice> = infos.iter().cloned().map(camera_device).collect();
     let target = camera_present_or_default(&cameras, choice);
+    let known: Vec<String> = infos.iter().map(nokhwa::utils::CameraInfo::misc).collect();
     let (index, windows_target) = index_for_choice(&target, infos);
+    let masked = ids_to_mask(&index, || known);
     ResolvedCamera {
         index,
         windows_target,
-        saved_missing: target != *choice,
+        masked,
+        check: CameraCheck {
+            saved_missing: target != *choice,
+            cameras,
+        },
     }
 }
 
@@ -874,21 +915,44 @@ pub fn start_camera(
     on_opened: impl FnOnce(String) + Send + 'static,
     deliver: impl FnMut(I420Buffer) + Send + 'static,
     failed: impl FnOnce(String) + Send + 'static,
-    saved_missing: impl FnOnce(),
+    checked: impl FnOnce(CameraCheck) + Send + 'static,
 ) -> Result<Capture> {
-    let ResolvedCamera {
-        index,
-        windows_target,
-        saved_missing: missing,
-    } = resolve_camera(choice);
-    if missing {
-        saved_missing();
-    }
+    start_camera_with(
+        choice,
+        quality,
+        blur,
+        stats,
+        on_opened,
+        deliver,
+        failed,
+        checked,
+        query_camera_infos,
+    )
+}
+
+/// `start_camera` with the camera list query passed in. The query runs on
+/// the capture thread, so the caller (the UI thread for a preview) never
+/// waits for a driver.
+#[allow(clippy::too_many_arguments)]
+fn start_camera_with(
+    choice: &DeviceChoice,
+    quality: VideoQuality,
+    blur: Arc<BlurSettings>,
+    stats: Arc<CameraCaptureStats>,
+    on_opened: impl FnOnce(String) + Send + 'static,
+    deliver: impl FnMut(I420Buffer) + Send + 'static,
+    failed: impl FnOnce(String) + Send + 'static,
+    checked: impl FnOnce(CameraCheck) + Send + 'static,
+    query_infos: impl FnOnce() -> Vec<nokhwa::utils::CameraInfo> + Send + 'static,
+) -> Result<Capture> {
+    let choice = choice.clone();
     // A thread that hangs in the driver must not keep the sink (and its
     // hub) or the failure report (and the update channel) alive.
     let deliver = StopSlot::new(deliver);
     let failed = StopSlot::new(failed);
+    let checked = StopSlot::new(checked);
     let (thread_deliver, thread_failed) = (deliver.clone(), failed.clone());
+    let thread_checked = checked.clone();
     let fail = move |reason: String| {
         if let Some(failed) = thread_failed.take() {
             failed(reason);
@@ -896,12 +960,19 @@ pub fn start_camera(
     };
     Capture::spawn_thread("camera", move |stop| {
         // Queried before the open: a camera that vanished is gone afterwards.
-        let masked = ids_to_mask(&index, || {
-            query_camera_infos()
-                .iter()
-                .map(nokhwa::utils::CameraInfo::misc)
-                .collect()
-        });
+        let ResolvedCamera {
+            index,
+            windows_target,
+            masked,
+            check,
+        } = resolve_from(&choice, query_infos());
+        if stop.load(Ordering::SeqCst) {
+            // Replaced or stopped while listing: the camera stays closed.
+            return;
+        }
+        if let Some(checked) = thread_checked.take() {
+            checked(check);
+        }
         let (mut camera, label) = match open_camera(index.clone(), quality) {
             Ok(opened) => opened,
             Err(error) => return fail(failure_detail(&error.to_string(), &masked)),
@@ -970,6 +1041,7 @@ pub fn start_camera(
         capture.on_stop(move || {
             deliver.release();
             failed.release();
+            checked.release();
         })
     })
     .map_err(|error| Error::Webrtc(format!("camera thread: {error}")))
@@ -1143,21 +1215,72 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_camera_is_reported_once_per_saved_choice() {
+    fn a_missing_camera_is_reported_once_per_change() {
         let mut reported = None;
-        assert!(missing_camera_first_seen(&mut reported, &saved("a")));
-        assert!(!missing_camera_first_seen(&mut reported, &saved("a")));
-        assert!(missing_camera_first_seen(&mut reported, &saved("b")));
-        assert!(!missing_camera_first_seen(&mut reported, &saved("b")));
+        assert!(missing_camera_changed(&mut reported, &saved("a"), true));
+        assert!(!missing_camera_changed(&mut reported, &saved("a"), true));
+        assert!(missing_camera_changed(&mut reported, &saved("b"), true));
+        assert!(!missing_camera_changed(&mut reported, &saved("b"), true));
+        // Camera b is back: the next time it is gone is a new change.
+        assert!(!missing_camera_changed(&mut reported, &saved("b"), false));
+        assert!(missing_camera_changed(&mut reported, &saved("b"), true));
+        // Another choice in between resets it too.
+        assert!(!missing_camera_changed(
+            &mut reported,
+            &DeviceChoice::SystemDefault,
+            false
+        ));
+        assert!(missing_camera_changed(&mut reported, &saved("b"), true));
     }
 
     #[test]
-    fn the_missing_camera_line_names_no_device() {
-        assert!(!MISSING_CAMERA_DETAIL.contains("0x"));
-        assert_eq!(
-            MISSING_CAMERA_DETAIL,
-            "saved camera not present, using the default camera"
-        );
+    fn a_missing_camera_while_the_default_runs_needs_no_restart() {
+        let cameras = [device("0x1420000046d0825"), device("0x8020000005ac8514")];
+        let default = DeviceChoice::SystemDefault;
+        let present = saved("0x8020000005ac8514");
+        let gone = saved("0x1100000046d0892");
+        assert!(!camera_restart_needed(&cameras, Some(&default), &gone));
+        assert!(!camera_restart_needed(&cameras, Some(&default), &default));
+        assert!(!camera_restart_needed(&cameras, Some(&present), &present));
+        assert!(camera_restart_needed(&cameras, Some(&default), &present));
+        assert!(camera_restart_needed(&cameras, Some(&present), &gone));
+        assert!(camera_restart_needed(&cameras, Some(&present), &default));
+        // A capture that has not resolved yet is restarted.
+        assert!(camera_restart_needed(&cameras, None, &gone));
+        // Without a list nothing is known to be missing.
+        assert!(camera_restart_needed(&[], Some(&default), &gone));
+    }
+
+    #[test]
+    fn the_camera_list_is_queried_on_the_capture_thread_not_by_the_caller() {
+        use std::sync::mpsc;
+        let caller = std::thread::current().id();
+        let (queried_on, queried) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let started = Instant::now();
+        let capture = start_camera_with(
+            &saved("0x1100000046d0892"),
+            VideoQuality::default(),
+            Arc::new(BlurSettings::default()),
+            CameraCaptureStats::new(),
+            |_| panic!("no camera opens in this test"),
+            |_| {},
+            |_| {},
+            |_| {},
+            move || {
+                let _ = queried_on.send(std::thread::current().id());
+                // Stands for a driver that hangs; the caller must not wait.
+                let _ = released.recv_timeout(Duration::from_secs(5));
+                Vec::new()
+            },
+        )
+        .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let thread = queried.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_ne!(thread, caller);
+        // Stopped while listing: the thread must not open the camera.
+        drop(capture);
+        let _ = release.send(());
     }
 
     #[test]

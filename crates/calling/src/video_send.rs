@@ -17,7 +17,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::background::BackgroundPicture;
 use crate::blur::BlurSettings;
 use crate::camera::{
-    CameraCaptureStats, MISSING_CAMERA_DETAIL, missing_camera_first_seen, start_camera,
+    CameraCaptureStats, CameraCheck, MISSING_CAMERA_DETAIL, camera_present_or_default,
+    camera_restart_needed, list_cameras, missing_camera_changed, start_camera,
 };
 use crate::capture::Capture;
 use crate::control::{CallCommand, CallUpdate};
@@ -219,7 +220,10 @@ pub struct LocalVideo {
     portal_bound: bool,
     camera_bitrate_cap: Option<u64>,
     /// The saved camera choice the call report already named as missing.
-    missing_camera_reported: std::sync::Mutex<Option<DeviceChoice>>,
+    missing_camera_reported: Arc<std::sync::Mutex<Option<DeviceChoice>>>,
+    /// The camera the running capture thread resolved to, once it listed
+    /// the cameras. Each capture gets its own slot.
+    camera_target: Arc<std::sync::Mutex<Option<DeviceChoice>>>,
 }
 
 impl LocalVideo {
@@ -251,7 +255,8 @@ impl LocalVideo {
             portal_keep: false,
             portal_bound: false,
             camera_bitrate_cap: None,
-            missing_camera_reported: std::sync::Mutex::new(None),
+            missing_camera_reported: Arc::default(),
+            camera_target: Arc::default(),
         }
     }
 
@@ -803,10 +808,9 @@ impl LocalVideo {
     }
 
     pub fn start_camera(&mut self, choice: &DeviceChoice) -> Result<()> {
-        let lines = self
-            .lines
-            .as_ref()
-            .ok_or_else(|| Error::Webrtc("no video line negotiated".into()))?;
+        if self.lines.is_none() {
+            return Err(Error::Webrtc("no video line negotiated".into()));
+        }
         if !self.is_available() {
             return Err(Error::Webrtc("video is switched off".into()));
         }
@@ -814,6 +818,7 @@ impl LocalVideo {
             self.camera.capture = None;
             self.camera.capture = Some(self.capture_camera(choice)?);
         }
+        let lines = self.lines.as_ref().expect("checked above");
         Self::begin_sending_on(&lines.camera, &self.camera.track)?;
         self.camera_preview = false;
         self.record_refreshed_send_limits();
@@ -824,7 +829,65 @@ impl LocalVideo {
         self.camera_stats.summary()
     }
 
-    fn capture_camera(&self, choice: &DeviceChoice) -> Result<Capture> {
+    /// Whether picking `wanted` can leave the running camera alone: it
+    /// resolves to the camera that runs, e.g. a missing camera while the
+    /// default camera runs. The pick is then reported as if the capture had
+    /// restarted. Lists the cameras on the caller's thread (the call loop),
+    /// only for a pick of a named camera while a camera runs.
+    pub fn keeps_camera_for(&self, wanted: &DeviceChoice) -> bool {
+        if self.mode != VideoMode::Platform || self.camera.capture.is_none() {
+            return false;
+        }
+        let running = self
+            .camera_target
+            .lock()
+            .ok()
+            .and_then(|target| target.clone());
+        let cameras = match wanted {
+            DeviceChoice::SystemDefault => Vec::new(),
+            DeviceChoice::Device(_) if running.is_some() => list_cameras(),
+            DeviceChoice::Device(_) => return false,
+        };
+        if camera_restart_needed(&cameras, running.as_ref(), wanted) {
+            return false;
+        }
+        let saved_missing = camera_present_or_default(&cameras, wanted) != *wanted;
+        self.camera_checked(wanted.clone(), Arc::default())(CameraCheck {
+            saved_missing,
+            cameras,
+        });
+        true
+    }
+
+    /// What a capture does with the check before its open: note the camera
+    /// it resolved to in `target`, and report a missing saved camera once
+    /// per change. A missing camera also sends the camera list it saw, so
+    /// the camera menu ticks the camera that runs.
+    fn camera_checked(
+        &self,
+        choice: DeviceChoice,
+        target: Arc<std::sync::Mutex<Option<DeviceChoice>>>,
+    ) -> impl FnOnce(CameraCheck) + Send + 'static {
+        let timeline = self.timeline.clone();
+        let reported = self.missing_camera_reported.clone();
+        let updates = self.updates.clone();
+        move |check| {
+            if let Ok(mut target) = target.lock() {
+                *target = Some(if check.saved_missing {
+                    DeviceChoice::SystemDefault
+                } else {
+                    choice.clone()
+                });
+            }
+            record_missing_camera(timeline.as_ref(), &reported, &choice, check.saved_missing);
+            if check.saved_missing {
+                let _ = updates.send(CallUpdate::Cameras(check.cameras));
+            }
+        }
+    }
+
+    fn capture_camera(&mut self, choice: &DeviceChoice) -> Result<Capture> {
+        self.camera_target = Arc::default();
         let mut sink = self.camera_sink();
         Ok(match self.mode {
             VideoMode::Pattern => Capture::Task(spawn_pattern(
@@ -835,8 +898,7 @@ impl LocalVideo {
             _ => {
                 let timeline = self.timeline.clone();
                 let failed = self.camera_failure();
-                let report_timeline = self.timeline.as_ref();
-                let reported = &self.missing_camera_reported;
+                let checked = self.camera_checked(choice.clone(), self.camera_target.clone());
                 start_camera(
                     choice,
                     self.quality,
@@ -851,7 +913,7 @@ impl LocalVideo {
                     },
                     move |buffer| sink.push(buffer),
                     failed,
-                    || record_missing_camera(report_timeline, reported, choice),
+                    checked,
                 )?
             }
         })
@@ -1056,17 +1118,18 @@ impl LocalVideo {
 pub(crate) const CAMERA_FAILED_EVENT: &str = "camera capture failed";
 
 /// A saved camera that is not present opens the default camera, silently as
-/// for microphones. The call report shows it once per saved choice, without
-/// the device name.
+/// for microphones. The call report shows it once per change, without the
+/// device name.
 fn record_missing_camera(
     timeline: Option<&Timeline>,
     reported: &std::sync::Mutex<Option<DeviceChoice>>,
     choice: &DeviceChoice,
+    missing: bool,
 ) {
     let Ok(mut reported) = reported.lock() else {
         return;
     };
-    if !missing_camera_first_seen(&mut reported, choice) {
+    if !missing_camera_changed(&mut reported, choice, missing) {
         return;
     }
     match timeline {
@@ -1088,6 +1151,73 @@ mod tests {
     use libwebrtc::MediaType;
     use libwebrtc::peer_connection_factory::RtcConfiguration;
     use libwebrtc::rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit};
+
+    #[test]
+    fn the_missing_camera_line_names_no_device_and_comes_once_per_change() {
+        let timeline = Timeline::new(false);
+        let reported = std::sync::Mutex::new(None);
+        let gone = DeviceChoice::Device("0x1100000046d0892".into());
+        let lines = |timeline: &Timeline| {
+            timeline
+                .entries()
+                .into_iter()
+                .filter(|entry| entry.label == "camera device")
+                .map(|entry| entry.detail)
+                .collect::<Vec<_>>()
+        };
+        record_missing_camera(Some(&timeline), &reported, &gone, true);
+        record_missing_camera(Some(&timeline), &reported, &gone, true);
+        assert_eq!(
+            lines(&timeline),
+            ["saved camera not present, using the default camera"]
+        );
+        assert!(!lines(&timeline)[0].contains("0x1100000046d0892"));
+        // Back, then gone again: a new line.
+        record_missing_camera(Some(&timeline), &reported, &gone, false);
+        record_missing_camera(Some(&timeline), &reported, &gone, true);
+        assert_eq!(lines(&timeline).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_missing_camera_sends_the_list_it_saw_and_notes_the_default_as_running() {
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Platform,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        video.attach_timeline(Timeline::new(false));
+        let gone = DeviceChoice::Device("0x1100000046d0892".into());
+        let cameras = vec![crate::camera::CameraDevice {
+            key: "0x8020000005ac8514".into(),
+            name: "Camera".into(),
+        }];
+        let target = Arc::default();
+        video.camera_checked(gone.clone(), Arc::clone(&target))(CameraCheck {
+            saved_missing: true,
+            cameras: cameras.clone(),
+        });
+        assert_eq!(*target.lock().unwrap(), Some(DeviceChoice::SystemDefault));
+        let mut sent = Vec::new();
+        while let Ok(update) = receiver.try_recv() {
+            if let CallUpdate::Cameras(list) = update {
+                sent.push(list);
+            }
+        }
+        assert_eq!(sent, [cameras.clone()]);
+        let present = DeviceChoice::Device("0x8020000005ac8514".into());
+        video.camera_checked(present.clone(), Arc::clone(&target))(CameraCheck {
+            saved_missing: false,
+            cameras,
+        });
+        assert_eq!(*target.lock().unwrap(), Some(present));
+        assert!(
+            receiver.try_recv().is_err(),
+            "a present camera sends no list"
+        );
+    }
 
     #[tokio::test]
     async fn an_open_or_unstarted_portal_pick_is_not_a_live_share() {

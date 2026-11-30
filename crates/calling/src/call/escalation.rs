@@ -658,6 +658,9 @@ pub(super) fn select_camera(
     choice: &DeviceChoice,
     control: &CallControl,
 ) {
+    if local_video.keeps_camera_for(choice) {
+        return;
+    }
     let was_sending = local_video.camera_on();
     let switched = if local_video.camera_previewing() {
         local_video.preview_camera(choice)
