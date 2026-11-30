@@ -1012,6 +1012,17 @@ mod tests {
     }
 
     #[test]
+    fn a_portal_share_in_a_direct_call_opens_the_picker_instead_of_waiting_for_an_upgrade() {
+        // A freshly attached 1:1 share line has no direction yet; the same-peer
+        // offer after the pick turns it on, so the picker must still open.
+        assert!(!portal_share_needs_upgrade(true, false, true, false));
+        assert!(portal_share_needs_upgrade(false, false, true, false));
+        assert!(portal_share_needs_upgrade(false, false, false, true));
+        assert!(!portal_share_needs_upgrade(false, false, true, true));
+        assert!(!portal_share_needs_upgrade(false, true, false, false));
+    }
+
+    #[test]
     fn leg_switch_keeps_mixer_control_links_when_renegotiation_omits_them() {
         let mut media_links = BTreeMap::from([
             (

@@ -23,6 +23,18 @@ pub(super) fn video_possible(remote_set: bool, layout: Layout, path: MediaPath) 
     remote_set && !(layout == Layout::OneToOne && path == MediaPath::Mixer)
 }
 
+/// Whether a system-picker share has to wait for a conference upgrade before
+/// the picker opens. A direct 1:1 call never does: its fresh share line has no
+/// direction until the same-peer offer that follows the pick (`StartShare`).
+pub(super) fn portal_share_needs_upgrade(
+    direct: bool,
+    sharing: bool,
+    possible: bool,
+    share_sending: bool,
+) -> bool {
+    !direct && !sharing && (!possible || !share_sending)
+}
+
 /// Re-queuing while `next` is set spins the call task (defer -> pending -> defer...).
 pub(super) fn camera_may_start(pending: bool, next_is_some: bool, possible: bool) -> bool {
     pending && !next_is_some && possible

@@ -435,10 +435,12 @@ pub(super) async fn on_command(
                     SHARING_START_NOTICE,
                     error,
                 )));
-            } else if !s.local_video.sharing()
-                && (!video_possible(s.remote_set, s.layout, s.negotiator.path())
-                    || !s.local_video.share_sending())
-            {
+            } else if portal_share_needs_upgrade(
+                direct,
+                s.local_video.sharing(),
+                video_possible(s.remote_set, s.layout, s.negotiator.path()),
+                s.local_video.share_sending(),
+            ) {
                 if s.next.is_none() && s.negotiator.begin_conference_upgrade() {
                     let pending = escalate(
                         &s.factory,
