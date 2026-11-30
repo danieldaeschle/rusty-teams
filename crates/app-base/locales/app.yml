@@ -536,6 +536,15 @@ settings:
     close_to_tray_detail:
       en: The title bar X hides the window to the tray
       de: Das X in der Titelleiste blendet das Fenster ins Infobereich-Symbol aus
+    confirm_quit_in_call:
+      en: Ask before quitting during a call
+      de: Vor dem Beenden im Anruf fragen
+    confirm_quit_in_call_detail:
+      en: Asks before Quit or closing the window ends a running call
+      de: Fragt nach, bevor „Beenden“ oder das Schliessen des Fensters einen laufenden Anruf beendet
+    confirm_quit_in_call_detail_macos:
+      en: Asks before ⌘Q, Quit or closing the window ends a running call
+      de: Fragt nach, bevor ⌘Q, „Beenden“ oder das Schliessen des Fensters einen laufenden Anruf beendet
     sign_in_browser:
       en: Teams session browser
       de: Browser der Teams-Sitzung

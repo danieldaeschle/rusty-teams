@@ -84,6 +84,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
                 |settings| settings.close_to_tray = !settings.close_to_tray,
             ))
         })
+        .child(confirm_quit_row(app, cx))
         .children(external_browser_rows(app, cx))
         .children(install_rows(cx))
         .children(update_rows(cx))
@@ -112,6 +113,29 @@ fn settings_toggle(
     let center = center.clone();
     toggle_row(id, title, detail, theme::text_muted(), enabled).on_click(move |_, _, cx| {
         center.update(cx, |center, cx| center.update_settings(cx, change))
+    })
+}
+
+/// The same setting as "Always ask before quitting" in the quit question. Kept in the
+/// local database: Teams has no such setting.
+fn confirm_quit_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
+    let store = app.read(cx).store.clone();
+    let enabled = crate::quit::load_confirm(&store);
+    let detail = if cfg!(target_os = "macos") {
+        tr("settings.general.confirm_quit_in_call_detail_macos")
+    } else {
+        tr("settings.general.confirm_quit_in_call_detail")
+    };
+    toggle_row(
+        "settings-confirm-quit-in-call",
+        tr("settings.general.confirm_quit_in_call"),
+        detail,
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, window, _| {
+        crate::quit::save_confirm(&store, !enabled);
+        window.refresh();
     })
 }
 
