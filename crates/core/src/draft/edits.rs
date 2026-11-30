@@ -4,6 +4,7 @@ use super::lines::overlaps;
 
 use std::ops::Range;
 
+/// Edits since the last `take_edits`, as disjoint ranges of the text at that point.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Journal(Vec<Edit>);
 
@@ -83,6 +84,7 @@ pub fn map_offset(edits: &[Edit], offset: usize) -> usize {
     (offset as isize + delta) as usize
 }
 
+/// The edits that turn the text after `edits` back into `before`.
 pub fn reverse_edits(edits: &[Edit], before: &str) -> Vec<Edit> {
     let mut delta = 0isize;
     edits
@@ -146,11 +148,14 @@ impl Draft {
     pub fn take_edits(&mut self) -> Vec<Edit> {
         std::mem::take(&mut self.journal.0)
     }
+    /// Replaces `range`, the new text taking on the format of the text it replaces.
     pub fn replace(&mut self, range: Range<usize>, text: &str) {
         self.journal = Journal::default();
         let kinds = self.style_for_insertion(range.start, range.end);
         self.splice(range, text, &kinds);
     }
+    /// Takes the composer text after an edit the user made. Returns the cursor, moved when a
+    /// marker had to be repaired or the typed text moved out of one.
     pub fn apply_edit(
         &mut self,
         new_text: &str,

@@ -15,6 +15,8 @@ use crate::markdown::escape_html;
 use crate::spans::{FontSize, Span};
 use crate::table::{TABLE_MARK, Table, markdown_table};
 
+/// The official client sends a link whose text is its own URL with the text cut to this many
+/// characters, the last one an ellipsis; the full URL stays in `href` and `title`.
 const LINK_TEXT_LIMIT: usize = 100;
 const LINK_ELLIPSIS: char = '…';
 
@@ -24,7 +26,6 @@ pub(super) struct ShortenedLinks {
     urls: Vec<String>,
 }
 
-/// Shortens the text of each link that spells out its own URL past `LINK_TEXT_LIMIT`.
 pub(super) fn hex_color(color: u32) -> String {
     format!("#{:06X}", color & 0xFF_FFFF)
 }
@@ -37,6 +38,7 @@ pub(super) fn joined_inline(lines: &[DraftLine]) -> String {
         .join("<br>")
 }
 
+/// Shortens the text of each link that spells out its own URL past `LINK_TEXT_LIMIT`.
 pub(super) fn shortened_links(content: &str, marks: &[Mark]) -> Option<ShortenedLinks> {
     let mut long: Vec<(Range<usize>, &String)> = marks
         .iter()
@@ -94,6 +96,7 @@ pub(super) fn inline_html(content: &str, marks: &[Mark]) -> String {
     inline_html_exact(content, marks, &[])
 }
 
+/// `titled` links carry their URL in `title` too, for the hover a shortened text needs.
 pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]) -> String {
     let mut boundaries: Vec<usize> = marks
         .iter()
@@ -189,6 +192,7 @@ pub(super) fn list_open(ordered: bool, number: Option<u32>) -> String {
     }
 }
 
+/// Text that `from_markdown` would format: pasting it converts.
 pub fn has_markdown(text: &str) -> bool {
     let draft = Draft::from_markdown(text);
     !draft.marks.is_empty() || draft.lines.iter().any(|kind| *kind != LineKind::Text)
@@ -277,6 +281,7 @@ pub(super) fn table_line(table: Table) -> DraftLine {
     }
 }
 
+/// `# ` to `###### `: the level, capped at the three Teams offers, and the rest of the line.
 pub(super) fn heading_prefix(line: &str) -> Option<(u8, &str)> {
     let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
     let rest = line[hashes..].strip_prefix(' ')?;
@@ -331,6 +336,7 @@ pub(super) fn parse_into(source: &str, text: &mut String, marks: &mut Vec<Mark>,
     }
 }
 
+/// A format starting at the beginning of `rest`: its inner text, the bytes it spans, its kind.
 pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usize, MarkKind)> {
     if let Some(after) = rest.strip_prefix('`') {
         let end = after.find('`')?;
@@ -584,6 +590,7 @@ impl Draft {
         builder.walk(spans, &LineKind::Text, &[]);
         Draft::from_lines(&builder.finish())
     }
+    /// Teams chat HTML.
     pub fn to_html(&self) -> String {
         let lines = self.slice(0..self.text.len());
         let mut html = String::new();
@@ -659,6 +666,7 @@ impl Draft {
         }
         html
     }
+    /// The text without list and quote markers and object marks.
     pub fn plain_text(&self) -> String {
         self.slice(0..self.text.len())
             .into_iter()

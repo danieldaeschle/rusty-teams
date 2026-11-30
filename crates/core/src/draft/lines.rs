@@ -45,6 +45,7 @@ pub(super) fn marker_len(kind: &LineKind, line: &str) -> usize {
     }
 }
 
+/// Byte length and number of a `1. ` marker.
 pub(super) fn numbered_marker(line: &str) -> Option<(usize, u32)> {
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 || digits > 9 || !line[digits..].starts_with(". ") {
@@ -80,12 +81,14 @@ impl Draft {
         let line = self.line_ranges()[index].clone();
         self.marker_range(index).end..line.end
     }
+    /// Inside a code block line, or strictly inside inline code.
     pub fn in_code(&self, offset: usize) -> bool {
         matches!(self.lines[self.line_at(offset)], LineKind::Code(_))
             || self.marks.iter().any(|mark| {
                 mark.kind == MarkKind::Code && mark.range.start < offset && offset < mark.range.end
             })
     }
+    /// A line the selection only touches at its start does not count.
     pub(super) fn selected_lines(&self, range: &Range<usize>) -> std::ops::RangeInclusive<usize> {
         let first = self.line_at(range.start);
         let mut last = self.line_at(range.end);
@@ -106,6 +109,8 @@ impl Draft {
             _ => FormatState::Mixed,
         }
     }
+    /// Enter (or Shift+Enter) inside a list, quote or code block, or after a ``` fence.
+    /// `None` leaves the key to the caller: send, or a plain newline.
     pub fn break_line(&mut self, cursor: usize, shift: bool) -> Option<usize> {
         self.journal = Journal::default();
         let index = self.line_at(cursor);
@@ -170,6 +175,8 @@ impl Draft {
             }
         }
     }
+    /// Forward Delete next to a marker: at a line end it joins the next line without its
+    /// marker; inside a marker it deletes the first character of the content instead.
     pub fn delete_forward(&mut self, cursor: usize) -> Option<usize> {
         self.journal = Journal::default();
         let index = self.line_at(cursor);
@@ -210,6 +217,7 @@ impl Draft {
         self.splice(cursor..next_marker.end, "", &[]);
         Some(self.repair(cursor))
     }
+    /// Backspace at the start of a formatted line drops (or lifts) its format.
     pub fn backspace_at_start(&mut self, cursor: usize) -> Option<usize> {
         self.journal = Journal::default();
         let index = self.line_at(cursor);
@@ -262,6 +270,7 @@ impl Draft {
             _ => None,
         }
     }
+    /// Tab / Shift+Tab on list lines. `false` when a selected line is not a list item.
     pub fn indent(&mut self, range: Range<usize>, outdent: bool) -> bool {
         self.journal = Journal::default();
         let lines = self.selected_lines(&range);
@@ -281,6 +290,8 @@ impl Draft {
         self.repair(0);
         true
     }
+    /// Teams' Increase / Decrease indent: list items nest or lift, paragraphs move by one
+    /// block indent step.
     pub fn indent_blocks(&mut self, range: Range<usize>, outdent: bool) {
         self.journal = Journal::default();
         for index in self.selected_lines(&range) {
@@ -301,11 +312,13 @@ impl Draft {
         }
         self.repair(0);
     }
+    /// Decrease indent has something to lift: a list item or an indented paragraph.
     pub fn can_outdent(&self, range: Range<usize>) -> bool {
         self.selected_lines(&range).any(|index| {
             self.lines[index].is_list() || matches!(self.lines[index], LineKind::Indent(_))
         })
     }
+    /// Teams' paragraph style: `None` is Paragraph, otherwise Heading 1 to 3.
     pub fn set_heading(&mut self, range: Range<usize>, level: Option<u8>) {
         self.journal = Journal::default();
         let target = level.map_or(LineKind::Text, |level| {
@@ -322,12 +335,15 @@ impl Draft {
         }
         self.repair(0);
     }
+    /// The paragraph style of the cursor's line: `None` for Paragraph.
     pub fn heading_at(&self, offset: usize) -> Option<u8> {
         match self.lines[self.line_at(offset)] {
             LineKind::Heading(level) => Some(level),
             _ => None,
         }
     }
+    /// The rule goes in place of an empty text line, otherwise below the cursor's line; the
+    /// cursor goes to the text line after it, added when the rule ends the draft.
     pub fn insert_rule(&mut self, cursor: usize) -> usize {
         self.journal = Journal::default();
         let index = self.line_at(cursor);
@@ -349,6 +365,7 @@ impl Draft {
         }
         self.line_ranges()[rule_index + 1].start
     }
+    /// All selected lines `kind` already: back to text. Otherwise all become `kind`.
     pub fn toggle_lines(&mut self, range: Range<usize>, kind: LineKind) {
         self.journal = Journal::default();
         let lines = self.selected_lines(&range);
@@ -375,6 +392,7 @@ impl Draft {
         }
         self.repair(0);
     }
+    /// The lines of the code block at `cursor`: the run of code lines with one language.
     pub fn code_block_at(&self, cursor: usize) -> Option<Range<usize>> {
         let index = self.line_at(cursor);
         let kind = self.lines.get(index)?;
@@ -392,6 +410,7 @@ impl Draft {
                 .count();
         Some(start..end)
     }
+    /// Only the header marks change: a block that now matches the next one merges with it.
     pub fn set_code_language(&mut self, cursor: usize, language: Option<String>) {
         if let Some(block) = self.code_block_at(cursor) {
             self.journal = Journal::default();
@@ -407,11 +426,14 @@ impl Draft {
             _ => None,
         }
     }
+    /// Cell edits change no text, so the journal stays as it is.
     pub fn set_table(&mut self, index: usize, table: Table) {
         if let Some(kind @ LineKind::Table(_)) = self.lines.get_mut(index) {
             *kind = LineKind::Table(table);
         }
     }
+    /// The table goes in place of an empty text line, otherwise below the cursor's line, and
+    /// a text line follows it. Returns the table's line.
     pub fn insert_table(&mut self, cursor: usize, table: Table) -> usize {
         self.journal = Journal::default();
         let index = self.line_at(cursor);
@@ -433,6 +455,7 @@ impl Draft {
         }
         table_index
     }
+    /// Returns where the cursor goes: the start of the line that took the table's place.
     pub fn remove_table(&mut self, index: usize) -> usize {
         self.journal = Journal::default();
         let ranges = self.line_ranges();
@@ -452,6 +475,8 @@ impl Draft {
         self.lines[index] = LineKind::Text;
         0
     }
+    /// Where the cursor lands when it leaves table `index` downwards or upwards; a text line
+    /// is added when the table is the last or the first line.
     pub fn line_beside_table(&mut self, index: usize, below: bool) -> usize {
         self.journal = Journal::default();
         let ranges = self.line_ranges();
@@ -475,16 +500,20 @@ impl Draft {
         let index = self.line_at(offset);
         self.lines[index].is_table().then_some(index)
     }
+    /// The table right above, when `cursor` is at the start of its line.
     pub fn table_before(&self, cursor: usize) -> Option<usize> {
         let index = self.line_at(cursor);
         let at_start = self.line_ranges()[index].start == cursor;
         (at_start && index > 0 && self.lines[index - 1].is_table()).then(|| index - 1)
     }
+    /// The table right below, when `cursor` is at the end of its line.
     pub fn table_after(&self, cursor: usize) -> Option<usize> {
         let index = self.line_at(cursor);
         let at_end = self.line_ranges()[index].end == cursor;
         (at_end && self.lines.get(index + 1).is_some_and(LineKind::is_table)).then_some(index + 1)
     }
+    /// Down or Right at the very end of a quote that ends the draft: a text line below it,
+    /// like the empty paragraph Teams keeps after a quote.
     pub fn leave_quote_at_end(&mut self, cursor: usize) -> Option<usize> {
         self.journal = Journal::default();
         let end = self.text.len();
@@ -549,6 +578,7 @@ impl Draft {
         }
         copy.slice(0..usize::MAX)
     }
+    /// Puts `lines` in place of `range`. Returns the offset after the inserted content.
     pub fn insert_lines(&mut self, range: Range<usize>, lines: &[DraftLine]) -> usize {
         self.journal = Journal::default();
         let index = self.line_at(range.start);
@@ -594,6 +624,7 @@ impl Draft {
             (range.start + joined.len() + self.text.len()).saturating_sub(length_before_markers);
         self.repair(end)
     }
+    /// Leading and trailing blank lines and spaces dropped.
     pub fn trimmed(&self) -> Draft {
         let mut lines = self.slice(0..self.text.len());
         let blank =
@@ -651,6 +682,7 @@ impl Draft {
     pub(super) fn first_of_block(&self, index: usize) -> bool {
         index == 0 || self.lines[index - 1] != self.lines[index]
     }
+    /// Only the first line of a code block holds the header mark.
     pub(super) fn repair_code_headers(&mut self, mut cursor: usize) -> usize {
         let stray: Vec<usize> = self
             .text
@@ -709,6 +741,8 @@ impl Draft {
             cursor
         }
     }
+    /// A table or rule line holds its mark alone: text typed next to it moves to its own
+    /// line, a mark without its line kind is dropped and a line without its mark becomes text.
     pub(super) fn repair_objects(&mut self, mut cursor: usize) -> usize {
         let mut index = 0;
         while index < self.lines.len() {
@@ -751,6 +785,7 @@ impl Draft {
         }
         cursor
     }
+    /// List items whose marker was edited away become text; numbered items are renumbered.
     pub(super) fn repair(&mut self, cursor: usize) -> usize {
         let mut cursor = self.repair_objects(cursor);
         cursor = self.repair_code_headers(cursor);

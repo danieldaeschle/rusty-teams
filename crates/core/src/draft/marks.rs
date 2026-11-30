@@ -6,6 +6,7 @@ use super::shortcuts::autolink_prefix;
 use std::ops::Range;
 
 impl Draft {
+    /// Formats that text typed at `offset` takes on.
     pub fn style_at(&self, offset: usize) -> Vec<MarkKind> {
         self.style_for_insertion(offset, offset)
     }
@@ -55,6 +56,7 @@ impl Draft {
             _ => None,
         })
     }
+    /// Mixed or off: the whole range gets `kind`. On: it loses it.
     pub fn toggle(&mut self, range: Range<usize>, kind: MarkKind) {
         self.journal = Journal::default();
         if self.state(range.clone(), &kind) == FormatState::On {
@@ -68,6 +70,7 @@ impl Draft {
             }
         }
     }
+    /// `None` is the normal size: any size mark on `range` is removed.
     pub fn set_size(&mut self, range: Range<usize>, size: Option<SizeStep>) {
         self.set_exclusive(
             range,
@@ -75,9 +78,11 @@ impl Draft {
             size.map(MarkKind::Size),
         );
     }
+    /// `None` is Automatic: the font colour on `range` is removed.
     pub fn set_color(&mut self, range: Range<usize>, color: Option<u32>) {
         self.set_exclusive(range, &MarkKind::Color(0), color.map(MarkKind::Color));
     }
+    /// `None` is No highlight.
     pub fn set_highlight(&mut self, range: Range<usize>, color: Option<u32>) {
         self.set_exclusive(
             range,
@@ -85,6 +90,7 @@ impl Draft {
             color.map(MarkKind::Highlight),
         );
     }
+    /// The colour of `marker`'s kind that covers all of `range`.
     pub fn color_in(&self, range: Range<usize>, marker: &MarkKind) -> Option<u32> {
         self.marks
             .iter()
@@ -95,6 +101,7 @@ impl Draft {
                 _ => None,
             })
     }
+    /// Teams' Clear all formatting: every inline format but links, and the block indent.
     pub fn clear_formatting(&mut self, range: Range<usize>) {
         self.journal = Journal::default();
         let kinds: Vec<MarkKind> = self
@@ -131,6 +138,7 @@ impl Draft {
             .into_iter()
             .find(|step| self.state(range.clone(), &MarkKind::Size(*step)) == FormatState::On)
     }
+    /// An empty `url` removes the link; one `link_url` refuses changes nothing.
     pub fn set_link(&mut self, range: Range<usize>, url: &str) {
         self.journal = Journal::default();
         let url = url.trim();
@@ -145,6 +153,7 @@ impl Draft {
             }
         }
     }
+    /// Returns the offset after the inserted link text; plain text when `link_url` refuses `url`.
     pub fn insert_link(&mut self, offset: usize, text: &str, url: &str) -> usize {
         self.journal = Journal::default();
         self.splice(offset..offset, text, &[]);
@@ -219,6 +228,7 @@ impl Draft {
             .filter(|part| !part.is_empty())
             .collect()
     }
+    /// Links with a scheme other than http, https or mailto stay plain text.
     pub(super) fn add_mark(&mut self, range: Range<usize>, kind: MarkKind) {
         let kind = match kind {
             MarkKind::Link(url) => match link_url(&url) {

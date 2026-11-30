@@ -35,6 +35,7 @@ pub(super) fn fence_language(line: &str) -> Option<Option<String>> {
     valid.then(|| teams_language(info))
 }
 
+/// The id Teams knows for a typed language, so ```py sends `language-python`; Plain Text is none.
 pub(super) fn teams_language(info: &str) -> Option<String> {
     let id = crate::code_language(info)
         .map_or_else(|| info.to_lowercase(), |language| language.id.to_owned());
@@ -53,6 +54,7 @@ pub(super) fn word_before(text: &str) -> bool {
         .is_some_and(|character| character.is_alphanumeric())
 }
 
+/// `https://` added when there is no scheme. `None` for any scheme but http, https and mailto.
 pub fn link_url(text: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() || text.contains(char::is_whitespace) {
@@ -81,6 +83,7 @@ pub(super) fn autolink_prefix(text: &str) -> Option<&'static str> {
     })
 }
 
+/// Length of the URL at the start of `rest`, when `previous` does not continue a word.
 pub(super) fn bare_url_at(rest: &str, previous: Option<char>) -> Option<usize> {
     if previous.is_some_and(char::is_alphanumeric) {
         return None;
@@ -88,6 +91,7 @@ pub(super) fn bare_url_at(rest: &str, previous: Option<char>) -> Option<usize> {
     bare_url_len(rest)
 }
 
+/// Length of the URL a word starts with, without trailing punctuation.
 pub(super) fn bare_url_len(rest: &str) -> Option<usize> {
     let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
     let prefix = autolink_prefix(word)?;
@@ -105,6 +109,7 @@ pub(super) fn bare_url_len(rest: &str) -> Option<usize> {
     (end > prefix.len()).then_some(end)
 }
 
+/// The markers of a format closed by the last typed character, relative to `before`.
 pub(super) fn typed_inline(before: &str) -> Option<(Range<usize>, Range<usize>, MarkKind)> {
     let end = before.len();
     if before.ends_with(')') {
@@ -143,6 +148,8 @@ pub(super) fn typed_inline(before: &str) -> Option<(Range<usize>, Range<usize>, 
 }
 
 impl Draft {
+    /// Markdown typed just before `cursor` turns into formatting. Returns the new cursor and
+    /// the style for what is typed next, so text after `**bold**` is not bold.
     pub fn convert_typed(&mut self, cursor: usize) -> Option<(usize, TypingStyle)> {
         self.journal = Journal::default();
         let index = self.line_at(cursor);
@@ -207,6 +214,7 @@ impl Draft {
             },
         ))
     }
+    /// A URL typed just before the space or newline at `cursor - 1` becomes a link.
     pub fn autolink_typed(&mut self, cursor: usize) -> bool {
         self.journal = Journal::default();
         let Some(end) = cursor.checked_sub(1) else {
@@ -217,6 +225,7 @@ impl Draft {
         }
         self.link_word_ending_at(end)
     }
+    /// Links the URL in the word that ends at `end`. Leaves the journal alone.
     pub fn link_word_ending_at(&mut self, end: usize) -> bool {
         let index = self.line_at(end);
         if matches!(self.lines[index], LineKind::Code(_)) {
