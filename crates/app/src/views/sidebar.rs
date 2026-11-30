@@ -55,6 +55,9 @@ pub(crate) mod chat_filter_bar;
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
 const ROW_HEIGHT: f32 = 54.;
+fn chat_row_height(compact: bool) -> f32 {
+    if compact { 32. } else { ROW_HEIGHT }
+}
 const ROW_MORE_TOP: f32 = 6.;
 const ROW_MORE_RIGHT: f32 = 6.;
 const PROPOSAL_DOT_SIZE: f32 = 8.;
@@ -972,6 +975,7 @@ impl SidebarView {
         &self,
         item: &ChatItem,
         selected: bool,
+        compact: bool,
         local_preview: Option<&LocalPreview>,
         proposal_agent: Option<&'static str>,
         directory: &Directory,
@@ -987,9 +991,10 @@ impl SidebarView {
             .presence_user
             .as_deref()
             .map(|user_id| directory.presence_of(user_id));
-        let avatar = spec_avatar(directory, &item.avatar, AVATAR_SIZE, ring);
+        let avatar_size = if compact { 24. } else { AVATAR_SIZE };
+        let avatar = spec_avatar(directory, &item.avatar, avatar_size, ring);
         let avatar = match presence {
-            Some(kind) => with_presence(avatar, kind, AVATAR_SIZE, ring).into_any_element(),
+            Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
             None => avatar,
         };
         let name = div()
@@ -1048,25 +1053,13 @@ impl SidebarView {
                     .child(div().truncate().child(text))
             }),
         };
-        let lines = v_flex()
-            .flex_1()
-            .min_w_0()
-            .gap(px(2.))
-            .child(
-                h_flex()
-                    .gap(px(8.))
-                    .items_baseline()
-                    .child(name)
-                    .child(time),
-            )
-            .child(
-                h_flex()
-                    .h(px(18.))
-                    .gap(px(8.))
-                    .items_center()
-                    .child(preview.unwrap_or_else(|| div().flex_1()))
-                    .children(importance_marker(item.importance))
-                    .children(match proposal_agent {
+        let tooltip = compact.then(|| match (proposal_agent, local_preview) {
+            (Some(agent), _) => Some(format!("Proposal from {agent}")),
+            (_, Some(LocalPreview::Draft(text))) => Some(format!("{} {text}", tr("sidebar.draft_prefix"))),
+            (_, Some(LocalPreview::NotSent)) => Some(tr("sidebar.not_sent")),
+            _ => preview_text(&item.preview).map(|(text, _)| text),
+        }).flatten();
+        let marker = match proposal_agent {
                         Some(_) => Some(
                             div()
                                 .size(px(PROPOSAL_DOT_SIZE))
@@ -1077,8 +1070,18 @@ impl SidebarView {
                         ),
                         None => unread_marker(item.unread, item.muted)
                             .map(IntoElement::into_any_element),
-                    }),
-            );
+                    };
+        let title = h_flex().flex_1().min_w_0().gap(px(8.)).items_baseline().child(name).child(time);
+        let lines = if compact {
+            h_flex().flex_1().min_w_0().gap(px(8.)).items_center()
+                .child(title).children(importance_marker(item.importance)).children(marker).into_any_element()
+        } else {
+            v_flex().flex_1().min_w_0().gap(px(2.)).child(title)
+                .child(h_flex().h(px(18.)).gap(px(8.)).items_center()
+                    .child(preview.unwrap_or_else(|| div().flex_1()))
+                    .children(importance_marker(item.importance)).children(marker))
+                .into_any_element()
+        };
         let state = self.state.clone();
         let chat_id = item.id.clone();
         let (warm_state, warm_chat_id) = (self.state.clone(), item.id.clone());
@@ -1125,7 +1128,7 @@ impl SidebarView {
             .group(row_group)
             .relative()
             .mx(px(6.))
-            .h(px(ROW_HEIGHT))
+            .h(px(chat_row_height(compact)))
             .flex_none()
             .px(px(10.))
             .gap(px(12.))
@@ -1149,6 +1152,7 @@ impl SidebarView {
             })
             .child(avatar)
             .child(lines)
+            .when_some(tooltip, |row, text| row.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx)))
             .child(more_button)
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
@@ -1225,6 +1229,8 @@ impl SidebarView {
         let mut list = v_flex().w_full().pb(px(12.));
         let mut skipped_height = 0.;
         let mut others_end = None;
+        let compact = self.state.read(cx).account_chat_settings().message_density == teams_core::MessageDensity::Compact;
+        let row_height = chat_row_height(compact);
         let directory_state = self.state.clone();
         if drafting {
             list = list.child(self.draft_row());
@@ -1243,7 +1249,7 @@ impl SidebarView {
                 continue;
             }
             for item in &section.items {
-                let on_screen = y + ROW_HEIGHT >= visible_from && y <= visible_to;
+                let on_screen = y + row_height >= visible_from && y <= visible_to;
                 if on_screen {
                     collect_faces(&item.avatar, &mut faces);
                     presence_users.extend(item.presence_user.clone());
@@ -1256,15 +1262,16 @@ impl SidebarView {
                     list = list.child(self.chat_row(
                         item,
                         is_selected,
+                        compact,
                         local_preview,
                         proposal_agents.get(&item.id).copied(),
                         directory,
                         &menu,
                     ));
                 } else {
-                    skipped_height += ROW_HEIGHT;
+                    skipped_height += row_height;
                 }
-                y += ROW_HEIGHT;
+                y += row_height;
             }
             if section.kind == SectionKind::Others {
                 others_end = Some(y);
