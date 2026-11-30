@@ -32,7 +32,6 @@ use super::report::{
 use super::ring::{MissedCall, RingOutcome};
 use super::target::{is_echo_chat, is_organizer, plan_for_chat};
 use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for};
-use crate::notice::NoticeAction;
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
@@ -77,7 +76,7 @@ fn spawn_report_writer(
     cx: &mut Context<AppState>,
 ) -> ReportJobs {
     let (jobs, mut queue) = tokio::sync::mpsc::unbounded_channel::<ReportStep>();
-    cx.spawn(async move |this, cx| {
+    cx.spawn(async move |_, cx| {
         let mut saved: Option<SavedReport> = None;
         while let Some(step) = queue.recv().await {
             report.borrow_mut().end_if_open();
@@ -89,22 +88,20 @@ fn spawn_report_writer(
                 .spawn(async move {
                     let document = recorder.document();
                     match earlier {
-                        Some(earlier) => {
-                            rewrite_report(&earlier, &document).map(|()| (earlier, false))
-                        }
-                        None => save_report(&directory, &document).map(|fresh| (fresh, true)),
+                        Some(earlier) => rewrite_report(&earlier, &document).map(|()| earlier),
+                        None => save_report(&directory, &document),
                     }
                 })
                 .await;
             match outcome {
-                Ok((written, fresh)) => {
-                    if fresh {
-                        let path = written.json.clone();
-                        let _ = this.update(cx, |state, cx| state.report_saved(path, cx));
-                    }
-                    saved = Some(written);
+                Ok(written) => saved = Some(written),
+                Err(error) => {
+                    crate::diagnostics::record(format!(
+                        "calls: report not saved kind={:?}",
+                        error.kind()
+                    ));
+                    log::warn!("call test report not saved: {error}");
                 }
-                Err(error) => log::warn!("call test report not saved: {error}"),
             }
         }
     })
@@ -123,7 +120,6 @@ pub fn apply_sound_output(choice: &DeviceChoice) {
 const OUTPUT_META_KEY: &str = "call_output";
 const EFFECTS_META_KEY: &str = "call_camera_effects";
 const DEFAULT_DEVICE_META: &str = "default";
-const REPORT_SAVED_NOTICE: &str = "Test report saved";
 
 pub fn load_share_sound(store: &store::Store) -> bool {
     store.meta(SHARE_SOUND_META_KEY).ok().flatten().as_deref() == Some("1")
@@ -441,24 +437,6 @@ impl AppState {
         if let Some(report) = self.call.as_ref().and_then(|call| call.report.as_ref()) {
             report.borrow_mut().local_feature(feature, detail);
         }
-    }
-
-    fn report_saved(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        let action = NoticeAction::new("Open folder", move |_, _| {
-            crate::downloads::reveal_in_file_manager(&path)
-        });
-        let text = match self
-            .notice
-            .as_ref()
-            .filter(|notice| notice.action.is_none())
-        {
-            Some(ended) => format!(
-                "{}. {REPORT_SAVED_NOTICE}",
-                ended.text.trim_end_matches('.')
-            ),
-            None => REPORT_SAVED_NOTICE.to_owned(),
-        };
-        self.raise_notice(text, Some(action), cx);
     }
 
     pub fn set_call_report_enabled(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1874,6 +1852,31 @@ mod tests {
         send_diagnostics(&control);
         cx.run_until_parked();
         assert_eq!(reports(&directory).len(), 1);
+        drop(control);
+    }
+
+    #[gpui_kit::test]
+    fn a_written_report_raises_no_notice(cx: &mut TestAppContext) {
+        let (app, control, directory) = app_with_report(cx);
+        end_call(&control);
+        cx.run_until_parked();
+        let notices = cx.update(|cx| app.read(cx).notice_count);
+        send_diagnostics(&control);
+        cx.run_until_parked();
+        assert_eq!(reports(&directory).len(), 1);
+        assert_eq!(cx.update(|cx| app.read(cx).notice_count), notices);
+        let text = cx.update(|cx| {
+            app.read(cx)
+                .notice
+                .as_ref()
+                .map(|notice| notice.text.clone())
+        });
+        assert!(
+            !text
+                .unwrap_or_default()
+                .to_lowercase()
+                .contains("report saved")
+        );
         drop(control);
     }
 

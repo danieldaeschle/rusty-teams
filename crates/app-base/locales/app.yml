@@ -1071,9 +1071,6 @@ calls:
     consult_ended:
       en: The consultation ended
       de: Die Rücksprache ist beendet
-    report_saved:
-      en: Test report saved
-      de: Testbericht gespeichert
     response_failed:
       en: Could not send your response
       de: Ihre Antwort konnte nicht gesendet werden
