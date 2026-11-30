@@ -1971,7 +1971,11 @@ mod tests {
     #[test]
     fn computer_sound_follows_the_share() {
         let mut model = connected_model();
-        let selected = calling::ShareSource { id: 2, kind: calling::ShareKind::Screen, title: String::new() };
+        let selected = calling::ShareSource {
+            id: 2,
+            kind: calling::ShareKind::Screen,
+            title: String::new(),
+        };
         model.apply(CallUpdate::LocalShare(Some(selected.clone())));
         assert_eq!(model.local_share_source.as_ref(), Some(&selected));
         model.apply(CallUpdate::ShareSound(true));

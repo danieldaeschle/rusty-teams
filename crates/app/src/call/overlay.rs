@@ -491,6 +491,7 @@ impl CallWindows {
         let Some(session) = self.share.as_mut() else {
             return;
         };
+        refresh_geometry |= session.source != source;
         session.source = source;
         let shared_window = session
             .source
@@ -764,7 +765,8 @@ impl CallWindows {
         match self.windows.get_mut(&role) {
             Some(placed) => {
                 #[cfg(windows)]
-                if matches!(role, Role::Border(_)) && placed.rect == Some(rect)
+                if matches!(role, Role::Border(_))
+                    && placed.rect == Some(rect)
                     && placed.native.and_then(platform::window_rect) != Some(rect)
                 {
                     placed.rect = None;

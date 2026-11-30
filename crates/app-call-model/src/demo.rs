@@ -505,12 +505,16 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         DemoScene::Hold => control.send(CallUpdate::Hold(HoldState::Local)),
         DemoScene::Held => control.send(CallUpdate::Hold(HoldState::Remote)),
         DemoScene::Network => control.send(CallUpdate::Health(poor_network_health())),
-        DemoScene::MiniShare | DemoScene::GalleryShare => {
-            control.send(CallUpdate::LocalShare(demo_share_sources().into_iter().find(|s| s.kind == ShareKind::Screen)))
-        }
-        DemoScene::WindowShare => {
-            control.send(CallUpdate::LocalShare(demo_share_sources().into_iter().find(|s| s.title == DEMO_SHARED_WINDOW)))
-        }
+        DemoScene::MiniShare | DemoScene::GalleryShare => control.send(CallUpdate::LocalShare(
+            demo_share_sources()
+                .into_iter()
+                .find(|s| s.kind == ShareKind::Screen),
+        )),
+        DemoScene::WindowShare => control.send(CallUpdate::LocalShare(
+            demo_share_sources()
+                .into_iter()
+                .find(|s| s.title == DEMO_SHARED_WINDOW),
+        )),
         DemoScene::Call
         | DemoScene::Mini
         | DemoScene::MiniOff
