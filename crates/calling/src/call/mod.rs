@@ -1357,6 +1357,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_camera_switch_without_video_lines_keeps_the_running_camera() {
+        use libwebrtc::MediaType;
+        use libwebrtc::peer_connection_factory::RtcConfiguration;
+        use libwebrtc::rtp_transceiver::RtpTransceiverInit;
+        let (mut handle, control) = crate::control::call_channel();
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let camera = peer
+            .add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec!["camera".into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("transceiver");
+        let mut local_video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            control.video.clone(),
+            control.updates(),
+        );
+        local_video
+            .set_lines(crate::video_layout::VideoLines {
+                camera,
+                share: None,
+            })
+            .expect("lines");
+        local_video
+            .start_camera(&DeviceChoice::SystemDefault)
+            .expect("camera");
+        // A peer escalation clears the lines for a moment.
+        local_video.clear_lines();
+
+        select_camera(
+            &mut local_video,
+            &DeviceChoice::Device("1".into()),
+            &control,
+        );
+
+        assert!(local_video.camera_on(), "the running camera stays");
+        let mut updates = Vec::new();
+        while let Ok(update) = handle.updates.try_recv() {
+            updates.push(update);
+        }
+        assert!(
+            !updates
+                .iter()
+                .any(|update| matches!(update, CallUpdate::Camera(false)))
+        );
+        assert!(
+            updates
+                .iter()
+                .any(|update| matches!(update, CallUpdate::Notice(_)))
+        );
+        peer.close();
+    }
+
+    #[tokio::test]
     async fn selecting_a_camera_while_it_is_off_changes_nothing() {
         let (mut handle, control) = crate::control::call_channel();
         let factory = crate::devices::shared_factory();

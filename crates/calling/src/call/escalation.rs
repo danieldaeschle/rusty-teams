@@ -665,7 +665,17 @@ pub(super) fn select_camera(
     } else {
         return;
     };
-    if let Err(error) = switched {
+    let Err(error) = switched else {
+        return;
+    };
+    if local_video.camera_on() || local_video.camera_previewing() {
+        // Nothing was replaced, e.g. while a peer escalation holds no video
+        // lines: the running camera stays, as before.
+        control.send(CallUpdate::Notice(notice_with_detail(
+            CAMERA_START_NOTICE,
+            error,
+        )));
+    } else {
         camera_switch_failed(local_video, control, &error.to_string());
     }
 }

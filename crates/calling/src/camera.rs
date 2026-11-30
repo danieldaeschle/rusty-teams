@@ -155,6 +155,15 @@ fn stable_key(unique_id: &str) -> Option<String> {
     (!unique_id.is_empty()).then(|| unique_id.to_owned())
 }
 
+/// A list index as older saves hold it ("0", "1"), and as Linux keys are.
+/// A longer number is a device id, never an index.
+fn legacy_index(key: &str) -> Option<u32> {
+    if key.is_empty() || key.len() > 3 || !key.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    key.parse().ok()
+}
+
 /// A saved key names a listed camera by its stable key. Older saves hold the
 /// list index ("0", "1"), which still opens by index.
 #[cfg(any(not(windows), test))]
@@ -162,8 +171,31 @@ fn index_for_key(key: &str, stable_keys: &[String]) -> CameraIndex {
     if stable_keys.iter().any(|known| known == key) {
         return CameraIndex::String(key.to_owned());
     }
-    key.parse()
-        .map_or_else(|_| CameraIndex::String(key.to_owned()), CameraIndex::Index)
+    legacy_index(key).map_or_else(|| CameraIndex::String(key.to_owned()), CameraIndex::Index)
+}
+
+/// A saved list index becomes the stable key of the camera at that index,
+/// so the pickers find it and a new camera cannot shift it. Lists whose keys
+/// are indices themselves (Linux) are left alone.
+pub fn migrated_camera_choice(
+    choice: &DeviceChoice,
+    cameras: &[CameraDevice],
+) -> Option<DeviceChoice> {
+    let DeviceChoice::Device(key) = choice else {
+        return None;
+    };
+    if cameras.iter().any(|camera| &camera.key == key) {
+        return None;
+    }
+    let camera = cameras.get(legacy_index(key)? as usize)?;
+    (legacy_index(&camera.key).is_none()).then(|| DeviceChoice::Device(camera.key.clone()))
+}
+
+/// How long an open camera may deliver nothing before the capture fails.
+const STALL_LIMIT: Duration = Duration::from_secs(5);
+
+fn capture_stalled(since_last_frame: Duration) -> bool {
+    since_last_frame >= STALL_LIMIT
 }
 
 fn query_camera_infos() -> Vec<nokhwa::utils::CameraInfo> {
@@ -796,11 +828,17 @@ pub fn start_camera(
         };
         let mut warned_undecodable = false;
         let mut rgba_scratch = Vec::new();
+        let mut last_frame = Instant::now();
         while !stop.load(Ordering::SeqCst) {
             let Ok(frame) = camera.frame() else {
+                if capture_stalled(last_frame.elapsed()) {
+                    let _ = camera.stop_stream();
+                    return fail(format!("no frames for {} s", STALL_LIMIT.as_secs()));
+                }
                 std::thread::sleep(RETRY_PAUSE);
                 continue;
             };
+            last_frame = Instant::now();
             let resolution = frame.resolution();
             let (width, height) = (resolution.width(), resolution.height());
             if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
@@ -835,8 +873,8 @@ pub fn start_camera(
     })
     .map(|capture| {
         capture.on_stop(move || {
-            drop(deliver.take());
-            drop(failed.take());
+            deliver.release();
+            failed.release();
         })
     })
     .map_err(|error| Error::Webrtc(format!("camera thread: {error}")))
@@ -935,6 +973,74 @@ mod tests {
             index_for_key("gone-camera", &keys),
             CameraIndex::String("gone-camera".into())
         );
+    }
+
+    #[test]
+    fn an_old_index_key_moves_to_the_stable_key_of_that_camera() {
+        let cameras = [
+            CameraDevice {
+                key: "0x1420000046d0825".into(),
+                name: "Webcam".into(),
+            },
+            CameraDevice {
+                key: "OBS-VIRTUAL-CAM-UID".into(),
+                name: "OBS Virtual Camera".into(),
+            },
+        ];
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::Device("1".into()), &cameras),
+            Some(DeviceChoice::Device("OBS-VIRTUAL-CAM-UID".into()))
+        );
+        assert_eq!(
+            migrated_camera_choice(
+                &DeviceChoice::Device("OBS-VIRTUAL-CAM-UID".into()),
+                &cameras
+            ),
+            None,
+            "a stable key stays"
+        );
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::Device("5".into()), &cameras),
+            None
+        );
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::SystemDefault, &cameras),
+            None
+        );
+    }
+
+    #[test]
+    fn index_keys_are_never_migrated_to_other_index_keys() {
+        // Linux keys are node numbers; a gone node must not move to another one.
+        let cameras = [
+            CameraDevice {
+                key: "0".into(),
+                name: "A".into(),
+            },
+            CameraDevice {
+                key: "2".into(),
+                name: "B".into(),
+            },
+        ];
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::Device("1".into()), &cameras),
+            None
+        );
+    }
+
+    #[test]
+    fn a_long_numeric_unique_id_is_not_opened_as_a_list_index() {
+        assert_eq!(
+            index_for_key("123456789", &[]),
+            CameraIndex::String("123456789".into())
+        );
+        assert_eq!(index_for_key("12", &[]), CameraIndex::Index(12));
+    }
+
+    #[test]
+    fn a_camera_without_frames_for_five_seconds_counts_as_stalled() {
+        assert!(!capture_stalled(Duration::from_millis(4_900)));
+        assert!(capture_stalled(Duration::from_secs(5)));
     }
 
     #[test]
