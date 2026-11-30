@@ -9,7 +9,12 @@ use super::series::{level_name, limitation_name};
 use super::{CallEnd, CallRecorder, FeatureRecord, Outcome};
 use crate::model::CallKind;
 
-const SCHEMA: u32 = 1;
+/// Version of the report JSON. Raise it when a field changes its meaning.
+/// - 1: first version.
+/// - 2: `stats.metrics.audio_in_level` and `audio_out_level` are the RMS level over
+///   each sample interval (loudest inbound stream, loudest local source), no longer
+///   the momentary level at the moment of the sample.
+const SCHEMA: u32 = 2;
 const FILE_STAMP: &str = "%Y%m%dT%H%M%SZ";
 const READABLE_STAMP: &str = "%Y-%m-%d %H:%M:%S";
 const MIN_SAMPLES_FOR_STALLS: u32 = 3;

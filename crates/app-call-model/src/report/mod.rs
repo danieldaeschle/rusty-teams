@@ -535,6 +535,13 @@ mod tests {
     }
 
     #[test]
+    fn the_report_names_the_schema_with_interval_levels() {
+        let json: serde_json::Value =
+            serde_json::from_str(&finished_call().document().json).unwrap();
+        assert_eq!(json["schema"], 2);
+    }
+
+    #[test]
     fn the_stats_name_the_interval_the_engine_samples() {
         let seconds = calling::diagnostics::STATS_SAMPLE_SECONDS;
         let markdown = finished_call().document().markdown;
