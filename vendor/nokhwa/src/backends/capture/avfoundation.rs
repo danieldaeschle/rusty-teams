@@ -317,7 +317,10 @@ impl CaptureBackendTrait for AVFoundationCaptureDevice {
     }
 
     fn frame(&mut self) -> Result<Buffer, NokhwaError> {
-        self.refresh_camera_format()?;
+        // rusty-teams patch: no `refresh_camera_format` per frame. It sent
+        // several Objective-C getters on the capture thread, which has no
+        // autorelease pool, so their objects piled up over a call.
+        // `open_stream` already read the active format back.
         let cfmt = self.camera_format();
         let (bytes, _fmt, capture_ts) = recv_frame(&self.frame_buffer_receiver, FRAME_WAIT)?;
         let buffer = Buffer::with_timestamp(cfmt.resolution(), &bytes, cfmt.format(), capture_ts);
