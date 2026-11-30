@@ -51,6 +51,29 @@ pub(crate) fn quit_reason(code: Option<u32>) -> QuitReason {
     }
 }
 
+/// The code in a `kAEQuitReason` descriptor. Its type is not documented: read a
+/// `typeEnumerated` one as an enum and anything else as a type code, and when that
+/// yields nothing (0: no such coercion) try the other. `as_type` and `as_enum` are
+/// `typeCodeValue` and `enumCodeValue`, which coerce and return 0 when they cannot.
+pub(crate) fn reason_code(
+    descriptor_type: u32,
+    as_type: impl FnOnce() -> u32,
+    as_enum: impl FnOnce() -> u32,
+) -> Option<u32> {
+    let code = if descriptor_type == four_cc(b"enum") {
+        match as_enum() {
+            0 => as_type(),
+            code => code,
+        }
+    } else {
+        match as_type() {
+            0 => as_enum(),
+            code => code,
+        }
+    };
+    (code != 0).then_some(code)
+}
+
 /// Decides `applicationShouldTerminate:`. `app_quit`: the app asked to quit itself
 /// (Cmd+Q after its question, an update, a restart); it is never asked twice.
 pub(crate) fn decide(app_quit: bool, in_call: bool, reason: QuitReason) -> Terminate {
@@ -75,7 +98,7 @@ mod glue {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use objc2::{class, ffi, msg_send, sel};
 
-    use super::{Terminate, decide, four_cc, quit_reason};
+    use super::{Terminate, decide, four_cc, quit_reason, reason_code};
     use crate::app_state::AppState;
     use crate::quit::QuitFrom;
 
@@ -222,15 +245,19 @@ mod glue {
             if reason.is_null() {
                 return None;
             }
-            let code: u32 = msg_send![reason, typeCodeValue];
-            Some(code)
+            let descriptor_type: u32 = msg_send![reason, descriptorType];
+            reason_code(
+                descriptor_type,
+                || msg_send![reason, typeCodeValue],
+                || msg_send![reason, enumCodeValue],
+            )
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{QuitReason, Terminate, decide, four_cc, quit_reason};
+    use super::{QuitReason, Terminate, decide, four_cc, quit_reason, reason_code};
 
     #[test]
     fn log_out_restart_and_shutdown_are_system_quits() {
@@ -269,5 +296,36 @@ mod tests {
     fn the_apps_own_quit_is_not_asked_twice() {
         assert_eq!(decide(true, true, QuitReason::User), Terminate::Now);
         assert_eq!(decide(true, true, QuitReason::System), Terminate::Now);
+    }
+
+    #[test]
+    fn a_quit_reason_reads_as_an_enum_or_a_type_code() {
+        let log_out = four_cc(b"logo");
+        let never = || panic!("not read");
+        assert_eq!(
+            reason_code(four_cc(b"enum"), never, || log_out),
+            Some(log_out)
+        );
+        assert_eq!(
+            reason_code(four_cc(b"type"), || log_out, never),
+            Some(log_out)
+        );
+    }
+
+    #[test]
+    fn a_quit_reason_that_does_not_read_as_one_tries_the_other() {
+        let log_out = four_cc(b"logo");
+        assert_eq!(
+            reason_code(four_cc(b"enum"), || log_out, || 0),
+            Some(log_out)
+        );
+        assert_eq!(
+            reason_code(four_cc(b"long"), || 0, || log_out),
+            Some(log_out)
+        );
+        assert_eq!(
+            quit_reason(reason_code(four_cc(b"long"), || 0, || 0)),
+            QuitReason::User
+        );
     }
 }
