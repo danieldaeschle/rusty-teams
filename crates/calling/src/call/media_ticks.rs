@@ -419,7 +419,28 @@ pub(super) async fn on_next_peer_timeout(
             s.local_video.stop_camera();
             control.send(CallUpdate::Camera(false));
         }
-        s.share_pending = None;
+        if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
+            sync_software_audio(
+                &s.factory,
+                options,
+                &s.input,
+                s.muted || s.local_hold,
+                s.remote_audio.clone(),
+                &s.current.peer,
+                &s.track,
+                software_wanted(
+                    s.mic_settings,
+                    s.share_sound_wanted,
+                    &s.local_video,
+                    live.audio.as_ref(),
+                ),
+                false,
+                &mut s.software_audio,
+                s.mic_settings,
+                control,
+                timeline,
+            );
+        }
         s.portal_pending = None;
         settle_failed_escalation(
             pending.offered.is_none(),

@@ -627,6 +627,9 @@ pub(super) async fn on_callback(
                         if s.layout == Layout::OneToOne {
                             s.start_camera_pending = false;
                             drop_local_media(&mut s.local_video, control);
+                            // Its capture is gone: starting it later would capture
+                            // without the picker.
+                            s.share_pending = None;
                         }
                         timeline.record("escalation answer rejected", error.to_string());
                     }
@@ -1241,6 +1244,9 @@ pub(super) async fn on_callback(
                 if s.layout == Layout::OneToOne {
                     s.start_camera_pending = false;
                     drop_local_media(&mut s.local_video, control);
+                    // Its capture is gone: starting it later would capture
+                    // without the picker.
+                    s.share_pending = None;
                 }
                 timeline.record(
                     "escalation failed",
@@ -1328,6 +1334,28 @@ pub(super) async fn on_callback(
             {
                 pending.session.peer.close();
                 s.negotiator.escalation_failed();
+                if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
+                    sync_software_audio(
+                        &s.factory,
+                        options,
+                        &s.input,
+                        s.muted || s.local_hold,
+                        s.remote_audio.clone(),
+                        &s.current.peer,
+                        &s.track,
+                        software_wanted(
+                            s.mic_settings,
+                            s.share_sound_wanted,
+                            &s.local_video,
+                            live.audio.as_ref(),
+                        ),
+                        false,
+                        &mut s.software_audio,
+                        s.mic_settings,
+                        control,
+                        timeline,
+                    );
+                }
                 settle_failed_escalation(
                     pending.offered.is_none(),
                     s.layout,
@@ -1543,6 +1571,28 @@ pub(super) async fn on_next_peer(
             s.negotiator.escalation_failed();
             if let Some(pending) = s.next.take() {
                 pending.session.peer.close();
+                if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
+                    sync_software_audio(
+                        &s.factory,
+                        options,
+                        &s.input,
+                        s.muted || s.local_hold,
+                        s.remote_audio.clone(),
+                        &s.current.peer,
+                        &s.track,
+                        software_wanted(
+                            s.mic_settings,
+                            s.share_sound_wanted,
+                            &s.local_video,
+                            live.audio.as_ref(),
+                        ),
+                        false,
+                        &mut s.software_audio,
+                        s.mic_settings,
+                        control,
+                        timeline,
+                    );
+                }
                 settle_failed_escalation(
                     pending.offered.is_none(),
                     s.layout,

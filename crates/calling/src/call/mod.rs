@@ -1032,11 +1032,13 @@ mod tests {
     }
 
     #[test]
-    fn a_second_portal_share_waits_while_a_pick_is_bound_or_queued() {
+    fn a_second_portal_share_waits_only_while_a_pick_is_queued() {
         assert!(!portal_share_busy(false, false));
         assert!(portal_share_busy(true, false));
-        assert!(portal_share_busy(false, true));
         assert!(portal_share_busy(true, true));
+        // A bound pick that no queue entry will start is orphaned: a new click
+        // reopens the picker, which drops the old capture.
+        assert!(!portal_share_busy(false, true));
     }
 
     #[tokio::test]
