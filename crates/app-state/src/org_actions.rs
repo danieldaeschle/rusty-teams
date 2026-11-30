@@ -1,4 +1,4 @@
-use app_base::orgs::{OPEN_CONVERSATION_FLAG, Org, Orgs, REFUSED_ORG_FLAG};
+use app_base::orgs::{OPEN_CONVERSATION_FLAG, OPEN_LINK_FLAG, Org, Orgs, REFUSED_ORG_FLAG};
 use gpui_kit::Context;
 
 use crate::app_state::AppState;
@@ -99,9 +99,15 @@ impl AppState {
             }
             return;
         }
+        // A message link still waiting for its chat may be in the org the next process opens.
+        let link = self
+            .pending_link_to_keep()
+            .map(|link| (OPEN_LINK_FLAG, link));
+        let arguments =
+            app_base::start_flags::current_restart_arguments(added.into_iter().chain(link));
         match std::env::current_exe().and_then(|exe| {
             std::process::Command::new(exe)
-                .args(app_base::start_flags::current_restart_arguments(added))
+                .args(arguments)
                 .env(
                     app_base::updater::RELAUNCH_ENV,
                     std::process::id().to_string(),
