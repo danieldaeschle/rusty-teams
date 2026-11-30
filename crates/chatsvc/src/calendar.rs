@@ -122,7 +122,7 @@ pub struct CalendarEvent {
     pub reminders: Vec<u32>,
     /// Google `source` title + URL (View source).
     pub source_link: Option<(String, String)>,
-    /// Google `htmlLink` — open in Google Calendar.
+    /// Google `htmlLink` â€” open in Google Calendar.
     pub web_link: Option<String>,
     /// Display name of the calendar that owns the event (Google).
     pub calendar_name: Option<String>,
@@ -276,7 +276,7 @@ impl<T: CardTransport> Calendar<T> {
             end.format(QUERY_TIME_FORMAT)
         );
         let response = self.transport.send(Request::get(url), spaces_scope()).await?;
-        if !matches!(response.status, 401 | 403 | 404) {
+        if !matches!(response.status, 403 | 404) {
             return Ok(response);
         }
         // Some Exchange mailboxes are accessible only through the classic Teams calendar.
@@ -286,7 +286,10 @@ impl<T: CardTransport> Calendar<T> {
             start.format(QUERY_TIME_FORMAT),
             end.format(QUERY_TIME_FORMAT),
         );
-        self.transport.send(Request::get(url), spaces_scope()).await
+        match self.transport.send(Request::get(url), spaces_scope()).await {
+            Ok(classic) if classic.is_success() => Ok(classic),
+            _ => Ok(response),
+        }
     }
 }
 
@@ -546,7 +549,7 @@ pub fn truncate_preview(preview: &str) -> String {
         return trimmed.to_owned();
     }
     let mut cut: String = trimmed.chars().take(MAX_CHARS).collect();
-    cut.push('…');
+    cut.push('â€¦');
     cut
 }
 
@@ -732,15 +735,18 @@ mod tests {
     use super::*;
 
     struct Canned {
+        statuses: Vec<u16>,
         body: Value,
         sent: Mutex<Vec<(Request, Scope)>>,
     }
 
     impl CardTransport for Canned {
         async fn send(&self, request: Request, scope: Scope) -> Result<ApiResponse> {
-            self.sent.lock().unwrap().push((request, scope));
+            let mut sent = self.sent.lock().unwrap();
+            let status = self.statuses[sent.len()];
+            sent.push((request, scope));
             Ok(ApiResponse {
-                status: 200,
+                status,
                 body: self.body.clone(),
                 retry_after: None,
             })
@@ -1036,9 +1042,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn classic_calendar_is_used_only_when_the_primary_route_is_unavailable() {
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+        for (statuses, expected) in [
+            (vec![403, 200], 200), (vec![404, 200], 200), (vec![403, 404], 403),
+            (vec![401], 401), (vec![429], 429), (vec![500], 500),
+        ] {
+            let calls = statuses.len();
+            let calendar = Calendar::with_transport(
+                Canned { statuses, body: fixture(), sent: Mutex::new(Vec::new()) },
+                "emea",
+            );
+            let reply = calendar.view_response(start, start + Duration::days(7)).await.unwrap();
+            assert_eq!(reply.status, expected);
+            let sent = calendar.transport.sent.lock().unwrap();
+            assert_eq!(sent.len(), calls);
+            if calls == 2 {
+                assert_eq!(sent[1].0.url, "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z");
+                assert_eq!(sent[1].1, spaces_scope());
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn calendar_view_gets_the_range_with_the_spaces_scope() {
         let calendar = Calendar::with_transport(
             Canned {
+                statuses: vec![200],
                 body: fixture(),
                 sent: Mutex::new(Vec::new()),
             },
