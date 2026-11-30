@@ -115,7 +115,7 @@ mod macos {
                 let mut info_count = libc::THREAD_BASIC_INFO_COUNT;
                 let status = libc::thread_info(
                     thread,
-                    libc::THREAD_BASIC_INFO,
+                    libc::THREAD_BASIC_INFO as libc::thread_flavor_t,
                     &mut info as *mut libc::thread_basic_info as libc::thread_info_t,
                     &mut info_count,
                 );
@@ -155,7 +155,7 @@ mod macos {
             let mut count = libc::THREAD_IDENTIFIER_INFO_COUNT;
             let status = libc::thread_info(
                 thread,
-                libc::THREAD_IDENTIFIER_INFO,
+                libc::THREAD_IDENTIFIER_INFO as libc::thread_flavor_t,
                 &mut info as *mut libc::thread_identifier_info as libc::thread_info_t,
                 &mut count,
             );
@@ -170,7 +170,7 @@ mod macos {
     fn thread_name(thread: libc::thread_act_t) -> String {
         unsafe {
             let pthread = libc::pthread_from_mach_thread_np(thread);
-            if !pthread.is_null() {
+            if pthread as usize != 0 {
                 let mut buffer = [0u8; 64];
                 if libc::pthread_getname_np(pthread, buffer.as_mut_ptr().cast(), buffer.len()) == 0
                 {
