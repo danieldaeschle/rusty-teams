@@ -6,7 +6,7 @@ use serde::Serialize;
 use super::markdown;
 use super::scrub::Scrubber;
 use super::series::{level_name, limitation_name};
-use super::{CallRecorder, FeatureRecord, Outcome};
+use super::{CallEnd, CallRecorder, FeatureRecord, Outcome};
 use crate::model::CallKind;
 
 const SCHEMA: u32 = 1;
@@ -191,7 +191,10 @@ fn path_name(path: MediaPath) -> &'static str {
     }
 }
 
-fn end_text(reason: &EndReason) -> String {
+fn end_text(end: &CallEnd) -> String {
+    let CallEnd::Engine(reason) = end else {
+        return "the app was quit during the call".to_owned();
+    };
     match reason {
         EndReason::LocalHangup => "local hangup".to_owned(),
         EndReason::Cancelled => "cancelled before the call connected".to_owned(),
@@ -359,7 +362,10 @@ impl CallRecorder {
         };
         let abnormal = matches!(
             self.ended,
-            Some((_, EndReason::Failed(_) | EndReason::Dropped))
+            Some((
+                _,
+                CallEnd::Engine(EndReason::Failed(_) | EndReason::Dropped)
+            ))
         );
         report.problems = problems(&report, abnormal);
         report

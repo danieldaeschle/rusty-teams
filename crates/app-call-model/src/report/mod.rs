@@ -41,6 +41,13 @@ enum Outcome {
     Failed(String),
 }
 
+/// Why the report's call ended: the engine said so, or the app quit while it ran.
+#[derive(Debug, Clone, PartialEq)]
+enum CallEnd {
+    Engine(EndReason),
+    AppQuit,
+}
+
 #[derive(Debug, Clone)]
 struct FeatureRecord {
     at_ms: u128,
@@ -68,7 +75,7 @@ pub struct CallRecorder {
     peak_participants: usize,
     states: Vec<(u128, String)>,
     connected_ms: Option<u128>,
-    ended: Option<(u128, EndReason)>,
+    ended: Option<(u128, CallEnd)>,
     features: Vec<FeatureRecord>,
     notices: Vec<(u128, String)>,
     captions: u32,
@@ -238,6 +245,22 @@ impl CallRecorder {
         }
     }
 
+    /// The app quits while the call still runs: the quit ends it, not an engine
+    /// failure. A call that already ended keeps its reason.
+    pub fn end_on_quit(&mut self) {
+        if self.ended.is_none() {
+            let at_ms = self.elapsed_ms();
+            self.note_name("ended", at_ms);
+            self.ended = Some((at_ms, CallEnd::AppQuit));
+        }
+    }
+
+    fn note_name(&mut self, name: &str, at_ms: u128) {
+        if self.states.last().is_none_or(|(_, last)| last != name) {
+            self.states.push((at_ms, name.to_owned()));
+        }
+    }
+
     fn note_state(&mut self, state: &CallState, at_ms: u128) {
         let name = match state {
             CallState::Idle => "idle",
@@ -246,15 +269,13 @@ impl CallRecorder {
             CallState::Reconnecting { .. } => "reconnecting",
             CallState::Ended { .. } => "ended",
         };
-        if self.states.last().is_none_or(|(_, last)| last != name) {
-            self.states.push((at_ms, name.to_owned()));
-        }
+        self.note_name(name, at_ms);
         match state {
             CallState::Connected { .. } if self.connected_ms.is_none() => {
                 self.connected_ms = Some(at_ms)
             }
             CallState::Ended { reason } if self.ended.is_none() => {
-                self.ended = Some((at_ms, reason.clone()));
+                self.ended = Some((at_ms, CallEnd::Engine(reason.clone())));
                 self.confirm("hangup");
             }
             _ => {}
@@ -635,6 +656,36 @@ mod tests {
             json["call"]["end_reason"],
             "failed: The call stopped unexpectedly"
         );
+    }
+
+    #[test]
+    fn a_quit_during_the_call_is_its_own_end() {
+        let mut recorder = recorder();
+        recorder.observe(&CallUpdate::State(CallState::Connecting));
+        recorder.observe(&CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        recorder.end_on_quit();
+        recorder.end_if_open();
+        let document = recorder.document();
+        let json: serde_json::Value = serde_json::from_str(&document.json).unwrap();
+        assert_eq!(
+            json["call"]["end_reason"],
+            "the app was quit during the call"
+        );
+        assert!(json["call"]["total_ms"].is_number());
+        assert!(!document.markdown.contains("Ended abnormally"));
+    }
+
+    #[test]
+    fn a_quit_after_the_end_keeps_its_end_reason() {
+        let mut recorder = recorder();
+        recorder.observe(&CallUpdate::State(CallState::Ended {
+            reason: EndReason::LocalHangup,
+        }));
+        recorder.end_on_quit();
+        let json: serde_json::Value = serde_json::from_str(&recorder.document().json).unwrap();
+        assert_eq!(json["call"]["end_reason"], "local hangup");
     }
 
     #[test]

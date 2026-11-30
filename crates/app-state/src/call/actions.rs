@@ -1950,6 +1950,20 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_quit_during_the_call_names_the_quit_as_the_end(cx: &mut TestAppContext) {
+        let (app, control, directory) = app_with_report(cx);
+        control.send(CallUpdate::State(CallState::Connecting));
+        cx.run_until_parked();
+        cx.update(|cx| app.update(cx, |state, _| state.write_call_reports_on_quit()));
+        let written = reports(&directory);
+        assert_eq!(written.len(), 1);
+        let json = std::fs::read_to_string(directory.path().join(&written[0])).unwrap();
+        assert!(json.contains("the app was quit during the call"));
+        assert!(!json.contains("The call stopped unexpectedly"));
+        drop(control);
+    }
+
+    #[gpui_kit::test]
     fn a_quit_after_the_report_was_written_writes_nothing(cx: &mut TestAppContext) {
         let (app, control, directory) = app_with_report(cx);
         end_call(&control);

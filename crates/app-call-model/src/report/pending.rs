@@ -115,7 +115,7 @@ impl PendingReport {
         } else if !files.owed() {
             return None;
         }
-        recorder.end_if_open();
+        recorder.end_on_quit();
         Some(files.catch_up(&recorder.document()))
     }
 }
@@ -205,7 +205,10 @@ mod tests {
         assert!(report.write_on_quit().unwrap().is_ok());
         let written = reports(&directory);
         assert_eq!(written.len(), 1);
-        assert!(read(&directory, &written[0]).contains("The call stopped unexpectedly"));
+        let json = read(&directory, &written[0]);
+        assert!(json.contains("\"end_reason\": \"the app was quit during the call\""));
+        assert!(!json.contains("The call stopped unexpectedly"));
+        assert!(!json.contains("Ended abnormally"));
     }
 
     #[test]
