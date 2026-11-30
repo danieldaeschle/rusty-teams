@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const DIAGNOSTICS_FILE: &str = "diagnostics.log";
 pub const DIAGNOSTICS_SETTING_KEY: &str = "diagnostics_enabled";
 pub const ENV_DEBUG_LOG: &str = "RUSTY_TEAMS_DEBUG_LOG";
+pub const DEBUG_LOG_FLAG: &str = "--debug-log";
 
 const MAX_BYTES: u64 = 1024 * 1024;
 const RING_SLOTS: u32 = 2;
@@ -49,7 +50,7 @@ pub fn set_enabled(on: bool) {
 }
 
 pub fn enable_from_override() -> bool {
-    let on = std::env::args().any(|arg| arg == "--debug-log")
+    let on = std::env::args().any(|arg| arg == DEBUG_LOG_FLAG)
         || std::env::var(ENV_DEBUG_LOG)
             .map(|value| matches!(value.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
             .unwrap_or(false);
