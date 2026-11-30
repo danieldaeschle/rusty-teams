@@ -16,7 +16,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::background::BackgroundPicture;
 use crate::blur::BlurSettings;
-use crate::camera::{CameraCaptureStats, start_camera};
+use crate::camera::{
+    CameraCaptureStats, MISSING_CAMERA_DETAIL, missing_camera_first_seen, start_camera,
+};
 use crate::capture::Capture;
 use crate::control::{CallCommand, CallUpdate};
 use crate::devices::DeviceChoice;
@@ -216,6 +218,8 @@ pub struct LocalVideo {
     /// commands must attach that capturer, not replace it.
     portal_bound: bool,
     camera_bitrate_cap: Option<u64>,
+    /// The saved camera choice the call report already named as missing.
+    missing_camera_reported: std::sync::Mutex<Option<DeviceChoice>>,
 }
 
 impl LocalVideo {
@@ -247,6 +251,7 @@ impl LocalVideo {
             portal_keep: false,
             portal_bound: false,
             camera_bitrate_cap: None,
+            missing_camera_reported: std::sync::Mutex::new(None),
         }
     }
 
@@ -830,6 +835,8 @@ impl LocalVideo {
             _ => {
                 let timeline = self.timeline.clone();
                 let failed = self.camera_failure();
+                let report_timeline = self.timeline.as_ref();
+                let reported = &self.missing_camera_reported;
                 start_camera(
                     choice,
                     self.quality,
@@ -844,6 +851,7 @@ impl LocalVideo {
                     },
                     move |buffer| sink.push(buffer),
                     failed,
+                    || record_missing_camera(report_timeline, reported, choice),
                 )?
             }
         })
@@ -1046,6 +1054,26 @@ impl LocalVideo {
 }
 
 pub(crate) const CAMERA_FAILED_EVENT: &str = "camera capture failed";
+
+/// A saved camera that is not present opens the default camera, silently as
+/// for microphones. The call report shows it once per saved choice, without
+/// the device name.
+fn record_missing_camera(
+    timeline: Option<&Timeline>,
+    reported: &std::sync::Mutex<Option<DeviceChoice>>,
+    choice: &DeviceChoice,
+) {
+    let Ok(mut reported) = reported.lock() else {
+        return;
+    };
+    if !missing_camera_first_seen(&mut reported, choice) {
+        return;
+    }
+    match timeline {
+        Some(timeline) => timeline.record("camera device", MISSING_CAMERA_DETAIL),
+        None => eprintln!("calls: camera device: {MISSING_CAMERA_DETAIL}"),
+    }
+}
 
 fn record_camera_failure(timeline: Option<&Timeline>, reason: &str) {
     match timeline {

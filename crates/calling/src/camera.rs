@@ -191,6 +191,54 @@ pub fn migrated_camera_choice(
     (legacy_index(&camera.key).is_none()).then(|| DeviceChoice::Device(camera.key.clone()))
 }
 
+/// The call report line for a saved camera that is not present. It names
+/// no device.
+pub const MISSING_CAMERA_DETAIL: &str = "saved camera not present, using the default camera";
+
+fn camera_listed(cameras: &[CameraDevice], key: &str) -> bool {
+    let named = |camera: &CameraDevice| {
+        if cfg!(windows) {
+            camera.key.eq_ignore_ascii_case(key) || camera.name.eq_ignore_ascii_case(key)
+        } else {
+            camera.key == key
+        }
+    };
+    if cameras.iter().any(named) {
+        return true;
+    }
+    // An old save holds the list position; it counts where the keys are not
+    // positions themselves (Linux keys are node numbers).
+    legacy_index(key)
+        .and_then(|position| cameras.get(position as usize))
+        .is_some_and(|camera| legacy_index(&camera.key).is_none())
+}
+
+/// The camera to open for a saved choice. A saved camera that is not listed
+/// is the default camera, without a message, as for microphones. The saved
+/// key itself stays, so the camera is used again once it is back. An empty
+/// list means the cameras could not be listed, so the choice is kept.
+pub fn camera_present_or_default(cameras: &[CameraDevice], choice: &DeviceChoice) -> DeviceChoice {
+    match choice {
+        DeviceChoice::Device(key) if !cameras.is_empty() && !camera_listed(cameras, key) => {
+            DeviceChoice::SystemDefault
+        }
+        _ => choice.clone(),
+    }
+}
+
+/// Whether the call report gets the missing camera line: once per saved
+/// choice that is not present.
+pub fn missing_camera_first_seen(
+    reported: &mut Option<DeviceChoice>,
+    choice: &DeviceChoice,
+) -> bool {
+    if reported.as_ref() == Some(choice) {
+        return false;
+    }
+    *reported = Some(choice.clone());
+    true
+}
+
 /// How long an open camera may deliver nothing before the capture fails.
 const STALL_LIMIT: Duration = Duration::from_secs(5);
 
@@ -287,10 +335,33 @@ struct V4l2Capability {
     reserved: [u32; 3],
 }
 
-fn resolve_camera(choice: &DeviceChoice) -> (CameraIndex, String) {
+/// The camera an open uses, the Windows tuning target, and whether a saved
+/// camera was missing so the default camera opens instead.
+struct ResolvedCamera {
+    index: CameraIndex,
+    windows_target: String,
+    saved_missing: bool,
+}
+
+fn resolve_camera(choice: &DeviceChoice) -> ResolvedCamera {
+    let infos = query_camera_infos();
+    let cameras: Vec<CameraDevice> = infos.iter().cloned().map(camera_device).collect();
+    let target = camera_present_or_default(&cameras, choice);
+    let (index, windows_target) = index_for_choice(&target, infos);
+    ResolvedCamera {
+        index,
+        windows_target,
+        saved_missing: target != *choice,
+    }
+}
+
+fn index_for_choice(
+    choice: &DeviceChoice,
+    infos: Vec<nokhwa::utils::CameraInfo>,
+) -> (CameraIndex, String) {
     #[cfg(windows)]
     {
-        let queried = query(ApiBackend::Auto).unwrap_or_default();
+        let queried = infos;
         match choice {
             DeviceChoice::SystemDefault => {
                 let tune_target = queried
@@ -345,7 +416,7 @@ fn resolve_camera(choice: &DeviceChoice) -> (CameraIndex, String) {
     }
     #[cfg(target_os = "macos")]
     {
-        let keys: Vec<String> = query_camera_infos()
+        let keys: Vec<String> = infos
             .into_iter()
             .filter_map(|info| stable_key(&info.misc()))
             .collect();
@@ -360,7 +431,7 @@ fn resolve_camera(choice: &DeviceChoice) -> (CameraIndex, String) {
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let index = match choice {
-            DeviceChoice::SystemDefault => query_camera_infos()
+            DeviceChoice::SystemDefault => infos
                 .first()
                 .map(|info| info.index().clone())
                 .unwrap_or(CameraIndex::Index(0)),
@@ -803,8 +874,16 @@ pub fn start_camera(
     on_opened: impl FnOnce(String) + Send + 'static,
     deliver: impl FnMut(I420Buffer) + Send + 'static,
     failed: impl FnOnce(String) + Send + 'static,
+    saved_missing: impl FnOnce(),
 ) -> Result<Capture> {
-    let (index, windows_target) = resolve_camera(choice);
+    let ResolvedCamera {
+        index,
+        windows_target,
+        saved_missing: missing,
+    } = resolve_camera(choice);
+    if missing {
+        saved_missing();
+    }
     // A thread that hangs in the driver must not keep the sink (and its
     // hub) or the failure report (and the update channel) alive.
     let deliver = StopSlot::new(deliver);
@@ -1002,6 +1081,85 @@ mod tests {
         );
     }
 
+    fn device(key: &str) -> CameraDevice {
+        CameraDevice {
+            key: key.to_owned(),
+            name: format!("Camera {key}"),
+        }
+    }
+
+    fn saved(key: &str) -> DeviceChoice {
+        DeviceChoice::Device(key.to_owned())
+    }
+
+    #[test]
+    fn a_saved_camera_that_is_gone_opens_the_default_camera() {
+        let cameras = [device("0x1420000046d0825"), device("0x8020000005ac8514")];
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("0x8020000005ac8514")),
+            saved("0x8020000005ac8514")
+        );
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("0x1100000046d0892")),
+            DeviceChoice::SystemDefault
+        );
+        assert_eq!(
+            camera_present_or_default(&cameras, &DeviceChoice::SystemDefault),
+            DeviceChoice::SystemDefault
+        );
+    }
+
+    #[test]
+    fn a_saved_camera_is_kept_when_the_cameras_cannot_be_listed() {
+        assert_eq!(
+            camera_present_or_default(&[], &saved("0x1420000046d0825")),
+            saved("0x1420000046d0825")
+        );
+    }
+
+    #[test]
+    fn an_old_index_key_is_present_only_when_that_list_position_exists() {
+        let cameras = [device("0x1420000046d0825"), device("0x8020000005ac8514")];
+        assert_eq!(camera_present_or_default(&cameras, &saved("1")), saved("1"));
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("2")),
+            DeviceChoice::SystemDefault
+        );
+    }
+
+    #[test]
+    fn an_index_key_that_is_no_longer_listed_opens_the_default_camera() {
+        // Linux keys are the node numbers; node 1 is a filtered metadata node.
+        let cameras = [device("0"), device("2")];
+        assert_eq!(camera_present_or_default(&cameras, &saved("2")), saved("2"));
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("1")),
+            DeviceChoice::SystemDefault
+        );
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("4")),
+            DeviceChoice::SystemDefault
+        );
+    }
+
+    #[test]
+    fn a_missing_camera_is_reported_once_per_saved_choice() {
+        let mut reported = None;
+        assert!(missing_camera_first_seen(&mut reported, &saved("a")));
+        assert!(!missing_camera_first_seen(&mut reported, &saved("a")));
+        assert!(missing_camera_first_seen(&mut reported, &saved("b")));
+        assert!(!missing_camera_first_seen(&mut reported, &saved("b")));
+    }
+
+    #[test]
+    fn the_missing_camera_line_names_no_device() {
+        assert!(!MISSING_CAMERA_DETAIL.contains("0x"));
+        assert_eq!(
+            MISSING_CAMERA_DETAIL,
+            "saved camera not present, using the default camera"
+        );
+    }
+
     #[test]
     fn an_old_index_key_moves_to_the_stable_key_of_that_camera() {
         let cameras = [
@@ -1128,7 +1286,7 @@ mod tests {
     #[test]
     fn system_default_uses_the_first_remaining_capture_node() {
         assert_eq!(first_listed_index(&[(0, Some(false)), (1, Some(true))]), 1);
-        let (index, _) = resolve_camera(&DeviceChoice::SystemDefault);
+        let index = resolve_camera(&DeviceChoice::SystemDefault).index;
         let expected = list_cameras()
             .first()
             .map(|camera| {
@@ -1340,17 +1498,20 @@ mod tests {
         // macOS opens the default camera by its unique id.
         #[cfg(not(target_os = "macos"))]
         assert!(matches!(
-            resolve_camera(&DeviceChoice::SystemDefault).0,
+            resolve_camera(&DeviceChoice::SystemDefault).index,
             CameraIndex::Index(_)
         ));
-        assert!(matches!(
-            resolve_camera(&DeviceChoice::Device("2".into())).0,
-            CameraIndex::Index(2)
-        ));
-        assert!(matches!(
-            resolve_camera(&DeviceChoice::Device("video0".into())).0,
-            CameraIndex::String(_)
-        ));
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                index_for_choice(&DeviceChoice::Device("2".into()), Vec::new()).0,
+                CameraIndex::Index(2)
+            );
+            assert!(matches!(
+                index_for_choice(&DeviceChoice::Device("video0".into()), Vec::new()).0,
+                CameraIndex::String(_)
+            ));
+        }
     }
 
     #[test]
