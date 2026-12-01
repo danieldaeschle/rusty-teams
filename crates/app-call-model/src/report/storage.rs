@@ -38,6 +38,34 @@ pub fn save_report(directory: &Path, document: &Document) -> io::Result<SavedRep
     Ok(saved)
 }
 
+/// Writes a newer version of a saved report over its own two files.
+///
+/// Both files go to temp files next to them first and are then renamed over
+/// the targets, so a failed write leaves the earlier report intact.
+pub fn rewrite_report(saved: &SavedReport, document: &Document) -> io::Result<()> {
+    let json = write_temp(&saved.json, &document.json)?;
+    let markdown = write_temp(&saved.markdown, &document.markdown).inspect_err(|_| {
+        let _ = fs::remove_file(&json);
+    })?;
+    fs::rename(&json, &saved.json)
+        .and_then(|()| fs::rename(&markdown, &saved.markdown))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&json);
+            let _ = fs::remove_file(&markdown);
+        })
+}
+
+fn write_temp(target: &Path, contents: &str) -> io::Result<PathBuf> {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let temp = target.with_file_name(name);
+    fs::write(&temp, contents)
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
+        .map(|()| temp)
+}
+
 fn free_stem(directory: &Path, stem: &str) -> String {
     let taken = |candidate: &str| {
         directory
@@ -108,6 +136,36 @@ mod tests {
         assert_eq!(names.len(), 60);
         assert_eq!(names[0], "20260101T000003Z-1to1.json");
         assert_eq!(names[59], "20260101T000032Z-1to1.md");
+    }
+
+    #[test]
+    fn a_rewritten_report_replaces_its_own_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = save_report(directory.path(), &document("20260101T000000Z-1to1")).unwrap();
+        let mut newer = document("20260101T000000Z-1to1");
+        newer.json = "{\"diagnostics\":true}".to_owned();
+        newer.markdown = "# newer".to_owned();
+        rewrite_report(&first, &newer).unwrap();
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+        assert_eq!(fs::read_to_string(&first.json).unwrap(), newer.json);
+        assert_eq!(fs::read_to_string(&first.markdown).unwrap(), newer.markdown);
+    }
+
+    #[test]
+    fn a_failed_rewrite_keeps_the_earlier_report() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = save_report(directory.path(), &document("20260101T000000Z-1to1")).unwrap();
+        // A directory where the markdown temp file goes makes that write fail.
+        let blocker = directory.path().join("20260101T000000Z-1to1.md.tmp");
+        fs::create_dir(&blocker).unwrap();
+        let mut newer = document("20260101T000000Z-1to1");
+        newer.json = "{\"diagnostics\":true}".to_owned();
+        newer.markdown = "# newer".to_owned();
+        assert!(rewrite_report(&first, &newer).is_err());
+        assert_eq!(fs::read_to_string(&first.json).unwrap(), "{}");
+        assert_eq!(fs::read_to_string(&first.markdown).unwrap(), "# x");
+        fs::remove_dir(&blocker).unwrap();
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     #[test]

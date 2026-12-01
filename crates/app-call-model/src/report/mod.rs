@@ -1,6 +1,8 @@
 mod common_words;
 mod document;
+mod finish;
 mod markdown;
+mod pending;
 pub mod scrub;
 mod series;
 mod storage;
@@ -17,13 +19,18 @@ use calling::{
 use chrono::{DateTime, Utc};
 
 pub use document::Document;
-pub use storage::{report_directory, save_report};
+pub use finish::{
+    REPORT_FALLBACK, ReportFinish, ReportStep, missing_diagnostics_notice, quit_notice,
+};
+pub use pending::{PendingReport, ReportFiles, SharedFiles};
+pub use storage::{SavedReport, report_directory, rewrite_report, save_report};
 pub use web_shadow::WebShadow;
 
 use super::model::CallKind;
 use series::StatsSeries;
 
 pub const SETTING_META_KEY: &str = "call_test_report";
+const UNEXPECTED_STOP: &str = "The call stopped unexpectedly";
 
 pub type SharedRecorder = Rc<RefCell<CallRecorder>>;
 
@@ -32,6 +39,13 @@ enum Outcome {
     Requested,
     Confirmed(u128),
     Failed(String),
+}
+
+/// Why the report's call ended: the engine said so, or the app quit while it ran.
+#[derive(Debug, Clone, PartialEq)]
+enum CallEnd {
+    Engine(EndReason),
+    AppQuit,
 }
 
 #[derive(Debug, Clone)]
@@ -61,7 +75,7 @@ pub struct CallRecorder {
     peak_participants: usize,
     states: Vec<(u128, String)>,
     connected_ms: Option<u128>,
-    ended: Option<(u128, EndReason)>,
+    ended: Option<(u128, CallEnd)>,
     features: Vec<FeatureRecord>,
     notices: Vec<(u128, String)>,
     captions: u32,
@@ -215,9 +229,35 @@ impl CallRecorder {
                     .observe_sample(sample, self.others_unmuted, self.own_unmuted);
             }
             CallUpdate::Diagnostics(diagnostics) => {
-                self.diagnostics = Some((**diagnostics).clone())
+                self.diagnostics = Some((**diagnostics).clone());
+                let missing = missing_diagnostics_notice();
+                self.notices.retain(|(_, text)| *text != missing);
             }
             _ => {}
+        }
+    }
+
+    /// Gives a call that never reported its end the reason the app shows for it.
+    pub fn end_if_open(&mut self) {
+        if self.ended.is_none() {
+            let reason = EndReason::Failed(UNEXPECTED_STOP.to_owned());
+            self.observe(&CallUpdate::State(CallState::Ended { reason }));
+        }
+    }
+
+    /// The app quits while the call still runs: the quit ends it, not an engine
+    /// failure. A call that already ended keeps its reason.
+    pub fn end_on_quit(&mut self) {
+        if self.ended.is_none() {
+            let at_ms = self.elapsed_ms();
+            self.note_name("ended", at_ms);
+            self.ended = Some((at_ms, CallEnd::AppQuit));
+        }
+    }
+
+    fn note_name(&mut self, name: &str, at_ms: u128) {
+        if self.states.last().is_none_or(|(_, last)| last != name) {
+            self.states.push((at_ms, name.to_owned()));
         }
     }
 
@@ -229,15 +269,13 @@ impl CallRecorder {
             CallState::Reconnecting { .. } => "reconnecting",
             CallState::Ended { .. } => "ended",
         };
-        if self.states.last().is_none_or(|(_, last)| last != name) {
-            self.states.push((at_ms, name.to_owned()));
-        }
+        self.note_name(name, at_ms);
         match state {
             CallState::Connected { .. } if self.connected_ms.is_none() => {
                 self.connected_ms = Some(at_ms)
             }
             CallState::Ended { reason } if self.ended.is_none() => {
-                self.ended = Some((at_ms, reason.clone()));
+                self.ended = Some((at_ms, CallEnd::Engine(reason.clone())));
                 self.confirm("hangup");
             }
             _ => {}
@@ -497,6 +535,26 @@ mod tests {
     }
 
     #[test]
+    fn the_report_names_the_schema_with_interval_levels() {
+        let json: serde_json::Value =
+            serde_json::from_str(&finished_call().document().json).unwrap();
+        assert_eq!(json["schema"], 2);
+    }
+
+    #[test]
+    fn the_stats_name_the_interval_the_engine_samples() {
+        let seconds = calling::diagnostics::STATS_SAMPLE_SECONDS;
+        let markdown = finished_call().document().markdown;
+        assert!(markdown.contains(&format!("samples, every {seconds} s)")));
+        for label in ["Audio in, level", "Audio out, level"] {
+            assert!(
+                markdown.contains(&format!("| {label} (RMS per {seconds} s) |")),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
     fn a_call_where_everyone_else_is_muted_reports_no_inbound_stall() {
         let mut recorder = recorder();
         recorder.observe(&CallUpdate::Roster(vec![RosterEntry {
@@ -582,6 +640,73 @@ mod tests {
             }
             assert!(text.contains("person-1"));
         }
+    }
+
+    #[test]
+    fn diagnostics_retract_the_missing_diagnostics_notice() {
+        let mut recorder = finished_call();
+        recorder.observe(&CallUpdate::Notice(missing_diagnostics_notice()));
+        recorder.observe(&CallUpdate::Notice("Camera unavailable".to_owned()));
+        recorder.observe(&diagnostics());
+        let document = recorder.document();
+        assert!(!document.json.contains("without engine diagnostics"));
+        assert!(document.json.contains("Camera unavailable"));
+    }
+
+    #[test]
+    fn a_call_without_an_end_is_closed_as_an_unexpected_stop() {
+        let mut recorder = recorder();
+        recorder.observe(&CallUpdate::State(CallState::Connecting));
+        recorder.end_if_open();
+        let json: serde_json::Value = serde_json::from_str(&recorder.document().json).unwrap();
+        assert_eq!(
+            json["call"]["end_reason"],
+            "failed: The call stopped unexpectedly"
+        );
+    }
+
+    #[test]
+    fn a_quit_during_the_call_is_its_own_end() {
+        let mut recorder = recorder();
+        recorder.observe(&CallUpdate::State(CallState::Connecting));
+        recorder.observe(&CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        recorder.end_on_quit();
+        recorder.end_if_open();
+        let document = recorder.document();
+        let json: serde_json::Value = serde_json::from_str(&document.json).unwrap();
+        assert_eq!(json["call"]["end_reason"], "app quit during the call");
+        assert!(json["call"]["total_ms"].is_number());
+        assert!(!document.markdown.contains("Ended abnormally"));
+    }
+
+    #[test]
+    fn a_quit_after_the_end_keeps_its_end_reason() {
+        let mut recorder = recorder();
+        recorder.observe(&CallUpdate::State(CallState::Ended {
+            reason: EndReason::LocalHangup,
+        }));
+        recorder.end_on_quit();
+        let json: serde_json::Value = serde_json::from_str(&recorder.document().json).unwrap();
+        assert_eq!(json["call"]["end_reason"], "local hangup");
+    }
+
+    #[test]
+    fn closing_an_ended_call_keeps_its_end_reason() {
+        let mut recorder = recorder();
+        recorder.observe(&CallUpdate::State(CallState::Ended {
+            reason: EndReason::LocalHangup,
+        }));
+        let before = recorder.document().json;
+        recorder.end_if_open();
+        let json: serde_json::Value = serde_json::from_str(&recorder.document().json).unwrap();
+        let earlier: serde_json::Value = serde_json::from_str(&before).unwrap();
+        assert_eq!(json["call"]["end_reason"], earlier["call"]["end_reason"]);
+        assert_ne!(
+            json["call"]["end_reason"],
+            "failed: The call stopped unexpectedly"
+        );
     }
 
     #[test]

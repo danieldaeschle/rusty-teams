@@ -140,7 +140,7 @@ pub const DATA_CHANNEL_ENV: &str = "CALLING_DATA_CHANNEL";
 const CAPTION_START_LIMIT: Duration = Duration::from_secs(40);
 const SEND_CAPABILITIES_LABEL: &str = "POST applyChannelParameters";
 const BLUR_TIMING_EVERY_TICKS: u32 = TICKS_PER_SECOND * 2;
-const HEALTH_EVERY_TICKS: u32 = TICKS_PER_SECOND * 2;
+const HEALTH_EVERY_TICKS: u32 = TICKS_PER_SECOND * crate::diagnostics::STATS_SAMPLE_SECONDS;
 const BOT_PREFIX: &str = "28:";
 const RECORDING_START_LIMIT: Duration = Duration::from_secs(40);
 const SAME_PEER_ANSWER_LIMIT: Duration = Duration::from_secs(40);
@@ -403,9 +403,7 @@ impl CallEngine {
                             let _ = signaling.decline(call_leg).await;
                         }
                     }
-                    let mut state = CallState::Idle;
-                    advance(&mut state, CallSignal::Dial, &control);
-                    advance(&mut state, CallSignal::LocalLeave, &control);
+                    stop_before_start(&control);
                     return Ok(CallReport::default());
                 }
             }
@@ -479,6 +477,18 @@ impl CallEngine {
             None => Ok(report),
         }
     }
+}
+
+/// Ends a call that was stopped before it got the engine. It still ends with diagnostics,
+/// like every call, so the app writes its report at once.
+fn stop_before_start(control: &CallControl) {
+    let mut state = CallState::Idle;
+    advance(&mut state, CallSignal::Dial, control);
+    advance(&mut state, CallSignal::LocalLeave, control);
+    control.send(CallUpdate::Diagnostics(Box::new(CallDiagnostics::new(
+        &CallReport::default(),
+        Vec::new(),
+    ))));
 }
 
 /// Teams answers 404 when the caller already hung up. While we are still connecting
@@ -862,6 +872,24 @@ fn far_future() -> Instant {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_call_stopped_before_it_started_still_ends_with_diagnostics() {
+        let (mut handle, control) = crate::control::call_channel();
+        super::stop_before_start(&control);
+        let mut updates = Vec::new();
+        while let Ok(update) = handle.updates.try_recv() {
+            updates.push(update);
+        }
+        assert!(matches!(
+            updates.as_slice(),
+            [
+                CallUpdate::State(CallState::Connecting),
+                CallUpdate::State(CallState::Ended { .. }),
+                CallUpdate::Diagnostics(_),
+            ]
+        ));
+    }
+
     #[test]
     fn a_missing_call_on_accept_while_connecting_is_a_cancel() {
         let gone = Error::Signaling(

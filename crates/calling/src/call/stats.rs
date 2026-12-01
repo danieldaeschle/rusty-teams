@@ -10,6 +10,12 @@ pub(super) struct StatsSnapshot {
     pub(super) video_senders: Vec<String>,
     pub(super) audio_level: f64,
     pub(super) local_level: f64,
+    /// `totalAudioEnergy` and `totalSamplesDuration` of each inbound audio stream,
+    /// keyed by its stats id.
+    pub(super) inbound_energy: Vec<(String, SourceEnergy)>,
+    /// `totalAudioEnergy` and `totalSamplesDuration` of each local audio source,
+    /// keyed by its stats id.
+    pub(super) local_energy: Vec<(String, SourceEnergy)>,
     pub(super) echo_return_loss_enhancement: f64,
     pub(super) video: VideoReport,
     pub(super) camera_target_bitrate: u64,
@@ -41,25 +47,72 @@ impl StatsSnapshot {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) struct SourceEnergy {
+    pub(super) energy: f64,
+    pub(super) duration: f64,
+}
 
-    #[test]
-    fn the_audio_receive_summary_counts_streams_and_transport_packets() {
-        let snapshot = StatsSnapshot {
-            inbound_audio_streams: vec![15038, 12],
-            transport_packets_received: 60511,
-            ..StatsSnapshot::default()
-        };
-        assert_eq!(
-            snapshot.audio_receive_summary(),
-            " audio streams=2 [15038, 12] transport in packets=60511"
-        );
-        assert_eq!(
-            StatsSnapshot::default().audio_receive_summary(),
-            " audio streams=0 [] transport in packets=0"
-        );
+/// The level of one audio stream or source over the interval between two report
+/// samples.
+///
+/// `audioLevel` is the level of the last few milliseconds: in a speech pause it is 0
+/// even when the microphone works. `totalAudioEnergy` adds up `audioLevel²` times
+/// the duration of every captured frame, so the root of the energy gained divided by
+/// the duration gained is the RMS level of the whole interval (WebRTC stats spec,
+/// RTCAudioSourceStats). On the same 0..1 scale as `audioLevel`.
+#[derive(Debug, Default)]
+pub(super) struct IntervalLevel {
+    last: Option<SourceEnergy>,
+}
+
+impl IntervalLevel {
+    /// The RMS level since the last call, or `snapshot` when there is no earlier
+    /// reading to compare or the counters did not grow (stats missing, source restarted).
+    #[cfg(test)]
+    fn level(&mut self, now: Option<SourceEnergy>, snapshot: f64) -> f64 {
+        self.rms(now).unwrap_or(snapshot)
+    }
+
+    fn rms(&mut self, now: Option<SourceEnergy>) -> Option<f64> {
+        let before = std::mem::replace(&mut self.last, now);
+        let (before, now) = (before?, now?);
+        let energy = now.energy - before.energy;
+        let duration = now.duration - before.duration;
+        // Written so NaN fails the test too: every comparison with NaN is false.
+        let usable = duration > 0.0 && duration.is_finite() && energy >= 0.0 && energy.is_finite();
+        if !usable {
+            return None;
+        }
+        Some((energy / duration).sqrt().clamp(0.0, 1.0))
+    }
+}
+
+/// The send or receive level over the interval between two report samples: the
+/// [`IntervalLevel`] of each local audio source or inbound audio stream, the loudest
+/// one counts, as `local_level` and `audio_level` of the snapshot take the loudest
+/// too. Summing them would let a silent one of the same duration lower the level of
+/// the one that carries speech to about 0.71 of it (the root of one half).
+#[derive(Debug, Default)]
+pub(super) struct StreamLevels {
+    streams: std::collections::HashMap<String, IntervalLevel>,
+}
+
+impl StreamLevels {
+    /// The loudest RMS level since the last call, or `snapshot` when no stream has
+    /// a usable interval (first reading, stats missing, counters restarted).
+    pub(super) fn level(&mut self, now: &[(String, SourceEnergy)], snapshot: f64) -> f64 {
+        self.streams
+            .retain(|id, _| now.iter().any(|(stream, _)| stream == id));
+        now.iter()
+            .filter_map(|(id, energy)| {
+                self.streams
+                    .entry(id.clone())
+                    .or_default()
+                    .rms(Some(*energy))
+            })
+            .reduce(f64::max)
+            .unwrap_or(snapshot)
     }
 }
 
@@ -117,9 +170,23 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
                     .push(inbound.received.packets_received);
                 snapshot.inbound_bytes += inbound.inbound.bytes_received;
                 snapshot.audio_level = snapshot.audio_level.max(inbound.inbound.audio_level);
+                snapshot.inbound_energy.push((
+                    inbound.rtc.id.clone(),
+                    SourceEnergy {
+                        energy: inbound.inbound.total_audio_energy,
+                        duration: inbound.inbound.total_samples_duration,
+                    },
+                ));
             }
             RtcStats::MediaSource(source) if source.source.kind == "audio" => {
                 snapshot.local_level = snapshot.local_level.max(source.audio.audio_level);
+                snapshot.local_energy.push((
+                    source.rtc.id.clone(),
+                    SourceEnergy {
+                        energy: source.audio.total_audio_energy,
+                        duration: source.audio.total_samples_duration,
+                    },
+                ));
                 snapshot.source_levels.push(format!(
                     "{}={:.3}",
                     source.source.track_identifier, source.audio.audio_level
@@ -248,4 +315,144 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
         }
     }
     snapshot
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IntervalLevel, SourceEnergy, StatsSnapshot, StreamLevels};
+
+    fn reading(energy: f64, duration: f64) -> Option<SourceEnergy> {
+        Some(SourceEnergy { energy, duration })
+    }
+
+    #[test]
+    fn the_level_covers_the_whole_interval_not_the_last_moment() {
+        let mut level = IntervalLevel::default();
+        assert_eq!(level.level(reading(0.0, 0.0), 0.0), 0.0);
+        // Two seconds: one at level 0.2, one silent. The moment of the sample is silent.
+        let rms = level.level(reading(0.2 * 0.2, 2.0), 0.0);
+        assert!((rms - (0.02_f64).sqrt()).abs() < 1e-9, "{rms}");
+        assert!(rms > 0.1);
+    }
+
+    #[test]
+    fn a_silent_interval_reads_zero() {
+        let mut level = IntervalLevel::default();
+        level.level(reading(0.5, 10.0), 0.3);
+        assert_eq!(level.level(reading(0.5, 12.0), 0.3), 0.0);
+    }
+
+    #[test]
+    fn without_a_usable_interval_the_snapshot_stays() {
+        let mut level = IntervalLevel::default();
+        assert_eq!(level.level(reading(1.0, 4.0), 0.25), 0.25, "first reading");
+        assert_eq!(level.level(None, 0.5), 0.5, "stats missing");
+        assert_eq!(level.level(reading(1.0, 4.0), 0.125), 0.125, "after a gap");
+        assert_eq!(
+            level.level(reading(1.0, 4.0), 0.0625),
+            0.0625,
+            "no time passed"
+        );
+        assert_eq!(
+            level.level(reading(0.1, 6.0), 0.75),
+            0.75,
+            "counters restarted"
+        );
+        let rms = level.level(reading(0.1 + 2.0 * 0.09, 8.0), 0.0);
+        assert!((rms - 0.3).abs() < 1e-9, "{rms}");
+    }
+
+    #[test]
+    fn counters_that_are_not_numbers_keep_the_snapshot() {
+        let mut level = IntervalLevel::default();
+        level.level(reading(0.0, 0.0), 0.0);
+        assert_eq!(level.level(reading(0.5, f64::NAN), 0.25), 0.25, "duration");
+        let mut level = IntervalLevel::default();
+        level.level(reading(0.0, 0.0), 0.0);
+        assert_eq!(level.level(reading(f64::NAN, 2.0), 0.25), 0.25, "energy");
+        let mut level = IntervalLevel::default();
+        level.level(reading(0.0, 0.0), 0.0);
+        assert_eq!(
+            level.level(reading(0.5, f64::INFINITY), 0.25),
+            0.25,
+            "endless duration"
+        );
+    }
+
+    fn streams(readings: &[(&str, f64, f64)]) -> Vec<(String, SourceEnergy)> {
+        readings
+            .iter()
+            .map(|&(id, energy, duration)| (id.to_owned(), SourceEnergy { energy, duration }))
+            .collect()
+    }
+
+    #[test]
+    fn the_receive_level_is_the_loudest_stream_over_the_interval() {
+        let mut level = StreamLevels::default();
+        let first = streams(&[("a", 0.0, 0.0), ("b", 0.0, 0.0)]);
+        assert_eq!(level.level(&first, 0.0), 0.0);
+        // Stream a spoke at 0.2 for one of two seconds, b stayed silent; the moment is silent.
+        let rms = level.level(&streams(&[("a", 0.2 * 0.2, 2.0), ("b", 0.0, 2.0)]), 0.0);
+        assert!((rms - (0.02_f64).sqrt()).abs() < 1e-9, "{rms}");
+    }
+
+    #[test]
+    fn a_silent_second_source_does_not_lower_the_send_level() {
+        let mut level = StreamLevels::default();
+        level.level(&streams(&[("mic", 0.0, 0.0), ("idle", 0.0, 0.0)]), 0.0);
+        let rms = level.level(
+            &streams(&[("mic", 0.3 * 0.3 * 2.0, 2.0), ("idle", 0.0, 2.0)]),
+            0.0,
+        );
+        assert!((rms - 0.3).abs() < 1e-9, "{rms}");
+    }
+
+    #[test]
+    fn without_a_usable_receive_interval_the_snapshot_stays() {
+        let mut level = StreamLevels::default();
+        assert_eq!(
+            level.level(&streams(&[("a", 1.0, 4.0)]), 0.25),
+            0.25,
+            "first"
+        );
+        assert_eq!(level.level(&[], 0.5), 0.5, "no inbound audio");
+        assert_eq!(
+            level.level(&streams(&[("a", 1.0, 4.0)]), 0.125),
+            0.125,
+            "after a gap"
+        );
+        assert_eq!(
+            level.level(&streams(&[("a", 1.0, 4.0)]), 0.0625),
+            0.0625,
+            "no time passed"
+        );
+        assert_eq!(
+            level.level(&streams(&[("a", 0.1, 6.0)]), 0.75),
+            0.75,
+            "restarted"
+        );
+        // A new stream has no earlier reading; the one with an interval counts.
+        let rms = level.level(
+            &streams(&[("a", 0.1 + 2.0 * 0.09, 8.0), ("c", 5.0, 1.0)]),
+            0.0,
+        );
+        assert!((rms - 0.3).abs() < 1e-9, "{rms}");
+    }
+
+    #[test]
+    fn the_audio_receive_summary_counts_streams_and_transport_packets() {
+        let snapshot = StatsSnapshot {
+            inbound_audio_streams: vec![15038, 12],
+            transport_packets_received: 60511,
+            ..StatsSnapshot::default()
+        };
+        assert_eq!(
+            snapshot.audio_receive_summary(),
+            " audio streams=2 [15038, 12] transport in packets=60511"
+        );
+        assert_eq!(
+            StatsSnapshot::default().audio_receive_summary(),
+            " audio streams=0 [] transport in packets=0"
+        );
+    }
 }

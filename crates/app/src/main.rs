@@ -346,7 +346,13 @@ fn main() {
         .with_assets(app_base::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            cx.on_app_quit(|_| {
+            cx.on_app_quit(|cx| {
+                // The process ends after this: a call report still waiting for its
+                // diagnostics or for the writer task is written now, or it is lost.
+                if let Some(state) = cx.try_global::<crate::app_state::AppHandle>() {
+                    let state = state.0.clone();
+                    state.update(cx, |state, _| state.write_call_reports_on_quit());
+                }
                 // On macOS `run` never returns (NSApp terminates the process), so the
                 // cleanup after it never runs. Stop the managed Chrome here instead.
                 #[cfg(target_os = "macos")]

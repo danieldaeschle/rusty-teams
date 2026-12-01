@@ -1,6 +1,11 @@
 use std::fmt::Write;
 
+use calling::diagnostics::STATS_SAMPLE_SECONDS;
+
 use super::document::{FeatureInfo, Range, Report, SdpInfo};
+
+/// Metrics the engine reports as the RMS level over one sample interval.
+const INTERVAL_LEVELS: [&str; 2] = ["audio_in_level", "audio_out_level"];
 
 const SUMMARY_METRICS: [(&str, &str); 14] = [
     ("audio_in_packets", "Audio in, packets"),
@@ -113,15 +118,20 @@ fn write_problems(text: &mut String, report: &Report) {
 fn write_stats(text: &mut String, report: &Report) {
     let _ = writeln!(
         text,
-        "\n## Stats ({} samples, every 2 s)\n",
+        "\n## Stats ({} samples, every {STATS_SAMPLE_SECONDS} s)\n",
         report.stats.samples
     );
     let _ = writeln!(text, "| Metric | Min | Max | Last |\n|---|---|---|---|");
     for (name, label) in SUMMARY_METRICS {
         if let Some(Range { min, max, last }) = report.stats.metrics.get(name) {
+            let unit = if INTERVAL_LEVELS.contains(&name) {
+                format!(" (RMS per {STATS_SAMPLE_SECONDS} s)")
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 text,
-                "| {label} | {} | {} | {} |",
+                "| {label}{unit} | {} | {} | {} |",
                 number(*min),
                 number(*max),
                 number(*last)
