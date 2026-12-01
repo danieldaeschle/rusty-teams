@@ -84,6 +84,8 @@ pub(super) async fn promote_escalation(
         }
         let old = std::mem::replace(&mut s.current, pending.session);
         old.peer.close();
+        s.restart_requested = false;
+        s.restart_attempted = false;
         s.reconnect_deadline = None;
         if s.callee_gate.media_connected() {
             advance(state, CallSignal::MediaConnected, control);
@@ -454,25 +456,24 @@ pub(super) async fn on_callback(
             {
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
-                let applied = match pending.change {
-                    Change::Hold(_) => {
-                        apply_hold_answer(
-                            &s.current.peer,
-                            &answer.sdp,
-                            &pending.signaled,
-                            &pending.browser_offer,
-                        )
-                        .await
-                    }
-                    Change::Camera(_) | Change::Share(_) => {
-                        apply_answer(
-                            &s.current.peer,
-                            &answer.sdp,
-                            &pending.signaled,
-                            &pending.browser_offer,
-                        )
-                        .await
-                    }
+                let applied = if matches!(pending.change, Change::Hold(_))
+                    || (pending.change == Change::IceRestart && s.local_hold)
+                {
+                    apply_hold_answer(
+                        &s.current.peer,
+                        &answer.sdp,
+                        &pending.signaled,
+                        &pending.browser_offer,
+                    )
+                    .await
+                } else {
+                    apply_answer(
+                        &s.current.peer,
+                        &answer.sdp,
+                        &pending.signaled,
+                        &pending.browser_offer,
+                    )
+                    .await
                 };
                 match applied {
                     Ok(()) => {
@@ -525,10 +526,13 @@ pub(super) async fn on_callback(
                                 clear_share(control);
                                 control.send(CallUpdate::Notice(SHARE_REFUSED_NOTICE.into()));
                             }
-                            Change::Share(_) => {}
+                            Change::Share(_) | Change::IceRestart => {}
                         }
                         if answer.from_mixer {
                             s.media_links.extend(answer.links.clone());
+                            if pending.change == Change::IceRestart {
+                                return Ok(DriveStep::Stay);
+                            }
                             let wants_video = !s.local_hold
                                 && (s.local_video.camera_on() || s.local_video.sharing());
                             let upgrade = wants_video
@@ -1402,6 +1406,11 @@ pub(super) async fn on_peer_event(
             timeline.record("PeerConnection state", format!("{connection:?}"));
             match connection {
                 PeerConnectionState::Connected => {
+                    if s.restart_attempted {
+                        timeline.record("ICE restart", "peer reconnected");
+                    }
+                    s.restart_requested = false;
+                    s.restart_attempted = false;
                     s.reconnect_deadline = None;
                     if s.callee_gate.media_connected() {
                         advance(state, CallSignal::MediaConnected, control);
@@ -1418,12 +1427,19 @@ pub(super) async fn on_peer_event(
                     }
                 }
                 // Planned mixer escalation: ignore old-peer death while the new peer is pending.
-                PeerConnectionState::Disconnected | PeerConnectionState::Failed
-                    if s.next.is_some() => {}
+                PeerConnectionState::Disconnected if s.next.is_some() => {}
+                PeerConnectionState::Failed if s.next.is_some() && state.started_at().is_none() => {
+                }
                 PeerConnectionState::Disconnected => {
                     if advance(state, CallSignal::MediaDisconnected, control) {
                         s.reconnect_deadline = Some(Instant::now() + options.reconnect_window);
                     }
+                }
+                PeerConnectionState::Failed if state.started_at().is_some() => {
+                    advance(state, CallSignal::MediaDisconnected, control);
+                    s.reconnect_deadline
+                        .get_or_insert_with(|| Instant::now() + options.reconnect_window);
+                    s.restart_requested = !s.restart_attempted;
                 }
                 PeerConnectionState::Failed => {
                     advance(state, CallSignal::MediaFailed, control);

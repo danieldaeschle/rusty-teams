@@ -452,6 +452,16 @@ pub(super) async fn on_glare(
     report: &mut CallReport,
 ) -> Result<DriveStep> {
     let resend = s.glare_resend.take();
+    if resend
+        .as_ref()
+        .is_some_and(|offer| offer.change == Change::IceRestart)
+    {
+        // Only retry glare on the failed leg, within its original recovery window.
+        if s.restart_attempted && s.reconnect_deadline.is_some() {
+            s.restart_requested = true;
+        }
+        return Ok(DriveStep::Stay);
+    }
     if let Some(resend) = resend
         .as_ref()
         .filter(|_| s.same_peer.is_some() || s.next.is_some())
@@ -461,7 +471,7 @@ pub(super) async fn on_glare(
     } else if let Some(resend) = resend.as_ref().filter(|resend| {
         s.layout == Layout::OneToOne
             && s.negotiator.path() == MediaPath::Mixer
-            && !matches!(resend.change, Change::Hold(_))
+            && matches!(resend.change, Change::Camera(_) | Change::Share(_))
     }) {
         if s.negotiator.begin_conference_upgrade() {
             let pending = escalate(
@@ -629,4 +639,56 @@ pub(super) async fn on_keep_alive(
     });
 
     Ok(DriveStep::Stay)
+}
+
+pub(super) async fn restart_ice(
+    s: &mut DriveState,
+    state: &mut CallState,
+    control: &CallControl,
+    timeline: &Timeline,
+) -> DriveStep {
+    s.restart_requested = false;
+    s.restart_attempted = true;
+    s.current.gathered.restart(&s.current.peer);
+    timeline.record(
+        "ICE restart",
+        "requesting a new transport on the current media leg",
+    );
+    let restart = offer_same_peer(
+        &s.current.peer,
+        &s.current.gathered,
+        s.local_video.share_mid(),
+        &s.layout_plan,
+        s.layout,
+        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+        s.local_hold,
+        s.local_video.camera_on(),
+        s.local_video.sharing(),
+        &s.remote,
+        &s.links,
+        &s.media_leg_id,
+        &s.media_links,
+        &mut s.negotiator,
+    );
+    let deadline = s
+        .reconnect_deadline
+        .expect("reconnecting call has a deadline");
+    match tokio::time::timeout_at(deadline, restart).await {
+        Err(_) => {
+            advance(state, CallSignal::ReconnectTimedOut, control);
+            return DriveStep::Stop;
+        }
+        Ok(Ok((browser_offer, signaled, reply_tags))) => {
+            s.same_peer = Some(SamePeerOffer {
+                browser_offer,
+                signaled,
+                change: Change::IceRestart,
+                reply_tags,
+            });
+            s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
+            s.same_peer_grace_until = None;
+        }
+        Ok(Err(error)) => timeline.record("ICE restart offer failed", error.to_string()),
+    }
+    DriveStep::Stay
 }

@@ -631,7 +631,7 @@ pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control:
                 "",
             )));
         }
-        Change::Share(false) => {}
+        Change::Share(false) | Change::IceRestart => {}
         Change::Hold(_) => control.send(CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())),
     }
 }
