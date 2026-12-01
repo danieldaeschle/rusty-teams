@@ -922,16 +922,7 @@ impl CallModel {
     }
 
     pub fn strip_tiles(&self) -> Vec<&Tile> {
-        let mut tiles = self.visible_tiles();
-        tiles.sort_by_key(|tile| {
-            (
-                !self.is_pinned(&tile.mri),
-                tile.hand.is_none(),
-                tile.hand.unwrap_or(0),
-                !self.tile_speaking(tile),
-            )
-        });
-        tiles
+        self.visible_tiles()
     }
 
     pub fn has_content(&self) -> bool {
@@ -970,7 +961,7 @@ impl CallModel {
             .count()
     }
 
-    fn layout_members(&self) -> Vec<&Tile> {
+    pub fn layout_members(&self) -> Vec<&Tile> {
         let mut tiles: Vec<&Tile> = self
             .visible_tiles()
             .into_iter()
@@ -1727,7 +1718,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_label_names_the_sharer_and_the_strip_puts_the_speaker_first() {
+    fn the_stage_label_names_the_sharer_and_speaking_keeps_strip_positions() {
         let mut model = meeting_with_me();
         model.apply(CallUpdate::Roster(vec![
             entry("8:orgid:a", "Ana", false, false),
@@ -1745,7 +1736,7 @@ mod tests {
             .iter()
             .map(|tile| tile.name.as_str())
             .collect();
-        assert_eq!(names, vec!["Bo", "Ana"]);
+        assert_eq!(names, vec!["Ana", "Bo"]);
         model.apply(CallUpdate::ScreenShare(None));
         assert_eq!(model.sharing_label(), None);
     }

@@ -1,7 +1,7 @@
 use calling::{TileDetail, VideoWant};
 
 use crate::model::{ActiveCall, CallModel, Focus, Tile};
-use crate::stage_layout::{FILMSTRIP_MAX, Filmstrip, filmstrip, gallery_page_range, gallery_pages};
+use crate::stage_layout::{Filmstrip, filmstrip, gallery_page_range, gallery_pages};
 use crate::view_settings::CallLayout;
 
 pub const TILE_GAP: f32 = 20.;
@@ -49,8 +49,8 @@ pub struct SpeakerSplit<'a> {
 pub fn speaker_split(model: &CallModel, stage: (f32, f32)) -> SpeakerSplit<'_> {
     let focus = model.speaker_focus();
     let focus_mri = focus.as_ref().map(|focus| focus.mri.as_str());
-    let mut others: Vec<&Tile> = model
-        .layout_tiles()
+    let others: Vec<&Tile> = model
+        .layout_members()
         .into_iter()
         .filter(|tile| Some(tile.mri.as_str()) != focus_mri)
         .collect();
@@ -62,9 +62,6 @@ pub fn speaker_split(model: &CallModel, stage: (f32, f32)) -> SpeakerSplit<'_> {
         TILE_GAP,
         FILMSTRIP_TILE_MAX,
     );
-    if plan.overflow.shown < FILMSTRIP_MAX.min(others.len()) {
-        others.sort_by_key(|tile| !model.is_recent_speaker(&tile.mri));
-    }
     SpeakerSplit {
         focus,
         others,

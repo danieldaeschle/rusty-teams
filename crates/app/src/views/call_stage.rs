@@ -73,8 +73,8 @@ fn picture(image: Option<Arc<RenderImage>>, stage: &ShareStage) -> AnyElement {
         .absolute()
         .left(px(offset_x))
         .top(px(offset_y))
-        .w(px(size.0 * zoom))
-        .h(px(size.1 * zoom))
+        .w(relative(zoom))
+        .h(relative(zoom))
         .child(
             img(ImageSource::Render(image))
                 .size_full()

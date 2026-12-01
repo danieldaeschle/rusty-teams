@@ -77,7 +77,11 @@ impl AppState {
     }
 
     pub fn pop_out_stage(&mut self, cx: &mut Context<Self>) {
-        self.change_share_stage(cx, |stage| stage.popped = true);
+        self.change_share_stage(cx, |stage| {
+            stage.view.reset();
+            stage.pan_from = None;
+            stage.popped = true;
+        });
     }
 
     pub fn return_stage_from_pop_out(&mut self, cx: &mut Context<Self>) {

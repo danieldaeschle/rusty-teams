@@ -14,12 +14,18 @@ const KEY_CONTEXT: &str = "SharePopOut";
 pub struct SharePopOutView {
     app: Entity<AppState>,
     focus: FocusHandle,
+    pending_fit: Option<((f32, f32), Size<Pixels>)>,
     _app_subscription: Subscription,
     _media_subscription: Option<Subscription>,
 }
 
 impl SharePopOutView {
-    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app: Entity<AppState>,
+        fit_limit: Option<(f32, f32)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let app_subscription = cx.observe(&app, |_, _, cx| cx.notify());
         let media_subscription = app
             .read(cx)
@@ -36,6 +42,7 @@ impl SharePopOutView {
         SharePopOutView {
             app,
             focus,
+            pending_fit: fit_limit.map(|limit| (limit, window.viewport_size())),
             _app_subscription: app_subscription,
             _media_subscription: media_subscription,
         }
@@ -51,8 +58,24 @@ pub fn zoom_listener<A: Action>(
 }
 
 impl Render for SharePopOutView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.app.read(cx);
+        if let Some((limit, original)) = self.pending_fit {
+            if window.viewport_size() != original {
+                self.pending_fit = None;
+            } else if let Some(frame) = state.call.as_ref().and_then(|call| {
+                call.pictures
+                    .live(&calling::VideoKey::Screen, std::time::Instant::now())
+            }) {
+                self.pending_fit = None;
+                let pixels = frame.size(0);
+                let (w, h) = crate::call::contain_size(
+                    limit,
+                    (pixels.width.0 as f32, pixels.height.0 as f32),
+                );
+                window.resize(size(px(w), px(h)));
+            }
+        }
         v_flex()
             .id("share-pop-out")
             .key_context(KEY_CONTEXT)

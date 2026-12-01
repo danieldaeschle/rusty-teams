@@ -641,10 +641,35 @@ impl CallWindows {
         self.pop_out_opening = true;
         let controller = cx.entity();
         let app = self.app.clone();
+        let source_size = app
+            .read(cx)
+            .call
+            .as_ref()
+            .and_then(|call| {
+                call.pictures
+                    .live(&calling::VideoKey::Screen, Instant::now())
+            })
+            .map(|image| {
+                let pixels = image.size(0);
+                (pixels.width.0 as f32, pixels.height.0 as f32)
+            });
+        let limit = display_work_area(cx)
+            .map(|work| {
+                (
+                    POP_OUT_SIZE
+                        .0
+                        .min((work.right - work.left) as f32 / work.scale * 0.9),
+                    POP_OUT_SIZE
+                        .1
+                        .min((work.bottom - work.top) as f32 / work.scale * 0.9),
+                )
+            })
+            .unwrap_or(POP_OUT_SIZE);
+        let (width, height) = crate::call::contain_size(limit, source_size.unwrap_or((16., 9.)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(POP_OUT_SIZE.0), px(POP_OUT_SIZE.1)),
+                size(px(width), px(height)),
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
@@ -656,7 +681,9 @@ impl CallWindows {
         // open_window draws right away, and the view reads the app entity while rendering.
         cx.defer(move |cx| {
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| SharePopOutView::new(app, window, cx))
+                cx.new(|cx| {
+                    SharePopOutView::new(app, source_size.is_none().then_some(limit), window, cx)
+                })
             });
             controller.update(cx, |this, _| {
                 this.pop_out_opening = false;
