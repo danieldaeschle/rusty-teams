@@ -114,6 +114,14 @@ async fn apply(
                 .await;
             match next {
                 UrlDialogNext::Close => handle.close(),
+                UrlDialogNext::Navigate { url, .. }
+                    if !chatsvc::cards::task_url_allowed(&dialog.valid_domains, &url) =>
+                {
+                    app_base::diagnostics::record(
+                        "task dialog: refused a url outside the app's domains",
+                    );
+                    handle.close();
+                }
                 UrlDialogNext::Navigate { url, width, height } => {
                     handle.resize(Some(width), Some(height));
                     handle.post(json!({"kind": "load", "url": url}).to_string());

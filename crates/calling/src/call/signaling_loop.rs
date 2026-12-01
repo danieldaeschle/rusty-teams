@@ -1,0 +1,1638 @@
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
+
+use super::setup::{DriveState, DriveStep};
+use super::*;
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn promote_escalation(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+) -> Result<DriveStep> {
+    let possible = video_possible(s.remote_set, s.layout, s.negotiator.path());
+    // Whatever stopped the preview also turned the button off: drop the queued start.
+    s.start_camera_pending =
+        queued_camera_holds(s.start_camera_pending, s.local_video.camera_previewing());
+    if camera_may_start(s.start_camera_pending, s.next.is_some(), possible) {
+        s.start_camera_pending = false;
+        control.defer(CallCommand::SetCamera(true));
+    }
+    if share_may_start(
+        s.share_pending.is_some(),
+        s.next.is_some(),
+        s.same_peer.is_some() || s.glare_resend.is_some(),
+        possible,
+    ) && let Some(source) = s.share_pending.take()
+    {
+        control.defer(CallCommand::StartShare(source));
+    }
+    if camera_may_start(s.portal_pending.is_some(), s.next.is_some(), possible)
+        && let Some(kind) = s.portal_pending.take()
+    {
+        control.defer(CallCommand::StartPortalShare(kind));
+    }
+    if s.next.as_ref().is_some_and(|pending| {
+        pending.connected && (pending.offered.is_some() || pending.retargeted)
+    }) && let Some(pending) = s.next.take()
+    {
+        timeline.record(
+            "escalation",
+            "new peer connection connected, old one dropped",
+        );
+        s.deferred_changes.clear();
+        s.negotiator.server_escalation_done();
+        // New mixer leg starts sequence numbers from 1 and has not heard our send capabilities yet.
+        s.send_requests = RequestFilter::default();
+        s.send_capabilities = SendCapabilityReporter::default();
+        if let Some(mid) = s.remote_direct_share.take() {
+            s.video.router().set(&mid, None);
+            control.send(CallUpdate::ScreenShare(None));
+        }
+        // Detach local senders before closing: otherwise peer.close can hang
+        // while the camera/share capture threads still feed the old track.
+        s.local_video.clear_lines();
+        replace_leg_media_links(&mut s.media_links, &pending.leg_links);
+        let leg_names = pending
+            .leg_links
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(",");
+        timeline.record(
+            "leg links",
+            if leg_names.is_empty() {
+                "none".to_owned()
+            } else {
+                leg_names
+            },
+        );
+        if let Some(url) = s.media_links.get("callLeg").cloned()
+            && s.keep_alive_link.as_deref() != Some(url.as_str())
+        {
+            s.keep_alive_link = Some(url.clone());
+            remember_call_leg(live, Some(&url));
+        }
+        if let Some(track) = pending.remote_audio {
+            s.remote_audio = Some(track.clone());
+            if options.record_remote {
+                tokio::spawn(record_track(track, recording.clone(), options.tone_hz));
+            }
+        }
+        let old = std::mem::replace(&mut s.current, pending.session);
+        old.peer.close();
+        s.reconnect_deadline = None;
+        if s.callee_gate.media_connected() {
+            advance(state, CallSignal::MediaConnected, control);
+        }
+        if let Some(audio) = &s.software_audio
+            && let Err(error) = swap_audio_track(&s.current.peer, &audio.track)
+        {
+            timeline.record("computer sound not carried over", error.to_string());
+        }
+        if s.remote_audio.is_some() {
+            sync_software_audio(
+                &s.factory,
+                options,
+                &s.input,
+                s.muted || s.local_hold,
+                s.remote_audio.clone(),
+                &s.current.peer,
+                &s.track,
+                software_wanted(
+                    s.mic_settings,
+                    s.share_sound_wanted,
+                    &s.local_video,
+                    live.audio.as_ref(),
+                ),
+                true,
+                &mut s.software_audio,
+                s.mic_settings,
+                control,
+                timeline,
+            );
+        }
+        s.offered = pending.offered;
+        let answered = pending.answered;
+        if let Some(mid) = s.direct_video_mid.take() {
+            s.video.router().set(&mid, None);
+        }
+        if let Some(media) = &s.offered {
+            s.layout = Layout::Conference;
+            s.layout_plan = media.plan.clone();
+            if let Err(error) = s.local_video.set_lines(media.video.clone()) {
+                timeline.record("video lines not attached", error.to_string());
+            }
+            tell_bound_camera(
+                &s.remote,
+                &s.media_links,
+                &s.local_video,
+                &mut s.media_description_request,
+                timeline,
+            );
+            tell_bound_share(
+                &s.remote,
+                &s.media_links,
+                &s.local_video,
+                &mut s.media_description_request,
+                timeline,
+            );
+        } else if let Some(answered) = answered {
+            // Server escalation answered on a new peer: drop the old peer's
+            // senders and bind the camera/share lines that stayed alive there.
+            s.layout = Layout::Conference;
+            s.layout_plan = answered.remote.plan();
+            match video_lines_from_answer(&s.current.peer, &answered) {
+                Some(lines) => {
+                    if let Err(error) = s.local_video.set_lines(lines) {
+                        timeline.record("video lines not attached", error.to_string());
+                    }
+                }
+                None => {
+                    s.local_video.clear_lines();
+                    timeline.record(
+                        "video lines not attached",
+                        "no transceiver for the answered camera line",
+                    );
+                }
+            }
+            negotiate_video_lines(
+                &mut s.video,
+                &s.signaling,
+                control,
+                timeline,
+                &answered.offer_sdp,
+                &answered.remote.lines,
+                true,
+                &s.media_links,
+                &s.roster,
+            );
+            tell_bound_camera(
+                &s.remote,
+                &s.media_links,
+                &s.local_video,
+                &mut s.media_description_request,
+                timeline,
+            );
+            tell_bound_share(
+                &s.remote,
+                &s.media_links,
+                &s.local_video,
+                &mut s.media_description_request,
+                timeline,
+            );
+        } else {
+            s.local_video.clear_lines();
+        }
+        s.remote_set = true;
+        if s.layout == Layout::OneToOne && s.negotiator.begin_conference_upgrade() {
+            let pending = escalate(
+                &s.factory,
+                &s.grant,
+                options,
+                outgoing_track(s.software_audio.as_ref(), &s.track),
+                &s.remote,
+                &s.links,
+                &s.media_leg_id,
+                &s.media_links,
+                &mut s.negotiator,
+                live,
+                timeline,
+            )
+            .await;
+            if pending.is_none() {
+                s.start_camera_pending = false;
+                drop_local_media(&mut s.local_video, control);
+            }
+            s.next = pending.or(s.next.take());
+        }
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_callback(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+    callback: TrouterCallback,
+) -> Result<DriveStep> {
+    match handle_callback(&callback, timeline) {
+        Ok(CallEvent::Acceptance(acceptance)) => {
+            if !acceptance.from_mixer
+                && let Some(accepted_by) = &acceptance.accepted_by
+                && s.roster.apply(&direct_roster(&[
+                    (s.own_mri.as_str(), s.participant.display_name.as_str()),
+                    (accepted_by.mri.as_str(), accepted_by.display_name.as_str()),
+                ]))
+            {
+                control.send(CallUpdate::Roster(s.roster.entries()));
+            }
+            if !acceptance.from_mixer && s.callee_gate.callee_joined() {
+                advance(state, CallSignal::MediaConnected, control);
+            }
+            let action = s
+                .negotiator
+                .on_acceptance(acceptance.from_mixer, s.layout == Layout::OneToOne);
+            match action {
+                MediaAction::ApplyAnswer | MediaAction::ApplyAnswerThenEscalate => {
+                    let Some(media) = s.offered.as_ref() else {
+                        return Ok(DriveStep::Next);
+                    };
+                    dump_sdp(options, "3-teams-answer.sdp", &acceptance.sdp);
+                    if let Ok(answer) =
+                        to_browser_answer(&acceptance.sdp, &media.signaled, &media.browser_offer)
+                    {
+                        dump_sdp(options, "4-browser-answer.sdp", &answer);
+                    }
+                    apply_answer(
+                        &s.current.peer,
+                        &acceptance.sdp,
+                        &media.signaled,
+                        &media.browser_offer,
+                    )
+                    .await
+                    .inspect_err(|error| timeline.record("answer rejected", error.to_string()))?;
+                    s.remote_set = true;
+                    s.media_links.extend(acceptance.links.clone());
+                    if s.layout == Layout::Conference {
+                        negotiate_video(
+                            &mut s.video,
+                            &s.signaling,
+                            control,
+                            timeline,
+                            &acceptance.sdp,
+                            media,
+                            acceptance.from_mixer,
+                            &s.media_links,
+                            &s.roster,
+                        );
+                    }
+                    if let Some(link) = acceptance.links.get("replacement")
+                        && s.sent_replacement
+                            .as_ref()
+                            .is_none_or(|sent| sent.participant_id.is_none())
+                    {
+                        let replacement = Replacement::of_call(link.clone());
+                        s.sent_replacement = Some(replacement.clone());
+                        control.send(CallUpdate::ReplacementLink(replacement));
+                    }
+                    if !s.callee_gate.is_waiting() {
+                        s.outgoing_deadline = None;
+                    }
+                    let directions: Vec<String> = s
+                        .current
+                        .peer
+                        .transceivers()
+                        .iter()
+                        .map(|transceiver| format!("{:?}", transceiver.current_direction()))
+                        .collect();
+                    timeline.record(
+                        "setRemoteDescription",
+                        format!("answer applied, directions {}", directions.join(",")),
+                    );
+                    if acceptance.in_lobby() {
+                        s.lobby = true;
+                        control.send(CallUpdate::Lobby(true));
+                    }
+                    s.keep_alive_link = acceptance.links.get("callLeg").cloned();
+                    remember_call_leg(live, s.keep_alive_link.as_deref());
+                    s.keep_alive_seconds = acceptance.keep_alive_seconds;
+                    s.keep_alive_at =
+                        Some(Instant::now() + keep_alive_period(s.keep_alive_seconds));
+                    if action == MediaAction::ApplyAnswerThenEscalate {
+                        let pending = escalate(
+                            &s.factory,
+                            &s.grant,
+                            options,
+                            outgoing_track(s.software_audio.as_ref(), &s.track),
+                            &s.remote,
+                            &s.links,
+                            &s.media_leg_id,
+                            &acceptance.links,
+                            &mut s.negotiator,
+                            live,
+                            timeline,
+                        )
+                        .await;
+                        s.next = pending.or(s.next.take());
+                    }
+                    let remote = s.remote.clone();
+                    let links = s.links.clone();
+                    let thread_id = s.echo_thread.clone();
+                    let echo_add_tx = s.echo_add_tx.clone();
+                    if s.is_echo {
+                        s.echo_add_pending = true;
+                    }
+                    let is_echo = s.is_echo;
+                    tokio::spawn(async move {
+                        if is_echo {
+                            let result = remote
+                                .signaling
+                                .add_echo_bot(
+                                    &remote.conversation,
+                                    &remote.participant,
+                                    thread_id.as_deref(),
+                                    &links,
+                                )
+                                .await;
+                            let ok = result.is_ok();
+                            let _ = echo_add_tx.send(result);
+                            if !ok {
+                                return;
+                            }
+                        }
+                        let _ = remote
+                            .signaling
+                            .update_endpoint_metadata(&remote.conversation, &remote.participant)
+                            .await;
+                    });
+                }
+                MediaAction::Escalate => {
+                    let pending = escalate(
+                        &s.factory,
+                        &s.grant,
+                        options,
+                        outgoing_track(s.software_audio.as_ref(), &s.track),
+                        &s.remote,
+                        &s.links,
+                        &s.media_leg_id,
+                        &acceptance.links,
+                        &mut s.negotiator,
+                        live,
+                        timeline,
+                    )
+                    .await;
+                    s.next = pending.or(s.next.take());
+                }
+                _ => {}
+            }
+        }
+        Ok(CallEvent::MediaAnswer(answer))
+            if !s.remote_set
+                && !answer.from_mixer
+                && s.same_peer.is_none()
+                && s.next.is_none()
+                && s.outgoing_deadline.is_some() =>
+        {
+            timeline.record(
+                "provisional answer",
+                if answer.no_ring_back {
+                    "no ringback"
+                } else {
+                    "ringing"
+                },
+            );
+            s.outgoing_deadline = Some(Instant::now() + OUTGOING_TIMEOUT);
+            if !answer.no_ring_back {
+                control.send(CallUpdate::Progress(Progress::Ringing));
+            }
+        }
+        Ok(CallEvent::MediaAnswer(answer))
+            if s.glare_resend.as_ref().is_some_and(|resend| {
+                !resend.reply_tags.is_empty() && answers_offer(&callback.path, &resend.reply_tags)
+            }) =>
+        {
+            if let Some(url) = answer.links.get("mediaAcknowledgement") {
+                let _ = s
+                    .remote
+                    .signaling
+                    .post_empty("POST mediaAcknowledgement", url)
+                    .await;
+            }
+            if answer.from_mixer {
+                s.negotiator.note_mixer_path();
+            }
+            if let Some(resend) = s.glare_resend.as_mut() {
+                resend.at = Instant::now();
+            }
+        }
+        Ok(CallEvent::MediaAnswer(answer)) => {
+            let belongs = s
+                .same_peer
+                .as_ref()
+                .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags))
+                || s.next
+                    .as_ref()
+                    .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags));
+            if (s.same_peer.is_some() || s.next.is_some()) && !belongs {
+                timeline.record(
+                    "media answer ignored",
+                    "it answers an offer that is no longer pending",
+                );
+                if let Some(url) = answer.links.get("mediaAcknowledgement") {
+                    let _ = s
+                        .remote
+                        .signaling
+                        .post_empty("POST mediaAcknowledgement", url)
+                        .await;
+                }
+                return Ok(DriveStep::Next);
+            }
+            let action = s.negotiator.on_media_answer();
+            if action == MediaAction::Ignore
+                && let Some(url) = answer.links.get("mediaAcknowledgement")
+            {
+                let _ = s
+                    .remote
+                    .signaling
+                    .post_empty("POST mediaAcknowledgement", url)
+                    .await;
+            }
+            if action == MediaAction::ApplyOnSamePeer
+                && let Some(pending) = s.same_peer.take()
+            {
+                s.same_peer_deadline = None;
+                s.same_peer_grace_until = None;
+                let applied = match pending.change {
+                    Change::Hold(_) => {
+                        apply_hold_answer(
+                            &s.current.peer,
+                            &answer.sdp,
+                            &pending.signaled,
+                            &pending.browser_offer,
+                        )
+                        .await
+                    }
+                    Change::Camera(_) | Change::Share(_) => {
+                        apply_answer(
+                            &s.current.peer,
+                            &answer.sdp,
+                            &pending.signaled,
+                            &pending.browser_offer,
+                        )
+                        .await
+                    }
+                };
+                match applied {
+                    Ok(()) => {
+                        if let Some(url) = answer.links.get("mediaAcknowledgement") {
+                            let _ = s
+                                .remote
+                                .signaling
+                                .post_empty("POST mediaAcknowledgement", url)
+                                .await;
+                        }
+                        match pending.change {
+                            Change::Hold(hold) => {
+                                s.local_hold = hold;
+                                silence_for_hold(
+                                    s.local_hold,
+                                    s.muted,
+                                    live.audio.as_ref(),
+                                    s.software_audio.as_ref(),
+                                );
+                                control.send(CallUpdate::Hold(HoldState::from_flags(
+                                    s.local_hold,
+                                    s.remote_hold,
+                                )));
+                            }
+                            Change::Camera(on) => control.send(CallUpdate::Camera(on)),
+                            Change::Share(true)
+                                if !answer.from_mixer && !s.local_video.share_sending() =>
+                            {
+                                s.local_video.stop_share();
+                                sync_software_audio(
+                                    &s.factory,
+                                    options,
+                                    &s.input,
+                                    s.muted || s.local_hold,
+                                    s.remote_audio.clone(),
+                                    &s.current.peer,
+                                    &s.track,
+                                    software_wanted(
+                                        s.mic_settings,
+                                        s.share_sound_wanted,
+                                        &s.local_video,
+                                        live.audio.as_ref(),
+                                    ),
+                                    false,
+                                    &mut s.software_audio,
+                                    s.mic_settings,
+                                    control,
+                                    timeline,
+                                );
+                                clear_share(control);
+                                control.send(CallUpdate::Notice(SHARE_REFUSED_NOTICE.into()));
+                            }
+                            Change::Share(_) => {}
+                        }
+                        if answer.from_mixer {
+                            s.media_links.extend(answer.links.clone());
+                            let wants_video = !s.local_hold
+                                && (s.local_video.camera_on() || s.local_video.share_live());
+                            let upgrade = wants_video
+                                && (s.negotiator.escalate_after_mixer_answer()
+                                    || (s.layout == Layout::OneToOne
+                                        && s.next.is_none()
+                                        && s.negotiator.begin_conference_upgrade()));
+                            if !wants_video {
+                                s.negotiator.note_mixer_path();
+                            } else if upgrade {
+                                let pending = escalate(
+                                    &s.factory,
+                                    &s.grant,
+                                    options,
+                                    outgoing_track(s.software_audio.as_ref(), &s.track),
+                                    &s.remote,
+                                    &s.links,
+                                    &s.media_leg_id,
+                                    &s.media_links,
+                                    &mut s.negotiator,
+                                    live,
+                                    timeline,
+                                )
+                                .await;
+                                if pending.is_none() {
+                                    s.start_camera_pending = false;
+                                    drop_local_media(&mut s.local_video, control);
+                                }
+                                s.next = pending.or(s.next.take());
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        timeline.record("same-peer answer rejected", error.to_string());
+                        undo_change(pending.change, &mut s.local_video, control);
+                    }
+                }
+            }
+            if action == MediaAction::ApplyOnNewPeer {
+                let applied = match s
+                    .next
+                    .as_ref()
+                    .and_then(|pending| Some((pending, pending.offered.as_ref()?)))
+                {
+                    Some((pending, media)) => {
+                        apply_answer(
+                            &pending.session.peer,
+                            &answer.sdp,
+                            &media.signaled,
+                            &media.browser_offer,
+                        )
+                        .await
+                    }
+                    None => Err(Error::Webrtc(
+                        "no pending peer connection for the answer".into(),
+                    )),
+                };
+                match applied {
+                    Ok(()) => {
+                        if let Some(pending) = s.next.as_mut() {
+                            pending.leg_links.extend(answer.links.clone());
+                        }
+                        if let Some(media) =
+                            s.next.as_ref().and_then(|pending| pending.offered.as_ref())
+                        {
+                            s.media_links.extend(answer.links.clone());
+                            negotiate_video(
+                                &mut s.video,
+                                &s.signaling,
+                                control,
+                                timeline,
+                                &answer.sdp,
+                                media,
+                                true,
+                                &s.media_links,
+                                &s.roster,
+                            );
+                        }
+                        if let Some(url) = answer.links.get("mediaAcknowledgement") {
+                            let _ = s
+                                .remote
+                                .signaling
+                                .post_empty("POST mediaAcknowledgement", url)
+                                .await;
+                        }
+                    }
+                    Err(error) => {
+                        s.negotiator.escalation_failed();
+                        if let Some(pending) = s.next.take() {
+                            pending.session.peer.close();
+                        }
+                        if s.layout == Layout::OneToOne {
+                            s.start_camera_pending = false;
+                            drop_local_media(&mut s.local_video, control);
+                            // Its capture is gone: starting it later would capture
+                            // without the picker.
+                            s.share_pending = None;
+                        }
+                        timeline.record("escalation answer rejected", error.to_string());
+                    }
+                }
+            }
+        }
+        Ok(CallEvent::MediaRenegotiation(renegotiation)) => {
+            if !renegotiation.escalation
+                && !renegotiation.new_offer
+                && let Some(pending) = s.same_peer.take()
+            {
+                s.same_peer_deadline = None;
+                s.same_peer_grace_until = None;
+                s.negotiator.same_peer_offer_failed();
+                rollback_offer(&s.current.peer).await;
+                timeline.record(
+                    "glare",
+                    "the remote offer is answered first, ours goes out again after",
+                );
+                s.glare_resend = Some(GlareResend {
+                    change: pending.change,
+                    reply_tags: pending.reply_tags,
+                    at: Instant::now() + GLARE_RESEND_LIMIT,
+                });
+            }
+            let action = s
+                .negotiator
+                .on_renegotiation(renegotiation.new_offer, renegotiation.escalation);
+            let rejection_link = renegotiation.links.get("rejection").cloned();
+            let result = match action {
+                MediaAction::AnswerOnNewPeer => {
+                    if let Some(pending) = s.same_peer.take() {
+                        s.same_peer_deadline = None;
+                        s.same_peer_grace_until = None;
+                        timeline.record("same-peer offer", "superseded by the escalation offer");
+                        rollback_offer(&s.current.peer).await;
+                        defer_to_new_peer(
+                            pending.change,
+                            &mut s.deferred_changes,
+                            &mut s.local_video,
+                            control,
+                        );
+                    }
+                    if let Some(resend) = s.glare_resend.take() {
+                        defer_to_new_peer(
+                            resend.change,
+                            &mut s.deferred_changes,
+                            &mut s.local_video,
+                            control,
+                        );
+                    }
+                    let camera_track = s.local_video.camera_track();
+                    let share_track = s.local_video.share_track();
+                    match answer_on_new_peer(
+                        &s.factory,
+                        &s.grant,
+                        options,
+                        outgoing_track(s.software_audio.as_ref(), &s.track),
+                        &renegotiation.sdp,
+                        s.local_video.camera_on(),
+                        s.local_video.camera_on().then_some(&camera_track),
+                        s.local_video.share_live().then_some(&share_track),
+                    )
+                    .await
+                    {
+                        Ok((session, answered)) => {
+                            timeline.record_sdp("local answer", &answered.answer_sdp);
+                            live.peers.push(session.peer.clone());
+                            let sent = send_media_answer(
+                                &s.remote,
+                                &s.links,
+                                &renegotiation.links,
+                                &answered,
+                                &s.media_leg_id,
+                            )
+                            .await;
+                            if let Some(replaced) = s.next.take() {
+                                replaced.session.peer.close();
+                            }
+                            let mut leg_links = renegotiation.links.clone();
+                            if let Ok((extra, keys)) = &sent {
+                                absorb_answered_links(&mut leg_links, extra, timeline, keys);
+                            }
+                            s.next = Some(NextPeer {
+                                session,
+                                offered: None,
+                                answered: Some(answered),
+                                leg_links,
+                                remote_audio: None,
+                                reply_tags: Vec::new(),
+                                deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
+                                connected: false,
+                                retargeted: false,
+                            });
+                            sent.map(|_| ())
+                        }
+                        Err(error) => {
+                            if s.next.is_none() {
+                                s.negotiator.server_escalation_failed();
+                            }
+                            for change in s.deferred_changes.drain(..) {
+                                undo_change(change, &mut s.local_video, control);
+                            }
+                            if let Some(url) = &rejection_link {
+                                let _ = s
+                                    .remote
+                                    .signaling
+                                    .reject_renegotiation(
+                                        url,
+                                        &s.remote.participant,
+                                        s.links.call_id(),
+                                        NegotiationFailure::AnswerError,
+                                    )
+                                    .await;
+                            }
+                            Err(error)
+                        }
+                    }
+                }
+                MediaAction::AnswerOnSamePeer => {
+                    // After a server escalation the follow-up offer matches the
+                    // pending peer's m-line order: never answer it on the old peer.
+                    let on_pending = s
+                        .next
+                        .as_ref()
+                        .is_some_and(|pending| pending.answered.is_some());
+                    let peer = if on_pending {
+                        &s.next.as_ref().unwrap().session.peer
+                    } else {
+                        &s.current.peer
+                    };
+                    let camera_track = s.local_video.camera_track();
+                    let share_track = s.local_video.share_track();
+                    let video_answer = if s.local_video.camera_on() {
+                        AnswerVideo::Send(&camera_track)
+                    } else {
+                        AnswerVideo::Receive
+                    };
+                    let keep_slots = on_pending || s.layout == Layout::Conference;
+                    let gathered = (!on_pending
+                        && s.layout == Layout::OneToOne
+                        && s.negotiator.path() == MediaPath::Direct)
+                        .then_some(&s.current.gathered);
+                    match answer_offer_with(
+                        peer,
+                        None,
+                        &renegotiation.sdp,
+                        video_answer,
+                        s.local_video
+                            .share_live()
+                            .then(|| s.local_video.share_mid())
+                            .flatten(),
+                        s.local_video.share_live().then_some(&share_track),
+                        s.local_video.camera_on(),
+                        gathered,
+                        keep_slots,
+                        keep_slots,
+                        s.local_hold,
+                    )
+                    .await
+                    {
+                        Ok(answered) => {
+                            timeline.record_sdp("local answer", &answered.answer_sdp);
+                            if on_pending {
+                                if let Some(pending) = s.next.as_mut() {
+                                    pending.leg_links.extend(renegotiation.links.clone());
+                                }
+                            } else {
+                                s.media_links.extend(renegotiation.links.clone());
+                            }
+                            let sent = send_media_answer(
+                                &s.remote,
+                                &s.links,
+                                &renegotiation.links,
+                                &answered,
+                                &s.media_leg_id,
+                            )
+                            .await;
+                            if let Ok((extra, keys)) = &sent {
+                                if on_pending {
+                                    if let Some(pending) = s.next.as_mut() {
+                                        absorb_answered_links(
+                                            &mut pending.leg_links,
+                                            extra,
+                                            timeline,
+                                            keys,
+                                        );
+                                    }
+                                } else {
+                                    absorb_answered_links(
+                                        &mut s.media_links,
+                                        extra,
+                                        timeline,
+                                        keys,
+                                    );
+                                }
+                            }
+                            for mid in answered.remote.plan().screen_share_mids {
+                                if !s.layout_plan.screen_share_mids.contains(&mid) {
+                                    s.layout_plan.screen_share_mids.push(mid);
+                                }
+                            }
+                            if on_pending {
+                                if let Some(pending) = s.next.as_mut() {
+                                    pending.answered = Some(answered);
+                                }
+                            } else if s.layout == Layout::Conference {
+                                negotiate_video_lines(
+                                    &mut s.video,
+                                    &s.signaling,
+                                    control,
+                                    timeline,
+                                    &answered.offer_sdp,
+                                    &answered.remote.lines,
+                                    true,
+                                    &s.media_links,
+                                    &s.roster,
+                                );
+                            } else if s.layout == Layout::OneToOne {
+                                if let Some((mid, camera)) = moved_camera_line(
+                                    &s.current.peer,
+                                    s.direct_video_mid.as_deref(),
+                                    answered.camera_mid.as_deref(),
+                                ) {
+                                    let share = s.local_video.share_mid().and_then(|share| {
+                                        peer_transceiver(&s.current.peer, &share)
+                                    });
+                                    if let Some(old) = &s.direct_video_mid {
+                                        let key = s.video.router().key_for(old);
+                                        s.video.router().set(old, None);
+                                        s.video.router().set(&mid, key);
+                                    }
+                                    s.direct_video_mid = Some(mid);
+                                    if let Err(error) =
+                                        s.local_video.set_lines(VideoLines { camera, share })
+                                    {
+                                        timeline
+                                            .record("video lines not attached", error.to_string());
+                                    }
+                                }
+                                if answered.receiving_share_mid != s.remote_direct_share {
+                                    if let Some(mid) = &s.remote_direct_share {
+                                        s.video.router().set(mid, None);
+                                    }
+                                    if let Some(mid) = &answered.receiving_share_mid {
+                                        s.video.router().set(mid, Some(VideoKey::Screen));
+                                    }
+                                    s.remote_direct_share = answered.receiving_share_mid.clone();
+                                    control.send(CallUpdate::ScreenShare(
+                                        s.remote_direct_share.as_ref().and(s.peer_mri.clone()),
+                                    ));
+                                }
+                                if !offer_sends_video(&renegotiation.sdp)
+                                    && let Some(key) = main_video_mid(&answered.remote)
+                                        .and_then(|mid| s.video.router().key_for(&mid))
+                                {
+                                    control.video.forget(&key);
+                                    control.send(CallUpdate::VideoStopped(key));
+                                }
+                            }
+                            let held = is_hold(&renegotiation.sdp).unwrap_or(false);
+                            if held != s.remote_hold {
+                                s.remote_hold = held;
+                                control.send(CallUpdate::Hold(HoldState::from_flags(
+                                    s.local_hold,
+                                    s.remote_hold,
+                                )));
+                            }
+                            sent.map(|_| ())
+                        }
+                        Err(error) => {
+                            if on_pending {
+                                if let Some(pending) = s.next.as_ref()
+                                    && pending.session.peer.signaling_state()
+                                        == SignalingState::HaveRemoteOffer
+                                {
+                                    rollback_remote_offer(&pending.session.peer).await;
+                                }
+                            } else if s.current.peer.signaling_state()
+                                == SignalingState::HaveRemoteOffer
+                            {
+                                rollback_remote_offer(&s.current.peer).await;
+                            }
+                            if let Some(url) = &rejection_link {
+                                let _ = s
+                                    .remote
+                                    .signaling
+                                    .reject_renegotiation(
+                                        url,
+                                        &s.remote.participant,
+                                        s.links.call_id(),
+                                        NegotiationFailure::AnswerError,
+                                    )
+                                    .await;
+                            }
+                            Err(error)
+                        }
+                    }
+                }
+                MediaAction::RejectGlare => {
+                    if let Some(url) = &rejection_link {
+                        let _ = s
+                            .remote
+                            .signaling
+                            .reject_renegotiation(
+                                url,
+                                &s.remote.participant,
+                                s.links.call_id(),
+                                NegotiationFailure::InProgress,
+                            )
+                            .await;
+                    }
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+            if let Err(error) = result {
+                timeline.record("renegotiation failed", error.to_string());
+            }
+        }
+        Ok(CallEvent::RosterUpdate(body)) => {
+            if s.roster.apply(&body) {
+                let entries = s.roster.entries();
+                if let Some(line) = s.roster_report.line(&s.roster, &s.own_mri) {
+                    timeline.record("roster", line);
+                }
+                control.send(CallUpdate::Roster(entries));
+                let own_server_muted = s
+                    .roster
+                    .members()
+                    .iter()
+                    .any(|member| member.mri == s.own_mri && member.server_muted);
+                let decision = sync_server_mute(own_server_muted, s.muted, s.server_mute_cleared);
+                s.server_mute_cleared = decision.cleared;
+                if decision.silence_without_signal
+                    && let Some(audio) = live.audio.as_ref()
+                {
+                    silence_for_server_mute(audio, s.software_audio.as_ref(), control);
+                    s.muted = true;
+                }
+                if s.is_echo
+                    && s.echo_watch
+                        .bot_left(s.roster.members().iter().map(|member| member.mri.as_str()))
+                {
+                    timeline.record("echo bot left", "test call ends like in Teams");
+                    advance(state, CallSignal::RemoteEnd(EndKind::Normal), control);
+                    return Ok(DriveStep::Stop);
+                }
+                if s.callee_gate.is_waiting()
+                    && roster_has_callee(
+                        s.roster.members().iter().map(|member| member.mri.as_str()),
+                        &s.own_mri,
+                    )
+                {
+                    s.outgoing_deadline = None;
+                    if s.callee_gate.callee_joined() {
+                        advance(state, CallSignal::MediaConnected, control);
+                    }
+                }
+                let own_streams = s.roster.stream_summaries(&s.own_mri);
+                if own_streams != report.own_streams {
+                    timeline.record("own media streams", own_streams.join("; "));
+                    report.own_streams = own_streams;
+                }
+                send_receive_change(control, s.video.reselect(&s.roster));
+                if let Some(replacement) = s.roster.transfer_replacement(&s.own_mri)
+                    && s.sent_replacement.as_ref() != Some(&replacement)
+                {
+                    s.sent_replacement = Some(replacement.clone());
+                    control.send(CallUpdate::ReplacementLink(replacement));
+                }
+                if let Some(in_lobby) = s.roster.is_in_lobby(&s.own_mri)
+                    && in_lobby != s.lobby
+                {
+                    s.lobby = in_lobby;
+                    control.send(CallUpdate::Lobby(s.lobby));
+                }
+                if s.roster.caption_bot().is_some() {
+                    s.bot_pending = false;
+                }
+                let audio_only = s
+                    .roster
+                    .caption_bot()
+                    .is_some_and(|bot| bot.recording && bot.audio_only);
+                if audio_only != s.recording_audio_only {
+                    s.recording_audio_only = audio_only;
+                    control.send(CallUpdate::RecordingAudioOnly(audio_only));
+                }
+                if s.caption_flow.wanted() {
+                    run_bot_steps(
+                        BotJob::Captions,
+                        &mut s.caption_flow,
+                        &s.roster,
+                        &s.remote,
+                        &s.links,
+                        s.meeting_chat.as_deref(),
+                        &RecordingPlan::default(),
+                        &mut s.bot_pending,
+                        control,
+                        timeline,
+                    )
+                    .await;
+                    if s.caption_flow.on() {
+                        s.caption_deadline = None;
+                    }
+                }
+                if s.recording_flow.wanted() {
+                    run_bot_steps(
+                        BotJob::Recording,
+                        &mut s.recording_flow,
+                        &s.roster,
+                        &s.remote,
+                        &s.links,
+                        s.meeting_chat.as_deref(),
+                        &s.recording_plan,
+                        &mut s.bot_pending,
+                        control,
+                        timeline,
+                    )
+                    .await;
+                }
+            }
+        }
+        Ok(CallEvent::AddParticipantFailure(body)) => {
+            let bot_add = s.bot_pending;
+            s.bot_pending = false;
+            if !bot_add
+                && s.callee_gate
+                    .callees_failed(failed_participant_count(&body))
+            {
+                let end = embedded_end(&body);
+                let kind = end.as_ref().map_or(EndKind::Unavailable, setup_end_kind);
+                report.end = end;
+                advance(state, CallSignal::RemoteEnd(kind), control);
+                return Ok(DriveStep::Stop);
+            }
+            if s.recording_flow.wanted() && s.roster.caption_bot().is_none() {
+                timeline.record("recorder bot failed", "addParticipantFailure");
+                s.recording_flow.failed();
+                s.recording_deadline = None;
+                control.send(CallUpdate::RecordingPending(false));
+                control.send(CallUpdate::Notice(RECORDING_JOIN_FAILED_NOTICE.into()));
+            }
+            if s.caption_flow.wanted() && s.roster.caption_bot().is_none() {
+                timeline.record("caption bot failed", "addParticipantFailure");
+                s.caption_flow.failed();
+                s.caption_deadline = None;
+                control.send(CallUpdate::Captions(CaptionState::Failed(
+                    CAPTIONS_JOIN_FAILED_NOTICE.into(),
+                )));
+            }
+        }
+        Ok(CallEvent::ConversationUpdate(body)) => {
+            if let Some(thread) = chat_thread_id(&body)
+                && s.meeting_chat.as_ref() != Some(&thread)
+            {
+                control.send(CallUpdate::MeetingChat(thread.clone()));
+                s.meeting_chat = Some(thread);
+            }
+            if s.capability.apply(&body) {
+                control.send(CallUpdate::Capability(s.capability));
+            }
+            let change = s.recording_status.apply(&body);
+            if let Some(on) = change.recording {
+                control.send(CallUpdate::Recording(on));
+                if on {
+                    s.recording_deadline = None;
+                    control.send(CallUpdate::RecordingPending(false));
+                }
+            }
+            if let Some(on) = change.transcription {
+                control.send(CallUpdate::Transcribing(on));
+                if on {
+                    s.recording_deadline = None;
+                    control.send(CallUpdate::RecordingPending(false));
+                }
+            }
+            if let Some(required) = change.consent_required {
+                s.consent_pending = required;
+                control.send(CallUpdate::ConsentRequired(required));
+                if required {
+                    withhold_media(
+                        &mut s.muted,
+                        live.audio.as_ref().expect("audio set above"),
+                        s.software_audio.as_ref(),
+                        &s.remote,
+                        &mut s.local_video,
+                        control,
+                    );
+                }
+            }
+            if !s.main_meeting_sent
+                && let Some(main) = breakout::main_meeting_target(&body)
+            {
+                s.main_meeting_sent = true;
+                control.send(CallUpdate::BreakoutRoom { main });
+            }
+        }
+        Ok(CallEvent::LocalParticipantUpdate(body)) => {
+            let moved = s
+                .room_watcher
+                .apply(breakout::room_assignment(&body))
+                .filter(|moved| !is_own_meeting(s.meeting_target.as_ref(), &moved.target));
+            if let Some(moved) = moved {
+                timeline.record("breakout", format!("moved to {}", moved.room_name));
+                control.send(CallUpdate::BreakoutMove(moved));
+            }
+        }
+        Ok(CallEvent::Replacement(body)) => {
+            let invited = breakout::invite_move(&body)
+                .filter(|moved| !is_own_meeting(s.meeting_target.as_ref(), &moved.target));
+            if let Some(moved) = invited {
+                timeline.record("breakout", format!("invited to {}", moved.room_name));
+                control.send(CallUpdate::BreakoutMove(moved));
+            }
+        }
+        Ok(CallEvent::ContentShareUpdate(body)) => {
+            if let Some(share) = whiteboard::content_share(&body).filter(|share| share.whiteboard) {
+                control.send(CallUpdate::Whiteboard(Some(share)));
+            }
+        }
+        Ok(CallEvent::ContentShareEnd(_)) => {
+            control.send(CallUpdate::Whiteboard(None));
+        }
+        Ok(CallEvent::Transfer(event)) => match event {
+            TransferEvent::Accepted => timeline.record("transfer accepted", "by the target"),
+            completed if completed.succeeded() => {
+                timeline.record("transfer", "completed");
+                control.send(CallUpdate::TransferResult { succeeded: true });
+                control.send(CallUpdate::Notice(CALL_TRANSFERRED_NOTICE.into()));
+                advance(state, CallSignal::LocalLeave, control);
+                return Ok(DriveStep::Stop);
+            }
+            TransferEvent::Completed { code, sub_code } => {
+                timeline.record("transfer failed", format!("code {code} subCode {sub_code}"));
+                control.send(CallUpdate::TransferResult { succeeded: false });
+                control.send(CallUpdate::Notice(TRANSFER_FAILED_NOTICE.into()));
+            }
+        },
+        Ok(CallEvent::Reactions(events)) => {
+            for event in events {
+                control.send(CallUpdate::Reaction {
+                    mri: event.mri,
+                    reaction: event.reaction,
+                });
+            }
+        }
+        Ok(CallEvent::Progress(status)) => {
+            if status == ProgressStatus::Ringing {
+                control.send(CallUpdate::Progress(Progress::Ringing));
+                if s.outgoing_deadline.is_some() {
+                    s.outgoing_deadline = Some(Instant::now() + OUTGOING_TIMEOUT);
+                }
+            }
+        }
+        Ok(CallEvent::ControlVideoStreaming(body)) => {
+            let Some(request) = parse_request(&body) else {
+                return Ok(DriveStep::Next);
+            };
+            let Some(limits) = s.send_requests.admit(&request) else {
+                return Ok(DriveStep::Next);
+            };
+            let own_screen = s.roster.screen_source_of(&s.own_mri).map(i64::from);
+            let source = if request.source_id.is_some() && request.source_id == own_screen {
+                SendSource::Screen
+            } else {
+                SendSource::Camera
+            };
+            match s.local_video.apply_send_limit(source, &limits) {
+                Ok(Some(plans)) => timeline.record("send limits", format!("{source:?} {plans:?}")),
+                Ok(None) => {}
+                Err(error) => timeline.record("send limits failed", error.to_string()),
+            }
+        }
+        Ok(CallEvent::Speakers(sources)) => {
+            let speakers = s.roster.mris_for_sources(&sources);
+            if s.video.note_speakers(&speakers) {
+                send_receive_change(control, s.video.reselect(&s.roster));
+            }
+            control.send(CallUpdate::Speakers(speakers));
+        }
+        Ok(CallEvent::ConversationEnd(body)) if s.callee_gate.is_waiting() => {
+            live.skip_leave = true;
+            let end = embedded_end(&body);
+            let kind = end.as_ref().map_or(EndKind::Unavailable, setup_end_kind);
+            report.end = end;
+            advance(state, CallSignal::RemoteEnd(kind), control);
+            return Ok(DriveStep::Stop);
+        }
+        Ok(CallEvent::Rejection(_))
+            if s.glare_resend.as_ref().is_some_and(|resend| {
+                !resend.reply_tags.is_empty() && answers_offer(&callback.path, &resend.reply_tags)
+            }) =>
+        {
+            if let Some(resend) = s.glare_resend.as_mut() {
+                resend.at = Instant::now();
+            }
+        }
+        Ok(CallEvent::Rejection(_))
+            if !s
+                .same_peer
+                .as_ref()
+                .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags))
+                && !s
+                    .next
+                    .as_ref()
+                    .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags)) =>
+        {
+            timeline.record(
+                "rejection ignored",
+                "it names an offer that is no longer pending",
+            );
+        }
+        Ok(CallEvent::Rejection(body)) => match s.negotiator.on_rejection() {
+            RejectedOffer::SamePeer => {
+                s.same_peer_deadline = None;
+                s.same_peer_grace_until = None;
+                if let Some(pending) = s.same_peer.take() {
+                    rollback_offer(&s.current.peer).await;
+                    if is_glare_rejection(&body) {
+                        timeline.record("glare", "our offer met theirs, it goes out again");
+                        s.glare_resend = Some(GlareResend {
+                            change: pending.change,
+                            reply_tags: Vec::new(),
+                            at: Instant::now() + GLARE_RESEND_LIMIT,
+                        });
+                    } else {
+                        undo_change(pending.change, &mut s.local_video, control);
+                    }
+                }
+            }
+            RejectedOffer::NewPeer => {
+                if let Some(pending) = s.next.take() {
+                    pending.session.peer.close();
+                }
+                if s.layout == Layout::OneToOne {
+                    s.start_camera_pending = false;
+                    drop_local_media(&mut s.local_video, control);
+                    // Its capture is gone: starting it later would capture
+                    // without the picker.
+                    s.share_pending = None;
+                }
+                timeline.record(
+                    "escalation failed",
+                    "offer rejected, staying on the old peer connection",
+                );
+            }
+            RejectedOffer::None => {}
+        },
+        Ok(CallEvent::MediaAcknowledgement(ack)) => {
+            if let Some(pending) = s.next.as_mut() {
+                pending.leg_links.extend(ack.links);
+                if pending.answered.is_some() {
+                    // Server-initiated mixer leg switch sends mediaAcknowledgement
+                    // instead of retargetCompletion; switch as soon as ICE connects.
+                    pending.retargeted = true;
+                }
+            } else if !ack.links.is_empty() {
+                let old_request = s
+                    .media_links
+                    .get("applyChannelParameters")
+                    .or_else(|| s.media_links.get("controlVideoStreaming"))
+                    .cloned();
+                let old_update = s.media_links.get("updateMediaDescriptions").cloned();
+                replace_leg_media_links(&mut s.media_links, &ack.links);
+                if let Some(url) = s.media_links.get("callLeg").cloned()
+                    && s.keep_alive_link.as_deref() != Some(url.as_str())
+                {
+                    s.keep_alive_link = Some(url.clone());
+                    remember_call_leg(live, Some(&url));
+                }
+                let new_request = s
+                    .media_links
+                    .get("applyChannelParameters")
+                    .or_else(|| s.media_links.get("controlVideoStreaming"))
+                    .cloned();
+                if s.layout == Layout::Conference
+                    && new_request != old_request
+                    && let Some(url) = new_request
+                {
+                    s.video.replace_requester(SourceRequester::start(
+                        s.signaling.clone(),
+                        url,
+                        s.video.router().clone(),
+                        control.video.clone(),
+                        timeline.clone(),
+                    ));
+                    send_receive_change(control, s.video.reselect(&s.roster));
+                }
+                if s.layout == Layout::Conference
+                    && s.media_links.get("updateMediaDescriptions") != old_update.as_ref()
+                    && s.local_video.has_lines()
+                {
+                    s.send_capabilities = SendCapabilityReporter::default();
+                    if s.local_video.camera_on() {
+                        tell_bound_camera(
+                            &s.remote,
+                            &s.media_links,
+                            &s.local_video,
+                            &mut s.media_description_request,
+                            timeline,
+                        );
+                    }
+                    if s.local_video.share_live() {
+                        tell_bound_share(
+                            &s.remote,
+                            &s.media_links,
+                            &s.local_video,
+                            &mut s.media_description_request,
+                            timeline,
+                        );
+                    }
+                }
+            }
+        }
+        Ok(CallEvent::RetargetCompletion(body))
+            if body["retargetCompleted"]["code"].as_i64() == Some(0) =>
+        {
+            if let Some(pending) = s.next.as_mut() {
+                pending.retargeted = true;
+            }
+        }
+        Ok(CallEvent::RetargetCompletion(body)) => {
+            if body["retargetCompleted"]["code"].as_i64().is_some()
+                && let Some(pending) = s.next.take()
+            {
+                pending.session.peer.close();
+                s.negotiator.escalation_failed();
+                if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
+                    sync_software_audio(
+                        &s.factory,
+                        options,
+                        &s.input,
+                        s.muted || s.local_hold,
+                        s.remote_audio.clone(),
+                        &s.current.peer,
+                        &s.track,
+                        software_wanted(
+                            s.mic_settings,
+                            s.share_sound_wanted,
+                            &s.local_video,
+                            live.audio.as_ref(),
+                        ),
+                        false,
+                        &mut s.software_audio,
+                        s.mic_settings,
+                        control,
+                        timeline,
+                    );
+                }
+                settle_failed_escalation(
+                    pending.offered.is_none(),
+                    s.layout,
+                    &mut s.negotiator,
+                    &mut s.deferred_changes,
+                    &mut s.local_video,
+                    control,
+                );
+                timeline.record(
+                    "escalation failed",
+                    "retarget rejected, staying on the old peer connection",
+                );
+            }
+        }
+        Ok(CallEvent::End(end)) => {
+            let kind = end.kind();
+            report.end = Some(end);
+            advance(state, CallSignal::RemoteEnd(kind), control);
+            return Ok(DriveStep::Stop);
+        }
+        Ok(_) => {}
+        Err(error) => {
+            timeline.record("callback not understood", error.to_string());
+        }
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_echo_add(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+    result: Result<()>,
+) -> Result<DriveStep> {
+    s.echo_add_pending = false;
+    if let Err(error) = result {
+        timeline.record("echo bot add failed", error.to_string());
+        control.send(CallUpdate::Notice(ECHO_TEST_FAILED_NOTICE.into()));
+        live.cancel_leave = true;
+        advance(state, CallSignal::RemoteEnd(EndKind::Unavailable), control);
+        return Ok(DriveStep::Stop);
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_peer_event(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+    event: PeerEvent,
+) -> Result<DriveStep> {
+    match event {
+        PeerEvent::Ice(ice_state) => {
+            timeline.record("ICE state", format!("{ice_state:?}"));
+            if ice_state == IceConnectionState::Connected && report.ice_connected_ms.is_none() {
+                report.ice_connected_ms = Some(timeline.elapsed_ms());
+            }
+        }
+        PeerEvent::Connection(connection) => {
+            timeline.record("PeerConnection state", format!("{connection:?}"));
+            match connection {
+                PeerConnectionState::Connected => {
+                    s.reconnect_deadline = None;
+                    if s.callee_gate.media_connected() {
+                        advance(state, CallSignal::MediaConnected, control);
+                    }
+                    if report.peer_connected_ms.is_none() {
+                        report.peer_connected_ms = Some(timeline.elapsed_ms());
+                        if let Some(hold) = options.hold_after_connected {
+                            let hold_until = Instant::now() + hold;
+                            s.leave_at = Some(
+                                s.hard_deadline
+                                    .map_or(hold_until, |deadline| deadline.min(hold_until)),
+                            );
+                        }
+                    }
+                }
+                // Planned mixer escalation: ignore old-peer death while the new peer is pending.
+                PeerConnectionState::Disconnected | PeerConnectionState::Failed
+                    if s.next.is_some() => {}
+                PeerConnectionState::Disconnected => {
+                    if advance(state, CallSignal::MediaDisconnected, control) {
+                        s.reconnect_deadline = Some(Instant::now() + options.reconnect_window);
+                    }
+                }
+                PeerConnectionState::Failed => {
+                    advance(state, CallSignal::MediaFailed, control);
+                    return Ok(DriveStep::Stop);
+                }
+                _ => {}
+            }
+        }
+        PeerEvent::Track(remote_track) => {
+            timeline.record("remote audio track", "receiving");
+            let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
+            if !had_far_end && s.software_audio.is_some() {
+                sync_software_audio(
+                    &s.factory,
+                    options,
+                    &s.input,
+                    s.muted || s.local_hold,
+                    s.remote_audio.clone(),
+                    &s.current.peer,
+                    &s.track,
+                    software_wanted(
+                        s.mic_settings,
+                        s.share_sound_wanted,
+                        &s.local_video,
+                        live.audio.as_ref(),
+                    ),
+                    true,
+                    &mut s.software_audio,
+                    s.mic_settings,
+                    control,
+                    timeline,
+                );
+            }
+            if options.record_remote {
+                tokio::spawn(record_track(
+                    remote_track,
+                    recording.clone(),
+                    options.tone_hz,
+                ));
+            }
+        }
+        PeerEvent::VideoTrack { mid, track } => {
+            timeline.record("remote video track", format!("mid {mid}"));
+            live.video_tasks.push(spawn_video_pump(
+                track,
+                mid,
+                s.video.router().clone(),
+                control.video.clone(),
+                live.video_counters.clone(),
+            ));
+        }
+        PeerEvent::Data(frame) => {
+            if let Some(message) = s.depacketizer.push(&frame)
+                && message.data_id == CAPTIONS_DATA_ID
+            {
+                for entry in parse_caption_message(&message.payload) {
+                    if s.caption_flow.text_arrived() {
+                        s.caption_deadline = None;
+                        control.send(CallUpdate::Captions(CaptionState::On));
+                    }
+                    control.send(CallUpdate::Caption(named_caption(entry, &s.roster)));
+                }
+            }
+        }
+    }
+
+    Ok(DriveStep::Stay)
+}
+
+#[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) async fn on_next_peer(
+    s: &mut DriveState,
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    recording: &Arc<Mutex<Recording>>,
+    live: &mut Live,
+    control: &mut CallControl,
+    state: &mut CallState,
+    report: &mut CallReport,
+    event: PeerEvent,
+) -> Result<DriveStep> {
+    match event {
+        PeerEvent::Connection(PeerConnectionState::Connected) => {
+            if let Some(pending) = s.next.as_mut() {
+                pending.connected = true;
+                if pending.offered.is_none() && !pending.retargeted {
+                    pending.deadline = Some(Instant::now() + RETARGET_WAIT);
+                    timeline.record(
+                        "escalation",
+                        "new peer connection up, waiting for retargetCompletion",
+                    );
+                }
+            }
+        }
+        PeerEvent::VideoTrack { mid, track } => {
+            timeline.record("remote video track", format!("mid {mid} (new peer)"));
+            live.video_tasks.push(spawn_video_pump(
+                track,
+                mid,
+                s.video.router().clone(),
+                control.video.clone(),
+                live.video_counters.clone(),
+            ));
+        }
+        PeerEvent::Track(remote_track) => {
+            timeline.record("remote audio track", "receiving (new peer)");
+            if let Some(pending) = s.next.as_mut() {
+                pending.remote_audio = Some(remote_track);
+            }
+        }
+        PeerEvent::Connection(PeerConnectionState::Failed) => {
+            s.negotiator.escalation_failed();
+            if let Some(pending) = s.next.take() {
+                pending.session.peer.close();
+                if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
+                    sync_software_audio(
+                        &s.factory,
+                        options,
+                        &s.input,
+                        s.muted || s.local_hold,
+                        s.remote_audio.clone(),
+                        &s.current.peer,
+                        &s.track,
+                        software_wanted(
+                            s.mic_settings,
+                            s.share_sound_wanted,
+                            &s.local_video,
+                            live.audio.as_ref(),
+                        ),
+                        false,
+                        &mut s.software_audio,
+                        s.mic_settings,
+                        control,
+                        timeline,
+                    );
+                }
+                settle_failed_escalation(
+                    pending.offered.is_none(),
+                    s.layout,
+                    &mut s.negotiator,
+                    &mut s.deferred_changes,
+                    &mut s.local_video,
+                    control,
+                );
+            }
+            timeline.record(
+                "escalation failed",
+                "new peer connection failed, staying on the old one",
+            );
+        }
+        _ => {}
+    }
+
+    Ok(DriveStep::Stay)
+}

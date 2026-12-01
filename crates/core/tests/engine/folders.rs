@@ -1,0 +1,585 @@
+use std::sync::{Arc, Mutex};
+
+use store::{ChannelLayoutRecord, ChannelRecord, ChannelTabRecord, TeamLayoutRecord, TeamRecord};
+use teams_core::{
+    BoxFuture, ChatFolder, ChatSection, ChatSectionSettings, CoreEvent, Error, FolderChange,
+    FolderKind, FolderSource, Result, SyncConfig, SyncEngine,
+};
+
+use super::common::*;
+use super::presence::ids;
+
+pub(crate) struct FakeFolders {
+    pub(crate) state: Mutex<Vec<ChatFolder>>,
+    pub(crate) channels: Vec<String>,
+    pub(crate) layout: Vec<TeamLayoutRecord>,
+    pub(crate) settings: ChatSectionSettings,
+    pub(crate) folders_fail: bool,
+    pub(crate) layout_fail: bool,
+    pub(crate) team_order: Mutex<Option<Vec<(String, i64)>>>,
+    pub(crate) calls: Mutex<Vec<String>>,
+}
+impl FakeFolders {
+    pub(crate) fn new() -> Arc<Self> {
+        let folder = |id: &str, kind, items: &[&str]| ChatFolder {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            kind,
+            expanded: true,
+            conversation_ids: ids(items),
+        };
+        Arc::new(FakeFolders {
+            state: Mutex::new(vec![
+                folder("fav", FolderKind::Favorites, &["a", "b"]),
+                folder("work", FolderKind::UserCreated, &["c"]),
+            ]),
+            channels: ids(&["ch1", "ch2"]),
+            layout: Vec::new(),
+            settings: ChatSectionSettings::default(),
+            folders_fail: false,
+            layout_fail: false,
+            team_order: Mutex::new(Some(Vec::new())),
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+}
+impl FolderSource for FakeFolders {
+    fn folders(&self) -> BoxFuture<'_, Result<Vec<ChatFolder>>> {
+        Box::pin(async {
+            if self.folders_fail {
+                return Err(Error::Folders("folders down".to_owned()));
+            }
+            Ok(self.state.lock().unwrap().clone())
+        })
+    }
+
+    fn pinned_channels(&self) -> BoxFuture<'_, Result<Vec<String>>> {
+        Box::pin(async { Ok(self.channels.clone()) })
+    }
+
+    fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>> {
+        Box::pin(async {
+            if self.layout_fail {
+                return Err(Error::Folders("layout down".to_owned()));
+            }
+            Ok(self.layout.clone())
+        })
+    }
+
+    fn section_settings(&self) -> BoxFuture<'_, Result<ChatSectionSettings>> {
+        Box::pin(async { Ok(self.settings) })
+    }
+
+    fn teams_order(&self) -> BoxFuture<'_, Result<Vec<(String, i64)>>> {
+        Box::pin(async {
+            self.team_order
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| Error::Folders("order down".to_owned()))
+        })
+    }
+
+    fn set_section_enabled(
+        &self,
+        section: ChatSection,
+        enabled: bool,
+    ) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("section {section:?} {enabled}"));
+            Ok(())
+        })
+    }
+
+    fn set_folder_expanded<'a>(
+        &'a self,
+        folder_id: &'a str,
+        expanded: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("expanded {folder_id} {expanded}"));
+            Ok(())
+        })
+    }
+
+    fn move_to_folder<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        target_folder_id: &'a str,
+        _index: Option<usize>,
+    ) -> BoxFuture<'a, Result<Vec<ChatFolder>>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("move {conversation_id} {target_folder_id}"));
+            let mut state = self.state.lock().unwrap();
+            for folder in state
+                .iter_mut()
+                .filter(|folder| folder.kind == FolderKind::UserCreated)
+            {
+                folder.conversation_ids.retain(|id| id != conversation_id);
+            }
+            state
+                .iter_mut()
+                .find(|folder| folder.id == target_folder_id)
+                .unwrap()
+                .conversation_ids
+                .push(conversation_id.to_owned());
+            Ok(state.clone())
+        })
+    }
+
+    fn remove_from_folder<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        folder_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<ChatFolder>>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("remove {conversation_id} {folder_id}"));
+            let mut state = self.state.lock().unwrap();
+            state
+                .iter_mut()
+                .find(|folder| folder.id == folder_id)
+                .unwrap()
+                .conversation_ids
+                .retain(|id| id != conversation_id);
+            Ok(state.clone())
+        })
+    }
+
+    fn change_folders(&self, change: FolderChange) -> BoxFuture<'_, Result<Vec<ChatFolder>>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!("{change:?}"));
+            let mut state = self.state.lock().unwrap();
+            match change {
+                FolderChange::Create { name } => state.push(ChatFolder {
+                    id: name.clone(),
+                    name,
+                    kind: FolderKind::UserCreated,
+                    expanded: true,
+                    conversation_ids: Vec::new(),
+                }),
+                FolderChange::Rename { folder_id, name } => {
+                    state
+                        .iter_mut()
+                        .find(|folder| folder.id == folder_id)
+                        .unwrap()
+                        .name = name;
+                }
+                FolderChange::Delete { folder_id } => state.retain(|folder| folder.id != folder_id),
+                FolderChange::Move {
+                    folder_id,
+                    target_folder_id,
+                } => {
+                    let source = state
+                        .iter()
+                        .position(|folder| folder.id == folder_id)
+                        .unwrap();
+                    let target = state
+                        .iter()
+                        .position(|folder| folder.id == target_folder_id)
+                        .unwrap();
+                    state.swap(source, target);
+                }
+            }
+            Ok(state.clone())
+        })
+    }
+
+    fn set_channel_pinned<'a>(
+        &'a self,
+        channel_id: &'a str,
+        pinned: bool,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("pin channel {channel_id} {pinned}"));
+            let mut channel_ids = self.channels.clone();
+            channel_ids.retain(|id| id != channel_id);
+            if pinned {
+                channel_ids.push(channel_id.to_owned());
+            }
+            Ok(channel_ids)
+        })
+    }
+
+    fn set_channel_shown<'a>(
+        &'a self,
+        target: chatsvc::ChannelTarget<'a>,
+        own_user_id: &'a str,
+        shown: bool,
+        _now_ms: i64,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!(
+                "show channel {} general={} {:?} {own_user_id} {shown}",
+                target.channel_id, target.general, target.kind
+            ));
+            Ok(())
+        })
+    }
+
+    fn set_team_shown<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        shown: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("show team {team_thread_id} {shown}"));
+            Ok(())
+        })
+    }
+
+    fn create_channel<'a>(
+        &'a self,
+        channel: chatsvc::NewChannel<'a>,
+        mailbox: chatsvc::Mailbox<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!(
+                "create {} {} {} '{}' {:?} {}@{}",
+                channel.team_thread_id,
+                channel.group_id,
+                channel.name,
+                channel.description,
+                channel.privacy,
+                mailbox.object_id,
+                mailbox.tenant_id
+            ));
+            Ok(())
+        })
+    }
+
+    fn update_channel<'a>(
+        &'a self,
+        channel: chatsvc::ExistingChannel<'a>,
+        edit: chatsvc::ChannelEdit<'a>,
+        _mailbox: chatsvc::Mailbox<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!(
+                "edit {} {} {:?} '{}' {:?}",
+                channel.team_thread_id,
+                channel.channel_id,
+                channel.substrate_group_id,
+                edit.name,
+                edit.description
+            ));
+            Ok(())
+        })
+    }
+
+    fn delete_channel<'a>(
+        &'a self,
+        channel: chatsvc::ExistingChannel<'a>,
+        _mailbox: chatsvc::Mailbox<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!(
+                "delete {} {}",
+                channel.team_thread_id, channel.channel_id
+            ));
+            Ok(())
+        })
+    }
+}
+#[tokio::test]
+async fn channel_pin_and_show_hide_go_through_the_source_and_cache() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    let mut events = engine.subscribe();
+
+    engine.set_channel_pinned("ch3", true).await.unwrap();
+    assert_eq!(
+        engine.pinned_channels().unwrap(),
+        ids(&["ch1", "ch2", "ch3"])
+    );
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
+    engine.set_channel_pinned("ch1", false).await.unwrap();
+    assert_eq!(engine.pinned_channels().unwrap(), ids(&["ch2"]));
+
+    engine
+        .set_channel_shown("19:secret@thread.tacv2", false)
+        .await
+        .unwrap();
+    engine
+        .set_channel_shown("19:general@thread.tacv2", false)
+        .await
+        .unwrap();
+    engine.set_team_shown("alpha", false).await.unwrap();
+    let team = engine.store().sidebar().unwrap().teams.remove(0);
+    assert!(team.hidden);
+    assert_eq!(team.hidden_channel_ids.len(), 2);
+    let calls = source.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls[2..],
+        [
+            format!("show channel 19:secret@thread.tacv2 general=false Private {ME} false"),
+            format!("show channel 19:general@thread.tacv2 general=true Standard {ME} false"),
+            "show team 19:general@thread.tacv2 false".to_owned(),
+        ]
+    );
+}
+#[tokio::test]
+async fn channel_and_team_links_use_the_cached_tenant() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    store_alpha_team(&engine);
+    engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
+
+    assert_eq!(
+        engine.channel_link("19:secret@thread.tacv2").await.unwrap(),
+        "https://teams.cloud.microsoft/l/channel/19%3Asecret%40thread.tacv2/Secret?groupId=alpha&tenantId=tenant-1&ngc=true"
+    );
+    assert_eq!(
+        engine.team_link("alpha").await.unwrap(),
+        "https://teams.cloud.microsoft/l/team/19%3Ageneral%40thread.tacv2/conversations?groupId=alpha&tenantId=tenant-1"
+    );
+}
+#[tokio::test]
+async fn folder_create_rename_move_and_delete_update_the_cache() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_folders().await.unwrap();
+    let mut events = engine.subscribe();
+    let names = |engine: &SyncEngine<_>| -> Vec<String> {
+        engine
+            .chat_folders()
+            .unwrap()
+            .into_iter()
+            .map(|folder| folder.name)
+            .collect()
+    };
+
+    engine
+        .change_folders(FolderChange::Create {
+            name: "todo".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(names(&engine), ["fav", "work", "todo"]);
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
+
+    engine
+        .change_folders(FolderChange::Rename {
+            folder_id: "todo".into(),
+            name: "later".into(),
+        })
+        .await
+        .unwrap();
+    engine
+        .change_folders(FolderChange::Move {
+            folder_id: "todo".into(),
+            target_folder_id: "work".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(names(&engine), ["fav", "later", "work"]);
+
+    engine
+        .change_folders(FolderChange::Delete {
+            folder_id: "work".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(names(&engine), ["fav", "later"]);
+    assert_eq!(source.calls.lock().unwrap().len(), 4);
+}
+#[tokio::test]
+async fn folders_refresh_move_and_remove_go_through_the_source_and_cache() {
+    let fake = Arc::new(Fake::default());
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    assert!(engine.chat_folders().unwrap().is_empty());
+    let mut events = engine.subscribe();
+
+    engine.refresh_folders().await.unwrap();
+    let folders = engine.chat_folders().unwrap();
+    assert_eq!(folders.len(), 2);
+    assert_eq!(folders[0].kind, FolderKind::Favorites);
+    assert_eq!(folders[0].conversation_ids, ids(&["a", "b"]));
+    assert_eq!(engine.pinned_channels().unwrap(), ids(&["ch1", "ch2"]));
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
+
+    engine.refresh_folders().await.unwrap();
+    assert!(events.try_recv().is_err());
+
+    engine.move_to_folder("a", "work", None).await.unwrap();
+    assert_eq!(
+        engine.chat_folders().unwrap()[1].conversation_ids,
+        ids(&["c", "a"])
+    );
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
+    assert_eq!(engine.pinned_channels().unwrap(), ids(&["ch1", "ch2"]));
+
+    engine.remove_from_folder("a", "work").await.unwrap();
+    assert_eq!(
+        engine.chat_folders().unwrap()[1].conversation_ids,
+        ids(&["c"])
+    );
+    assert_eq!(
+        *source.calls.lock().unwrap(),
+        ["move a work", "remove a work"]
+    );
+}
+#[tokio::test]
+async fn collapse_and_section_settings_go_through_the_source() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    Arc::get_mut(&mut source).unwrap().settings = ChatSectionSettings {
+        muted: Some(false),
+        meeting: Some(true),
+        message_previews: Some(false),
+        adaptive_rail: Some(true),
+    };
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    let mut events = engine.subscribe();
+    engine.refresh_folders().await.unwrap();
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::FoldersChanged);
+    assert_eq!(
+        teams_core::stored_section_settings(engine.store()),
+        ChatSectionSettings {
+            muted: Some(false),
+            meeting: Some(true),
+            message_previews: Some(false),
+            adaptive_rail: Some(true),
+        }
+    );
+
+    engine.set_folder_expanded("work", false).await.unwrap();
+    engine
+        .set_section_enabled(ChatSection::Meeting, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        *source.calls.lock().unwrap(),
+        ["expanded work false", "section Meeting false"]
+    );
+}
+#[tokio::test]
+async fn a_failing_folder_list_still_stores_the_team_layout_and_tabs() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    let source_mut = Arc::get_mut(&mut source).unwrap();
+    source_mut.folders_fail = true;
+    source_mut.layout = vec![TeamLayoutRecord {
+        rights: Default::default(),
+        team_id: "alpha".into(),
+        hidden: false,
+        channels: vec![ChannelLayoutRecord {
+            substrate_group_id: None,
+            channel_id: "alpha-general".into(),
+            general: true,
+            hidden: false,
+            tabs: vec![ChannelTabRecord {
+                tab_id: "tab-1".into(),
+                name: "Wiki".into(),
+                definition_id: "com.microsoft.teamspace.tab.wiki".into(),
+                open_url: None,
+            }],
+            notifications: Default::default(),
+        }],
+    }];
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+
+    let error = engine.refresh_folders().await.unwrap_err();
+
+    assert!(error.to_string().contains("folders down"));
+    assert_eq!(
+        engine.store().channel_tabs("alpha-general").unwrap().len(),
+        1
+    );
+    assert!(
+        engine
+            .store()
+            .meta_time("team_layout_refreshed_at")
+            .unwrap()
+            .is_some()
+    );
+}
+#[tokio::test]
+async fn both_refresh_errors_are_reported_together() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    let source_mut = Arc::get_mut(&mut source).unwrap();
+    source_mut.folders_fail = true;
+    source_mut.layout_fail = true;
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+
+    let message = engine.refresh_folders().await.unwrap_err().to_string();
+
+    assert!(message.contains("folders down") && message.contains("layout down"));
+}
+#[tokio::test]
+async fn channel_notifications_go_to_the_service_then_the_store() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine
+        .store()
+        .upsert_teams(&[TeamRecord {
+            id: "alpha".into(),
+            name: "alpha".into(),
+        }])
+        .unwrap();
+    engine
+        .store()
+        .upsert_channels(&[ChannelRecord {
+            id: "alpha-news".into(),
+            team_id: "alpha".into(),
+            name: "News".into(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let mut events = engine.subscribe();
+    let banner = store::ChannelNotifications {
+        level: store::ChannelNotificationLevel::BannerAndFeed,
+        include_replies: true,
+    };
+
+    engine
+        .set_channel_notifications("alpha-news", banner)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fake.calls().last().unwrap(),
+        "channel notifications alpha-news banner true"
+    );
+    let teams = engine.store().sidebar().unwrap().teams;
+    assert_eq!(teams[0].channel_notifications("alpha-news"), banner);
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
+}
+#[tokio::test]
+async fn folders_without_a_source_are_unsupported() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    assert!(matches!(
+        engine.refresh_folders().await,
+        Err(Error::Unsupported(_))
+    ));
+    assert!(matches!(
+        engine.move_to_folder("a", "b", None).await,
+        Err(Error::Unsupported(_))
+    ));
+}

@@ -1439,6 +1439,35 @@ mod tests {
     }
 
     #[test]
+    fn heart_key_stays_bare_with_or_without_the_variation_selector() {
+        assert_eq!(reaction_glyph("heart"), "\u{2764}");
+        assert_eq!(reaction_glyph("\u{2764}\u{FE0F}"), "\u{2764}");
+        assert_eq!(reaction_glyph("\u{2764}"), "\u{2764}");
+        assert_eq!(reaction_type_for("\u{2764}"), "heart");
+        assert_eq!(reaction_type_for("\u{2764}\u{FE0F}"), "heart");
+    }
+
+    #[test]
+    fn heart_chip_label_draws_with_emoji_presentation() {
+        let reaction = |kind: &str| ReactionInfo {
+            reaction_type: kind.into(),
+            user_id: None,
+            user_name: None,
+            created_at: None,
+        };
+        let chips = reaction_chips(
+            &[reaction("heart"), reaction("\u{2764}\u{FE0F}")],
+            &context(),
+        );
+        assert_eq!(chips.len(), 1);
+        assert_eq!(chips[0].label, "\u{2764}");
+        assert_eq!(
+            app_base::emoticons::emoji_presentation(&chips[0].label),
+            "\u{2764}\u{FE0F}"
+        );
+    }
+
+    #[test]
     fn forwarded_messages_are_detected_by_the_forward_blockquote() {
         let mut forwarded = record("f", None, 8, 6);
         forwarded.body_html =

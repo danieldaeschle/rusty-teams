@@ -5,19 +5,29 @@ use store::Store;
 
 use crate::policy::{Access, AgentPolicy, DEFAULT_PORT};
 
-const SETTINGS_KEY: &str = "agents.settings";
+const SETTINGS_KEY: &str = "mcp.settings";
+/// Before 0.6.2 the policy shared this key with the agent settings, so each save erased the other.
+const LEGACY_SETTINGS_KEY: &str = "agents.settings";
 const TOKEN_KEY: &str = "agents.token";
 const TOKEN_BYTES: usize = 32;
 const ALL_KEYWORD: &str = "all";
 const SELECTED_PREFIX: &str = "selected:";
 
 pub fn load(store: &Store) -> AgentPolicy {
-    store
-        .meta(SETTINGS_KEY)
+    if let Some(text) = store.meta(SETTINGS_KEY).ok().flatten() {
+        return parse(&text);
+    }
+    let legacy = store
+        .meta(LEGACY_SETTINGS_KEY)
         .ok()
         .flatten()
-        .map(|text| parse(&text))
-        .unwrap_or_default()
+        .filter(|text| !text.trim_start().starts_with('{'));
+    let Some(text) = legacy else {
+        return AgentPolicy::default();
+    };
+    let policy = parse(&text);
+    save(store, &policy);
+    policy
 }
 
 pub fn save(store: &Store, policy: &AgentPolicy) {
@@ -164,6 +174,31 @@ mod tests {
         };
         save(&store, &policy);
         assert_eq!(load(&store), policy);
+    }
+
+    #[test]
+    fn the_policy_moves_off_the_key_it_shared_with_the_agent_settings() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(LEGACY_SETTINGS_KEY, "enabled=true\nchats=all")
+            .unwrap();
+        assert!(load(&store).enabled);
+        store
+            .set_meta(LEGACY_SETTINGS_KEY, "{\"agents\":[]}")
+            .unwrap();
+        let policy = load(&store);
+        assert!(policy.enabled);
+        assert_eq!(policy.chats, Access::All);
+    }
+
+    #[test]
+    fn agent_settings_on_the_old_key_are_not_read_as_a_policy() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(LEGACY_SETTINGS_KEY, "{\"agents\":[]}")
+            .unwrap();
+        assert_eq!(load(&store), AgentPolicy::default());
+        assert_eq!(store.meta(SETTINGS_KEY).unwrap(), None);
     }
 
     #[test]

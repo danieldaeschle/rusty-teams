@@ -109,11 +109,27 @@ pub(super) fn follow_device_change(
     }
     if fell_back {
         let fallback = current.iter().find(|device| device.index == index);
-        control.send(CallUpdate::Notice(devices::disconnect_notice(
-            previous, choice, fallback,
-        )));
+        if let Some(notice) = devices::disconnect_notice(previous, choice, fallback) {
+            control.send(CallUpdate::Notice(notice));
+        }
     }
     selected
+}
+
+/// A saved microphone that is not present is the system default, silently as in Teams. The
+/// call report still shows it once per change, without the device name.
+pub(super) fn record_missing_input(
+    timeline: &Timeline,
+    inputs: &[AudioDevice],
+    previous: &DeviceChoice,
+    choice: &DeviceChoice,
+) {
+    if devices::missing_input_reported(inputs, previous, choice) {
+        timeline.record(
+            "input device",
+            "saved microphone not present, using the system default",
+        );
+    }
 }
 
 pub(super) fn apply_mute(
@@ -200,7 +216,7 @@ pub(super) fn software_wanted(
     local_video: &LocalVideo,
     audio: Option<&AudioSetup>,
 ) -> Option<SoftwareAudioPlan> {
-    let sharing_sound = share_sound_wanted && local_video.sharing();
+    let sharing_sound = share_sound_wanted && local_video.share_live();
     SoftwareAudioPlan::wanted(
         mic_settings,
         sharing_sound,

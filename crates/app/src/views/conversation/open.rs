@@ -1,0 +1,1384 @@
+use super::*;
+
+use super::super::channel_tabs::ChannelPane;
+use super::super::message_row::JUMP_HIGHLIGHT_PERIOD;
+use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
+use crate::app_state::{Selection, selection_title};
+use crate::chat_settings_actions::shown_receipt;
+use crate::data::{existing_one_on_one, is_one_on_one, others};
+use crate::notice::short_error;
+use crate::people::{local_names, resolve_names};
+use crate::read_state::{ReadTrigger, missed_before_fetch, plan_read};
+use crate::rows::{
+    Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
+    diff_keys, forward_sender_ids, place_local_rows,
+};
+use crate::runtime;
+use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
+use crate::sidebar_model::channel_unread;
+use chrono::{DateTime, Local, Utc};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+use store::MessageRecord;
+use teams_core::{JumpPlan, LinkPreview, WindowDirection, is_notes_chat};
+
+impl ConversationView {
+    pub(super) fn open(
+        &mut self,
+        selection: Selection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .find_panel
+            .as_ref()
+            .is_some_and(|panel| panel.read(cx).selection() != &selection)
+        {
+            self.find_panel = None;
+            self.find_subscription = None;
+        }
+        self.stop_typing(cx);
+        self.stop_reply_typing(cx);
+        let next_conversation_id = selection.conversation_id().to_owned();
+        self.composer.update(cx, |composer, cx| {
+            composer.leave_conversation(&next_conversation_id, cx)
+        });
+        self.close_new_post(cx);
+        self.feed_stash = None;
+        self.feed_at_top = true;
+        self.restore_subject(None, window, cx);
+        self.toolbar_hovered = None;
+        self.reset_copilot();
+        crate::inline_video::stop(cx);
+        self.toolbar_pinned = None;
+        self.toolbar_suppressed = None;
+        self.context_menu = None;
+        self.agent_layouts.clear();
+        self.agent_runs.borrow_mut().clear();
+        self.reaction_proposals.borrow_mut().clear();
+        let title = selection_title(&self.app.read(cx).sidebar, &selection);
+        let mode = match selection {
+            Selection::Chat(_) => ViewMode::Flat,
+            Selection::Channel(_) => ViewMode::ThreadList,
+        };
+        let first_unread = self.first_unread_id(&selection, cx);
+        let posts_new_after = self.channel_read_until(&selection, cx);
+        self.current = Some(Current {
+            loaded_limit: open_limit(&selection),
+            selection,
+            title,
+            mode,
+            loaded_count: 0,
+            has_older: false,
+            loading_older: false,
+            older_blocked: false,
+            fetched: false,
+            quiet_retries: 0,
+            first_unread,
+            posts_new_after,
+            sync: SyncProgress::default(),
+            detached: None,
+            window_request: None,
+        });
+        self.refresh_agent_runs(cx);
+        self.refresh_reaction_pills(cx);
+        self.sync_generation += 1;
+        self.reset_channel_tabs(cx);
+        self.reset_recap(cx);
+        self.reload_pending(cx);
+        self.notice = None;
+        self.scheduled_failure = None;
+        self.app.update(cx, |state, cx| state.refresh_scheduled(cx));
+        self.rebuild(true, cx);
+        self.start_fetch(cx);
+        self.mark_read(ReadTrigger::Open, cx);
+        self.refresh_pin_previews(cx);
+        self.pinned_posts_expanded = false;
+        if let Some(conversation_id) = self.pin_conversation_id() {
+            self.app
+                .update(cx, |state, cx| state.refresh_pins(&conversation_id, cx));
+        }
+        let conversation_id = self
+            .current
+            .as_ref()
+            .map(|current| current.selection.conversation_id().to_owned())
+            .unwrap_or_default();
+        self.composer.update(cx, |composer, cx| {
+            composer.set_conversation(&conversation_id, window, cx);
+        });
+        self.sync_reply_composer(window, cx);
+        if self.in_feed() {
+            window.focus(&self.focus_handle, cx);
+        } else if !self.draft_active {
+            self.composer
+                .update(cx, |composer, cx| composer.focus(window, cx));
+        }
+        self.hovered_message = None;
+        self.pointer_on = PointerOn::default();
+        self.apply_pending_jump(cx);
+    }
+    pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.draft_active {
+            self.stop_typing(cx);
+            self.draft_active = true;
+            self.current = None;
+            self.clear_pending();
+            self.notice = None;
+            self.draft_created = None;
+            self.draft_error = None;
+            self.toolbar_hovered = None;
+            self.toolbar_pinned = None;
+            self.toolbar_suppressed = None;
+            self.hovered_message = None;
+            self.pointer_on = PointerOn::default();
+            self.sync_generation += 1;
+            self.draft.update(cx, |draft, cx| draft.reset(window, cx));
+            self.composer
+                .update(cx, |composer, cx| composer.set_conversation("", window, cx));
+            self.on_draft_changed(window, cx);
+            self.rebuild(true, cx);
+        }
+        let people = self
+            .app
+            .update(cx, |state, _| std::mem::take(&mut state.new_chat_people));
+        if !people.is_empty() {
+            let chips = people
+                .into_iter()
+                .filter_map(|person| {
+                    Some(Pick {
+                        user_id: person.user_id?,
+                        name: person.display_name,
+                        mail: None,
+                        organization: None,
+                    })
+                })
+                .collect();
+            self.draft
+                .update(cx, |draft, cx| draft.set_chips(chips, cx));
+        }
+        self.draft
+            .update(cx, |draft, cx| draft.focus_query(window, cx));
+        cx.notify();
+    }
+    pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft_active = false;
+        self.draft_created = None;
+        self.draft_error = None;
+        self.clear_pending();
+        self.draft.update(cx, |draft, cx| draft.reset(window, cx));
+    }
+    pub(super) fn on_draft_event(
+        &mut self,
+        _: &Entity<NewChatDraft>,
+        event: &NewChatEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            NewChatEvent::Changed => self.on_draft_changed(window, cx),
+            NewChatEvent::FocusComposer => self
+                .composer
+                .update(cx, |composer, cx| composer.focus(window, cx)),
+            NewChatEvent::Close => self.app.update(cx, |state, cx| state.close_new_chat(cx)),
+        }
+    }
+    pub(super) fn draft_target_chat(&self, cx: &App) -> Option<String> {
+        let chips = self.draft.read(cx).chips();
+        let [chip] = chips else {
+            return None;
+        };
+        let state = self.app.read(cx);
+        existing_one_on_one(
+            &state.sidebar.chats,
+            state.directory.me.as_ref(),
+            &chip.user_id,
+        )
+        .map(|chat| chat.id.clone())
+    }
+    pub(super) fn on_draft_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.draft_active {
+            return;
+        }
+        let target = self.draft_target_chat(cx);
+        if target != self.conversation_id() {
+            match target {
+                Some(chat_id) => {
+                    self.composer.update(cx, |composer, _| {
+                        composer.carry_images_into(chat_id.clone())
+                    });
+                    self.open(Selection::Chat(chat_id), window, cx)
+                }
+                None => {
+                    self.composer.update(cx, |composer, cx| {
+                        composer.carry_images_into(String::new());
+                        composer.set_conversation("", window, cx);
+                    });
+                    self.current = None;
+                    self.sync_generation += 1;
+                    self.rebuild(true, cx);
+                }
+            }
+        }
+        let placeholder = {
+            let draft = self.draft.read(cx);
+            composer_placeholder(draft.chips(), &draft.group_name(cx))
+        };
+        self.composer.update(cx, |composer, cx| {
+            composer.set_placeholder(&placeholder, window, cx)
+        });
+        cx.notify();
+    }
+    pub(super) fn remeasure_images(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        let indices: Vec<usize> = self
+            .rows
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.messages().any(|message| {
+                    message.images.iter().any(|image| keys.contains(&image.url))
+                        || message
+                            .link_preview
+                            .as_ref()
+                            .and_then(LinkPreview::image)
+                            .is_some_and(|image| keys.contains(&image.url))
+                })
+            })
+            .map(|(index, _)| index)
+            .collect();
+        self.scroller.update(cx, |scroller, cx| {
+            for index in indices {
+                scroller.remeasure_items(index..index + 1, cx);
+            }
+        });
+        cx.notify();
+    }
+    pub(super) fn refresh_cards(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        let is_current = self
+            .current
+            .as_ref()
+            .is_some_and(|current| current.selection.conversation_id() == conversation_id);
+        if !is_current {
+            return;
+        }
+        self.rebuild(false, cx);
+        let indices: Vec<usize> = self
+            .rows
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.messages()
+                    .any(|message| !message.adaptive_cards.is_empty())
+            })
+            .map(|(index, _)| index)
+            .collect();
+        self.scroller.update(cx, |scroller, cx| {
+            for index in indices {
+                scroller.remeasure_items(index..index + 1, cx);
+            }
+        });
+        cx.notify();
+    }
+    pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self
+            .current
+            .as_ref()
+            .map(|current| current.selection.conversation_id().to_owned())
+        else {
+            return;
+        };
+        let jump = self
+            .app
+            .update(cx, |state, _| match state.pending_jump.take() {
+                Some((target, message_id)) if target == conversation_id => Some(message_id),
+                other => {
+                    state.pending_jump = other;
+                    None
+                }
+            });
+        if let Some(message_id) = jump {
+            self.jump_to_message(&conversation_id, &message_id, cx);
+        }
+    }
+    pub(super) fn jump_to_message(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.jump_to_post(conversation_id, message_id, true, cx);
+    }
+    pub(super) fn jump_to_post(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        refresh_replies: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let store = self.app.read(cx).store.clone();
+        let record = store
+            .messages_by_id(conversation_id, &[message_id.to_owned()])
+            .ok()
+            .and_then(|mut found| found.remove(message_id));
+        if self.chat_id().as_deref() == Some(conversation_id) {
+            let created_at = record.as_ref().map(|record| record.created_at);
+            match self.jump_plan_for(conversation_id, created_at, cx) {
+                JumpPlan::LoadWindow => {
+                    self.open_detached(conversation_id.to_owned(), message_id.to_owned(), cx);
+                    return;
+                }
+                plan => {
+                    if let Some(current) = self.current.as_mut() {
+                        current.window_request = None;
+                        if plan == JumpPlan::LeaveWindow {
+                            current.detached = None;
+                        }
+                    }
+                }
+            }
+        }
+        let Some(record) = record else {
+            self.open_unloaded_post(message_id, cx);
+            return;
+        };
+        let messages_from_target = store
+            .messages(conversation_id, None, JUMP_SCAN_LIMIT)
+            .ok()
+            .and_then(|all| {
+                all.iter()
+                    .position(|candidate| candidate.message_id == message_id)
+                    .map(|position| all.len() - position)
+            })
+            .unwrap_or_default();
+        let row_key = record
+            .reply_to_id
+            .clone()
+            .unwrap_or_else(|| message_id.to_owned());
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        current.loaded_limit = current
+            .loaded_limit
+            .max(messages_from_target + JUMP_CONTEXT_MESSAGES);
+        current.first_unread = None;
+        let in_channel = matches!(current.selection, Selection::Channel(_));
+        if in_channel {
+            self.pane = ChannelPane::Posts;
+            self.enter_feed_mode();
+            self.stop_typing(cx);
+            self.enter_thread_mode(row_key.clone(), cx);
+        }
+        self.reload_pending(cx);
+        self.rebuild(true, cx);
+        if in_channel {
+            if refresh_replies {
+                self.refresh_thread(row_key.clone(), cx);
+            }
+            let shown_alone = self.rows.borrow().iter().any(|row| row.key() == message_id);
+            if shown_alone {
+                self.reveal_row(message_id.to_owned(), message_id.to_owned(), cx);
+                return;
+            }
+        }
+        self.reveal_row(row_key, message_id.to_owned(), cx);
+    }
+    pub(super) fn open_unloaded_post(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        let (Some(engine), Some(current)) = (state.engine.clone(), self.current.as_ref()) else {
+            return;
+        };
+        if !matches!(current.selection, Selection::Channel(_))
+            || state.mode.demo
+            || self.fetched_jump.as_deref() == Some(message_id)
+        {
+            return;
+        }
+        self.fetched_jump = Some(message_id.to_owned());
+        let conversation_id = current.selection.conversation_id().to_owned();
+        let (task_conversation_id, task_message_id) =
+            (conversation_id.clone(), message_id.to_owned());
+        let receiver = runtime::spawn(async move {
+            engine
+                .open_post(&task_conversation_id, &task_message_id)
+                .await
+        });
+        let message_id = message_id.to_owned();
+        self.show_loading_post(message_id.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |this, cx| {
+                this.finish_loading_post(&conversation_id, &message_id, result, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn show_loading_post(&mut self, message_id: String, cx: &mut Context<Self>) {
+        self.pane = ChannelPane::Posts;
+        self.enter_feed_mode();
+        self.stop_typing(cx);
+        self.enter_thread_mode(message_id.clone(), cx);
+        self.loading_post = Some(message_id);
+        self.rebuild(true, cx);
+    }
+    pub(super) fn finish_loading_post(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        result: Result<
+            teams_core::Result<Option<teams_core::OpenedPost>>,
+            tokio::sync::oneshot::error::RecvError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        if self.loading_post.as_deref() != Some(message_id) {
+            return;
+        }
+        self.loading_post = None;
+        if self.conversation_id().as_deref() != Some(conversation_id) {
+            return;
+        }
+        let still_waiting = self
+            .current
+            .as_ref()
+            .is_some_and(|current| current.mode == ViewMode::Thread(message_id.to_owned()));
+        match result {
+            Ok(Ok(Some(post))) if still_waiting => {
+                self.jump_to_post(conversation_id, message_id, !post.replies_loaded, cx)
+            }
+            Ok(Ok(Some(_))) => self.rebuild(true, cx),
+            failure => {
+                if let Ok(Err(error)) = &failure {
+                    self.notice = Some(format!("Could not load the post: {}", short_error(error)));
+                }
+                if still_waiting {
+                    self.back_to_threads(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+        }
+    }
+    pub(super) fn reveal_row(
+        &mut self,
+        row_key: String,
+        message_key: String,
+        cx: &mut Context<Self>,
+    ) {
+        let index = self
+            .rows
+            .borrow()
+            .iter()
+            .position(|row| row.key() == row_key);
+        if let Some(index) = index {
+            self.scroller
+                .update(cx, |scroller, cx| scroller.scroll_to_item(index, cx));
+            self.highlight(message_key, cx);
+        }
+    }
+    pub(super) fn highlight(&mut self, key: String, cx: &mut Context<Self>) {
+        self.highlighted_message = Some(key.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(JUMP_HIGHLIGHT_PERIOD).await;
+            this.update(cx, |this, cx| {
+                if this.highlighted_message.as_deref() == Some(key.as_str()) {
+                    this.highlighted_message = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn channel_read_until(
+        &self,
+        selection: &Selection,
+        cx: &App,
+    ) -> Option<DateTime<Utc>> {
+        let Selection::Channel(channel_id) = selection else {
+            return None;
+        };
+        let state = self.app.read(cx);
+        if state.mode.demo {
+            return crate::demo::channel_read_until(channel_id);
+        }
+        state.engine.as_ref()?.channel_read_until(channel_id)
+    }
+    pub(super) fn first_unread_id(&self, selection: &Selection, cx: &App) -> Option<String> {
+        let Selection::Chat(chat_id) = selection else {
+            return None;
+        };
+        let state = self.app.read(cx);
+        if state.mode.demo {
+            return crate::demo::first_unread(chat_id);
+        }
+        state.engine.as_ref()?.first_unread_message_id(chat_id)
+    }
+    pub(super) fn row_context(&self, cx: &App) -> RowContext {
+        let now = Local::now();
+        let app = self.app.read(cx);
+        let names = local_names(app);
+        let card_overrides = self
+            .current
+            .as_ref()
+            .map(|current| app.cards.overrides_for(current.selection.conversation_id()))
+            .unwrap_or_default();
+        let translation = self
+            .current
+            .as_ref()
+            .map(|current| {
+                app.translation
+                    .context_for(current.selection.conversation_id())
+            })
+            .unwrap_or_default();
+        RowContext {
+            offset: app_base::format::Zone::Local,
+            today: now.date_naive(),
+            my_user_id: app.store.meta(META_USER_ID).ok().flatten(),
+            names,
+            pending_reactions: self.pending_reactions.clone(),
+            card_overrides,
+            translation,
+            skin_tone: teams_core::skin_tone(&app.store),
+            meeting: self.meeting_info(app),
+        }
+    }
+    pub(super) fn start_info(&self, cx: &App) -> Option<StartInfo> {
+        let current = self.current.as_ref()?;
+        let app = self.app.read(cx);
+        let (user_id, member_name, notes) = match &current.selection {
+            Selection::Chat(chat_id)
+                if app.sidebar.chats.iter().any(|chat| {
+                    &chat.id == chat_id && chat.kind.eq_ignore_ascii_case("meeting")
+                }) =>
+            {
+                return None;
+            }
+            Selection::Chat(chat_id) => {
+                let member = app
+                    .sidebar
+                    .chats
+                    .iter()
+                    .find(|chat| &chat.id == chat_id)
+                    .filter(|chat| is_one_on_one(chat))
+                    .and_then(|chat| others(chat, app.directory.me.as_ref()).into_iter().next());
+                let (user_id, name) = member.unzip();
+                (user_id.flatten(), name, is_notes_chat(chat_id))
+            }
+            Selection::Channel(_) => (None, None, false),
+        };
+        Some(StartInfo {
+            title: current.title.clone(),
+            user_id,
+            avatar_name: member_name
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| current.title.clone()),
+            notes,
+        })
+    }
+    pub(super) fn notes_space(&self) -> Option<StartInfo> {
+        match self.rows.borrow().as_slice() {
+            [Row::Start(start)] if start.notes => Some(start.clone()),
+            _ => None,
+        }
+    }
+    pub(super) fn watch_feed_scroll(&mut self, cx: &mut Context<Self>) {
+        let scroller_id = self.scroller.entity_id();
+        if self
+            .scroller_watch
+            .as_ref()
+            .is_some_and(|(watched, _)| *watched == scroller_id)
+        {
+            return;
+        }
+        let subscription = cx.observe(&self.scroller, |this, _, cx| {
+            if this.in_feed() {
+                cx.notify();
+            }
+        });
+        self.scroller_watch = Some((scroller_id, subscription));
+    }
+    pub(super) fn rebuild(&mut self, reset: bool, cx: &mut Context<Self>) {
+        let started = std::time::Instant::now();
+        self.rebuild_generation += 1;
+        match self.rebuild_plan(reset, cx) {
+            Some(plan) => {
+                let loaded = load_records(&self.app.read(cx).store, &plan);
+                let context = self.complete_context(&loaded.records, cx);
+                let built = build_rows(&plan, &loaded, &context);
+                self.finish_rebuild(plan, loaded, context, built, reset, cx);
+            }
+            None => self.rebuild_without_conversation(cx),
+        }
+        app_base::diagnostics::record_if_slow("conversation rebuild", started.elapsed());
+    }
+    pub(super) fn rebuild_in_background(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = self.rebuild_plan(false, cx) else {
+            return self.rebuild(false, cx);
+        };
+        self.rebuild_generation += 1;
+        let generation = self.rebuild_generation;
+        let store = self.app.read(cx).store.clone();
+        let date_style = app_base::format::current_date_style();
+        cx.spawn(async move |this, cx| {
+            let (plan, loaded) = cx
+                .background_spawn(async move {
+                    let loaded = load_records(&store, &plan);
+                    (plan, loaded)
+                })
+                .await;
+            let Ok(Some(context)) = this.update(cx, |view, cx| {
+                view.rebuild_still_current(generation, &plan)
+                    .then(|| view.complete_context(&loaded.records, cx))
+            }) else {
+                return;
+            };
+            let (plan, loaded, context, built) = cx
+                .background_spawn(async move {
+                    // The regional format is per thread: without it the times fall back to 24 h.
+                    app_base::format::set_date_style(date_style);
+                    let built = build_rows(&plan, &loaded, &context);
+                    (plan, loaded, context, built)
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                if view.rebuild_still_current(generation, &plan) {
+                    let started = std::time::Instant::now();
+                    view.finish_rebuild(plan, loaded, context, built, false, cx);
+                    app_base::diagnostics::record_if_slow(
+                        "conversation rebuild apply",
+                        started.elapsed(),
+                    );
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn rebuild_still_current(&self, generation: u64, plan: &RebuildPlan) -> bool {
+        generation == self.rebuild_generation
+            && self.current.as_ref().is_some_and(|current| {
+                current.selection.conversation_id() == plan.conversation_id
+                    && current.mode == plan.mode
+            })
+    }
+    pub(super) fn rebuild_without_conversation(&mut self, cx: &mut Context<Self>) {
+        let mut rows: Vec<Row> = self
+            .pending
+            .iter()
+            .cloned()
+            .map(|row| Row::Message(Box::new(row)))
+            .collect();
+        assign_series(&mut rows);
+        self.apply_rows(rows, true, cx);
+    }
+    pub(super) fn rebuild_plan(&self, reset: bool, cx: &App) -> Option<RebuildPlan> {
+        let current = self.current.as_ref()?;
+        let limit = if reset {
+            current.loaded_limit
+        } else {
+            current
+                .loaded_limit
+                .max(current.loaded_count + GROWTH_HEADROOM)
+        };
+        let thread_root = match &current.mode {
+            ViewMode::Thread(root_id) => Some(root_id.clone()),
+            ViewMode::Flat | ViewMode::ThreadList => None,
+        };
+        Some(RebuildPlan {
+            conversation_id: current.selection.conversation_id().to_owned(),
+            is_chat: matches!(current.selection, Selection::Chat(_)),
+            mode: current.mode.clone(),
+            limit,
+            loading_post: thread_root.is_some() && thread_root == self.loading_post,
+            thread_root,
+            window: current.detached.as_ref().map(|detached| {
+                (
+                    detached.oldest,
+                    detached.newest,
+                    detached.older_cursor.is_some(),
+                    detached.newer_cursor.is_some(),
+                )
+            }),
+            syncing_messages: current.sync.messages,
+            older_blocked: current.older_blocked,
+            can_load_older: self.app.read(cx).engine.is_some(),
+            start: self.start_info(cx),
+        })
+    }
+    pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
+        let mut context = self.row_context(cx);
+        let unnamed_ids: Vec<String> = records
+            .iter()
+            .flat_map(teams_core::reactions)
+            .filter(|reaction| reaction.user_name.is_none())
+            .filter_map(|reaction| reaction.user_id)
+            .chain(forward_sender_ids(records))
+            .filter(|user_id| !context.names.contains_key(user_id))
+            .collect();
+        for (user_id, name) in resolve_names(self.app.read(cx), &unnamed_ids) {
+            context.names.entry(user_id).or_insert(name);
+        }
+        for record in records {
+            if let (Some(user_id), Some(name)) = (&record.sender_id, &record.sender_name) {
+                context
+                    .names
+                    .entry(user_id.clone())
+                    .or_insert_with(|| name.clone());
+            }
+        }
+        context
+    }
+    pub(super) fn finish_rebuild(
+        &mut self,
+        plan: RebuildPlan,
+        loaded: LoadedRecords,
+        context: RowContext,
+        built: BuiltRows,
+        reset: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let records = loaded.records;
+        let current = self.current.as_mut().expect("checked by the plan");
+        let first_unread = current.first_unread.clone();
+        let posts_new_after = current.posts_new_after;
+        current.loaded_limit = plan.limit;
+        if plan.thread_root.is_none() {
+            current.loaded_count = records.len();
+        }
+        current.has_older = built.has_older;
+        let in_feed = current.mode == ViewMode::ThreadList;
+        let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);
+        let appear_live =
+            !built.placeholders && !in_feed && plan.window.is_none() && !current.sync.messages;
+        let mut rows = built.rows;
+        let local: Vec<MessageRow> = if plan.window.is_some() {
+            Vec::new()
+        } else {
+            self.pending
+                .iter()
+                .cloned()
+                .chain(self.scheduled_rows(context.my_user_id.as_deref(), cx))
+                .collect()
+        };
+        if in_feed {
+            place_local_rows(&mut rows, local);
+        } else {
+            rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
+        }
+        let (mut receipts, receipt_labels) = self.receipts(&records, cx);
+        if self.track_receipt_fades(&mut receipts) {
+            self.schedule_fade_end(cx);
+        }
+        for row in rows.iter_mut() {
+            if let Row::Message(message) = row
+                && message.own
+            {
+                message.receipt = receipts.get(&message.key).copied().unwrap_or_default();
+                message.receipt_label = receipt_labels.get(&message.key).cloned();
+                if let Some((_, previews)) = self
+                    .sent_previews
+                    .iter()
+                    .find(|(key, _)| key == &message.key)
+                {
+                    message.sent_previews = previews.clone();
+                }
+            }
+        }
+        if let Some(read_until) = posts_new_after.filter(|_| in_feed) {
+            for row in rows.iter_mut() {
+                if let Row::Post(post) = row {
+                    post.mark_new_after(read_until);
+                }
+            }
+        }
+        if let Some(unread_id) = &first_unread {
+            for row in rows.iter_mut() {
+                if let Row::Message(message) = row
+                    && &message.key == unread_id
+                {
+                    message.new_marker = true;
+                }
+            }
+        }
+        assign_series(&mut rows);
+        self.track_appearing(&rows, &appear_scope, appear_live, reset);
+        self.apply_rows(rows, reset, cx);
+        if self.is_detached() {
+            self.scroller
+                .update(cx, |scroller, _| scroller.stop_following());
+        }
+    }
+    pub(super) fn apply_rows(
+        &mut self,
+        mut new_rows: Vec<Row>,
+        reset: bool,
+        cx: &mut Context<Self>,
+    ) {
+        for row in &mut new_rows {
+            if let Row::Message(message) = row
+                && message.delivery == Delivery::Delivered
+                && self.saving_edits.contains(&message.key)
+            {
+                message.delivery = Delivery::Sending;
+            }
+        }
+        let old_rows = std::mem::replace(&mut *self.rows.borrow_mut(), new_rows);
+        self.drop_stale_reaction_details();
+        let new_len = self.rows.borrow().len();
+        let in_feed = self.in_feed();
+        let older_anchor = self.older_anchor.take().and_then(|key| {
+            let top_was_loader = matches!(old_rows.first(), Some(Row::LoadOlder));
+            let index = self.rows.borrow().iter().position(|row| row.key() == key)?;
+            (top_was_loader && !in_feed).then_some(index)
+        });
+        if reset {
+            let marker_index = self
+                .rows
+                .borrow()
+                .iter()
+                .position(|row| matches!(row, Row::Message(message) if message.new_marker));
+            self.feed_at_top = true;
+            self.scroller.update(cx, |scroller, cx| {
+                scroller.reset(new_len, cx);
+                if in_feed {
+                    scroller.scroll_to_item(0, cx);
+                    return;
+                }
+                match marker_index {
+                    Some(index) if !scroller.scroll_to_item(index, cx) => {
+                        scroller.scroll_to_end(cx)
+                    }
+                    Some(_) => {}
+                    None => scroller.scroll_to_end(cx),
+                }
+            });
+            cx.notify();
+            return;
+        }
+        let (splice, changed) = {
+            let new_rows = self.rows.borrow();
+            let old_keys: Vec<String> = old_rows.iter().map(|row| row.key().to_owned()).collect();
+            let new_keys: Vec<String> = new_rows.iter().map(|row| row.key().to_owned()).collect();
+            (
+                diff_keys(&old_keys, &new_keys),
+                changed_indices(&old_rows, &new_rows),
+            )
+        };
+        let top_changed = splice
+            .as_ref()
+            .is_some_and(|splice| splice.range.start == 0);
+        let keep_top = in_feed && (old_rows.is_empty() || (self.feed_at_top && top_changed));
+        self.scroller.update(cx, |scroller, cx| {
+            if let Some(splice) = splice
+                && !scroller.splice(splice.range, splice.count, cx)
+            {
+                scroller.reset(new_len, cx);
+            }
+            if keep_top {
+                scroller.scroll_to_item(0, cx);
+            } else if let Some(index) = older_anchor {
+                scroller.scroll_to_item(index, cx);
+            }
+            for index in changed {
+                scroller.remeasure_items(index..index + 1, cx);
+            }
+        });
+        cx.notify();
+    }
+    pub(super) fn start_fetch(&mut self, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        let (engine, demo_sync) = (state.engine.clone(), state.mode.demo_sync);
+        if engine.is_none() && demo_sync.is_none() {
+            return;
+        }
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        if current.fetched {
+            return;
+        }
+        current.fetched = true;
+        let is_chat = matches!(current.selection, Selection::Chat(_));
+        let newest_cached = self
+            .rows
+            .borrow()
+            .iter()
+            .flat_map(Row::messages)
+            .filter(|message| !message.key.starts_with(PENDING_KEY_PREFIX))
+            .map(|message| message.created_at)
+            .max();
+        let current = self.current.as_mut().expect("checked above");
+        if current.sync.failed {
+            self.notice = None;
+        }
+        current.sync = SyncProgress {
+            messages: true,
+            receipts: is_chat,
+            empty_cache: newest_cached.is_none(),
+            newest_cached,
+            started_at: Utc::now(),
+            ..SyncProgress::default()
+        };
+        self.sync_generation += 1;
+        let generation = self.sync_generation;
+        let conversation_id = current.selection.conversation_id().to_owned();
+        match (engine, demo_sync) {
+            (Some(engine), _) => {
+                let receiver =
+                    runtime::spawn(async move { engine.fetch_newer(&conversation_id).await });
+                cx.spawn(async move |this, cx| {
+                    let result = receiver.await;
+                    this.update(cx, |this, cx| this.finish_fetch(generation, result, cx))
+                        .ok();
+                })
+                .detach();
+            }
+            (None, Some(delay)) => self.simulate_sync(generation, delay, cx),
+            (None, None) => {}
+        }
+        self.schedule_progress(generation, cx);
+        self.rebuild(false, cx);
+        self.mark_read(ReadTrigger::Incoming, cx);
+        self.refresh_receipts(generation, cx);
+    }
+    pub(super) fn simulate_sync(
+        &mut self,
+        generation: u64,
+        delay: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| {
+                if let Some(sync) = this.sync_of(generation) {
+                    sync.receipts = false;
+                }
+                this.finish_fetch(generation, Ok(Ok(teams_core::Delta::default())), cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn sync_of(&mut self, generation: u64) -> Option<&mut SyncProgress> {
+        if generation != self.sync_generation {
+            return None;
+        }
+        self.current.as_mut().map(|current| &mut current.sync)
+    }
+    pub(super) fn schedule_progress(&mut self, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let stages = [
+                (PROGRESS_DELAY, Duration::ZERO),
+                (SLOW_AFTER, PROGRESS_DELAY),
+            ];
+            for (stage, (at, previous)) in stages.into_iter().enumerate() {
+                cx.background_executor().timer(at - previous).await;
+                let running = this
+                    .update(cx, |this, cx| this.advance_progress(generation, stage, cx))
+                    .unwrap_or(false);
+                if !running {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+    pub(super) fn advance_progress(
+        &mut self,
+        generation: u64,
+        stage: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(sync) = self.sync_of(generation) else {
+            return false;
+        };
+        if !sync.running() || !sync.empty_cache {
+            return false;
+        }
+        match stage {
+            0 => sync.shown_at = Some(Instant::now()),
+            _ => sync.slow = true,
+        }
+        cx.notify();
+        true
+    }
+    pub(super) fn finish_fetch(
+        &mut self,
+        generation: u64,
+        result: Result<
+            teams_core::Result<teams_core::Delta>,
+            tokio::sync::oneshot::error::RecvError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sync) = self.sync_of(generation) else {
+            return;
+        };
+        sync.messages = false;
+        let (newest_cached, started_at) = (sync.newest_cached, sync.started_at);
+        match result {
+            Ok(Ok(_)) => {
+                if let Some(current) = self.current.as_mut() {
+                    current.quiet_retries = 0;
+                }
+                self.mark_fetched_new(newest_cached, started_at, cx)
+            }
+            Ok(Err(error)) if Self::denies_access(&error) => self.fail_access(generation),
+            Ok(Err(error)) => self.fail_sync(generation, short_error(&error), cx),
+            Err(error) => self.fail_sync(generation, short_error(&error), cx),
+        }
+        self.rebuild(false, cx);
+        self.settle_progress(generation, cx);
+    }
+    pub(super) fn fail_sync(&mut self, generation: u64, error: String, cx: &mut Context<Self>) {
+        let quiet_retry = self.current.as_mut().and_then(|current| {
+            let delay = QUIET_RETRY_DELAYS.get(current.quiet_retries).copied()?;
+            current.quiet_retries += 1;
+            Some(delay)
+        });
+        if let Some(delay) = quiet_retry {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                this.update(cx, |this, cx| {
+                    if this.sync_generation == generation {
+                        this.retry_fetch(cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        if let Some(sync) = self.sync_of(generation) {
+            sync.failed = true;
+            sync.receipts = false;
+        }
+        self.notice = Some(format!("Could not refresh: {error}"));
+    }
+    pub(super) fn denies_access(error: &teams_core::Error) -> bool {
+        matches!(error, teams_core::Error::Graph(graph::Error::NotAMember))
+    }
+    pub(super) fn fail_access(&mut self, generation: u64) {
+        if let Some(sync) = self.sync_of(generation) {
+            sync.failed = true;
+            sync.receipts = false;
+        }
+        self.notice = Some("No access to this chat".to_owned());
+    }
+    pub(super) fn mark_fetched_new(
+        &mut self,
+        newest_cached: Option<DateTime<Utc>>,
+        started_at: DateTime<Utc>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(newest_cached) = newest_cached else {
+            return;
+        };
+        let Some(my_user_id) = self.row_context(cx).my_user_id else {
+            return;
+        };
+        let store = self.app.read(cx).store.clone();
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        if current.first_unread.is_some() || current.mode != ViewMode::Flat {
+            return;
+        }
+        let limit = current
+            .loaded_limit
+            .max(current.loaded_count + GROWTH_HEADROOM);
+        current.first_unread = store
+            .messages(current.selection.conversation_id(), None, limit)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|record| {
+                missed_before_fetch(record.created_at, newest_cached, started_at)
+                    && record.sender_id.as_ref() != Some(&my_user_id)
+            })
+            .map(|record| record.message_id);
+    }
+    pub(super) fn settle_progress(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(sync) = self.sync_of(generation) else {
+            return;
+        };
+        if sync.running() {
+            return;
+        }
+        let remaining = sync
+            .shown_at
+            .map(|shown_at| PROGRESS_MIN_VISIBLE.saturating_sub(shown_at.elapsed()))
+            .unwrap_or_default();
+        if remaining.is_zero() {
+            sync.shown_at = None;
+            sync.slow = false;
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(remaining).await;
+            this.update(cx, |this, cx| {
+                if let Some(sync) = this.sync_of(generation) {
+                    sync.shown_at = None;
+                    sync.slow = false;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn retry_fetch(&mut self, cx: &mut Context<Self>) {
+        if let Some(current) = self.current.as_mut() {
+            current.fetched = false;
+        }
+        self.start_fetch(cx);
+    }
+    pub(super) fn receipts(
+        &self,
+        records: &[MessageRecord],
+        cx: &App,
+    ) -> (HashMap<String, Receipt>, HashMap<String, String>) {
+        let settings = self.app.read(cx).account_chat_settings();
+        let (mut receipts, mut labels) = self.raw_receipts(records, cx);
+        for receipt in receipts.values_mut() {
+            *receipt = shown_receipt(&settings, *receipt);
+        }
+        labels.retain(|key, _| {
+            receipts
+                .get(key)
+                .is_some_and(|receipt| *receipt != Receipt::Hidden)
+        });
+        (receipts, labels)
+    }
+    pub(super) fn raw_receipts(
+        &self,
+        records: &[MessageRecord],
+        cx: &App,
+    ) -> (HashMap<String, Receipt>, HashMap<String, String>) {
+        let state = self.app.read(cx);
+        if state.mode.demo {
+            let read_ids = crate::demo::read_message_ids(records);
+            let receipts: HashMap<String, Receipt> = records
+                .iter()
+                .map(|record| {
+                    let receipt = if read_ids.contains(&record.message_id) {
+                        Receipt::Read
+                    } else {
+                        Receipt::Sent
+                    };
+                    (record.message_id.clone(), receipt)
+                })
+                .collect();
+            let labels = receipts
+                .iter()
+                .map(|(key, receipt)| {
+                    let label = if *receipt == Receipt::Read {
+                        "Seen"
+                    } else {
+                        "Sent"
+                    };
+                    (key.clone(), label.to_owned())
+                })
+                .collect();
+            return (receipts, labels);
+        }
+        let Some(engine) = state.engine.as_ref() else {
+            return (HashMap::new(), HashMap::new());
+        };
+        let mut receipts = HashMap::new();
+        let mut labels = HashMap::new();
+        for record in records {
+            let receipt_state = engine.receipt_state_for(record);
+            if let Some(label) = crate::rows::receipt_label(&receipt_state) {
+                labels.insert(record.message_id.clone(), label);
+            }
+            let receipt = match receipt_state {
+                teams_core::ReceiptState::Read { .. } => Receipt::Read,
+                teams_core::ReceiptState::Sent => Receipt::Sent,
+                teams_core::ReceiptState::Unknown => Receipt::Hidden,
+            };
+            receipts.insert(record.message_id.clone(), receipt);
+        }
+        (receipts, labels)
+    }
+    pub(super) fn track_receipt_fades(&mut self, receipts: &mut HashMap<String, Receipt>) -> bool {
+        let Some(current) = self.current.as_ref() else {
+            return false;
+        };
+        let settled = !current.sync.receipts;
+        let conversation_id = current.selection.conversation_id().to_owned();
+        self.receipt_fade
+            .apply(&conversation_id, settled, receipts, Instant::now())
+    }
+    pub(super) fn track_appearing(&mut self, rows: &[Row], scope: &str, live: bool, reset: bool) {
+        let sending: HashSet<&str> = self.pending.iter().map(|row| row.key.as_str()).collect();
+        let candidates: Vec<appear_tracker::Candidate> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Message(message) => Some(appear_tracker::Candidate {
+                    key: &message.key,
+                    own: message.own,
+                    origin: if sending.contains(message.key.as_str()) {
+                        appear_tracker::Origin::Sending
+                    } else if message.key.starts_with(SCHEDULED_KEY_PREFIX) {
+                        appear_tracker::Origin::Scheduled
+                    } else {
+                        appear_tracker::Origin::Server
+                    },
+                }),
+                _ => None,
+            })
+            .collect();
+        self.appear_tracker
+            .apply(scope, live, reset, &candidates, Instant::now());
+    }
+    pub(super) fn schedule_fade_end(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(receipt_fade::RECEIPT_FADE)
+                .await;
+            this.update(cx, |this, cx| this.rebuild(false, cx)).ok();
+        })
+        .detach();
+    }
+    pub(super) fn refresh_receipts(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        let (Some(engine), Some(Selection::Chat(chat_id))) = (
+            state.engine.clone(),
+            self.current.as_ref().map(|c| c.selection.clone()),
+        ) else {
+            return;
+        };
+        let receiver = runtime::spawn(async move { engine.refresh_receipts(&chat_id).await });
+        cx.spawn(async move |this, cx| {
+            receiver.await.ok();
+            this.update(cx, |this, cx| {
+                let Some(sync) = this.sync_of(generation) else {
+                    return;
+                };
+                sync.receipts = false;
+                this.rebuild(false, cx);
+                this.settle_progress(generation, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn mark_read(&mut self, trigger: ReadTrigger, cx: &mut Context<Self>) {
+        if self.draft_active {
+            return;
+        }
+        let state = self.app.read(cx);
+        let Some(selection) = self.current.as_ref().map(|c| c.selection.clone()) else {
+            return;
+        };
+        if (state.engine.is_none() && !state.mode.demo) || state.mode.read_only {
+            return;
+        }
+        let unread = match &selection {
+            Selection::Chat(chat_id) => {
+                state
+                    .sidebar
+                    .chats
+                    .iter()
+                    .any(|chat| &chat.id == chat_id && chat.unread)
+                    && !state.keeps_unread(chat_id)
+            }
+            Selection::Channel(channel_id) => channel_unread(&state.sidebar, channel_id),
+        };
+        let Some(plan) = plan_read(self.window_active, unread, trigger) else {
+            return;
+        };
+        self.app.update(cx, |state, cx| match &selection {
+            Selection::Chat(chat_id) => {
+                state.ack_urgent_messages(chat_id, cx);
+                state.mark_chat_read(chat_id, cx)
+            }
+            Selection::Channel(channel_id) => state.mark_channel_read(channel_id, cx),
+        });
+        if plan.clear_divider
+            && let Some(current) = self.current.as_mut()
+            && current.first_unread.take().is_some()
+        {
+            self.rebuild(false, cx);
+        }
+    }
+    pub(super) fn request_older(&mut self, cx: &mut Context<Self>) {
+        if self.is_detached() {
+            return self.request_window_page(WindowDirection::Backward, cx);
+        }
+        let Some(engine) = self.app.read(cx).engine.clone() else {
+            return;
+        };
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        if current.loading_older || current.older_blocked || !current.has_older {
+            return;
+        }
+        current.loading_older = true;
+        let conversation_id = current.selection.conversation_id().to_owned();
+        let task_id = conversation_id.clone();
+        let receiver = runtime::spawn(async move { engine.load_older(&task_id).await });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |this, cx| {
+                this.finish_older(&conversation_id, result, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn finish_older(
+        &mut self,
+        conversation_id: &str,
+        result: Result<
+            teams_core::Result<Vec<MessageRecord>>,
+            tokio::sync::oneshot::error::RecvError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        if current.selection.conversation_id() != conversation_id {
+            return;
+        }
+        current.loading_older = false;
+        match result {
+            Ok(Ok(records)) if !records.is_empty() => {
+                app_base::diagnostics::record(&format!(
+                    "chat: older page, {} messages",
+                    records.len()
+                ));
+                current.loaded_limit = current.loaded_count + records.len();
+                self.older_anchor = self
+                    .rows
+                    .borrow()
+                    .iter()
+                    .find(|row| matches!(row, Row::Message(_) | Row::Post(_)))
+                    .map(|row| row.key().to_owned());
+            }
+            Ok(Ok(_)) => {
+                app_base::diagnostics::record("chat: no older messages");
+                current.older_blocked = true;
+            }
+            Ok(Err(error)) => {
+                app_base::diagnostics::record(&format!(
+                    "chat: older page failed: {}",
+                    short_error(&error)
+                ));
+                current.older_blocked = true;
+                self.notice = Some(format!(
+                    "Could not load older messages: {}",
+                    short_error(&error)
+                ));
+            }
+            Err(_) => current.older_blocked = true,
+        }
+        self.rebuild(false, cx);
+    }
+}

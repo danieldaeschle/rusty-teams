@@ -72,12 +72,12 @@ impl AppState {
             })
         } else {
             entry.failed = true;
-            cx.notify();
+            self.changed(cx);
             return;
         };
         entry.fetching = true;
         entry.failed = false;
-        cx.notify();
+        self.changed(cx);
         cx.spawn(async move |this, cx| {
             let result = receiver
                 .await
@@ -111,7 +111,7 @@ impl AppState {
             }
             Err(_) => entry.failed = true,
         }
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn copy_profile_email(&mut self, email: &str, cx: &mut Context<Self>) {

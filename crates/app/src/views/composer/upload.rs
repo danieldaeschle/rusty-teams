@@ -1,0 +1,470 @@
+use super::*;
+
+use super::DEMO_FAILURE_STEP;
+use super::DEMO_UPLOAD_STEP;
+use super::DEMO_UPLOAD_STEPS;
+use super::IMAGE_TOKEN_PREFIX;
+use super::UploadEvent;
+use super::UploadHandle;
+
+use super::super::attachment_tray::{
+    DoneFile, JobKind, LoadedFile, MAX_ATTACHMENTS, PasteAction, UploadJob, UploadResult,
+    discard_uploaded, names_of, paste_action, pasted_image_name, prepare_pasted_image,
+    read_attachment,
+};
+use crate::remote_image::RemoteImage;
+use crate::runtime;
+use gpui_kit::component::input::InlineToken;
+use std::ops::Range;
+use std::path::PathBuf;
+use teams_core::{Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, has_markdown};
+
+pub(super) fn image_token(id: u64) -> InlineToken {
+    InlineToken::new(format!("{IMAGE_TOKEN_PREFIX}{id}"), OBJECT_MARK.to_string()).block()
+}
+
+pub(super) fn image_id(token: &InlineToken) -> Option<u64> {
+    token.id().strip_prefix(IMAGE_TOKEN_PREFIX)?.parse().ok()
+}
+
+impl Composer {
+    pub fn carry_images_into(&mut self, conversation_id: String) {
+        self.carry_images_into = Some(conversation_id);
+    }
+    pub(super) fn discard_uploaded(&self, files: Vec<UploadedFile>, cx: &App) {
+        discard_uploaded(self.app.read(cx).engine.clone(), files);
+    }
+    pub(super) fn live_image_ids(&self, cx: &App) -> Vec<u64> {
+        self.input
+            .read(cx)
+            .tokens()
+            .iter()
+            .filter_map(|span| image_id(span.token()))
+            .filter(|id| self.tray.image(*id).is_some())
+            .collect()
+    }
+    pub(super) fn image_token_range(&self, id: u64, cx: &App) -> Option<Range<usize>> {
+        self.input
+            .read(cx)
+            .tokens()
+            .iter()
+            .find(|span| image_id(span.token()) == Some(id))
+            .map(|span| span.range())
+    }
+    pub(super) fn remove_orphan_image_tokens(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let edits: Vec<Edit> = self
+            .input
+            .read(cx)
+            .tokens()
+            .iter()
+            .filter(|span| image_id(span.token()).is_some_and(|id| self.tray.image(id).is_none()))
+            .map(|span| (span.range(), String::new()))
+            .collect();
+        if !edits.is_empty() {
+            self.input
+                .update(cx, |state, cx| state.apply_edits(&edits, window, cx));
+        }
+    }
+    pub(super) fn remove_image_token(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(range) = self.image_token_range(id, cx) else {
+            return;
+        };
+        self.input.update(cx, |state, cx| {
+            state.set_selected_range(range, cx);
+            state.replace("", window, cx);
+        });
+    }
+    pub(super) fn insert_image_token(
+        &mut self,
+        id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.input.read(cx);
+        let value = state.value().to_string();
+        let selection = state.selected_range();
+        let mut offset = self
+            .pending_anchors
+            .remove(&id)
+            .unwrap_or(selection.end)
+            .min(value.len());
+        while !value.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        if value == self.draft.text() && self.draft.in_code(offset) {
+            offset = value.len();
+        }
+        if let Some(span) = state
+            .tokens()
+            .iter()
+            .find(|span| span.range().start < offset && offset < span.range().end)
+        {
+            offset = span.range().end;
+        }
+        let length = OBJECT_MARK.len_utf8();
+        let after = |position: usize| {
+            if position >= offset {
+                position + length
+            } else {
+                position
+            }
+        };
+        let inserted = self.input.update(cx, |state, cx| {
+            let inserted = state
+                .replace_range_with_token(offset..offset, image_token(id), window, cx)
+                .is_ok();
+            if inserted {
+                state.set_selected_range(after(selection.start)..after(selection.end), cx);
+            }
+            inserted
+        });
+        if !inserted {
+            return;
+        }
+        for (other, anchor) in self.pending_anchors.iter_mut() {
+            if *anchor > offset || (*anchor == offset && *other > id) {
+                *anchor += length;
+            }
+        }
+        self.previous_value = self.input.read(cx).value().to_string();
+    }
+    pub(super) fn files_allowed(&self) -> bool {
+        self.conversation_id
+            .as_deref()
+            .is_some_and(|conversation_id| !conversation_id.is_empty())
+    }
+    pub(super) fn cancel_uploads(&mut self) {
+        for (_, handle) in self.uploads.drain() {
+            handle.cancel();
+        }
+    }
+    pub fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                this.update_in(cx, |this, window, cx| this.add_paths(paths, window, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+    pub fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() || paths.is_empty() {
+            return;
+        }
+        let ids = self.add_pending(&names_of(&paths), cx);
+        for (id, path) in ids.into_iter().zip(paths) {
+            cx.spawn_in(window, async move |this, cx| {
+                let loaded = cx
+                    .background_executor()
+                    .spawn(async move { read_attachment(&path) })
+                    .await;
+                this.update_in(cx, |this, window, cx| {
+                    this.finish_reading(id, loaded, window, cx)
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+    pub(super) fn make_room(&mut self, needed: usize, cx: &App) {
+        if self.tray.items().len() + needed > MAX_ATTACHMENTS {
+            let referenced: Vec<u64> = self
+                .input
+                .read(cx)
+                .tokens()
+                .iter()
+                .filter_map(|span| image_id(span.token()))
+                .collect();
+            self.tray.discard_images_except(&referenced);
+        }
+    }
+    pub(super) fn add_pending(&mut self, names: &[String], cx: &App) -> Vec<u64> {
+        self.make_room(names.len(), cx);
+        let ids = self.tray.add_pending(names);
+        let anchor = self.selection(cx).end;
+        self.pending_anchors
+            .extend(ids.iter().map(|id| (*id, anchor)));
+        ids
+    }
+    pub(super) fn add_pasted_image(
+        &mut self,
+        pasted: Image,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self.add_pending(&[pasted_image_name()], cx);
+        cx.notify();
+        let Some(&id) = ids.first() else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move { prepare_pasted_image(pasted) })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                this.finish_reading(id, loaded, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+    pub(super) fn insert_remote_image(
+        &mut self,
+        image: RemoteImage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.make_room(1, cx);
+        if let Some(id) = self.tray.add_remote(image) {
+            self.insert_image_token(id, window, cx);
+        }
+        self.focus(window, cx);
+        cx.notify();
+    }
+    pub(super) fn paste(
+        &mut self,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.editing.is_none() {
+            match paste_action(item) {
+                PasteAction::Text => {}
+                PasteAction::Files(paths) => {
+                    self.add_paths(paths, window, cx);
+                    return true;
+                }
+                PasteAction::Image(pasted) => {
+                    self.add_pasted_image(pasted, window, cx);
+                    return true;
+                }
+            }
+        }
+        let Some(text) = item.text() else {
+            return false;
+        };
+        if text.contains([OBJECT_MARK, TABLE_MARK]) {
+            let cleaned = text.replace([OBJECT_MARK, TABLE_MARK], "");
+            self.input
+                .update(cx, |state, cx| state.replace(cleaned, window, cx));
+            return true;
+        }
+        if self.draft.in_code(self.selection(cx).start) {
+            return false;
+        }
+        if let Some(lines) = self.copied_lines(item, &text) {
+            let cursor = self.draft.insert_lines(self.selection(cx), &lines);
+            self.commit(Some(cursor), window, cx);
+            return true;
+        }
+        self.pasted_markdown = has_markdown(&text).then_some(text);
+        false
+    }
+    pub(super) fn finish_reading(
+        &mut self,
+        id: u64,
+        loaded: Result<LoadedFile, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match loaded {
+            Ok(loaded) => {
+                let files_allowed = self.files_allowed();
+                let job = self.tray.finish_reading(id, loaded, files_allowed);
+                if self.tray.image(id).is_some() {
+                    self.insert_image_token(id, window, cx);
+                } else {
+                    self.pending_anchors.remove(&id);
+                }
+                if let Some(job) = job {
+                    self.start_upload(job, cx);
+                }
+            }
+            Err(message) => {
+                self.pending_anchors.remove(&id);
+                self.tray.fail_reading(id, message);
+            }
+        }
+        cx.notify();
+    }
+    pub(super) fn start_upload(&mut self, job: UploadJob, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self.conversation_id.clone().filter(|id| !id.is_empty()) else {
+            self.tray.finish_upload(job.id, UploadResult::Failed);
+            return;
+        };
+        let state = self.app.read(cx);
+        let (demo, engine) = (state.mode.demo, state.engine.clone());
+        if demo {
+            self.simulate_upload(job, cx);
+            return;
+        }
+        let Some(engine) = engine else {
+            self.tray.finish_upload(job.id, UploadResult::Failed);
+            return;
+        };
+        let id = job.id;
+        let (event_sender, mut event_receiver) =
+            tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
+        let finished_sender = event_sender.clone();
+        let (_, handle) = runtime::spawn_abortable(async move {
+            let result = async {
+                let uploaded = match job.kind {
+                    JobKind::Upload => {
+                        let progress_sender = event_sender.clone();
+                        let uploaded = engine
+                            .upload_attachment_file(
+                                &conversation_id,
+                                &job.name,
+                                &job.bytes,
+                                move |percent| {
+                                    let _ = progress_sender.send(UploadEvent::Progress(percent));
+                                },
+                            )
+                            .await;
+                        match uploaded {
+                            Ok(uploaded) => {
+                                let _ = event_sender.send(UploadEvent::Uploaded(uploaded.clone()));
+                                uploaded
+                            }
+                            Err(error) => {
+                                app_base::diagnostics::record(format!(
+                                    "attachments: upload failed: {error}"
+                                ));
+                                return UploadResult::Failed;
+                            }
+                        }
+                    }
+                    JobKind::Share(uploaded) => uploaded,
+                };
+                let Some(reference) = uploaded.reference() else {
+                    return UploadResult::Failed;
+                };
+                let end = match engine.share_attachment(&conversation_id, &uploaded).await {
+                    Ok(link) => super::super::attachment_tray::ShareEnd::Linked(link),
+                    Err(error) => {
+                        app_base::diagnostics::record(format!(
+                            "attachments: share failed: {error}"
+                        ));
+                        if matches!(
+                            error,
+                            teams_core::Error::Graph(graph::Error::SharingDenied(_))
+                        ) {
+                            super::super::attachment_tray::ShareEnd::Denied
+                        } else {
+                            super::super::attachment_tray::ShareEnd::Failed
+                        }
+                    }
+                };
+                super::super::attachment_tray::result_of_share(uploaded, reference, end)
+            }
+            .await;
+            let _ = finished_sender.send(UploadEvent::Finished(result));
+        });
+        self.uploads.insert(id, UploadHandle::Network(handle));
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = event_receiver.recv().await {
+                let updated = this.update(cx, |this, cx| {
+                    let orphan = match event {
+                        UploadEvent::Progress(percent) => {
+                            this.tray.set_progress(id, percent);
+                            None
+                        }
+                        UploadEvent::Uploaded(uploaded) => this.tray.mark_uploaded(id, uploaded),
+                        UploadEvent::Finished(result) => this.finish_upload(id, result),
+                    };
+                    this.discard_uploaded(orphan.into_iter().collect(), cx);
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    pub(super) fn simulate_upload(&mut self, job: UploadJob, cx: &mut Context<Self>) {
+        let id = job.id;
+        let fails = job.name.to_lowercase().contains("fail") && self.demo_failed.insert(id);
+        let task = cx.spawn(async move |this, cx| {
+            for step in 1..=DEMO_UPLOAD_STEPS {
+                cx.background_executor().timer(DEMO_UPLOAD_STEP).await;
+                if fails && step == DEMO_FAILURE_STEP {
+                    this.update(cx, |this, cx| {
+                        this.finish_upload_in_demo(id, UploadResult::Failed, cx)
+                    })
+                    .ok();
+                    return;
+                }
+                let percent = (u32::from(step) * 100 / u32::from(DEMO_UPLOAD_STEPS)) as u8;
+                this.update(cx, |this, cx| this.set_progress(id, percent, cx))
+                    .ok();
+            }
+            let reference = FileReference {
+                attachment_id: format!("demo-attachment-{id}"),
+                content_url: format!("https://demo.invalid/files/{}", job.name),
+                name: job.name,
+            };
+            let done = DoneFile {
+                reference,
+                uploaded: None,
+            };
+            this.update(cx, |this, cx| {
+                this.finish_upload_in_demo(id, UploadResult::Done(done), cx)
+            })
+            .ok();
+        });
+        self.uploads.insert(id, UploadHandle::Demo(task));
+    }
+    pub(super) fn set_progress(&mut self, id: u64, percent: u8, cx: &mut Context<Self>) {
+        self.tray.set_progress(id, percent);
+        cx.notify();
+    }
+    pub(super) fn finish_upload(&mut self, id: u64, result: UploadResult) -> Option<UploadedFile> {
+        self.uploads.remove(&id);
+        self.tray.finish_upload(id, result)
+    }
+    pub(super) fn finish_upload_in_demo(
+        &mut self,
+        id: u64,
+        result: UploadResult,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_upload(id, result);
+        cx.notify();
+    }
+    pub(super) fn remove_attachment(&mut self, id: u64, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handle) = self.uploads.remove(&id) {
+            handle.cancel();
+        }
+        let uploaded = self.tray.remove(id);
+        self.discard_uploaded(uploaded.into_iter().collect(), cx);
+        self.schedule_draft_save(cx);
+        cx.notify();
+    }
+    pub(super) fn retry_attachment(&mut self, id: u64, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(job) = self.tray.retry(id) {
+            self.start_upload(job, cx);
+        }
+        cx.notify();
+    }
+}

@@ -115,7 +115,7 @@ impl AppState {
             };
             this.update(cx, |state, cx| {
                 state.allow_priority_messages = allowed;
-                cx.notify();
+                state.changed(cx);
             })
             .ok();
         })

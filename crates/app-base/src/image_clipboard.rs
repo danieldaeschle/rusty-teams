@@ -36,6 +36,10 @@ impl ClipboardImage {
         if windows_clipboard::write(&self.png, &self.dib).is_ok() {
             return;
         }
+        #[cfg(target_os = "linux")]
+        if cx.compositor_name() == "Wayland" && wayland_clipboard::write(&self.png) {
+            return;
+        }
         cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
             ImageFormat::Png,
             self.png,
@@ -66,6 +70,24 @@ pub fn dib_bytes(rgba: &image::RgbaImage) -> Vec<u8> {
         }
     }
     dib
+}
+
+// gpui's Wayland clipboard offers only text MIME types, so the PNG goes out over data control.
+// Compositors without that protocol make `write` return false, and the caller falls back to gpui.
+#[cfg(target_os = "linux")]
+mod wayland_clipboard {
+    use wl_clipboard_rs::copy::{MimeType, Options, Source};
+
+    pub fn write(png: &[u8]) -> bool {
+        let source = Source::Bytes(png.into());
+        match Options::new().copy(source, MimeType::Specific("image/png".to_owned())) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("Wayland image copy failed: {error}");
+                false
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -139,5 +161,25 @@ mod tests {
             image::guess_format(&image.png).unwrap(),
             image::ImageFormat::Png
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[gpui_kit::test]
+    fn a_copy_outside_a_wayland_window_goes_to_gpuis_clipboard(cx: &mut gpui_kit::TestAppContext) {
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(RgbaImage::from_pixel(2, 2, Rgba([9, 8, 7, 255])))
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let image = ClipboardImage::from_bytes(&png).unwrap();
+        let expected = image.png.clone();
+        cx.update(|cx| image.write(cx));
+        let item = cx
+            .read_from_clipboard()
+            .expect("gpui's clipboard holds the image");
+        let [gpui_kit::ClipboardEntry::Image(copied)] = item.entries() else {
+            panic!("expected one image entry, got {:?}", item.entries());
+        };
+        assert_eq!(copied.format, ImageFormat::Png);
+        assert_eq!(copied.bytes(), expected.as_slice());
     }
 }

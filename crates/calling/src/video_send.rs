@@ -602,6 +602,48 @@ impl LocalVideo {
         self.portal_armed
     }
 
+    /// The system picker is open, or its pick is bound but `start_share` has
+    /// not put it on the line yet.
+    pub fn portal_awaiting_start(&self) -> bool {
+        self.portal_armed || self.portal_keep
+    }
+
+    /// A pick is bound to the capture but `start_share` has not put it on
+    /// the line. An open picker without a pick does not count: a new share
+    /// click may reopen it.
+    pub fn pick_waiting_for_line(&self) -> bool {
+        self.portal_keep
+    }
+
+    /// Stops a picker that is open, or a pick that never reached the line.
+    /// Returns whether there was one.
+    pub fn drop_unstarted_portal(&mut self) -> bool {
+        if !self.portal_awaiting_start() {
+            return false;
+        }
+        self.stop_share();
+        true
+    }
+
+    /// What `open_portal` leaves behind while the picker is open, without
+    /// opening the system picker.
+    #[cfg(test)]
+    pub(crate) fn arm_portal_for_test(&mut self) {
+        self.portal_generation = self.portal_generation.wrapping_add(1);
+        self.portal_armed = true;
+        self.screen.capture = Some(Capture::Task(spawn_pattern(
+            self.screen_sink(),
+            PatternKind::Screen,
+            None,
+        )));
+    }
+
+    /// A share the far side may be told about in offers and answers. An open
+    /// picker already holds the capture, so `sharing()` alone is too early.
+    pub fn share_live(&self) -> bool {
+        self.sharing() && !self.portal_awaiting_start()
+    }
+
     pub fn set_lines(&mut self, lines: VideoLines) -> Result<()> {
         self.clear_lines();
         if self.camera_on() {
@@ -921,7 +963,7 @@ impl LocalVideo {
         if !self.is_available() {
             return Err(Error::Webrtc("video is switched off".into()));
         }
-        let keep = std::mem::take(&mut self.portal_keep) || self.portal_bound;
+        let keep = self.portal_keep || self.portal_bound;
         if !keep {
             self.portal_armed = false;
             self.portal_generation = self.portal_generation.wrapping_add(1);
@@ -942,7 +984,17 @@ impl LocalVideo {
             };
             self.screen.capture = Some(capture);
         }
-        Self::begin_sending_on(&share, &self.screen.track)?;
+        if let Err(error) = Self::begin_sending_on(share, &self.screen.track) {
+            // A capture started here has no Stop button yet. Stop it so a
+            // later offer cannot send it. A pick stays for the caller.
+            if !keep {
+                self.stop_share();
+            }
+            return Err(error);
+        }
+        // Only a pick on the line is done waiting. On a send failure the pick
+        // must still count as waiting so the caller stops its capture.
+        self.portal_keep = false;
         let _ = self.tune_share(&share.sender());
         self.record_refreshed_send_limits();
         Ok(())
@@ -973,6 +1025,183 @@ mod tests {
     use libwebrtc::MediaType;
     use libwebrtc::peer_connection_factory::RtcConfiguration;
     use libwebrtc::rtp_transceiver::{RtpTransceiverDirection, RtpTransceiverInit};
+
+    #[tokio::test]
+    async fn an_open_or_unstarted_portal_pick_is_not_a_live_share() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        // What `open_portal` leaves behind: the capture runs, the picker is open.
+        video.portal_generation = 7;
+        video.portal_armed = true;
+        video.screen.capture = Some(Capture::Task(spawn_pattern(
+            video.screen_sink(),
+            PatternKind::Screen,
+            None,
+        )));
+        assert!(video.sharing() && video.portal_awaiting_start());
+        assert!(!video.share_live(), "an open picker is no share yet");
+        assert!(video.accept_portal(7));
+        assert!(video.portal_awaiting_start());
+        assert!(!video.share_live(), "a pick waits for StartShare");
+        video.portal_keep = false;
+        assert!(video.share_live(), "a started portal share is live");
+        video.stop_share();
+        assert!(!video.sharing() && !video.share_live() && !video.portal_awaiting_start());
+    }
+
+    #[tokio::test]
+    async fn dropping_an_unstarted_pick_stops_its_capture_and_leaves_others_alone() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        assert!(!video.drop_unstarted_portal());
+        video.arm_portal_for_test();
+        assert!(video.drop_unstarted_portal());
+        assert!(!video.sharing() && !video.portal_awaiting_start());
+        video.arm_portal_for_test();
+        assert!(video.accept_portal(video.portal_generation));
+        assert!(video.drop_unstarted_portal(), "a bound pick is dropped too");
+        assert!(!video.sharing());
+    }
+
+    #[tokio::test]
+    async fn only_a_bound_pick_waits_for_the_line_and_reopening_drops_the_old_one() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(sender.clone()),
+            sender,
+        );
+        video.arm_portal_for_test();
+        let first = video.portal_generation;
+        assert!(
+            !video.pick_waiting_for_line(),
+            "an open picker may be reopened"
+        );
+        // A second click reopens the picker; the first pick is stale.
+        video.arm_portal_for_test();
+        assert!(
+            !video.accept_portal(first),
+            "the old picker's pick is dropped"
+        );
+        assert!(!video.share_live());
+        assert!(video.accept_portal(video.portal_generation));
+        assert!(video.pick_waiting_for_line());
+        assert!(!video.share_live());
+        video.stop_share();
+        assert!(!video.pick_waiting_for_line() && !video.sharing());
+    }
+
+    #[tokio::test]
+    async fn a_pick_that_cannot_start_sending_still_waits_for_its_stop() {
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let line = |stream: &str| {
+            peer.add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec![stream.into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("transceiver")
+        };
+        let camera = line("camera");
+        let share = line("share");
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .set_lines(VideoLines {
+                camera,
+                share: Some(share.clone()),
+            })
+            .expect("lines");
+        video.arm_portal_for_test();
+        assert!(video.accept_portal(video.portal_generation));
+        // A stopped line refuses to send.
+        share.stop().expect("stop line");
+        let source = ShareSource {
+            id: 1,
+            kind: ShareKind::Screen,
+            title: "Test screen".into(),
+        };
+        assert!(video.start_share(&source).is_err());
+        assert!(
+            video.pick_waiting_for_line(),
+            "a pick that never reached the line must stay droppable"
+        );
+        assert!(video.drop_unstarted_portal());
+        assert!(!video.sharing());
+        peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_new_capture_that_cannot_start_sending_is_stopped() {
+        let factory = crate::devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .expect("peer");
+        let line = |stream: &str| {
+            peer.add_transceiver_for_media(
+                MediaType::Video,
+                RtpTransceiverInit {
+                    direction: RtpTransceiverDirection::SendRecv,
+                    stream_ids: vec![stream.into()],
+                    send_encodings: Vec::new(),
+                },
+            )
+            .expect("transceiver")
+        };
+        let camera = line("camera");
+        let share = line("share");
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut video = LocalVideo::new(
+            &factory,
+            VideoMode::Pattern,
+            VideoHub::new(updates.clone()),
+            updates,
+        );
+        video
+            .set_lines(VideoLines {
+                camera,
+                share: Some(share.clone()),
+            })
+            .expect("lines");
+        // A stopped line refuses to send.
+        share.stop().expect("stop line");
+        let source = ShareSource {
+            id: 1,
+            kind: ShareKind::Screen,
+            title: "Test screen".into(),
+        };
+        assert!(video.start_share(&source).is_err());
+        assert!(
+            !video.sharing() && !video.share_live(),
+            "a capture without a Stop button must not keep running"
+        );
+        peer.close();
+    }
 
     #[tokio::test]
     async fn a_camera_preview_runs_without_a_line_and_stops_cleanly() {

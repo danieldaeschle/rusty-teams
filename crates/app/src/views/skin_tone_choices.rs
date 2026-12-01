@@ -6,7 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::widgets::{Corner, corner_badge};
-use crate::emoticons::{SKIN_TONE_COUNT, with_tone};
+use crate::emoticons::{SKIN_TONE_COUNT, emoji_presentation, with_tone};
 use crate::theme::{self, ElevatedSurface as _};
 
 const CHOICE_SIZE: f32 = 32.;
@@ -52,7 +52,7 @@ pub fn tone_choices(
                 .cursor_pointer()
                 .when(tone == current, |choice| choice.bg(theme::popup_hover()))
                 .hover(|choice| choice.bg(theme::popup_hover()))
-                .child(with_tone(glyph, tone))
+                .child(emoji_presentation(&with_tone(glyph, tone)))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     pick(tone, window, cx);

@@ -21,6 +21,7 @@ fn main() {
     println!("cargo:rustc-env=TEAMS_BUILD_VERSION={commit}-{timestamp}");
     println!("cargo:rerun-if-env-changed=GITHUB_REF_NAME");
     println!("cargo:rerun-if-env-changed=GITHUB_REF_TYPE");
+    println!("cargo:rerun-if-env-changed=TEAMS_RELEASE_PUBLIC_KEY");
     let release_tag = std::env::var("GITHUB_REF_NAME")
         .ok()
         .filter(|_| std::env::var("GITHUB_REF_TYPE").as_deref() == Ok("tag"))

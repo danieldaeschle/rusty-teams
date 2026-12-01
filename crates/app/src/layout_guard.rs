@@ -3082,6 +3082,125 @@ mod frames {
             }
         }
     }
+
+    const SHARE_SOUND_ROW: &str = "popup-menu/item-0/label";
+    const SHARE_STANDOUT_ROW: &str = "popup-menu/item-2/label";
+
+    /// Opens the Share menu of a call that uses the portal picker and
+    /// returns the call window.
+    fn open_share_menu(
+        cx: &mut TestAppContext,
+        camera_on: bool,
+    ) -> (VisualTestContext, Entity<AppState>) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = gallery_call();
+                call.model
+                    .apply(CallUpdate::SharePicker(calling::SharePicker::Portal));
+                call.model.camera_on = camera_on;
+                state.call = Some(call);
+                state.call_share_sound = false;
+                state.call_share_standout = false;
+                cx.notify();
+            })
+        });
+        let mut call_window = call_window_context(&mut visual);
+        call_window.update(|_, cx| app.update(cx, |state, cx| state.set_call_share_menu(true, cx)));
+        collect(&mut call_window, Some(SHARE_SOUND_ROW));
+        (call_window, app)
+    }
+
+    fn row(window: &mut VisualTestContext, path: &'static str) -> Bounds<Pixels> {
+        window
+            .debug_bounds(path)
+            .unwrap_or_else(|| panic!("{path} missing: the share menu closed"))
+    }
+
+    /// A switch in the call's Share menu toggles in place: the menu stays
+    /// open, and a second click flips the switch back from the live state.
+    #[gpui_kit::test]
+    fn share_menu_switches_keep_the_menu_open(cx: &mut TestAppContext) {
+        let (mut call_window, app) = open_share_menu(cx, true);
+        let sound =
+            |window: &mut VisualTestContext| window.update(|_, cx| app.read(cx).call_share_sound);
+        for expected in [true, false] {
+            let bounds = row(&mut call_window, SHARE_SOUND_ROW);
+            call_window.simulate_click(bounds.center(), Default::default());
+            collect(&mut call_window, None);
+            assert_eq!(sound(&mut call_window), expected);
+            assert!(
+                call_window.debug_bounds(SHARE_SOUND_ROW).is_some(),
+                "clicking a switch closed the share menu"
+            );
+        }
+    }
+
+    /// A click on the switch track itself toggles the row but leaves focus
+    /// in the menu: the switch must not take focus and show its ring.
+    #[gpui_kit::test]
+    fn share_menu_switch_click_keeps_focus_in_the_menu(cx: &mut TestAppContext) {
+        let (mut call_window, app) = open_share_menu(cx, true);
+        let focused =
+            |window: &mut VisualTestContext| window.update(|window, cx| window.focused(cx));
+        let before = focused(&mut call_window);
+        assert!(before.is_some(), "the open menu holds focus");
+        let bounds = row(&mut call_window, SHARE_SOUND_ROW);
+        // The switch sits at the right end of the row.
+        let track = point(bounds.right() - px(10.), bounds.center().y);
+        call_window.simulate_click(track, Default::default());
+        collect(&mut call_window, None);
+        assert!(call_window.update(|_, cx| app.read(cx).call_share_sound));
+        assert!(
+            focused(&mut call_window) == before,
+            "clicking the switch track moved focus out of the menu"
+        );
+    }
+
+    /// "Show me over my content" needs the camera. When the camera goes off
+    /// while the menu is open, the row must not toggle, by pointer or by a
+    /// hover followed by Enter.
+    #[gpui_kit::test]
+    fn share_menu_standout_follows_the_live_camera(cx: &mut TestAppContext) {
+        let (mut call_window, app) = open_share_menu(cx, true);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model.camera_on = false;
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        let bounds = row(&mut call_window, SHARE_STANDOUT_ROW);
+        call_window.simulate_click(bounds.center(), Default::default());
+        collect(&mut call_window, None);
+        assert!(
+            !call_window.update(|_, cx| app.read(cx).call_share_standout),
+            "the standout switch toggled with the camera off"
+        );
+    }
+
+    /// A disabled row is skipped by Enter, even after the pointer hovered it.
+    #[gpui_kit::test]
+    fn share_menu_enter_skips_a_hovered_disabled_row(cx: &mut TestAppContext) {
+        let (mut call_window, app) = open_share_menu(cx, false);
+        let bounds = row(&mut call_window, SHARE_STANDOUT_ROW);
+        call_window.simulate_mouse_move(bounds.center(), None, Default::default());
+        collect(&mut call_window, None);
+        call_window.simulate_keystrokes("enter");
+        collect(&mut call_window, None);
+        assert!(
+            !call_window.update(|_, cx| app.read(cx).call_share_standout),
+            "Enter toggled the disabled standout row"
+        );
+        assert!(
+            call_window.debug_bounds(SHARE_SOUND_ROW).is_some(),
+            "Enter on a disabled row closed the menu"
+        );
+    }
 }
 
 #[test]

@@ -62,6 +62,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `/v2.1/me/calendars/calendarView?startDate&endDate` | GET | `crates/chatsvc/src/calendar.rs` | Teams calendar with join links | R | yes - `/me/calendarView` (Teams skypeTeamsData not mapped) |
+| `/beta/me/calendarEvents?StartDate={start}&EndDate={end}` | GET | `crates/chatsvc/src/calendar.rs` | Classic Teams calendar range. The official Windows Teams client cache contains the range request; a read-only request to the Teams service returned an object with `type` and `value`. The [synthetic fixture](../../crates/chatsvc/tests/fixtures/classic_calendar_events.json) preserves the observed event keys. | R | partly - Graph calendar access depends on mailbox permissions |
 | `/beta/me/calendarEvents/privateMeeting/schedulingService/create` | POST | `crates/chatsvc/src/calendar.rs` | Meet now | W | partly - `/me/onlineMeetings`; no ad-hoc chat unhide |
 | `/beta/chats/{id}/apps/chatentitlements` | GET | `crates/chatsvc/src/cards.rs` | apps entitled in a chat | R | partly - `/chats/{id}/installedApps` |
 | `/beta/commands/com.microsoft.teamspace.inputextension.giphy/execute?version=1.0` | POST | `crates/chatsvc/src/gifs.rs` | GIF search and trending | R | no |
@@ -184,6 +185,10 @@ Teams on the web links (opened in a window, not requested by us): `crates/app-st
 ## Graph calls made from service crates (for completeness)
 
 `crates/chatsvc/src/calendar/reminders.rs` (`/me/reminderView`, snooze, dismiss), `crates/chatsvc/src/calendar/schedule.rs` (`/me/events`, RSVP, iCalUId lookup), `crates/chatsvc/src/recap.rs` and `crates/chatsvc/src/transcripts.rs` (`/chats/{id}/messages`, `/chats/{id}`, `/me/onlineMeetings`, attendance reports), `crates/calling/src/signaling.rs` (`/me`). These are Graph already.
+
+## Personal Teams Free (not listed yet)
+
+No `teams.live.com` / `msgapi.teams.live.com` rows are committed here yet. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) requires a sanitised live capture of the consumer web client before hosts, auth headers and paths are added. Until then the work path refuses personal accounts (`AADSTS9002332` → `UnsupportedAccount`; ADR 0025).
 
 ## Open follow-ups
 

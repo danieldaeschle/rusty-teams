@@ -203,7 +203,7 @@ impl AppState {
     pub fn set_status_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.status_menu_open != open {
             self.status_menu_open = open;
-            cx.notify();
+            self.changed(cx);
         }
     }
 
@@ -224,7 +224,7 @@ impl AppState {
         drop(crate::runtime::spawn(async move {
             engine.refresh_own_status().await
         }));
-        cx.notify();
+        self.changed(cx);
     }
 
     pub fn apply_own_status(&mut self, status: PresenceStatus, cx: &mut Context<Self>) {

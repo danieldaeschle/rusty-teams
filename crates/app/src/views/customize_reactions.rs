@@ -17,7 +17,7 @@ use crate::default_reactions::{
     filled, place_in_slot, quick_reaction_glyphs, reaction_id_for_glyph, slots_for,
 };
 use crate::emoji;
-use crate::emoticons::{SKIN_TONE_COUNT, with_tone};
+use crate::emoticons::{SKIN_TONE_COUNT, emoji_presentation, with_tone};
 use crate::i18n::tr;
 use crate::theme;
 
@@ -129,7 +129,7 @@ impl CustomizeForm {
                     div()
                         .text_size(px(SLOT_GLYPH_SIZE))
                         .font_family(theme::EMOJI_FONT_FAMILY)
-                        .child(glyph.clone()),
+                        .child(emoji_presentation(glyph)),
                 ),
                 None => button.child(icon(IconName::Plus, 18., theme::text_muted())),
             });
@@ -205,7 +205,7 @@ impl CustomizeForm {
             .when(!selected, |choice| {
                 choice.hover(|choice| choice.bg(theme::popup_hover()))
             })
-            .child(with_tone(TONE_SAMPLE, tone))
+            .child(emoji_presentation(&with_tone(TONE_SAMPLE, tone)))
             .on_click(cx.listener(move |form, _, window, cx| {
                 form.skin_tone = tone;
                 changed(window, cx);

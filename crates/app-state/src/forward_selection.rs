@@ -134,6 +134,7 @@ impl AppState {
             return;
         };
         if selection.toggle(message_id) {
+            cx.emit(AppEvent::ForwardSelection);
             cx.notify();
         }
     }

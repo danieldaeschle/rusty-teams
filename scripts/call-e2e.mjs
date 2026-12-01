@@ -70,6 +70,7 @@ function runProbe(...args) {
     let errors = '';
     child.stdout.on('data', (chunk) => (output += chunk));
     child.stderr.on('data', (chunk) => (errors += chunk));
+    child.on('error', reject);
     child.on('exit', (code) => (code === 0 ? resolve(output) : reject(new Error(`audio_probe ${args[0]}: ${errors.trim()}`))));
   });
 }
@@ -483,7 +484,7 @@ try {
   log('default mic restored');
   browser.socket.close();
   try {
-    log(execFileSync('python3', ['-I', REPO_DIR + 'scripts/cleanup-test-chats.py']).toString().trim());
+    log(execFileSync('cargo', ['run', '-q', '-p', 'chatsvc', '--example', 'cleanup_test_chats'], { cwd: REPO_DIR }).toString().trim());
   } catch (error) {
     log('test chat cleanup failed: ' + error.message);
   }

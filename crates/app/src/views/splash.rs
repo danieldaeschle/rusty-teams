@@ -53,6 +53,15 @@ pub enum Phase {
 }
 
 pub fn phase(facts: &StartupFacts) -> Phase {
+    // Personal MSA refusal wins over a still-open managed browser (AwaitingSignIn
+    // after the user signed in with a consumer account) and over GIVE_UP_AFTER.
+    if matches!(facts.connection, ConnectionState::UnsupportedAccount) {
+        return Phase::Loading {
+            status: tr("auth.splash.personal_account_unsupported"),
+            running: false,
+            hint: None,
+        };
+    }
     // Managed-browser phases must win over a warm cache, or re-auth would
     // skip the splash and never show opening/awaiting/finishing/failed copy.
     if let Some(phase) = browser_phase(facts) {
@@ -159,7 +168,12 @@ impl Splash {
             .filter(|since| *since < CONTENT_RISE)
     }
 
-    pub fn render(&self, phase: &Phase, cx: &App) -> Option<AnyElement> {
+    pub fn render(
+        &self,
+        phase: &Phase,
+        action: Option<AnyElement>,
+        cx: &App,
+    ) -> Option<AnyElement> {
         let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
         if fading.is_some_and(|since| since >= FADE_OUT) {
             return None;
@@ -196,7 +210,8 @@ impl Splash {
                     .text_size(px(HINT_SIZE))
                     .text_color(theme::text_faint())
                     .children(hint),
-            );
+            )
+            .children(action.map(|action| div().mt(px(12.)).child(action)));
         Some(match fading {
             Some(_) if !still => overlay
                 .with_animation(
@@ -389,6 +404,38 @@ mod tests {
         assert!(!running);
         let offline = ConnectionState::Failed("down".to_owned());
         assert_eq!(phase(&facts(31_000, &offline)), Phase::Ready);
+    }
+
+    #[test]
+    fn a_personal_account_shows_a_clear_stop_without_reprompting() {
+        let unsupported = ConnectionState::UnsupportedAccount;
+        let Phase::Loading {
+            running, status, ..
+        } = phase(&facts(2_000, &unsupported))
+        else {
+            panic!("still loading")
+        };
+        assert!(!running);
+        assert_translated(&status);
+        assert!(!status.to_ascii_lowercase().contains("browser"));
+        let Phase::Loading {
+            running: still, ..
+        } = phase(&facts(60_000, &unsupported))
+        else {
+            panic!("unsupported account must not give up after 30s")
+        };
+        assert!(!still);
+        // Stale AwaitingSignIn after the MSA signed in must not keep «awaiting browser».
+        let awaiting = BrowserSignInState::AwaitingSignIn;
+        let Phase::Loading {
+            status: over_browser,
+            ..
+        } = phase(&facts_with(2_000, &unsupported, &awaiting))
+        else {
+            panic!("unsupported account must win over managed browser state")
+        };
+        assert!(!over_browser.to_ascii_lowercase().contains("browser"));
+        assert_translated(&over_browser);
     }
 
     #[test]

@@ -51,6 +51,12 @@ pub fn mark_hiding(cx: &mut App) {
     }
 }
 
+/// Whether the next close of the main window goes to the tray (see [`mark_hiding`]).
+pub fn closes_into_tray(cx: &App) -> bool {
+    cx.try_global::<MainWindow>()
+        .is_some_and(|main| main.hiding)
+}
+
 /// Closes the main window into the tray. Deferred: the window's views may be on the stack.
 pub fn hide(cx: &mut App) {
     let Some(handle) = current(cx) else {

@@ -641,7 +641,16 @@ impl Asset for ImageAssetLoader {
                         .await
                         .with_context(|| format!("loading image asset from {uri:?}"))?;
                     let mut body = Vec::new();
-                    response.body_mut().read_to_end(&mut body).await?;
+                    response
+                        .body_mut()
+                        .take(REMOTE_IMAGE_MAX_BYTES + 1)
+                        .read_to_end(&mut body)
+                        .await?;
+                    if body.len() as u64 > REMOTE_IMAGE_MAX_BYTES {
+                        return Err(ImageCacheError::Asset(
+                            format!("remote image over {REMOTE_IMAGE_MAX_BYTES} bytes").into(),
+                        ));
+                    }
                     if !response.status().is_success() {
                         let mut body = String::from_utf8_lossy(&body).into_owned();
                         let first_line = body.lines().next().unwrap_or("").trim_end();
@@ -736,6 +745,10 @@ impl Asset for ImageAssetLoader {
                 };
 
                 Ok(Arc::new(RenderImage::new(data)))
+            } else if matches!(source, Resource::Uri(_)) {
+                Err(ImageCacheError::Asset(
+                    "remote image is not a raster format".into(),
+                ))
             } else {
                 svg_renderer
                     .render_single_frame(&bytes, 1.0)
@@ -744,6 +757,9 @@ impl Asset for ImageAssetLoader {
         }
     }
 }
+
+// Rusty Teams: remote images come from chat content; cap the download and never parse them as SVG.
+const REMOTE_IMAGE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 /// An error that can occur when interacting with the image cache.
 #[derive(Debug, Error, Clone)]

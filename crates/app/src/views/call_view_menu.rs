@@ -46,24 +46,46 @@ fn layout_item(app: &Entity<AppState>, model: &CallModel, layout: CallLayout) ->
         .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_call_layout(layout, cx)))
 }
 
-fn switch_item(
+/// A menu row with a switch that toggles in place.
+///
+/// The menu stays open, so the user can flip several switches and then pick
+/// an item that closes it. The menu is built once when it opens, so the
+/// switch reads `on` from the live state on every render.
+pub(super) fn switch_item(
     id: &'static str,
-    label: &'static str,
-    on: bool,
-    toggle: impl Fn(&mut AppState, &mut Context<AppState>) + Clone + 'static,
+    label: impl Into<SharedString>,
     app: &Entity<AppState>,
+    on: impl Fn(&AppState) -> bool + 'static,
+    toggle: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
 ) -> PopupMenuItem {
+    let label = label.into();
+    let render_app = app.clone();
     let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
+    PopupMenuItem::element(move |_, cx| {
         h_flex()
+            .id(SharedString::from(format!("{id}-row")))
             .w_full()
             .gap(px(16.))
             .items_center()
             .justify_between()
-            .child(label)
-            .child(Switch::new(id).checked(on))
+            .child(label.clone())
+            .child(menu_switch(id, on(render_app.read(cx))))
     })
+    .keep_open(true)
     .on_click(move |_, _, cx| app.update(cx, |state, cx| toggle(state, cx)))
+}
+
+/// The switch of a menu row. The row's click toggles it, so the switch
+/// itself takes no focus: focus stays in the menu for the arrow keys, and
+/// the switch shows no focus ring after a click on its track.
+pub(super) fn menu_switch(id: &'static str, checked: bool) -> impl IntoElement {
+    div()
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        .child(Switch::new(id).checked(checked).tab_stop(false))
+}
+
+fn call_view(state: &AppState) -> Option<&crate::call::ViewSettings> {
+    state.call.as_ref().map(|call| &call.model.view)
 }
 
 pub(super) fn view_items(
@@ -72,7 +94,6 @@ pub(super) fn view_items(
     model: &CallModel,
     fullscreen: bool,
 ) -> PopupMenu {
-    let hide_me = model.view.hide_me;
     let full_screen_app = app.clone();
     let mut popup = popup
         .min_w(px(MENU_WIDTH))
@@ -89,30 +110,33 @@ pub(super) fn view_items(
         .item(switch_item(
             "call-view-hide-no-video",
             "Hide people without video",
-            model.view.hide_no_video,
-            |state, cx| state.toggle_call_hide_no_video(cx),
             app,
+            |state| call_view(state).is_some_and(|view| view.hide_no_video),
+            |state, cx| state.toggle_call_hide_no_video(cx),
         ))
         .item(switch_item(
             "call-view-hide-me",
             "Hide me",
-            hide_me,
-            move |state, cx| state.set_call_hide_me(!hide_me, cx),
             app,
+            |state| call_view(state).is_some_and(|view| view.hide_me),
+            |state, cx| {
+                let hidden = call_view(state).is_some_and(|view| view.hide_me);
+                state.set_call_hide_me(!hidden, cx)
+            },
         ))
         .item(switch_item(
             "call-view-hide-timer",
             "Hide meeting timer",
-            model.view.hide_timer,
-            |state, cx| state.toggle_call_hide_timer(cx),
             app,
+            |state| call_view(state).is_some_and(|view| view.hide_timer),
+            |state, cx| state.toggle_call_hide_timer(cx),
         ))
         .item(switch_item(
             "call-view-chat-bubbles",
             "Chat bubbles",
-            model.view.chat_bubbles,
-            |state, cx| state.toggle_call_chat_bubbles(cx),
             app,
+            |state| call_view(state).is_some_and(|view| view.chat_bubbles),
+            |state, cx| state.toggle_call_chat_bubbles(cx),
         ))
         .separator()
         .item(

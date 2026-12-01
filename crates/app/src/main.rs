@@ -7,6 +7,8 @@ mod active_appearance;
 mod active_locale;
 mod agent_direct;
 pub mod agents;
+#[cfg(target_os = "macos")]
+mod app_menu;
 pub mod call;
 mod i18n;
 mod inline_video;
@@ -21,6 +23,7 @@ mod linux_park;
 mod linux_update;
 mod main_window;
 pub mod notify;
+mod quit;
 mod settings;
 mod views;
 
@@ -68,6 +71,7 @@ struct Arguments {
     autostart: bool,
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
+    refused_org: Option<String>,
 }
 
 fn parse_arguments() -> Arguments {
@@ -110,6 +114,7 @@ fn parse_arguments() -> Arguments {
             app_base::orgs::OPEN_CONVERSATION_FLAG => {
                 arguments.open_target = input.next().map(OpenTarget::Conversation)
             }
+            app_base::orgs::REFUSED_ORG_FLAG => arguments.refused_org = input.next(),
             "--open-channel" => {
                 arguments.open_target = input
                     .next()
@@ -189,6 +194,11 @@ fn open_store(path: &std::path::Path) -> Store {
 fn main() {
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
+    if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())
+        && let Err(error) = app_base::release_signature::set_public_keys(key)
+    {
+        log::error!("release public key unusable, updates stay off: {error}");
+    }
     if let Some(tag) = option_env!("TEAMS_RELEASE_TAG") {
         app_base::version::set_release_tag(tag);
     }
@@ -279,6 +289,16 @@ fn main() {
     let receiver = (!arguments.demo).then(|| {
         let (ui_events, ui_receiver) = tokio::sync::mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if orgs.active_guest().is_none() {
+            linux_browser::close_guest_logins_on_start(
+                orgs.list
+                    .iter()
+                    .filter(|org| org.guest)
+                    .map(|org| org.id.clone())
+                    .collect(),
+            );
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         linux_browser::attach_ui_events(ui_events.clone());
         #[cfg(windows)]
         let transport = transport(
@@ -296,6 +316,7 @@ fn main() {
             !arguments.read_only,
             activity,
             guest_tenant,
+            arguments.refused_org.clone(),
         );
         app_base::runtime::handle().spawn(async move {
             while let Some(event) = backend_events.recv().await {
@@ -313,12 +334,23 @@ fn main() {
     if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(HTTP_USER_AGENT) {
         application = application.with_http_client(Arc::new(http_client));
     }
+    // A Dock click with no window open reopens the main window closed into the tray.
+    // GPUI runs this callback outside an update, so `show`'s deferred work would wait
+    // for the next unrelated update. A spawned task runs it in its own update.
+    #[cfg(target_os = "macos")]
+    application.on_reopen(|cx| {
+        cx.spawn(async |cx| cx.update(main_window::show)).detach();
+    });
 
     application
         .with_assets(app_base::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             cx.on_app_quit(|_| {
+                // On macOS `run` never returns (NSApp terminates the process), so the
+                // cleanup after it never runs. Stop the managed Chrome here instead.
+                #[cfg(target_os = "macos")]
+                linux_browser::stop();
                 updater::exit_after_grace();
                 async {}
             })
@@ -327,14 +359,19 @@ fn main() {
             active_appearance::install(&store, cx);
             active_locale::install(&store, cx);
             theme::apply(cx);
+            #[cfg(target_os = "macos")]
+            app_menu::bind_keys(cx);
             bind_keys(cx);
             let state = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
                 state.start_on_channels = arguments.channels_tab;
                 state.orgs = orgs;
+                state.refused_org = arguments.refused_org.clone();
                 state
             });
             views::shell::install_globals(&state, user_input, cx);
+            #[cfg(target_os = "macos")]
+            app_menu::install(state.clone(), cx);
             agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
             agents::install(state.clone(), cx);
             agent_direct::install(state.clone(), cx);
@@ -349,6 +386,13 @@ fn main() {
                         let started = std::time::Instant::now();
                         #[cfg(any(target_os = "linux", target_os = "macos"))]
                         linux_browser::note_backend_event(&event);
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
+                        if let backend::BackendEvent::GuestOrgRefused(tenant_id) = &event
+                            && !state.read_with(cx, |state, _| state.call.is_some())
+                            && linux_browser::request_guest_sign_in(tenant_id)
+                        {
+                            continue;
+                        }
                         state.update(cx, |state, cx| state.apply(event, cx));
                         app_base::diagnostics::record_if_slow(&kind, started.elapsed());
                     }

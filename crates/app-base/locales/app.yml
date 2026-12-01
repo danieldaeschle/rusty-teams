@@ -82,6 +82,12 @@ notice:
   generic_detail:
     en: "Something went wrong: %{detail}"
     de: "Etwas ist schiefgelaufen: %{detail}"
+  refused_org_no_sign_in:
+    en: "%{name} asks for a sign-in that Rusty Teams cannot show here yet, so your home organization is open"
+    de: "%{name} verlangt eine Anmeldung, die Rusty Teams hier noch nicht anzeigen kann, darum ist deine Stammorganisation geöffnet"
+  refused_org:
+    en: "Sign-in to %{name} did not finish, so your home organization is open. Switch to %{name} again to retry."
+    de: "Die Anmeldung bei %{name} wurde nicht abgeschlossen, darum ist deine Stammorganisation geöffnet. Wechsle erneut zu %{name}, um es nochmal zu versuchen."
 settings:
   search:
     no_results:
@@ -536,6 +542,15 @@ settings:
     close_to_tray_detail:
       en: The title bar X hides the window to the tray
       de: Das X in der Titelleiste blendet das Fenster ins Infobereich-Symbol aus
+    confirm_quit_in_call:
+      en: Ask before quitting during a call
+      de: Vor dem Beenden im Anruf fragen
+    confirm_quit_in_call_detail:
+      en: Asks before Quit or closing the window ends a running call
+      de: Fragt nach, bevor „Beenden“ oder das Schliessen des Fensters einen laufenden Anruf beendet
+    confirm_quit_in_call_detail_macos:
+      en: Asks before ⌘Q, Quit in the menu bar or closing the window ends a running call
+      de: Fragt nach, bevor ⌘Q, „Beenden“ in der Menüleiste oder das Schliessen des Fensters einen laufenden Anruf beendet
     sign_in_browser:
       en: Teams session browser
       de: Browser der Teams-Sitzung
@@ -794,6 +809,101 @@ rail:
   shortcut_agents:
     en: Open Agents
     de: Agents öffnen
+app_menu:
+  about:
+    en: About %{app}
+    de: Über %{app}
+  settings:
+    en: Settings…
+    de: Einstellungen…
+  services:
+    en: Services
+    de: Dienste
+  hide:
+    en: Hide %{app}
+    de: "%{app} ausblenden"
+  hide_others:
+    en: Hide Others
+    de: Andere ausblenden
+  show_main_window:
+    en: Show Main Window
+    de: Hauptfenster anzeigen
+  show_all:
+    en: Show All
+    de: Alle einblenden
+  quit:
+    en: Quit %{app}
+    de: "%{app} beenden"
+  undo:
+    en: Undo
+    de: Widerrufen
+  redo:
+    en: Redo
+    de: Wiederholen
+  cut:
+    en: Cut
+    de: Ausschneiden
+  copy:
+    en: Copy
+    de: Kopieren
+  paste:
+    en: Paste
+    de: Einsetzen
+  select_all:
+    en: Select All
+    de: Alles auswählen
+  minimize:
+    en: Minimize
+    de: Im Dock ablegen
+  zoom:
+    en: Zoom
+    de: Zoomen
+  paste_and_match_style:
+    en: Paste and Match Style
+    de: Einsetzen und Stil anpassen
+  delete:
+    en: Delete
+    de: Löschen
+  actual_size:
+    en: Actual Size
+    de: Originalgröße
+  zoom_in:
+    en: Zoom In
+    de: Vergrößern
+  zoom_out:
+    en: Zoom Out
+    de: Verkleinern
+  full_screen:
+    en: Enter Full Screen
+    de: Vollbildmodus aktivieren
+  close:
+    en: Close
+    de: Schließen
+  bring_all_to_front:
+    en: Bring All to Front
+    de: Alle nach vorne bringen
+  help:
+    en: "%{app} Help"
+    de: "%{app}-Hilfe"
+  collect_support_files:
+    en: Collect Support Files
+    de: Supportdateien sammeln
+  check_for_updates:
+    en: Check for Updates…
+    de: Nach Updates suchen…
+quit:
+  title:
+    en: Quit %{app}?
+    de: "%{app} beenden?"
+  body:
+    en: You are still in a call. Quitting hangs up.
+    de: Du bist noch in einem Anruf. Beim Beenden legst du auf.
+  always_ask:
+    en: Always ask before quitting
+    de: Vor dem Beenden immer fragen
+  hang_up_and_quit:
+    en: Hang up and quit
+    de: Auflegen und beenden
 tray:
   open:
     en: Open
@@ -1820,6 +1930,9 @@ auth:
     cannot_reach:
       en: Cannot reach Teams, trying again
       de: Teams nicht erreichbar, erneuter Versuch
+    personal_account_unsupported:
+      en: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+      de: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an. Die App prüft etwa einmal pro Minute erneut.
   banner:
     connecting:
       en: Connecting...
@@ -1833,6 +1946,12 @@ auth:
     sign_in:
       en: Sign-in required. Sign in to Teams in the browser window that opened.
       de: Anmeldung nötig. Melde dich in dem geöffneten Browserfenster bei Teams an.
+    back_to_org:
+      en: "Back to %{name}"
+      de: "Zurück zu %{name}"
+    personal_account_unsupported:
+      en: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+      de: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an. Die App prüft etwa einmal pro Minute erneut.
     live_unavailable:
       en: Live updates unavailable
       de: Live-Updates nicht verfügbar
@@ -1899,6 +2018,12 @@ sidebar:
   teams:
     en: Teams
     de: Teams
+  proposal_from:
+    en: Proposal from %{agent}
+    de: Vorschlag von %{agent}
+  show_message_previews:
+    en: Show message previews
+    de: Nachrichtenvorschauen anzeigen
   mark_all_read:
     en: Mark all as read
     de: Alle als gelesen markieren

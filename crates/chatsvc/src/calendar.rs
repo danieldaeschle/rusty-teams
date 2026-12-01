@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::Value;
 use session::{ApiResponse, Method, Request, Session};
@@ -217,6 +219,7 @@ pub struct Calendar<T: CardTransport = SessionCardTransport> {
     transport: T,
     url: String,
     create_url: String,
+    prefer_classic: AtomicBool,
     mt_region: String,
 }
 
@@ -230,6 +233,7 @@ impl<T: CardTransport> Calendar<T> {
     pub fn with_transport(transport: T, mt_region: &str) -> Self {
         Calendar {
             transport,
+            prefer_classic: AtomicBool::new(false),
             url: format!(
                 "https://teams.cloud.microsoft/api/mt/{mt_region}/v2.1/me/calendars/calendarView"
             ),
@@ -253,11 +257,11 @@ impl<T: CardTransport> Calendar<T> {
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     ) -> Result<Vec<CalendarEvent>> {
-        let answer = self.view_response(start, end).await?;
+        let (answer, route) = self.fetch_view(start, end).await?;
         if !answer.is_success() {
             return Err(Error::Session(session::Error::api(
                 answer.status,
-                &self.url,
+                &route,
                 answer.body,
             )));
         }
@@ -269,13 +273,51 @@ impl<T: CardTransport> Calendar<T> {
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     ) -> Result<ApiResponse> {
+        Ok(self.fetch_view(start, end).await?.0)
+    }
+
+    async fn fetch_view(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<(ApiResponse, String)> {
         let url = format!(
             "{}?startDate={}&endDate={}",
             self.url,
             start.format(QUERY_TIME_FORMAT),
             end.format(QUERY_TIME_FORMAT)
         );
-        self.transport.send(Request::get(url), spaces_scope()).await
+        let classic = format!(
+            "https://teams.cloud.microsoft/api/mt/{}/beta/me/calendarEvents?StartDate={}&EndDate={}",
+            self.mt_region,
+            start.format(QUERY_TIME_FORMAT),
+            end.format(QUERY_TIME_FORMAT),
+        );
+        let prefer_classic = self.prefer_classic.load(Ordering::Relaxed);
+        let (first, fallback) = if prefer_classic {
+            (classic, url)
+        } else {
+            (url, classic)
+        };
+        let response = self
+            .transport
+            .send(Request::get(first.clone()), spaces_scope())
+            .await?;
+        if !matches!(response.status, 403 | 404) {
+            return Ok((response, first));
+        }
+        match self
+            .transport
+            .send(Request::get(fallback.clone()), spaces_scope())
+            .await
+        {
+            Ok(reply) if reply.is_success() => {
+                self.prefer_classic
+                    .store(!prefer_classic, Ordering::Relaxed);
+                Ok((reply, fallback))
+            }
+            _ => Ok((response, first)),
+        }
     }
 }
 
@@ -721,15 +763,18 @@ mod tests {
     use super::*;
 
     struct Canned {
+        statuses: Vec<u16>,
         body: Value,
         sent: Mutex<Vec<(Request, Scope)>>,
     }
 
     impl CardTransport for Canned {
         async fn send(&self, request: Request, scope: Scope) -> Result<ApiResponse> {
-            self.sent.lock().unwrap().push((request, scope));
+            let mut sent = self.sent.lock().unwrap();
+            let status = self.statuses[sent.len()];
+            sent.push((request, scope));
             Ok(ApiResponse {
-                status: 200,
+                status,
                 body: self.body.clone(),
                 retry_after: None,
             })
@@ -1025,9 +1070,82 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn classic_events_parse_and_the_next_refresh_reuses_the_working_route() {
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+        let calendar = Calendar::with_transport(
+            Canned {
+                statuses: vec![403, 200, 200, 404, 200, 200],
+                body: serde_json::from_str(include_str!(
+                    "../tests/fixtures/classic_calendar_events.json"
+                ))
+                .unwrap(),
+                sent: Mutex::new(Vec::new()),
+            },
+            "emea",
+        );
+        for _ in 0..4 {
+            let events = calendar
+                .calendar_view(start, start + Duration::days(7))
+                .await
+                .unwrap();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].object_id, "synthetic-event");
+            assert_eq!(events[0].start, start + Duration::hours(9));
+            assert_eq!(events[0].end, start + Duration::hours(10));
+        }
+        let classic: Vec<bool> = calendar
+            .transport
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(req, _)| req.url.contains("/beta/me/calendarEvents?"))
+            .collect();
+        assert_eq!(classic, [false, true, true, true, false, false]);
+    }
+
+    #[tokio::test]
+    async fn classic_calendar_is_used_only_when_the_primary_route_is_unavailable() {
+        let start = Utc.with_ymd_and_hms(2026, 10, 12, 0, 0, 0).unwrap();
+        for (statuses, expected) in [
+            (vec![403, 200], 200),
+            (vec![404, 200], 200),
+            (vec![403, 404], 403),
+            (vec![401], 401),
+            (vec![429], 429),
+            (vec![500], 500),
+        ] {
+            let calls = statuses.len();
+            let calendar = Calendar::with_transport(
+                Canned {
+                    statuses,
+                    body: fixture(),
+                    sent: Mutex::new(Vec::new()),
+                },
+                "emea",
+            );
+            let reply = calendar
+                .view_response(start, start + Duration::days(7))
+                .await
+                .unwrap();
+            assert_eq!(reply.status, expected);
+            let sent = calendar.transport.sent.lock().unwrap();
+            assert_eq!(sent.len(), calls);
+            if calls == 2 {
+                assert_eq!(
+                    sent[1].0.url,
+                    "https://teams.cloud.microsoft/api/mt/emea/beta/me/calendarEvents?StartDate=2026-10-12T00:00:00Z&EndDate=2026-10-19T00:00:00Z"
+                );
+                assert_eq!(sent[1].1, spaces_scope());
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn calendar_view_gets_the_range_with_the_spaces_scope() {
         let calendar = Calendar::with_transport(
             Canned {
+                statuses: vec![200],
                 body: fixture(),
                 sent: Mutex::new(Vec::new()),
             },

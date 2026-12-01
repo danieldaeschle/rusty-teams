@@ -14,7 +14,7 @@ use store::{
     ChannelNotificationLevel, ChannelNotifications, ChannelRecord, MessageImportance, SidebarTeam,
     Store,
 };
-use teams_core::team_avatar_key;
+use teams_core::{ChatSection, team_avatar_key};
 
 use super::activity_panel::ActivityPanel;
 use super::avatar::{spec_avatar, team_avatar, with_presence};
@@ -87,6 +87,17 @@ const NEW_CHAT_BUTTON_SIZE: f32 = 32.;
 const NOTIFICATION_ICON_SIZE: f32 = 13.;
 const MENTION_ICON_SIZE: f32 = 15.;
 const IMPORTANCE_MARKER_SIZE: f32 = 16.;
+
+fn proposal_label(agent: &str) -> String {
+    tr_args(
+        "sidebar.proposal_from",
+        &HashMap::from([("agent".to_owned(), agent.to_owned())]),
+    )
+}
+
+fn chat_row_height(compact: bool) -> f32 {
+    if compact { 32. } else { ROW_HEIGHT }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
@@ -359,7 +370,6 @@ pub struct SidebarView {
     last_views: LastViews,
     _activity_observation: Subscription,
     _subscription: Subscription,
-    _state_observation: Subscription,
     _agent_observation: Option<Subscription>,
     _runs_observation: Option<Subscription>,
 }
@@ -430,11 +440,14 @@ impl SidebarView {
                     | AppEvent::Directory
                     | AppEvent::Typing
                     | AppEvent::LocalPreviews
+                    | AppEvent::Messages(_)
+                    | AppEvent::Saved
+                    | AppEvent::Pins(_)
+                    | AppEvent::Refresh
             ) {
                 cx.notify();
             }
         });
-        let state_observation = cx.observe(&state, |_, _, cx| cx.notify());
         let agent_observation =
             crate::agent_api::handle(cx).map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
         let runs_observation = crate::agents::runs_handle(cx).map(|runs| {
@@ -483,7 +496,6 @@ impl SidebarView {
             last_views: LastViews::default(),
             _activity_observation: activity_observation,
             _subscription: subscription,
-            _state_observation: state_observation,
             _agent_observation: agent_observation,
             _runs_observation: runs_observation,
         }
@@ -677,8 +689,14 @@ impl SidebarView {
             .size(px(NEW_CHAT_BUTTON_SIZE))
             .rounded(px(8.))
             .tooltip(tr("sidebar.more_options"))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, _, cx| {
                 let (read_state, collapse_state) = (state.clone(), state.clone());
+                let preview_state = state.clone();
+                let previews = state
+                    .read(cx)
+                    .directory
+                    .section_settings
+                    .enabled(ChatSection::MessagePreviews);
                 let section_ids = section_ids.clone();
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.mark_all_read"))
@@ -695,6 +713,16 @@ impl SidebarView {
                             let ids = section_ids.clone();
                             collapse_state
                                 .update(cx, |state, cx| state.collapse_sections(&ids, cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(tr("sidebar.show_message_previews"))
+                        .checked(previews)
+                        .disabled(read_only)
+                        .on_click(move |_, _, cx| {
+                            preview_state.update(cx, |state, cx| {
+                                state.set_chat_section(ChatSection::MessagePreviews, !previews, cx)
+                            });
                         }),
                 )
                 .separator()
@@ -971,6 +999,7 @@ impl SidebarView {
         &self,
         item: &ChatItem,
         selected: bool,
+        compact: bool,
         local_preview: Option<&LocalPreview>,
         proposal_agent: Option<&'static str>,
         directory: &Directory,
@@ -986,9 +1015,10 @@ impl SidebarView {
             .presence_user
             .as_deref()
             .map(|user_id| directory.presence_of(user_id));
-        let avatar = spec_avatar(directory, &item.avatar, AVATAR_SIZE, ring);
+        let avatar_size = if compact { 20. } else { AVATAR_SIZE };
+        let avatar = spec_avatar(directory, &item.avatar, avatar_size, ring);
         let avatar = match presence {
-            Some(kind) => with_presence(avatar, kind, AVATAR_SIZE, ring).into_any_element(),
+            Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
             None => avatar,
         };
         let name = div()
@@ -1016,68 +1046,88 @@ impl SidebarView {
             })
             .group_hover(row_group.clone(), |time| time.invisible())
             .child(item.time_label.clone());
-        let preview_color = if matches!(item.preview, Preview::Typing(_)) {
-            theme::accent_text()
-        } else if unread {
-            theme::text_strong()
-        } else {
-            theme::text_muted()
-        };
-        let preview = match (proposal_agent, local_preview) {
-            (Some(agent), _) => Some(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_size(px(12.5))
-                    .text_color(theme::accent_text())
-                    .child(div().truncate().child(format!("Proposal from {agent}"))),
+        let marker = match proposal_agent {
+            Some(_) => Some(
+                div()
+                    .size(px(PROPOSAL_DOT_SIZE))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(theme::accent())
+                    .into_any_element(),
             ),
-            (None, Some(local)) => Some(local_preview_row(local, preview_color)),
-            (None, None) => preview_text(&item.preview).map(|(text, italic)| {
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .gap(px(4.))
-                    .items_center()
-                    .text_size(px(12.5))
-                    .when(italic, |preview| preview.italic())
-                    .text_color(preview_color)
-                    .child(div().truncate().child(text))
-            }),
+            None => unread_marker(item.unread, item.muted).map(IntoElement::into_any_element),
         };
-        let lines = v_flex()
+        let title = h_flex()
             .flex_1()
             .min_w_0()
-            .gap(px(2.))
-            .child(
-                h_flex()
-                    .gap(px(8.))
-                    .items_baseline()
-                    .child(name)
-                    .child(time),
-            )
-            .child(
-                h_flex()
-                    .h(px(18.))
-                    .gap(px(8.))
-                    .items_center()
-                    .child(preview.unwrap_or_else(|| div().flex_1()))
-                    .children(importance_marker(item.importance))
-                    .children(match proposal_agent {
-                        Some(_) => Some(
-                            div()
-                                .size(px(PROPOSAL_DOT_SIZE))
-                                .flex_none()
-                                .rounded_full()
-                                .bg(theme::accent())
-                                .into_any_element(),
-                        ),
-                        None => unread_marker(item.unread, item.muted)
-                            .map(IntoElement::into_any_element),
-                    }),
-            );
+            .gap(px(8.))
+            .items_baseline()
+            .child(name)
+            .child(time);
+        let lines = if compact {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(8.))
+                .items_center()
+                .child(title)
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .items_center()
+                        .group_hover(row_group.clone(), |markers| markers.invisible())
+                        .children(importance_marker(item.importance))
+                        .children(marker),
+                )
+                .into_any_element()
+        } else {
+            let preview_color = if matches!(item.preview, Preview::Typing(_)) {
+                theme::accent_text()
+            } else if unread {
+                theme::text_strong()
+            } else {
+                theme::text_muted()
+            };
+            let preview = match (proposal_agent, local_preview) {
+                (Some(agent), _) => Some(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_size(px(12.5))
+                        .text_color(theme::accent_text())
+                        .child(div().truncate().child(proposal_label(agent))),
+                ),
+                (None, Some(local)) => Some(local_preview_row(local, preview_color)),
+                (None, None) => preview_text(&item.preview).map(|(text, italic)| {
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .gap(px(4.))
+                        .items_center()
+                        .text_size(px(12.5))
+                        .when(italic, |preview| preview.italic())
+                        .text_color(preview_color)
+                        .child(div().truncate().child(text))
+                }),
+            };
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(title)
+                .child(
+                    h_flex()
+                        .h(px(18.))
+                        .gap(px(8.))
+                        .items_center()
+                        .child(preview.unwrap_or_else(|| div().flex_1()))
+                        .children(importance_marker(item.importance))
+                        .children(marker),
+                )
+                .into_any_element()
+        };
         let state = self.state.clone();
         let chat_id = item.id.clone();
         let (warm_state, warm_chat_id) = (self.state.clone(), item.id.clone());
@@ -1124,7 +1174,7 @@ impl SidebarView {
             .group(row_group)
             .relative()
             .mx(px(6.))
-            .h(px(ROW_HEIGHT))
+            .h(px(chat_row_height(compact)))
             .flex_none()
             .px(px(10.))
             .gap(px(12.))
@@ -1224,6 +1274,13 @@ impl SidebarView {
         let mut list = v_flex().w_full().pb(px(12.));
         let mut skipped_height = 0.;
         let mut others_end = None;
+        let compact = !self
+            .state
+            .read(cx)
+            .directory
+            .section_settings
+            .enabled(ChatSection::MessagePreviews);
+        let row_height = chat_row_height(compact);
         let directory_state = self.state.clone();
         if drafting {
             list = list.child(self.draft_row());
@@ -1242,7 +1299,7 @@ impl SidebarView {
                 continue;
             }
             for item in &section.items {
-                let on_screen = y + ROW_HEIGHT >= visible_from && y <= visible_to;
+                let on_screen = y + row_height >= visible_from && y <= visible_to;
                 if on_screen {
                     collect_faces(&item.avatar, &mut faces);
                     presence_users.extend(item.presence_user.clone());
@@ -1255,15 +1312,16 @@ impl SidebarView {
                     list = list.child(self.chat_row(
                         item,
                         is_selected,
+                        compact,
                         local_preview,
                         proposal_agents.get(&item.id).copied(),
                         directory,
                         &menu,
                     ));
                 } else {
-                    skipped_height += ROW_HEIGHT;
+                    skipped_height += row_height;
                 }
-                y += ROW_HEIGHT;
+                y += row_height;
             }
             if section.kind == SectionKind::Others {
                 others_end = Some(y);
@@ -1466,13 +1524,13 @@ impl SidebarView {
 
     fn team_block(
         &self,
-        mut list: Div,
+        band: &mut ChannelWindow,
         entry: &SidebarTeam,
         hoisted_only: bool,
         selected: Option<&Selection>,
         team_photo: Option<&AvatarState>,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) {
         let team_id = entry.team.id.clone();
         let expanded =
             self.channel_filter.is_active() || team_expanded(&team_id, &self.collapsed_teams);
@@ -1484,7 +1542,8 @@ impl SidebarView {
             hidden: entry.hidden,
             can_add_channel: entry.rights.add_channel,
         };
-        list = list.child(
+        band.place(
+            TEAM_ROW_HEIGHT,
             h_flex()
                 .id(SharedString::from(format!("team-{team_id}")))
                 .mx(px(6.))
@@ -1540,49 +1599,57 @@ impl SidebarView {
                 }),
         );
         if !expanded {
-            return list;
+            return;
         }
         let is_selected =
             |channel: &ChannelRecord| selected == Some(&Selection::Channel(channel.id.clone()));
         let revealed = self.revealed_channel_teams.contains(&team_id);
         let rows = team_channel_rows(entry, hoisted_only, revealed, is_selected);
         for channel in &rows.shown {
-            list = list.child(self.team_channel_row(
-                channel,
-                is_selected(channel),
-                channel_name_style(
-                    channel_shows_unread(entry, channel),
-                    channel_shown(entry, &channel.id),
+            band.place(
+                CHANNEL_ROW_HEIGHT,
+                self.team_channel_row(
+                    channel,
                     is_selected(channel),
+                    channel_name_style(
+                        channel_shows_unread(entry, channel),
+                        channel_shown(entry, &channel.id),
+                        is_selected(channel),
+                    ),
+                    entry.channel_notifications(&channel.id),
+                    channel_badge(entry, &channel.id),
                 ),
-                entry.channel_notifications(&channel.id),
-                channel_badge(entry, &channel.id),
-            ));
+            );
         }
         if rows.hidden_count == 0 {
-            return list;
+            return;
         }
         for channel in rows.revealed {
-            list = list.child(self.team_channel_row(
-                channel,
-                false,
-                channel_name_style(channel_shows_unread(entry, channel), false, false),
-                entry.channel_notifications(&channel.id),
-                channel_badge(entry, &channel.id),
-            ));
+            band.place(
+                CHANNEL_ROW_HEIGHT,
+                self.team_channel_row(
+                    channel,
+                    false,
+                    channel_name_style(channel_shows_unread(entry, channel), false, false),
+                    entry.channel_notifications(&channel.id),
+                    channel_badge(entry, &channel.id),
+                ),
+            );
         }
         let toggle_id = team_id.clone();
-        list = list.child(self.see_all_channels_row(
-            SharedString::from(format!("hidden-channels-{team_id}")),
-            revealed,
-            cx.listener(move |this, _, _, cx| {
-                if !this.revealed_channel_teams.remove(&toggle_id) {
-                    this.revealed_channel_teams.insert(toggle_id.clone());
-                }
-                cx.notify();
-            }),
-        ));
-        list
+        band.place(
+            CHANNEL_ROW_HEIGHT,
+            self.see_all_channels_row(
+                SharedString::from(format!("hidden-channels-{team_id}")),
+                revealed,
+                cx.listener(move |this, _, _, cx| {
+                    if !this.revealed_channel_teams.remove(&toggle_id) {
+                        this.revealed_channel_teams.insert(toggle_id.clone());
+                    }
+                    cx.notify();
+                }),
+            ),
+        );
     }
 
     fn see_all_channels_row(
@@ -1733,7 +1800,7 @@ impl SidebarView {
         cx.notify();
     }
 
-    fn channels_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn channels_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let (sidebar, pinned_ids, selected, team_photos) = {
             let state = self.state.read(cx);
             let team_photos: HashMap<String, AvatarState> = state
@@ -1765,7 +1832,20 @@ impl SidebarView {
             .iter()
             .map(|entry| team_avatar_key(&entry.team.id))
             .collect();
-        let mut list = v_flex().w_full().pb(px(12.));
+        let top = -f32::from(scroll_offset(&self.channels_scroll).y);
+        let measured: f32 = f32::from(self.channels_scroll.bounds().size.height);
+        let height = if measured > 1. {
+            measured
+        } else {
+            window_height.max(FALLBACK_VIEWPORT)
+        };
+        let mut band = ChannelWindow {
+            from: top - VIEWPORT_MARGIN,
+            to: top + height + VIEWPORT_MARGIN,
+            y: 0.,
+            skipped: 0.,
+            list: v_flex().w_full().pb(px(12.)),
+        };
         let pinned: Vec<(&SidebarTeam, &ChannelRecord)> = pinned_ids
             .iter()
             .filter_map(|id| {
@@ -1779,19 +1859,28 @@ impl SidebarView {
             })
             .collect();
         if !pinned.is_empty() {
-            list = list.child(self.plain_header(tr("sidebar.pinned")));
+            band.place(
+                SECTION_GAP + SECTION_HEIGHT,
+                self.plain_header(tr("sidebar.pinned")),
+            );
             for (entry, channel) in pinned {
                 let is_selected = selected == Some(Selection::Channel(channel.id.clone()));
-                list = list.child(self.channel_row(
-                    &channel.id,
-                    entry,
-                    channel,
-                    is_selected,
-                    team_photos.get(&entry.team.id),
-                ));
+                band.place(
+                    PINNED_CHANNEL_HEIGHT,
+                    self.channel_row(
+                        &channel.id,
+                        entry,
+                        channel,
+                        is_selected,
+                        team_photos.get(&entry.team.id),
+                    ),
+                );
             }
         }
-        list = list.child(self.plain_header(tr("sidebar.teams")));
+        band.place(
+            SECTION_GAP + SECTION_HEIGHT,
+            self.plain_header(tr("sidebar.teams")),
+        );
         let hidden_teams: Vec<&SidebarTeam> =
             sidebar.teams.iter().filter(|entry| entry.hidden).collect();
         for entry in sidebar
@@ -1800,38 +1889,49 @@ impl SidebarView {
             .filter(|entry| !entry.hidden || team_hoisted(entry))
         {
             let team_photo = team_photos.get(&entry.team.id);
-            list = self.team_block(list, entry, entry.hidden, selected.as_ref(), team_photo, cx);
+            self.team_block(
+                &mut band,
+                entry,
+                entry.hidden,
+                selected.as_ref(),
+                team_photo,
+                cx,
+            );
         }
         if !hidden_teams.is_empty() {
             let holds_selection = hidden_teams
                 .iter()
                 .any(|entry| team_holds(entry, selected.as_ref()));
             let open = self.hidden_teams_open || holds_selection;
-            list = list.child(self.reveal_row(
-                "hidden-teams".into(),
-                format!("{} ({})", tr("sidebar.hidden_teams"), hidden_teams.len()),
-                open,
-                10.,
-                cx.listener(|this, _, _, cx| {
-                    this.hidden_teams_open = !this.hidden_teams_open;
-                    cx.notify();
-                }),
-            ));
+            band.place(
+                REVEAL_ROW_HEIGHT,
+                self.reveal_row(
+                    "hidden-teams".into(),
+                    format!("{} ({})", tr("sidebar.hidden_teams"), hidden_teams.len()),
+                    open,
+                    10.,
+                    cx.listener(|this, _, _, cx| {
+                        this.hidden_teams_open = !this.hidden_teams_open;
+                        cx.notify();
+                    }),
+                ),
+            );
             if open {
                 for entry in hidden_teams {
                     let team_photo = team_photos.get(&entry.team.id);
-                    list = self.team_block(list, entry, false, selected.as_ref(), team_photo, cx);
+                    self.team_block(&mut band, entry, false, selected.as_ref(), team_photo, cx);
                 }
             }
         }
         self.request_lazy_data(team_keys, Vec::new(), cx);
+        band.list = with_spacer(band.list, &mut band.skipped);
         let scroll_area = div()
             .id("channels-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
             .track_scroll(&self.channels_scroll)
-            .child(list);
+            .child(band.list);
         with_top_edge(scroll_area, &self.channels_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
     }
 }
@@ -2135,13 +2235,35 @@ fn with_spacer(list: Div, skipped_height: &mut f32) -> Div {
     }
 }
 
+struct ChannelWindow {
+    from: f32,
+    to: f32,
+    y: f32,
+    skipped: f32,
+    list: Div,
+}
+
+impl ChannelWindow {
+    fn place(&mut self, height: f32, child: impl IntoElement) {
+        let start = self.y;
+        self.y += height;
+        if start < self.to && self.y > self.from {
+            let list = std::mem::replace(&mut self.list, div());
+            let list = with_spacer(list, &mut self.skipped);
+            self.list = list.child(child);
+        } else {
+            self.skipped += height;
+        }
+    }
+}
+
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_height = f32::from(window.viewport_size().height);
         let body = match self.tab {
             SidebarTab::Activity => self.activity_panel.clone().into_any_element(),
             SidebarTab::Chats => self.chats_body(window_height, cx),
-            SidebarTab::Channels => self.channels_body(cx),
+            SidebarTab::Channels => self.channels_body(window_height, cx),
             SidebarTab::Agents => match &self.agents_panel {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div().into_any_element(),

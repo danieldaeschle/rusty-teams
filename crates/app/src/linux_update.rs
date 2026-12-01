@@ -83,6 +83,9 @@ pub fn set_enabled(enabled: bool, cx: &mut App) {
 
 /// Flatpak updates through the package. A build without a release tag does not look.
 pub fn checks_releases() -> bool {
+    if app_base::updater::updates_disabled() {
+        return false;
+    }
     #[cfg(target_os = "linux")]
     {
         let flatpak = std::env::var_os("FLATPAK_ID");

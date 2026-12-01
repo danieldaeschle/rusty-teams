@@ -32,8 +32,9 @@ const MEDIA_ORIGINS: [&str; 3] = [
 ];
 const BASE_DPI: u32 = 96;
 const VIRTUAL_KEY_ESCAPE: u32 = 0x1B;
-const PAGE_HEADERS: windows::core::PCWSTR =
-    w!("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store");
+const PAGE_HEADERS: windows::core::PCWSTR = w!(
+    "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: frame-src https:; object-src 'none'; base-uri 'none'"
+);
 const CALL_SHADOW_SCRIPT: &str = include_str!("call_shadow.js");
 
 struct DialogView {
@@ -319,6 +320,7 @@ fn attach(
             serve_host_page(&webview, environment, &page)?;
             let page_url = page.url.clone();
             forward_messages(&webview, id, move |source| source == page_url)?;
+            block_app_launch(&webview)?;
             close_on_escape(&controller, window)?;
         }
         DialogMode::Call => {

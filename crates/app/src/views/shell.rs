@@ -13,7 +13,7 @@ use super::call_pop_out::zoom_listener;
 use super::calls_page::CallsPage;
 use super::chat_pop_out;
 use super::connection_banner::render_connection_banner;
-use super::conversation::ConversationView;
+use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
 use super::image_viewer::{ImageViewer, ImageViewerEvent};
@@ -55,6 +55,16 @@ use crate::user_activity::{self, UserInput};
 use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
+
+/// Closing the main window quits the app unless it goes to the tray. During a call
+/// that quit asks first: the window stays and the quit question takes over.
+fn quit_instead_of_close(cx: &mut App) -> bool {
+    if crate::main_window::closes_into_tray(cx) || !crate::quit::would_ask(cx) {
+        return false;
+    }
+    crate::quit::request(crate::quit::QuitFrom::ActiveWindow, cx);
+    true
+}
 
 pub fn bind_keys(cx: &mut App) {
     super::composer::bind_keys(cx);
@@ -162,7 +172,9 @@ fn watch_releases(running_tag: &'static str, cx: &mut App) {
             };
             let fetch = cx.update(|cx| release_feed::fetch_update(running_tag, paths, cx));
             match fetch.await {
-                Ok(Some(tag)) => log::info!("release {tag} downloaded for the next restart"),
+                Ok(Some(tag)) => {
+                    log::info!("release {tag} downloaded, installs once the app is idle")
+                }
                 Ok(None) => {}
                 Err(error) => log::warn!("release check failed: {error}"),
             }
@@ -194,6 +206,8 @@ pub struct AppShell {
     quick_pane: Entity<QuickViewPane>,
     manage_team_page: Entity<ManageTeamPage>,
     calls_page: Entity<CallsPage>,
+    calendar_shown: bool,
+    calls_shown: bool,
     shown_quick_view: Option<QuickView>,
     conversation: Entity<ConversationView>,
     switcher: Option<Entity<Switcher>>,
@@ -221,6 +235,30 @@ pub struct AppShell {
     _escape_observation: Subscription,
     _activation_observation: Subscription,
     _appearance_observation: Subscription,
+}
+
+fn shell_event(event: &AppEvent) -> bool {
+    matches!(
+        event,
+        AppEvent::Status
+            | AppEvent::Sidebar
+            | AppEvent::Selection
+            | AppEvent::Directory
+            | AppEvent::TaskDialog
+            | AppEvent::Forward
+            | AppEvent::ImageViewer
+            | AppEvent::StatusMessage
+            | AppEvent::CalendarEventPeek
+            | AppEvent::Settings(_)
+            | AppEvent::Profile
+            | AppEvent::Ring
+            | AppEvent::MissedCall(_)
+            | AppEvent::MeetingReminder
+            | AppEvent::LiveMeeting
+            | AppEvent::OrgMessage(_)
+            | AppEvent::CallHistory
+            | AppEvent::Refresh
+    )
 }
 
 impl AppShell {
@@ -392,7 +430,9 @@ impl AppShell {
                 if matches!(event, AppEvent::Profile) {
                     this.open_profile_card(window, cx);
                 }
-                cx.notify();
+                if shell_event(event) {
+                    cx.notify();
+                }
             });
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -441,7 +481,8 @@ impl AppShell {
         });
         let closing = notifications.clone();
         window.on_window_should_close(cx, move |_, cx| {
-            !closing.update(cx, |notifications, cx| notifications.intercept_close(cx))
+            let hidden = closing.update(cx, |notifications, cx| notifications.intercept_close(cx));
+            !hidden && !quit_instead_of_close(cx)
         });
         let mut shell = AppShell {
             state,
@@ -451,6 +492,8 @@ impl AppShell {
             quick_pane,
             manage_team_page,
             calls_page,
+            calendar_shown: false,
+            calls_shown: false,
             shown_quick_view: None,
             conversation,
             switcher: None,
@@ -535,7 +578,9 @@ impl AppShell {
         .detach();
         // Linux asks before downloading (`linux_update`); Windows downloads quietly.
         #[cfg(windows)]
-        if let Some(running_tag) = app_base::version::release_tag() {
+        if let Some(running_tag) = app_base::version::release_tag()
+            && !updater::updates_disabled()
+        {
             watch_releases(running_tag, cx);
         }
         shell
@@ -560,6 +605,11 @@ impl AppShell {
             let update_exe = paths.update_exe.clone();
             cx.background_spawn(async move { updater::prescan(&update_exe) })
                 .detach();
+            cx.notify();
+            return;
+        }
+        if self.update != UpdateStatus::Ready {
+            return;
         }
         let conversation = self.conversation.read(cx);
         let idle = updater::is_idle(IdleInputs {
@@ -572,7 +622,19 @@ impl AppShell {
         if idle && cfg!(not(target_os = "linux")) {
             self.restart_into_update(cx);
         }
-        cx.notify();
+    }
+
+    fn sync_shown(&mut self, calendar_open: bool, calls_open: bool, cx: &mut Context<Self>) {
+        if self.calendar_shown != calendar_open {
+            self.calendar_shown = calendar_open;
+            self.calendar
+                .update(cx, |calendar, cx| calendar.set_shown(calendar_open, cx));
+        }
+        if self.calls_shown != calls_open {
+            self.calls_shown = calls_open;
+            self.calls_page
+                .update(cx, |page, cx| page.set_shown(calls_open, cx));
+        }
     }
 
     fn restart_into_update(&mut self, cx: &mut Context<Self>) {
@@ -996,7 +1058,20 @@ impl AppShell {
         } else {
             Phase::Ready
         };
-        self.splash.render(&phase, cx)
+        // A stalled sign-in (window closed, MFA not possible) must not trap a guest org behind the splash.
+        let stalled = matches!(phase, Phase::Loading { running: false, .. });
+        let way_home = stalled
+            .then(|| self.state.read(cx).splash_way_home())
+            .flatten()
+            .map(|label| {
+                super::connection_banner::banner_button("splash-way-home", label)
+                    .debug_selector(|| "shell/splash-way-home".into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |state, cx| state.leave_guest_org(cx))
+                    }))
+                    .into_any_element()
+            });
+        self.splash.render(&phase, way_home, cx)
     }
 
     fn islands(
@@ -1006,6 +1081,7 @@ impl AppShell {
         quick_view_open: bool,
         calls_open: bool,
         manage_team_open: bool,
+        cx: &App,
     ) -> Div {
         h_flex()
             .debug_selector(|| "shell/islands".into())
@@ -1049,11 +1125,7 @@ impl AppShell {
                     .clone()
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
-                _ => self
-                    .conversation
-                    .clone()
-                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
-                    .into_any_element(),
+                _ => hosted_conversation(self.conversation.clone(), cx).into_any_element(),
             })
     }
 }
@@ -1107,12 +1179,13 @@ impl Render for AppShell {
         let chats_tab = self.sidebar.read(cx).tab() == SidebarTab::Chats;
         let calls_tab = self.sidebar.read(cx).tab() == SidebarTab::Calls;
         let splash = self.render_splash(cx);
-        let state = self.state.read(cx);
         let calendar_open = calendar_tab;
-        let quick_view_open = chats_tab && state.quick_view.is_some();
-        let manage_team_open = !calendar_tab && !calls_tab && state.manage_team.is_some();
         let calls_open = calls_tab;
         let show_sidebar = !calendar_open && !calls_open;
+        self.sync_shown(calendar_open, calls_open, cx);
+        let state = self.state.read(cx);
+        let quick_view_open = chats_tab && state.quick_view.is_some();
+        let manage_team_open = !calendar_tab && !calls_tab && state.manage_team.is_some();
         let banner = state
             .connection_banner_text()
             .filter(|_| !self.splash.is_up())
@@ -1138,6 +1211,9 @@ impl Render for AppShell {
                             state.retry_live();
                         })
                     }),
+                    cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |state, cx| state.leave_guest_org(cx))
+                    }),
                 )
             });
         let title_bar = render_title_bar(
@@ -1159,6 +1235,19 @@ impl Render for AppShell {
             .id("app-shell")
             .key_context("AppShell")
             .track_focus(&self.focus_handle);
+        // Close (cmd-w) in the macOS Window menu takes the path of the close button:
+        // into the tray when the setting says so, otherwise the app quits.
+        #[cfg(target_os = "macos")]
+        let shell = shell.on_action(cx.listener(
+            |this, _: &crate::app_menu::CloseWindow, window, cx| {
+                let hidden = this
+                    .notifications
+                    .update(cx, |notifications, cx| notifications.intercept_close(cx));
+                if !hidden && !quit_instead_of_close(cx) {
+                    window.remove_window();
+                }
+            },
+        ));
         self.team_keys(shell, cx)
             .on_action(cx.listener(|this, _: &OpenSwitcher, window, cx| {
                 this.toggle_switcher("", window, cx);
@@ -1368,6 +1457,7 @@ impl Render for AppShell {
                             quick_view_open,
                             calls_open,
                             manage_team_open,
+                            cx,
                         ),
                         &self.splash,
                         cx,

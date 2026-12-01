@@ -1,0 +1,726 @@
+use std::sync::Arc;
+
+use super::*;
+
+pub(super) enum DriveStep {
+    Stay,
+    Next,
+    Stop,
+}
+
+pub(super) struct DriveState {
+    pub(super) _device_watcher: crate::device_watch::DeviceWatcher,
+    pub(super) own_mri: String,
+    pub(super) links: CallbackLinks,
+    pub(super) participant: Participant,
+    pub(super) callbacks: mpsc::UnboundedReceiver<TrouterCallback>,
+    pub(super) grant: RelayGrant,
+    pub(super) factory: PeerConnectionFactory,
+    pub(super) input: DeviceChoice,
+    pub(super) output: DeviceChoice,
+    pub(super) device_lists: crate::devices::DeviceLists,
+    pub(super) applied_input: Option<AppliedDevice>,
+    pub(super) applied_output: Option<AppliedDevice>,
+    pub(super) device_changes: mpsc::UnboundedReceiver<Option<String>>,
+    pub(super) device_debounce: Debounce,
+    pub(super) mic_settings: MicSettings,
+    pub(super) track: RtcAudioTrack,
+    pub(super) local_video: LocalVideo,
+    pub(super) camera_choice: DeviceChoice,
+    pub(super) media_description_request: u32,
+    pub(super) current: PeerSession,
+    pub(super) signaling: Arc<Signaling>,
+    pub(super) media_leg_id: String,
+    pub(super) offered: Option<OfferedMedia>,
+    pub(super) negotiator: MediaNegotiator,
+    pub(super) remote_set: bool,
+    pub(super) keep_alive_link: Option<String>,
+    pub(super) keep_alive_seconds: Option<u64>,
+    pub(super) keep_alive_at: Option<Instant>,
+    pub(super) outgoing_deadline: Option<Instant>,
+    pub(super) is_meeting: bool,
+    pub(super) is_echo: bool,
+    pub(super) echo_watch: EchoWatch,
+    pub(super) callee_gate: CalleeGate,
+    pub(super) meeting_target: Option<MeetingTarget>,
+    pub(super) layout: Layout,
+    pub(super) peer_mri: Option<String>,
+    pub(super) layout_plan: OfferPlan,
+    pub(super) direct_video_mid: Option<String>,
+    pub(super) media_links: BTreeMap<String, String>,
+    pub(super) remote: RemoteCall,
+    pub(super) muted: bool,
+    pub(super) server_mute_cleared: bool,
+    pub(super) stats_tick: tokio::time::Interval,
+    pub(super) speaking_sources: Vec<u32>,
+    pub(super) speaker_sources_seen: bool,
+    pub(super) hard_deadline: Option<Instant>,
+    pub(super) leave_at: Option<Instant>,
+    pub(super) reconnect_deadline: Option<Instant>,
+    pub(super) next: Option<NextPeer>,
+    pub(super) roster: Roster,
+    pub(super) roster_report: RosterReport,
+    pub(super) lobby: bool,
+    pub(super) capability: MeetingCapability,
+    pub(super) previous_packets: u64,
+    pub(super) ticks: u32,
+    pub(super) host_cpu: std::collections::HashMap<u64, u64>,
+    pub(super) segmentation_model: Option<&'static str>,
+    pub(super) health_sampler: HealthSampler,
+    pub(super) quality_tracker: QualityTracker,
+    pub(super) second: u32,
+    pub(super) echo_thread: Option<String>,
+    pub(super) video: VideoReceive,
+    pub(super) software_audio: Option<SoftwareAudio>,
+    pub(super) share_sound_wanted: bool,
+    pub(super) audio_disabled: bool,
+    pub(super) remote_audio: Option<RtcAudioTrack>,
+    pub(super) own_hand: Option<String>,
+    pub(super) depacketizer: Depacketizer,
+    pub(super) caption_flow: CaptionFlow,
+    pub(super) caption_deadline: Option<Instant>,
+    pub(super) recording_flow: CaptionFlow,
+    pub(super) recording_deadline: Option<Instant>,
+    pub(super) recording_plan: RecordingPlan,
+    pub(super) recording_audio_only: bool,
+    pub(super) recording_status: RecordingStatus,
+    pub(super) bot_pending: bool,
+    pub(super) consent_pending: bool,
+    pub(super) room_watcher: RoomWatcher,
+    pub(super) main_meeting_sent: bool,
+    pub(super) local_hold: bool,
+    pub(super) remote_hold: bool,
+    pub(super) same_peer: Option<SamePeerOffer>,
+    pub(super) send_requests: RequestFilter,
+    pub(super) send_capabilities: SendCapabilityReporter,
+    pub(super) bitrate_governor: BitrateGovernor,
+    pub(super) same_peer_deadline: Option<Instant>,
+    pub(super) same_peer_grace_until: Option<Instant>,
+    pub(super) meeting_chat: Option<String>,
+    pub(super) start_camera_pending: bool,
+    pub(super) share_pending: Option<ShareSource>,
+    pub(super) portal_pending: Option<ShareKind>,
+    pub(super) glare_resend: Option<GlareResend>,
+    pub(super) deferred_changes: Vec<Change>,
+    pub(super) remote_direct_share: Option<String>,
+    pub(super) sent_replacement: Option<Replacement>,
+    pub(super) echo_add_tx: mpsc::UnboundedSender<Result<()>>,
+    pub(super) echo_add_rx: mpsc::UnboundedReceiver<Result<()>>,
+    pub(super) echo_add_pending: bool,
+}
+
+#[allow(clippy::too_many_arguments, unused_mut)]
+pub(super) async fn prepare(
+    inner: &Inner,
+    options: &CallOptions,
+    timeline: &Timeline,
+    plan: Plan,
+    live: &mut Live,
+    control: &mut CallControl,
+) -> Result<DriveState> {
+    let own_mri = format!("8:orgid:{}", inner.identity.object_id);
+    control.send(CallUpdate::OwnIdentity {
+        mri: own_mri.clone(),
+    });
+    let (spec, incoming) = match plan {
+        Plan::Outgoing(spec) => (Some(spec), None),
+        Plan::Incoming(incoming) => (None, Some(*incoming)),
+    };
+    let accept_mode = incoming
+        .as_ref()
+        .map_or(AcceptMode::Audio, |incoming| incoming.accept);
+    let (links, participant, mut callbacks, incoming_media) = match incoming {
+        Some(IncomingCall {
+            accept: _,
+            notification,
+            attached,
+            links,
+            participant,
+            callbacks,
+        }) => (
+            links,
+            participant,
+            callbacks,
+            Some((notification, attached)),
+        ),
+        None => {
+            let links = inner.callback_links();
+            let participant = inner.participant(&uuid::Uuid::new_v4().to_string());
+            let callbacks = inner.register_route(&links);
+            (links, participant, callbacks, None)
+        }
+    };
+    live.route_id = Some(links.call_id().to_owned());
+    timeline.record("Trouter connected", "callback socket ready");
+
+    let thread_id = if matches!(spec, Some(CallSpec::Echo)) {
+        let thread_id = control
+            .until_hangup(ensure_echo_bot_thread(
+                &inner.session,
+                &inner.identity.object_id,
+            ))
+            .await??;
+        timeline.record("echo bot chat", thread_id.clone());
+        Some(thread_id)
+    } else {
+        None
+    };
+    let grant = control
+        .until_hangup(inner.relay.grant(&inner.session))
+        .await??;
+    timeline.record(
+        "GET trap/tokens",
+        format!("relay grant, expires in {} s", grant.expires_in_seconds),
+    );
+
+    let factory = devices::shared_factory();
+    let mut input = options.input.clone();
+    let mut output = options.output.clone();
+    let audio = AudioSetup::start(&factory, options.audio, options.tone_hz, &input, &output);
+    audio.set_device_tracks_enabled(false);
+    control.send(CallUpdate::ListenOnly(audio.listen_only));
+    let mut device_lists = devices::list_devices(&factory);
+    let mut applied_input = devices::applied_device(
+        &device_lists.inputs,
+        &devices::present_or_default(&device_lists.inputs, &input),
+        devices::system_default_id(Flow::Capture).as_deref(),
+    );
+    record_missing_input(
+        timeline,
+        &device_lists.inputs,
+        &DeviceChoice::SystemDefault,
+        &input,
+    );
+    let mut applied_output = devices::applied_device(
+        &device_lists.outputs,
+        &output,
+        devices::system_default_id(Flow::Render).as_deref(),
+    );
+    let (_device_watcher, mut device_changes) = device_watch::watch();
+    let mut device_debounce = Debounce::default();
+    timeline.record(
+        "audio setup",
+        format!(
+            "listen only {}, {} input(s), {} output(s); {}",
+            audio.listen_only,
+            device_lists.inputs.len(),
+            device_lists.outputs.len(),
+            audio.adm_state
+        ),
+    );
+    record_audio_devices(
+        timeline,
+        &device_lists,
+        applied_input.as_ref(),
+        applied_output.as_ref(),
+    );
+    control.send(CallUpdate::Devices(device_lists.clone()));
+    control.send(CallUpdate::Selected {
+        input: input.clone(),
+        output: output.clone(),
+    });
+    let mut mic_settings = options.mic;
+    let mut track = audio.device_track(mic_settings).clone();
+    live.audio = Some(audio);
+    let mut local_video = LocalVideo::new(
+        &factory,
+        options.video,
+        control.video.clone(),
+        control.updates(),
+    );
+    local_video.attach_timeline(timeline.clone());
+    local_video.attach_commands(control.command_sender());
+    let mut camera_choice = options.camera.clone();
+    if options.start_camera {
+        match local_video.preview_camera(&camera_choice) {
+            Ok(()) => control.send(CallUpdate::Camera(true)),
+            Err(error) => timeline.record("camera preview failed", error.to_string()),
+        }
+    }
+    let mut media_description_request = 1u32;
+    refresh_cameras(control.updates(), options.video, timeline.clone());
+    control.send(CallUpdate::SharePicker(current_share_picker()));
+    refresh_share_sources(control.updates(), options.video, false);
+
+    let wants_data_channel =
+        options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
+    let mut current = open_peer(&factory, &grant, &options.relay_host, wants_data_channel)?;
+    live.peers.push(current.peer.clone());
+
+    let signaling = Arc::new(inner.signaling(timeline.clone()));
+    let media_leg_id = new_media_leg_id();
+    let call_started = Instant::now();
+    let mut offered: Option<OfferedMedia> = None;
+    let mut negotiator = MediaNegotiator::default();
+    let mut remote_set = false;
+    let mut keep_alive_link: Option<String> = None;
+    let mut keep_alive_seconds: Option<u64> = None;
+    let mut keep_alive_at: Option<Instant> = None;
+    let mut outgoing_deadline: Option<Instant> = None;
+    let mut outgoing_limit = OUTGOING_TIMEOUT;
+    let is_meeting = spec.as_ref().is_some_and(CallSpec::is_meeting);
+    let is_echo = matches!(spec, Some(CallSpec::Echo));
+    let mut echo_watch = EchoWatch::default();
+    let mut callee_gate = CalleeGate::new(spec.as_ref().map_or(0, CallSpec::callee_count));
+    let meeting_target = match &spec {
+        Some(CallSpec::Meeting(target)) => Some(target.clone()),
+        _ => None,
+    };
+    let people_thread = match &spec {
+        Some(CallSpec::People { thread_id, .. }) if !thread_id.is_empty() => {
+            Some(thread_id.clone())
+        }
+        _ => incoming_media
+            .as_ref()
+            .filter(|(notification, _)| !notification.is_multi_party)
+            .and_then(|(notification, _)| {
+                notification
+                    .thread_id
+                    .clone()
+                    .filter(|thread| *thread != notification.caller.mri)
+                    .or_else(|| {
+                        one_to_one_thread(&inner.identity.object_id, &notification.caller.mri)
+                    })
+            }),
+    };
+    let mut layout = match &spec {
+        Some(CallSpec::People { callees, .. }) if callees.len() == 1 => Layout::OneToOne,
+        _ => Layout::Conference,
+    };
+    let peer_mri = match &spec {
+        Some(CallSpec::People { callees, .. }) if callees.len() == 1 => {
+            Some(callees[0].mri.clone())
+        }
+        _ => incoming_media
+            .as_ref()
+            .map(|(notification, _)| notification.caller.mri.clone()),
+    };
+    let mut layout_plan: OfferPlan;
+    let mut direct_video_mid: Option<String> = None;
+    let mut initial_share_mid: Option<String> = None;
+    let mut sending_camera = false;
+    let mut media_links: BTreeMap<String, String> = BTreeMap::new();
+
+    let conversation = match (spec, incoming_media) {
+        (Some(spec), None) => {
+            let direct_invite = spec.target().is_one_to_one() && !options.concurrent;
+            let offer_started = Instant::now();
+            let media = control
+                .until_hangup(create_offer(
+                    &current.peer,
+                    &factory,
+                    &track,
+                    layout,
+                    direct_invite.then_some(&current.gathered),
+                ))
+                .await??;
+            timeline.record(
+                "offer created",
+                format!("{} ms", offer_started.elapsed().as_millis()),
+            );
+            layout_plan = media.plan.clone();
+            if layout == Layout::OneToOne {
+                direct_video_mid = Some(CAMERA_MID.to_owned());
+            }
+            timeline.record(
+                "setLocalDescription",
+                format!("{} m-line(s) signaled", media.signaled.lines.len()),
+            );
+            timeline.record_sdp("local offer", &media.signaled.sdp);
+            dump_sdp(options, "1-browser-offer.sdp", &media.browser_offer);
+            dump_sdp(options, "2-teams-offer.sdp", &media.signaled.sdp);
+            let target = spec.target();
+            let invitation = Invitation {
+                from: &participant,
+                offer_sdp: &media.signaled.sdp,
+                media_leg_id: &media_leg_id,
+                callbacks: &links,
+                target: &target,
+                modalities: &media.modalities,
+                direct: !options.concurrent,
+            };
+            let threadless = invitation.is_direct();
+            let conversation = match &target {
+                InviteTarget::Meeting(meeting) => {
+                    let subscribed = control
+                        .until_hangup(signaling.subscribe_meeting(&participant, &links, meeting))
+                        .await??;
+                    setup_step(control, signaling.join_meeting(&subscribed, &invitation)).await?
+                }
+                _ => setup_step(control, signaling.create_conversation(&invitation)).await?,
+            };
+            // People and the Echo test call share outgoing ringback while connecting.
+            if spec.is_people() || matches!(spec, CallSpec::Echo) {
+                control.send(CallUpdate::Progress(Progress::Calling));
+            }
+            if spec.is_people() {
+                if threadless {
+                    outgoing_limit = DIRECT_OUTGOING_TIMEOUT;
+                }
+                outgoing_deadline = Some(Instant::now() + outgoing_limit);
+            }
+            if let Err(error) = local_video.set_lines(media.video.clone()) {
+                timeline.record("video lines not attached", error.to_string());
+            }
+            offered = Some(media);
+            live.remote = Some(RemoteCall {
+                signaling: signaling.clone(),
+                conversation: conversation.clone(),
+                participant: participant.clone(),
+                threadless,
+            });
+            conversation
+        }
+        (None, Some((notification, attached))) => {
+            let teams_offer = attached
+                .offer_sdp
+                .clone()
+                .ok_or_else(|| Error::Signaling("attach answer without an offer".into()))?;
+            let conversation = attached
+                .conversation
+                .clone()
+                .ok_or_else(|| Error::Signaling("attach answer without a conversation".into()))?;
+            live.remote = Some(RemoteCall {
+                signaling: signaling.clone(),
+                conversation: conversation.clone(),
+                participant: participant.clone(),
+                threadless: notification.thread_id.is_none(),
+            });
+            let one_to_one = !attached.from_mixer && !notification.is_multi_party;
+            layout = if one_to_one {
+                Layout::OneToOne
+            } else {
+                Layout::Conference
+            };
+            let camera_track = local_video.camera_track();
+            let video_answer = match accept_mode {
+                _ if !one_to_one => AnswerVideo::Reject,
+                AcceptMode::Video if local_video.is_available() => AnswerVideo::Send(&camera_track),
+                _ => AnswerVideo::Receive,
+            };
+            dump_sdp(options, "3-teams-offer.sdp", &teams_offer);
+            let answered = answer_offer(
+                &current.peer,
+                Some(&track),
+                &teams_offer,
+                video_answer,
+                None,
+                false,
+                one_to_one.then_some(&current.gathered),
+            )
+            .await?;
+            layout_plan = answered.remote.plan();
+            direct_video_mid = answered.camera_mid.clone();
+            initial_share_mid = answered.receiving_share_mid.clone();
+            timeline.record(
+                "setRemoteDescription",
+                format!(
+                    "offer applied, {} signaled line(s)",
+                    answered.remote.lines.len()
+                ),
+            );
+            if one_to_one {
+                timeline.record("ice gathered", current.gathered.summary());
+            }
+            timeline.record_sdp("remote offer", &teams_offer);
+            timeline.record_sdp("local answer", &answered.answer_sdp);
+            dump_sdp(options, "4-teams-answer.sdp", &answered.answer_sdp);
+            let acceptance_url = attached.links.get("acceptance").ok_or_else(|| {
+                Error::Signaling("attach answer without an acceptance link".into())
+            })?;
+            let modalities = accepted_modalities(
+                matches!(video_answer, AnswerVideo::Send(_)) && answered.camera_mid.is_some(),
+            );
+            let acknowledged = setup_step(
+                control,
+                signaling.accept(
+                    acceptance_url,
+                    &Answer {
+                        from: &participant,
+                        answer_sdp: &answered.answer_sdp,
+                        media_leg_id: &media_leg_id,
+                        callbacks: &links,
+                        modalities: &modalities,
+                    },
+                ),
+            )
+            .await?;
+            negotiator.answered_incoming(attached.from_mixer);
+            remote_set = true;
+            media_links.extend(attached.links.clone());
+            media_links.extend(acknowledged);
+            if let (AnswerVideo::Send(_), Some(mid)) = (video_answer, &answered.camera_mid) {
+                let camera = peer_transceiver(&current.peer, mid);
+                match camera.map(|camera| {
+                    local_video.set_lines(VideoLines {
+                        camera,
+                        share: None,
+                    })
+                }) {
+                    Some(Ok(())) => match local_video.start_camera(&camera_choice) {
+                        Ok(()) => sending_camera = true,
+                        Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
+                            CAMERA_START_NOTICE,
+                            error,
+                        ))),
+                    },
+                    Some(Err(error)) => {
+                        timeline.record("video lines not attached", error.to_string())
+                    }
+                    None => timeline.record(
+                        "video lines not attached",
+                        "no transceiver for the camera line",
+                    ),
+                }
+            }
+            keep_alive_link = media_links.get("callLeg").cloned();
+            remember_call_leg(live, keep_alive_link.as_deref());
+            keep_alive_at = Some(Instant::now() + keep_alive_period(None));
+            conversation
+        }
+        _ => {
+            return Err(Error::Callback(
+                "call plan without an offer or an invitation".into(),
+            ));
+        }
+    };
+    let remote = live.remote.clone().expect("remote call set above");
+    live.broker_running.store(true, Ordering::SeqCst);
+    live.broker = Some(tokio::spawn(poll_broker(
+        signaling.clone(),
+        conversation.clone(),
+        live.broker_running.clone(),
+    )));
+
+    let initial = MuteEffect::initial(is_meeting);
+    let mut muted = initial.muted;
+    let mut server_mute_cleared = false;
+    live.audio
+        .as_ref()
+        .expect("audio set above")
+        .set_device_tracks_enabled(initial.track_enabled);
+    if muted {
+        control.send(CallUpdate::Muted(true));
+    }
+    match setup_step(
+        control,
+        signaling.update_endpoint_state(&conversation, &participant, initial.endpoint_is_muted),
+    )
+    .await
+    {
+        Err(Error::Cancelled) => return Err(Error::Cancelled),
+        Err(error) => timeline.record("updateEndpointState failed", error.to_string()),
+        Ok(()) => {}
+    }
+
+    let mut stats_tick = interval(STATS_PERIOD);
+    let mut speaking_sources: Vec<u32> = Vec::new();
+    let mut speaker_sources_seen = false;
+    let hard_deadline = options.hard_limit.map(|limit| call_started + limit);
+    let mut leave_at = hard_deadline;
+    let mut reconnect_deadline: Option<Instant> = None;
+    let mut next: Option<NextPeer> = None;
+    let mut roster = Roster::default();
+    let roster_report = RosterReport::default();
+    if let Some(snapshot) = &conversation.roster
+        && roster.apply_snapshot(snapshot)
+    {
+        let entries = roster.entries();
+        timeline.record(
+            "roster",
+            format!(
+                "{} participant(s) from the conversation answer",
+                entries.len()
+            ),
+        );
+        control.send(CallUpdate::Roster(entries));
+    }
+    let mut lobby = false;
+    let mut capability = MeetingCapability::default();
+    let mut previous_packets = 0u64;
+    let mut ticks = 0u32;
+    let mut host_cpu = std::collections::HashMap::new();
+    let mut segmentation_model: Option<&'static str> = None;
+    let mut health_sampler = HealthSampler::default();
+    let mut quality_tracker = QualityTracker::default();
+    let mut second = 0u32;
+    let echo_thread = thread_id;
+    let mut video = VideoReceive::new(own_mri.clone(), VideoRouter::default());
+    if let (Some(mid), Some(mri)) = (&direct_video_mid, &peer_mri) {
+        video.router().set(mid, Some(VideoKey::Person(mri.clone())));
+    }
+    if let Some(mid) = &initial_share_mid {
+        video.router().set(mid, Some(VideoKey::Screen));
+        control.send(CallUpdate::ScreenShare(peer_mri.clone()));
+    }
+    if sending_camera {
+        control.send(CallUpdate::Camera(true));
+    }
+    let mut software_audio: Option<SoftwareAudio> = None;
+    let mut share_sound_wanted = false;
+    let mut audio_disabled = false;
+    let mut remote_audio: Option<RtcAudioTrack> = None;
+    sync_software_audio(
+        &factory,
+        options,
+        &input,
+        muted,
+        None,
+        &current.peer,
+        &track,
+        software_wanted(
+            mic_settings,
+            share_sound_wanted,
+            &local_video,
+            live.audio.as_ref(),
+        ),
+        false,
+        &mut software_audio,
+        mic_settings,
+        control,
+        timeline,
+    );
+    let mut own_hand: Option<String> = None;
+    let mut depacketizer = Depacketizer::default();
+    let mut caption_flow = CaptionFlow::default();
+    let mut caption_deadline: Option<Instant> = None;
+    let mut recording_flow = CaptionFlow::default();
+    let mut recording_deadline: Option<Instant> = None;
+    let mut recording_plan = RecordingPlan::default();
+    let mut recording_audio_only = false;
+    let mut recording_status = RecordingStatus::default();
+    let mut bot_pending = false;
+    let mut consent_pending = false;
+    let mut room_watcher = RoomWatcher::default();
+    let mut main_meeting_sent = false;
+    let mut local_hold = false;
+    let mut remote_hold = false;
+    let mut same_peer: Option<SamePeerOffer> = None;
+    let mut send_requests = RequestFilter::default();
+    let mut send_capabilities = SendCapabilityReporter::default();
+    let mut bitrate_governor = BitrateGovernor::default();
+    let mut same_peer_deadline: Option<Instant> = None;
+    let mut same_peer_grace_until: Option<Instant> = None;
+    let mut meeting_chat = conversation.chat_thread.clone();
+    if let Some(thread) = &meeting_chat {
+        control.send(CallUpdate::MeetingChat(thread.clone()));
+    }
+    if let Some(target) = &meeting_target {
+        control.send(CallUpdate::MeetingTenant(target.tenant_id.clone()));
+    }
+    if meeting_chat.is_none() {
+        meeting_chat = people_thread;
+    }
+    // A failed setup preview leaves the button off, so the video call queues nothing.
+    let mut start_camera_pending =
+        queued_camera_holds(options.start_camera, local_video.camera_previewing());
+    let mut share_pending: Option<ShareSource> = None;
+    let mut portal_pending: Option<ShareKind> = None;
+    let mut glare_resend: Option<GlareResend> = None;
+    let mut deferred_changes: Vec<Change> = Vec::new();
+    let mut remote_direct_share: Option<String> = initial_share_mid.clone();
+    let mut sent_replacement: Option<Replacement> = None;
+    let (echo_add_tx, mut echo_add_rx) = mpsc::unbounded_channel::<Result<()>>();
+    let mut echo_add_pending = false;
+
+    Ok(DriveState {
+        _device_watcher,
+        own_mri,
+        links,
+        participant,
+        callbacks,
+        grant,
+        factory,
+        input,
+        output,
+        device_lists,
+        applied_input,
+        applied_output,
+        device_changes,
+        device_debounce,
+        mic_settings,
+        track,
+        local_video,
+        camera_choice,
+        media_description_request,
+        current,
+        signaling,
+        media_leg_id,
+        offered,
+        negotiator,
+        remote_set,
+        keep_alive_link,
+        keep_alive_seconds,
+        keep_alive_at,
+        outgoing_deadline,
+        is_meeting,
+        is_echo,
+        echo_watch,
+        callee_gate,
+        meeting_target,
+        layout,
+        peer_mri,
+        layout_plan,
+        direct_video_mid,
+        media_links,
+        remote,
+        muted,
+        server_mute_cleared,
+        stats_tick,
+        speaking_sources,
+        speaker_sources_seen,
+        hard_deadline,
+        leave_at,
+        reconnect_deadline,
+        next,
+        roster,
+        roster_report,
+        lobby,
+        capability,
+        previous_packets,
+        ticks,
+        host_cpu,
+        segmentation_model,
+        health_sampler,
+        quality_tracker,
+        second,
+        echo_thread,
+        video,
+        software_audio,
+        share_sound_wanted,
+        audio_disabled,
+        remote_audio,
+        own_hand,
+        depacketizer,
+        caption_flow,
+        caption_deadline,
+        recording_flow,
+        recording_deadline,
+        recording_plan,
+        recording_audio_only,
+        recording_status,
+        bot_pending,
+        consent_pending,
+        room_watcher,
+        main_meeting_sent,
+        local_hold,
+        remote_hold,
+        same_peer,
+        send_requests,
+        send_capabilities,
+        bitrate_governor,
+        same_peer_deadline,
+        same_peer_grace_until,
+        meeting_chat,
+        start_camera_pending,
+        share_pending,
+        portal_pending,
+        glare_resend,
+        deferred_changes,
+        remote_direct_share,
+        sent_replacement,
+        echo_add_tx,
+        echo_add_rx,
+        echo_add_pending,
+    })
+}

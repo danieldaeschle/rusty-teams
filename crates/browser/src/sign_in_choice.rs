@@ -209,7 +209,8 @@ fn bundle_id(executable: &Path) -> Option<String> {
 /// The installed browser named like the desktop entry `xdg-settings` reports, as in `firefox.desktop`.
 /// Edge Stable's desktop file is `microsoft-edge.desktop` while the executable is
 /// `microsoft-edge-stable`. Brave's desktop file is `brave-browser.desktop` while the
-/// executable on some distributions is `brave`.
+/// executable on some distributions is `brave`. Vivaldi's desktop file is `vivaldi-stable.desktop`
+/// while `vivaldi` and `vivaldi-stable` are the same program, listed as `vivaldi`.
 fn desktop_entry_match<'a>(
     entry: &str,
     installed: &'a [InstalledBrowser],
@@ -218,6 +219,7 @@ fn desktop_entry_match<'a>(
     let names: &[&str] = match stem {
         "microsoft-edge" => &["microsoft-edge", "microsoft-edge-stable"],
         "brave-browser" => &["brave", "brave-browser", "brave-browser-stable"],
+        "vivaldi-stable" => &["vivaldi", "vivaldi-stable"],
         other => return installed.iter().find(|browser| browser.name == other),
     };
     names
@@ -314,6 +316,18 @@ mod tests {
         );
         assert_eq!(installed[0].engine, Engine::Chromium);
         assert_eq!(installed[1].engine, Engine::Chromium);
+
+        let vivaldi = installed_in(
+            Platform::Linux,
+            None,
+            &std::env::join_paths([root]).unwrap(),
+            &|path| path == root.join("vivaldi"),
+        );
+        assert_eq!(
+            desktop_entry_match("vivaldi-stable.desktop\n", &vivaldi)
+                .map(|browser| browser.name.as_str()),
+            Some("vivaldi")
+        );
 
         let channels = installed_in(
             Platform::Linux,

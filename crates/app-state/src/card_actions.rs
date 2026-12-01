@@ -298,9 +298,24 @@ impl AppState {
                 cx.notify();
             }
             TaskDialogKind::Url { url, fallback_url } => {
-                let (app_id, bot_id, web_application_resource) = match app {
-                    Some((app, bot_id)) => (app.app_id, bot_id, app.web_application_resource),
-                    None => (String::new(), String::new(), None),
+                let allowed = match &app {
+                    Some((app, _)) => app.allows_task_url(&url),
+                    None => url.starts_with("https://"),
+                };
+                if !allowed {
+                    app_base::diagnostics::record(
+                        "task dialog: refused a url outside the app's domains",
+                    );
+                    return;
+                }
+                let (app_id, bot_id, web_application_resource, valid_domains) = match app {
+                    Some((app, bot_id)) => (
+                        app.app_id,
+                        bot_id,
+                        app.web_application_resource,
+                        app.valid_domains,
+                    ),
+                    None => (String::new(), String::new(), None, Vec::new()),
                 };
                 open_url_dialog(
                     UrlDialog {
@@ -313,6 +328,7 @@ impl AppState {
                         bot_id,
                         scope: scope.clone(),
                         web_application_resource,
+                        valid_domains,
                     },
                     self.engine.clone(),
                     cx,

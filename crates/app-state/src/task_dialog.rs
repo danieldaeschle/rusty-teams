@@ -25,6 +25,7 @@ pub struct UrlDialog {
     pub bot_id: String,
     pub scope: CardScope,
     pub web_application_resource: Option<String>,
+    pub valid_domains: Vec<String>,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]

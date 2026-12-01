@@ -58,7 +58,7 @@ fn glyph(emoji: &JumboEmoji) -> AnyElement {
         .text_size(px(GLYPH_SIZE))
         .font_family(theme::EMOJI_FONT_FAMILY)
         .text_color(theme::text())
-        .child(emoji.glyph.clone())
+        .child(emoticons::jumbo_presentation(&emoji.glyph))
         .into_any_element()
 }
 

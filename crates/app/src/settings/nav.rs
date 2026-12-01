@@ -58,6 +58,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.open_in_background"),
             tr("settings.general.show_in_tray"),
             tr("settings.general.close_to_tray"),
+            tr("settings.general.confirm_quit_in_call"),
             tr("settings.general.external_browser"),
             tr("settings.general.up_arrow"),
             tr("settings.general.translate_into"),
@@ -396,6 +397,7 @@ mod tests {
         let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
         assert!(matches(SettingsSection::Chats, "read receipts"));
+        assert!(matches(SettingsSection::General, "quitting during a call"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::Calls, "calls"));
         assert!(!matches(SettingsSection::Appearance, "receipts"));
@@ -412,6 +414,7 @@ mod tests {
                 "settings.general.open_in_background",
                 "settings.general.show_in_tray",
                 "settings.general.close_to_tray",
+                "settings.general.confirm_quit_in_call",
                 "settings.general.up_arrow",
                 "settings.general.translate_into",
                 "settings.general.behavior_title",

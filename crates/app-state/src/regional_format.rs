@@ -61,7 +61,7 @@ impl AppState {
         regional::save(&self.store, &prefs);
         self.apply_regional_format();
         self.reanchor_calendar(cx);
-        cx.notify();
+        self.changed(cx);
     }
 }
 

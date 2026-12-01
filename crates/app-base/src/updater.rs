@@ -177,7 +177,17 @@ pub fn roll_back(files: &dyn FileSystem, completed: &[FileOperation]) {
     }
 }
 
+const DISABLE_VARIABLE: &str = "RUSTY_TEAMS_DISABLE_UPDATES";
+
+/// Set by IT to keep the installed version: no release checks, no downloads, no swaps.
+pub fn updates_disabled() -> bool {
+    std::env::var_os(DISABLE_VARIABLE).is_some_and(|value| !value.is_empty() && value != "0")
+}
+
 pub fn check(paths: &UpdatePaths) -> bool {
+    if updates_disabled() {
+        return false;
+    }
     let published = std::fs::read_to_string(&paths.version_file).ok();
     update_is_ready(
         running_version(),
@@ -193,10 +203,11 @@ pub fn current_paths() -> Option<UpdatePaths> {
 }
 
 pub fn install_and_relaunch(paths: &UpdatePaths) -> Result<(), String> {
+    crate::release_signature::verify_file(&paths.update_exe)?;
     let files = RealFileSystem;
     let completed = apply_plan(&files, &swap_plan(paths))?;
     match Command::new(&paths.exe)
-        .args(std::env::args_os().skip(1))
+        .args(crate::start_flags::current_restart_arguments(None))
         .env(RELAUNCH_ENV, std::process::id().to_string())
         .spawn()
     {

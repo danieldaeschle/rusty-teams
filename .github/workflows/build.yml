@@ -21,6 +21,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Public half of the update signing key (repository variable). Builds with it refuse unsigned updates.
+  TEAMS_RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
 
 jobs:
   linux:
@@ -328,6 +330,29 @@ jobs:
             echo "complete=true" >> "$GITHUB_OUTPUT"
             echo "missing=" >> "$GITHUB_OUTPUT"
           fi
+
+      # Signs the binaries the self-update installs. A build that carries the public key refuses an update without its .sig.
+      - name: Sign update binaries
+        if: steps.package.outputs.publish == 'true' && vars.RELEASE_PUBLIC_KEY != ''
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY"
+          key="$(mktemp)"
+          public="$(mktemp)"
+          signature="$(mktemp)"
+          trap 'rm -f "$key" "$public" "$signature"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key"
+          # The public key comes from the variable the app is built with, so a mismatched secret fails here.
+          { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "${TEAMS_RELEASE_PUBLIC_KEY%%,*}" | base64 -d; } \
+            | openssl pkey -pubin -inform DER -out "$public"
+          for binary in release/rusty-teams-*-windows-*.exe release/rusty-teams-*-linux-amd64; do
+            [ -f "$binary" ] || continue
+            openssl pkeyutl -sign -inkey "$key" -rawin -in "$binary" | base64 -w0 > "$binary.sig"
+            base64 -d "$binary.sig" > "$signature"
+            openssl pkeyutl -verify -pubin -inkey "$public" -rawin -in "$binary" -sigfile "$signature"
+          done
 
       - uses: softprops/action-gh-release@v3
         if: steps.package.outputs.publish == 'true'

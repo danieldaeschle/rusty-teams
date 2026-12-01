@@ -10,6 +10,10 @@ const SENDING_DIRECTIONS: [&str; 2] = ["sendonly", "sendrecv"];
 const RAISE_HANDS: &str = "raiseHands";
 const SPOTLIGHT: &str = "spotlight";
 const ROLE_KEYS: [&str; 2] = ["meetingRole", "role"];
+/// Most peers the call report describes one by one. With more, only the count
+/// is written: a meeting with hundreds of members would otherwise write one huge
+/// line on every join, mute and hand raise.
+const DIAGNOSTIC_PEERS: usize = 3;
 const MIC_BLOCKED: &str = "attendeeAudioRestricted";
 const MIC_RELEASED: &str = "attendeeModalitiesUnrestricted";
 const CAMERA_BLOCKED: &str = "attendeeVideoRestricted";
@@ -244,6 +248,56 @@ impl Roster {
             .map(|member| member.in_lobby)
     }
 
+    /// Mute, lobby and stream directions per member for the call report: own entry
+    /// first, the others by position. No names, MRIs or source ids. With more than
+    /// `DIAGNOSTIC_PEERS` peers only the own entry and the peer count are written.
+    pub fn diagnostic_summary(&self, own_mri: &str) -> String {
+        let peers = self
+            .members
+            .iter()
+            .filter(|member| member.mri != own_mri)
+            .count();
+        let detailed = peers <= DIAGNOSTIC_PEERS;
+        let mut parts: Vec<String> = Vec::new();
+        let mut position = 0;
+        for member in &self.members {
+            let own = member.mri == own_mri;
+            let tag = if own {
+                "self".to_owned()
+            } else if detailed {
+                position += 1;
+                format!("peer {position}")
+            } else {
+                continue;
+            };
+            // Stream summaries read "<type> source <id> <direction> request <id>".
+            let streams: Vec<String> = member
+                .streams
+                .iter()
+                .filter_map(|stream| {
+                    let words: Vec<&str> = stream.split_whitespace().collect();
+                    Some(format!("{} {}", words.first()?, words.get(3)?))
+                })
+                .collect();
+            let part = format!(
+                "{tag}: muted={} server_muted={} lobby={} streams=[{}]",
+                member.muted,
+                member.server_muted,
+                member.in_lobby,
+                streams.join(", ")
+            );
+            if own {
+                parts.insert(0, part);
+            } else {
+                parts.push(part);
+            }
+        }
+        if !detailed {
+            parts.push(format!("{peers} peers"));
+        }
+        parts.join("; ")
+    }
+
     pub fn stream_summaries(&self, mri: &str) -> Vec<String> {
         self.members
             .iter()
@@ -285,6 +339,30 @@ impl Roster {
             })
             .map(|member| member.mri.clone())
             .collect()
+    }
+}
+
+/// The roster line of the call report. Teams sends roster updates for changes
+/// the line does not show (versions, hands, roles), so it skips a line that
+/// repeats the last one.
+#[derive(Debug, Default)]
+pub struct RosterReport {
+    last: Option<String>,
+}
+
+impl RosterReport {
+    /// The line to record for this roster, or `None` when it equals the last one.
+    pub fn line(&mut self, roster: &Roster, own_mri: &str) -> Option<String> {
+        let line = format!(
+            "{} participant(s): {}",
+            roster.members.len(),
+            roster.diagnostic_summary(own_mri)
+        );
+        if self.last.as_deref() == Some(line.as_str()) {
+            return None;
+        }
+        self.last = Some(line.clone());
+        Some(line)
     }
 }
 
@@ -659,6 +737,98 @@ mod tests {
         streams.push(json!({"type": "video", "label": "main-video", "sourceId": video.unwrap_or(202), "direction": if video.is_some() { "sendonly" } else { "inactive" }}));
         streams.push(json!({"type": "applicationsharing-video", "label": "applicationsharing-video", "sourceId": screen.unwrap_or(212), "direction": if screen.is_some() { "sendrecv" } else { "recvonly" }}));
         person
+    }
+
+    #[test]
+    fn the_diagnostic_summary_names_nobody() {
+        let mut roster = Roster::default();
+        roster.apply(&delta(json!({
+            "8:orgid:me": sending(participant("Me", 1, "active", false, 201), Some(250), None),
+            "8:orgid:a": sending(participant("Ana", 1, "active", true, 301), None, Some(311)),
+        })));
+        let summary = roster.diagnostic_summary("8:orgid:me");
+        assert_eq!(
+            summary,
+            "self: muted=false server_muted=false lobby=false streams=[audio sendrecv, video sendonly, applicationsharing-video recvonly]; \
+             peer 1: muted=true server_muted=false lobby=false streams=[audio sendrecv, video inactive, applicationsharing-video sendrecv]"
+        );
+        for private in ["orgid", "Me", "Ana", "201", "250", "301", "311"] {
+            assert!(!summary.contains(private), "{private} in {summary}");
+        }
+    }
+
+    fn roster_with_peers(peers: u32, self_last: bool) -> Roster {
+        let mut roster = Roster::default();
+        let me = || json!({"8:orgid:me": participant("Me", 1, "active", false, 201)});
+        if !self_last {
+            roster.apply(&delta(me()));
+        }
+        let mut people = serde_json::Map::new();
+        for index in 0..peers {
+            people.insert(
+                format!("8:orgid:p{index}"),
+                participant("Peer", 1, "active", false, 1000 + index * 10),
+            );
+        }
+        roster.apply(&delta(Value::Object(people)));
+        if self_last {
+            roster.apply(&delta(me()));
+        }
+        roster
+    }
+
+    #[test]
+    fn the_diagnostic_summary_lists_no_peer_in_a_large_meeting() {
+        let summary = roster_with_peers(300, false).diagnostic_summary("8:orgid:me");
+        assert_eq!(
+            summary,
+            "self: muted=false server_muted=false lobby=false streams=[audio ?, video ?]; 300 peers"
+        );
+    }
+
+    #[test]
+    fn three_peers_keep_the_full_summary() {
+        let summary = roster_with_peers(3, false).diagnostic_summary("8:orgid:me");
+        assert!(summary.starts_with("self: "), "{summary}");
+        assert_eq!(summary.matches("peer ").count(), 3, "{summary}");
+        assert!(summary.contains("peer 3: muted=false"), "{summary}");
+        assert!(!summary.contains("peers"), "{summary}");
+    }
+
+    #[test]
+    fn four_peers_give_only_the_count() {
+        let summary = roster_with_peers(4, false).diagnostic_summary("8:orgid:me");
+        assert!(summary.starts_with("self: "), "{summary}");
+        assert_eq!(summary.matches("peer ").count(), 0, "{summary}");
+        assert!(summary.ends_with("; 4 peers"), "{summary}");
+    }
+
+    #[test]
+    fn self_comes_first_when_it_joins_after_the_peers() {
+        for peers in [2, 4, 300] {
+            let summary = roster_with_peers(peers, true).diagnostic_summary("8:orgid:me");
+            assert!(summary.starts_with("self: "), "{peers}: {summary}");
+            assert_eq!(summary.matches("self: ").count(), 1, "{peers}: {summary}");
+        }
+    }
+
+    #[test]
+    fn identical_roster_updates_write_one_line() {
+        let roster = roster_with_peers(2, false);
+        let mut report = RosterReport::default();
+        let first = report.line(&roster, "8:orgid:me");
+        assert!(
+            first
+                .as_deref()
+                .is_some_and(|line| line.starts_with("3 participant(s): self: ")),
+            "{first:?}"
+        );
+        assert_eq!(report.line(&roster, "8:orgid:me"), None);
+        assert_eq!(report.line(&roster, "8:orgid:me"), None);
+        let grown = roster_with_peers(3, false);
+        assert!(report.line(&grown, "8:orgid:me").is_some());
+        assert_eq!(report.line(&grown, "8:orgid:me"), None);
+        assert!(report.line(&roster, "8:orgid:me").is_some());
     }
 
     #[test]
