@@ -14,6 +14,7 @@ type Script = Arc<Mutex<VecDeque<Value>>>;
 struct MockBrowser {
     endpoint: String,
     expressions: Arc<Mutex<Vec<String>>>,
+    script: Script,
 }
 
 async fn start_browser(outcomes: Vec<Value>, tab_urls: Vec<&'static str>) -> MockBrowser {
@@ -22,6 +23,7 @@ async fn start_browser(outcomes: Vec<Value>, tab_urls: Vec<&'static str>) -> Moc
     let script: Script = Arc::new(Mutex::new(outcomes.into()));
     let expressions = Arc::new(Mutex::new(Vec::new()));
     let seen = expressions.clone();
+    let kept_script = script.clone();
     tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
@@ -37,6 +39,7 @@ async fn start_browser(outcomes: Vec<Value>, tab_urls: Vec<&'static str>) -> Moc
     MockBrowser {
         endpoint: format!("http://127.0.0.1:{port}"),
         expressions,
+        script: kept_script,
     }
 }
 
@@ -299,4 +302,94 @@ async fn no_browser_is_typed() {
         .err()
         .unwrap();
     assert!(matches!(error, Error::NoBrowser { .. }));
+}
+
+#[tokio::test]
+async fn a_scope_whose_token_wait_timed_out_is_not_waited_for_again_until_a_token_shows_up() {
+    let missing = json!({"noToken": true, "refreshError": "invalid_grant"});
+    let found = json!({"results": [{"status": 200, "body": {"id": "u1"}}]});
+    let browser = start_browser(vec![missing.clone(); 100], TEAMS_TAB.to_vec()).await;
+    let session = Session::connect_with(&browser.endpoint, fast_config())
+        .await
+        .unwrap();
+    let scope = Scope::graph("User.Read");
+    let ask = || {
+        session.request(
+            Method::Get,
+            "https://graph.microsoft.com/v1.0/me",
+            &scope,
+            None,
+        )
+    };
+    let tries = || browser.expressions.lock().unwrap().len();
+    assert!(matches!(
+        ask().await.unwrap_err(),
+        Error::NoFreshToken { .. }
+    ));
+    let after_wait = tries();
+    assert!(matches!(
+        ask().await.unwrap_err(),
+        Error::NoFreshToken { .. }
+    ));
+    assert_eq!(tries(), after_wait + 1, "cooling down: one try, no wait");
+    *browser.script.lock().unwrap() = [found].into();
+    ask().await.unwrap();
+    *browser.script.lock().unwrap() = vec![missing; 100].into();
+    let before = tries();
+    assert!(matches!(
+        ask().await.unwrap_err(),
+        Error::NoFreshToken { .. }
+    ));
+    assert!(tries() > before + 1, "cooldown cleared, waits again");
+}
+
+#[tokio::test]
+async fn concurrent_requests_for_a_missing_scope_share_one_token_wait() {
+    let missing = json!({"noToken": true, "refreshError": "invalid_grant"});
+    let browser = start_browser(vec![missing; 200], TEAMS_TAB.to_vec()).await;
+    let config = || SessionConfig {
+        token_wait: Duration::from_millis(300),
+        ..fast_config()
+    };
+    let scope = Scope::graph("User.Read");
+    let tries = || browser.expressions.lock().unwrap().len();
+    // Baseline: what one caller's wait costs, on its own session so its cooldown doesn't leak.
+    let solo = Session::connect_with(&browser.endpoint, config())
+        .await
+        .unwrap();
+    let before = tries();
+    assert!(matches!(
+        solo.request(
+            Method::Get,
+            "https://graph.microsoft.com/v1.0/me",
+            &scope,
+            None
+        )
+        .await
+        .unwrap_err(),
+        Error::NoFreshToken { .. }
+    ));
+    let one_wait = tries() - before;
+    let session = Session::connect_with(&browser.endpoint, config())
+        .await
+        .unwrap();
+    let ask = || {
+        session.request(
+            Method::Get,
+            "https://graph.microsoft.com/v1.0/me",
+            &scope,
+            None,
+        )
+    };
+    let before = tries();
+    let (a, b, c) = tokio::join!(ask(), ask(), ask());
+    for error in [a, b, c] {
+        assert!(matches!(error.unwrap_err(), Error::NoFreshToken { .. }));
+    }
+    // Shared: one wait plus a few rechecks. Separate waits would cost about 3 × one_wait.
+    assert!(
+        tries() - before < 2 * one_wait,
+        "three callers shared one wait: {} tries, one wait is {one_wait}",
+        tries() - before
+    );
 }

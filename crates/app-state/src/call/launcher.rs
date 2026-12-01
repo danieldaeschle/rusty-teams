@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{OnceCell, watch};
 
 use calling::meeting::{LiveMeeting, fetch_live_meeting};
 use calling::{
@@ -42,9 +42,11 @@ impl CallLauncher {
             default_mic: Mutex::new(MicSettings::default()),
         });
         let running = launcher.clone();
+        // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
+        let sessions = Arc::new(OnceCell::new());
         crate::runtime::handle().spawn(async move {
             let (engine, mut events) = start_with_retry(
-                || start_engine(transport.clone(), ringable),
+                || start_engine(transport.clone(), sessions.clone(), ringable),
                 &START_RETRY_STEPS,
                 START_RETRY_STEADY,
             )
@@ -387,13 +389,21 @@ where
 
 async fn start_engine(
     transport: Arc<dyn Transport>,
+    sessions: Arc<OnceCell<(Session, Session)>>,
     ringable: bool,
 ) -> calling::Result<(
     CallEngine,
     tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
 )> {
-    let session = Session::with_transport(transport.clone(), SessionConfig::for_app()).await?;
-    let poll_session = Session::with_transport(transport, SessionConfig::for_app()).await?;
+    let (session, poll_session) = sessions
+        .get_or_try_init(|| async move {
+            let session =
+                Session::with_transport(transport.clone(), SessionConfig::for_app()).await?;
+            let poll_session = Session::with_transport(transport, SessionConfig::for_app()).await?;
+            Ok::<_, calling::Error>((session, poll_session))
+        })
+        .await?
+        .clone();
     let dump_dir = crate::support::call_dumps_dir();
     let config = EngineConfig {
         ringable,
