@@ -14,7 +14,7 @@
 //! Every park attempt starts a new quiet period. A park that does not land on the park page
 //! within `PARK_SETTLE`, or a navigation that fails, counts as a failure, and after
 //! `MAX_PARK_FAILURES` in a row parking stops for the rest of the session. A wake during the
-//! wait, or a tab list we cannot read, does not count.
+//! wait, a tab list we cannot read, or a browser we cannot reach does not count.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -51,10 +51,16 @@ impl ParkClock {
 
     /// The tab was just opened or woken: leave it running for the quiet period.
     pub fn touch(&self) {
-        self.uses.fetch_add(1, Ordering::SeqCst);
+        let _ = self.mark_use();
+    }
+
+    // returns the new use count, taken in one step so a wake right after it is still seen
+    fn mark_use(&self) -> u64 {
+        let uses = self.uses.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut last_use) = self.last_use.lock() {
             *last_use = Instant::now();
         }
+        uses
     }
 
     /// A call holds the tab: a navigation would cut its page sockets.
@@ -72,8 +78,7 @@ impl ParkClock {
 
     /// Call before a park: the next try waits a full quiet period, not just one poll.
     fn park_attempted(&self) -> u64 {
-        self.touch();
-        self.uses.load(Ordering::SeqCst)
+        self.mark_use()
     }
 
     /// True when the session opened or woke the tab after `attempt`.
@@ -81,9 +86,9 @@ impl ParkClock {
         self.uses.load(Ordering::SeqCst) != attempt
     }
 
-    /// Counts parks that did not stick. False once parking should stop for this session.
-    fn park_result(&self, parked: bool) -> bool {
-        if parked {
+    /// Counts parks that did not land. False once parking should stop for this session.
+    fn keep_parking_after(&self, landed: bool) -> bool {
+        if landed {
             self.failures.store(0, Ordering::SeqCst);
             return true;
         }
@@ -120,20 +125,15 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
                 continue;
             }
             let attempt = clock.park_attempted();
-            let parked = match park(&browser, &transport).await {
-                Ok(true) => landed(&browser, &clock, attempt).await,
-                Ok(false) => None,
-                Err(error) => {
-                    log::warn!("parking the Teams tab failed: {error}");
-                    Some(false)
+            let landed = match park(&browser, &transport, &clock, attempt).await {
+                Attempt::Inconclusive => continue,
+                Attempt::Landed => {
+                    log::info!("Teams tab parked");
+                    true
                 }
+                Attempt::Failed => false,
             };
-            match parked {
-                Some(true) => log::info!("Teams tab parked"),
-                Some(false) => {}
-                None => continue,
-            }
-            if !clock.park_result(parked == Some(true)) {
+            if !clock.keep_parking_after(landed) {
                 log::warn!(
                     "the Teams tab did not park {MAX_PARK_FAILURES} times in a row, parking stops for this session"
                 );
@@ -142,55 +142,78 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
     });
 }
 
-/// Waits for the tab to show up on the park page. `None` when the session woke the tab in
-/// the meantime or the tab list could not be read, so the attempt says nothing.
-async fn landed(browser: &browser::Browser, clock: &ParkClock, attempt: u64) -> Option<bool> {
+/// What one park attempt says about the park page.
+#[derive(Debug, PartialEq, Eq)]
+enum Attempt {
+    Landed,
+    /// The navigation failed, or the tab did not reach the park page in time.
+    Failed,
+    /// Nothing to learn: no tab to park, the tab is on MCAS, the browser could not be reached,
+    /// or the session woke the tab during the wait. Does not count as a failure.
+    Inconclusive,
+}
+
+async fn park(
+    browser: &browser::Browser,
+    transport: &session::CdpTransport,
+    clock: &ParkClock,
+    attempt: u64,
+) -> Attempt {
+    // look at the tab itself, the mcas flag of the browser can be behind
+    let Ok(tabs) = browser.tabs().await else {
+        return Attempt::Inconclusive;
+    };
+    if !should_park(&tabs) {
+        return Attempt::Inconclusive;
+    }
+    let app = session::App::Teams;
+    // a browser that restarts or a broken socket says nothing about the park page
+    let Ok(Some((control, _))) = transport.open(app, false).await else {
+        return Attempt::Inconclusive;
+    };
+    // the tab is not on the proxy, so the park page is the plain origin one
+    if let Err(error) = control
+        .call("Page.navigate", json!({ "url": app.park_url(false) }))
+        .await
+    {
+        log::warn!("parking the Teams tab failed: {error}");
+        return Attempt::Failed;
+    }
+    landed(browser, clock, attempt).await
+}
+
+/// Waits up to `PARK_SETTLE` for the tab to show up on the park page.
+async fn landed(browser: &browser::Browser, clock: &ParkClock, attempt: u64) -> Attempt {
     let deadline = Instant::now() + PARK_SETTLE;
-    let mut seen = None;
+    let mut seen_unparked = false;
     while Instant::now() < deadline {
         tokio::time::sleep(PARK_CHECK).await;
         if clock.used_since(attempt) {
-            return None;
+            return Attempt::Inconclusive;
         }
         if let Ok(tabs) = browser.tabs().await {
-            let parked = teams_tab(&tabs).is_some_and(|tab| tab.parked);
-            if parked {
-                return Some(true);
+            if teams_tab(&tabs).is_some_and(|tab| tab.parked) {
+                return Attempt::Landed;
             }
-            seen = Some(false);
+            seen_unparked = true;
         }
     }
-    seen
+    if seen_unparked {
+        Attempt::Failed
+    } else {
+        Attempt::Inconclusive
+    }
 }
 
 fn teams_tab(tabs: &[browser::Tab]) -> Option<&browser::Tab> {
     tabs.iter().find(|tab| tab.app == Some(browser::App::Teams))
 }
 
-/// False when there is nothing to park: no Teams tab, or a tab on the MCAS proxy.
-async fn park(
-    browser: &browser::Browser,
-    transport: &session::CdpTransport,
-) -> session::Result<bool> {
-    // look at the tab itself, the mcas flag of the browser can be behind
-    let Ok(tabs) = browser.tabs().await else {
-        return Ok(false);
-    };
-    let on_mcas = teams_tab(&tabs)
+/// Only a Teams tab with a known host that is not the MCAS proxy gets parked.
+fn should_park(tabs: &[browser::Tab]) -> bool {
+    teams_tab(tabs)
         .and_then(|tab| tab.host.as_deref())
-        .is_none_or(|host| host.ends_with(session::MCAS_SUFFIX));
-    if on_mcas {
-        return Ok(false);
-    }
-    let app = session::App::Teams;
-    let Some((control, _)) = transport.open(app, false).await? else {
-        return Ok(false);
-    };
-    // the tab is not on the proxy, so the park page is the plain origin one
-    control
-        .call("Page.navigate", json!({ "url": app.park_url(false) }))
-        .await?;
-    Ok(true)
+        .is_some_and(|host| !host.ends_with(session::MCAS_SUFFIX))
 }
 
 #[cfg(test)]
@@ -236,6 +259,37 @@ mod tests {
         assert!(!clock.due(Instant::now()));
     }
 
+    fn tab(host: Option<&str>) -> browser::Tab {
+        browser::Tab {
+            id: "t".into(),
+            app: Some(browser::App::Teams),
+            host: host.map(str::to_owned),
+            login: false,
+            parked: false,
+        }
+    }
+
+    #[test]
+    fn a_tab_on_the_mcas_proxy_is_not_parked() {
+        assert!(!should_park(&[tab(Some("teams.cloud.microsoft.mcas.ms"))]));
+    }
+
+    #[test]
+    fn a_tab_on_the_plain_host_is_parked() {
+        assert!(should_park(&[tab(Some("teams.cloud.microsoft"))]));
+    }
+
+    #[test]
+    fn no_teams_tab_or_no_host_means_no_park() {
+        assert!(!should_park(&[]));
+        assert!(!should_park(&[tab(None)]));
+        let other = browser::Tab {
+            app: None,
+            ..tab(Some("teams.cloud.microsoft"))
+        };
+        assert!(!should_park(&[other]));
+    }
+
     #[test]
     fn a_wake_after_the_park_attempt_is_seen() {
         let clock = ParkClock::new();
@@ -249,9 +303,9 @@ mod tests {
     fn parking_stops_after_repeated_failures() {
         let clock = ParkClock::new();
         for _ in 1..MAX_PARK_FAILURES {
-            assert!(clock.park_result(false));
+            assert!(clock.keep_parking_after(false));
         }
-        assert!(!clock.park_result(false));
+        assert!(!clock.keep_parking_after(false));
         assert!(clock.given_up());
     }
 
@@ -259,10 +313,10 @@ mod tests {
     fn a_park_that_sticks_clears_the_failures() {
         let clock = ParkClock::new();
         for _ in 1..MAX_PARK_FAILURES {
-            clock.park_result(false);
+            clock.keep_parking_after(false);
         }
-        assert!(clock.park_result(true));
-        assert!(clock.park_result(false));
+        assert!(clock.keep_parking_after(true));
+        assert!(clock.keep_parking_after(false));
         assert!(!clock.given_up());
     }
 }
