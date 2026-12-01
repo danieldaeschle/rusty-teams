@@ -1,0 +1,37 @@
+{
+  "type": null,
+  "value": [
+    {
+      "attachments": null,
+      "attendees": null,
+      "categories": null,
+      "cleanGlobalObjectId": null,
+      "clientOptimisticEventId": null,
+      "conflictingMeetings": null,
+      "doNotForward": null,
+      "endTime": "2026-10-12T10:00:00Z",
+      "eventTimeZone": null,
+      "eventType": null,
+      "iCalUID": null,
+      "isOnlineMeeting": null,
+      "isReminderSet": null,
+      "isResponseRequested": null,
+      "lastModifiedTime": null,
+      "location": null,
+      "meetingTemplateId": null,
+      "myResponseType": null,
+      "objectId": "synthetic-event",
+      "organizerAddress": null,
+      "organizerName": null,
+      "schedulingServiceUpdateUrl": null,
+      "showAs": null,
+      "skypeTeamsData": "{}",
+      "skypeTeamsMeetingUrl": null,
+      "startTime": "2026-10-12T09:00:00Z",
+      "subject": "Synthetic meeting",
+      "teamsVtcConferenceId": null,
+      "teamsVtcTenantId": null,
+      "utcOffset": null
+    }
+  ]
+}
