@@ -242,7 +242,8 @@ fn channel_toasts(account: &NotificationAccountSettings, incoming: &Incoming) ->
     signals.mentions_other_group
         || signals.in_my_thread
         || group_mention_alert(account, signals).shows_banner()
-        || signals.notifications.level == ChannelNotificationLevel::BannerAndFeed
+        || (signals.notifications.level == ChannelNotificationLevel::BannerAndFeed
+            && (!signals.is_reply || signals.notifications.include_replies))
 }
 
 fn account_toasts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
@@ -720,6 +721,12 @@ mod tests {
             });
             assert!(decide(&mentions_only, &mention, Environment::default()).toast);
         }
+        let mut feed_mention_reply = channel_with(ChannelNotificationLevel::BannerAndFeed, false);
+        feed_mention_reply.signals.is_reply = true;
+        feed_mention_reply.signals.mentions_team = true;
+        let team_feed = with_account(|account| account.team_mentions = ActivityAlert::OnlyFeed);
+        assert!(channel_alerts(&team_feed.account, &feed_mention_reply));
+        assert!(!decide(&team_feed, &feed_mention_reply, Environment::default()).toast);
         let mut team_only = channel_with(ChannelNotificationLevel::Off, false);
         team_only.signals.mentions_team = true;
         let channel_off = with_account(|account| account.channel_mentions = ActivityAlert::Off);
