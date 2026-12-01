@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -79,7 +79,8 @@ pub struct Session {
     pub(crate) transport: Arc<dyn Transport>,
     pub(crate) config: SessionConfig,
     tabs: Arc<HashMap<App, Mutex<Option<TabControl>>>>,
-    force_refresh: Arc<AtomicBool>,
+    /// How many batches currently retry a 401 and need a forced token refresh.
+    force_refresh: Arc<AtomicUsize>,
     /// Scope -> end of the cooldown after a token wait that found nothing.
     no_token_until: Arc<std::sync::Mutex<HashMap<String, Instant>>>,
     /// Scope -> lock held by the one caller that reloads and waits for its token.
@@ -113,7 +114,7 @@ impl Session {
                     .map(|app| (app, Mutex::new(None)))
                     .collect(),
             ),
-            force_refresh: Arc::new(AtomicBool::new(false)),
+            force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
         })
@@ -124,7 +125,7 @@ impl Session {
     pub fn in_tenant(&self, tenant_id: &str) -> Session {
         Session {
             native: native_http(&self.config),
-            force_refresh: Arc::new(AtomicBool::new(false)),
+            force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
             tenant: Some(tenant_id.to_ascii_lowercase().into()),
@@ -317,7 +318,7 @@ impl Session {
                     self,
                     requests,
                     scope,
-                    self.force_refresh.load(Ordering::SeqCst),
+                    self.force_refresh.load(Ordering::SeqCst) > 0,
                 )
                 .await
         {
@@ -458,7 +459,7 @@ impl Session {
             "marginMs": self.config.refresh_margin.as_millis() as u64,
             "concurrency": DEFAULT_CONCURRENCY,
             "maxBytes": MAX_DOWNLOAD_BYTES,
-            "forceRefresh": self.force_refresh.load(Ordering::SeqCst),
+            "forceRefresh": self.force_refresh.load(Ordering::SeqCst) > 0,
             "tenant": self.tenant(),
         })
         .to_string()
@@ -560,25 +561,28 @@ enum Path {
     Page,
 }
 
-/// The session-wide forced token refresh one batch sets for its 401 retry; lifted on every exit, drop included.
+/// One batch's share of the session-wide forced token refresh for its 401 retry; given back on
+/// every exit, drop included. A count, so one batch ending does not lift another batch's refresh.
 struct ForcedRefresh<'a> {
-    flag: &'a AtomicBool,
+    flag: &'a AtomicUsize,
     armed: bool,
 }
 
 impl<'a> ForcedRefresh<'a> {
-    fn new(flag: &'a AtomicBool) -> Self {
+    fn new(flag: &'a AtomicUsize) -> Self {
         ForcedRefresh { flag, armed: false }
     }
 
     fn arm(&mut self) {
-        self.flag.store(true, Ordering::SeqCst);
-        self.armed = true;
+        if !self.armed {
+            self.flag.fetch_add(1, Ordering::SeqCst);
+            self.armed = true;
+        }
     }
 
     fn release(&mut self) {
         if self.armed {
-            self.flag.store(false, Ordering::SeqCst);
+            self.flag.fetch_sub(1, Ordering::SeqCst);
             self.armed = false;
         }
     }
@@ -720,6 +724,21 @@ mod tests {
 
     fn forced_in(expression: &str) -> bool {
         expression.contains("\"forceRefresh\":true")
+    }
+
+    #[test]
+    fn one_batch_ending_keeps_the_forced_refresh_another_batch_still_needs() {
+        let flag = std::sync::atomic::AtomicUsize::new(0);
+        let mut first = ForcedRefresh::new(&flag);
+        let mut second = ForcedRefresh::new(&flag);
+        first.arm();
+        first.arm();
+        second.arm();
+        first.release();
+        assert_eq!(flag.load(Ordering::SeqCst), 1);
+        drop(first);
+        drop(second);
+        assert_eq!(flag.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test(start_paused = true)]
