@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use tokio::time::{Instant, MissedTickBehavior, interval_at};
+use tokio::time::{Instant, sleep_until};
 
 use crate::trusted_url::{HostRule, is_trusted_https_url};
 
@@ -12,8 +12,10 @@ use crate::trusted_url::{HostRule, is_trusted_https_url};
 /// tenant hosts such as `<tenant>-my.sharepoint.com` would reveal the organisation.
 const TRACE_HOSTS: [HostRule; 1] = [HostRule::Domain("teams.microsoft.com")];
 
-/// How often a running attempt writes a "pending" line.
+/// When a running attempt writes its first "pending" line. The gap then doubles up to
+/// [`PENDING_MAX_GAP`]: lines at 2, 4, 8, 16, 32, 48 s, so a stuck page path stays readable.
 pub(crate) const PENDING_EVERY: Duration = Duration::from_secs(2);
+const PENDING_MAX_GAP: Duration = Duration::from_secs(16);
 
 /// Takes `(label, detail)`, e.g. a call timeline's `record`.
 pub type TraceSink = Arc<dyn Fn(&str, String) + Send + Sync>;
@@ -276,20 +278,24 @@ tokio::task_local! {
 }
 
 /// Runs one attempt with `trace` visible to the token fetch, DNS resolver and connector,
-/// and writes a "pending" line every [`PENDING_EVERY`] while it runs.
+/// and writes a "pending" line after [`PENDING_EVERY`] and then at doubling gaps while it runs.
 pub(crate) async fn attempt<F: Future>(trace: Option<&RequestTrace>, work: F) -> F::Output {
     let Some(trace) = trace else {
         return work.await;
     };
     let work = CURRENT.scope(trace.clone(), work);
     tokio::pin!(work);
-    let mut ticks = interval_at(Instant::now() + PENDING_EVERY, PENDING_EVERY);
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut gap = PENDING_EVERY;
+    let mut next = Instant::now() + gap;
     loop {
         tokio::select! {
             biased;
             output = &mut work => return output,
-            _ = ticks.tick() => trace.pending(),
+            _ = sleep_until(next) => {
+                trace.pending();
+                next += gap;
+                gap = (gap * 2).min(PENDING_MAX_GAP);
+            }
         }
     }
 }
@@ -706,6 +712,29 @@ mod tests {
                 "POST epconv attempt 1 cancelled after 4500 ms, connecting, token cached",
             ]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pending_lines_space_out_while_an_attempt_hangs() {
+        let (trace, lines) = collecting("POST epconv");
+        trace.begin(1);
+        let stuck = attempt(Some(&trace), std::future::pending::<()>());
+        let _ = tokio::time::timeout(Duration::from_millis(60_500), stuck).await;
+        let at: Vec<String> = lines
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|line| {
+                line.split(" ms")
+                    .next()
+                    .unwrap()
+                    .rsplit(' ')
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(at, ["2000", "4000", "8000", "16000", "32000", "48000"]);
     }
 
     #[tokio::test]
