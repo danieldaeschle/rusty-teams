@@ -18,8 +18,9 @@ pub fn segments(level: f32) -> u8 {
     }
     let db = 20. * level.min(1.).log10();
     let share = ((db - FLOOR_DB) / -FLOOR_DB).clamp(0., 1.);
-    // A segment lights once the level reaches it, so room noise just above
-    // the floor leaves the row dark.
+    // A segment lights once the level reaches it: the first one at about
+    // -56.5 dBFS (one seventeenth of 60 dB above the floor), so quieter room
+    // noise leaves the row dark.
     (share * f32::from(SEGMENTS)).floor() as u8
 }
 
