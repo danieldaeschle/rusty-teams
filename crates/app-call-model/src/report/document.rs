@@ -11,6 +11,9 @@ use crate::model::CallKind;
 
 const SCHEMA: u32 = 1;
 const FILE_STAMP: &str = "%Y%m%dT%H%M%SZ";
+const SMOOTH_CAMERA_FPS: f64 = 25.;
+const CAMERA_FPS_MARK: &str = " capture=";
+const CAMERA_OPENED_LABEL: &str = "camera capture";
 const READABLE_STAMP: &str = "%Y-%m-%d %H:%M:%S";
 const MIN_SAMPLES_FOR_STALLS: u32 = 3;
 const ESCALATION_LABEL: &str = "escalation";
@@ -163,6 +166,34 @@ pub struct TimelineInfo {
     pub engine_ms: u128,
     pub label: String,
     pub detail: String,
+}
+
+/// Camera frame rate per stats sample, from the ` capture=<fps>fps` part of the stats line.
+/// The first sample after each camera open covers the startup ramp and is left out.
+fn camera_fps_samples(timeline: &[TimelineInfo]) -> Vec<f64> {
+    let mut samples = Vec::new();
+    let mut warming_up = true;
+    for entry in timeline {
+        if entry.label == CAMERA_OPENED_LABEL {
+            warming_up = true;
+            continue;
+        }
+        if entry.label != "stats" {
+            continue;
+        }
+        let Some(start) = entry.detail.find(CAMERA_FPS_MARK) else {
+            continue;
+        };
+        let rest = &entry.detail[start + CAMERA_FPS_MARK.len()..];
+        let Some(fps) = rest.find("fps").and_then(|end| rest[..end].parse().ok()) else {
+            continue;
+        };
+        if std::mem::take(&mut warming_up) {
+            continue;
+        }
+        samples.push(fps);
+    }
+    samples
 }
 
 fn kind_label(kind: CallKind) -> &'static str {
@@ -555,6 +586,20 @@ fn problems(report: &Report, abnormal_end: bool) -> Vec<String> {
             labels.join(", ")
         ));
     }
+    let camera_fps = camera_fps_samples(&report.timeline);
+    let slow: Vec<f64> = camera_fps
+        .iter()
+        .copied()
+        .filter(|fps| *fps > 0. && *fps < SMOOTH_CAMERA_FPS)
+        .collect();
+    if !slow.is_empty() {
+        let lowest = slow.iter().copied().fold(f64::INFINITY, f64::min);
+        found.push(format!(
+            "Camera delivered under {SMOOTH_CAMERA_FPS:.0} fps in {} of {} samples (lowest {lowest:.1} fps).",
+            slow.len(),
+            camera_fps.len()
+        ));
+    }
     for feature in report
         .features
         .iter()
@@ -566,4 +611,38 @@ fn problems(report: &Report, abnormal_end: bool) -> Vec<String> {
         ));
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(label: &str, detail: &str) -> TimelineInfo {
+        TimelineInfo {
+            engine_ms: 0,
+            label: label.to_owned(),
+            detail: detail.to_owned(),
+        }
+    }
+
+    #[test]
+    fn camera_fps_comes_from_the_stats_lines_only() {
+        let stats = |fps: &str| {
+            entry(
+                "stats",
+                &format!(
+                    "in packets=1 video senders=[] camera=NV12 1280x720 @30 capture={fps}fps decode=0.1ms"
+                ),
+            )
+        };
+        let timeline = [
+            stats("11.0"),
+            stats("14.9"),
+            entry("camera capture", "NV12 1280x720 @30 capture=99fps"),
+            entry("stats", "in packets=2 video senders=[]"),
+            stats("9.0"),
+            stats("30.0"),
+        ];
+        assert_eq!(camera_fps_samples(&timeline), [14.9, 30.0]);
+    }
 }

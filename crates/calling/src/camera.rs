@@ -81,8 +81,8 @@ impl CameraCaptureStats {
         if label.is_empty() {
             return None;
         }
-        let frames = self.frames.load(Ordering::Relaxed);
-        let decode_ns = self.decode_ns.load(Ordering::Relaxed);
+        let frames = self.frames.swap(0, Ordering::Relaxed);
+        let decode_ns = self.decode_ns.swap(0, Ordering::Relaxed);
         let decode_ms = if frames == 0 {
             0.0
         } else {
@@ -92,7 +92,7 @@ impl CameraCaptureStats {
             .started
             .lock()
             .ok()
-            .and_then(|started| *started)
+            .and_then(|mut started| started.replace(Instant::now()))
             .map(|started| {
                 let seconds = started.elapsed().as_secs_f64().max(0.001);
                 frames as f64 / seconds
@@ -489,13 +489,12 @@ fn device_path(index: &CameraIndex) -> Option<String> {
     }
 }
 
-fn tune_uvc_controls(index: &CameraIndex, windows_target: &str) {
+/// What the camera answered, for the call report.
+fn tune_uvc_controls(index: &CameraIndex, windows_target: &str) -> Option<String> {
     #[cfg(target_os = "linux")]
     {
         let _ = windows_target;
-        let Some(device) = device_path(index) else {
-            return;
-        };
+        let device = device_path(index)?;
         // Best effort: fixed frame rate (no auto-drop in low light) and 50 Hz mains (CH/EU).
         let _ = Command::new("v4l2-ctl")
             .args([
@@ -507,30 +506,27 @@ fn tune_uvc_controls(index: &CameraIndex, windows_target: &str) {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status();
+        None
     }
     #[cfg(windows)]
     {
         let _ = index;
         // Best effort: 50 Hz anti-flicker & disable low-light FPS drop via DirectShow UVC KSPROPERTY.
-        webrtc_sys::webrtc::ffi::tune_windows_camera(windows_target);
+        Some(webrtc_sys::webrtc::ffi::tune_windows_camera(windows_target))
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (index, windows_target);
+        None
     }
 }
 
-fn accept_opened(
-    index: &CameraIndex,
-    windows_target: &str,
-    mut camera: Camera,
-) -> Option<(Camera, String)> {
+fn accept_opened(mut camera: Camera) -> Option<(Camera, String)> {
     let got = camera.camera_format();
     if got.frame_rate() < CAPTURE_FPS {
         let _ = camera.stop_stream();
         return None;
     }
-    tune_uvc_controls(index, windows_target);
     let label = format_label(&got);
     Some((camera, label))
 }
@@ -547,7 +543,6 @@ fn try_exact_or_closest(
 
 fn open_from_list(
     index: CameraIndex,
-    windows_target: &str,
     quality: VideoQuality,
     formats: &[CameraFormat],
 ) -> Option<(Camera, String)> {
@@ -555,12 +550,11 @@ fn open_from_list(
         return None;
     };
     let camera = try_exact_or_closest(index.clone(), wanted).ok()?;
-    accept_opened(&index, windows_target, camera)
+    accept_opened(camera)
 }
 
 fn open_picked_format(
     index: CameraIndex,
-    windows_target: &str,
     quality: VideoQuality,
 ) -> std::result::Result<(Camera, String), nokhwa::NokhwaError> {
     let mut camera = Camera::new(
@@ -575,17 +569,15 @@ fn open_picked_format(
         RequestedFormatType::Exact(format),
     ))?;
     camera.open_stream()?;
-    tune_uvc_controls(&index, windows_target);
     Ok((camera, format_label(&format)))
 }
 
 fn open_camera(
     index: CameraIndex,
-    windows_target: &str,
     quality: VideoQuality,
 ) -> std::result::Result<(Camera, String), nokhwa::NokhwaError> {
     if cfg!(windows)
-        && let Ok(opened) = open_picked_format(index.clone(), windows_target, quality)
+        && let Ok(opened) = open_picked_format(index.clone(), quality)
     {
         return Ok(opened);
     }
@@ -597,10 +589,10 @@ fn open_camera(
         if let Ok(formats) = camera.compatible_camera_formats() {
             let _ = camera.stop_stream();
             drop(camera);
-            if let Some(opened) = open_from_list(index.clone(), windows_target, quality, &formats) {
+            if let Some(opened) = open_from_list(index.clone(), quality, &formats) {
                 return Ok(opened);
             }
-        } else if let Some(opened) = accept_opened(&index, windows_target, camera) {
+        } else if let Some(opened) = accept_opened(camera) {
             return Ok(opened);
         }
     }
@@ -609,7 +601,7 @@ fn open_camera(
     for candidate in preferred_candidates(quality) {
         match try_exact_or_closest(index.clone(), candidate) {
             Ok(camera) => {
-                if let Some(opened) = accept_opened(&index, windows_target, camera) {
+                if let Some(opened) = accept_opened(camera) {
                     return Ok(opened);
                 }
             }
@@ -620,7 +612,6 @@ fn open_camera(
     // Last resort: AbsoluteHighest may still yield a usable stream on odd backends.
     match open_with_request(index.clone(), RequestedFormatType::AbsoluteHighestFrameRate) {
         Ok(camera) => {
-            tune_uvc_controls(&index, windows_target);
             let label = format_label(&camera.camera_format());
             Ok((camera, label))
         }
@@ -728,12 +719,16 @@ pub fn start_camera(
 ) -> Result<Capture> {
     let (index, windows_target) = resolve_camera(choice);
     Capture::spawn_thread("camera", move |stop| {
-        let (mut camera, label) = match open_camera(index, &windows_target, quality) {
+        let (mut camera, label) = match open_camera(index.clone(), quality) {
             Ok(opened) => opened,
             Err(error) => return failed(error.to_string()),
         };
+        let tuning = tune_uvc_controls(&index, &windows_target);
         stats.set_format(&label);
-        on_opened(label);
+        on_opened(match tuning {
+            Some(tuning) => format!("{label}; tuning: {tuning}"),
+            None => label,
+        });
         let effects = match EffectsThread::spawn(blur, deliver) {
             Ok(effects) => effects,
             Err(error) => return failed(format!("effects thread: {error}")),
@@ -1125,7 +1120,7 @@ mod tests {
             return;
         }
         let (mut camera, label) =
-            open_camera(CameraIndex::Index(0), "", VideoQuality::Auto).expect("camera opens");
+            open_camera(CameraIndex::Index(0), VideoQuality::Auto).expect("camera opens");
         assert!(
             camera.camera_format().frame_rate() >= CAPTURE_FPS,
             "opened {label} under 30 fps"
