@@ -3233,6 +3233,14 @@ mod frames {
     const MUSIC_MODE_ROW: &str = "call-menu/call-music-mode";
     const NOISE_ROW: &str = "call-menu/call-noise-suppression";
 
+    /// The row lookups match English labels; the i18n tests switch the
+    /// process-wide language, so hold their lock while a test looks rows up.
+    fn english_ui() -> std::sync::MutexGuard<'static, ()> {
+        let guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        guard
+    }
+
     fn noise_label() -> String {
         crate::i18n::tr("settings.devices.noise_suppression")
     }
@@ -3296,6 +3304,7 @@ mod frames {
     /// menu stays open, and a second click flips it back from the live state.
     #[gpui_kit::test]
     fn mic_menu_music_mode_keeps_the_menu_open(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = open_mic_menu(cx);
         let music = |window: &mut VisualTestContext| {
             window.update(|_, cx| app.read(cx).call_mic.music_mode)
@@ -3316,6 +3325,7 @@ mod frames {
     /// focus in the menu.
     #[gpui_kit::test]
     fn mic_menu_switch_click_keeps_focus_in_the_menu(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = open_mic_menu(cx);
         let focused =
             |window: &mut VisualTestContext| window.update(|window, cx| window.focused(cx));
@@ -3336,6 +3346,7 @@ mod frames {
     /// the open menu, the noise suppression switch must not change.
     #[gpui_kit::test]
     fn mic_menu_noise_switch_follows_live_music_mode(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = open_mic_menu(cx);
         let bounds = mic_row(&mut call_window, MUSIC_MODE_ROW);
         call_window.simulate_click(bounds.center(), Default::default());
@@ -3370,6 +3381,7 @@ mod frames {
     /// menu: the noise switch works again without reopening the menu.
     #[gpui_kit::test]
     fn mic_menu_noise_switch_works_after_music_mode_goes_off(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = open_mic_menu_with(cx, true);
         let bounds = mic_row(&mut call_window, MUSIC_MODE_ROW);
         call_window.simulate_click(bounds.center(), Default::default());
@@ -3392,6 +3404,7 @@ mod frames {
     /// The noise switch toggles by hover and Enter too, in place.
     #[gpui_kit::test]
     fn mic_menu_noise_switch_enter_keeps_the_menu_open(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = open_mic_menu(cx);
         let bounds = mic_row(&mut call_window, NOISE_ROW);
         call_window.simulate_mouse_move(bounds.center(), None, Default::default());
@@ -3431,6 +3444,7 @@ mod frames {
     /// found" as a disabled row.
     #[gpui_kit::test]
     fn mic_menu_enter_skips_a_hovered_disabled_row(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = mount_mic_call(cx, false);
         call_window.update(|_, cx| {
             app.update(cx, |state, cx| {
@@ -3464,6 +3478,7 @@ mod frames {
     /// follow the live state while the menu is open.
     #[gpui_kit::test]
     fn share_menu_switch_rows_announce_their_state(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, _app) = open_share_menu(cx, true);
         let sound = |window: &mut VisualTestContext| {
             menu_item(window, "Include computer sound")
@@ -3487,6 +3502,7 @@ mod frames {
     /// Without a camera the standout switch reads off, as it shows.
     #[gpui_kit::test]
     fn share_menu_inactive_standout_announces_off(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = open_share_menu(cx, false);
         call_window.update(|_, cx| {
             app.update(cx, |state, cx| {
@@ -3502,6 +3518,7 @@ mod frames {
 
     #[gpui_kit::test]
     fn mic_menu_music_mode_announces_its_state(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, _app) = open_mic_menu_with(cx, true);
         let music = menu_item(&mut call_window, "Music mode").expect("Music mode row missing");
         assert_eq!(music.checked(), Some(true));
@@ -3573,6 +3590,7 @@ mod frames {
 
     #[gpui_kit::test]
     fn share_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
+        let _english = english_ui();
         // Camera off: the standout row is inactive and shows its hint.
         let (mut call_window, _app) = open_share_menu(cx, false);
         assert_switch_rows_named(
@@ -3587,6 +3605,7 @@ mod frames {
 
     #[gpui_kit::test]
     fn mic_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, _app) = open_mic_menu(cx);
         assert_switch_rows_named(
             &mut call_window,
@@ -3597,6 +3616,7 @@ mod frames {
     /// The View menu sits in the More menu as a submenu.
     #[gpui_kit::test]
     fn view_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, _app) = mount_mic_call(cx, false);
         click_control(&mut call_window, "call-more");
         let view = menu_item(&mut call_window, "View").expect("View row missing");
@@ -3617,6 +3637,7 @@ mod frames {
 
     #[gpui_kit::test]
     fn camera_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
+        let _english = english_ui();
         use crate::i18n::tr;
         let (mut call_window, app) = mount_mic_call(cx, false);
         call_window.update(|_, cx| {
@@ -3649,6 +3670,7 @@ mod frames {
     /// up again and reads on.
     #[gpui_kit::test]
     fn mic_menu_blocked_noise_switch_has_no_hover_highlight(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, _app) = open_mic_menu_with(cx, true);
         let bounds = mic_row(&mut call_window, NOISE_ROW);
         call_window.simulate_mouse_move(bounds.center(), None, Default::default());
@@ -3679,6 +3701,7 @@ mod frames {
     /// and keeps focus.
     #[gpui_kit::test]
     fn mic_menu_noise_switch_keyboard_toggle(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = mount_mic_call(cx, false);
         open_mic_menu_by_keyboard(&mut call_window);
         let before = focused(&mut call_window);
@@ -3701,6 +3724,7 @@ mod frames {
     /// switch; Enter on it does nothing and the menu stays.
     #[gpui_kit::test]
     fn mic_menu_keyboard_reaches_a_blocked_noise_switch(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (mut call_window, app) = mount_mic_call(cx, true);
         open_mic_menu_by_keyboard(&mut call_window);
         arrow_to(&mut call_window, &noise_label());
