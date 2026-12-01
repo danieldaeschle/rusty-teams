@@ -1050,6 +1050,82 @@ mod tests {
         assert!(!portal_share_needs_upgrade(false, true, false, false));
     }
 
+    #[tokio::test]
+    async fn attached_direct_share_transceiver_reports_no_current_direction_until_negotiated() {
+        use libwebrtc::audio_source::native::NativeAudioSource;
+        use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+
+        let factory = devices::shared_factory();
+        let caller = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let callee = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let track = factory.create_audio_track("microphone", source);
+        let initial = create_offer(&caller, &factory, &track, Layout::OneToOne, None)
+            .await
+            .unwrap();
+        callee
+            .set_remote_description(
+                SessionDescription::parse(&initial.browser_offer, SdpType::Offer).unwrap(),
+            )
+            .await
+            .unwrap();
+        let initial_answer = callee
+            .create_answer(AnswerOptions::default())
+            .await
+            .unwrap();
+        callee
+            .set_local_description(initial_answer.clone())
+            .await
+            .unwrap();
+        caller.set_remote_description(initial_answer).await.unwrap();
+
+        let (updates, _receiver) = mpsc::unbounded_channel();
+        let hub = crate::VideoHub::new(updates.clone());
+        let mut local_video = LocalVideo::new(&factory, VideoMode::Pattern, hub, updates);
+
+        attach_share_line(&caller, &factory, &mut local_video, Some(CAMERA_MID)).unwrap();
+
+        let share = caller
+            .transceivers()
+            .into_iter()
+            .find(|transceiver| transceiver.mid().is_none())
+            .expect("newly attached unnegotiated share transceiver");
+        assert_eq!(share.current_direction(), None);
+        assert!(!local_video.share_sending());
+        assert!(!portal_share_needs_upgrade(
+            true,
+            local_video.sharing(),
+            video_possible(true, Layout::OneToOne, MediaPath::Direct),
+            local_video.share_sending(),
+        ));
+
+        let renegotiate = caller.create_offer(OfferOptions::default()).await.unwrap();
+        caller
+            .set_local_description(renegotiate.clone())
+            .await
+            .unwrap();
+        callee.set_remote_description(renegotiate).await.unwrap();
+        let answer = callee
+            .create_answer(AnswerOptions::default())
+            .await
+            .unwrap();
+        callee.set_local_description(answer.clone()).await.unwrap();
+        caller.set_remote_description(answer).await.unwrap();
+
+        assert_eq!(
+            share.current_direction(),
+            Some(RtpTransceiverDirection::SendOnly)
+        );
+        assert!(local_video.share_sending());
+
+        caller.close();
+        callee.close();
+    }
+
     #[test]
     fn a_queued_share_waits_for_a_running_same_peer_change() {
         assert!(share_may_start(true, false, false, true));

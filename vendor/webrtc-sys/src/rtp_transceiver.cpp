@@ -87,14 +87,26 @@ void RtpTransceiver::set_direction(RtpTransceiverDirection direction) const {
   }
 }
 
-RtpTransceiverDirection RtpTransceiver::current_direction() const {
-  return static_cast<RtpTransceiverDirection>(
-      transceiver_->current_direction().value());
+OptionalRtpTransceiverDirection RtpTransceiver::current_direction() const {
+  // libwebrtc is built with -fno-exceptions, so calling std::optional::value()
+  // on an empty optional aborts instead of throwing.
+  auto direction = transceiver_->current_direction();
+  if (direction.has_value()) {
+    return OptionalRtpTransceiverDirection{
+        true, static_cast<RtpTransceiverDirection>(*direction)};
+  }
+  return OptionalRtpTransceiverDirection{false,
+                                         RtpTransceiverDirection::Inactive};
 }
 
-RtpTransceiverDirection RtpTransceiver::fired_direction() const {
-  return static_cast<RtpTransceiverDirection>(
-      transceiver_->fired_direction().value());
+OptionalRtpTransceiverDirection RtpTransceiver::fired_direction() const {
+  auto direction = transceiver_->fired_direction();
+  if (direction.has_value()) {
+    return OptionalRtpTransceiverDirection{
+        true, static_cast<RtpTransceiverDirection>(*direction)};
+  }
+  return OptionalRtpTransceiverDirection{false,
+                                         RtpTransceiverDirection::Inactive};
 }
 
 void RtpTransceiver::stop_standard() const {
