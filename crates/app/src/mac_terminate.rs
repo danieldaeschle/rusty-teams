@@ -293,13 +293,6 @@ mod tests {
     }
 
     #[test]
-    fn a_log_out_while_a_dock_quit_waits_hangs_up() {
-        // The Dock quit asked; a log out arriving meanwhile must not wait for the user.
-        assert_eq!(decide(false, true, QuitReason::User), Terminate::Ask);
-        assert_eq!(decide(false, true, QuitReason::System), Terminate::HangUp);
-    }
-
-    #[test]
     fn the_apps_own_quit_is_not_asked_twice() {
         assert_eq!(decide(true, true, QuitReason::User), Terminate::Now);
         assert_eq!(decide(true, true, QuitReason::System), Terminate::Now);

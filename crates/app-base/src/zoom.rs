@@ -214,8 +214,9 @@ impl Platform for ZoomPlatform {
     fn quit(&self) {
         crate::app_quit::mark();
         // AppKit already waits for an answer (a Dock quit, log out): answer yes, from a
-        // task (see `app_quit::answer`). A second `terminate:` inside the waiting one is
-        // undocumented AppKit behaviour; the mark above lets it through at once.
+        // task (see `app_quit::answer`), instead of a second `terminate:` inside the
+        // waiting one, which is undocumented AppKit behaviour. A `terminate:` already on
+        // its way finds the mark above and goes through at once.
         if crate::app_quit::answer(true, |reply| {
             self.shared
                 .executor
