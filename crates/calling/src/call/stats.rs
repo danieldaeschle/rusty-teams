@@ -48,7 +48,7 @@ impl StatsSnapshot {
 }
 
 #[cfg(test)]
-mod tests {
+mod audio_receive_summary_tests {
     use super::*;
 
     #[test]
