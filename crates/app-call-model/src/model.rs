@@ -555,7 +555,14 @@ impl CallModel {
             CallUpdate::RecordingPending(pending) => self.record_pending = pending,
             CallUpdate::MeetingTenant(tenant) => self.meeting_tenant = Some(tenant),
             CallUpdate::ConsentRequired(required) => self.consent_required = required,
-            CallUpdate::Hold(hold) => self.hold = hold,
+            CallUpdate::Hold(hold) => {
+                self.hold = hold;
+                // Nobody hears the microphone on hold: the row goes dark at
+                // once, not with the next level tick.
+                if hold != HoldState::Active {
+                    self.mic_level = 0;
+                }
+            }
             CallUpdate::Health(health) => self.health.apply(health),
             CallUpdate::IncomingVideo(enabled) => self.health.incoming_video = enabled,
             CallUpdate::Whiteboard(share) => self.whiteboard = share,
@@ -1472,7 +1479,16 @@ mod tests {
     #[test]
     fn the_mic_level_stays_dark_on_hold() {
         let mut model = connected_model();
-        model.hold = HoldState::Local;
+        model.apply(CallUpdate::Levels {
+            local: 1.0,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, crate::mic_meter::SEGMENTS);
+        model.apply(CallUpdate::Hold(HoldState::Local));
+        assert_eq!(
+            model.mic_level, 0,
+            "dark at once when the call goes on hold"
+        );
         model.apply(CallUpdate::Levels {
             local: 1.0,
             remote: 0.0,
