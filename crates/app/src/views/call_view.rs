@@ -776,7 +776,7 @@ fn share_button(
     options: ShareOptions,
     menu_open: bool,
 ) -> AnyElement {
-    if model.local_share.is_some() {
+    if model.local_share_source.is_some() {
         let app = app.clone();
         return tool_face("call-share-stop", IconName::ScreenShareOff, "Stop", true)
             .tooltip(|window, cx| Tooltip::new("Stop sharing").build(window, cx))
@@ -809,7 +809,7 @@ fn share_button(
 }
 
 fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Option<AnyElement> {
-    let label = model.local_share.as_ref()?;
+    let label = model.local_share_source.as_ref()?.label();
     let sound_app = app.clone();
     let app = app.clone();
     Some(

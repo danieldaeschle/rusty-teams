@@ -52,6 +52,7 @@ struct Placed {
     handle: AnyWindowHandle,
     native: Option<NativeHandle>,
     rect: Option<ScreenRect>,
+    retry: Option<ScreenRect>,
     anchor: Option<NativeHandle>,
     visible: bool,
 }
@@ -71,10 +72,18 @@ impl Placed {
             None => platform::place(native, rect.left, rect.top, rect.width(), rect.height()),
         }
         // A mixed-DPI monitor transition can resize the native window during SetWindowPos.
-        // Retry on the next layout pass until the actual frame matches the requested frame.
+        // Allow one correction per target, even if Windows permanently rounds its bounds.
         #[cfg(windows)]
         {
-            self.rect = platform::window_rect(native).filter(|actual| *actual == rect);
+            if self.retry != Some(rect)
+                && platform::window_rect(native).is_some_and(|actual| actual != rect)
+            {
+                self.retry = Some(rect);
+                self.rect = None;
+            } else {
+                self.retry = None;
+                self.rect = Some(rect);
+            }
         }
         #[cfg(not(windows))]
         {
@@ -458,12 +467,6 @@ impl CallWindows {
         }
     }
 
-    fn local_share(&self, cx: &App) -> Option<Option<ShareSource>> {
-        let model = &self.app.read(cx).call.as_ref()?.model;
-        model.local_share.as_ref()?;
-        Some(model.local_share_source.clone())
-    }
-
     fn portal_picker(&self, cx: &App) -> bool {
         self.app
             .read(cx)
@@ -473,7 +476,13 @@ impl CallWindows {
     }
 
     fn sync_share(&mut self, refresh_geometry: bool, cx: &mut Context<Self>) {
-        let Some(source) = self.local_share(cx) else {
+        let Some(source) = self
+            .app
+            .read(cx)
+            .call
+            .as_ref()
+            .and_then(|call| call.model.local_share_source.clone())
+        else {
             self.end_share(cx);
             return;
         };
@@ -491,8 +500,8 @@ impl CallWindows {
         let Some(session) = self.share.as_mut() else {
             return;
         };
-        refresh_geometry |= session.source != source;
-        session.source = source;
+        refresh_geometry |= session.source.as_ref() != Some(&source);
+        session.source = Some(source);
         let shared_window = session
             .source
             .as_ref()
@@ -764,13 +773,6 @@ impl CallWindows {
     ) {
         match self.windows.get_mut(&role) {
             Some(placed) => {
-                #[cfg(windows)]
-                if matches!(role, Role::Border(_))
-                    && placed.rect == Some(rect)
-                    && placed.native.and_then(platform::window_rect) != Some(rect)
-                {
-                    placed.rect = None;
-                }
                 if placed.rect.is_none() || follow && placed.rect != Some(rect) {
                     placed.place(rect, cx);
                 }
@@ -831,6 +833,7 @@ impl CallWindows {
                     handle,
                     native,
                     rect: None,
+                    retry: None,
                     anchor: None,
                     visible: true,
                 }

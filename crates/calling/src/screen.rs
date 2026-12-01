@@ -54,58 +54,28 @@ fn capturer(kind: ShareKind) -> Option<DesktopCapturer> {
 
 #[cfg(windows)]
 fn selectable_window(id: u64) -> bool {
-    use windows::Win32::Foundation::{CloseHandle, HWND};
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
-    };
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, GetWindowThreadProcessId, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW,
+        GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     };
-    use windows::core::PWSTR;
-
     let window = HWND(id as usize as *mut _);
-    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
-    if style & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0 as isize == 0 {
-        return true;
-    }
-    // Seelen publishes its dock, toolbar and other shell surfaces as capture sources.
-    // Other applications can legitimately use these styles for shareable palettes.
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
-    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
-    else {
-        return true;
-    };
-    let mut path = [0u16; 1024];
-    let mut length = path.len() as u32;
-    let result = unsafe {
-        let result = QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            PWSTR(path.as_mut_ptr()),
-            &mut length,
-        );
-        let _ = CloseHandle(process);
-        result
-    };
-    result.is_err() || !is_seelen_shell(&String::from_utf16_lossy(&path[..length as usize]))
+    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
+    shareable_window_style(
+        style & WS_EX_NOACTIVATE.0 != 0,
+        style & WS_EX_APPWINDOW.0 != 0,
+    )
 }
 
 #[cfg(any(windows, test))]
-fn is_seelen_shell(path: &str) -> bool {
-    path.rsplit(['/', '\\'])
-        .next()
-        .is_some_and(|name| name.eq_ignore_ascii_case("seelen-ui.exe"))
+fn shareable_window_style(no_activate: bool, app_window: bool) -> bool {
+    !no_activate || app_window
 }
 
-#[cfg(test)]
 #[test]
-fn only_seelen_shell_windows_are_filtered_by_owner() {
-    assert!(is_seelen_shell(r"C:\Program Files\Seelen\Seelen-UI.exe"));
-    assert!(!is_seelen_shell(r"C:\Apps\PresentationTool.exe"));
-    assert!(!is_seelen_shell(r"C:\seelen-ui.exe\Palette.exe"));
+fn shell_overlays_are_excluded_but_activatable_palettes_and_explicit_app_windows_remain() {
+    assert!(!shareable_window_style(true, false));
+    assert!(shareable_window_style(true, true));
+    assert!(shareable_window_style(false, false));
 }
 
 fn sources_of(kind: ShareKind) -> Vec<(ShareSource, CaptureSource)> {

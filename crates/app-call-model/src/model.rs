@@ -298,7 +298,6 @@ pub struct CallModel {
     pub camera_on: bool,
     pub cameras: Vec<CameraDevice>,
     pub camera: DeviceChoice,
-    pub local_share: Option<String>,
     pub share_picker: SharePicker,
     pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
@@ -370,7 +369,6 @@ impl CallModel {
             camera_on: false,
             cameras: Vec::new(),
             camera: DeviceChoice::SystemDefault,
-            local_share: None,
             share_picker: SharePicker::List,
             local_share_source: None,
             share_sources: Vec::new(),
@@ -510,7 +508,6 @@ impl CallModel {
                 if source.is_none() {
                     self.share_sound = false;
                 }
-                self.local_share = source.as_ref().map(ShareSource::label);
                 self.local_share_source = source;
             }
             CallUpdate::SharePicker(picker) => self.share_picker = picker,

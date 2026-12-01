@@ -592,7 +592,7 @@ impl AppState {
             crate::agent_api::note_caption(thread, &entry.id, speaker, &entry.text, cx);
         }
         let sharer_before = call.model.screen_sharer.clone();
-        let local_share_before = call.model.local_share.is_some();
+        let local_share_before = call.model.local_share_source.is_some();
         let lobby_before = call.model.lobby_mris();
         call.model.apply(update);
         if call.model.someone_entered_the_lobby(&lobby_before)
@@ -605,13 +605,16 @@ impl AppState {
                 chatsvc::sounds::CallTone::MeetingReminder,
             ));
         }
-        if !local_share_before && call.model.local_share.is_some() && call.chat_thread().is_some() {
+        if !local_share_before
+            && call.model.local_share_source.is_some()
+            && call.chat_thread().is_some()
+        {
             call.chat_open = true;
             call.transcript_open = false;
             call.people_open = false;
             self.transcript_panel = None;
         }
-        if call.model.local_share.is_none() {
+        if call.model.local_share_source.is_none() {
             call.pictures.forget(&VideoKey::LocalScreen, cx);
         }
         if call.model.screen_sharer != sharer_before {
@@ -783,7 +786,7 @@ impl AppState {
         let idle = self
             .call
             .as_ref()
-            .is_some_and(|call| call.model.local_share.is_none());
+            .is_some_and(|call| call.model.local_share_source.is_none());
         if idle {
             self.send_call_command(CallCommand::RefreshShareSources);
         }
