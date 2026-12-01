@@ -216,6 +216,9 @@ pub struct AppState {
     pub call_share_motion: bool,
     pub call_share_standout: bool,
     pub call_report_enabled: bool,
+    pub call_report_dir: std::path::PathBuf,
+    /// Call reports a quit may still have to write.
+    pub(crate) call_reports: Vec<crate::call::report::PendingReport>,
     pub call_view: crate::call::ViewSettings,
     pub call_background: crate::call::BackgroundPick,
     pub call_camera: calling::DeviceChoice,
@@ -406,6 +409,8 @@ impl AppState {
             call_share_motion: false,
             call_share_standout: false,
             call_report_enabled: true,
+            call_report_dir: crate::call::actions::default_report_directory(),
+            call_reports: Vec::new(),
             call_view: crate::call::ViewSettings::default(),
             call_background: crate::call::BackgroundPick::None,
             call_camera: calling::DeviceChoice::SystemDefault,

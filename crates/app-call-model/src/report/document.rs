@@ -6,10 +6,15 @@ use serde::Serialize;
 use super::markdown;
 use super::scrub::Scrubber;
 use super::series::{level_name, limitation_name};
-use super::{CallRecorder, FeatureRecord, Outcome};
+use super::{CallEnd, CallRecorder, FeatureRecord, Outcome};
 use crate::model::CallKind;
 
-const SCHEMA: u32 = 1;
+/// Version of the report JSON. Raise it when a field changes its meaning.
+/// - 1: first version.
+/// - 2: `stats.metrics.audio_in_level` and `audio_out_level` are the RMS level over
+///   each sample interval (loudest inbound stream, loudest local source), no longer
+///   the momentary level at the moment of the sample.
+const SCHEMA: u32 = 2;
 const FILE_STAMP: &str = "%Y%m%dT%H%M%SZ";
 const SMOOTH_CAMERA_FPS: f64 = 25.;
 const CAMERA_FPS_MARK: &str = " capture=";
@@ -222,7 +227,10 @@ fn path_name(path: MediaPath) -> &'static str {
     }
 }
 
-fn end_text(reason: &EndReason) -> String {
+fn end_text(end: &CallEnd) -> String {
+    let CallEnd::Engine(reason) = end else {
+        return "app quit during the call".to_owned();
+    };
     match reason {
         EndReason::LocalHangup => "local hangup".to_owned(),
         EndReason::Cancelled => "cancelled before the call connected".to_owned(),
@@ -390,7 +398,10 @@ impl CallRecorder {
         };
         let abnormal = matches!(
             self.ended,
-            Some((_, EndReason::Failed(_) | EndReason::Dropped))
+            Some((
+                _,
+                CallEnd::Engine(EndReason::Failed(_) | EndReason::Dropped)
+            ))
         );
         report.problems = problems(&report, abnormal);
         report
