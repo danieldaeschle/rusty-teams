@@ -911,8 +911,8 @@ impl PopupMenu {
         match self.selected_index {
             Some(index) => {
                 let item = self.menu_items.get(index);
-                // The pointer selects a disabled row on hover; Enter must not
-                // trigger it.
+                // A row that cannot be picked (label, separator, disabled
+                // row) never runs, even when the selection lands on it.
                 if item.is_some_and(|item| !item.is_clickable()) {
                     return;
                 }
@@ -1331,8 +1331,9 @@ impl PopupMenu {
             .selected(selected)
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 if *hovered {
-                    // A row that cannot be picked takes no highlight, so Enter
-                    // still picks the row the keys or the pointer chose before.
+                    // Pointing at a row that cannot be picked leaves the
+                    // selection alone, so the row the arrow keys chose stays
+                    // selected and Enter still picks it.
                     if is_clickable {
                         this.selected_index = Some(ix);
                     }
