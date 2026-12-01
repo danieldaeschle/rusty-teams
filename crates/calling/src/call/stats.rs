@@ -47,28 +47,6 @@ impl StatsSnapshot {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_audio_receive_summary_counts_streams_and_transport_packets() {
-        let snapshot = StatsSnapshot {
-            inbound_audio_streams: vec![15038, 12],
-            transport_packets_received: 60511,
-            ..StatsSnapshot::default()
-        };
-        assert_eq!(
-            snapshot.audio_receive_summary(),
-            " audio streams=2 [15038, 12] transport in packets=60511"
-        );
-        assert_eq!(
-            StatsSnapshot::default().audio_receive_summary(),
-            " audio streams=0 [] transport in packets=0"
-        );
-    }
-}
-
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(super) struct SourceEnergy {
     pub(super) energy: f64,
@@ -341,7 +319,7 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
 
 #[cfg(test)]
 mod tests {
-    use super::{IntervalLevel, SourceEnergy, StreamLevels};
+    use super::{IntervalLevel, SourceEnergy, StatsSnapshot, StreamLevels};
 
     fn reading(energy: f64, duration: f64) -> Option<SourceEnergy> {
         Some(SourceEnergy { energy, duration })
@@ -459,5 +437,22 @@ mod tests {
             0.0,
         );
         assert!((rms - 0.3).abs() < 1e-9, "{rms}");
+    }
+
+    #[test]
+    fn the_audio_receive_summary_counts_streams_and_transport_packets() {
+        let snapshot = StatsSnapshot {
+            inbound_audio_streams: vec![15038, 12],
+            transport_packets_received: 60511,
+            ..StatsSnapshot::default()
+        };
+        assert_eq!(
+            snapshot.audio_receive_summary(),
+            " audio streams=2 [15038, 12] transport in packets=60511"
+        );
+        assert_eq!(
+            StatsSnapshot::default().audio_receive_summary(),
+            " audio streams=0 [] transport in packets=0"
+        );
     }
 }
