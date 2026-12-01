@@ -272,7 +272,7 @@ pub(super) async fn on_command(
                             s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
                             false,
                             true,
-                            s.local_video.sharing(),
+                            s.local_video.share_live(),
                             &s.remote,
                             &s.links,
                             &s.media_leg_id,
@@ -335,7 +335,7 @@ pub(super) async fn on_command(
                     s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
                     false,
                     false,
-                    s.local_video.sharing(),
+                    s.local_video.share_live(),
                     &s.remote,
                     &s.links,
                     &s.media_leg_id,
@@ -413,6 +413,11 @@ pub(super) async fn on_command(
                 control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
             } else if s.local_hold {
                 control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
+            } else if portal_share_busy(
+                s.share_pending.is_some(),
+                s.local_video.pick_waiting_for_line(),
+            ) {
+                control.send(CallUpdate::Notice(SHARE_QUEUED_NOTICE.into()));
             } else if !s.local_video.sharing() && s.next.is_some() {
                 s.portal_pending = Some(kind);
                 control.send(CallUpdate::Notice(SHARE_QUEUED_NOTICE.into()));
@@ -435,10 +440,12 @@ pub(super) async fn on_command(
                     SHARING_START_NOTICE,
                     error,
                 )));
-            } else if !s.local_video.sharing()
-                && (!video_possible(s.remote_set, s.layout, s.negotiator.path())
-                    || !s.local_video.share_sending())
-            {
+            } else if portal_share_needs_upgrade(
+                direct,
+                s.local_video.sharing(),
+                video_possible(s.remote_set, s.layout, s.negotiator.path()),
+                s.local_video.share_sending(),
+            ) {
                 if s.next.is_none() && s.negotiator.begin_conference_upgrade() {
                     let pending = escalate(
                         &s.factory,
@@ -477,6 +484,26 @@ pub(super) async fn on_command(
         Some(CallCommand::AbandonPortalShare) => {
             if s.local_video.portal_is_open() {
                 s.local_video.stop_share();
+                sync_software_audio(
+                    &s.factory,
+                    options,
+                    &s.input,
+                    s.muted || s.local_hold,
+                    s.remote_audio.clone(),
+                    &s.current.peer,
+                    &s.track,
+                    software_wanted(
+                        s.mic_settings,
+                        s.share_sound_wanted,
+                        &s.local_video,
+                        live.audio.as_ref(),
+                    ),
+                    false,
+                    &mut s.software_audio,
+                    s.mic_settings,
+                    control,
+                    timeline,
+                );
             }
         }
         Some(CallCommand::StartShare(source)) => {
@@ -484,6 +511,31 @@ pub(super) async fn on_command(
             if !s.remote_set {
                 control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
             } else if s.local_hold {
+                // A pick that never reached the line must not keep
+                // capturing through the hold.
+                if s.local_video.drop_unstarted_portal() {
+                    s.share_pending = None;
+                    sync_software_audio(
+                        &s.factory,
+                        options,
+                        &s.input,
+                        s.muted || s.local_hold,
+                        s.remote_audio.clone(),
+                        &s.current.peer,
+                        &s.track,
+                        software_wanted(
+                            s.mic_settings,
+                            s.share_sound_wanted,
+                            &s.local_video,
+                            live.audio.as_ref(),
+                        ),
+                        false,
+                        &mut s.software_audio,
+                        s.mic_settings,
+                        control,
+                        timeline,
+                    );
+                }
                 control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
             } else if s.next.is_some() {
                 s.share_pending = Some(source);
@@ -497,7 +549,14 @@ pub(super) async fn on_command(
                     ))),
                 }
             } else if direct && (s.same_peer.is_some() || s.glare_resend.is_some()) {
-                control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                if s.local_video.portal_awaiting_start() {
+                    // The picked capture is already bound: keep the
+                    // pick and start it once the change settles.
+                    s.share_pending = Some(source);
+                    control.send(CallUpdate::Notice(SHARE_QUEUED_NOTICE.into()));
+                } else {
+                    control.send(CallUpdate::Notice(CHANGE_RUNNING_NOTICE.into()));
+                }
             } else if direct
                 && !s.local_video.has_share_line()
                 && let Err(error) = attach_share_line(
@@ -645,13 +704,57 @@ pub(super) async fn on_command(
                     ))),
                 }
             }
+            // A pick that neither started nor waits in the queue has no
+            // Stop button: stop its capture so share works again.
+            if s.share_pending.is_none() && s.local_video.pick_waiting_for_line() {
+                s.local_video.stop_share();
+                sync_software_audio(
+                    &s.factory,
+                    options,
+                    &s.input,
+                    s.muted || s.local_hold,
+                    s.remote_audio.clone(),
+                    &s.current.peer,
+                    &s.track,
+                    software_wanted(
+                        s.mic_settings,
+                        s.share_sound_wanted,
+                        &s.local_video,
+                        live.audio.as_ref(),
+                    ),
+                    false,
+                    &mut s.software_audio,
+                    s.mic_settings,
+                    control,
+                    timeline,
+                );
+            }
         }
         Some(CallCommand::StopShare) => {
             let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
             s.share_pending = None;
             s.portal_pending = None;
-            if s.local_video.portal_is_open() {
-                s.local_video.stop_share();
+            if s.local_video.drop_unstarted_portal() {
+                sync_software_audio(
+                    &s.factory,
+                    options,
+                    &s.input,
+                    s.muted || s.local_hold,
+                    s.remote_audio.clone(),
+                    &s.current.peer,
+                    &s.track,
+                    software_wanted(
+                        s.mic_settings,
+                        s.share_sound_wanted,
+                        &s.local_video,
+                        live.audio.as_ref(),
+                    ),
+                    false,
+                    &mut s.software_audio,
+                    s.mic_settings,
+                    control,
+                    timeline,
+                );
             } else if direct
                 && s.local_video.sharing()
                 && (s.same_peer.is_some() || s.glare_resend.is_some())
@@ -1265,7 +1368,7 @@ pub(super) async fn on_command(
                 s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
                 hold,
                 camera,
-                s.local_video.sharing(),
+                s.local_video.share_live(),
                 &s.remote,
                 &s.links,
                 &s.media_leg_id,

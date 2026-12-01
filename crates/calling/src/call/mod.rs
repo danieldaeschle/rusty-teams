@@ -1012,6 +1012,52 @@ mod tests {
     }
 
     #[test]
+    fn a_portal_share_in_a_direct_call_opens_the_picker_instead_of_waiting_for_an_upgrade() {
+        // A freshly attached 1:1 share line has no direction yet; the same-peer
+        // offer after the pick turns it on, so the picker must still open.
+        assert!(!portal_share_needs_upgrade(true, false, true, false));
+        assert!(portal_share_needs_upgrade(false, false, true, false));
+        assert!(portal_share_needs_upgrade(false, false, false, true));
+        assert!(!portal_share_needs_upgrade(false, false, true, true));
+        assert!(!portal_share_needs_upgrade(false, true, false, false));
+    }
+
+    #[test]
+    fn a_queued_share_waits_for_a_running_same_peer_change() {
+        assert!(share_may_start(true, false, false, true));
+        assert!(!share_may_start(true, false, true, true));
+        assert!(!share_may_start(true, true, false, true));
+        assert!(!share_may_start(false, false, false, true));
+        assert!(!share_may_start(true, false, false, false));
+    }
+
+    #[test]
+    fn a_second_portal_share_waits_only_while_a_pick_is_queued() {
+        assert!(!portal_share_busy(false, false));
+        assert!(portal_share_busy(true, false));
+        assert!(portal_share_busy(true, true));
+        // A bound pick that no queue entry will start is orphaned: a new click
+        // reopens the picker, which drops the old capture.
+        assert!(!portal_share_busy(false, true));
+    }
+
+    #[tokio::test]
+    async fn share_sound_waits_for_the_pick_to_reach_the_line() {
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let factory = crate::devices::shared_factory();
+        let mut video = LocalVideo::new(
+            &factory,
+            crate::video_send::VideoMode::Pattern,
+            crate::video_frame::VideoHub::new(sender.clone()),
+            sender,
+        );
+        video.arm_portal_for_test();
+        assert!(video.sharing());
+        assert!(software_wanted(MicSettings::default(), true, &video, None).is_none());
+        video.stop_share();
+    }
+
+    #[test]
     fn leg_switch_keeps_mixer_control_links_when_renegotiation_omits_them() {
         let mut media_links = BTreeMap::from([
             (

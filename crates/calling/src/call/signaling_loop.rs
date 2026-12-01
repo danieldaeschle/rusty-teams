@@ -25,8 +25,12 @@ pub(super) async fn promote_escalation(
         s.start_camera_pending = false;
         control.defer(CallCommand::SetCamera(true));
     }
-    if camera_may_start(s.share_pending.is_some(), s.next.is_some(), possible)
-        && let Some(source) = s.share_pending.take()
+    if share_may_start(
+        s.share_pending.is_some(),
+        s.next.is_some(),
+        s.same_peer.is_some() || s.glare_resend.is_some(),
+        possible,
+    ) && let Some(source) = s.share_pending.take()
     {
         control.defer(CallCommand::StartShare(source));
     }
@@ -530,7 +534,7 @@ pub(super) async fn on_callback(
                         if answer.from_mixer {
                             s.media_links.extend(answer.links.clone());
                             let wants_video = !s.local_hold
-                                && (s.local_video.camera_on() || s.local_video.sharing());
+                                && (s.local_video.camera_on() || s.local_video.share_live());
                             let upgrade = wants_video
                                 && (s.negotiator.escalate_after_mixer_answer()
                                     || (s.layout == Layout::OneToOne
@@ -623,6 +627,9 @@ pub(super) async fn on_callback(
                         if s.layout == Layout::OneToOne {
                             s.start_camera_pending = false;
                             drop_local_media(&mut s.local_video, control);
+                            // Its capture is gone: starting it later would capture
+                            // without the picker.
+                            s.share_pending = None;
                         }
                         timeline.record("escalation answer rejected", error.to_string());
                     }
@@ -684,7 +691,7 @@ pub(super) async fn on_callback(
                         &renegotiation.sdp,
                         s.local_video.camera_on(),
                         s.local_video.camera_on().then_some(&camera_track),
-                        s.local_video.sharing().then_some(&share_track),
+                        s.local_video.share_live().then_some(&share_track),
                     )
                     .await
                     {
@@ -772,10 +779,10 @@ pub(super) async fn on_callback(
                         &renegotiation.sdp,
                         video_answer,
                         s.local_video
-                            .sharing()
+                            .share_live()
                             .then(|| s.local_video.share_mid())
                             .flatten(),
-                        s.local_video.sharing().then_some(&share_track),
+                        s.local_video.share_live().then_some(&share_track),
                         s.local_video.camera_on(),
                         gathered,
                         keep_slots,
@@ -1261,6 +1268,9 @@ pub(super) async fn on_callback(
                 if s.layout == Layout::OneToOne {
                     s.start_camera_pending = false;
                     drop_local_media(&mut s.local_video, control);
+                    // Its capture is gone: starting it later would capture
+                    // without the picker.
+                    s.share_pending = None;
                 }
                 timeline.record(
                     "escalation failed",
@@ -1323,7 +1333,7 @@ pub(super) async fn on_callback(
                             timeline,
                         );
                     }
-                    if s.local_video.sharing() {
+                    if s.local_video.share_live() {
                         tell_bound_share(
                             &s.remote,
                             &s.media_links,
@@ -1348,6 +1358,28 @@ pub(super) async fn on_callback(
             {
                 pending.session.peer.close();
                 s.negotiator.escalation_failed();
+                if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
+                    sync_software_audio(
+                        &s.factory,
+                        options,
+                        &s.input,
+                        s.muted || s.local_hold,
+                        s.remote_audio.clone(),
+                        &s.current.peer,
+                        &s.track,
+                        software_wanted(
+                            s.mic_settings,
+                            s.share_sound_wanted,
+                            &s.local_video,
+                            live.audio.as_ref(),
+                        ),
+                        false,
+                        &mut s.software_audio,
+                        s.mic_settings,
+                        control,
+                        timeline,
+                    );
+                }
                 settle_failed_escalation(
                     pending.offered.is_none(),
                     s.layout,
@@ -1563,6 +1595,28 @@ pub(super) async fn on_next_peer(
             s.negotiator.escalation_failed();
             if let Some(pending) = s.next.take() {
                 pending.session.peer.close();
+                if s.share_pending.take().is_some() && s.local_video.drop_unstarted_portal() {
+                    sync_software_audio(
+                        &s.factory,
+                        options,
+                        &s.input,
+                        s.muted || s.local_hold,
+                        s.remote_audio.clone(),
+                        &s.current.peer,
+                        &s.track,
+                        software_wanted(
+                            s.mic_settings,
+                            s.share_sound_wanted,
+                            &s.local_video,
+                            live.audio.as_ref(),
+                        ),
+                        false,
+                        &mut s.software_audio,
+                        s.mic_settings,
+                        control,
+                        timeline,
+                    );
+                }
                 settle_failed_escalation(
                     pending.offered.is_none(),
                     s.layout,

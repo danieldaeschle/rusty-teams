@@ -23,6 +23,40 @@ pub(super) fn video_possible(remote_set: bool, layout: Layout, path: MediaPath) 
     remote_set && !(layout == Layout::OneToOne && path == MediaPath::Mixer)
 }
 
+/// Whether a system-picker share has to wait for a conference upgrade before
+/// the picker opens. A direct 1:1 call never does: its fresh share line gets a
+/// direction only once the far side answers the same-peer offer that
+/// `StartShare` sends after the pick.
+pub(super) fn portal_share_needs_upgrade(
+    direct: bool,
+    sharing: bool,
+    possible: bool,
+    share_sending: bool,
+) -> bool {
+    !direct && !sharing && (!possible || !share_sending)
+}
+
+/// A queued share starts only once no peer escalation and no same-peer change
+/// runs; starting it earlier hits "change running" and loses the source.
+pub(super) fn share_may_start(
+    pending: bool,
+    next_is_some: bool,
+    change_running: bool,
+    possible: bool,
+) -> bool {
+    camera_may_start(pending, next_is_some || change_running, possible)
+}
+
+/// A second share click while a pick waits in the share queue would reopen
+/// the picker and drop the capture that the queue is about to start, so it is
+/// refused. A bound pick without a queue entry is orphaned (an escalation or
+/// a failed start dropped its entry) and must not block: a new click reopens
+/// the picker, and `open_portal` drops the old capture. An open picker without
+/// a pick is reopened the same way.
+pub(super) fn portal_share_busy(share_pending: bool, _pick_waiting: bool) -> bool {
+    share_pending
+}
+
 /// Re-queuing while `next` is set spins the call task (defer -> pending -> defer...).
 pub(super) fn camera_may_start(pending: bool, next_is_some: bool, possible: bool) -> bool {
     pending && !next_is_some && possible
@@ -348,7 +382,7 @@ pub(super) fn tell_bound_share(
     request_id: &mut u32,
     timeline: &Timeline,
 ) {
-    if !local_video.sharing() {
+    if !local_video.share_live() {
         return;
     }
     let mid = local_video
