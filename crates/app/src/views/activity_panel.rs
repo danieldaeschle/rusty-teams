@@ -24,6 +24,7 @@ use crate::agent_api::{
 use crate::app_state::{AppEvent, AppState, chat_title};
 use crate::chat_filter::{FEWER_FILTERS, MORE_FILTERS};
 use crate::data::is_one_on_one;
+use crate::emoticons::emoji_presentation;
 use crate::format;
 use crate::people::resolve_names;
 use crate::theme;
@@ -559,7 +560,7 @@ fn proposal_marker(pending: &PendingProposal, row_group: SharedString) -> Div {
         }
         PendingKind::Reaction { glyph, .. } => marker
             .font_family(theme::EMOJI_FONT_FAMILY)
-            .child(glyph.clone()),
+            .child(emoji_presentation(glyph)),
     }
 }
 
@@ -574,7 +575,7 @@ fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
         Kind::Reaction => match entry.glyphs.first() {
             Some(glyph) => marker
                 .font_family(theme::EMOJI_FONT_FAMILY)
-                .child(glyph.clone()),
+                .child(emoji_presentation(glyph)),
             None => marker.child(muted_icon(IconName::Heart)),
         },
         Kind::MissedCall => marker.child(icon(IconName::PhoneOff, 10., theme::red())),

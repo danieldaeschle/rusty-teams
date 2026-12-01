@@ -42,6 +42,7 @@ use crate::call::REACTION_SHOWN;
 use crate::call::TileSize;
 use crate::call::measured_stage;
 use crate::call::{ActiveCall, CallKind, CallModel, Tile, TileState};
+use crate::emoticons::emoji_presentation;
 use crate::rows::reaction_glyph as chat_reaction_glyph;
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
@@ -91,10 +92,11 @@ const MUSIC_MODE_LABEL: &str = "Music mode";
 const PUSH_TO_TALK_HINT: &str = "Unmuted - release Ctrl+Space to mute";
 const PUSH_TO_TALK_TOP: f32 = 12.;
 
+/// The glyph drawn for a call reaction, with emoji presentation for the heart.
 pub fn reaction_glyph(reaction: &Reaction) -> String {
     match reaction {
         Reaction::Applause => "\u{1F44F}".to_owned(),
-        other => chat_reaction_glyph(other.name()),
+        other => emoji_presentation(&chat_reaction_glyph(other.name())),
     }
 }
 

@@ -471,7 +471,7 @@ impl FunPicker {
                 .font_family(theme::EMOJI_FONT_FAMILY)
                 .cursor_pointer()
                 .hover(|cell| cell.bg(theme::popup_hover()))
-                .child(shown)
+                .child(emoticons::emoji_presentation(&shown))
                 .when(toneable, |cell| {
                     let base = glyph.clone();
                     cell.child(tone_badge()).on_mouse_down(

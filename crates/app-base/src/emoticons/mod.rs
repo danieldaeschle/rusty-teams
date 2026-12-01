@@ -1,3 +1,4 @@
+mod presentation;
 mod strip;
 
 use std::collections::HashSet;
@@ -6,6 +7,7 @@ use std::time::Duration;
 
 use teams_core::EmoticonTag;
 
+pub use presentation::{emoji_presentation, jumbo_presentation};
 pub use strip::{StripImages, StripLoader, StripSource, split_strip};
 
 const CATALOG: &str = include_str!("../../../app/assets/emoticons.tsv");

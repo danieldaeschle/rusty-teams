@@ -96,6 +96,19 @@ mod tests {
     }
 
     #[test]
+    fn quick_reaction_heart_draws_with_emoji_presentation() {
+        let defaults = ids(&teams_core::TEAMS_DEFAULT_REACTIONS);
+        let shown: Vec<String> = quick_reaction_glyphs(&defaults, 0)
+            .iter()
+            .map(|glyph| emoticons::emoji_presentation(glyph))
+            .collect();
+        assert_eq!(
+            shown,
+            ["\u{1F44D}", "\u{2764}\u{FE0F}", "\u{1F606}", "\u{1F62E}"]
+        );
+    }
+
+    #[test]
     fn unknown_ids_are_left_out() {
         assert_eq!(
             quick_reaction_glyphs(&ids(&["heart", "custom-gone"]), 0),

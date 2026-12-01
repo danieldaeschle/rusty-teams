@@ -11,6 +11,7 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::reaction_picker::PickHandler;
 use crate::data::Directory;
+use crate::emoticons::emoji_presentation;
 use crate::reaction_model::{
     ReactionEntry, ReactionTab, Reactor, chip_tooltip, reaction_entries, reaction_tabs,
     reaction_time_label, shows_faces,
@@ -86,7 +87,7 @@ fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) ->
             .text_size(px(size))
             .font_family(theme::EMOJI_FONT_FAMILY)
             .line_height(px(size - 2. * (size * EMOJI_LIFT).round()))
-            .child(label.to_owned())
+            .child(emoji_presentation(label))
             .into_any_element();
     };
     match directory.image(&image.url) {
