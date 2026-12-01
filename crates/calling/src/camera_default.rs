@@ -15,8 +15,9 @@ pub fn default_position(listed: &[String], preferred: &[Option<String>]) -> Opti
 }
 
 /// The unique ids of the cameras macOS prefers, most wanted first: the system
-/// preferred camera (it follows the user's pick and Continuity Camera), then
-/// AVFoundation's default video device.
+/// preferred camera (the user's pick), then AVFoundation's default video
+/// device. nokhwa does not list Continuity Camera devices, so an iPhone that
+/// macOS prefers is not matched and the next candidate opens.
 #[cfg(target_os = "macos")]
 pub fn preferred_ids() -> Vec<Option<String>> {
     objc2::rc::autoreleasepool(|_| vec![mac::system_preferred(), mac::default_for_video()])
