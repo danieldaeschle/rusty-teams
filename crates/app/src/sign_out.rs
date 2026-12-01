@@ -36,8 +36,15 @@ const REMOVE_WAIT: Duration = Duration::from_secs(10);
 const REMOVE_POLL: Duration = Duration::from_millis(250);
 /// The OS keyring may wait on an unlock prompt; the start does not wait longer than this.
 const KEYRING_WAIT: Duration = Duration::from_secs(5);
+/// A start that cannot finish the sign-out tries again on the next start, at most this often,
+/// so a file that never goes does not remove every new sign-in after it.
+const MAX_ATTEMPTS: u32 = 3;
+/// The browser gets this long to close by itself before it is killed.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-const BROWSER_STOP_WAIT: Duration = Duration::from_secs(10);
+const BROWSER_CLOSE_WAIT: Duration = Duration::from_secs(4);
+/// Close, kill, wait for the port and the profile lock: the whole stop.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const BROWSER_STOP_WAIT: Duration = Duration::from_secs(15);
 
 /// Asks before signing out; the dialog says what goes away and that a call ends.
 pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
@@ -150,40 +157,51 @@ fn marker_path() -> Option<PathBuf> {
 /// removes the session and the account's files. `webview_folder` is the WebView2 profile on
 /// Windows; Linux and macOS find their sign-in browser profiles themselves.
 ///
-/// The marker stays when something could not be removed, so the next start tries again
-/// instead of opening what is left of the old account.
-pub fn finish_pending(webview_folder: Option<&Path>) {
-    let Some(marker) = marker_path().filter(|marker| marker.exists()) else {
-        return;
-    };
-    let Some(data_dir) = marker.parent() else {
-        return;
-    };
-    let mut failed = Vec::new();
+/// When something cannot be removed the marker stays, so the next start tries again (up to
+/// [`MAX_ATTEMPTS`] starts). Returns the text key of the notice the window shows then.
+pub fn finish_pending(webview_folder: Option<&Path>) -> Option<&'static str> {
+    let marker = marker_path().filter(|marker| marker.exists())?;
+    let data_dir = marker.parent()?;
+    let attempt = attempts(&std::fs::read_to_string(&marker).unwrap_or_default()) + 1;
+    app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
+    let failed = remove_account(data_dir, webview_folder);
+    if failed.is_empty() {
+        let _ = std::fs::remove_file(&marker);
+        app_base::diagnostics::record("sign-out: account removed from this device");
+        return None;
+    }
+    let failed = failed.join("; ");
+    if attempt < MAX_ATTEMPTS && std::fs::write(&marker, attempt.to_string()).is_ok() {
+        app_base::diagnostics::record(format!("sign-out: tries again on the next start: {failed}"));
+        return Some("sign_out.incomplete");
+    }
+    let _ = std::fs::remove_file(&marker);
+    app_base::diagnostics::record(format!("sign-out: given up: {failed}"));
+    Some("sign_out.given_up")
+}
+
+fn attempts(marker_text: &str) -> u32 {
+    marker_text.trim().parse().unwrap_or(0)
+}
+
+/// Removes the session and the account's files. Returns what could not be removed.
+fn remove_account(data_dir: &Path, webview_folder: Option<&Path>) -> Vec<String> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Err(error) = stop_sign_in_browser() {
+        // A running browser keeps the old session and signs the app back in, so removing the
+        // caches now would only lose them again: leave everything for the next start.
+        return vec![format!("sign-in browser still running: {error}")];
+    }
     remove_caldav_passwords(&account_paths(data_dir));
     // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    match stop_sign_in_browser() {
-        Ok(()) => targets.extend(browser_profiles()),
-        // Removing the profile under a running browser would let it write the session back.
-        Err(error) => failed.push(format!("sign-in browser still running: {error}")),
-    }
+    targets.extend(browser_profiles());
     targets.extend(webview_folder.map(Path::to_path_buf));
-    failed.extend(
-        remove_all(&targets, Instant::now() + REMOVE_WAIT)
-            .into_iter()
-            .map(|(path, error)| format!("{}: {error}", path.display())),
-    );
-    if failed.is_empty() {
-        let _ = std::fs::remove_file(&marker);
-        app_base::diagnostics::record("sign-out: account removed from this device");
-    } else {
-        app_base::diagnostics::record(format!(
-            "sign-out: not finished, tries again on the next start: {}",
-            failed.join("; ")
-        ));
-    }
+    remove_all(&targets, Instant::now() + REMOVE_WAIT)
+        .into_iter()
+        .map(|(path, error)| format!("{}: {error}", path.display()))
+        .collect()
 }
 
 /// The account's files and folders in the data folder. Logs, crash reports and caches that
@@ -280,9 +298,15 @@ fn profile_paths(parent: &Path) -> Vec<PathBuf> {
 /// and killed when it does not close.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn stop_sign_in_browser() -> Result<(), String> {
-    let Ok(browser) = browser::Browser::detect() else {
+    let Ok(config) = browser::Config::detect() else {
         return Ok(());
     };
+    let launcher = std::sync::Arc::new(browser::SystemLauncher::new(config.clone()));
+    let timeouts = browser::Timeouts {
+        stop: BROWSER_CLOSE_WAIT,
+        ..browser::Timeouts::default()
+    };
+    let browser = browser::Browser::with_launcher(config, launcher, timeouts);
     app_base::runtime::handle().block_on(async move {
         match tokio::time::timeout(BROWSER_STOP_WAIT, browser.stop_or_kill()).await {
             Ok(result) => result.map_err(|error| error.to_string()),
@@ -323,7 +347,14 @@ fn remove(path: &Path) -> std::io::Result<()> {
 mod tests {
     use std::time::Instant;
 
-    use super::{account_paths, custom_session, is_account_entry, remove, remove_all};
+    use super::{account_paths, attempts, custom_session, is_account_entry, remove, remove_all};
+
+    #[test]
+    fn counts_the_starts_that_tried() {
+        assert_eq!(attempts(""), 0);
+        assert_eq!(attempts("2\n"), 2);
+        assert_eq!(attempts("junk"), 0);
+    }
 
     #[test]
     fn every_org_cache_and_its_journal_belong_to_the_account() {

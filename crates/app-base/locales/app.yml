@@ -907,6 +907,12 @@ sign_out:
   custom_session:
     en: Signing out is not available when the app runs with --database or --endpoint.
     de: Abmelden ist nicht verfügbar, wenn die App mit --database oder --endpoint läuft.
+  incomplete:
+    en: Signing out did not finish. Restart the app to try again.
+    de: Die Abmeldung wurde nicht abgeschlossen. Starte die App neu, um es erneut zu versuchen.
+  given_up:
+    en: Signing out did not finish. Sign out again to remove what is left.
+    de: Die Abmeldung wurde nicht abgeschlossen. Melde dich erneut ab, um den Rest zu entfernen.
 quit:
   title:
     en: Quit %{app}?
