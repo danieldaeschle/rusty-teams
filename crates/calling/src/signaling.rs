@@ -204,6 +204,12 @@ fn setup_trace(timeline: &Timeline, label: &str) -> RequestTrace {
     )
 }
 
+/// The report line for a successful answer. A traced request already wrote
+/// "attempt N HTTP 201 in … ms" for it, so it gets none.
+fn success_line(status: u16, traced: bool) -> Option<String> {
+    (!traced).then(|| format!("HTTP {status}"))
+}
+
 /// Status plus a short body excerpt for the timeline and `Error::Signaling`.
 pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
     let reason: String = body.chars().take(FAILURE_BODY_CHARS).collect();
@@ -337,10 +343,8 @@ impl Signaling {
         }
         .remove(0);
         if response.is_success() {
-            // A traced request already wrote "attempt N HTTP 201 in … ms" for its success.
-            if trace.is_none() {
-                self.timeline
-                    .record(label, format!("HTTP {}", response.status));
+            if let Some(line) = success_line(response.status, trace.is_some()) {
+                self.timeline.record(label, line);
             }
             return Ok(response);
         }
@@ -1602,6 +1606,12 @@ pub async fn ensure_echo_bot_thread(session: &Session, self_object_id: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_untraced_success_writes_a_plain_status_line() {
+        assert_eq!(success_line(201, false).as_deref(), Some("HTTP 201"));
+        assert_eq!(success_line(201, true), None);
+    }
 
     #[test]
     fn a_setup_request_trace_writes_to_the_call_report_under_its_label() {
