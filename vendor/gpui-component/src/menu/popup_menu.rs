@@ -1312,6 +1312,7 @@ impl PopupMenu {
         };
 
         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
+        let is_clickable = item.is_clickable();
 
         let (item_height, radius) = match self.size {
             Size::Small => (px(20.), options.radius.half()),
@@ -1330,7 +1331,11 @@ impl PopupMenu {
             .selected(selected)
             .on_hover(cx.listener(move |this, hovered, window, cx| {
                 if *hovered {
-                    this.selected_index = Some(ix);
+                    // A row that cannot be picked takes no highlight, so Enter
+                    // still picks the row the keys or the pointer chose before.
+                    if is_clickable {
+                        this.selected_index = Some(ix);
+                    }
                 } else if !is_submenu
                     && this.selected_index == Some(ix)
                     // A key press ends hover under a still pointer; keep the
