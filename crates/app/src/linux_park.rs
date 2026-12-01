@@ -221,9 +221,12 @@ where
         if clock.used_since(attempt) {
             return Attempt::Inconclusive;
         }
-        // a list without a Teams tab means the tab went away, that is no failed park
-        match read_tabs().await.as_deref().and_then(teams_tab) {
-            Some(tab) if tab.parked => return Attempt::Landed,
+        match read_tabs().await {
+            // the tab went away, also when we saw it on Teams before, that is no failed park
+            Some(tabs) if teams_tab(&tabs).is_none() => return Attempt::Inconclusive,
+            Some(tabs) if teams_tab(&tabs).is_some_and(|tab| tab.parked) => {
+                return Attempt::Landed;
+            }
             Some(_) => seen_unparked = true,
             None => {}
         }
@@ -393,6 +396,22 @@ mod tests {
         let clock = ParkClock::new();
         let attempt = clock.mark_use();
         let read = || async { Some(Vec::new()) };
+        assert_eq!(
+            landed(read, &clock, attempt, FAST).await,
+            Attempt::Inconclusive
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tab_seen_on_teams_that_then_went_away_says_nothing() {
+        let clock = ParkClock::new();
+        let attempt = clock.mark_use();
+        let reads = std::cell::Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            let first = reads.get() == 1;
+            async move { Some(if first { parked_tab(false) } else { Vec::new() }) }
+        };
         assert_eq!(
             landed(read, &clock, attempt, FAST).await,
             Attempt::Inconclusive
