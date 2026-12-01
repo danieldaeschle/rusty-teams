@@ -68,7 +68,7 @@ pub const NO_CAMERA_HINT: &str = "No camera found";
 pub const NO_SHARE_HINT: &str = "Sharing starts once the call is connected";
 pub const NO_WINDOWS_HINT: &str = "No windows found";
 pub(super) const BANNER_HEIGHT: f32 = 40.;
-const MAX_WINDOW_ITEMS: usize = 12;
+const SHARE_MENU_MAX_HEIGHT: f32 = 460.;
 pub const SHARE_THUMBNAIL_TAG: &str = "call/share-menu/thumbnail";
 const SCREEN_THUMBNAIL: (f32, f32) = (128., 72.);
 const WINDOW_THUMBNAIL: (f32, f32) = (96., 54.);
@@ -656,7 +656,10 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
     for item in share_switch_items(app, model.camera_on) {
         popup = popup.item(item);
     }
-    popup = popup.separator();
+    popup = popup
+        .max_h(px(SHARE_MENU_MAX_HEIGHT))
+        .scrollable(true)
+        .separator();
     if model.uses_portal_picker() {
         let screen_app = app.clone();
         let window_app = app.clone();
@@ -702,7 +705,7 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
     if windows.is_empty() {
         return popup.item(PopupMenuItem::new(NO_WINDOWS_HINT).disabled(true));
     }
-    for source in windows.into_iter().take(MAX_WINDOW_ITEMS) {
+    for source in windows {
         let label = source.label();
         let thumbnail = model.share_thumbnail(source);
         let source = source.clone();
@@ -759,7 +762,7 @@ fn share_source_item(
 }
 
 fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> AnyElement {
-    if model.local_share.is_some() {
+    if model.local_share_source.is_some() {
         let app = app.clone();
         return tool_face("call-share-stop", IconName::ScreenShareOff, "Stop", true)
             .tooltip(|window, cx| Tooltip::new("Stop sharing").build(window, cx))
@@ -792,7 +795,7 @@ fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> A
 }
 
 fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Option<AnyElement> {
-    let label = model.local_share.as_ref()?;
+    let label = model.local_share_source.as_ref()?.label();
     let sound_app = app.clone();
     let app = app.clone();
     Some(

@@ -161,9 +161,8 @@ pub enum CallUpdate {
     ScreenShare(Option<String>),
     Camera(bool),
     Cameras(Vec<CameraDevice>),
-    LocalShare(Option<String>),
+    LocalShare(Option<ShareSource>),
     SharePicker(SharePicker),
-    ShareKind(Option<ShareKind>),
     ShareSources(Vec<ShareSource>),
     ShareThumbnail {
         source: ShareSource,

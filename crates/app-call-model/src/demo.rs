@@ -505,12 +505,16 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         DemoScene::Hold => control.send(CallUpdate::Hold(HoldState::Local)),
         DemoScene::Held => control.send(CallUpdate::Hold(HoldState::Remote)),
         DemoScene::Network => control.send(CallUpdate::Health(poor_network_health())),
-        DemoScene::MiniShare | DemoScene::GalleryShare => {
-            control.send(CallUpdate::LocalShare(Some("Entire screen".to_owned())))
-        }
-        DemoScene::WindowShare => {
-            control.send(CallUpdate::LocalShare(Some(DEMO_SHARED_WINDOW.to_owned())))
-        }
+        DemoScene::MiniShare | DemoScene::GalleryShare => control.send(CallUpdate::LocalShare(
+            demo_share_sources()
+                .into_iter()
+                .find(|s| s.kind == ShareKind::Screen),
+        )),
+        DemoScene::WindowShare => control.send(CallUpdate::LocalShare(
+            demo_share_sources()
+                .into_iter()
+                .find(|s| s.title == DEMO_SHARED_WINDOW),
+        )),
         DemoScene::Call
         | DemoScene::Mini
         | DemoScene::MiniOff
@@ -668,7 +672,7 @@ async fn speak_until_hangup(
                 }
                 Some(CallCommand::SelectCamera(_) | CallCommand::SetMicSettings(_)) => {}
                 Some(CallCommand::StartShare(source)) => {
-                    control.send(CallUpdate::LocalShare(Some(source.label())));
+                    control.send(CallUpdate::LocalShare(Some(source)));
                     if share_sound {
                         control.send(CallUpdate::ShareSound(true));
                     }

@@ -52,6 +52,37 @@ fn capturer(kind: ShareKind) -> Option<DesktopCapturer> {
     DesktopCapturer::new(options)
 }
 
+#[cfg(windows)]
+fn selectable_window(id: u64) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW};
+    let window = HWND(id as usize as *mut _);
+    shareable_window_style(unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32)
+}
+
+#[cfg(windows)]
+fn shareable_window_style(style: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::WS_EX_NOACTIVATE;
+    // Some shells set APPWINDOW on non-activating surfaces to expose a taskbar entry.
+    style & WS_EX_NOACTIVATE.0 == 0
+}
+
+#[cfg(windows)]
+#[test]
+fn shell_overlays_are_excluded_but_activatable_palettes_remain() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+    assert!(!shareable_window_style(
+        (WS_EX_NOACTIVATE | WS_EX_APPWINDOW).0
+    ));
+    assert!(!shareable_window_style(
+        (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0
+    ));
+    assert!(shareable_window_style(WS_EX_TOOLWINDOW.0));
+    assert!(shareable_window_style(WS_EX_APPWINDOW.0));
+}
+
 fn sources_of(kind: ShareKind) -> Vec<(ShareSource, CaptureSource)> {
     let Some(capturer) = capturer(kind) else {
         return Vec::new();
@@ -59,6 +90,13 @@ fn sources_of(kind: ShareKind) -> Vec<(ShareSource, CaptureSource)> {
     capturer
         .get_source_list()
         .into_iter()
+        .filter(|_source| {
+            #[cfg(windows)]
+            if kind == ShareKind::Window {
+                return selectable_window(_source.id());
+            }
+            true
+        })
         .map(|source| {
             (
                 ShareSource {
