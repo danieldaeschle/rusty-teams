@@ -47,7 +47,11 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn refresh_sidebar_with(&self, force: bool) -> Result<SidebarSummary> {
+        // Before anything can fail: the save below must never write a cache that was not loaded.
+        crate::native::load_caches(&self.store);
         let (chats, teams) = tokio::join!(self.refresh_chats(force), self.refresh_teams(force));
+        // Also on error: a sync that fails halfway keeps the members and profiles it learned.
+        crate::native::save_caches(&self.store);
         let chats = chats?;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(SidebarSummary {
@@ -73,13 +77,15 @@ impl<R: Remote> SyncEngine<R> {
         let mut hidden_ids = Vec::new();
         let mut complete = false;
         let mut continuation = None;
-        let (states, app_horizon_ms, mentions) = tokio::join!(
+        // The first page does not depend on the other three, so fetch it alongside them.
+        let (states, app_horizon_ms, mentions, first_page) = tokio::join!(
             self.refresh_chat_states(),
             self.refresh_app_channel_horizon(),
-            self.refresh_activity_feed()
+            self.refresh_activity_feed(),
+            self.remote.chats_page(self.config.chat_page_size)
         );
         self.drop_chats_hidden_by_chatsvc(states.as_deref())?;
-        let mut page = self.remote.chats_page(self.config.chat_page_size).await?;
+        let mut page = first_page?;
         loop {
             self.resolve_bot_partners(&page.items, &my_user_id).await;
             refresh.pages += 1;
@@ -103,6 +109,7 @@ impl<R: Remote> SyncEngine<R> {
             }
             page = self.remote.chats_at(&link).await?;
         }
+        crate::native::refresh_saved_profiles();
         self.store.remove_chats(&hidden_ids)?;
         kept_ids.extend(
             self.refresh_notes_chat(states.as_deref(), &my_user_id)

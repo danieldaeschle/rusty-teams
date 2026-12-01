@@ -15,6 +15,7 @@ iana-time-zone = "0.1"
 base64.workspace = true
 futures-util.workspace = true
 graph.workspace = true
+log = "0.4"
 percent-encoding.workspace = true
 regex.workspace = true
 scraper.workspace = true

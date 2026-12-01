@@ -9464,6 +9464,7 @@ dependencies = [
  "futures-util",
  "graph",
  "iana-time-zone",
+ "log",
  "percent-encoding",
  "regex",
  "scraper",

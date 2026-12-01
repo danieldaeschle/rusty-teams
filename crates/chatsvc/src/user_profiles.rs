@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
 
@@ -13,7 +14,7 @@ const PROFILE_QUERY: &str =
     "isMailAddress=false&enableGuest=true&includeIBBarredUsers=true&skypeTeamsInfo=true";
 const PROFILES_PER_REQUEST: usize = 100;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserProfile {
     pub user_id: String,
     pub display_name: Option<String>,
