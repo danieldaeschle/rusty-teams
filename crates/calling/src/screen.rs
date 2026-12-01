@@ -55,27 +55,32 @@ fn capturer(kind: ShareKind) -> Option<DesktopCapturer> {
 #[cfg(windows)]
 fn selectable_window(id: u64) -> bool {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW};
     let window = HWND(id as usize as *mut _);
-    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
-    shareable_window_style(
-        style & WS_EX_NOACTIVATE.0 != 0,
-        style & WS_EX_APPWINDOW.0 != 0,
-    )
+    shareable_window_style(unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32)
 }
 
-#[cfg(any(windows, test))]
-fn shareable_window_style(no_activate: bool, app_window: bool) -> bool {
-    !no_activate || app_window
+#[cfg(windows)]
+fn shareable_window_style(style: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::WS_EX_NOACTIVATE;
+    // Some shells set APPWINDOW on non-activating surfaces to expose a taskbar entry.
+    style & WS_EX_NOACTIVATE.0 == 0
 }
 
+#[cfg(windows)]
 #[test]
-fn shell_overlays_are_excluded_but_activatable_palettes_and_explicit_app_windows_remain() {
-    assert!(!shareable_window_style(true, false));
-    assert!(shareable_window_style(true, true));
-    assert!(shareable_window_style(false, false));
+fn shell_overlays_are_excluded_but_activatable_palettes_remain() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+    assert!(!shareable_window_style(
+        (WS_EX_NOACTIVATE | WS_EX_APPWINDOW).0
+    ));
+    assert!(!shareable_window_style(
+        (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0
+    ));
+    assert!(shareable_window_style(WS_EX_TOOLWINDOW.0));
+    assert!(shareable_window_style(WS_EX_APPWINDOW.0));
 }
 
 fn sources_of(kind: ShareKind) -> Vec<(ShareSource, CaptureSource)> {
