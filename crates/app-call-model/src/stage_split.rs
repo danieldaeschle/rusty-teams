@@ -77,7 +77,9 @@ pub fn speaker_split(model: &CallModel, stage: (f32, f32)) -> SpeakerSplit<'_> {
 fn promote_recent_speaker(model: &CallModel, others: &mut [&Tile], shown: usize) {
     let candidate_index = (shown..others.len())
         .find(|index| model.tile_speaking(others[*index]))
-        .or_else(|| (shown..others.len()).find(|index| model.is_recent_speaker(&others[*index].mri)));
+        .or_else(|| {
+            (shown..others.len()).find(|index| model.is_recent_speaker(&others[*index].mri))
+        });
     let victim_index = (0..shown).rev().find(|index| {
         let tile = others[*index];
         !model.is_prioritized(tile)
