@@ -852,6 +852,10 @@ mod tests {
     #[test]
     fn system_default_uses_the_first_remaining_capture_node() {
         assert_eq!(first_listed_index(&[(0, Some(false)), (1, Some(true))]), 1);
+        // macOS opens the camera macOS prefers instead (camera_default).
+        if cfg!(target_os = "macos") {
+            return;
+        }
         let (index, _) = resolve_camera(&DeviceChoice::SystemDefault);
         let expected = list_cameras()
             .first()

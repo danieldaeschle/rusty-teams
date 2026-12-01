@@ -491,8 +491,16 @@ impl Render for PrejoinView {
             .unwrap_or_default();
         let audio_on = self.options.audio == AudioChoice::Computer;
         let (cameras, camera) = (self.cameras.clone(), self.camera.clone());
-        let (inputs, input) = (self.devices.input_entries(), self.input.clone());
-        let (outputs, output) = (self.devices.output_entries(), self.output.clone());
+        // The call opens the system default for a saved device that is not listed, so the
+        // menus tick and name what the call will use.
+        let (inputs, input) = (
+            self.devices.input_entries(),
+            calling::devices::in_use(&self.devices.inputs, &self.input),
+        );
+        let (outputs, output) = (
+            self.devices.output_entries(),
+            calling::devices::in_use(&self.devices.outputs, &self.output),
+        );
         let devices = h_flex()
             .debug_selector(|| "shell/islands/main/prejoin/devices".into())
             .flex_none()

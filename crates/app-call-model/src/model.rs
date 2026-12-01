@@ -1206,14 +1206,14 @@ impl CallModel {
     }
 
     /// The microphone the call records from: the saved one, or the system default when the
-    /// saved one is not listed (`calling::devices::present_or_default`). The menu ticks it.
+    /// saved one is not listed (`calling::devices::in_use`). The menu ticks it.
     pub fn input_in_use(&self) -> DeviceChoice {
-        calling::devices::present_or_default(&self.devices.inputs, &self.input)
+        calling::devices::in_use(&self.devices.inputs, &self.input)
     }
 
     /// The speaker the call plays to, by the same rule as `input_in_use`.
     pub fn output_in_use(&self) -> DeviceChoice {
-        calling::devices::present_or_default(&self.devices.outputs, &self.output)
+        calling::devices::in_use(&self.devices.outputs, &self.output)
     }
 
     pub fn can_use_camera(&self) -> bool {
@@ -1328,6 +1328,15 @@ mod tests {
         // The default choice stays the default.
         model.input = DeviceChoice::SystemDefault;
         assert_eq!(model.input_in_use(), DeviceChoice::SystemDefault);
+        model.output = DeviceChoice::SystemDefault;
+        assert_eq!(model.output_in_use(), DeviceChoice::SystemDefault);
+        // A saved key in another case ticks the listed row under its own key.
+        model.output = DeviceChoice::Device("HEADSET-91".into());
+        model.devices.outputs[1].guid = "headset-91".into();
+        assert_eq!(
+            model.output_in_use(),
+            DeviceChoice::Device("headset-91".into())
+        );
     }
 
     fn connected_model() -> CallModel {
