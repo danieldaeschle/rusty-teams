@@ -312,6 +312,9 @@ fn mention_info(mention: &Mention) -> Option<MentionInfo> {
             .and_then(|sender| sender.target_id())
             .map(str::to_owned),
         group: mentioned.is_some_and(|sender| sender.is_group()),
+        group_kind: mentioned
+            .and_then(|sender| sender.group_kind())
+            .and_then(crate::stored::GroupMentionKind::parse),
     })
 }
 
@@ -325,6 +328,7 @@ mod tests {
 
     use super::*;
     use crate::call_event::{CallPhase, CallType};
+    use crate::stored::GroupMentionKind;
 
     fn chat_with_preview(preview: serde_json::Value) -> Chat {
         serde_json::from_value(json!({
@@ -650,13 +654,20 @@ mod tests {
 
     #[test]
     fn channel_team_and_tag_mentions_are_group_mentions() {
-        for mentioned in [
-            json!({"conversation": {"id": "19:chan@thread.tacv2", "conversationIdentityType": "channel"}}),
-            json!({"conversation": {"id": "team-1", "conversationIdentityType": "team"}}),
-            json!({"tag": {"id": "tag-1"}}),
+        for (mentioned, kind) in [
+            (
+                json!({"conversation": {"id": "19:chan@thread.tacv2", "conversationIdentityType": "channel"}}),
+                GroupMentionKind::Channel,
+            ),
+            (
+                json!({"conversation": {"id": "team-1", "conversationIdentityType": "team"}}),
+                GroupMentionKind::Team,
+            ),
+            (json!({"tag": {"id": "tag-1"}}), GroupMentionKind::Tag),
         ] {
             let mentions = mentions_of(mentioned);
             assert!(mentions[0].group);
+            assert_eq!(mentions[0].group_kind, Some(kind));
             assert_eq!(mentions[0].user_id, None);
             assert!(mentions[0].target_id.is_some());
         }
