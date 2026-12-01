@@ -1,5 +1,6 @@
 pub mod agent_api;
 pub mod agents;
+pub mod app_quit;
 pub mod appearance;
 pub mod assets;
 pub mod autostart;
