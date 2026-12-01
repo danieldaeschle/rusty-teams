@@ -12,9 +12,10 @@
 //! A tab on the MCAS proxy is never parked: a session policy that blocks downloads turns the
 //! park page into a blocked file download in the user's Downloads, and the tab stays on Teams.
 //! Every park attempt starts a new quiet period. A park that does not land on the park page
-//! within `PARK_SETTLE` counts as a failure, and after `MAX_PARK_FAILURES` in a row parking
-//! stops for the rest of the session. A wake or call during the attempt, a tab list we cannot
-//! read, or a lost connection to the browser does not count.
+//! within `PARK_SETTLE` counts as a failure, and after `MAX_PARK_FAILURES` without a park that
+//! landed in between, parking stops for the rest of the session. A wake or call during the
+//! attempt, a tab list we cannot read, a tab that went away, or a lost connection to the
+//! browser does not count, and does not reset the count either.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -153,7 +154,7 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
             };
             if !clock.keep_parking_after(landed) {
                 log::warn!(
-                    "the Teams tab did not park {MAX_PARK_FAILURES} times in a row, parking stops for this session"
+                    "the Teams tab did not park {MAX_PARK_FAILURES} times, parking stops for this session"
                 );
             }
         }
@@ -164,10 +165,10 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
 #[derive(Debug, PartialEq, Eq)]
 enum Attempt {
     Landed,
-    /// The navigation failed, or the tab did not reach the park page in time.
+    /// The tab stayed on Teams and did not reach the park page in time.
     Failed,
-    /// Nothing to learn: no tab to park, the tab is on MCAS, the browser could not be reached,
-    /// or the session woke the tab during the wait. Does not count as a failure.
+    /// Nothing to learn: no tab to park, a tab on MCAS, a browser we could not reach or lost,
+    /// a tab that went away, or a wake or call during the attempt. Not a failure.
     Inconclusive,
 }
 
