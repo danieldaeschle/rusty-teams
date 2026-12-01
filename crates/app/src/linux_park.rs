@@ -12,10 +12,11 @@
 //! A tab on the MCAS proxy is never parked: a session policy that blocks downloads turns the
 //! park page into a blocked file download in the user's Downloads, and the tab stays on Teams.
 //! Every park attempt starts a new quiet period. A park that does not land on the park page
-//! within `PARK_SETTLE`, or a navigation that fails, counts as a failure, and after
-//! `MAX_PARK_FAILURES` in a row parking stops for the rest of the session. A wake during the
-//! wait, a tab list we cannot read, or a browser we cannot reach does not count.
+//! within `PARK_SETTLE` counts as a failure, and after `MAX_PARK_FAILURES` in a row parking
+//! stops for the rest of the session. A wake or call during the attempt, a tab list we cannot
+//! read, or a lost connection to the browser does not count.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,6 +29,18 @@ const PARK_POLL: Duration = Duration::from_secs(15);
 /// How long the navigation to the park page may take before it counts as not landed.
 const PARK_SETTLE: Duration = Duration::from_secs(10);
 const PARK_CHECK: Duration = Duration::from_secs(1);
+
+/// How long and how often `landed` looks at the tab, small in tests.
+#[derive(Clone, Copy)]
+struct Wait {
+    settle: Duration,
+    check: Duration,
+}
+
+const PARK_WAIT: Wait = Wait {
+    settle: PARK_SETTLE,
+    check: PARK_CHECK,
+};
 const MAX_PARK_FAILURES: usize = 3;
 
 /// When the session last opened or woke the tab, and who needs it to stay loaded.
@@ -54,7 +67,8 @@ impl ParkClock {
         let _ = self.mark_use();
     }
 
-    // returns the new use count, taken in one step so a wake right after it is still seen
+    /// Also call before a park, so the next try waits a full quiet period. Returns the new use
+    /// count, taken in one step so a wake right after it is still seen.
     fn mark_use(&self) -> u64 {
         let uses = self.uses.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut last_use) = self.last_use.lock() {
@@ -76,9 +90,9 @@ impl ParkClock {
         }
     }
 
-    /// Call before a park: the next try waits a full quiet period, not just one poll.
-    fn park_attempted(&self) -> u64 {
-        self.mark_use()
+    /// Nothing claimed the tab since `attempt`: no wake, no open and no call holding it.
+    fn may_navigate(&self, attempt: u64) -> bool {
+        !self.used_since(attempt) && self.holds.load(Ordering::SeqCst) == 0
     }
 
     /// True when the session opened or woke the tab after `attempt`.
@@ -124,7 +138,7 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
             if !browser.teams_has_msal_cache().await || !clock.due(Instant::now()) {
                 continue;
             }
-            let attempt = clock.park_attempted();
+            let attempt = clock.mark_use();
             let landed = match park(&browser, &transport, &clock, attempt).await {
                 Attempt::Inconclusive => continue,
                 Attempt::Landed => {
@@ -171,27 +185,39 @@ async fn park(
     let Ok(Some((control, _))) = transport.open(app, false).await else {
         return Attempt::Inconclusive;
     };
-    // the tab is not on the proxy, so the park page is the plain origin one
+    // the awaits above take time, a wake or a call in between must keep its tab
+    if !clock.may_navigate(attempt) {
+        return Attempt::Inconclusive;
+    }
+    // the tab is not on the proxy, so the park page is the plain origin one. A blocked or
+    // failed page load still answers Ok, an Err is a lost connection to the tab, which says
+    // nothing about the park page.
     if let Err(error) = control
         .call("Page.navigate", json!({ "url": app.park_url(false) }))
         .await
     {
-        log::warn!("parking the Teams tab failed: {error}");
-        return Attempt::Failed;
+        log::debug!("park navigation lost the tab: {error}");
+        return Attempt::Inconclusive;
     }
-    landed(browser, clock, attempt).await
+    let read_tabs = || async { browser.tabs().await.ok() };
+    landed(read_tabs, clock, attempt, PARK_WAIT).await
 }
 
-/// Waits up to `PARK_SETTLE` for the tab to show up on the park page.
-async fn landed(browser: &browser::Browser, clock: &ParkClock, attempt: u64) -> Attempt {
-    let deadline = Instant::now() + PARK_SETTLE;
+/// Waits up to `wait.settle` for the tab to show up on the park page. `read_tabs` gives
+/// `None` when the tab list could not be read.
+async fn landed<F, Fut>(read_tabs: F, clock: &ParkClock, attempt: u64, wait: Wait) -> Attempt
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = Option<Vec<browser::Tab>>>,
+{
+    let deadline = Instant::now() + wait.settle;
     let mut seen_unparked = false;
     while Instant::now() < deadline {
-        tokio::time::sleep(PARK_CHECK).await;
+        tokio::time::sleep(wait.check).await;
         if clock.used_since(attempt) {
             return Attempt::Inconclusive;
         }
-        if let Ok(tabs) = browser.tabs().await {
+        if let Some(tabs) = read_tabs().await {
             if teams_tab(&tabs).is_some_and(|tab| tab.parked) {
                 return Attempt::Landed;
             }
@@ -209,11 +235,19 @@ fn teams_tab(tabs: &[browser::Tab]) -> Option<&browser::Tab> {
     tabs.iter().find(|tab| tab.app == Some(browser::App::Teams))
 }
 
-/// Only a Teams tab with a known host that is not the MCAS proxy gets parked.
+/// Parks only when every Teams tab has a known host off the MCAS proxy. The navigation picks
+/// its own Teams tab, so one tab on the proxy is enough to leave them all alone.
 fn should_park(tabs: &[browser::Tab]) -> bool {
-    teams_tab(tabs)
-        .and_then(|tab| tab.host.as_deref())
-        .is_some_and(|host| !host.ends_with(session::MCAS_SUFFIX))
+    let mut teams = tabs
+        .iter()
+        .filter(|tab| tab.app == Some(browser::App::Teams))
+        .peekable();
+    teams.peek().is_some()
+        && teams.all(|tab| {
+            tab.host
+                .as_deref()
+                .is_some_and(|host| !host.ends_with(session::MCAS_SUFFIX))
+        })
 }
 
 #[cfg(test)]
@@ -255,7 +289,7 @@ mod tests {
     #[test]
     fn a_park_attempt_waits_a_full_quiet_period_before_the_next() {
         let clock = clock_used(PARK_DELAY);
-        let _ = clock.park_attempted();
+        let _ = clock.mark_use();
         assert!(!clock.due(Instant::now()));
     }
 
@@ -291,9 +325,83 @@ mod tests {
     }
 
     #[test]
+    fn one_teams_tab_on_the_proxy_keeps_all_tabs_unparked() {
+        let tabs = [
+            tab(Some("teams.cloud.microsoft")),
+            tab(Some("teams.cloud.microsoft.mcas.ms")),
+        ];
+        assert!(!should_park(&tabs));
+    }
+
+    #[test]
+    fn a_wake_or_a_call_after_the_attempt_blocks_the_navigation() {
+        let clock = ParkClock::new();
+        let attempt = clock.mark_use();
+        assert!(clock.may_navigate(attempt));
+        clock.hold(true);
+        assert!(!clock.may_navigate(attempt));
+        clock.hold(false);
+        clock.touch();
+        assert!(!clock.may_navigate(attempt));
+    }
+
+    const FAST: Wait = Wait {
+        settle: Duration::from_millis(60),
+        check: Duration::from_millis(5),
+    };
+
+    fn parked_tab(parked: bool) -> Vec<browser::Tab> {
+        vec![browser::Tab {
+            parked,
+            ..tab(Some("teams.cloud.microsoft"))
+        }]
+    }
+
+    #[tokio::test]
+    async fn a_tab_on_the_park_page_has_landed() {
+        let clock = ParkClock::new();
+        let attempt = clock.mark_use();
+        let read = || async { Some(parked_tab(true)) };
+        assert_eq!(landed(read, &clock, attempt, FAST).await, Attempt::Landed);
+    }
+
+    #[tokio::test]
+    async fn a_tab_that_stays_on_teams_has_failed() {
+        let clock = ParkClock::new();
+        let attempt = clock.mark_use();
+        let read = || async { Some(parked_tab(false)) };
+        assert_eq!(landed(read, &clock, attempt, FAST).await, Attempt::Failed);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_tab_list_says_nothing() {
+        let clock = ParkClock::new();
+        let attempt = clock.mark_use();
+        let read = || async { None };
+        assert_eq!(
+            landed(read, &clock, attempt, FAST).await,
+            Attempt::Inconclusive
+        );
+    }
+
+    #[tokio::test]
+    async fn a_wake_during_the_wait_says_nothing() {
+        let clock = ParkClock::new();
+        let attempt = clock.mark_use();
+        let read = || async {
+            clock.touch();
+            Some(parked_tab(false))
+        };
+        assert_eq!(
+            landed(read, &clock, attempt, FAST).await,
+            Attempt::Inconclusive
+        );
+    }
+
+    #[test]
     fn a_wake_after_the_park_attempt_is_seen() {
         let clock = ParkClock::new();
-        let attempt = clock.park_attempted();
+        let attempt = clock.mark_use();
         assert!(!clock.used_since(attempt));
         clock.touch();
         assert!(clock.used_since(attempt));
