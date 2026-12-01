@@ -354,7 +354,13 @@ impl Session {
             let _turn = match turn.try_lock() {
                 Ok(turn) => turn,
                 Err(_) => {
+                    if let Some(trace) = trace::current() {
+                        trace.set_phase(Phase::TokenQueue);
+                    }
                     let turn = turn.lock().await;
+                    if let Some(trace) = trace::current() {
+                        trace.set_phase(Phase::Page);
+                    }
                     // The caller ahead of us may have found the token.
                     if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await?
                     {
@@ -370,6 +376,9 @@ impl Session {
                 .get(&scope.to_string())
                 .is_some_and(|until| Instant::now() < *until);
             if !cooling_down {
+                if let Some(trace) = trace::current() {
+                    trace.set_phase(Phase::TokenReload);
+                }
                 self.reload_all().await;
                 let deadline = Instant::now() + self.config.token_wait;
                 while Instant::now() < deadline {
@@ -801,6 +810,31 @@ mod tests {
         let expressions = tab.expressions();
         assert!(forced_in(&expressions[1]));
         assert!(!forced_in(&expressions[2]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_traced_batch_waiting_for_a_token_says_it_reloads() {
+        let tab = ScriptedTab::answering(vec![json!({})]);
+        let session = Session::with_transport(tab.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let (trace, lines) = crate::trace::collecting("POST epconv");
+        let request = [Request::get("https://graph.microsoft.com/v1.0/me")];
+        let scope = Scope::graph("User.Read");
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(4500),
+            session.batch_traced(&request, &scope, &trace),
+        )
+        .await;
+        assert!(dropped.is_err(), "the token never shows up");
+        assert_eq!(
+            *lines.lock().unwrap(),
+            vec![
+                "POST epconv attempt 1 pending 2000 ms, reloading pages for a token",
+                "POST epconv attempt 1 pending 4000 ms, reloading pages for a token",
+                "POST epconv attempt 1 cancelled after 4500 ms, reloading pages for a token",
+            ]
+        );
     }
 
     #[tokio::test(start_paused = true)]

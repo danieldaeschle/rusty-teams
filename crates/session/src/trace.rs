@@ -38,6 +38,10 @@ pub(crate) enum Phase {
     Connecting,
     Answer,
     Page,
+    /// Queued behind another request's reload and wait for the same token.
+    TokenQueue,
+    /// Reloading the app pages and polling them for a token.
+    TokenReload,
     RetryWait,
 }
 
@@ -48,6 +52,8 @@ impl Phase {
             Phase::Connecting => "connecting",
             Phase::Answer => "waiting for answer",
             Phase::Page => "in page",
+            Phase::TokenQueue => "queued behind another token wait",
+            Phase::TokenReload => "reloading pages for a token",
             Phase::RetryWait => "waiting to retry",
         }
     }
