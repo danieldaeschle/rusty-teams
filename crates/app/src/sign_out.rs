@@ -24,22 +24,38 @@ const ACCOUNT_ENTRIES: [&str; 3] = [app_base::orgs::ORGS_FILE, "images", "banner
 /// Every org's cache: `cache.sqlite3`, `cache-<tenant id>.sqlite3` and their `-wal`/`-shm`.
 const CACHE_PREFIX: &str = "cache";
 const CACHE_EXTENSION: &str = ".sqlite3";
+/// Start flags that point the app at a session or cache other than the default ones, which a
+/// sign-out does not know how to remove.
+const CUSTOM_SESSION_FLAGS: [&str; 2] = ["--database", "--endpoint"];
 /// How long a sign-out waits for the call to end before it restarts anyway.
 const HANG_UP_WAIT: Duration = Duration::from_secs(3);
 const HANG_UP_POLL: Duration = Duration::from_millis(100);
 /// Files of the previous process may stay locked a moment after it exits (WebView2 on Windows).
+/// One budget for all files, so a locked folder cannot hold the start for long.
 const REMOVE_WAIT: Duration = Duration::from_secs(10);
 const REMOVE_POLL: Duration = Duration::from_millis(250);
+/// The OS keyring may wait on an unlock prompt; the start does not wait longer than this.
+const KEYRING_WAIT: Duration = Duration::from_secs(5);
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-const BROWSER_STOP_WAIT: Duration = Duration::from_secs(8);
+const BROWSER_STOP_WAIT: Duration = Duration::from_secs(10);
 
 /// Asks before signing out; the dialog says what goes away and that a call ends.
 pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+    let unavailable = if state.read(cx).mode.demo {
+        Some("sign_out.demo")
+    } else if custom_session(std::env::args()) {
+        Some("sign_out.custom_session")
+    } else {
+        None
+    };
+    if let Some(key) = unavailable {
+        state.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
+        return;
+    }
     let state = state.clone();
-    let in_call = state.read(cx).in_call();
     let app = [("app", app_base::APP_NAME)];
     let mut description = tr_with("sign_out.body", &app);
-    if in_call {
+    if state.read(cx).in_call() {
         description = format!("{description}\n\n{}", tr("sign_out.in_call"));
     }
     window.open_alert_dialog(cx, move |alert, _, _| {
@@ -62,26 +78,19 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Hangs up a running call and waits for it to end, removes the CalDAV passwords of this
-/// account from the OS keyring, then restarts into the sign-out.
+fn custom_session(arguments: impl IntoIterator<Item = String>) -> bool {
+    arguments
+        .into_iter()
+        .any(|argument| CUSTOM_SESSION_FLAGS.contains(&argument.as_str()))
+}
+
+/// Hangs up a running call and waits for it to end, then restarts into the sign-out.
 fn start(state: Entity<AppState>, cx: &mut App) {
-    if state.read(cx).mode.demo {
-        state.update(cx, |state, cx| {
-            state.raise_notice(tr("sign_out.demo"), None, cx)
-        });
+    if !state.read(cx).in_call() {
+        restart(&state, cx);
         return;
     }
-    if state.read(cx).in_call() {
-        state.update(cx, |state, cx| state.hang_up_all(cx));
-    }
-    // The passwords sit in the keyring, outside the files the next start removes.
-    let caldav_accounts: Vec<String> = state
-        .read(cx)
-        .calendar_accounts()
-        .caldav_accounts
-        .into_iter()
-        .map(|account| account.id)
-        .collect();
+    state.update(cx, |state, cx| state.hang_up_all(cx));
     let started = Instant::now();
     cx.spawn(async move |cx| {
         loop {
@@ -94,16 +103,6 @@ fn start(state: Entity<AppState>, cx: &mut App) {
             }
             cx.background_executor().timer(HANG_UP_POLL).await;
         }
-        let removed = cx.background_executor().spawn(async move {
-            for account_id in caldav_accounts {
-                if let Err(error) = crate::caldav_credentials::delete_password(&account_id) {
-                    app_base::diagnostics::record(format!(
-                        "sign-out: CalDAV password not removed: {error}"
-                    ));
-                }
-            }
-        });
-        removed.await;
         cx.update(|cx| restart(&state, cx));
     })
     .detach();
@@ -150,6 +149,9 @@ fn marker_path() -> Option<PathBuf> {
 /// Runs at start, before the store, the orgs and the sign-in browser open: after a sign-out,
 /// removes the session and the account's files. `webview_folder` is the WebView2 profile on
 /// Windows; Linux and macOS find their sign-in browser profiles themselves.
+///
+/// The marker stays when something could not be removed, so the next start tries again
+/// instead of opening what is left of the old account.
 pub fn finish_pending(webview_folder: Option<&Path>) {
     let Some(marker) = marker_path().filter(|marker| marker.exists()) else {
         return;
@@ -157,26 +159,31 @@ pub fn finish_pending(webview_folder: Option<&Path>) {
     let Some(data_dir) = marker.parent() else {
         return;
     };
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    stop_sign_in_browser();
+    let mut failed = Vec::new();
+    remove_caldav_passwords(&account_paths(data_dir));
+    // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);
-    targets.extend(browser_profiles());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    match stop_sign_in_browser() {
+        Ok(()) => targets.extend(browser_profiles()),
+        // Removing the profile under a running browser would let it write the session back.
+        Err(error) => failed.push(format!("sign-in browser still running: {error}")),
+    }
     targets.extend(webview_folder.map(Path::to_path_buf));
-    let failed: Vec<String> = targets
-        .iter()
-        .filter_map(|path| {
-            remove_with_retry(path)
-                .err()
-                .map(|error| format!("{}: {error}", path.display()))
-        })
-        .collect();
+    failed.extend(
+        remove_all(&targets, Instant::now() + REMOVE_WAIT)
+            .into_iter()
+            .map(|(path, error)| format!("{}: {error}", path.display())),
+    );
     if failed.is_empty() {
+        let _ = std::fs::remove_file(&marker);
         app_base::diagnostics::record("sign-out: account removed from this device");
     } else {
-        app_base::diagnostics::record(format!("sign-out: not removed: {}", failed.join("; ")));
+        app_base::diagnostics::record(format!(
+            "sign-out: not finished, tries again on the next start: {}",
+            failed.join("; ")
+        ));
     }
-    // One attempt only: a marker left behind would remove the next sign-in on every start.
-    let _ = std::fs::remove_file(&marker);
 }
 
 /// The account's files and folders in the data folder. Logs, crash reports and caches that
@@ -195,20 +202,54 @@ fn account_paths(data_dir: &Path) -> Vec<PathBuf> {
 }
 
 fn is_account_entry(name: &str) -> bool {
-    if ACCOUNT_ENTRIES.contains(&name) {
-        return true;
-    }
-    let Some(rest) = name.strip_prefix(CACHE_PREFIX) else {
-        return false;
-    };
-    let Some(index) = rest.find(CACHE_EXTENSION) else {
-        return false;
-    };
-    let (org, suffix) = (&rest[..index], &rest[index + CACHE_EXTENSION.len()..]);
-    (org.is_empty() || org.starts_with('-')) && matches!(suffix, "" | "-wal" | "-shm" | "-journal")
+    ACCOUNT_ENTRIES.contains(&name) || cache_suffix(name).is_some()
 }
 
-/// The managed sign-in browser profiles (Chromium and Firefox) and their mode files.
+/// For an org cache file, what follows `.sqlite3`: empty for the database itself.
+fn cache_suffix(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix(CACHE_PREFIX)?;
+    let index = rest.find(CACHE_EXTENSION)?;
+    let (org, suffix) = (&rest[..index], &rest[index + CACHE_EXTENSION.len()..]);
+    ((org.is_empty() || org.starts_with('-'))
+        && matches!(suffix, "" | "-wal" | "-shm" | "-journal"))
+    .then_some(suffix)
+}
+
+/// CalDAV app passwords sit in the OS keyring, outside the files, one per account of every org.
+fn remove_caldav_passwords(targets: &[PathBuf]) {
+    let account_ids: Vec<String> = targets
+        .iter()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(cache_suffix)
+                == Some("")
+        })
+        .filter_map(|path| store::Store::open(path).ok())
+        .flat_map(|store| store::load_calendar_accounts(&store).caldav_accounts)
+        .map(|account| account.id)
+        .collect();
+    if account_ids.is_empty() {
+        return;
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for account_id in account_ids {
+            if let Err(error) = crate::caldav_credentials::delete_password(&account_id) {
+                app_base::diagnostics::record(format!(
+                    "sign-out: CalDAV password not removed: {error}"
+                ));
+            }
+        }
+        let _ = sender.send(());
+    });
+    if receiver.recv_timeout(KEYRING_WAIT).is_err() {
+        app_base::diagnostics::record("sign-out: the keyring did not answer, passwords may stay");
+    }
+}
+
+/// The managed sign-in browser profiles (Chromium and Firefox), their mode files and the MCAS
+/// marker of the old tenant.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles() -> Vec<PathBuf> {
     let Ok(config) = browser::Config::detect() else {
@@ -220,38 +261,49 @@ fn browser_profiles() -> Vec<PathBuf> {
     profile_paths(parent)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn browser_profiles() -> Vec<PathBuf> {
-    Vec::new()
-}
-
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn profile_paths(parent: &Path) -> Vec<PathBuf> {
     [browser::PROFILE_NAME, browser::FIREFOX_PROFILE_NAME]
         .into_iter()
-        .flat_map(|name| [parent.join(name), parent.join(format!("{name}.mode"))])
+        .flat_map(|name| {
+            [
+                parent.join(name),
+                parent.join(format!("{name}.mode")),
+                parent.join(format!("{name}.mcas")),
+            ]
+        })
         .collect()
 }
 
 /// The previous process stops its browser when it quits. A browser still running on the
-/// profile would keep the old session in memory and write it back, so stop it first.
+/// profile would keep the old session in memory and write it back, so it is stopped first,
+/// and killed when it does not close.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn stop_sign_in_browser() {
+fn stop_sign_in_browser() -> Result<(), String> {
     let Ok(browser) = browser::Browser::detect() else {
-        return;
+        return Ok(());
     };
-    let _ = app_base::runtime::handle()
-        .block_on(async move { tokio::time::timeout(BROWSER_STOP_WAIT, browser.stop()).await });
+    app_base::runtime::handle().block_on(async move {
+        match tokio::time::timeout(BROWSER_STOP_WAIT, browser.stop_or_kill()).await {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(_) => Err("timed out".to_owned()),
+        }
+    })
 }
 
-fn remove_with_retry(path: &Path) -> std::io::Result<()> {
-    let deadline = Instant::now() + REMOVE_WAIT;
+/// Removes every path, retrying the ones that fail until `deadline`. Returns what is left.
+fn remove_all(targets: &[PathBuf], deadline: Instant) -> Vec<(PathBuf, std::io::Error)> {
+    let mut remaining: Vec<PathBuf> = targets.to_vec();
     loop {
-        match remove(path) {
-            Ok(()) => return Ok(()),
-            Err(error) if Instant::now() >= deadline => return Err(error),
-            Err(_) => std::thread::sleep(REMOVE_POLL),
+        let failed: Vec<(PathBuf, std::io::Error)> = remaining
+            .into_iter()
+            .filter_map(|path| remove(&path).err().map(|error| (path, error)))
+            .collect();
+        if failed.is_empty() || Instant::now() >= deadline {
+            return failed;
         }
+        std::thread::sleep(REMOVE_POLL);
+        remaining = failed.into_iter().map(|(path, _)| path).collect();
     }
 }
 
@@ -269,7 +321,9 @@ fn remove(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{account_paths, is_account_entry, remove};
+    use std::time::Instant;
+
+    use super::{account_paths, custom_session, is_account_entry, remove, remove_all};
 
     #[test]
     fn every_org_cache_and_its_journal_belong_to_the_account() {
@@ -318,9 +372,23 @@ mod tests {
         assert_eq!(names, ["cache.sqlite3", "cache.sqlite3-wal", "images"]);
     }
 
+    #[test]
+    fn a_custom_cache_or_session_cannot_sign_out() {
+        let arguments = |values: &[&str]| -> Vec<String> {
+            values.iter().map(|value| (*value).to_owned()).collect()
+        };
+        assert!(custom_session(arguments(&[
+            "teams",
+            "--database",
+            "/tmp/x"
+        ])));
+        assert!(custom_session(arguments(&["teams", "--endpoint", "x"])));
+        assert!(!custom_session(arguments(&["teams", "--channels-tab"])));
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    fn both_browser_profiles_go_with_their_mode_files() {
+    fn both_browser_profiles_go_with_their_mode_and_tenant_files() {
         let names: Vec<String> = super::profile_paths(std::path::Path::new("/data"))
             .iter()
             .map(|path| path.display().to_string())
@@ -330,8 +398,10 @@ mod tests {
             [
                 "/data/rusty-teams-chrome",
                 "/data/rusty-teams-chrome.mode",
+                "/data/rusty-teams-chrome.mcas",
                 "/data/rusty-teams-firefox",
                 "/data/rusty-teams-firefox.mode",
+                "/data/rusty-teams-firefox.mcas",
             ]
         );
     }
@@ -348,5 +418,24 @@ mod tests {
         remove(&file).unwrap();
         remove(&root.path().join("missing")).unwrap();
         assert!(!folder.exists() && !file.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_what_could_not_be_removed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let locked = root.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        let inside = locked.join("cache.sqlite3");
+        std::fs::write(&inside, b"x").unwrap();
+        let free = root.path().join("orgs.json");
+        std::fs::write(&free, b"{}").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let left = remove_all(&[inside.clone(), free.clone()], Instant::now());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!free.exists());
+        let left: Vec<_> = left.into_iter().map(|(path, _)| path).collect();
+        assert_eq!(left, [inside]);
     }
 }

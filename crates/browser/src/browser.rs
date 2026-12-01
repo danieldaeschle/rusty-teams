@@ -585,6 +585,14 @@ impl Browser {
         self.stop_locked(false).await
     }
 
+    /// Like [`Browser::stop`], but kills the listener when it does not close in time.
+    /// `Ok` only when nothing listens on the port any more.
+    pub async fn stop_or_kill(&self) -> Result<(), BrowserError> {
+        let _guard = self.inner.operation.lock().await;
+        self.inner.wanted.store(false, Ordering::SeqCst);
+        self.stop_locked(true).await
+    }
+
     pub(crate) fn is_wanted(&self) -> bool {
         self.inner.wanted.load(Ordering::SeqCst)
     }

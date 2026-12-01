@@ -194,17 +194,19 @@ fn header(context: &MenuContext, cx: &App) -> Div {
 }
 
 /// Top right of the account card, where Teams puts it.
+/// A button, so it takes keyboard focus and Enter like the rest of the menu.
 fn sign_out_link(app: Entity<AppState>) -> impl IntoElement {
     div()
-        .id("status-menu-sign-out")
         .debug_selector(|| SIGN_OUT_TAG.into())
         .flex_none()
-        .cursor_pointer()
-        .text_size(px(12.))
-        .text_color(theme::text_soft())
-        .hover(|link| link.text_color(theme::accent_text()).underline())
-        .child(tr("status_menu.sign_out"))
-        .on_click(move |_, window, cx| crate::sign_out::confirm(&app, window, cx))
+        .child(
+            Button::new("status-menu-sign-out")
+                .text()
+                .text_size(px(12.))
+                .text_color(theme::text_soft())
+                .label(tr("status_menu.sign_out"))
+                .on_click(move |_, window, cx| crate::sign_out::confirm(&app, window, cx)),
+        )
 }
 
 fn status_menu(

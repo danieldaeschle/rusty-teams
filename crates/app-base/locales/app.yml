@@ -904,6 +904,9 @@ sign_out:
   demo:
     en: Signing out is not available in demo mode.
     de: Abmelden ist im Demomodus nicht verfügbar.
+  custom_session:
+    en: Signing out is not available when the app runs with --database or --endpoint.
+    de: Abmelden ist nicht verfügbar, wenn die App mit --database oder --endpoint läuft.
 quit:
   title:
     en: Quit %{app}?
