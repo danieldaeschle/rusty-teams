@@ -1205,6 +1205,17 @@ impl CallModel {
         self.is_live() && !self.lobby
     }
 
+    /// The microphone the call records from: the saved one, or the system default when the
+    /// saved one is not listed (`calling::devices::present_or_default`). The menu ticks it.
+    pub fn input_in_use(&self) -> DeviceChoice {
+        calling::devices::present_or_default(&self.devices.inputs, &self.input)
+    }
+
+    /// The speaker the call plays to, by the same rule as `input_in_use`.
+    pub fn output_in_use(&self) -> DeviceChoice {
+        calling::devices::present_or_default(&self.devices.outputs, &self.output)
+    }
+
     pub fn can_use_camera(&self) -> bool {
         !self.cameras.is_empty()
     }
@@ -1280,6 +1291,44 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn audio(index: u16, guid: &str, name: &str) -> calling::AudioDevice {
+        calling::AudioDevice {
+            index,
+            guid: guid.into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn the_device_menus_tick_the_device_in_use() {
+        let mut model = CallModel::test();
+        model.input = DeviceChoice::Device("81".into());
+        model.output = DeviceChoice::Device("90".into());
+        // No list yet: the saved choice stays ticked.
+        assert_eq!(model.input_in_use(), model.input);
+        assert_eq!(model.output_in_use(), model.output);
+        model.devices = DeviceLists {
+            inputs: vec![
+                audio(0, "", "default (BlackHole 2ch)"),
+                audio(1, "81", "USB Mic"),
+            ],
+            outputs: vec![
+                audio(0, "", "default (Speakers)"),
+                audio(1, "91", "Headset"),
+            ],
+        };
+        // Saved microphone present: it is in use.
+        assert_eq!(model.input_in_use(), DeviceChoice::Device("81".into()));
+        // Saved speaker gone: the system default plays.
+        assert_eq!(model.output_in_use(), DeviceChoice::SystemDefault);
+        // Saved microphone gone: the system default records.
+        model.devices.inputs.pop();
+        assert_eq!(model.input_in_use(), DeviceChoice::SystemDefault);
+        // The default choice stays the default.
+        model.input = DeviceChoice::SystemDefault;
+        assert_eq!(model.input_in_use(), DeviceChoice::SystemDefault);
+    }
 
     fn connected_model() -> CallModel {
         let mut model = CallModel::test();
