@@ -922,7 +922,7 @@ impl CallModel {
     }
 
     pub fn strip_tiles(&self) -> Vec<&Tile> {
-        self.visible_tiles()
+        self.layout_members()
     }
 
     pub fn has_content(&self) -> bool {
@@ -940,7 +940,7 @@ impl CallModel {
         }
     }
 
-    fn is_prioritized(&self, tile: &Tile) -> bool {
+    pub(crate) fn is_prioritized(&self, tile: &Tile) -> bool {
         self.is_pinned(&tile.mri) || tile.spotlight.is_some() || tile.hand.is_some()
     }
 
