@@ -59,6 +59,7 @@ pub(super) struct DriveState {
     pub(super) reconnect_deadline: Option<Instant>,
     pub(super) next: Option<NextPeer>,
     pub(super) roster: Roster,
+    pub(super) roster_report: RosterReport,
     pub(super) lobby: bool,
     pub(super) capability: MeetingCapability,
     pub(super) previous_packets: u64,
@@ -520,6 +521,7 @@ pub(super) async fn prepare(
     let mut reconnect_deadline: Option<Instant> = None;
     let mut next: Option<NextPeer> = None;
     let mut roster = Roster::default();
+    let roster_report = RosterReport::default();
     if let Some(snapshot) = &conversation.roster
         && roster.apply_snapshot(snapshot)
     {
@@ -672,6 +674,7 @@ pub(super) async fn prepare(
         reconnect_deadline,
         next,
         roster,
+        roster_report,
         lobby,
         capability,
         previous_packets,

@@ -23,6 +23,44 @@ pub(super) struct StatsSnapshot {
     pub(super) selected_pair: Option<String>,
     pub(super) health: HealthCounters,
     pub(super) transport: TransportDetails,
+    /// Packets per inbound audio stream, one entry per SSRC (the values stay out of the report).
+    pub(super) inbound_audio_streams: Vec<u64>,
+    /// All packets the transport received (RTP, RTCP, DTLS), before any stream demux.
+    pub(super) transport_packets_received: u64,
+}
+
+impl StatsSnapshot {
+    /// Tells "nothing arrives" from "packets arrive but no audio stream takes them".
+    pub(super) fn audio_receive_summary(&self) -> String {
+        format!(
+            " audio streams={} {:?} transport in packets={}",
+            self.inbound_audio_streams.len(),
+            self.inbound_audio_streams,
+            self.transport_packets_received
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_audio_receive_summary_counts_streams_and_transport_packets() {
+        let snapshot = StatsSnapshot {
+            inbound_audio_streams: vec![15038, 12],
+            transport_packets_received: 60511,
+            ..StatsSnapshot::default()
+        };
+        assert_eq!(
+            snapshot.audio_receive_summary(),
+            " audio streams=2 [15038, 12] transport in packets=60511"
+        );
+        assert_eq!(
+            StatsSnapshot::default().audio_receive_summary(),
+            " audio streams=0 [] transport in packets=0"
+        );
+    }
 }
 
 #[derive(Debug, Default)]
@@ -74,6 +112,9 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
         match entry {
             RtcStats::InboundRtp(inbound) if inbound.stream.kind == "audio" => {
                 snapshot.inbound_packets += inbound.received.packets_received;
+                snapshot
+                    .inbound_audio_streams
+                    .push(inbound.received.packets_received);
                 snapshot.inbound_bytes += inbound.inbound.bytes_received;
                 snapshot.audio_level = snapshot.audio_level.max(inbound.inbound.audio_level);
             }
@@ -156,6 +197,7 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
                     .max(outbound.outbound.frame_height);
             }
             RtcStats::Transport(transport) => {
+                snapshot.transport_packets_received += transport.transport.packets_received;
                 snapshot.dtls_state = format!("{:?}", transport.transport.dtls_state);
                 snapshot.tls_version = transport.transport.tls_version.clone();
                 snapshot.dtls_cipher = transport.transport.dtls_cipher.clone();
