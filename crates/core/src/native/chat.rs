@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use graph::Chat;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::message::graph_message_json;
@@ -9,7 +10,7 @@ const ONE_ON_ONE_SUFFIX: &str = "@unq.gbl.spaces";
 const OWNER_ROLE: &str = "admin";
 
 /// A chat member before its name is known.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeMember {
     pub user_id: String,
     pub owner: bool,

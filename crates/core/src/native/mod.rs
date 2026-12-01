@@ -6,8 +6,8 @@ mod source;
 pub use chat::{NativeMember, chat_type, graph_chat, graph_chat_from_aggregator};
 pub use message::graph_message;
 pub use source::{
-    NativeChats, external_people, is_email_address, known_profile, remember_external,
-    user_has_address,
+    NativeChats, external_people, is_email_address, known_profile, load_caches,
+    refresh_saved_profiles, remember_external, save_caches, user_has_address,
 };
 
 #[cfg(test)]
