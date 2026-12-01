@@ -736,7 +736,7 @@ fn others_row(
     let author = bot.map_or_else(|| row.author.clone(), |bot| bot.name.clone());
     let profile_user = row.sender_id.as_deref().filter(|_| bot.is_none());
     let mut column = v_flex()
-        .gap(px(2.))
+        .gap(px(if extras.compact { 1. } else { 2. }))
         .flex_1()
         .min_w_0()
         .max_w(bubble_max_width(

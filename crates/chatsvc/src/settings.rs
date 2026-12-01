@@ -13,6 +13,7 @@ const DEFAULT_REACTIONS_KEY: &str = "defaultMessageReactions";
 const APP_HORIZON_KEY: &str = "appConsumptionHorizon";
 const APP_HORIZON_APPS: [&str; 3] = ["chat", "channel", "engage_community"];
 const MAX_SKIN_TONE: u8 = 5;
+const PREVIEWS_FIELD: &str = "hasUserEnabledMessagePreviews";
 const MUTED_FIELD: &str = "hasUserEnabledMutedChatSection";
 const MEETING_FIELD: &str = "hasUserEnabledMeetingChatSection";
 const ADAPTIVE_RAIL_FIELD: &str = "hasUserEnabledAdaptiveRailForDesktop";
@@ -23,6 +24,7 @@ const MEETING_DEFAULT: bool = false;
 pub enum ChatSection {
     Muted,
     Meeting,
+    MessagePreviews,
 }
 
 impl ChatSection {
@@ -30,6 +32,7 @@ impl ChatSection {
         match self {
             ChatSection::Muted => MUTED_FIELD,
             ChatSection::Meeting => MEETING_FIELD,
+            ChatSection::MessagePreviews => PREVIEWS_FIELD,
         }
     }
 }
@@ -38,6 +41,7 @@ impl ChatSection {
 pub struct ChatSectionSettings {
     pub muted: Option<bool>,
     pub meeting: Option<bool>,
+    pub message_previews: Option<bool>,
     pub adaptive_rail: Option<bool>,
 }
 
@@ -46,6 +50,7 @@ impl ChatSectionSettings {
         match section {
             ChatSection::Muted => self.muted.unwrap_or(MUTED_DEFAULT),
             ChatSection::Meeting => self.meeting.unwrap_or(MEETING_DEFAULT),
+            ChatSection::MessagePreviews => self.message_previews.unwrap_or(true),
         }
     }
 
@@ -57,6 +62,7 @@ impl ChatSectionSettings {
         match section {
             ChatSection::Muted => self.muted = Some(enabled),
             ChatSection::Meeting => self.meeting = Some(enabled),
+            ChatSection::MessagePreviews => self.message_previews = Some(enabled),
         }
     }
 }
@@ -141,12 +147,11 @@ impl<T: MessageTransport> UserSettings<T> {
 }
 
 fn stored_settings(properties: &Value) -> Map<String, Value> {
-    properties
-        .get(SETTINGS_KEY)
-        .and_then(Value::as_str)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
+    match properties.get(SETTINGS_KEY) {
+        Some(Value::Object(fields)) => fields.clone(),
+        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+        _ => Map::new(),
+    }
 }
 
 pub fn parse_chat_sections(properties: &Value) -> ChatSectionSettings {
@@ -154,6 +159,7 @@ pub fn parse_chat_sections(properties: &Value) -> ChatSectionSettings {
     ChatSectionSettings {
         muted: settings.get(MUTED_FIELD).and_then(Value::as_bool),
         meeting: settings.get(MEETING_FIELD).and_then(Value::as_bool),
+        message_previews: settings.get(PREVIEWS_FIELD).and_then(Value::as_bool),
         adaptive_rail: settings.get(ADAPTIVE_RAIL_FIELD).and_then(Value::as_bool),
     }
 }
@@ -426,8 +432,28 @@ mod tests {
                 muted: Some(false),
                 meeting: Some(true),
                 adaptive_rail: None,
+                message_previews: None,
             }
         );
+    }
+
+    #[test]
+    fn preview_setting_defaults_on_and_round_trips_without_changing_other_fields() {
+        let original = properties(r#"{"hasUserEnabledMeetingChatSection":true,"unknown":7}"#);
+        assert!(parse_chat_sections(&original).enabled(ChatSection::MessagePreviews));
+        let merged = merge_chat_section(&original, ChatSection::MessagePreviews, false);
+        let object_form =
+            json!({SETTINGS_KEY: {"hasUserEnabledMeetingChatSection": true, "unknown": 7}});
+        assert_eq!(
+            merged,
+            merge_chat_section(&object_form, ChatSection::MessagePreviews, false)
+        );
+        let object: Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(object["hasUserEnabledMessagePreviews"], false);
+        assert_eq!(object["unknown"], 7);
+        let parsed = parse_chat_sections(&json!({SETTINGS_KEY: merged}));
+        assert!(!parsed.enabled(ChatSection::MessagePreviews));
+        assert!(parsed.enabled(ChatSection::Meeting));
     }
 
     #[test]
