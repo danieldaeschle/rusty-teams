@@ -25,6 +25,7 @@ mod main_window;
 pub mod notify;
 mod quit;
 mod settings;
+mod sign_out;
 mod views;
 
 pub use state::*;
@@ -234,6 +235,11 @@ fn main() {
         {
             return;
         }
+        #[cfg(windows)]
+        let webview_folder = Some(data_path(WEBVIEW_FOLDER));
+        #[cfg(not(windows))]
+        let webview_folder: Option<PathBuf> = None;
+        sign_out::finish_pending(webview_folder.as_deref());
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();

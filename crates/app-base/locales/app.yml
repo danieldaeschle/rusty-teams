@@ -891,6 +891,19 @@ app_menu:
   check_for_updates:
     en: Check for Updates…
     de: Nach Updates suchen…
+sign_out:
+  title:
+    en: Sign out?
+    de: Abmelden?
+  body:
+    en: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
+    de: "%{app} startet neu und entfernt dieses Konto von diesem Gerät: die Anmeldung, zwischengespeicherte Chats, Entwürfe und App-Einstellungen. Deine Chats bleiben in Teams."
+  in_call:
+    en: You are still in a call. Signing out hangs up.
+    de: Du bist noch in einem Anruf. Beim Abmelden legst du auf.
+  demo:
+    en: Signing out is not available in demo mode.
+    de: Abmelden ist im Demomodus nicht verfügbar.
 quit:
   title:
     en: Quit %{app}?
@@ -1966,6 +1979,9 @@ status_menu:
   view_account:
     en: View account
     de: Konto anzeigen
+  sign_out:
+    en: Sign out
+    de: Abmelden
   set_status_message:
     en: Set status message
     de: Statusmeldung festlegen
