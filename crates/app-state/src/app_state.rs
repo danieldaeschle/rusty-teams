@@ -611,16 +611,20 @@ impl AppState {
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
             return;
         };
+        let mut updated = self.directory.section_settings;
+        updated.set(section, enabled);
+        self.apply_section_settings(updated, cx);
         let Some(engine) = engine_or_demo else {
-            let mut updated = self.directory.section_settings;
-            updated.set(section, enabled);
-            self.apply_section_settings(updated, cx);
+            let _ = teams_core::store_section_settings(&self.store, &updated);
             return;
         };
         self.run_chat_action(
             "Chat list setting",
             async move { engine.set_section_enabled(section, enabled).await },
-            |_, _| {},
+            |state, cx| {
+                let stored = teams_core::stored_section_settings(&state.store);
+                state.apply_section_settings(stored, cx);
+            },
             |_, _| {},
             cx,
         );
@@ -648,7 +652,6 @@ impl AppState {
 
     fn apply_section_settings(&mut self, settings: ChatSectionSettings, cx: &mut Context<Self>) {
         self.directory.section_settings = settings;
-        let _ = teams_core::store_section_settings(&self.store, &settings);
         cx.emit(AppEvent::Sidebar);
         cx.notify();
     }

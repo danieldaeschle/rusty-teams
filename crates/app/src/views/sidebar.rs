@@ -55,16 +55,6 @@ pub(crate) mod chat_filter_bar;
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
 const ROW_HEIGHT: f32 = 54.;
-fn proposal_label(agent: &str) -> String {
-    tr_args(
-        "sidebar.proposal_from",
-        &HashMap::from([("agent".to_owned(), agent.to_owned())]),
-    )
-}
-
-fn chat_row_height(compact: bool) -> f32 {
-    if compact { 32. } else { ROW_HEIGHT }
-}
 const ROW_MORE_TOP: f32 = 6.;
 const ROW_MORE_RIGHT: f32 = 6.;
 const PROPOSAL_DOT_SIZE: f32 = 8.;
@@ -97,6 +87,17 @@ const NEW_CHAT_BUTTON_SIZE: f32 = 32.;
 const NOTIFICATION_ICON_SIZE: f32 = 13.;
 const MENTION_ICON_SIZE: f32 = 15.;
 const IMPORTANCE_MARKER_SIZE: f32 = 16.;
+
+fn proposal_label(agent: &str) -> String {
+    tr_args(
+        "sidebar.proposal_from",
+        &HashMap::from([("agent".to_owned(), agent.to_owned())]),
+    )
+}
+
+fn chat_row_height(compact: bool) -> f32 {
+    if compact { 32. } else { ROW_HEIGHT }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
@@ -1045,16 +1046,6 @@ impl SidebarView {
             })
             .group_hover(row_group.clone(), |time| time.invisible())
             .child(item.time_label.clone());
-        let tooltip = compact
-            .then(|| match (proposal_agent, local_preview) {
-                (Some(agent), _) => Some(proposal_label(agent)),
-                (_, Some(LocalPreview::Draft(text))) => {
-                    Some(format!("{} {text}", tr("sidebar.draft_prefix")))
-                }
-                (_, Some(LocalPreview::NotSent)) => Some(tr("sidebar.not_sent")),
-                _ => preview_text(&item.preview).map(|(text, _)| text),
-            })
-            .flatten();
         let marker = match proposal_agent {
             Some(_) => Some(
                 div()
@@ -1207,9 +1198,6 @@ impl SidebarView {
             })
             .child(avatar)
             .child(lines)
-            .when_some(tooltip, |row, text| {
-                row.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
-            })
             .child(more_button)
             .on_hover(move |hovered, _, cx| {
                 if *hovered {
