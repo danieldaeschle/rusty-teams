@@ -248,13 +248,14 @@ fn channel_toasts(account: &NotificationAccountSettings, incoming: &Incoming) ->
 
 fn account_toasts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
     if matches!(incoming.kind, ChatKind::Channel { .. }) {
+        let group_banner = group_mention_alert(account, incoming.signals).shows_banner();
         return if incoming.mentions_me {
-            account.personal_mentions.shows_banner()
+            account.personal_mentions.shows_banner() || group_banner
         } else {
             account.preset != NotificationPreset::MentionsAndReplies
                 || incoming.signals.in_my_thread
                 || incoming.signals.mentions_other_group
-                || group_mention_alert(account, incoming.signals).shows_banner()
+                || group_banner
         };
     }
     let chat = incoming.chat;
@@ -727,6 +728,12 @@ mod tests {
         let team_feed = with_account(|account| account.team_mentions = ActivityAlert::OnlyFeed);
         assert!(channel_alerts(&team_feed.account, &feed_mention_reply));
         assert!(!decide(&team_feed, &feed_mention_reply, Environment::default()).toast);
+        let mut me_and_team = channel_with(ChannelNotificationLevel::Off, false);
+        me_and_team.mentions_me = true;
+        me_and_team.signals.mentions_team = true;
+        let personal_feed =
+            with_account(|account| account.personal_mentions = ActivityAlert::OnlyFeed);
+        assert!(decide(&personal_feed, &me_and_team, Environment::default()).toast);
         let mut team_only = channel_with(ChannelNotificationLevel::Off, false);
         team_only.signals.mentions_team = true;
         let channel_off = with_account(|account| account.channel_mentions = ActivityAlert::Off);
