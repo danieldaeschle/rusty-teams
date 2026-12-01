@@ -28,6 +28,8 @@ const DEFAULT_CONCURRENCY: usize = 6;
 pub struct SessionConfig {
     pub refresh_margin: Duration,
     pub token_wait: Duration,
+    /// After a wait for a scope's token times out, further requests for it fail without waiting for this long.
+    pub token_cooldown: Duration,
     pub token_poll: Duration,
     pub evaluate_timeout: Duration,
     pub max_throttle_retries: usize,
@@ -42,6 +44,7 @@ impl Default for SessionConfig {
         SessionConfig {
             refresh_margin: Duration::from_secs(120),
             token_wait: Duration::from_secs(60),
+            token_cooldown: Duration::from_secs(180),
             token_poll: Duration::from_secs(3),
             evaluate_timeout: Duration::from_secs(60),
             max_throttle_retries: 3,
@@ -76,6 +79,10 @@ pub struct Session {
     pub(crate) config: SessionConfig,
     tabs: Arc<HashMap<App, Mutex<Option<TabControl>>>>,
     force_refresh: Arc<AtomicBool>,
+    /// Scope -> end of the cooldown after a token wait that found nothing.
+    no_token_until: Arc<std::sync::Mutex<HashMap<String, Instant>>>,
+    /// Scope -> lock held by the one caller that reloads and waits for its token.
+    token_waits: Arc<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     native: Option<Arc<NativeHttp>>,
     tenant: Option<Arc<str>>,
 }
@@ -106,6 +113,8 @@ impl Session {
                     .collect(),
             ),
             force_refresh: Arc::new(AtomicBool::new(false)),
+            no_token_until: Arc::default(),
+            token_waits: Arc::default(),
         })
     }
 
@@ -115,6 +124,8 @@ impl Session {
         Session {
             native: native_http(&self.config),
             force_refresh: Arc::new(AtomicBool::new(false)),
+            no_token_until: Arc::default(),
+            token_waits: Arc::default(),
             tenant: Some(tenant_id.to_ascii_lowercase().into()),
             ..self.clone()
         }
@@ -235,6 +246,19 @@ impl Session {
         requests: &[&Request],
         scope: &Scope,
     ) -> Result<Vec<ApiResponse>> {
+        let results = self.find_token_and_run(requests, scope).await?;
+        self.no_token_until
+            .lock()
+            .unwrap()
+            .remove(&scope.to_string());
+        Ok(results)
+    }
+
+    async fn find_token_and_run(
+        &self,
+        requests: &[&Request],
+        scope: &Scope,
+    ) -> Result<Vec<ApiResponse>> {
         if let Some(native) = &self.native
             && let Some(results) = native
                 .run(
@@ -263,14 +287,47 @@ impl Session {
                 .as_deref()
                 .is_some_and(crate::error::is_refusal);
         if !refused_guest {
-            self.reload_all().await;
-            let deadline = Instant::now() + self.config.token_wait;
-            while Instant::now() < deadline {
-                sleep(self.config.token_poll).await;
-                self.drop_all().await;
-                if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await? {
-                    return Ok(results);
+            // One caller per scope reloads and waits; the rest queue here, then see its result or the cooldown.
+            let turn = self
+                .token_waits
+                .lock()
+                .unwrap()
+                .entry(scope.to_string())
+                .or_default()
+                .clone();
+            let _turn = match turn.try_lock() {
+                Ok(turn) => turn,
+                Err(_) => {
+                    let turn = turn.lock().await;
+                    // The caller ahead of us may have found the token.
+                    if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await?
+                    {
+                        return Ok(results);
+                    }
+                    turn
                 }
+            };
+            let cooling_down = self
+                .no_token_until
+                .lock()
+                .unwrap()
+                .get(&scope.to_string())
+                .is_some_and(|until| Instant::now() < *until);
+            if !cooling_down {
+                self.reload_all().await;
+                let deadline = Instant::now() + self.config.token_wait;
+                while Instant::now() < deadline {
+                    sleep(self.config.token_poll).await;
+                    self.drop_all().await;
+                    if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await?
+                    {
+                        return Ok(results);
+                    }
+                }
+                self.no_token_until.lock().unwrap().insert(
+                    scope.to_string(),
+                    Instant::now() + self.config.token_cooldown,
+                );
             }
         }
         let diagnosis = self.transport.diagnose().await?;
