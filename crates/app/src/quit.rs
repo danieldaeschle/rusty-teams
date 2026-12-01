@@ -241,10 +241,11 @@ pub fn request(from: QuitFrom, cx: &mut App) {
 }
 
 fn request_now(from: QuitFrom, cx: &mut App) {
-    // The question went away without an answer: end it like Cancel, which also
-    // answers a quit macOS waits for. This request then asks afresh.
+    // The question went away without an answer: drop it and ask afresh. A quit macOS
+    // waits for now belongs to this request (`settle` answered the gone question's own
+    // when its window closed), so it is not answered here.
     if phase(cx) == Phase::Asking && question(cx) == Question::Gone {
-        cancel(cx);
+        set_phase(Phase::Idle, cx);
     }
     match current_step(cx) {
         Step::QuitNow => quit_now(cx),
@@ -351,7 +352,10 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
                 .primary()
                 .label(tr("common.cancel"))
                 .on_click(|_, window, cx| {
-                    cancel(cx);
+                    // A log out may have started the hang-up meanwhile: it answers.
+                    if phase(cx) == Phase::Asking {
+                        cancel(cx);
+                    }
                     window.close_dialog(cx);
                 }),
         )
@@ -360,6 +364,11 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
                 .danger()
                 .label(tr("quit.hang_up_and_quit"))
                 .on_click(move |_, window, cx| {
+                    // A log out may have started the hang-up meanwhile: it quits.
+                    if phase(cx) != Phase::Asking {
+                        window.close_dialog(cx);
+                        return;
+                    }
                     accepted.accept(&state.read(cx).store);
                     set_phase(Phase::HangingUp, cx);
                     window.close_dialog(cx);
