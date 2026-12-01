@@ -516,6 +516,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let update = self.with_known_names(update);
+        if let CallUpdate::Cameras(cameras) = &update {
+            self.adopt_camera_list(cameras);
+        }
         if self.is_held_call(call_id) {
             self.apply_held_call_update(update, cx);
             return;
@@ -768,6 +771,22 @@ impl AppState {
             call.model.camera = choice.clone();
         }
         self.send_call_command(CallCommand::SelectCamera(choice));
+    }
+
+    /// A camera saved as a list index ("1") is saved again as the stable key
+    /// of the camera at that index, so the pickers find it. Runs once: the
+    /// stable key is then in the list.
+    pub fn adopt_camera_list(&mut self, cameras: &[calling::CameraDevice]) -> Option<DeviceChoice> {
+        let migrated = calling::camera::migrated_camera_choice(&self.call_camera, cameras)?;
+        let _ = self.store.set_meta(CAMERA_META_KEY, device_meta(&migrated));
+        self.call_camera = migrated.clone();
+        if let Some(launcher) = &self.call_launcher {
+            launcher.set_default_camera(migrated.clone());
+        }
+        if let Some(call) = self.call.as_mut() {
+            call.model.camera = migrated.clone();
+        }
+        Some(migrated)
     }
 
     pub fn start_call_share(&mut self, source: ShareSource, _cx: &mut Context<Self>) {
@@ -1789,6 +1808,38 @@ mod tests {
             load_input(&store),
             DeviceChoice::Device("unplugged-mic".into())
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_old_camera_index_is_saved_as_the_stable_key_once_the_list_is_known(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, _control) = app_with_commands(cx, live_meeting(false), None);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.select_call_camera(DeviceChoice::Device("1".into()), cx)
+            })
+        });
+        let cameras = [
+            calling::CameraDevice {
+                key: "BUILT-IN-UID".into(),
+                name: "Built-in".into(),
+            },
+            calling::CameraDevice {
+                key: "OBS-UID".into(),
+                name: "OBS Virtual Camera".into(),
+            },
+        ];
+        let migrated = cx.update(|cx| app.update(cx, |state, _| state.adopt_camera_list(&cameras)));
+        assert_eq!(migrated, Some(DeviceChoice::Device("OBS-UID".into())));
+        assert_eq!(load_camera(&store), DeviceChoice::Device("OBS-UID".into()));
+        assert_eq!(
+            cx.update(|cx| app.read(cx).call_camera.clone()),
+            DeviceChoice::Device("OBS-UID".into())
+        );
+        let again = cx.update(|cx| app.update(cx, |state, _| state.adopt_camera_list(&cameras)));
+        assert_eq!(again, None, "the migration runs once");
     }
 
     #[gpui_kit::test]

@@ -379,21 +379,7 @@ pub(super) async fn on_command(
         }
         Some(CallCommand::SelectCamera(choice)) => {
             s.camera_choice = choice;
-            if s.local_video.camera_previewing()
-                && let Err(error) = s.local_video.preview_camera(&s.camera_choice)
-            {
-                control.send(CallUpdate::Notice(notice_with_detail(
-                    CAMERA_START_NOTICE,
-                    error,
-                )));
-            } else if s.local_video.camera_on()
-                && let Err(error) = s.local_video.start_camera(&s.camera_choice)
-            {
-                control.send(CallUpdate::Notice(notice_with_detail(
-                    CAMERA_START_NOTICE,
-                    error,
-                )));
-            }
+            select_camera(&mut s.local_video, &s.camera_choice, control).await;
         }
         Some(CallCommand::SetVideoQuality(quality)) => {
             s.local_video.set_video_quality(quality);
