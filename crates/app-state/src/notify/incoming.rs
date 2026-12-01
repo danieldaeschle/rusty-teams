@@ -256,7 +256,7 @@ fn channel_signals(
     ChannelSignals {
         mentions_channel: group_kinds.contains(&GroupMentionKind::Channel),
         mentions_team: group_kinds.contains(&GroupMentionKind::Team),
-        mentions_tag: group_kinds
+        mentions_other_group: group_kinds
             .iter()
             .any(|kind| matches!(kind, GroupMentionKind::Tag | GroupMentionKind::Chat)),
         in_my_thread,
@@ -657,7 +657,9 @@ mod tests {
         );
         message.mentions_json = r#"[{"user_id":null,"name":"Team","target_id":"19:team","group":true,"group_kind":"team"}]"#.into();
         let signals = collect_one(message.clone(), &store).signals;
-        assert!(signals.mentions_team && !signals.mentions_channel && !signals.mentions_tag);
+        assert!(
+            signals.mentions_team && !signals.mentions_channel && !signals.mentions_other_group
+        );
         message.mentions_json = r#"[{"user_id":null,"name":"bot","target_id":"bot-1"}]"#.into();
         assert!(!collect_one(message, &store).signals.mentions_channel);
     }

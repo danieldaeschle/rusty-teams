@@ -113,7 +113,7 @@ pub enum Preview {
 pub struct ChannelSignals {
     pub mentions_channel: bool,
     pub mentions_team: bool,
-    pub mentions_tag: bool,
+    pub mentions_other_group: bool,
     pub in_my_thread: bool,
     pub hidden: bool,
     pub is_reply: bool,
@@ -223,7 +223,7 @@ fn channel_alerts(account: &NotificationAccountSettings, incoming: &Incoming) ->
     if signals.hidden {
         return false;
     }
-    if signals.mentions_tag
+    if signals.mentions_other_group
         || signals.in_my_thread
         || group_mention_alert(account, signals) != ActivityAlert::Off
     {
@@ -239,7 +239,7 @@ fn channel_toasts(account: &NotificationAccountSettings, incoming: &Incoming) ->
         return true;
     }
     let signals = incoming.signals;
-    signals.mentions_tag
+    signals.mentions_other_group
         || signals.in_my_thread
         || group_mention_alert(account, signals).shows_banner()
         || signals.notifications.level == ChannelNotificationLevel::BannerAndFeed
@@ -252,7 +252,7 @@ fn account_toasts(account: &NotificationAccountSettings, incoming: &Incoming) ->
         } else {
             account.preset != NotificationPreset::MentionsAndReplies
                 || incoming.signals.in_my_thread
-                || incoming.signals.mentions_tag
+                || incoming.signals.mentions_other_group
                 || group_mention_alert(account, incoming.signals).shows_banner()
         };
     }
@@ -851,7 +851,7 @@ mod tests {
             |incoming| incoming.mentions_me = true,
             |incoming| incoming.signals.mentions_channel = true,
             |incoming| incoming.signals.mentions_team = true,
-            |incoming| incoming.signals.mentions_tag = true,
+            |incoming| incoming.signals.mentions_other_group = true,
             |incoming| incoming.signals.in_my_thread = true,
         ];
         for trigger in triggers {
