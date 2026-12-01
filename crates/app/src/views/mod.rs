@@ -19,6 +19,7 @@ pub mod call_end_view;
 pub mod call_extras;
 pub mod call_health;
 pub mod call_layouts;
+pub mod call_mic_meter;
 pub mod call_mini_window;
 pub mod call_notice;
 pub mod call_organizer;

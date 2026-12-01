@@ -289,6 +289,8 @@ pub struct CallModel {
     pub output: DeviceChoice,
     pub devices: DeviceLists,
     pub local_speaking: bool,
+    /// Lit segments of the microphone level row, 0..=`mic_meter::SEGMENTS`.
+    pub mic_level: u8,
     pub remote_speaking: bool,
     pub speaking_mris: Vec<String>,
     pub connected_since: Option<Instant>,
@@ -360,6 +362,7 @@ impl CallModel {
             output: DeviceChoice::SystemDefault,
             devices: DeviceLists::default(),
             local_speaking: false,
+            mic_level: 0,
             remote_speaking: false,
             speaking_mris: Vec::new(),
             connected_since: None,
@@ -475,11 +478,22 @@ impl CallModel {
                 self.muted = muted;
                 if muted {
                     self.local_speaking = false;
+                    self.mic_level = 0;
                     self.local_detector.reset();
                 }
             }
             CallUpdate::Levels { local, remote } => {
                 self.local_speaking = !self.muted && self.local_detector.update(local);
+                // Nobody hears the microphone while muted, on hold or
+                // reconnecting, so the row stays dark although levels come.
+                let sending = !self.muted
+                    && self.hold == HoldState::Active
+                    && matches!(self.state, CallState::Connected { .. });
+                self.mic_level = if sending {
+                    crate::mic_meter::segments(local)
+                } else {
+                    0
+                };
                 self.remote_speaking = self.remote_detector.update(remote);
             }
             CallUpdate::Devices(devices) => self.devices = devices,
@@ -618,6 +632,7 @@ impl CallModel {
 
     fn silence(&mut self) {
         self.local_speaking = false;
+        self.mic_level = 0;
         self.remote_speaking = false;
         self.speaking_mris.clear();
         self.local_detector.reset();
@@ -1419,6 +1434,50 @@ mod tests {
             remote: 0.0,
         });
         assert!(model.local_speaking);
+    }
+
+    #[test]
+    fn the_mic_level_follows_the_local_level_and_drops_on_mute() {
+        let mut model = connected_model();
+        model.apply(CallUpdate::Levels {
+            local: 0.1,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, crate::mic_meter::segments(0.1));
+        assert!(model.mic_level > 0);
+        model.apply(CallUpdate::Muted(true));
+        assert_eq!(model.mic_level, 0);
+        model.apply(CallUpdate::Levels {
+            local: 0.1,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, 0);
+        model.apply(CallUpdate::Muted(false));
+        model.apply(CallUpdate::Levels {
+            local: 1.0,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, crate::mic_meter::SEGMENTS);
+        model.apply(CallUpdate::State(CallState::Reconnecting {
+            since: Instant::now(),
+        }));
+        assert_eq!(model.mic_level, 0);
+        model.apply(CallUpdate::Levels {
+            local: 1.0,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, 0, "no level while reconnecting");
+    }
+
+    #[test]
+    fn the_mic_level_stays_dark_on_hold() {
+        let mut model = connected_model();
+        model.hold = HoldState::Local;
+        model.apply(CallUpdate::Levels {
+            local: 1.0,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, 0);
     }
 
     #[test]

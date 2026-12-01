@@ -25,6 +25,7 @@ use super::call_extras::{
 };
 use super::call_health::{health_banner, health_indicator};
 use super::call_layouts::stage_region;
+use super::call_mic_meter::{MicLevelMeter, mic_level_item};
 use super::call_organizer::{
     camera_menu_button, captions_hint_chip, captions_overlay, lobby_banner, more_button, pin_chip,
     spotlight_chip, with_tile_menu,
@@ -1065,6 +1066,7 @@ fn devices_menu(
     app: &Entity<AppState>,
     model: &CallModel,
     mic: MicSettings,
+    meter: Entity<MicLevelMeter>,
 ) -> PopupMenu {
     if model.audio_off {
         return popup.item(PopupMenuItem::new(AUDIO_OFF_HINT).disabled(true));
@@ -1094,6 +1096,7 @@ fn devices_menu(
         for item in inputs {
             popup = popup.item(item);
         }
+        popup = popup.item(mic_level_item(meter));
     }
     popup = popup
         .separator()
@@ -1132,10 +1135,13 @@ fn mic_menu_button(
 ) -> impl IntoElement {
     let app = app.clone();
     let model = model.clone();
-    split_chevron("call-mic-menu", "call-mic-menu-face")
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            devices_menu(popup, &app, &model, mic)
-        })
+    split_chevron("call-mic-menu", "call-mic-menu-face").dropdown_menu_with_anchor(
+        Anchor::TopRight,
+        move |popup, _, cx| {
+            let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
+            devices_menu(popup, &app, &model, mic, meter)
+        },
+    )
 }
 
 pub(super) fn person_tile(
