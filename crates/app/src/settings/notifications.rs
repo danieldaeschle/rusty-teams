@@ -152,6 +152,20 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             account.preset,
             ChatSettingChange::Preset,
         ))
+        .child(account_select(
+            app,
+            ("settings-team-mentions", "Team @mentions", ""),
+            &ACTIVITY_OR_OFF,
+            account.team_mentions,
+            ChatSettingChange::TeamMentions,
+        ))
+        .child(account_select(
+            app,
+            ("settings-channel-mentions", "Channel @mentions", ""),
+            &ACTIVITY_OR_OFF,
+            account.channel_mentions,
+            ChatSettingChange::ChannelMentions,
+        ))
         .child(caption("CHAT"))
         .child(account_select(
             app,

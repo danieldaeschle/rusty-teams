@@ -23,6 +23,8 @@ const CHAT_MESSAGES_FIELD: &str = "Chat";
 const PERSONAL_MENTIONS_FIELD: &str = "MentionInChat_Person_v2";
 const EVERYONE_MENTIONS_FIELD: &str = "MentionInChat_Everyone";
 const LIKES_FIELD: &str = "LikeInChat_v2";
+const CHANNEL_MENTIONS_FIELD: &str = "Mention_Channel";
+const TEAM_MENTIONS_FIELD: &str = "Mention_Team";
 const ACCOUNT_KEYS: [&str; 4] = [
     READ_RECEIPTS_KEY,
     MESSAGE_DENSITY_KEY,
@@ -205,6 +207,8 @@ pub struct NotificationAccountSettings {
     pub chat_messages: ActivityAlert,
     pub personal_mentions: ActivityAlert,
     pub everyone_mentions: ActivityAlert,
+    pub channel_mentions: ActivityAlert,
+    pub team_mentions: ActivityAlert,
     pub likes: ActivityAlert,
     pub show_preview: bool,
     pub meeting_chats: MeetingChatNotifications,
@@ -217,6 +221,8 @@ impl Default for NotificationAccountSettings {
             chat_messages: ActivityAlert::OnlyBanner,
             personal_mentions: ActivityAlert::BannerAndFeed,
             everyone_mentions: ActivityAlert::BannerAndFeed,
+            channel_mentions: ActivityAlert::BannerAndFeed,
+            team_mentions: ActivityAlert::BannerAndFeed,
             likes: ActivityAlert::BannerAndFeed,
             show_preview: true,
             meeting_chats: MeetingChatNotifications::default(),
@@ -255,6 +261,8 @@ pub enum ChatSettingChange {
     ChatMessages(ActivityAlert),
     PersonalMentions(ActivityAlert),
     EveryoneMentions(ActivityAlert),
+    ChannelMentions(ActivityAlert),
+    TeamMentions(ActivityAlert),
     Likes(ActivityAlert),
     ShowPreview(bool),
     MeetingChats(MeetingChatNotifications),
@@ -417,6 +425,12 @@ fn notification_settings(personal: &Map<String, Value>) -> NotificationAccountSe
             EVERYONE_MENTIONS_FIELD,
             defaults.everyone_mentions,
         ),
+        channel_mentions: activity_alert(
+            personal,
+            CHANNEL_MENTIONS_FIELD,
+            defaults.channel_mentions,
+        ),
+        team_mentions: activity_alert(personal, TEAM_MENTIONS_FIELD, defaults.team_mentions),
         likes: activity_alert(personal, LIKES_FIELD, defaults.likes),
         show_preview: text_at(personal, &[TOAST_SETTINGS, SHOW_PREVIEW_FIELD])
             .map_or(defaults.show_preview, |value| value != "Off"),
@@ -468,6 +482,10 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
         ChatSettingChange::EveryoneMentions(alert) => {
             set_alert(personal, EVERYONE_MENTIONS_FIELD, alert)
         }
+        ChatSettingChange::ChannelMentions(alert) => {
+            set_alert(personal, CHANNEL_MENTIONS_FIELD, alert)
+        }
+        ChatSettingChange::TeamMentions(alert) => set_alert(personal, TEAM_MENTIONS_FIELD, alert),
         ChatSettingChange::Likes(alert) => set_alert(personal, LIKES_FIELD, alert),
         ChatSettingChange::ShowPreview(shown) => set_field(
             personal,
@@ -570,8 +588,8 @@ mod tests {
         let personal = json!({
             "messagingSettings": {"upArrowKeyBehavior": "STAY_IN_COMPOSE"},
             "selectedPreset": 2,
-            "toastSettings": {"Chat": false, "MentionInChat_Person_v2": false, "LikeInChat_v2": true, "ShowPreviewInToasts": "Off"},
-            "activityGenerationSettings": {"MentionInChat_Person_v2": true, "LikeInChat_v2": false, "MentionInChat_Everyone": false},
+            "toastSettings": {"Chat": false, "MentionInChat_Person_v2": false, "LikeInChat_v2": true, "ShowPreviewInToasts": "Off", "Mention_Team": false, "Mention_Channel": true},
+            "activityGenerationSettings": {"MentionInChat_Person_v2": true, "LikeInChat_v2": false, "MentionInChat_Everyone": false, "Mention_Team": true, "Mention_Channel": true},
             "chatSettings": {"meetingChatNotification": "MeetingsUserIsInvitedTo"},
         });
         let document = ChatSettingsDocument::from_properties(&json!({
@@ -592,6 +610,8 @@ mod tests {
         assert_eq!(notifications.personal_mentions, ActivityAlert::OnlyFeed);
         assert_eq!(notifications.likes, ActivityAlert::OnlyBanner);
         assert_eq!(notifications.everyone_mentions, ActivityAlert::OnlyBanner);
+        assert_eq!(notifications.team_mentions, ActivityAlert::OnlyFeed);
+        assert_eq!(notifications.channel_mentions, ActivityAlert::BannerAndFeed);
         assert!(!notifications.show_preview);
         assert_eq!(
             notifications.meeting_chats,
@@ -686,6 +706,25 @@ mod tests {
         assert_eq!(notifications.chat_messages, ActivityAlert::Off);
         assert_eq!(notifications.personal_mentions, ActivityAlert::OnlyFeed);
         assert_eq!(notifications.likes, ActivityAlert::BannerAndFeed);
+    }
+
+    #[test]
+    fn team_and_channel_mentions_write_their_teams_keys() {
+        let mut document = ChatSettingsDocument::default();
+        document.apply(ChatSettingChange::TeamMentions(ActivityAlert::OnlyFeed));
+        let (_, value) = document.apply(ChatSettingChange::ChannelMentions(ActivityAlert::Off));
+        let personal = parsed(value.as_str().unwrap());
+        assert_eq!(
+            personal["toastSettings"],
+            json!({"Mention_Team": false, "Mention_Channel": false})
+        );
+        assert_eq!(
+            personal["activityGenerationSettings"],
+            json!({"Mention_Team": true, "Mention_Channel": false})
+        );
+        let notifications = document.settings().notifications;
+        assert_eq!(notifications.team_mentions, ActivityAlert::OnlyFeed);
+        assert_eq!(notifications.channel_mentions, ActivityAlert::Off);
     }
 
     #[test]

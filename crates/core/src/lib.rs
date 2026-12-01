@@ -193,11 +193,12 @@ pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{CODE_BLOCK_ITEMTYPE, FontSize, Span, html_to_spans};
 pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};
 pub use stored::{
-    AttachmentInfo, FileCard, FileKind, ImageKind, ImageRef, MentionInfo, PROFILE_LINK_PREFIX,
-    QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards, attachments, can_delete, can_edit,
-    card_texts, copy_text, files, images, linked_message_spans, linked_message_spans_with,
-    mentions, mentions_whole_chat, message_quote, message_spans, quote_html, quotes,
-    reaction_summaries, reactions, readable_text, translated_spans, user_mention_inputs,
+    AttachmentInfo, FileCard, FileKind, GroupMentionKind, ImageKind, ImageRef, MentionInfo,
+    PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards, attachments,
+    can_delete, can_edit, card_texts, copy_text, files, images, linked_message_spans,
+    linked_message_spans_with, mentions, mentions_whole_chat, message_quote, message_spans,
+    quote_html, quotes, reaction_summaries, reactions, readable_text, translated_spans,
+    user_mention_inputs,
 };
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};
