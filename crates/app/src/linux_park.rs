@@ -101,6 +101,7 @@ impl ParkClock {
     }
 
     /// Counts parks that did not land. False once parking should stop for this session.
+    /// An inconclusive attempt is not passed here, so it neither adds to nor clears the count.
     fn keep_parking_after(&self, landed: bool) -> bool {
         if landed {
             self.failures.store(0, Ordering::SeqCst);
@@ -145,7 +146,10 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
                     log::info!("Teams tab parked");
                     true
                 }
-                Attempt::Failed => false,
+                Attempt::Failed => {
+                    log::debug!("the Teams tab did not reach the park page");
+                    false
+                }
             };
             if !clock.keep_parking_after(landed) {
                 log::warn!(
@@ -217,11 +221,11 @@ where
         if clock.used_since(attempt) {
             return Attempt::Inconclusive;
         }
-        if let Some(tabs) = read_tabs().await {
-            if teams_tab(&tabs).is_some_and(|tab| tab.parked) {
-                return Attempt::Landed;
-            }
-            seen_unparked = true;
+        // a list without a Teams tab means the tab went away, that is no failed park
+        match read_tabs().await.as_deref().and_then(teams_tab) {
+            Some(tab) if tab.parked => return Attempt::Landed,
+            Some(_) => seen_unparked = true,
+            None => {}
         }
     }
     if seen_unparked {
@@ -378,6 +382,17 @@ mod tests {
         let clock = ParkClock::new();
         let attempt = clock.mark_use();
         let read = || async { None };
+        assert_eq!(
+            landed(read, &clock, attempt, FAST).await,
+            Attempt::Inconclusive
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tab_that_went_away_says_nothing() {
+        let clock = ParkClock::new();
+        let attempt = clock.mark_use();
+        let read = || async { Some(Vec::new()) };
         assert_eq!(
             landed(read, &clock, attempt, FAST).await,
             Attempt::Inconclusive
