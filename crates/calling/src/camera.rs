@@ -212,6 +212,16 @@ struct V4l2Capability {
     reserved: [u32; 3],
 }
 
+/// The camera "Default camera" opens: the one macOS prefers, matched by its
+/// unique id (`misc` on macOS), else the first listed camera.
+#[cfg(not(windows))]
+fn default_camera_index(infos: Vec<nokhwa::utils::CameraInfo>) -> CameraIndex {
+    let ids: Vec<String> = infos.iter().map(nokhwa::utils::CameraInfo::misc).collect();
+    crate::camera_default::default_position(&ids, &crate::camera_default::preferred_ids())
+        .and_then(|position| infos.get(position))
+        .map_or(CameraIndex::Index(0), |info| info.index().clone())
+}
+
 fn resolve_camera(choice: &DeviceChoice) -> (CameraIndex, String) {
     #[cfg(windows)]
     {
@@ -271,10 +281,7 @@ fn resolve_camera(choice: &DeviceChoice) -> (CameraIndex, String) {
     #[cfg(not(windows))]
     {
         let index = match choice {
-            DeviceChoice::SystemDefault => query_camera_infos()
-                .first()
-                .map(|info| info.index().clone())
-                .unwrap_or(CameraIndex::Index(0)),
+            DeviceChoice::SystemDefault => default_camera_index(query_camera_infos()),
             DeviceChoice::Device(key) => key
                 .parse()
                 .map_or_else(|_| CameraIndex::String(key.clone()), CameraIndex::Index),
@@ -845,6 +852,10 @@ mod tests {
     #[test]
     fn system_default_uses_the_first_remaining_capture_node() {
         assert_eq!(first_listed_index(&[(0, Some(false)), (1, Some(true))]), 1);
+        // macOS opens the camera macOS prefers instead (camera_default).
+        if cfg!(target_os = "macos") {
+            return;
+        }
         let (index, _) = resolve_camera(&DeviceChoice::SystemDefault);
         let expected = list_cameras()
             .first()
