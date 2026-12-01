@@ -2,16 +2,17 @@ use std::time::{Duration, Instant};
 
 use calling::camera::{DEFAULT_CAMERA_LABEL, list_cameras};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
-use calling::{
-    CameraEffects, DeviceChoice, DeviceEntry, MicSettings, NoiseSuppression, camera_entries,
-};
+use calling::{CameraEffects, DeviceChoice, DeviceEntry, MicSettings, camera_entries};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::rows::{Choice, caption, control_row, row, select, text_button, toggle_row};
+use super::rows::{
+    Choice, caption, control_row, locked_toggle_row, row, select, text_button, toggle_row,
+};
 use crate::app_state::AppState;
 use crate::call::{BackgroundPick, CameraPreview, preview_backgrounds};
+use crate::i18n::tr;
 use crate::theme;
 use crate::views::prejoin_view::demo_devices;
 
@@ -22,6 +23,7 @@ const PREVIEW_RADIUS: f32 = 10.;
 const SOFT_FOCUS_LEVELS: [(&str, u8); 3] = [("Low", 25), ("Medium", 50), ("High", 75)];
 const CAMERA_IN_USE: &str = "Camera is in use by the call";
 const DEFAULT_DEVICE_LABEL: &str = "Default device";
+const DISABLED_OPACITY: f32 = 0.4;
 
 struct Effect {
     id: &'static str,
@@ -269,23 +271,6 @@ impl DevicesView {
         );
         let speaker_label = label_of(&outputs, &output, DEFAULT_DEVICE_LABEL);
         let microphone_label = label_of(&inputs, &input, DEFAULT_DEVICE_LABEL);
-        let noise_choices = NoiseSuppression::ALL
-            .iter()
-            .map(|level| {
-                let (view, level) = (view.clone(), *level);
-                Choice::new(level.label(), level == mic.noise_suppression, move |cx| {
-                    view.update(cx, |view, cx| {
-                        view.set_mic(
-                            MicSettings {
-                                noise_suppression: level,
-                                ..mic
-                            },
-                            cx,
-                        )
-                    })
-                })
-            })
-            .collect();
         let music_view = view.clone();
         let call_app = self.app.clone();
         vec![
@@ -311,24 +296,11 @@ impl DevicesView {
                 ),
             )
             .into_any_element(),
-            control_row(
-                "Noise suppression",
-                if mic.music_mode {
-                    "Off while music mode is on"
-                } else {
-                    "Echo, hum and background noise"
-                },
-                select(
-                    "noise-suppression-select",
-                    mic.noise_suppression.label(),
-                    mic.music_mode,
-                    noise_choices,
-                ),
-            )
-            .into_any_element(),
+            self.auto_gain_row(mic, cx).into_any_element(),
+            self.noise_suppression_row(mic, cx).into_any_element(),
             toggle_row(
                 "music-mode-row",
-                "Music mode",
+                tr("calls.chrome.music_mode"),
                 "Keeps echo cancellation, turns off the rest",
                 theme::text_muted(),
                 mic.music_mode,
@@ -354,6 +326,64 @@ impl DevicesView {
             )
             .into_any_element(),
         ]
+    }
+
+    fn auto_gain_row(&self, mic: MicSettings, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.mic_switch_row(
+            (
+                "settings-auto-gain",
+                tr("settings.devices.auto_gain"),
+                String::new(),
+            ),
+            mic,
+            mic.auto_gain,
+            |mic| MicSettings {
+                auto_gain: !mic.auto_gain,
+                ..mic
+            },
+            cx,
+        )
+    }
+
+    fn noise_suppression_row(&self, mic: MicSettings, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.mic_switch_row(
+            (
+                "settings-noise-suppression",
+                tr("settings.devices.noise_suppression"),
+                tr("settings.devices.noise_suppression_detail"),
+            ),
+            mic,
+            mic.noise_suppression,
+            |mic| MicSettings {
+                noise_suppression: !mic.noise_suppression,
+                ..mic
+            },
+            cx,
+        )
+    }
+
+    /// A mic processing switch; music mode turns processing off, so the row is locked then.
+    fn mic_switch_row(
+        &self,
+        (id, title, detail): (&'static str, String, String),
+        mic: MicSettings,
+        on: bool,
+        flip: fn(MicSettings) -> MicSettings,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        if mic.music_mode {
+            return locked_toggle_row(
+                id,
+                title,
+                tr("settings.devices.off_in_music_mode"),
+                theme::text_muted(),
+                false,
+            )
+            .opacity(DISABLED_OPACITY);
+        }
+        let view = cx.entity();
+        toggle_row(id, title, detail, theme::text_muted(), on)
+            .on_click(move |_, _, cx| view.update(cx, |view, cx| view.set_mic(flip(mic), cx)))
     }
 
     fn camera_block(&self, cx: &mut Context<Self>) -> Div {

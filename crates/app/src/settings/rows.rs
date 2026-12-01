@@ -23,6 +23,8 @@ const BUTTON_HEIGHT: f32 = 32.;
 const BUTTON_RADIUS: f32 = 8.;
 const SCROLL_MENU_AFTER: usize = 10;
 const MENU_MAX_HEIGHT: f32 = 320.;
+const RADIO_SIZE: f32 = 16.;
+const RADIO_DOT_SIZE: f32 = 8.;
 
 pub struct Choice {
     pub label: SharedString,
@@ -65,6 +67,30 @@ pub fn switch(on: bool) -> Div {
                 .rounded_full()
                 .bg(theme::text()),
         )
+}
+
+pub fn radio(selected: bool) -> Div {
+    div()
+        .size(px(RADIO_SIZE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if selected {
+            theme::accent()
+        } else {
+            theme::text_muted()
+        })
+        .when(selected, |radio| {
+            radio.child(
+                div()
+                    .size(px(RADIO_DOT_SIZE))
+                    .rounded_full()
+                    .bg(theme::accent()),
+            )
+        })
 }
 
 pub fn titled(
@@ -157,10 +183,21 @@ pub fn toggle_row(
     detail_color: Hsla,
     on: bool,
 ) -> Stateful<Div> {
-    row()
-        .id(id)
+    locked_toggle_row(id, title, detail, detail_color, on)
         .cursor_pointer()
         .hover(|row| row.bg(theme::popup_hover()))
+}
+
+/// A toggle row that cannot be clicked right now: no pointer cursor, no hover.
+pub fn locked_toggle_row(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    detail_color: Hsla,
+    on: bool,
+) -> Stateful<Div> {
+    row()
+        .id(id)
         .child(titled(title, detail, detail_color))
         .child(switch(on))
 }

@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::mic_chain::MicChain;
 use crate::mic_processing::{ApmConfig, MicSettings};
 use crate::mixer::mix_frames;
-use crate::pcm::SampleQueue;
+use crate::pcm::{Downmix, SampleQueue};
 use crate::sound_capture::{LoopbackKind, start_loopback, start_microphone};
 use crate::wav_dump::StageDumps;
 use crate::win_timer::HighResSleep;
@@ -50,6 +50,7 @@ pub struct SoftwareAudioPlan {
     pub processing: ApmConfig,
     pub ml_noise: bool,
     pub computer_sound: bool,
+    pub music_mode: bool,
 }
 
 struct Feeder {
@@ -142,7 +143,19 @@ impl SoftwareAudioPlan {
             processing: mic.apm_config(),
             ml_noise: mic.ml_noise_suppression(),
             computer_sound: sharing_sound,
+            music_mode: mic.music_mode,
         })
+    }
+
+    /// Music mode keeps every input channel, like stereo instruments; otherwise the cpal capture
+    /// drops silent inputs. The WASAPI communications capture on Windows opens mono and ignores
+    /// this.
+    pub fn downmix(self) -> Downmix {
+        if self.music_mode {
+            Downmix::Average
+        } else {
+            Downmix::Speech
+        }
     }
 }
 
@@ -177,46 +190,51 @@ impl SoftwareAudio {
                 label,
             } = crate::devices::input_for_capture(factory, input);
             let input = &input;
-            let microphone =
-                match start_microphone(input, label.as_deref(), microphone_queue.clone()) {
-                    Ok(started) => {
-                        microphone_source = Some(started.source);
-                        captures.push(started.capture);
-                        FrameSource::Captured(microphone_queue)
+            let microphone = match start_microphone(
+                input,
+                label.as_deref(),
+                microphone_queue.clone(),
+                plan.downmix(),
+            ) {
+                Ok(started) => {
+                    microphone_source = Some(started.source);
+                    captures.push(started.capture);
+                    FrameSource::Captured(microphone_queue)
+                }
+                Err(error) => {
+                    if !plan.computer_sound {
+                        return Err(error);
                     }
-                    Err(error) => {
-                        if !plan.computer_sound {
-                            return Err(error);
+                    let fallback_queue = SampleQueue::default();
+                    let fallback = (input != &DeviceChoice::SystemDefault)
+                        .then(|| {
+                            start_microphone(
+                                &DeviceChoice::SystemDefault,
+                                None,
+                                fallback_queue.clone(),
+                                plan.downmix(),
+                            )
+                            .ok()
+                        })
+                        .flatten();
+                    match fallback {
+                        Some(started) => {
+                            microphone_notice = Some(DEFAULT_MICROPHONE_NOTICE);
+                            microphone_source =
+                                Some(format!("{}, picked one failed: {error}", started.source));
+                            captures.push(started.capture);
+                            FrameSource::Captured(fallback_queue)
                         }
-                        let fallback_queue = SampleQueue::default();
-                        let fallback = (input != &DeviceChoice::SystemDefault)
-                            .then(|| {
-                                start_microphone(
-                                    &DeviceChoice::SystemDefault,
-                                    None,
-                                    fallback_queue.clone(),
-                                )
-                                .ok()
-                            })
-                            .flatten();
-                        match fallback {
-                            Some(started) => {
-                                microphone_notice = Some(DEFAULT_MICROPHONE_NOTICE);
-                                microphone_source =
-                                    Some(format!("{}, picked one failed: {error}", started.source));
-                                captures.push(started.capture);
-                                FrameSource::Captured(fallback_queue)
-                            }
-                            None => {
-                                microphone_notice = Some(NO_MICROPHONE_NOTICE);
-                                warning.get_or_insert(format!(
-                                    "microphone not captured while sharing sound: {error}"
-                                ));
-                                FrameSource::Silence
-                            }
+                        None => {
+                            microphone_notice = Some(NO_MICROPHONE_NOTICE);
+                            warning.get_or_insert(format!(
+                                "microphone not captured while sharing sound: {error}"
+                            ));
+                            FrameSource::Silence
                         }
                     }
-                };
+                }
+            };
             (microphone, computer, loopback)
         } else {
             let microphone = if mode == AudioMode::Tone {
@@ -317,7 +335,6 @@ async fn wait_stopped(running: &AtomicBool) {
 mod tests {
     use super::*;
     use crate::devices::shared_factory;
-    use crate::mic_processing::NoiseSuppression;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn synthetic_sources_start_and_stop_cleanly() {
@@ -325,6 +342,7 @@ mod tests {
             processing: MicSettings::default().apm_config(),
             ml_noise: true,
             computer_sound: true,
+            music_mode: false,
         };
         let audio = SoftwareAudio::start(
             &shared_factory(),
@@ -343,71 +361,83 @@ mod tests {
         drop(audio);
     }
 
-    #[test]
-    fn default_settings_use_the_device_track_on_all_platforms() {
-        let default = MicSettings::default();
-        assert!(SoftwareAudioPlan::wanted_on(default, false, true).is_none());
-        let low = MicSettings {
-            noise_suppression: NoiseSuppression::Low,
-            music_mode: false,
-        };
-        assert!(SoftwareAudioPlan::wanted_on(low, false, true).is_none());
+    fn mic(auto_gain: bool, noise_suppression: bool, music_mode: bool) -> MicSettings {
+        MicSettings {
+            auto_gain,
+            noise_suppression,
+            music_mode,
+            ..MicSettings::default()
+        }
     }
 
     #[test]
-    fn the_plan_follows_sharing_and_the_mic_choice() {
-        let auto = MicSettings::default();
-        let off = MicSettings {
-            noise_suppression: NoiseSuppression::Off,
-            music_mode: false,
-        };
-        let low = MicSettings {
-            noise_suppression: NoiseSuppression::Low,
-            music_mode: false,
-        };
-        assert_eq!(SoftwareAudioPlan::wanted_on(low, false, true), None);
-        assert_eq!(SoftwareAudioPlan::wanted_on(off, false, false), None);
-        let mic_only = SoftwareAudioPlan::wanted_on(off, false, true).unwrap();
-        assert!(!mic_only.computer_sound && mic_only.processing.is_passthrough());
-        let sharing = SoftwareAudioPlan::wanted_on(auto, true, false).unwrap();
-        assert!(sharing.computer_sound && sharing.processing.echo_canceller);
-    }
-
-    #[test]
-    fn windows_uses_software_path_only_when_not_on_device_track() {
-        for noise_suppression in NoiseSuppression::ALL {
-            for music_mode in [false, true] {
-                let mic = MicSettings {
-                    noise_suppression,
-                    music_mode,
-                };
-                assert_eq!(
-                    SoftwareAudioPlan::wanted_on(mic, false, true).is_some(),
-                    !mic.uses_device_track()
-                );
-                assert!(SoftwareAudioPlan::wanted_on(mic, false, false).is_none());
+    fn every_combination_outside_music_mode_uses_the_device_track() {
+        for auto_gain in [false, true] {
+            for noise_suppression in [false, true] {
+                let mic = mic(auto_gain, noise_suppression, false);
+                assert!(SoftwareAudioPlan::wanted_on(mic, false, true).is_none());
             }
         }
     }
 
     #[test]
-    fn rnnoise_runs_in_the_software_path_only_for_auto() {
-        let ml_noise = |noise_suppression, music_mode| {
-            SoftwareAudioPlan::wanted_on(
-                MicSettings {
-                    noise_suppression,
-                    music_mode,
-                },
-                true,
-                true,
-            )
-            .unwrap()
-            .ml_noise
+    fn the_plan_follows_sharing_and_the_mic_choice() {
+        let auto = MicSettings::default();
+        let music = mic(true, true, true);
+        assert_eq!(SoftwareAudioPlan::wanted_on(music, false, false), None);
+        let mic_only = SoftwareAudioPlan::wanted_on(music, false, true).unwrap();
+        assert!(!mic_only.computer_sound && mic_only.processing.echo_canceller);
+        assert!(!mic_only.processing.gain_controller);
+        let sharing = SoftwareAudioPlan::wanted_on(auto, true, false).unwrap();
+        assert!(sharing.computer_sound && sharing.processing.echo_canceller);
+    }
+
+    #[test]
+    fn music_mode_has_its_own_plan_and_averages_all_input_channels() {
+        let music = SoftwareAudioPlan::wanted_on(mic(false, false, true), true, true).unwrap();
+        let plain = SoftwareAudioPlan::wanted_on(mic(false, false, false), true, true).unwrap();
+        assert_ne!(music, plain);
+        assert_eq!(music.downmix(), Downmix::Average);
+        assert_eq!(plain.downmix(), Downmix::Speech);
+    }
+
+    #[test]
+    fn noise_suppression_off_keeps_gain_control_in_the_software_path() {
+        let plan = SoftwareAudioPlan::wanted_on(mic(true, false, false), true, true).unwrap();
+        assert!(plan.processing.gain_controller);
+        assert!(!plan.ml_noise);
+        let sharing = SoftwareAudioPlan::wanted_on(mic(false, true, false), true, true).unwrap();
+        assert!(!sharing.processing.gain_controller);
+        assert!(sharing.ml_noise);
+    }
+
+    #[test]
+    fn the_software_path_runs_only_when_not_on_the_device_track() {
+        for auto_gain in [false, true] {
+            for noise_suppression in [false, true] {
+                for music_mode in [false, true] {
+                    let mic = mic(auto_gain, noise_suppression, music_mode);
+                    assert_eq!(
+                        SoftwareAudioPlan::wanted_on(mic, false, true).is_some(),
+                        !mic.uses_device_track()
+                    );
+                    assert!(SoftwareAudioPlan::wanted_on(mic, false, false).is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deep_filter_runs_in_the_software_path_only_with_noise_suppression_on() {
+        let ml_noise = |mic| {
+            SoftwareAudioPlan::wanted_on(mic, true, true)
+                .unwrap()
+                .ml_noise
         };
-        assert!(ml_noise(NoiseSuppression::Auto, false));
-        assert!(!ml_noise(NoiseSuppression::Low, false));
-        assert!(!ml_noise(NoiseSuppression::Off, false));
-        assert!(!ml_noise(NoiseSuppression::Auto, true));
+        assert!(ml_noise(mic(true, true, false)));
+        assert!(ml_noise(mic(false, true, false)));
+        assert!(!ml_noise(mic(true, false, false)));
+        assert!(!ml_noise(mic(true, true, true)));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -416,6 +446,7 @@ mod tests {
             processing: MicSettings::default().apm_config(),
             ml_noise: true,
             computer_sound: false,
+            music_mode: false,
         };
         let audio = SoftwareAudio::start(
             &shared_factory(),

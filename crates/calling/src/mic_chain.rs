@@ -9,8 +9,11 @@ use crate::noise_stage::NoiseStage;
 use crate::voice_high_pass::VoiceHighPass;
 use crate::wav_dump::StageDumps;
 
-/// DeepFilterNet drops quiet laptop-mic speech as noise and takes about 6 dB off reverberant speech,
-/// so one AGC2 brings the level up before it and a second one restores the level after it.
+/// Gain control follows `ApmConfig::gain_controller`, with or without noise suppression: an
+/// adaptive AGC2 lifts a quiet mic. DeepFilterNet drops quiet laptop-mic speech as noise and takes
+/// about 6 dB off reverberant speech, so with it the lift runs before it and an output stage after
+/// it restores the level. Without DeepFilterNet there is no output stage: its boost of quiet frames
+/// would lift room noise in speech pauses.
 pub struct MicChain {
     processing: ApmConfig,
     high_pass: Option<VoiceHighPass>,
@@ -37,8 +40,8 @@ impl MicChain {
             high_pass: processing.high_pass_filter.then(VoiceHighPass::new),
             front: processing.front_module(),
             ml_noise: ml_noise.then(NoiseStage::new),
-            lift: (processing.gain_controller && ml_noise).then(GainStage::lift),
-            output_gain: processing.gain_controller.then(GainStage::output),
+            lift: processing.gain_controller.then(GainStage::lift),
+            output_gain: (processing.gain_controller && ml_noise).then(GainStage::output),
             dumps,
         }
     }
@@ -64,22 +67,27 @@ impl MicChain {
             lift.process(frame);
         }
         self.dump(3, frame);
+        let mut over_budget = false;
         if let Some(noise_stage) = self.ml_noise.as_mut() {
             let started = Instant::now();
             noise_stage.process_pcm(0, frame);
-            if noise_stage.over_budget(started.elapsed()) {
-                self.fall_back_to_webrtc_noise_suppression();
-            }
+            over_budget = noise_stage.over_budget(started.elapsed());
         }
         if let Some(output_gain) = self.output_gain.as_mut() {
             output_gain.process(frame);
         }
+        if over_budget {
+            self.fall_back_to_webrtc_noise_suppression();
+        }
         self.dump(4, frame);
     }
 
+    /// The output stage leaves with DeepFilterNet (ADR 0026): after the hand-over its pause boost
+    /// would lift the room noise that WebRTC noise suppression leaves in. The lift stays, because
+    /// gain control follows the gain switch alone.
     fn fall_back_to_webrtc_noise_suppression(&mut self) {
         self.ml_noise = None;
-        self.lift = None;
+        self.output_gain = None;
         self.processing.noise_suppression = true;
         self.front = self.processing.front_module();
     }
@@ -94,7 +102,6 @@ impl MicChain {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::SineGenerator;
     use crate::mic_processing::MicSettings;
 
     #[test]
@@ -105,19 +112,56 @@ mod tests {
         assert!(chain.ml_noise.is_none());
         assert!(chain.processing.noise_suppression);
         assert!(chain.front.is_some());
+        assert!(
+            chain.lift.is_some(),
+            "gain control does not depend on DeepFilterNet"
+        );
+        assert!(
+            chain.output_gain.is_none(),
+            "without DeepFilterNet the pause boost would pump room noise"
+        );
     }
 
     #[test]
-    fn off_leaves_the_frame_untouched() {
-        let off = MicSettings {
-            noise_suppression: crate::mic_processing::NoiseSuppression::Off,
-            music_mode: false,
+    fn gain_runs_without_noise_suppression() {
+        let gain_only = MicSettings {
+            noise_suppression: false,
+            ..MicSettings::default()
         };
-        let mut chain = MicChain::new(off.apm_config(), off.ml_noise_suppression(), None);
-        let mut generator = SineGenerator::new(300.0, 0.2);
-        let original = generator.next_frame();
-        let mut frame = original.clone();
-        chain.process(&mut frame);
-        assert_eq!(frame, original);
+        let chain = MicChain::new(
+            gain_only.apm_config(),
+            gain_only.ml_noise_suppression(),
+            None,
+        );
+        assert!(chain.ml_noise.is_none());
+        assert!(chain.front.is_some());
+        assert!(chain.lift.is_some());
+        assert!(
+            chain.output_gain.is_none(),
+            "without DeepFilterNet the pause boost would pump room noise"
+        );
+    }
+
+    #[test]
+    fn auto_gain_off_drops_both_gain_stages() {
+        let fixed = MicSettings {
+            auto_gain: false,
+            ..MicSettings::default()
+        };
+        let chain = MicChain::new(fixed.apm_config(), false, None);
+        assert!(chain.lift.is_none() && chain.output_gain.is_none());
+    }
+
+    #[test]
+    fn gain_and_noise_suppression_off_keep_echo_cancellation() {
+        let off = MicSettings {
+            auto_gain: false,
+            noise_suppression: false,
+            ..MicSettings::default()
+        };
+        let chain = MicChain::new(off.apm_config(), off.ml_noise_suppression(), None);
+        assert!(chain.front.is_some());
+        assert!(chain.lift.is_none() && chain.output_gain.is_none());
+        assert!(chain.high_pass.is_none() && chain.ml_noise.is_none());
     }
 }

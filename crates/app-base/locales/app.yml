@@ -130,6 +130,19 @@ settings:
     about:
       en: About
       de: Info
+  devices:
+    auto_gain:
+      en: Automatically adjust mic sensitivity
+      de: Mikrofonempfindlichkeit automatisch anpassen
+    noise_suppression:
+      en: Noise suppression
+      de: Rauschunterdrückung
+    noise_suppression_detail:
+      en: Removes background noise from your microphone
+      de: Entfernt Hintergrundgeräusche aus Ihrem Mikrofon
+    off_in_music_mode:
+      en: Off while music mode is on
+      de: Aus, solange der Musikmodus an ist
   help:
     caption_client:
       en: CLIENT
