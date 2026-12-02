@@ -3,7 +3,8 @@ use serde_json::{Value, json};
 use store::MessageRecord;
 
 use crate::markdown::escape_html;
-use crate::preview::preview_text;
+use crate::preview::quote_preview;
+use crate::stored::attachments;
 
 const REPLY_ITEMTYPE: &str = "http://schema.skype.com/Reply";
 const MENTION_ITEMTYPE: &str = "http://schema.skype.com/Mention";
@@ -17,14 +18,17 @@ pub(crate) struct TeamsQuote {
     pub quoted_message: Value,
 }
 
-/// Teams' `createBlockquoteTag`: no quote without sender, name or preview.
+/// Teams' `createBlockquoteTag`: no quote of a deleted message or without sender or name; the preview may be empty.
 pub(crate) fn teams_quote(record: &MessageRecord) -> Option<TeamsQuote> {
+    if record.deleted {
+        return None;
+    }
     let sender_mri = sender_mri(record)?;
     let sender_name = record
         .sender_name
         .as_deref()
         .filter(|name| !name.is_empty())?;
-    let preview = preview_text(&record.body_html).filter(|preview| !preview.is_empty())?;
+    let preview = quote_preview(&record.body_html, &attachments(record));
     let time = record.created_at.timestamp_millis();
     let html = format!(
         "<blockquote itemscope=\"\" itemtype=\"{REPLY_ITEMTYPE}\" itemid=\"{}\"><strong itemprop=\"mri\" itemid=\"{}\">{}</strong><span itemprop=\"time\" itemid=\"{time}\"></span><p itemprop=\"preview\">{}</p></blockquote>",
@@ -242,5 +246,38 @@ mod tests {
         let quote = teams_quote(&record).unwrap();
         assert_eq!(quote.quoted_message["sender"], "28:app-1");
         assert!(quote.html.contains("itemid=\"28:app-1\">Echo</strong>"));
+    }
+
+    #[test]
+    fn an_image_only_message_is_quoted_with_a_camera() {
+        let record = MessageRecord {
+            message_id: "7".into(),
+            sender_id: Some("user-ada".into()),
+            sender_name: Some("Ada".into()),
+            body_html:
+                r#"<p><img src="https://graph.microsoft.com/v1.0/x/$value" alt="image"></p>"#.into(),
+            ..MessageRecord::default()
+        };
+        let quote = teams_quote(&record).unwrap();
+        assert!(quote.html.contains("<p itemprop=\"preview\">\u{1F4F7}</p>"));
+    }
+
+    #[test]
+    fn a_forward_without_text_is_still_quoted_with_an_empty_preview() {
+        let record = MessageRecord {
+            message_id: "8".into(),
+            sender_id: Some("user-ada".into()),
+            sender_name: Some("Ada".into()),
+            body_html: r#"<attachment id="1792149081221"></attachment>"#.into(),
+            attachments_json: r#"[{"content_type":"forwardedMessageReference","name":null,"url":null,"text":null,"size":null,"quote":null,"id":"1792149081221","content":null}]"#.into(),
+            ..MessageRecord::default()
+        };
+        let quote = teams_quote(&record).unwrap();
+        assert!(quote.html.contains("<p itemprop=\"preview\"></p>"));
+        let deleted = MessageRecord {
+            deleted: true,
+            ..record
+        };
+        assert!(teams_quote(&deleted).is_none());
     }
 }
