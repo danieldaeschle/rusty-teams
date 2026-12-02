@@ -60,6 +60,7 @@ enum Command {
     Sync {
         visible: Vec<BusNotification>,
         close: Vec<String>,
+        withdraw: Vec<String>,
     },
     Shutdown,
 }
@@ -68,6 +69,62 @@ struct Published {
     dbus_id: u32,
     logical_key: String,
     fingerprint: u64,
+}
+
+/// Notifications that left the app's toast stack but stay in the desktop's history (ADR 0015),
+/// one per replace key. Remembered so a later notification for the same conversation replaces
+/// the old entry, and so the entry can be withdrawn once the conversation is read.
+#[derive(Default)]
+struct History {
+    by_replace: HashMap<String, u32>,
+    /// Replace keys, oldest first, to drop the oldest beyond [`HISTORY_LIMIT`].
+    order: std::collections::VecDeque<String>,
+}
+
+/// Desktops trim their own history long before this; the oldest ids are no use by then.
+const HISTORY_LIMIT: usize = 200;
+/// `NotificationClosed` reason: the notification expired. KDE sends it when the popup times out
+/// but keeps the entry in its history, so the id must be kept.
+const CLOSED_EXPIRED: u32 = 1;
+
+impl History {
+    fn keep(&mut self, replace_key: String, dbus_id: u32) {
+        // Only a conversation's entry can be withdrawn; `conversation:` alone is a status toast
+        // for someone without a 1:1 chat.
+        if !replace_key
+            .strip_prefix("conversation:")
+            .is_some_and(|conversation_id| !conversation_id.is_empty())
+        {
+            return;
+        }
+        self.order.retain(|kept| *kept != replace_key);
+        self.order.push_back(replace_key.clone());
+        self.by_replace.insert(replace_key, dbus_id);
+        while self.order.len() > HISTORY_LIMIT {
+            if let Some(oldest) = self.order.pop_front() {
+                self.by_replace.remove(&oldest);
+            }
+        }
+    }
+
+    fn get(&self, replace_key: &str) -> Option<u32> {
+        self.by_replace.get(replace_key).copied()
+    }
+
+    fn take(&mut self, replace_key: &str) -> Option<u32> {
+        self.order.retain(|kept| kept != replace_key);
+        self.by_replace.remove(replace_key)
+    }
+
+    /// The desktop closed the notification itself (the user dismissed it, or cleared the list).
+    fn forget(&mut self, dbus_id: u32, reason: u32) {
+        if reason == CLOSED_EXPIRED {
+            return;
+        }
+        self.by_replace.retain(|_, kept| *kept != dbus_id);
+        let by_replace = &self.by_replace;
+        self.order.retain(|kept| by_replace.contains_key(kept));
+    }
 }
 
 pub struct DesktopNotifications {
@@ -140,10 +197,16 @@ impl DesktopNotifications {
         true
     }
 
-    pub fn sync(&self, visible: Vec<BusNotification>, close: Vec<String>) {
+    /// Publishes `visible`, closes the notifications with the logical keys in `close`, and
+    /// withdraws from the desktop's history the notifications with the replace keys in `withdraw`.
+    pub fn sync(&self, visible: Vec<BusNotification>, close: Vec<String>, withdraw: Vec<String>) {
         if self
             .commands
-            .send(Command::Sync { visible, close })
+            .send(Command::Sync {
+                visible,
+                close,
+                withdraw,
+            })
             .is_err()
         {
             self.worker_gone.store(true, Ordering::Relaxed);
@@ -221,6 +284,7 @@ async fn worker(
 
     let mut by_replace: HashMap<String, Published> = HashMap::new();
     let mut by_dbus: HashMap<u32, String> = HashMap::new();
+    let mut history = History::default();
     let supports_inline_reply = caps.iter().any(|cap| cap == "inline-reply");
 
     let mut action_stream = match receive_signal(&connection, "ActionInvoked").await {
@@ -264,21 +328,26 @@ async fn worker(
                     None => std::future::pending().await,
                 }
             } => {
-                if let Some(Ok(message)) = message
-                    && let Some(event) = parse_closed(&message, &by_dbus)
-                {
-                    let _ = events.send(event);
+                if let Some(Ok(message)) = message {
+                    if let Ok((dbus_id, reason)) = message.body().deserialize::<(u32, u32)>() {
+                        history.forget(dbus_id, reason);
+                    }
+                    if let Some(event) = parse_closed(&message, &by_dbus) {
+                        let _ = events.send(event);
+                    }
                 }
             }
             _ = tokio::time::sleep(Duration::from_millis(40)) => {
                 let mut latest = None;
                 let mut close = Vec::new();
+                let mut withdraw = Vec::new();
                 loop {
                     match commands.try_recv() {
                         Ok(Command::Shutdown) | Err(TryRecvError::Disconnected) => return,
                         Err(TryRecvError::Empty) => break,
-                        Ok(Command::Sync { visible, close: closing }) => {
+                        Ok(Command::Sync { visible, close: closing, withdraw: withdrawing }) => {
                             close.extend(closing);
+                            withdraw.extend(withdrawing);
                             latest = Some(visible);
                         }
                     }
@@ -286,10 +355,14 @@ async fn worker(
                 if let Some(visible) = latest {
                     apply_sync(
                         &connection,
-                        &mut by_replace,
-                        &mut by_dbus,
+                        Tables {
+                            by_replace: &mut by_replace,
+                            by_dbus: &mut by_dbus,
+                            history: &mut history,
+                        },
                         visible,
                         close,
+                        withdraw,
                         supports_inline_reply,
                     )
                     .await;
@@ -299,14 +372,25 @@ async fn worker(
     }
 }
 
+struct Tables<'a> {
+    by_replace: &'a mut HashMap<String, Published>,
+    by_dbus: &'a mut HashMap<u32, String>,
+    history: &'a mut History,
+}
+
 async fn apply_sync(
     connection: &Connection,
-    by_replace: &mut HashMap<String, Published>,
-    by_dbus: &mut HashMap<u32, String>,
+    tables: Tables<'_>,
     visible: Vec<BusNotification>,
     close: Vec<String>,
+    withdraw: Vec<String>,
     supports_inline_reply: bool,
 ) {
+    let Tables {
+        by_replace,
+        by_dbus,
+        history,
+    } = tables;
     for logical in close {
         if let Some((replace_key, dbus_id)) = by_replace
             .iter()
@@ -327,9 +411,15 @@ async fn apply_sync(
             true
         } else {
             by_dbus.remove(&published.dbus_id);
+            history.keep(key.clone(), published.dbus_id);
             false
         }
     });
+    for replace_key in withdraw {
+        if let Some(dbus_id) = history.take(&replace_key) {
+            let _ = close_notification(connection, dbus_id).await;
+        }
+    }
     for note in visible {
         let print = fingerprint(&note);
         if let Some(existing) = by_replace.get(&note.replace_key)
@@ -338,12 +428,19 @@ async fn apply_sync(
         {
             continue;
         }
-        let replaces = by_replace
+        let live = by_replace
             .get(&note.replace_key)
-            .map(|published| published.dbus_id)
-            .unwrap_or(0);
+            .map(|published| published.dbus_id);
+        let kept = live
+            .is_none()
+            .then(|| history.get(&note.replace_key))
+            .flatten();
+        let replaces = live.or(kept).unwrap_or(0);
         match notify(connection, &note, replaces, supports_inline_reply).await {
             Ok(dbus_id) => {
+                if kept.is_some() {
+                    history.take(&note.replace_key);
+                }
                 if let Some(previous) = by_replace.insert(
                     note.replace_key.clone(),
                     Published {
@@ -570,6 +667,52 @@ mod tests {
         let first = fingerprint(&note);
         note.body = "two".into();
         assert_ne!(first, fingerprint(&note));
+    }
+
+    #[test]
+    fn history_keeps_one_entry_per_replace_key() {
+        let mut history = History::default();
+        history.keep("conversation:a".into(), 7);
+        history.keep("conversation:a".into(), 9);
+        assert_eq!(history.take("conversation:a"), Some(9));
+        assert_eq!(history.take("conversation:a"), None);
+    }
+
+    #[test]
+    fn history_forgets_what_the_desktop_closed() {
+        let mut history = History::default();
+        history.keep("conversation:a".into(), 7);
+        history.keep("conversation:b".into(), 8);
+        history.forget(7, 2);
+        assert_eq!(history.take("conversation:a"), None);
+        assert_eq!(history.take("conversation:b"), Some(8));
+    }
+
+    #[test]
+    fn history_keeps_only_conversations() {
+        let mut history = History::default();
+        history.keep("conversation:".into(), 7);
+        history.keep("ring:1".into(), 8);
+        assert!(history.by_replace.is_empty());
+    }
+
+    #[test]
+    fn history_keeps_an_expired_entry() {
+        let mut history = History::default();
+        history.keep("conversation:a".into(), 7);
+        history.forget(7, CLOSED_EXPIRED);
+        assert_eq!(history.take("conversation:a"), Some(7));
+    }
+
+    #[test]
+    fn history_drops_the_oldest_beyond_the_limit() {
+        let mut history = History::default();
+        for index in 0..=HISTORY_LIMIT {
+            history.keep(format!("conversation:{index}"), index as u32);
+        }
+        assert_eq!(history.take("conversation:0"), None);
+        assert_eq!(history.take("conversation:1"), Some(1));
+        assert_eq!(history.by_replace.len(), HISTORY_LIMIT - 1);
     }
 
     #[test]
