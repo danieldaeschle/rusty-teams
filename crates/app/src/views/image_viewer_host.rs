@@ -11,6 +11,7 @@ pub struct ImageViewerHost {
     app: Entity<AppState>,
     viewer: Option<Entity<ImageViewer>>,
     restore_focus: Option<FocusHandle>,
+    focus_before: Option<FocusHandle>,
     _app_subscription: Subscription,
 }
 
@@ -30,6 +31,7 @@ impl ImageViewerHost {
             app,
             viewer: None,
             restore_focus,
+            focus_before: None,
             _app_subscription: app_subscription,
         }
     }
@@ -42,6 +44,11 @@ impl ImageViewerHost {
         else {
             return;
         };
+        // remember where focus was (composer, message list) before the viewer takes it,
+        // when a viewer is open already the focus is on that one, so keep the old value
+        if self.viewer.is_none() {
+            self.focus_before = window.focused(cx);
+        }
         let app = self.app.clone();
         let viewer = cx.new(|cx| ImageViewer::new(app, request, window, cx));
         cx.subscribe_in(
@@ -49,7 +56,8 @@ impl ImageViewerHost {
             window,
             |this, _, _: &ImageViewerEvent, window, cx| {
                 this.viewer = None;
-                if let Some(focus) = &this.restore_focus {
+                let before = this.focus_before.take();
+                if let Some(focus) = before.as_ref().or(this.restore_focus.as_ref()) {
                     window.focus(focus, cx);
                 }
                 cx.notify();
