@@ -55,8 +55,6 @@ const WINDOW_MIN_WIDTH: f32 = 640.;
 const WINDOW_MIN_HEIGHT: f32 = 480.;
 const ENDPOINT_UNREGISTER_TIMEOUT: Duration = Duration::from_millis(800);
 const SINGLE_INSTANCE_NAME: &str = "rusty-teams";
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-const META_USER_ID: &str = "me_user_id";
 #[cfg(windows)]
 const WEBVIEW_FOLDER: &str = "WebView2";
 #[cfg(windows)]
@@ -165,10 +163,7 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        let store = store.clone();
-        return linux_browser::start(session::DEFAULT_ENDPOINT, move || {
-            store.meta(META_USER_ID).ok().flatten()
-        });
+        return linux_browser::start(session::DEFAULT_ENDPOINT, store.clone());
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),

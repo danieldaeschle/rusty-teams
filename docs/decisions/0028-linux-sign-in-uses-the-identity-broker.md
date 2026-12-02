@@ -21,7 +21,8 @@ The broker gets one cookie request at a time. Requests for the same account wait
 
 - Device-based conditional access works for the account the broker holds, without a setting and without knowing which app profile is active.
 - An account the broker does not hold signs in exactly as before; its sign-in never carries another account's cookie.
-- A sign-in that names no account (a fresh profile before the user types a name, a `sid`-only renewal) gets no cookie until a request names one.
+- Once the app knows its account, the Teams start URLs carry `login_hint=<user name>`, which Teams passes on to its sign-in (checked with the Teams web client), so even the first sign-in of a fresh profile names the account and gets the cookie.
+- A sign-in that names no account (the very first sign-in of an account the app has not seen, before the user types a name; a `sid`-only renewal) gets no cookie until a request names one.
 - Teams renews its tokens with MSAL's opaque `login_hint`, not a user name. A `login_hint` without `@` is taken as the account the app is signed in as: the broker account with the app's object id gets the cookie. Until the app knows its account, which it learns after its first sign-in, such a request gets nothing. A user name in the same request decides over the opaque hint.
 - Accounts are matched by user name only. A personal Microsoft account registered with the same address as the work account the broker holds gets the work account's cookie on its sign-in to `login.microsoftonline.com`.
 - Any page in the managed browser can start a sign-in that names the broker's account and so make it send the cookie to `login.microsoftonline.com`, as Edge does for every page. The cookie only goes to that host: a header added to a paused request does not follow its redirect, to the next hop or to another host (checked with Chromium). Such a page can also make Himmelblau show its PIN dialog for that account, at most once every thirty seconds.
