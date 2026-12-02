@@ -222,7 +222,14 @@ fn font_row(
             .items_end()
             .child(text_button(id, label).on_click(open_list))
             .when(picker.read(cx).target() == Some(target), |column| {
-                column.child(picker.clone())
+                column.child(
+                    v_flex()
+                        .absolute()
+                        .top_full()
+                        .right_0()
+                        .items_end()
+                        .child(picker.clone()),
+                )
             }),
     )
 }
