@@ -890,11 +890,11 @@ impl CallModel {
             }
             match (tile.invited, tile.state) {
                 (true, TileState::Invited) => true,
-                (true, _) => {
+                (true, _) if self.kind == CallKind::Direct => {
                     tile.state = TileState::Left;
                     true
                 }
-                (false, _) => false,
+                _ => false,
             }
         });
     }
@@ -1561,6 +1561,30 @@ mod tests {
         model.apply(CallUpdate::Roster(Vec::new()));
         assert_eq!(model.tiles[0].state, TileState::Left);
         assert_eq!(model.tile_caption(&model.tiles[0]), Some("Left"));
+    }
+
+    #[test]
+    fn a_group_callee_leaves_the_gallery_and_can_rejoin_once() {
+        let ana = ("8:orgid:a".to_owned(), "Ana".to_owned());
+        let bo = ("8:orgid:b".to_owned(), "Bo".to_owned());
+        let mut model = CallModel::people("Group", &[ana.clone(), bo.clone()]);
+        let joined = entry(&ana.0, &ana.1, false, false);
+        model.apply(CallUpdate::Roster(vec![joined.clone()]));
+        model.apply(CallUpdate::Roster(Vec::new()));
+
+        assert!(model.strip_tiles().iter().all(|tile| tile.mri != ana.0));
+        assert!(model.layout_tiles().iter().all(|tile| tile.mri != ana.0));
+        assert_eq!(model.tiles.len(), 1);
+        assert_eq!(model.tiles[0].mri, bo.0);
+        assert_eq!(model.tiles[0].state, TileState::Invited);
+
+        model.apply(CallUpdate::Roster(vec![joined.clone()]));
+        model.apply(CallUpdate::Roster(vec![joined]));
+        assert_eq!(model.present_others(), 1);
+        assert_eq!(
+            model.tiles.iter().filter(|tile| tile.mri == ana.0).count(),
+            1
+        );
     }
 
     #[test]
