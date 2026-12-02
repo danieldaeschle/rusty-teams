@@ -261,6 +261,9 @@ impl Browser {
         let tabs = if let Some(bidi) = &self.inner.bidi {
             bidi.tabs().await?
         } else {
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(self.inner.config.port));
+            }
             let response =
                 http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await?;
             targets::parse_tabs(&response.body)?
@@ -310,6 +313,9 @@ impl Browser {
         let _guard = self.inner.operation.lock().await;
         self.inner.wanted.store(true, Ordering::SeqCst);
         if self.is_running().await {
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(self.inner.config.port));
+            }
             self.adopt_session_locked().await?;
             return self.ensure_tabs_locked().await;
         }
@@ -518,6 +524,9 @@ impl Browser {
             return 0;
         }
         let _guard = self.inner.operation.lock().await;
+        if self.port_taken().await {
+            return 0;
+        }
         let Ok(response) =
             http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await
         else {
@@ -696,6 +705,9 @@ impl Browser {
         let config = &self.inner.config;
         tokio::time::sleep(self.jitter()).await;
         if self.is_running().await {
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(config.port));
+            }
             return Err(BrowserError::PortBusy(config.port));
         }
         let request = LaunchRequest {
@@ -773,8 +785,20 @@ impl Browser {
         }
     }
 
+    /// True when another browser answers on the port: it is never driven, adopted, closed or
+    /// killed.
+    pub async fn port_taken(&self) -> bool {
+        let launcher = self.inner.launcher.clone();
+        let port = self.inner.config.port;
+        tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
+            .await
+            .ok()
+            .flatten()
+            == Some(false)
+    }
+
     async fn stop_locked(&self, kill_fallback: bool) -> Result<(), BrowserError> {
-        if !self.is_running().await {
+        if !self.is_running().await || self.port_taken().await {
             return Ok(());
         }
         self.close_gracefully().await;

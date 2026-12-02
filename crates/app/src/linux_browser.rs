@@ -541,6 +541,17 @@ impl LinuxTransport {
             tokio::time::sleep(POLL_STEP).await;
         }
     }
+
+    async fn refuse_another_browser(&self) -> session::Result<()> {
+        if !self.browser.port_taken().await {
+            return Ok(());
+        }
+        let port = self.browser.config().port;
+        Err(session::Error::NoBrowser {
+            endpoint: format!("127.0.0.1:{port}"),
+            reason: browser::BrowserError::PortTaken(port).to_string(),
+        })
+    }
 }
 
 impl session::Transport for LinuxTransport {
@@ -550,6 +561,7 @@ impl session::Transport for LinuxTransport {
             let _ = tokio::time::timeout(STARTUP_WAIT, init_done.wait_for(|done| *done)).await;
             let mut down_since: Option<tokio::time::Instant> = None;
             loop {
+                self.refuse_another_browser().await?;
                 let busy = self.browser.is_busy();
                 let visible_login = self.browser.is_visible_managed();
                 if !busy && !visible_login && self.inner.check().await.is_ok() {
@@ -582,6 +594,7 @@ impl session::Transport for LinuxTransport {
             if self.browser.is_visible_managed() {
                 return Ok(None);
             }
+            self.refuse_another_browser().await?;
             self.park.touch();
             self.inner.open(app, with_events).await
         })
@@ -593,6 +606,7 @@ impl session::Transport for LinuxTransport {
             if self.browser.is_visible_managed() {
                 return Ok(());
             }
+            self.refuse_another_browser().await?;
             self.park.touch();
             self.inner.wake(app).await
         })
@@ -607,6 +621,7 @@ impl session::Transport for LinuxTransport {
                     app_tab_open: false,
                 });
             }
+            self.refuse_another_browser().await?;
             self.inner.diagnose().await
         })
     }

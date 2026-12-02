@@ -1,6 +1,7 @@
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::config::Platform;
+use crate::config::{Engine, Platform};
 use crate::error::BrowserError;
 
 pub(crate) fn parse_ss_pid(output: &str) -> Option<u32> {
@@ -41,8 +42,10 @@ fn run(program: &str, arguments: &[&str]) -> Result<String, BrowserError> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn listener_pid(platform: Platform, port: u16) -> Result<u32, BrowserError> {
-    let pid = match platform {
+/// `Ok(None)` when the listener is not visible: `ss` and `lsof` show no PID for a socket of
+/// another user.
+fn visible_listener_pid(platform: Platform, port: u16) -> Result<Option<u32>, BrowserError> {
+    Ok(match platform {
         Platform::Linux => parse_ss_pid(&run("ss", &["-ltnpH", &format!("sport = :{port}")])?),
         Platform::Macos => parse_lsof_pid(&run(
             "lsof",
@@ -50,8 +53,37 @@ fn listener_pid(platform: Platform, port: u16) -> Result<u32, BrowserError> {
         )?),
         Platform::Windows => parse_netstat_pid(&run("netstat", &["-ano", "-p", "TCP"])?, port),
         Platform::Wsl => parse_netstat_pid(&run("netstat.exe", &["-ano", "-p", "TCP"])?, port),
-    };
-    pid.ok_or_else(|| BrowserError::Cdp(format!("no process listens on port {port}")))
+    })
+}
+
+fn listener_pid(platform: Platform, port: u16) -> Result<u32, BrowserError> {
+    visible_listener_pid(platform, port)?
+        .ok_or_else(|| BrowserError::Cdp(format!("no process listens on port {port}")))
+}
+
+/// PID of the Chromium that holds `profile`: its `SingletonLock` links to `<host>-<pid>`.
+fn profile_lock_pid(profile: &str) -> Option<u32> {
+    let target = std::fs::read_link(Path::new(profile).join("SingletonLock")).ok()?;
+    target.to_str()?.rsplit('-').next()?.parse().ok()
+}
+
+/// Whether the browser listening on `port` is the Chromium that holds `profile`. `None` where
+/// that cannot be told: Firefox, Windows, WSL, or no `ss`/`lsof`.
+pub(crate) fn listener_runs_profile(
+    platform: Platform,
+    port: u16,
+    engine: Engine,
+    profile: &str,
+) -> Option<bool> {
+    if engine != Engine::Chromium || !matches!(platform, Platform::Linux | Platform::Macos) {
+        return None;
+    }
+    let listener = visible_listener_pid(platform, port).ok()?;
+    Some(holds_profile(listener, profile_lock_pid(profile)))
+}
+
+fn holds_profile(listener: Option<u32>, lock: Option<u32>) -> bool {
+    listener.is_some() && listener == lock
 }
 
 /// Lowercased basename: macOS `ps -o comm=` may return a full path.
@@ -210,6 +242,29 @@ mod tests {
         assert!(is_firefox_image("librewolf"));
         assert!(!is_firefox_image("/usr/bin/chromium"));
         assert!(!is_firefox_image(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_the_pid_from_a_profile_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().to_str().unwrap();
+        assert_eq!(profile_lock_pid(profile), None);
+        std::os::unix::fs::symlink(
+            "my-host-name-363277",
+            directory.path().join("SingletonLock"),
+        )
+        .unwrap();
+        assert_eq!(profile_lock_pid(profile), Some(363277));
+    }
+
+    #[test]
+    fn only_the_listener_that_holds_the_profile_is_its_browser() {
+        assert!(holds_profile(Some(42), Some(42)));
+        assert!(!holds_profile(Some(42), Some(7)));
+        assert!(!holds_profile(Some(42), None));
+        assert!(!holds_profile(None, Some(42)));
+        assert!(!holds_profile(None, None));
     }
 
     #[test]
