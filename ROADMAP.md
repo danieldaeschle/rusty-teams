@@ -2,13 +2,13 @@
 
 Feature parity with the Microsoft Teams desktop client.
 
-**Parity: 87 %** (103 done, 22 partial, 6 missing of 131). Partial counts half.
+**Parity: 87 %** (103 done, 23 partial, 6 missing of 132). Partial counts half.
 
 ## By area
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
-| [Sign-in and app](#sign-in-and-app) | 100 % | 7 | 0 | 0 |
+| [Sign-in and app](#sign-in-and-app) | 94 % | 7 | 1 | 0 |
 | [Chat list](#chat-list) | 100 % | 10 | 0 | 0 |
 | [Reading](#reading) | 98 % | 19 | 1 | 0 |
 | [Writing](#writing) | 100 % | 15 | 0 | 0 |
@@ -40,6 +40,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Sign in on macOS without starting Chrome by hand | Done | Same managed browser as on Linux, profile in Application Support. Takes the first of Chrome, Chromium, Edge, Brave, Helium, Vivaldi; checked live with Helium |
 | Sign in with a Firefox browser | Partial | Firefox, Zen, LibreWolf or Floorp over WebDriver BiDi. Settings > General > Teams session browser picks the browser; Automatic takes the default browser when it is supported, else the first installed; own profile `rusty-teams-firefox` (ADR 0003). Checked live with Zen 1.24 on macOS: headless start, login window and back, page scripts and bindings, restart after a crashed app run. A full Teams sign-in and Linux not run yet |
 | Guest orgs (one account, several tenants) | Partial | Account menu lists the orgs, the open one checked; picking another restarts on it with its own cache (ADR 0017). Orgs that are not open stay live: toast per new chat message from others, count of chats with new messages in the menu, click switches and opens the chat. Guest org sync checked live; the background toast not run live yet. Calls stay on the home tenant; Outlook calendar is unavailable for a guest |
+| Several accounts side by side | Partial | `teams --account <name>` runs another Microsoft account as its own instance: own data, sign-in browser profile and port, window, tray icon and autostart entry, the account named in the title bar (ADR 0026). Started from the command line or a launcher; no account picker in the app yet. Windows not run |
 
 ## Chat list
 
