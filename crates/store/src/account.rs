@@ -52,7 +52,7 @@ impl Selection {
 }
 
 /// The name ends up in paths, socket names and the window class.
-pub fn is_valid_name(name: &str) -> bool {
+fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_LENGTH
         && name.bytes().all(|byte| {
@@ -128,13 +128,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn without_a_profile_names_and_ports_stay_the_default() {
+    fn without_an_account_names_and_ports_stay_the_default() {
         assert_eq!(scoped_for("rusty-teams", None), "rusty-teams");
         assert_eq!(ports_for(9222, None), [9222]);
     }
 
     #[test]
-    fn a_profile_suffixes_names() {
+    fn an_account_suffixes_names() {
         assert_eq!(
             scoped_for("ms-teams-linux", Some("work")),
             "ms-teams-linux-work"
@@ -142,7 +142,7 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_port_is_stable_and_never_the_default() {
+    fn an_account_port_is_stable_and_never_the_default() {
         let ports = ports_for(9222, Some("work"));
         assert_eq!(ports, ports_for(9222, Some("work")));
         assert_eq!(ports.len(), PORT_PROBES as usize);

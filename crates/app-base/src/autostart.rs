@@ -57,32 +57,30 @@ pub fn launched_by_autostart(arguments: impl IntoIterator<Item = String>) -> boo
 }
 
 #[cfg(not(windows))]
-fn entry_path(name: &str) -> Option<std::path::PathBuf> {
+fn entry_path() -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base| {
         base.config_dir()
             .join("autostart")
-            .join(entry_file_name(name))
+            .join(entry_file_name(store::account::current()))
     })
 }
 
 #[cfg(any(not(windows), test))]
-fn entry_file_name(name: &str) -> String {
+fn entry_file_name(account: Option<&str>) -> String {
     format!(
         "{}.desktop",
-        name.to_lowercase()
-            .replace(' ', "-")
-            .replace(['(', ')'], "")
+        store::account::scoped_for(crate::linux_desktop::DESKTOP_ID, account)
     )
 }
 
 #[cfg(not(windows))]
-pub fn is_enabled(name: &str) -> bool {
-    entry_path(name).is_some_and(|path| path.is_file())
+pub fn is_enabled(_name: &str) -> bool {
+    entry_path().is_some_and(|path| path.is_file())
 }
 
 #[cfg(not(windows))]
 pub fn set_enabled(name: &str, enabled: bool) -> io::Result<()> {
-    let path = entry_path(name).ok_or_else(|| io::Error::other("no config directory"))?;
+    let path = entry_path().ok_or_else(|| io::Error::other("no config directory"))?;
     if !enabled {
         return match std::fs::remove_file(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -210,11 +208,8 @@ mod tests {
             command_with(Path::new("/opt/teams"), &account),
             format!("\"/opt/teams\" --account work {AUTOSTART_FLAG}")
         );
-        assert_eq!(entry_file_name("Rusty Teams"), "rusty-teams.desktop");
-        assert_eq!(
-            entry_file_name("Rusty Teams (work)"),
-            "rusty-teams-work.desktop"
-        );
+        assert_eq!(entry_file_name(None), "rusty-teams.desktop");
+        assert_eq!(entry_file_name(Some("work")), "rusty-teams-work.desktop");
     }
 
     #[test]
