@@ -390,14 +390,25 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn request_image_viewer(&mut self, request: ViewerRequest, cx: &mut Context<Self>) {
-        self.image_viewer_request = Some(request);
+    pub fn request_image_viewer(
+        &mut self,
+        window: WindowId,
+        request: ViewerRequest,
+        cx: &mut Context<Self>,
+    ) {
+        self.image_viewer_request = Some((window, request));
         cx.emit(AppEvent::ImageViewer);
         cx.notify();
     }
 
-    pub fn take_image_viewer_request(&mut self) -> Option<ViewerRequest> {
-        self.image_viewer_request.take()
+    /// Only the window that asked gets the request, the others leave it alone.
+    pub fn take_image_viewer_request(&mut self, window: WindowId) -> Option<ViewerRequest> {
+        match &self.image_viewer_request {
+            Some((asked, _)) if *asked == window => {
+                self.image_viewer_request.take().map(|(_, request)| request)
+            }
+            _ => None,
+        }
     }
 
     pub fn take_forward_request(&mut self) -> Option<ForwardSource> {

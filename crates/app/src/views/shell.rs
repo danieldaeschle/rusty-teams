@@ -925,9 +925,10 @@ impl AppShell {
     }
 
     fn open_image_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = window.window_handle().window_id();
         let Some(request) = self
             .state
-            .update(cx, |state, _| state.take_image_viewer_request())
+            .update(cx, |state, _| state.take_image_viewer_request(here))
         else {
             return;
         };
