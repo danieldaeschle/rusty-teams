@@ -291,11 +291,13 @@ impl Directory {
     }
 
     pub fn settle_presence(&mut self, user_ids: &[String]) -> bool {
-        let mut settled = false;
+        let mut loading_cleared = false;
         for user_id in user_ids {
-            settled |= self.presence_pending.remove(user_id);
+            loading_cleared |= self.presence_pending.remove(user_id)
+                && !self.presence.contains_key(user_id)
+                && !self.presence_cached.contains_key(user_id);
         }
-        settled
+        loading_cleared
     }
 
     pub fn waiting_presence_ids(&self) -> Vec<String> {
@@ -1025,6 +1027,8 @@ mod tests {
         );
         assert!(directory.settle_presence(&ids));
         assert!(!directory.settle_presence(&ids));
+        directory.mark_presence_pending(&ids[1..]);
+        assert!(!directory.settle_presence(&ids[1..]));
         assert_eq!(
             directory.presence_of("a"),
             Presence::Live(PresenceKind::Unknown)
