@@ -3,6 +3,8 @@ use std::path::Path;
 
 pub const AUTOSTART_FLAG: &str = "--autostart";
 const BACKGROUND_META_KEY: &str = "startup.open_in_background";
+#[cfg(any(not(windows), test))]
+const ENTRY_ID: &str = "rusty-teams";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StartupSettings {
@@ -67,10 +69,7 @@ fn entry_path() -> Option<std::path::PathBuf> {
 
 #[cfg(any(not(windows), test))]
 fn entry_file_name(account: Option<&str>) -> String {
-    format!(
-        "{}.desktop",
-        store::account::scoped_for(crate::linux_desktop::DESKTOP_ID, account)
-    )
+    format!("{}.desktop", store::account::scoped_for(ENTRY_ID, account))
 }
 
 #[cfg(not(windows))]
