@@ -76,7 +76,7 @@ fn join_button(index: usize, join: RowAction) -> Stateful<Div> {
         .items_center()
         .rounded(px(CARD_RADIUS))
         .bg(theme::accent())
-        .text_color(theme::white())
+        .text_color(theme::on_accent())
         .text_size(px(DETAIL_SIZE + 1.))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()

@@ -761,19 +761,23 @@ fn recap_tile() -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(symbol("recap", RECAP_GLYPH_SIZE, theme::white()))
+        .child(symbol("recap", RECAP_GLYPH_SIZE, theme::on_accent()))
 }
 
 fn headline_wraps(headline: String, text_width: f32, window: &mut Window) -> bool {
     if text_width <= 0. {
         return false;
     }
-    let key = (text_hash(&headline), text_width.to_bits());
+    let mut run = window.text_style().to_run(headline.len());
+    run.font.weight = FontWeight::SEMIBOLD;
+    let key = (
+        text_hash(&headline),
+        text_hash(&run.font.family),
+        text_width.to_bits(),
+    );
     if let Some(cached) = HEADLINE_WRAPS.with(|cache| cache.borrow().get(&key).copied()) {
         return cached;
     }
-    let mut run = window.text_style().to_run(headline.len());
-    run.font.weight = FontWeight::SEMIBOLD;
     let text = headline.clone();
     let width = window
         .text_system()
@@ -800,7 +804,7 @@ fn text_hash(text: &str) -> u64 {
 }
 
 thread_local! {
-    static HEADLINE_WRAPS: RefCell<HashMap<(u64, u32), bool>> = RefCell::new(HashMap::new());
+    static HEADLINE_WRAPS: RefCell<HashMap<(u64, u64, u32), bool>> = RefCell::new(HashMap::new());
 }
 
 fn location_line(entry: &Entry, sidebar: &Sidebar) -> Option<String> {
