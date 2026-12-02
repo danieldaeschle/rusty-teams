@@ -1923,7 +1923,7 @@ fn release_messages() -> Vec<MessageRecord> {
             None,
             me,
             at(0, 13, 35),
-            "<p>Thanks, renamed. Tagging now.</p>",
+            "<p>Thanks, renamed \u{1f60a} <strong>Tagging</strong> now \u{1f680}</p>",
             "[]",
             false,
         ),

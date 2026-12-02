@@ -534,12 +534,6 @@ pub fn split_highlights(
 }
 
 fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement {
-    let highlights = inline
-        .segments
-        .iter()
-        .filter(|segment| !segment.style.is_plain())
-        .map(|segment| (segment.range.clone(), highlight_for(segment.style, own)))
-        .collect::<Vec<_>>();
     let mono = code_font(cx);
     let emoji_family = SharedString::from(theme::EMOJI_FONT_FAMILY);
     let mut font_overrides: Vec<_> = inline
@@ -562,23 +556,30 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
         .collect();
     font_overrides.sort_by_key(|(range, _)| range.start);
     let keycaps = keycap_ranges(&inline.text);
-    let emoji = inline.emoji();
-    let highlights = highlights
-        .into_iter()
-        .chain(emoji.iter().map(|(range, _)| {
-            (
-                range.clone(),
-                HighlightStyle {
-                    color: Some(transparent_black()),
-                    ..Default::default()
-                },
-            )
-        }))
-        .collect::<Vec<_>>();
-    let inline_images = emoji
+    let inline_images: Vec<_> = inline
+        .emoji()
         .into_iter()
         .filter_map(|(range, url)| Some((range, super::hooks::inline_image(&url, cx)?)))
         .collect();
+    // A placeholder is hidden under its image; an emoji glyph only once its image is there to
+    // cover it, so it still shows while the image loads or when it cannot. One highlight per
+    // segment keeps the runs in text order without overlaps, as the text layout needs them.
+    let highlights = inline
+        .segments
+        .iter()
+        .filter_map(|segment| {
+            let hidden = segment.emoji.is_some()
+                && (is_placeholder(inline, segment)
+                    || inline_images
+                        .iter()
+                        .any(|(range, _)| *range == segment.range));
+            let mut style = (!segment.style.is_plain()).then(|| highlight_for(segment.style, own));
+            if hidden {
+                style.get_or_insert_with(HighlightStyle::default).color = Some(transparent_black());
+            }
+            Some((segment.range.clone(), style?))
+        })
+        .collect::<Vec<_>>();
     let pills = inline
         .segments
         .iter()
@@ -594,12 +595,13 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             .iter()
             .map(|segment| FlowSegment {
                 range: segment.range.clone(),
+                // Flowed text draws no inline images: an emoji glyph stays visible there.
                 highlight: match segment.emoji {
-                    Some(_) => HighlightStyle {
+                    Some(_) if is_placeholder(inline, segment) => HighlightStyle {
                         color: Some(transparent_black()),
                         ..Default::default()
                     },
-                    None => highlight_for(segment.style, own),
+                    _ => highlight_for(segment.style, own),
                 },
                 family: if segment.emoji.is_some() {
                     Some(SharedString::from(theme::EMOJI_FONT_FAMILY))
@@ -635,6 +637,10 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             .inline_images(inline_images),
         )
         .into_any_element()
+}
+
+fn is_placeholder(inline: &Inline, segment: &super::blocks::Segment) -> bool {
+    &inline.text[segment.range.clone()] == super::blocks::EMOJI_PLACEHOLDER
 }
 
 fn pill_for(range: std::ops::Range<usize>, style: StyleFlags, own: bool) -> Option<Pill> {

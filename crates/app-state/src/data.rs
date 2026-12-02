@@ -744,6 +744,39 @@ pub fn fetch_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     run(async move { engine.fetch_image(&image).await.map(|_| ()) })
 }
 
+/// A public Teams emoticon image for the demo, saved in the user's cache folder; `None` when it cannot
+/// be fetched (offline).
+pub async fn download_demo_emoticon(url: String) -> Option<std::path::PathBuf> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .ok()?;
+    let bytes = client
+        .get(&url)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .bytes()
+        .await
+        .ok()?;
+    let stem = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    // The user's own cache folder, not the shared temp folder another user could plant files in.
+    let folder = directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)?
+        .cache_dir()
+        .join("demo-emoticons");
+    std::fs::create_dir_all(&folder).ok()?;
+    let path = folder.join(format!("{stem:016x}.png"));
+    // Written aside and renamed, so a second demo never reads a half-written file.
+    let partial = folder.join(format!("{stem:016x}.{}.part", std::process::id()));
+    std::fs::write(&partial, &bytes).ok()?;
+    std::fs::rename(&partial, &path).ok()?;
+    Some(path)
+}
+
 pub fn fetch_avatars(engine: &Arc<Engine>, user_ids: Vec<String>) -> Done {
     let engine = engine.clone();
     run(async move { engine.fetch_avatars(&user_ids).await })

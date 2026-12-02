@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use teams_core::EmoticonTag;
 
-pub use presentation::{emoji_presentation, jumbo_presentation};
+pub use presentation::{emoji_presentation, jumbo_presentation, shows_as_emoji};
 pub use strip::{StripImages, StripLoader, StripSource, split_strip};
 
 const CATALOG: &str = include_str!("../../../app/assets/emoticons.tsv");
@@ -142,6 +142,39 @@ pub fn resolve(id: Option<&str>, glyph: &str) -> Option<ResolvedEmoticon> {
     })
 }
 
+/// Size of the still images drawn over emoji in message text; reactions use the same files.
+const STILL_SIZE: &str = "50";
+
+/// The still Teams image of an emoji glyph, as Teams draws an emoji inside message text.
+/// `None` for anything that is not an emoji Teams has an image for.
+pub fn still_image_url(glyph: &str) -> Option<String> {
+    let first = glyph.chars().next()?;
+    if first.is_ascii()
+        || !first_characters().contains(&first)
+        || !shows_as_emoji(glyph)
+        || !known_glyphs().contains(base_glyph(glyph).as_str())
+    {
+        return None;
+    }
+    Some(send_tag(glyph)?.image_url.replace("{size}", STILL_SIZE))
+}
+
+/// The first code point of every catalog glyph: a cheap check that skips ordinary letters.
+fn first_characters() -> &'static HashSet<char> {
+    static PARSED: OnceLock<HashSet<char>> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        catalog()
+            .iter()
+            .filter_map(|emoticon| emoticon.unicode.chars().next())
+            .collect()
+    })
+}
+
+fn known_glyphs() -> &'static HashSet<&'static str> {
+    static PARSED: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    PARSED.get_or_init(|| catalog().iter().map(|emoticon| emoticon.unicode).collect())
+}
+
 pub fn send_tag(glyph: &str) -> Option<EmoticonTag> {
     let resolved = resolve(None, glyph)?;
     let emoticon = resolved.emoticon;
@@ -174,6 +207,26 @@ pub fn send_tag(glyph: &str) -> Option<EmoticonTag> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_emoji_in_the_teams_catalog_have_a_still_image() {
+        let url = still_image_url("\u{1f680}").expect("rocket");
+        assert!(url.ends_with("/default/50_f.png"), "{url}");
+        assert_eq!(still_image_url("a"), None);
+        assert_eq!(still_image_url("\u{e9}"), None);
+        assert_eq!(
+            still_image_url("\u{1f600}"),
+            None,
+            "not in the Teams catalog"
+        );
+        assert_eq!(still_image_url("\u{a9}"), None, "copyright stays text");
+        assert_eq!(still_image_url("\u{2122}"), None, "trade mark stays text");
+        assert_eq!(still_image_url("\u{2194}"), None, "arrow stays text");
+        assert!(
+            still_image_url("\u{2764}\u{fe0f}").is_some(),
+            "heart with U+FE0F"
+        );
+    }
 
     #[test]
     fn the_message_id_picks_the_emoticon_over_the_first_unicode_match() {
