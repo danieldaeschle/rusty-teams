@@ -197,6 +197,8 @@ pub struct AppState {
     pub own_time_zone: Option<String>,
     pub own_time_zone_requested: bool,
     pub status_menu_open: bool,
+    /// The "..." menu of the title bar is open (the embedded Outlook hides under it).
+    pub more_menu_open: bool,
     pub status_message_request: bool,
     pub profiles: ProfileCache,
     pub profile_request: Option<ProfileRequest>,
@@ -218,6 +220,8 @@ pub struct AppState {
     /// Newest first; filled while the Mail tab is open.
     pub mail_messages: Vec<graph::InboxMail>,
     pub mail_messages_loaded: bool,
+    /// The last list request failed; the list keeps what it had.
+    pub mail_messages_failed: bool,
     pub(crate) mail_list_open: bool,
     /// Full Outlook mode of the Mail tab and the link it shows; `None` is the native list,
     /// where no web view exists.
@@ -225,6 +229,9 @@ pub struct AppState {
     /// Native preview of the message clicked in the list.
     pub mail_preview: Option<crate::mail_preview::MailPreview>,
     pub(crate) mail_unread_failed: bool,
+    /// Bumped by each request and by a local mark-read, so an older answer is dropped.
+    pub(crate) mail_count_generation: u64,
+    pub(crate) mail_list_generation: u64,
     pub(crate) mail_polling: bool,
     pub actions_on_right_click: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
@@ -406,6 +413,7 @@ impl AppState {
             own_time_zone: None,
             own_time_zone_requested: false,
             status_menu_open: false,
+            more_menu_open: false,
             status_message_request: false,
             profiles: ProfileCache::new(),
             profile_request: None,
@@ -426,10 +434,13 @@ impl AppState {
             mail_unread: crate::mail_unread::initial_mail_unread(mode.demo),
             mail_messages: crate::mail_unread::initial_mail_messages(mode.demo),
             mail_messages_loaded: mode.demo,
+            mail_messages_failed: false,
             mail_list_open: false,
             mail_outlook: None,
             mail_preview: None,
             mail_unread_failed: false,
+            mail_count_generation: 0,
+            mail_list_generation: 0,
             mail_polling: false,
             actions_on_right_click,
             demo_chat_desktop: HashMap::new(),

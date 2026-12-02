@@ -28,5 +28,7 @@ The button is a local setting (Settings > General), on by default, never written
 
 - The mail UI kept here is a read-only inbox list and preview; replying, writing, attachments, images and search are Outlook's.
 - If a tenant does not grant `Mail.ReadWrite` to the Teams client, the button shows no badge and the failure is written once to the diagnostics log.
+- Opening an unread message in the preview marks it read at once, whatever the user's Outlook reading-pane setting (mark after a delay, or never). The row turns read only when the server accepted it.
+- Mail bodies over 256 KiB are cut in the preview, with a pointer to Outlook. Parse errors never carry the mail content into the diagnostics log.
 - Popups of the app that overlap the embedded page (tooltips of the app bar) sit behind it on Windows, as with inline videos.
 - No mail toasts, no other folders than the inbox.

@@ -49,7 +49,7 @@ pub fn initial_mail_messages(demo: bool) -> Vec<InboxMail> {
         ("Jonas Ortega", "Re: Staging access", "Thanks, it works now. I also opened the firewall rule for the test runners.", 95, false),
         ("Lea Schneider", "Lunch on Thursday?", "The new place near the station has a table for six at 12:15.", 180, true),
         ("Contoso IT", "Planned maintenance on Saturday", "Mail and Teams may be unavailable between 22:00 and 23:30.", 300, false),
-        ("HR Team", "Your expense report was approved", "Report NDF-2026-11 was approved and will be paid with the next salary.", 900, true),
+        ("HR Team", "Your expense report was approved", "Your report from last week was approved.", 900, true),
         ("Priya Raman", "Budget 2027 draft", "Attached is the first draft. The cloud line grew, see tab 3.", 1600, false),
     ]
     .into_iter()
@@ -75,6 +75,8 @@ impl AppState {
             .set_meta(META_MAIL_IN_RAIL, if enabled { "true" } else { "false" });
         if enabled {
             self.refresh_mail_unread(cx);
+        } else {
+            self.mail_outlook = None;
         }
         mail_changed(cx);
     }
@@ -85,6 +87,9 @@ impl AppState {
             META_MAIL_OPEN_IN_APP,
             if enabled { "true" } else { "false" },
         );
+        if !enabled {
+            self.mail_outlook = None;
+        }
         mail_changed(cx);
     }
 
@@ -114,24 +119,32 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
+        self.mail_list_generation += 1;
+        let generation = self.mail_list_generation;
         let receiver = runtime::spawn(async move { engine.remote().inbox_messages().await });
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else {
                 return;
             };
-            this.update(cx, |state, cx| match result {
-                Ok(messages) => {
-                    state.mail_messages_loaded = true;
-                    if state.mail_messages != messages {
+            this.update(cx, |state, cx| {
+                if state.mail_list_generation != generation {
+                    return;
+                }
+                state.mail_messages_loaded = true;
+                match result {
+                    Ok(messages) => {
+                        state.mail_messages_failed = false;
                         state.mail_messages = messages;
                     }
-                    mail_changed(cx);
+                    Err(error) => {
+                        if !std::mem::replace(&mut state.mail_messages_failed, true) {
+                            crate::diagnostics::record(format!(
+                                "mail: inbox list not read: {error}"
+                            ));
+                        }
+                    }
                 }
-                Err(error) => {
-                    state.mail_messages_loaded = true;
-                    crate::diagnostics::record(format!("mail: unread messages not read: {error}"));
-                    mail_changed(cx);
-                }
+                mail_changed(cx);
             })
             .ok();
         })
@@ -144,24 +157,24 @@ impl AppState {
             return;
         }
         self.mail_polling = true;
-        self.refresh_mail_unread(cx);
+        self.poll_mail(cx);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL_INTERVAL).await;
-                if this
-                    .update(cx, |state, cx| {
-                        state.refresh_mail_unread(cx);
-                        if state.mail_list_open {
-                            state.refresh_mail_messages(cx);
-                        }
-                    })
-                    .is_err()
-                {
+                if this.update(cx, |state, cx| state.poll_mail(cx)).is_err() {
                     break;
                 }
             }
         })
         .detach();
+    }
+
+    /// The count always; the list only while it is on screen (not under full Outlook).
+    fn poll_mail(&mut self, cx: &mut Context<Self>) {
+        self.refresh_mail_unread(cx);
+        if self.mail_list_open && self.mail_outlook.is_none() {
+            self.refresh_mail_messages(cx);
+        }
     }
 
     pub fn refresh_mail_unread(&mut self, cx: &mut Context<Self>) {
@@ -171,12 +184,15 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
+        self.mail_count_generation += 1;
+        let generation = self.mail_count_generation;
         let receiver = runtime::spawn(async move { engine.remote().inbox_unread_count().await });
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else {
                 return;
             };
             this.update(cx, |state, cx| match result {
+                _ if state.mail_count_generation != generation => {}
                 Ok(count) => {
                     state.mail_unread_failed = false;
                     if state.mail_unread != Some(count) {

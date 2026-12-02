@@ -372,6 +372,7 @@ pub struct SidebarView {
     last_views: LastViews,
     _activity_observation: Subscription,
     _subscription: Subscription,
+    _release: Subscription,
     _agent_observation: Option<Subscription>,
     _runs_observation: Option<Subscription>,
 }
@@ -424,6 +425,13 @@ impl SidebarView {
         agents_panel: Option<Entity<AgentsPanel>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        // The main window can close to the tray and come back with a new sidebar: stop the
+        // inbox list poll and drop the Outlook web view of the old window.
+        let release = cx.on_release(|view, cx| {
+            view.state
+                .update(cx, |state, cx| state.set_mail_list_open(false, cx));
+            crate::mail_embed::unload(cx);
+        });
         let subscription = cx.subscribe(&state, |this, state, event: &AppEvent, cx| {
             if matches!(event, AppEvent::Selection) {
                 if let Some(selection) = &state.read(cx).selection {
@@ -509,6 +517,7 @@ impl SidebarView {
             last_views: LastViews::default(),
             _activity_observation: activity_observation,
             _subscription: subscription,
+            _release: release,
             _agent_observation: agent_observation,
             _runs_observation: runs_observation,
         }
@@ -544,7 +553,7 @@ impl SidebarView {
             .update(cx, |state, cx| state.open_quick_view(view, cx));
     }
 
-    /// The native unread list. In full Outlook, a second click on Mail goes back to the list
+    /// The native inbox list. In full Outlook, a second click on Mail goes back to the list
     /// and closes Outlook.
     pub fn show_mail(&mut self, cx: &mut Context<Self>) {
         if self.tab == SidebarTab::Mail && self.state.read(cx).mail_outlook.is_some() {

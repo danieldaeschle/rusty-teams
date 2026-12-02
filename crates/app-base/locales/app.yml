@@ -812,6 +812,12 @@ mail:
   preview_failed:
     en: This message could not be loaded
     de: Diese Nachricht konnte nicht geladen werden
+  preview_truncated:
+    en: This message is long; open it in Outlook to see the rest
+    de: Diese Nachricht ist lang; in Outlook öffnen, um den Rest zu sehen
+  list_failed:
+    en: The inbox could not be loaded
+    de: Der Posteingang konnte nicht geladen werden
   open_in_outlook:
     en: Open in Outlook
     de: In Outlook öffnen

@@ -1179,7 +1179,12 @@ impl Render for AppShell {
         if open_dialogs > 0 {
             crate::inline_video::stop(cx);
         }
-        let overlay_open = self.image_viewer.is_some()
+        let title_menu_open = {
+            let state = self.state.read(cx);
+            state.status_menu_open || state.more_menu_open
+        };
+        let overlay_open = title_menu_open
+            || self.image_viewer.is_some()
             || self.switcher.is_some()
             || self.profile_card.is_some()
             || self.calendar_event_peek.is_some()

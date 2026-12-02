@@ -1,7 +1,7 @@
 //! Outlook on the web embedded in the main window of the Mail tab.
 //!
-//! Exists only in full Outlook mode, entered from a message of the native unread list or the
-//! Outlook button. Going back to the list closes it. While another tab is open it is only
+//! Exists only in full Outlook mode, entered from "Open in Outlook" (a message of the native
+//! inbox preview, or the inbox from the list header). Going back to the list closes it. While another tab is open it is only
 //! hidden, so returning to Mail keeps the open message and draft. Where no embedded web view
 //! exists (Linux, macOS), messages open in the browser instead.
 
@@ -69,10 +69,11 @@ fn ensure_loaded(url: &str, window: &mut Window, cx: &mut App) {
     let Some((native, mut new_windows)) = Native::open(url, window) else {
         return;
     };
-    // A message popped out or a link clicked inside Outlook opens in the browser.
+    // A message popped out or a link clicked inside Outlook opens in the browser, through the
+    // same scheme allow-list as every other link of the app.
     cx.spawn(async move |cx| {
         while let Some(target) = new_windows.recv().await {
-            cx.update(|cx| cx.open_url(&target));
+            cx.update(|cx| app_base::open_link::open_url(cx, &target));
         }
     })
     .detach();

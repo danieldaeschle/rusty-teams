@@ -18,6 +18,7 @@ use crate::mail_preview::MailPreview;
 use crate::mail_unread::OUTLOOK_MAIL_URL;
 use crate::theme;
 use app_ui_kit::render::render_blocks;
+use app_ui_kit::widgets::dot;
 
 const HEADER_BUTTON_SIZE: f32 = 32.;
 
@@ -30,7 +31,7 @@ pub fn open_link(state: &Entity<AppState>, link: String, cx: &mut App) {
     if opens_in_app(state.read(cx)) {
         state.update(cx, |state, cx| state.open_outlook(Some(link), cx));
     } else {
-        cx.open_url(&link);
+        app_base::open_link::open_url(cx, &link);
     }
 }
 
@@ -76,7 +77,9 @@ fn header_button(
 pub fn body(state: &Entity<AppState>, cx: &App) -> AnyElement {
     let app = state.read(cx);
     if app.mail_messages.is_empty() {
-        let text = if app.mail_messages_loaded {
+        let text = if app.mail_messages_failed {
+            tr("mail.list_failed")
+        } else if app.mail_messages_loaded {
             tr("mail.no_mail")
         } else {
             tr("mail.loading")
@@ -140,15 +143,7 @@ pub fn body(state: &Entity<AppState>, cx: &App) -> AnyElement {
                 h_flex()
                     .gap(px(8.))
                     .items_center()
-                    .when(unread, |line| {
-                        line.child(
-                            div()
-                                .flex_none()
-                                .size(px(8.))
-                                .rounded_full()
-                                .bg(theme::accent()),
-                        )
-                    })
+                    .when(unread, |line| line.child(dot(8.)))
                     .child(
                         div()
                             .flex_1()
@@ -226,8 +221,12 @@ fn preview_pane(state: &Entity<AppState>, preview: &MailPreview, cx: &App) -> Di
         .iter()
         .find(|mail| mail.id == preview.id())
         .map(|mail| mail.web_link.clone());
-    let (message, blocks) = match preview {
-        MailPreview::Ready { message, blocks } => (message, blocks),
+    let (message, blocks, truncated) = match preview {
+        MailPreview::Ready {
+            message,
+            blocks,
+            truncated,
+        } => (message, blocks, *truncated),
         MailPreview::Loading { .. } | MailPreview::Failed { .. } => {
             let failed = matches!(preview, MailPreview::Failed { .. });
             return v_flex()
@@ -253,9 +252,12 @@ fn preview_pane(state: &Entity<AppState>, preview: &MailPreview, cx: &App) -> Di
     let received = message
         .received
         .map(|time| {
-            time.with_timezone(&Local)
-                .format("%a %d %b %Y, %H:%M")
-                .to_string()
+            let local = time.with_timezone(&Local);
+            format!(
+                "{}, {}",
+                app_base::format::long_date_label(local.date_naive()),
+                local.format(app_base::format::clock_format())
+            )
         })
         .unwrap_or_default();
     let sender = if message.from_address.is_empty() || message.from_address == message.from_name {
@@ -350,7 +352,16 @@ fn preview_pane(state: &Entity<AppState>, preview: &MailPreview, cx: &App) -> Di
                 .min_w(px(0.))
                 .text_size(px(14.))
                 .text_color(theme::text())
-                .child(render_blocks(blocks, "mail-preview", false, cx)),
+                .child(render_blocks(blocks, "mail-preview", false, cx))
+                .when(truncated, |body| {
+                    body.child(
+                        div()
+                            .pt(px(16.))
+                            .text_size(px(12.5))
+                            .text_color(theme::text_muted())
+                            .child(tr("mail.preview_truncated")),
+                    )
+                }),
         );
     v_flex().size_full().child(header).child(body)
 }

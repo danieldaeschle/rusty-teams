@@ -1,5 +1,5 @@
-//! Unread count of the Outlook inbox (`/me/mailFolders/inbox`), shown as the badge of the
-//! Mail button in the app bar.
+//! Outlook inbox through Graph for the Mail tab: the unread count (badge of the Mail button),
+//! the inbox list, one message for the native preview, and marking it read.
 
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -12,11 +12,22 @@ use crate::urls;
 /// The Teams client holds `Mail.ReadWrite` on Graph; a narrower `Mail.Read` is not granted to it.
 const MAIL_SCOPE: &str = "Mail.ReadWrite";
 
+/// A 200 answer that does not parse. The body is left out: it can hold a subject, a sender or
+/// the text of a mail, and errors end up in the diagnostics log.
+fn unexpected_shape(url: &str) -> Error {
+    Error::from(session::Error::Api {
+        status: 200,
+        url: url.to_owned(),
+        message: "unexpected response shape".to_owned(),
+        body: Box::new(Value::Null),
+    })
+}
+
 impl Graph {
     pub async fn inbox_unread_count(&self) -> Result<u32> {
         let url = urls::inbox_unread();
         let body = self.get(&url, &Scope::graph(MAIL_SCOPE)).await?;
-        parse_unread_count(&body).ok_or_else(|| Error::from(session::Error::api(200, &url, body)))
+        parse_unread_count(&body).ok_or_else(|| unexpected_shape(&url))
     }
 }
 
@@ -40,7 +51,7 @@ impl Graph {
         let url = urls::inbox_messages(INBOX_LIST_SIZE);
         let body = self.get(&url, &Scope::graph(MAIL_SCOPE)).await?;
         if body.get("value").and_then(Value::as_array).is_none() {
-            return Err(Error::from(session::Error::api(200, &url, body)));
+            return Err(unexpected_shape(&url));
         }
         Ok(parse_inbox_messages(&body))
     }
@@ -66,7 +77,7 @@ impl Graph {
     pub async fn mail_message(&self, id: &str) -> Result<MailMessage> {
         let url = urls::mail_message_body(id);
         let body = self.get(&url, &Scope::graph(MAIL_SCOPE)).await?;
-        parse_mail_message(&body).ok_or_else(|| Error::from(session::Error::api(200, &url, body)))
+        parse_mail_message(&body).ok_or_else(|| unexpected_shape(&url))
     }
 
     /// Reading the body through Graph does not mark it read, unlike opening it in Outlook.
@@ -132,7 +143,7 @@ fn recipients(message: &Value, field: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn text_to_html(text: &str) -> String {
+pub(crate) fn text_to_html(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -142,7 +153,7 @@ pub fn text_to_html(text: &str) -> String {
         .join("<br>")
 }
 
-pub fn parse_mail_message(message: &Value) -> Option<MailMessage> {
+pub(crate) fn parse_mail_message(message: &Value) -> Option<MailMessage> {
     let id = text(message.get("id"));
     if id.is_empty() {
         return None;
@@ -177,7 +188,7 @@ pub fn parse_mail_message(message: &Value) -> Option<MailMessage> {
     })
 }
 
-pub fn parse_inbox_messages(body: &Value) -> Vec<InboxMail> {
+pub(crate) fn parse_inbox_messages(body: &Value) -> Vec<InboxMail> {
     body.get("value")
         .and_then(Value::as_array)
         .into_iter()
@@ -209,7 +220,7 @@ pub fn parse_inbox_messages(body: &Value) -> Vec<InboxMail> {
         .collect()
 }
 
-pub fn parse_unread_count(body: &Value) -> Option<u32> {
+pub(crate) fn parse_unread_count(body: &Value) -> Option<u32> {
     let count = body.get("unreadItemCount")?.as_u64()?;
     Some(u32::try_from(count).unwrap_or(u32::MAX))
 }
@@ -297,7 +308,7 @@ mod tests {
             "subject": "Release notes",
             "from": {"emailAddress": {"name": "Mara Lindqvist", "address": "mara@contoso.com"}},
             "toRecipients": [
-                {"emailAddress": {"name": "Guillaume Nuel", "address": "g@contoso.com"}},
+                {"emailAddress": {"name": "Lea Schneider", "address": "lea@contoso.com"}},
                 {"emailAddress": {"name": "", "address": "team@contoso.com"}}
             ],
             "ccRecipients": [],
@@ -307,7 +318,7 @@ mod tests {
             "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk1"
         });
         let message = parse_mail_message(&body).unwrap();
-        assert_eq!(message.to, ["Guillaume Nuel", "team@contoso.com"]);
+        assert_eq!(message.to, ["Lea Schneider", "team@contoso.com"]);
         assert!(message.cc.is_empty());
         assert_eq!(
             message.body_html,
