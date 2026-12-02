@@ -705,6 +705,70 @@ impl AppState {
         self.directory.unread_importance = unread.importance;
     }
 
+    /// Photos for people known only by email address, such as a calendar event's organizer and
+    /// attendees: looks each address up in the directory, then asks for the photos found. Large
+    /// meetings are looked up a few addresses at a time, each group shown as soon as it is back.
+    pub fn request_address_avatars(&mut self, addresses: Vec<String>, cx: &mut Context<Self>) {
+        let wanted = self.directory.addresses_to_resolve(addresses);
+        if wanted.is_empty() {
+            return;
+        }
+        if self.mode.demo {
+            let found = wanted
+                .into_iter()
+                .map(|address| {
+                    let user_id = crate::demo::user_id_for_address(&address).map(str::to_owned);
+                    (address, user_id)
+                })
+                .collect();
+            self.apply_address_ids(found, cx);
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            // Not signed in yet: asked for again once the card is shown with an engine.
+            for address in &wanted {
+                self.directory.address_ids.remove(address);
+            }
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            for group in wanted.chunks(ADDRESS_LOOKUP_GROUP) {
+                let group = group.to_vec();
+                let lookup =
+                    app_base::runtime::spawn(lookup_addresses(engine.clone(), group.clone()));
+                // A dropped task counts as a failed lookup of its whole group.
+                let found = lookup
+                    .await
+                    .unwrap_or_else(|_| group.into_iter().map(|address| (address, None)).collect());
+                let applied = this.update(cx, |state, cx| state.apply_address_ids(found, cx));
+                if applied.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Stores what the lookups found; an address with no user id is asked for again later.
+    fn apply_address_ids(&mut self, found: Vec<(String, Option<String>)>, cx: &mut Context<Self>) {
+        let mut user_ids = Vec::new();
+        for (address, user_id) in found {
+            let lookup = match user_id {
+                Some(user_id) => {
+                    user_ids.push(user_id.clone());
+                    data::AddressLookup::Found(user_id)
+                }
+                None => data::AddressLookup::Missing(std::time::Instant::now()),
+            };
+            self.directory.address_ids.insert(address, lookup);
+        }
+        if !user_ids.is_empty() {
+            self.request_avatars(user_ids, cx);
+            cx.emit(AppEvent::Directory);
+            cx.notify();
+        }
+    }
+
     pub fn request_avatars(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
         let wanted = self.directory.missing_avatars(user_ids);
         if wanted.is_empty() {
@@ -1565,4 +1629,45 @@ mod tests {
             vec!["Ada Lovelace".to_owned()]
         );
     }
+}
+
+/// How many addresses of one event are looked up at once.
+const ADDRESS_LOOKUP_GROUP: usize = 8;
+
+/// The user id of whoever has each address in the directory; `None` when nobody has it or the
+/// lookup failed. Only a person whose mail or sign-in name is the address counts.
+async fn lookup_addresses(
+    engine: Arc<Engine>,
+    addresses: Vec<String>,
+) -> Vec<(String, Option<String>)> {
+    let mut lookups = tokio::task::JoinSet::new();
+    for address in addresses.clone() {
+        let engine = engine.clone();
+        lookups.spawn(async move {
+            let users = engine.search_people(&address).await.unwrap_or_default();
+            let user_id = users
+                .into_iter()
+                .find(|user| {
+                    !user.id.is_empty()
+                        && teams_core::native::user_has_address(
+                            user.mail.as_deref(),
+                            user.user_principal_name.as_deref(),
+                            &address,
+                        )
+                })
+                .map(|user| user.id);
+            (address, user_id)
+        });
+    }
+    let mut found = Vec::new();
+    while let Some(result) = lookups.join_next().await {
+        found.extend(result.ok());
+    }
+    // A lookup that panicked counts as failed, so it is not left pending.
+    for address in addresses {
+        if !found.iter().any(|(done, _)| *done == address) {
+            found.push((address, None));
+        }
+    }
+    found
 }
