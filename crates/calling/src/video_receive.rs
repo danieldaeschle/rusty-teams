@@ -385,13 +385,6 @@ mod tests {
         assert_eq!(total_requests, 1);
         assert_eq!(screen_requests, 1);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::video_layout::ReceiveSlot;
-    use serde_json::json;
 
     #[tokio::test]
     async fn a_rejoining_presenter_resubscribes_on_the_existing_screen_slot() {

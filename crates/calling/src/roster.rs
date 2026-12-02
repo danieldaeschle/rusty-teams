@@ -113,6 +113,7 @@ pub struct RosterEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Roster {
     members: Vec<Member>,
+    snapshot_sequence: Option<u64>,
     departed_versions: BTreeMap<String, u64>,
     pub lobby_count: u32,
 }
@@ -172,6 +173,11 @@ impl Roster {
                 continue;
             }
             let known = self.members.iter().position(|member| &member.mri == mri);
+            // An omitted participant was absent at the full snapshot, even if a
+            // queued delta naming them only arrives after the conversation answer.
+            if known.is_none() && self.snapshot_sequence.is_some_and(|seq| version <= seq) {
+                continue;
+            }
             if known.is_some_and(|index| self.members[index].version > version) {
                 continue;
             }
@@ -208,13 +214,11 @@ impl Roster {
             snapshot["sequenceNumber"].as_u64(),
             snapshot["participants"].as_object(),
         ) {
-            self.members.retain(|member| {
-                if listed.contains_key(&member.mri) || member.version > sequence {
-                    return true;
-                }
-                self.departed_versions.insert(member.mri.clone(), sequence);
-                false
-            });
+            self.members
+                .retain(|member| listed.contains_key(&member.mri) || member.version > sequence);
+            let floor = self.snapshot_sequence.unwrap_or_default().max(sequence);
+            self.snapshot_sequence = Some(floor);
+            self.departed_versions.retain(|_, version| *version > floor);
         }
         self.members != before || self.lobby_count != old_lobby_count
     }
@@ -702,6 +706,17 @@ mod tests {
             json!({"guest": participant("Guest", 6, "active", false, 201)})
         )));
         assert_eq!(roster.entries().len(), 1);
+    }
+
+    #[test]
+    fn queued_deltas_cannot_restore_someone_absent_from_the_join_answer() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({"sequenceNumber": 9, "participants": {}}));
+        for version in [7, 9, 10] {
+            let update = delta(json!({"guest": participant("Guest", version, ACTIVE, false, 201)}));
+            assert_eq!(roster.apply(&update), version > 9);
+        }
+        assert_eq!(roster.members().len(), 1);
     }
 
     #[test]
