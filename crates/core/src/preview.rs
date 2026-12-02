@@ -58,7 +58,11 @@ pub fn preview_text(html: &str) -> Option<String> {
 }
 
 /// The preview line Teams writes into a reply quote: the text, a camera for images, a page for a file, else nothing.
+/// A video clip parses as its thumbnail image, so it is checked first.
 pub fn quote_preview(html: &str, attachments: &[AttachmentInfo]) -> String {
+    if html.contains("<video") {
+        return String::new();
+    }
     let mut parts = BodyParts::default();
     collect(&html_to_spans(html), &mut parts);
     if let Some(text) = collapse(&parts.text) {
@@ -418,6 +422,8 @@ mod tests {
             quote_preview(body, &[attachment(FORWARDED_CONTENT_TYPE)]),
             ""
         );
+        let clip = r#"<p><video src="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-x/views/video"></video></p>"#;
+        assert_eq!(quote_preview(clip, &[]), "");
     }
 
     #[test]

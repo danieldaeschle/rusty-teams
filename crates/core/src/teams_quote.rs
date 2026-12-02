@@ -18,8 +18,11 @@ pub(crate) struct TeamsQuote {
     pub quoted_message: Value,
 }
 
-/// Teams' `createBlockquoteTag`: no quote without sender or name; the preview may be empty.
+/// Teams' `createBlockquoteTag`: no quote of a deleted message or without sender or name; the preview may be empty.
 pub(crate) fn teams_quote(record: &MessageRecord) -> Option<TeamsQuote> {
+    if record.deleted {
+        return None;
+    }
     let sender_mri = sender_mri(record)?;
     let sender_name = record
         .sender_name
@@ -271,5 +274,10 @@ mod tests {
         };
         let quote = teams_quote(&record).unwrap();
         assert!(quote.html.contains("<p itemprop=\"preview\"></p>"));
+        let deleted = MessageRecord {
+            deleted: true,
+            ..record
+        };
+        assert!(teams_quote(&deleted).is_none());
     }
 }
