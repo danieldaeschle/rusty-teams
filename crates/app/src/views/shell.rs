@@ -258,6 +258,7 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::OrgMessage(_)
             | AppEvent::CallHistory
             | AppEvent::Refresh
+            | AppEvent::Mail
     )
 }
 
@@ -278,7 +279,10 @@ impl AppShell {
     }
 
     fn leave_calendar_on_selection(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.read(cx).tab() != SidebarTab::Calendar {
+        if !matches!(
+            self.sidebar.read(cx).tab(),
+            SidebarTab::Calendar | SidebarTab::Mail
+        ) {
             return;
         }
         let selection = self.state.read(cx).selection.clone();
@@ -1074,6 +1078,33 @@ impl AppShell {
         self.splash.render(&phase, way_home, cx)
     }
 
+    /// Full Outlook in the Mail tab: the only state with a web view for mail.
+    fn mail_outlook(&self, cx: &App) -> Option<String> {
+        let app = self.state.read(cx);
+        app.mail_outlook
+            .clone()
+            .filter(|_| super::mail_list::opens_in_app(app))
+    }
+
+    /// Full Outlook, or the empty pane next to the native list.
+    fn mail_pane(&self, cx: &App) -> AnyElement {
+        let shown = self.mail_outlook(cx);
+        div()
+            .debug_selector(|| "shell/islands/mail".into())
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .rounded(px(10.))
+            .overflow_hidden()
+            .bg(theme::surface())
+            .child(match shown {
+                Some(link) => crate::mail_embed::slot(link).into_any_element(),
+                None => super::mail_list::pane(&self.state, cx),
+            })
+            .into_any_element()
+    }
+
     fn islands(
         &self,
         show_sidebar: bool,
@@ -1105,6 +1136,7 @@ impl AppShell {
                 },
             ))
             .child(match () {
+                _ if self.sidebar.read(cx).tab() == SidebarTab::Mail => self.mail_pane(cx),
                 _ if calls_open => self
                     .calls_page
                     .clone()
@@ -1147,6 +1179,12 @@ impl Render for AppShell {
         if open_dialogs > 0 {
             crate::inline_video::stop(cx);
         }
+        let overlay_open = self.image_viewer.is_some()
+            || self.switcher.is_some()
+            || self.profile_card.is_some()
+            || self.calendar_event_peek.is_some()
+            || self.splash.is_up();
+        crate::mail_embed::set_covered(open_dialogs > 0 || overlay_open, cx);
         if let Some(dialog) = self
             .state
             .read(cx)
@@ -1178,14 +1216,17 @@ impl Render for AppShell {
         let calendar_tab = self.sidebar.read(cx).tab() == SidebarTab::Calendar;
         let chats_tab = self.sidebar.read(cx).tab() == SidebarTab::Chats;
         let calls_tab = self.sidebar.read(cx).tab() == SidebarTab::Calls;
+        let mail_open = self.sidebar.read(cx).tab() == SidebarTab::Mail;
         let splash = self.render_splash(cx);
         let calendar_open = calendar_tab;
         let calls_open = calls_tab;
-        let show_sidebar = !calendar_open && !calls_open;
+        let mail_full = mail_open && self.mail_outlook(cx).is_some();
+        let show_sidebar = !calendar_open && !calls_open && !mail_full;
         self.sync_shown(calendar_open, calls_open, cx);
         let state = self.state.read(cx);
         let quick_view_open = chats_tab && state.quick_view.is_some();
-        let manage_team_open = !calendar_tab && !calls_tab && state.manage_team.is_some();
+        let manage_team_open =
+            !calendar_tab && !calls_tab && !mail_open && state.manage_team.is_some();
         let banner = state
             .connection_banner_text()
             .filter(|_| !self.splash.is_up())
@@ -1474,6 +1515,7 @@ impl Render for AppShell {
             .children(self.agent_dialog.clone())
             .children(self.settings_dialog.clone())
             .children(self.profile_card.clone())
+            .child(crate::mail_embed::sentinel())
             .child(crate::frame_log::probe("last"))
     }
 }

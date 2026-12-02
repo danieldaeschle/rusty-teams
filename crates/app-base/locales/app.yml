@@ -524,6 +524,21 @@ settings:
       en: Connect Google in Settings › Calendar
       de: Google in Einstellungen › Kalender verbinden
   general:
+    mail_in_rail:
+      en: Show Mail in the app bar
+      de: E-Mail in der App-Leiste anzeigen
+    mail_in_rail_detail_embedded:
+      en: Unread count and inbox of Outlook. "Open in Outlook" opens it in the app
+      de: Ungelesene und Posteingang von Outlook. „In Outlook öffnen“ öffnet es in der App
+    mail_in_rail_detail_browser:
+      en: Unread count and inbox of Outlook. "Open in Outlook" opens your browser
+      de: Ungelesene und Posteingang von Outlook. „In Outlook öffnen“ öffnet den Browser
+    mail_open_in_app:
+      en: Open Mail in the app
+      de: E-Mail in der App öffnen
+    mail_open_in_app_detail:
+      en: Off opens messages in your browser and never loads Outlook in the app
+      de: Aus öffnet Nachrichten im Browser und lädt Outlook nie in der App
     auto_start:
       en: Auto-start Teams
       de: Teams automatisch starten
@@ -772,6 +787,43 @@ settings:
     ringtones:
       en: Ringtones
       de: Klingeltöne
+mail:
+  refresh:
+    en: Refresh
+    de: Aktualisieren
+  open_outlook:
+    en: Open Outlook
+    de: Outlook öffnen
+  loading:
+    en: Loading the inbox…
+    de: Posteingang wird geladen…
+  no_mail:
+    en: No mail in the inbox
+    de: Keine E-Mails im Posteingang
+  no_subject:
+    en: (No subject)
+    de: (Kein Betreff)
+  pick_message:
+    en: Pick a message to read it here
+    de: Wähle eine Nachricht, um sie hier zu lesen
+  loading_message:
+    en: Loading the message…
+    de: Nachricht wird geladen…
+  preview_failed:
+    en: This message could not be loaded
+    de: Diese Nachricht konnte nicht geladen werden
+  open_in_outlook:
+    en: Open in Outlook
+    de: In Outlook öffnen
+  to:
+    en: "To:"
+    de: "An:"
+  cc:
+    en: "Cc:"
+    de: "Cc:"
+  attachments_in_outlook:
+    en: Attachments, open in Outlook to see them
+    de: Anhänge, in Outlook öffnen, um sie zu sehen
 rail:
   activity:
     en: Activity
@@ -788,6 +840,9 @@ rail:
   calls:
     en: Calls
     de: Anrufe
+  mail:
+    en: Mail
+    de: E-Mail
   agents:
     en: Agents
     de: Agents

@@ -13,7 +13,7 @@ mod native_stub;
 #[cfg(not(windows))]
 use native_stub as native;
 
-use native::Native;
+pub(crate) use native::Native;
 pub use native::available;
 #[cfg(windows)]
 pub use native::configure;

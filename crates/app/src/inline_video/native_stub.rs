@@ -21,5 +21,7 @@ impl Native {
     ) {
     }
 
+    pub fn navigate(&self, _url: &str) {}
+
     pub fn close(&self) {}
 }

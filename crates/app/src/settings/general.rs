@@ -84,6 +84,8 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
                 |settings| settings.close_to_tray = !settings.close_to_tray,
             ))
         })
+        .child(mail_row(app, cx))
+        .children(mail_open_in_app_row(app, cx))
         .child(confirm_quit_row(app, cx))
         .children(external_browser_rows(app, cx))
         .children(install_rows(cx))
@@ -102,6 +104,47 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         ))
         .child(caption(tr("settings.caption.translation")))
         .children(translation_rows(app, cx))
+}
+
+fn mail_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
+    let state = app.read(cx);
+    let enabled = state.mail_in_rail;
+    let detail = if crate::mail_embed::available() && state.mail_open_in_app {
+        tr("settings.general.mail_in_rail_detail_embedded")
+    } else {
+        tr("settings.general.mail_in_rail_detail_browser")
+    };
+    let app = app.clone();
+    toggle_row(
+        "settings-mail-in-rail",
+        tr("settings.general.mail_in_rail"),
+        detail,
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, _, cx| app.update(cx, |state, cx| state.set_mail_in_rail(!enabled, cx)))
+}
+
+/// Only where Outlook can be embedded, and only while the button is shown.
+fn mail_open_in_app_row(app: &Entity<AppState>, cx: &App) -> Option<Stateful<Div>> {
+    let state = app.read(cx);
+    if !crate::mail_embed::available() || !state.mail_in_rail {
+        return None;
+    }
+    let enabled = state.mail_open_in_app;
+    let app = app.clone();
+    Some(
+        toggle_row(
+            "settings-mail-open-in-app",
+            tr("settings.general.mail_open_in_app"),
+            tr("settings.general.mail_open_in_app_detail"),
+            theme::text_muted(),
+            enabled,
+        )
+        .on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| state.set_mail_open_in_app(!enabled, cx))
+        }),
+    )
 }
 
 fn settings_toggle(

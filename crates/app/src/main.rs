@@ -23,6 +23,7 @@ mod linux_park;
 mod linux_update;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
+mod mail_embed;
 mod main_window;
 pub mod notify;
 mod quit;

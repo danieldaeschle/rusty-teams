@@ -4,6 +4,7 @@ mod content;
 mod error;
 mod files;
 mod library;
+mod mail;
 mod mailbox;
 mod models;
 mod outgoing;
@@ -24,6 +25,10 @@ pub use files::{
     next_expected_start, percent_done, share_id,
 };
 pub use library::DriveEntry;
+pub use mail::{
+    InboxMail, MailMessage, parse_inbox_messages, parse_mail_message, parse_unread_count,
+    text_to_html,
+};
 pub use mailbox::{MailboxWorkingHours, parse_working_hours, working_hours_body};
 pub use models::{
     Attachment, Body, Channel, Chat, ChatViewpoint, Identity, Member, Mention, Message,
