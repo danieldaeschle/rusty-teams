@@ -179,6 +179,24 @@ fn with_emoji_variation(glyph: &str, wanted: impl Fn(char) -> bool) -> String {
     shown
 }
 
+/// Whether a grapheme shows as an emoji picture on its own: its first code point defaults to
+/// emoji presentation, or the grapheme asks for it (U+FE0F, a skin tone, a joiner or a keycap).
+/// ©, ™, arrows and the like without U+FE0F are text.
+pub fn shows_as_emoji(grapheme: &str) -> bool {
+    const JOINER: char = '\u{200D}';
+    const KEYCAP: char = '\u{20E3}';
+    let Some(first) = grapheme.chars().next() else {
+        return false;
+    };
+    !is_text_default(first)
+        || grapheme.chars().any(|character| {
+            character == EMOJI_VARIATION
+                || character == JOINER
+                || character == KEYCAP
+                || SKIN_TONES.contains(&character)
+        })
+}
+
 /// The glyph as it should be drawn: U+FE0F after every text-default emoji code point that has
 /// no variation selector or skin tone after it. Everything else stays as it is.
 pub fn emoji_presentation(glyph: &str) -> String {

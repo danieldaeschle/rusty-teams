@@ -418,6 +418,7 @@ dependencies = [
  "gpui-kit",
  "store",
  "teams-core",
+ "unicode-segmentation",
 ]
 
 [[package]]

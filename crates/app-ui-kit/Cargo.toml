@@ -13,3 +13,4 @@ app-base.workspace = true
 gpui-kit.workspace = true
 store.workspace = true
 teams-core.workspace = true
+unicode-segmentation = "1"
