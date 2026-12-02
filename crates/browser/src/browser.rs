@@ -86,6 +86,8 @@ struct Inner {
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
     /// Whether the browser on the port runs this profile, kept while the port keeps answering.
     owner: std::sync::Mutex<Option<bool>>,
+    /// Counts the app's launches of the browser, so watchers reconnect at once.
+    launches: tokio::sync::watch::Sender<u64>,
 }
 
 #[derive(Clone)]
@@ -187,6 +189,7 @@ impl Browser {
                 mcas,
                 other_wait: std::sync::Mutex::new(None),
                 owner: std::sync::Mutex::new(None),
+                launches: tokio::sync::watch::Sender::new(0),
             }),
         }
     }
@@ -627,12 +630,28 @@ impl Browser {
         targets::parse_version(&response.body).ok()
     }
 
+    /// The browser-level DevTools socket of this profile's browser while the app wants it, on the
+    /// loopback port the app checked: never an address the port's answer points elsewhere.
     #[cfg(target_os = "linux")]
     pub(crate) async fn devtools_url(&self) -> Option<String> {
-        self.version()
-            .await
-            .map(|info| info.websocket_url)
-            .filter(|url| !url.is_empty())
+        if !self.is_wanted() {
+            return None;
+        }
+        let Some(info) = self.version().await else {
+            self.forget_owner();
+            return None;
+        };
+        if self.port_taken().await {
+            return None;
+        }
+        let path = url::Url::parse(&info.websocket_url).ok()?.path().to_owned();
+        path.starts_with("/devtools/browser/")
+            .then(|| format!("ws://127.0.0.1:{}{path}", self.inner.config.port))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn launches(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.launches.subscribe()
     }
 
     fn mode(&self) -> Mode {
@@ -733,6 +752,7 @@ impl Browser {
         };
         self.forget_owner();
         self.inner.launcher.spawn(&request)?;
+        self.inner.launches.send_modify(|launches| *launches += 1);
         let mode = if headless {
             Mode::Headless
         } else {

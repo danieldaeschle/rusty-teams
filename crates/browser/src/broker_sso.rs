@@ -25,6 +25,8 @@ const LOGIN_DOCUMENTS: &str = "https://login.microsoftonline.com/*";
 /// linux-entra-sso does.
 const SSO_URL: &str = "https://login.microsoftonline.com/";
 const BROWSER_RETRY: Backoff = Backoff::new(Duration::from_millis(250), Duration::from_secs(5));
+/// A browser that keeps refusing the interception is not asked again every few seconds.
+const REFUSED_RETRY: Backoff = Backoff::new(Duration::from_secs(5), Duration::from_secs(5 * 60));
 /// A broker the bus starts on demand may need a few tries before it answers.
 const BROKER_RETRY: Backoff = Backoff::new(Duration::from_secs(2), Duration::from_secs(60));
 /// linux-entra-sso renews its cookie every 30 minutes; a sign-in needs one only for its hops.
@@ -62,25 +64,34 @@ pub async fn broker_sso(browser: Browser) {
             return;
         }
     };
+    let launches = browser.launches();
     let devtools_url = move || {
         let browser = browser.clone();
         async move { browser.devtools_url().await }
     };
-    supervise(devtools_url, Arc::new(SingleSignOn::new(broker))).await;
+    supervise(devtools_url, launches, Arc::new(SingleSignOn::new(broker))).await;
 }
 
-async fn supervise<F, Fut>(devtools_url: F, sso: Arc<SingleSignOn>)
-where
+/// `launches` wakes the supervisor when the app starts its browser, so the new browser's first
+/// sign-in requests are paused too.
+async fn supervise<F, Fut>(
+    devtools_url: F,
+    mut launches: watch::Receiver<u64>,
+    sso: Arc<SingleSignOn>,
+) where
     F: Fn() -> Fut,
     Fut: Future<Output = Option<String>>,
 {
     let mut browser_retry = BROWSER_RETRY;
     let mut broker_retry = BROKER_RETRY;
+    let mut refused_retry = REFUSED_RETRY;
     let mut announced = false;
     let mut failing = false;
     loop {
         let Some(websocket_url) = devtools_url().await else {
-            tokio::time::sleep(browser_retry.next()).await;
+            if wait_or_launch(browser_retry.next(), &mut launches).await {
+                browser_retry.reset();
+            }
             continue;
         };
         if let Err(error) = sso.broker.accounts().await {
@@ -92,17 +103,33 @@ where
         if !std::mem::replace(&mut announced, true) {
             log::info!("identity broker found: sign-ins of an account it holds get its SSO cookie");
         }
-        match intercept(&websocket_url, &sso).await {
+        let delay = match intercept(&websocket_url, &sso).await {
             Ok(()) => {
                 failing = false;
+                refused_retry.reset();
                 browser_retry.reset();
+                browser_retry.next()
             }
-            Err(error) if !std::mem::replace(&mut failing, true) => {
-                log::warn!("broker single sign-on stopped: {error}");
+            Err(error) => {
+                if std::mem::replace(&mut failing, true) {
+                    log::debug!("broker single sign-on stopped: {error}");
+                } else {
+                    log::warn!("broker single sign-on stopped: {error}");
+                }
+                refused_retry.next()
             }
-            Err(error) => log::debug!("broker single sign-on stopped: {error}"),
+        };
+        if wait_or_launch(delay, &mut launches).await {
+            browser_retry.reset();
         }
-        tokio::time::sleep(browser_retry.next()).await;
+    }
+}
+
+/// True when the app started its browser before `delay` passed.
+async fn wait_or_launch(delay: Duration, launches: &mut watch::Receiver<u64>) -> bool {
+    tokio::select! {
+        _ = tokio::time::sleep(delay) => false,
+        Ok(()) = launches.changed() => true,
     }
 }
 
@@ -325,17 +352,20 @@ impl SingleSignOn {
         let cookie = if failed_lately {
             None
         } else {
-            self.ask_broker(&key.username, &sso_url).await.map(Arc::new)
+            let cookie = self.ask_broker(&key.username, &sso_url).await.map(Arc::new);
+            if cookie.is_none() {
+                self.cookies
+                    .lock()
+                    .unwrap()
+                    .failures
+                    .insert(key.username, Instant::now());
+            }
+            cookie
         };
-        let at = Instant::now();
-        if cookie.is_none() {
-            self.cookies
-                .lock()
-                .unwrap()
-                .failures
-                .insert(key.username, at);
-        }
-        let _ = sender.send(Some(Settled { cookie, at }));
+        let _ = sender.send(Some(Settled {
+            cookie,
+            at: Instant::now(),
+        }));
     }
 
     async fn ask_broker(&self, username: &str, sso_url: &str) -> Option<SsoCookie> {
@@ -399,7 +429,7 @@ impl RedirectMemory {
             .and_then(|id| self.take(id));
         let named = sign_in_naming(
             request["url"].as_str().unwrap_or_default(),
-            request["postData"].as_str(),
+            post_data(request).as_deref(),
         );
         let username = match named {
             Naming::Account(username) => username,
@@ -420,6 +450,24 @@ impl RedirectMemory {
         let index = self.usernames.iter().position(|(id, _)| id == request_id)?;
         self.usernames.remove(index).map(|(_, username)| username)
     }
+}
+
+/// The request body: `postData`, or the base64 `postDataEntries` that CDP sends without it.
+fn post_data(request: &Value) -> Option<String> {
+    use base64::Engine as _;
+    if let Some(text) = request["postData"].as_str() {
+        return Some(text.to_owned());
+    }
+    let mut body = Vec::new();
+    for entry in request["postDataEntries"].as_array()? {
+        let bytes = entry["bytes"].as_str()?;
+        body.extend(
+            base64::engine::general_purpose::STANDARD
+                .decode(bytes)
+                .ok()?,
+        );
+    }
+    String::from_utf8(body).ok()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -766,6 +814,64 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_retry_inside_the_failure_window_does_not_extend_it() {
+        let (broker, fake) = start(
+            QUICK,
+            holding_ada(Answer::Error("org.example.Broker.Failed")),
+        )
+        .await;
+        let sso = Arc::new(SingleSignOn::new(broker));
+        let declined = Instant::now() - Duration::from_secs(20);
+        sso.cookies
+            .lock()
+            .unwrap()
+            .failures
+            .insert("ada@contoso.example".into(), declined);
+        let retry = format!("{}&sso_nonce=n2", hinted("ada%40contoso.example"));
+        let retry = Url::parse(&retry).unwrap();
+        assert!(sso.cookie("Ada@contoso.example", &retry).await.is_none());
+        assert_eq!(
+            sso.cookies
+                .lock()
+                .unwrap()
+                .failures
+                .get("ada@contoso.example"),
+            Some(&declined)
+        );
+        assert_eq!(fake.count("acquirePrtSsoCookie"), 0);
+    }
+
+    #[test]
+    fn reads_a_posted_body_from_its_entries() {
+        let entries = json!({ "postDataEntries": [
+            { "bytes": "bG9naW49YWRh" },
+            { "bytes": "JTQwY29udG9zby5leGFtcGxl" }
+        ]});
+        assert_eq!(
+            post_data(&entries).as_deref(),
+            Some("login=ada%40contoso.example")
+        );
+        let both =
+            json!({ "postData": "login=bob", "postDataEntries": [{ "bytes": "bG9naW49YWRh" }] });
+        assert_eq!(post_data(&both).as_deref(), Some("login=bob"));
+        assert_eq!(post_data(&json!({})), None);
+    }
+
+    #[tokio::test]
+    async fn a_launch_cuts_the_wait_short() {
+        let (launched, mut launches) = watch::channel(0);
+        let waiting =
+            tokio::spawn(
+                async move { wait_or_launch(Duration::from_secs(60), &mut launches).await },
+            );
+        launched.send_modify(|launches| *launches += 1);
+        let woke = tokio::time::timeout(Duration::from_secs(1), waiting).await;
+        assert!(woke.unwrap().unwrap());
+        let (_, mut gone) = watch::channel(0);
+        assert!(!wait_or_launch(Duration::from_millis(10), &mut gone).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_nonce_gets_a_cookie_bound_to_its_url() {
         let (mut devtools, fake) = signing_in(holding_ada(jwt())).await;
         let url = format!("{}&sso_nonce=n1", hinted("ada%40contoso.example"));
@@ -852,6 +958,7 @@ mod tests {
                 let url = url.clone();
                 async move { Some(url) }
             },
+            watch::channel(0).1,
             Arc::new(SingleSignOn::new(broker)),
         ));
         let connected = tokio::time::timeout(Duration::from_millis(500), connections.recv()).await;
