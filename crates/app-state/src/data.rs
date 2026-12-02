@@ -290,10 +290,12 @@ impl Directory {
         self.presence_pending.extend(user_ids.iter().cloned());
     }
 
-    pub fn settle_presence(&mut self, user_ids: &[String]) {
+    pub fn settle_presence(&mut self, user_ids: &[String]) -> bool {
+        let mut settled = false;
         for user_id in user_ids {
-            self.presence_pending.remove(user_id);
+            settled |= self.presence_pending.remove(user_id);
         }
+        settled
     }
 
     pub fn waiting_presence_ids(&self) -> Vec<String> {
@@ -1021,7 +1023,8 @@ mod tests {
             directory.presence_of("c"),
             Presence::Live(PresenceKind::Busy)
         );
-        directory.settle_presence(&ids);
+        assert!(directory.settle_presence(&ids));
+        assert!(!directory.settle_presence(&ids));
         assert_eq!(
             directory.presence_of("a"),
             Presence::Live(PresenceKind::Unknown)

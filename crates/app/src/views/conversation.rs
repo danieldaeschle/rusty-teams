@@ -1663,6 +1663,12 @@ impl Render for ConversationView {
                 let row = match rows.get(index) {
                     Some(Row::Message(message)) => {
                         let actions = env.message_actions(message, window, cx);
+                        if !message.series.has_prev
+                            && message.call.is_none()
+                            && actions.bot.is_none()
+                        {
+                            env.request_author_presence(message, cx);
+                        }
                         let state = env.app.read(cx);
                         render_message_row(message, index, actions, &state.directory, cx)
                     }

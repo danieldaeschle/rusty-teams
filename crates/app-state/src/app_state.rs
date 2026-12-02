@@ -864,8 +864,9 @@ impl AppState {
                 let changed = state.sync_presence();
                 state.announce_followed_changes(cx);
                 state.directory.save_presence(&state.store, &changed);
-                state.directory.settle_presence(&wanted);
-                if !changed.is_empty() {
+                // A settled request with no new value still has to repaint its loading badge.
+                let settled = state.directory.settle_presence(&wanted);
+                if settled || !changed.is_empty() {
                     cx.emit(AppEvent::Directory);
                     cx.notify();
                 }
