@@ -144,9 +144,22 @@ pub struct Directory {
     pub avatars_failed: HashMap<String, Instant>,
     /// People of other organizations, with their organization's name when known.
     pub external: HashMap<String, Option<String>>,
+    /// Directory lookups of email addresses (lowercase), such as a calendar event's people.
+    pub address_ids: HashMap<String, AddressLookup>,
 }
 
 const IMAGE_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// An address nobody had, or whose lookup failed, is asked for again after this long.
+const ADDRESS_RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Where the directory lookup of one email address stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressLookup {
+    Pending,
+    Found(String),
+    /// Nobody has the address, or the lookup failed, at this time.
+    Missing(Instant),
+}
 
 impl Directory {
     pub fn is_external(&self, user_id: &str) -> bool {
@@ -207,6 +220,39 @@ impl Directory {
                 !self.avatars.contains_key(user_id)
                     && !failed_recently
                     && seen.insert(user_id.clone())
+            })
+            .collect()
+    }
+
+    /// The user id found for `address`, if the directory has someone with it.
+    pub fn user_id_for_address(&self, address: &str) -> Option<&str> {
+        match self.address_ids.get(&address.trim().to_lowercase())? {
+            AddressLookup::Found(user_id) => Some(user_id),
+            AddressLookup::Pending | AddressLookup::Missing(_) => None,
+        }
+    }
+
+    /// The addresses to look up now, lowercase and without repeats: never looked up, or missing for
+    /// a while. Marks them as being looked up.
+    pub fn addresses_to_resolve(
+        &mut self,
+        addresses: impl IntoIterator<Item = String>,
+    ) -> Vec<String> {
+        addresses
+            .into_iter()
+            .map(|address| address.trim().to_lowercase())
+            .filter(|address| address.contains('@'))
+            .filter(|address| {
+                let due = match self.address_ids.get(address) {
+                    None => true,
+                    Some(AddressLookup::Missing(at)) => at.elapsed() >= ADDRESS_RETRY_AFTER,
+                    Some(AddressLookup::Pending | AddressLookup::Found(_)) => false,
+                };
+                if due {
+                    self.address_ids
+                        .insert(address.clone(), AddressLookup::Pending);
+                }
+                due
             })
             .collect()
     }
@@ -747,6 +793,52 @@ pub fn remove_from_folder(engine: &Arc<Engine>, conversation_id: &str, folder_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_looked_up_once_whatever_its_case() {
+        let mut directory = Directory::default();
+        let wanted = directory.addresses_to_resolve([
+            " Mara@Example.com".to_owned(),
+            "mara@example.com".to_owned(),
+            "no address".to_owned(),
+        ]);
+        assert_eq!(wanted, vec!["mara@example.com".to_owned()]);
+        assert!(
+            directory
+                .addresses_to_resolve(["MARA@example.com".to_owned()])
+                .is_empty()
+        );
+        assert_eq!(directory.user_id_for_address("mara@example.com"), None);
+
+        directory.address_ids.insert(
+            "mara@example.com".to_owned(),
+            AddressLookup::Found("8:orgid:mara".to_owned()),
+        );
+        assert_eq!(
+            directory.user_id_for_address("Mara@Example.com "),
+            Some("8:orgid:mara")
+        );
+    }
+
+    #[test]
+    fn a_missing_address_is_asked_for_again_only_after_a_while() {
+        let mut directory = Directory::default();
+        directory.address_ids.insert(
+            "new@example.com".to_owned(),
+            AddressLookup::Missing(Instant::now()),
+        );
+        directory.address_ids.insert(
+            "old@example.com".to_owned(),
+            AddressLookup::Missing(Instant::now() - ADDRESS_RETRY_AFTER),
+        );
+        let wanted = directory
+            .addresses_to_resolve(["new@example.com".to_owned(), "old@example.com".to_owned()]);
+        assert_eq!(wanted, vec!["old@example.com".to_owned()]);
+        assert_eq!(
+            directory.address_ids.get("old@example.com"),
+            Some(&AddressLookup::Pending)
+        );
+    }
 
     #[test]
     fn out_of_office_shows_over_the_availability() {
