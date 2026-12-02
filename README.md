@@ -155,7 +155,7 @@ export TEAMS_GOOGLE_CLIENT_SECRET="…"
 
 | Task | Command |
 |---|---|
-| Linux build needs clang 21+ (libwebrtc's hermetic libc++) + mold (set in `.cargo/config.toml`); sccache shares compiled deps across worktrees | `sudo apt install clang mold sccache`, clang from [apt.llvm.org](https://apt.llvm.org) if the distro one is older than 21 |
+| Linux build needs clang 21+ (libwebrtc's hermetic libc++), mold (set in `.cargo/config.toml`) and the system libraries CI installs (`.github/actions/setup-linux`); sccache shares compiled deps across worktrees | `sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfontconfig-dev libasound2-dev libpulse-dev libva-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libwayland-dev libpipewire-0.3-dev`, clang from [apt.llvm.org](https://apt.llvm.org) if the distro one is older than 21 |
 | Against Chrome on a debug port | `cargo run -p app -- --endpoint http://127.0.0.1:9222` |
 | Windows exe from WSL/Linux | `scripts/build-windows.sh crates/app teams` |
 | macOS .app (Apple Silicon, macOS 14+), Xcode CLT only | `scripts/build-macos.sh crates/app teams` |
