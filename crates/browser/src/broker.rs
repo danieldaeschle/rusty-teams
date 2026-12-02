@@ -224,6 +224,25 @@ fn sso_cookie_of(response: &Value) -> Result<SsoCookie, BrokerError> {
 }
 
 /// The broker account signed in as `username`. User names compare case-insensitively, as Entra does.
+/// The broker account of the user with object id `id`: its `localAccountId`, or the first part
+/// of its `homeAccountId` (`<object id>.<tenant id>`).
+pub(crate) fn account_with_id<'a>(accounts: &'a [Value], id: &str) -> Option<&'a Value> {
+    let wanted = id.trim().to_lowercase();
+    if wanted.is_empty() {
+        return None;
+    }
+    accounts.iter().find(|account| {
+        let local = account["localAccountId"].as_str();
+        let home = account["homeAccountId"]
+            .as_str()
+            .and_then(|home| home.split('.').next());
+        [local, home]
+            .into_iter()
+            .flatten()
+            .any(|candidate| candidate.trim().to_lowercase() == wanted)
+    })
+}
+
 pub(crate) fn account_for<'a>(accounts: &'a [Value], username: &str) -> Option<&'a Value> {
     let wanted = username.trim().to_lowercase();
     if wanted.is_empty() {
@@ -367,6 +386,21 @@ mod tests {
 
     fn account(username: &str) -> Value {
         json!({ "username": username, "homeAccountId": "uid.tid", "realm": "tid" })
+    }
+
+    #[test]
+    fn finds_an_account_by_its_object_id() {
+        let accounts = [
+            json!({ "username": "ada@contoso.example", "localAccountId": "Ada-Oid", "homeAccountId": "ada-oid.tid" }),
+            json!({ "username": "bob@fabrikam.example", "homeAccountId": "bob-oid.tid2" }),
+        ];
+        let username =
+            |id: &str| account_with_id(&accounts, id).map(|account| account["username"].clone());
+        assert_eq!(username("ada-oid"), Some(json!("ada@contoso.example")));
+        assert_eq!(username(" BOB-OID "), Some(json!("bob@fabrikam.example")));
+        assert_eq!(username("tid"), None);
+        assert_eq!(username("ada"), None);
+        assert_eq!(username(""), None);
     }
 
     #[test]

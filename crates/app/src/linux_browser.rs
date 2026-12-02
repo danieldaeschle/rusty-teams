@@ -395,7 +395,10 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
     }
 }
 
-pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
+pub fn start(
+    endpoint: &str,
+    signed_in: impl Fn() -> Option<String> + Send + Sync + 'static,
+) -> Arc<dyn session::Transport> {
     let browser = match browser::Browser::detect() {
         Ok(browser) => browser,
         Err(error) => {
@@ -406,7 +409,9 @@ pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
     };
     let _ = LINUX_BROWSER.set(browser.clone());
     #[cfg(target_os = "linux")]
-    app_base::runtime::handle().spawn(browser::broker_sso(browser.clone()));
+    app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), signed_in));
+    #[cfg(not(target_os = "linux"))]
+    let _ = signed_in;
     let (init_done_tx, init_done_rx) = watch::channel(false);
     let headless_notify = Arc::new(Notify::new());
     let supervisor_browser = browser.clone();

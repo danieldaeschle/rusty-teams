@@ -55,8 +55,16 @@ const NETWORK_HEADERS: [&str; 12] = [
     "upgrade",
 ];
 
+/// The object id of the account the app is signed in as, once it knows it.
+type SignedInAccount = Box<dyn Fn() -> Option<String> + Send + Sync>;
+
 /// Runs for the app's lifetime. Returns at once for a Firefox browser or without a session bus.
-pub async fn broker_sso(browser: Browser) {
+/// `signed_in` gives the object id of the app's account: a sign-in that names its account only
+/// by MSAL's opaque `login_hint` is taken as that account's.
+pub async fn broker_sso(
+    browser: Browser,
+    signed_in: impl Fn() -> Option<String> + Send + Sync + 'static,
+) {
     if browser.bidi().is_some() {
         return;
     }
@@ -72,7 +80,8 @@ pub async fn broker_sso(browser: Browser) {
         let browser = browser.clone();
         async move { browser.devtools_url().await }
     };
-    supervise(devtools_url, launches, Arc::new(SingleSignOn::new(broker))).await;
+    let sso = SingleSignOn::new(broker, Box::new(signed_in));
+    supervise(devtools_url, launches, Arc::new(sso)).await;
 }
 
 /// `launches` wakes the supervisor when the app starts its browser, so the new browser's first
@@ -200,8 +209,8 @@ async fn intercept(websocket_url: &str, sso: &Arc<SingleSignOn>) -> Result<(), S
                     json!({ "requestId": request_id })
                 } else if frame["method"] == "Fetch.requestPaused" {
                     let paused = frame["params"].clone();
-                    let username = redirects.username_for(&paused);
-                    tokio::spawn(decide(sso.clone(), paused, username, decisions.clone()));
+                    let who = redirects.who_for(&paused);
+                    tokio::spawn(decide(sso.clone(), paused, who, decisions.clone()));
                     continue;
                 } else {
                     continue;
@@ -225,20 +234,20 @@ async fn intercept(websocket_url: &str, sso: &Arc<SingleSignOn>) -> Result<(), S
 async fn decide(
     sso: Arc<SingleSignOn>,
     paused: Value,
-    username: Option<String>,
+    who: Option<Who>,
     decisions: mpsc::UnboundedSender<Value>,
 ) {
     let request_id = paused["requestId"].as_str().unwrap_or_default();
     let request = &paused["request"];
     let sign_in_url = trusted_https_url(request["url"].as_str().unwrap_or_default(), &[LOGIN_HOST]);
-    let cookie = match (username, sign_in_url) {
-        (Some(username), Some(url)) => {
+    let cookie = match (who, sign_in_url) {
+        (Some(who), Some(url)) => {
             let budget = if is_silent(&url) {
                 sso.silent_budget
             } else {
                 sso.decision_budget
             };
-            tokio::time::timeout(budget, sso.cookie(&username, &url))
+            tokio::time::timeout(budget, sso.cookie(&who, &url))
                 .await
                 .ok()
                 .flatten()
@@ -263,6 +272,7 @@ fn is_silent(url: &Url) -> bool {
 /// them one by one anyway, and requests for a cookie already asked for wait for that answer.
 struct SingleSignOn {
     broker: Broker,
+    signed_in: SignedInAccount,
     decision_budget: Duration,
     silent_budget: Duration,
     cookies: Mutex<Cookies>,
@@ -272,12 +282,20 @@ struct SingleSignOn {
 #[derive(Default)]
 struct Cookies {
     requests: HashMap<CookieKey, watch::Receiver<Option<Settled>>>,
-    failures: HashMap<String, Instant>,
+    failures: HashMap<Wanted, Instant>,
+}
+
+/// The broker account a sign-in asks for, lowercased: by user name, or by object id for the
+/// account the app is signed in as.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Wanted {
+    Username(String),
+    Id(String),
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct CookieKey {
-    username: String,
+    wanted: Wanted,
     nonce: Option<String>,
 }
 
@@ -311,11 +329,12 @@ impl Cookies {
 }
 
 impl SingleSignOn {
-    fn new(broker: Broker) -> SingleSignOn {
+    fn new(broker: Broker, signed_in: SignedInAccount) -> SingleSignOn {
         let timeouts = broker.timeouts();
         let decision_budget = timeouts.accounts + timeouts.cookie + DECISION_SLACK;
         SingleSignOn {
             broker,
+            signed_in,
             decision_budget,
             silent_budget: SILENT_BUDGET.min(decision_budget),
             cookies: Mutex::default(),
@@ -323,9 +342,19 @@ impl SingleSignOn {
         }
     }
 
-    async fn cookie(self: &Arc<Self>, username: &str, url: &Url) -> Option<Arc<SsoCookie>> {
+    fn wanted(&self, who: &Who) -> Option<Wanted> {
+        match who {
+            Who::Named(username) => Some(Wanted::Username(username.to_lowercase())),
+            Who::SignedIn => {
+                let id = (self.signed_in)()?.trim().to_lowercase();
+                (!id.is_empty()).then_some(Wanted::Id(id))
+            }
+        }
+    }
+
+    async fn cookie(self: &Arc<Self>, who: &Who, url: &Url) -> Option<Arc<SsoCookie>> {
         let key = CookieKey {
-            username: username.to_lowercase(),
+            wanted: self.wanted(who)?,
             nonce: url
                 .query_pairs()
                 .find(|(name, _)| name == "sso_nonce")
@@ -365,18 +394,18 @@ impl SingleSignOn {
             .lock()
             .unwrap()
             .failures
-            .get(&key.username)
+            .get(&key.wanted)
             .is_some_and(|at| at.elapsed() < FAILURE_REUSE);
         let cookie = if failed_lately {
             None
         } else {
-            let cookie = self.ask_broker(&key.username, &sso_url).await.map(Arc::new);
+            let cookie = self.ask_broker(&key.wanted, &sso_url).await.map(Arc::new);
             if cookie.is_none() {
                 self.cookies
                     .lock()
                     .unwrap()
                     .failures
-                    .insert(key.username, Instant::now());
+                    .insert(key.wanted, Instant::now());
             }
             cookie
         };
@@ -386,7 +415,7 @@ impl SingleSignOn {
         }));
     }
 
-    async fn ask_broker(&self, username: &str, sso_url: &str) -> Option<SsoCookie> {
+    async fn ask_broker(&self, wanted: &Wanted, sso_url: &str) -> Option<SsoCookie> {
         let accounts = match self.broker.accounts().await {
             Ok(accounts) => accounts,
             Err(error) => {
@@ -394,7 +423,11 @@ impl SingleSignOn {
                 return None;
             }
         };
-        let Some(account) = broker::account_for(&accounts, username) else {
+        let account = match wanted {
+            Wanted::Username(username) => broker::account_for(&accounts, username),
+            Wanted::Id(id) => broker::account_with_id(&accounts, id),
+        };
+        let Some(account) = account else {
             log::info!("the identity broker does not hold the account signing in: no SSO cookie");
             return None;
         };
@@ -432,15 +465,24 @@ fn is_network_header(name: &str) -> bool {
     NETWORK_HEADERS.contains(&name.as_str()) || name.starts_with("proxy-")
 }
 
+/// Whose sign-in a paused request is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Who {
+    Named(String),
+    /// Named only by MSAL's opaque `login_hint`, which the app's own pages send for the account
+    /// the app is signed in as.
+    SignedIn,
+}
+
 /// The account a paused request signs in, carried across redirect hops: CDP pauses each hop
 /// again and a header override does not follow the redirect.
 #[derive(Default)]
 struct RedirectMemory {
-    usernames: VecDeque<(String, String)>,
+    signing_in: VecDeque<(String, Who)>,
 }
 
 impl RedirectMemory {
-    fn username_for(&mut self, paused: &Value) -> Option<String> {
+    fn who_for(&mut self, paused: &Value) -> Option<Who> {
         let request = &paused["request"];
         let inherited = paused["redirectedRequestId"]
             .as_str()
@@ -449,24 +491,28 @@ impl RedirectMemory {
             request["url"].as_str().unwrap_or_default(),
             post_data(request).as_deref(),
         );
-        let username = match named {
-            Naming::Account(username) => username,
+        let who = match named {
+            Naming::Account(username) => Who::Named(username),
+            Naming::SignedIn => Who::SignedIn,
             Naming::Nobody => inherited?,
             Naming::Ambiguous => return None,
         };
         if let Some(request_id) = paused["requestId"].as_str() {
-            if self.usernames.len() == REMEMBERED_REDIRECTS {
-                self.usernames.pop_front();
+            if self.signing_in.len() == REMEMBERED_REDIRECTS {
+                self.signing_in.pop_front();
             }
-            self.usernames
-                .push_back((request_id.to_owned(), username.clone()));
+            self.signing_in
+                .push_back((request_id.to_owned(), who.clone()));
         }
-        Some(username)
+        Some(who)
     }
 
-    fn take(&mut self, request_id: &str) -> Option<String> {
-        let index = self.usernames.iter().position(|(id, _)| id == request_id)?;
-        self.usernames.remove(index).map(|(_, username)| username)
+    fn take(&mut self, request_id: &str) -> Option<Who> {
+        let index = self
+            .signing_in
+            .iter()
+            .position(|(id, _)| id == request_id)?;
+        self.signing_in.remove(index).map(|(_, who)| who)
     }
 }
 
@@ -492,26 +538,29 @@ fn post_data(request: &Value) -> Option<String> {
 enum Naming {
     Nobody,
     Account(String),
+    SignedIn,
     Ambiguous,
 }
 
 /// The user name an Entra sign-in request names: the authorize request's `login_hint`, or the
 /// `login` / `loginfmt` field the sign-in page posts once the user typed it. Names that disagree
-/// leave it unclear whose sign-in this is.
+/// leave it unclear whose sign-in this is. A `login_hint` without `@` is MSAL's opaque hint, which
+/// names the signed-in account; a user name next to it decides.
 fn sign_in_naming(url: &str, post_data: Option<&str>) -> Naming {
     let Some(url) = trusted_https_url(url, &[LOGIN_HOST]) else {
         return Naming::Nobody;
     };
-    let hinted = url
+    let (names, opaque): (Vec<String>, Vec<String>) = url
         .query_pairs()
         .filter(|(key, _)| key == "login_hint")
-        .map(|(_, value)| value.into_owned())
-        .collect::<Vec<_>>();
+        .map(|(_, value)| value.trim().to_owned())
+        .filter(|hint| !hint.is_empty())
+        .partition(|hint| hint.contains('@'));
     let posted = url::form_urlencoded::parse(post_data.unwrap_or_default().as_bytes())
         .filter(|(key, _)| key == "login" || key == "loginfmt")
         .map(|(_, value)| value.into_owned());
     let mut named: Option<String> = None;
-    for name in hinted.into_iter().chain(posted) {
+    for name in names.into_iter().chain(posted) {
         let name = name.trim();
         if name.is_empty() {
             continue;
@@ -522,7 +571,12 @@ fn sign_in_naming(url: &str, post_data: Option<&str>) -> Naming {
             Some(_) => return Naming::Ambiguous,
         }
     }
-    named.map_or(Naming::Nobody, Naming::Account)
+    match named {
+        Some(name) => Naming::Account(name),
+        None if opaque.windows(2).any(|pair| pair[0] != pair[1]) => Naming::Ambiguous,
+        None if !opaque.is_empty() => Naming::SignedIn,
+        None => Naming::Nobody,
+    }
 }
 
 /// `Fetch.continueRequest` parameters. Headers set there replace all of the request's headers,
@@ -648,8 +702,16 @@ mod tests {
     async fn signing_in(
         answer: impl Fn(&Call) -> Answer + Send + 'static,
     ) -> (Devtools, FakeBroker) {
+        signed_in_as(None, answer).await
+    }
+
+    async fn signed_in_as(
+        id: Option<&'static str>,
+        answer: impl Fn(&Call) -> Answer + Send + 'static,
+    ) -> (Devtools, FakeBroker) {
         let (broker, fake) = start(QUICK, answer).await;
-        let sso = Arc::new(SingleSignOn::new(broker));
+        let signed_in = Box::new(move || id.map(str::to_owned));
+        let sso = Arc::new(SingleSignOn::new(broker, signed_in));
         let (url, mut connections) = fake_browser().await;
         tokio::spawn(async move { intercept(&url, &sso).await });
         let socket = tokio::time::timeout(WAIT, connections.recv())
@@ -838,25 +900,67 @@ mod tests {
             holding_ada(Answer::Error("org.example.Broker.Failed")),
         )
         .await;
-        let sso = Arc::new(SingleSignOn::new(broker));
+        let sso = Arc::new(SingleSignOn::new(broker, Box::new(|| None)));
         let declined = Instant::now() - Duration::from_secs(20);
         sso.cookies
             .lock()
             .unwrap()
             .failures
-            .insert("ada@contoso.example".into(), declined);
+            .insert(Wanted::Username("ada@contoso.example".into()), declined);
         let retry = format!("{}&sso_nonce=n2", hinted("ada%40contoso.example"));
         let retry = Url::parse(&retry).unwrap();
-        assert!(sso.cookie("Ada@contoso.example", &retry).await.is_none());
+        assert!(
+            sso.cookie(&Who::Named("Ada@contoso.example".into()), &retry)
+                .await
+                .is_none()
+        );
         assert_eq!(
             sso.cookies
                 .lock()
                 .unwrap()
                 .failures
-                .get("ada@contoso.example"),
+                .get(&Wanted::Username("ada@contoso.example".into())),
             Some(&declined)
         );
         assert_eq!(fake.count("acquirePrtSsoCookie"), 0);
+    }
+
+    const OPAQUE_HINT: &str = "O.aW1hZ2luZS10aGlzLWlzLW1zYWwncy1vcGFxdWUtaGludA";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_opaque_hint_gets_the_cookie_of_the_account_the_app_is_signed_in_as() {
+        let (mut devtools, fake) = signed_in_as(Some("UID"), holding_ada(jwt())).await;
+        devtools.pause(paused("r1", &hinted(OPAQUE_HINT))).await;
+        assert_eq!(
+            sso_cookie_of(&devtools.continued().await).as_deref(),
+            Some("jwt")
+        );
+        assert_eq!(fake.count("acquirePrtSsoCookie"), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_opaque_hint_gets_nothing_for_an_account_the_broker_does_not_hold() {
+        let (mut devtools, fake) = signed_in_as(Some("someone-else"), holding_ada(jwt())).await;
+        devtools.pause(paused("r1", &hinted(OPAQUE_HINT))).await;
+        assert!(is_untouched(&devtools.continued().await, "r1"));
+        let (mut devtools, _) = signed_in_as(None, holding_ada(jwt())).await;
+        devtools.pause(paused("r1", &hinted(OPAQUE_HINT))).await;
+        assert!(is_untouched(&devtools.continued().await, "r1"));
+        assert_eq!(fake.count("acquirePrtSsoCookie"), 0);
+    }
+
+    #[test]
+    fn an_opaque_hint_names_the_signed_in_account_unless_a_user_name_does() {
+        let opaque = hinted(OPAQUE_HINT);
+        assert_eq!(sign_in_naming(&opaque, None), Naming::SignedIn);
+        assert_eq!(
+            sign_in_naming(&opaque, Some("login=bob%40fabrikam.example")),
+            Naming::Account("bob@fabrikam.example".into())
+        );
+        let two = format!("{opaque}&login_hint=O.another");
+        assert_eq!(sign_in_naming(&two, None), Naming::Ambiguous);
+        let twice = format!("{opaque}&login_hint={OPAQUE_HINT}");
+        assert_eq!(sign_in_naming(&twice, None), Naming::SignedIn);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -866,11 +970,11 @@ mod tests {
         ]});
         let slow = Answer::After(Duration::from_millis(250), cookie);
         let (broker, fake) = start(QUICK, holding_ada(slow)).await;
-        let mut sso = SingleSignOn::new(broker);
+        let mut sso = SingleSignOn::new(broker, Box::new(|| None));
         sso.silent_budget = Duration::from_millis(50);
         let sso = Arc::new(sso);
         let (decisions, mut decided) = mpsc::unbounded_channel();
-        let ada = || Some("Ada@contoso.example".to_owned());
+        let ada = || Some(Who::Named("Ada@contoso.example".to_owned()));
         let silent = format!("{}&prompt=none", hinted("ada%40contoso.example"));
         let started = Instant::now();
         decide(sso.clone(), paused("r1", &silent), ada(), decisions.clone()).await;
@@ -1005,7 +1109,7 @@ mod tests {
                 async move { Some(url) }
             },
             watch::channel(0).1,
-            Arc::new(SingleSignOn::new(broker)),
+            Arc::new(SingleSignOn::new(broker, Box::new(|| None))),
         ));
         let connected = tokio::time::timeout(Duration::from_millis(500), connections.recv()).await;
         supervisor.abort();
@@ -1103,22 +1207,22 @@ mod tests {
             "postData": "login=ada%40contoso.example",
         }});
         assert_eq!(
-            memory.username_for(&posted).as_deref(),
-            Some("ada@contoso.example")
+            memory.who_for(&posted),
+            Some(Who::Named("ada@contoso.example".into()))
         );
         let hop = json!({ "requestId": "job-1.1", "redirectedRequestId": "job-1.0", "request": {
             "url": "https://login.microsoftonline.com/kmsi",
         }});
         assert_eq!(
-            memory.username_for(&hop).as_deref(),
-            Some("ada@contoso.example")
+            memory.who_for(&hop),
+            Some(Who::Named("ada@contoso.example".into()))
         );
         let unrelated = json!({ "requestId": "job-2.0", "request": { "url": AUTHORIZE }});
-        assert_eq!(memory.username_for(&unrelated), None);
+        assert_eq!(memory.who_for(&unrelated), None);
         let stale = json!({ "requestId": "job-1.2", "redirectedRequestId": "job-1.0", "request": {
             "url": AUTHORIZE,
         }});
-        assert_eq!(memory.username_for(&stale), None);
+        assert_eq!(memory.who_for(&stale), None);
     }
 
     #[test]
@@ -1127,18 +1231,18 @@ mod tests {
         let first = json!({ "requestId": "a", "request": {
             "url": format!("{AUTHORIZE}?login_hint=ada%40contoso.example"),
         }});
-        memory.username_for(&first);
+        memory.who_for(&first);
         let hop = json!({ "requestId": "b", "redirectedRequestId": "a", "request": {
             "url": format!("{AUTHORIZE}?login_hint=bob%40fabrikam.example"),
         }});
         assert_eq!(
-            memory.username_for(&hop).as_deref(),
-            Some("bob@fabrikam.example")
+            memory.who_for(&hop),
+            Some(Who::Named("bob@fabrikam.example".into()))
         );
         let unclear = json!({ "requestId": "c", "redirectedRequestId": "b", "request": {
             "url": format!("{AUTHORIZE}?login_hint=ada%40contoso.example&login_hint=bob%40fabrikam.example"),
         }});
-        assert_eq!(memory.username_for(&unclear), None);
+        assert_eq!(memory.who_for(&unclear), None);
     }
 
     #[test]
@@ -1148,9 +1252,9 @@ mod tests {
             let paused = json!({ "requestId": index.to_string(), "request": {
                 "url": format!("{AUTHORIZE}?login_hint=ada%40contoso.example"),
             }});
-            memory.username_for(&paused);
+            memory.who_for(&paused);
         }
-        assert_eq!(memory.usernames.len(), REMEMBERED_REDIRECTS);
+        assert_eq!(memory.signing_in.len(), REMEMBERED_REDIRECTS);
     }
 
     #[test]
