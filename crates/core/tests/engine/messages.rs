@@ -1421,6 +1421,27 @@ async fn a_quoted_chat_reply_is_written_through_chatsvc_in_the_teams_shape() {
     );
 }
 #[tokio::test]
+async fn a_reply_to_an_image_only_message_keeps_its_quote() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(vec![message(
+        1,
+        1,
+        r#"<p><img src="https://graph.microsoft.com/v1.0/chats/x/messages/1/hostedContents/aWQ9/$value" alt="image"></p>"#,
+    )]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .reply_to_with_extras(CHAT, "m0001", "<p>^</p>", &[], &MessageExtras::default())
+        .await
+        .unwrap();
+    let (_, html, _, properties) = fake.chatsvc_posts.lock().unwrap().last().cloned().unwrap();
+    assert!(
+        html.contains("<p itemprop=\"preview\">\u{1F4F7}</p></blockquote><p>^</p>"),
+        "{html}"
+    );
+    assert!(properties["qtdMsgs"].as_str().unwrap().contains("m0001"));
+}
+#[tokio::test]
 async fn a_quoted_chat_reply_with_an_image_goes_through_chatsvc() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(2));
