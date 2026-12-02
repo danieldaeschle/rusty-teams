@@ -661,7 +661,7 @@ impl AppState {
         cx.notify();
     }
 
-    fn reload_directory_without_unread(&mut self) {
+    fn reload_directory_without_unread(&mut self) -> bool {
         self.directory.me = data::me(&self.store);
         self.own_email = self
             .store
@@ -695,7 +695,9 @@ impl AppState {
                 .collect();
         }
         self.resolve_pending_avatars(&[]);
-        self.sync_presence();
+        let changed = self.sync_presence();
+        self.directory.save_presence(&self.store, &changed);
+        !changed.is_empty()
     }
 
     pub fn reload_directory(&mut self) {
@@ -864,8 +866,8 @@ impl AppState {
                 let changed = state.sync_presence();
                 state.announce_followed_changes(cx);
                 state.directory.save_presence(&state.store, &changed);
-                state.directory.settle_presence(&wanted);
-                if !changed.is_empty() {
+                let loading_cleared = state.directory.settle_presence(&wanted);
+                if loading_cleared || !changed.is_empty() {
                     cx.emit(AppEvent::Directory);
                     cx.notify();
                 }
@@ -1197,13 +1199,17 @@ impl AppState {
         self.sidebar = loaded.sidebar;
         self.apply_bot_titles();
         self.calls_list.invalidate();
+        let mut presence_changed = false;
         if !self.mode.demo {
-            self.reload_directory_without_unread();
+            presence_changed = self.reload_directory_without_unread();
             self.directory.unread_counts = loaded.unread.counts;
             self.directory.unread_importance = loaded.unread.importance;
             self.load_own_time_zone(cx);
         }
         cx.emit(AppEvent::Sidebar);
+        if presence_changed {
+            cx.emit(AppEvent::Directory);
+        }
         cx.notify();
     }
 
@@ -1382,7 +1388,10 @@ mod tests {
     };
     use teams_core::CoreEvent;
 
-    use super::{AppState, Mode, Selection, chat_title, selection_for, selection_title};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use super::{AppEvent, AppState, Mode, Selection, chat_title, selection_for, selection_title};
     use crate::backend::BackendEvent;
     use crate::data::Person;
     use store::Sidebar;
@@ -1463,6 +1472,88 @@ mod tests {
             active,
             received_at: Utc::now(),
         })
+    }
+
+    struct NoBrowser;
+
+    impl session::Transport for NoBrowser {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn sidebar_reload_that_picks_up_presence_repaints_the_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(session::Session::with_transport(
+                Arc::new(NoBrowser),
+                session::SessionConfig::default(),
+            ))
+            .unwrap();
+        let engine = Arc::new(teams_core::SyncEngine::new(
+            graph::Graph::new(session),
+            store.clone(),
+        ));
+        engine.apply_presence(&[chatsvc::PresenceUpdate {
+            user_id: "alice".into(),
+            availability: "Available".into(),
+            activity: None,
+        }]);
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.engine = Some(engine);
+                state
+                    .directory
+                    .mark_presence_requested(&["alice".to_owned()], Instant::now());
+                state
+            })
+        });
+        let directory_events = Arc::new(AtomicUsize::new(0));
+        let counter = directory_events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                if matches!(event, AppEvent::Directory) {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+            .detach();
+            app.update(cx, |state, cx| {
+                state.adopt_loaded_sidebar(
+                    crate::sidebar_load::LoadedSidebar {
+                        sidebar: Sidebar::default(),
+                        unread: Default::default(),
+                    },
+                    cx,
+                )
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(directory_events.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            store.presences().unwrap(),
+            vec![("alice".to_owned(), "Available".to_owned())]
+        );
     }
 
     #[gpui_kit::test]
