@@ -10,7 +10,7 @@ pub enum BrowserError {
     Environment(String),
     #[error("something already listens on port {0}")]
     PortBusy(u16),
-    #[error("the browser on port {0} runs another profile")]
+    #[error("port {0} is held by another program or user")]
     PortTaken(u16),
     #[error("chrome did not open debugging port {port} within {seconds}s")]
     StartTimeout { port: u16, seconds: u64 },

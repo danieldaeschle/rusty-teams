@@ -84,6 +84,8 @@ struct Inner {
     bidi: Option<Bidi>,
     /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
+    /// Whether the browser on the port runs this profile, kept while the port keeps answering.
+    owner: std::sync::Mutex<Option<bool>>,
 }
 
 #[derive(Clone)]
@@ -184,6 +186,7 @@ impl Browser {
                 wanted: AtomicBool::new(false),
                 mcas,
                 other_wait: std::sync::Mutex::new(None),
+                owner: std::sync::Mutex::new(None),
             }),
         }
     }
@@ -216,12 +219,17 @@ impl Browser {
     }
 
     pub async fn is_running(&self) -> bool {
-        if self.inner.bidi.is_none() {
-            return self.version().await.is_some();
+        let running = if self.inner.bidi.is_none() {
+            self.version().await.is_some()
+        } else {
+            http::request(self.inner.config.port, "GET", "/", Duration::from_secs(2))
+                .await
+                .is_ok_and(|response| response.status == 200)
+        };
+        if !running {
+            self.forget_owner();
         }
-        http::request(self.inner.config.port, "GET", "/", Duration::from_secs(2))
-            .await
-            .is_ok_and(|response| response.status == 200)
+        running
     }
 
     pub async fn probe_renderer(&self) -> RendererState {
@@ -261,11 +269,11 @@ impl Browser {
         let tabs = if let Some(bidi) = &self.inner.bidi {
             bidi.tabs().await?
         } else {
+            let response =
+                http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await?;
             if self.port_taken().await {
                 return Err(BrowserError::PortTaken(self.inner.config.port));
             }
-            let response =
-                http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await?;
             targets::parse_tabs(&response.body)?
         };
         self.note_mcas(&tabs);
@@ -555,7 +563,7 @@ impl Browser {
     /// A guest sign-in passes that tenant's Teams URL.
     pub async fn login_window_at(&self, urls: Vec<String>) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
-        if self.is_visible_managed() && self.is_running().await {
+        if self.is_visible_managed() && self.is_running().await && !self.port_taken().await {
             return Ok(());
         }
         self.inner.wanted.store(true, Ordering::SeqCst);
@@ -580,6 +588,7 @@ impl Browser {
         if self.inner.config.mode_file.exists()
             && self.mode() == Mode::Headless
             && self.is_running().await
+            && !self.port_taken().await
         {
             return Ok(());
         }
@@ -714,6 +723,7 @@ impl Browser {
             headless,
             start_urls,
         };
+        self.forget_owner();
         self.inner.launcher.spawn(&request)?;
         let mode = if headless {
             Mode::Headless
@@ -785,16 +795,33 @@ impl Browser {
         }
     }
 
-    /// True when another browser answers on the port: it is never driven, adopted, closed or
-    /// killed.
+    /// True when another program answers on the port: it is never driven, adopted, closed or
+    /// killed. The answer is kept until the port stops answering or the app starts or stops its
+    /// browser.
     pub async fn port_taken(&self) -> bool {
+        if let Ok(owner) = self.inner.owner.lock()
+            && let Some(own) = *owner
+        {
+            return !own;
+        }
         let launcher = self.inner.launcher.clone();
         let port = self.inner.config.port;
-        tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
+        let own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
             .await
             .ok()
-            .flatten()
-            == Some(false)
+            .flatten();
+        if own.is_some()
+            && let Ok(mut owner) = self.inner.owner.lock()
+        {
+            *owner = own;
+        }
+        own == Some(false)
+    }
+
+    fn forget_owner(&self) {
+        if let Ok(mut owner) = self.inner.owner.lock() {
+            *owner = None;
+        }
     }
 
     async fn stop_locked(&self, kill_fallback: bool) -> Result<(), BrowserError> {
