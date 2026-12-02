@@ -661,7 +661,7 @@ impl AppState {
         cx.notify();
     }
 
-    fn reload_directory_without_unread(&mut self) {
+    fn reload_directory_without_unread(&mut self) -> bool {
         self.directory.me = data::me(&self.store);
         self.own_email = self
             .store
@@ -695,7 +695,9 @@ impl AppState {
                 .collect();
         }
         self.resolve_pending_avatars(&[]);
-        self.sync_presence();
+        let changed = self.sync_presence();
+        self.directory.save_presence(&self.store, &changed);
+        !changed.is_empty()
     }
 
     pub fn reload_directory(&mut self) {
@@ -1197,13 +1199,17 @@ impl AppState {
         self.sidebar = loaded.sidebar;
         self.apply_bot_titles();
         self.calls_list.invalidate();
+        let mut presence_changed = false;
         if !self.mode.demo {
-            self.reload_directory_without_unread();
+            presence_changed = self.reload_directory_without_unread();
             self.directory.unread_counts = loaded.unread.counts;
             self.directory.unread_importance = loaded.unread.importance;
             self.load_own_time_zone(cx);
         }
         cx.emit(AppEvent::Sidebar);
+        if presence_changed {
+            cx.emit(AppEvent::Directory);
+        }
         cx.notify();
     }
 
