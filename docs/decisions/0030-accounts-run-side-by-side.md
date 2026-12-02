@@ -3,7 +3,7 @@ status: proposed
 date: 2026-11-29
 ---
 
-# ADR 0026: Accounts run side by side, one process per account
+# ADR 0030: Accounts run side by side, one process per account
 
 ## Context
 
