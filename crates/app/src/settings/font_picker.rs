@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -22,7 +23,6 @@ const LIST_MAX_HEIGHT: f32 = 240.;
 const ROW_HEIGHT: f32 = 32.;
 const ROW_RADIUS: f32 = 6.;
 const CHECK_SIZE: f32 = 16.;
-const MAX_ROWS: usize = 200;
 
 /// Which font the list is choosing.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,28 +41,36 @@ struct Item {
 /// Searchable list of the fonts installed on this device.
 pub struct FontPicker {
     app: Entity<AppState>,
+    /// Takes the focus back when the list closes, so Escape still reaches the dialog.
+    dialog_focus: FocusHandle,
     target: Option<FontTarget>,
     dismissed: Option<(FontTarget, Instant)>,
     items: Vec<Item>,
     highlighted: usize,
     search: Entity<InputState>,
-    list_scroll: ScrollHandle,
+    list_scroll: UniformListScrollHandle,
     _subscription: Subscription,
 }
 
 impl FontPicker {
-    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app: Entity<AppState>,
+        dialog_focus: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("settings.appearance.search")));
         let subscription = cx.subscribe_in(&search, window, Self::on_search_event);
         FontPicker {
             app,
+            dialog_focus,
             target: None,
             dismissed: None,
             items: Vec::new(),
             highlighted: 0,
             search,
-            list_scroll: ScrollHandle::new(),
+            list_scroll: UniformListScrollHandle::new(),
             _subscription: subscription,
         }
     }
@@ -122,14 +130,14 @@ impl FontPicker {
             .iter()
             .map(|item| (item.label.to_string(), item.clone()))
             .collect();
-        fuzzy::rank(&query, &items, MAX_ROWS)
+        fuzzy::rank(&query, &items, items.len())
     }
 
     fn on_search_event(
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -139,17 +147,18 @@ impl FontPicker {
             }
             InputEvent::PressEnter { .. } => {
                 if let Some(item) = self.visible(cx).get(self.highlighted) {
-                    self.choose(item.family.clone(), cx);
+                    self.choose(item.family.clone(), window, cx);
                 }
             }
             _ => {}
         }
     }
 
-    fn choose(&mut self, family: SharedString, cx: &mut Context<Self>) {
+    fn choose(&mut self, family: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.target.take() else {
             return;
         };
+        window.focus(&self.dialog_focus, cx);
         let store = self.app.read(cx).store.clone();
         let font = (!family.is_empty()).then_some(family);
         match target {
@@ -166,14 +175,16 @@ impl FontPicker {
         }
         let last = count as isize - 1;
         self.highlighted = (self.highlighted as isize + delta).clamp(0, last) as usize;
-        self.list_scroll.scroll_to_item(self.highlighted);
+        self.list_scroll
+            .scroll_to_item(self.highlighted, ScrollStrategy::Nearest);
         cx.notify();
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => {
                 self.close(cx);
+                window.focus(&self.dialog_focus, cx);
                 cx.stop_propagation();
             }
             "down" => self.move_highlight(1, cx),
@@ -202,7 +213,9 @@ impl FontPicker {
             .cursor_pointer()
             .when(index == self.highlighted, |row| row.bg(theme::row_hover()))
             .hover(|row| row.bg(theme::popup_hover()))
-            .on_click(cx.listener(move |picker, _, _, cx| picker.choose(family.clone(), cx)))
+            .on_click(
+                cx.listener(move |picker, _, window, cx| picker.choose(family.clone(), window, cx)),
+            )
             .child(
                 div()
                     .flex_1()
@@ -230,14 +243,24 @@ impl Render for FontPicker {
         }
         .unwrap_or_default();
         let visible = self.visible(cx);
-        let rows: Vec<_> = visible
-            .iter()
-            .enumerate()
-            .map(|(index, item)| self.row(index, item, item.family == chosen, cx))
-            .collect();
-        let empty = rows
-            .is_empty()
-            .then(|| tr("settings.appearance.no_matching_fonts"));
+        let count = visible.len();
+        let list_height = (count as f32 * ROW_HEIGHT).min(LIST_MAX_HEIGHT);
+        let rows = uniform_list(
+            "font-picker-list",
+            count,
+            cx.processor(move |picker, range: Range<usize>, _, cx| {
+                range
+                    .map(|index| {
+                        let item = &visible[index];
+                        picker.row(index, item, item.family == chosen, cx)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.list_scroll)
+        .w_full()
+        .h(px(list_height));
+        let empty = (count == 0).then(|| tr("settings.appearance.no_matching_fonts"));
         let panel = v_flex()
             .id("font-picker")
             .w(px(PANEL_WIDTH))
@@ -249,15 +272,7 @@ impl Render for FontPicker {
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down_out(cx.listener(|picker, _, _, cx| picker.dismiss(cx)))
             .child(Input::new(&self.search))
-            .child(
-                v_flex()
-                    .id("font-picker-list")
-                    .w_full()
-                    .max_h(px(LIST_MAX_HEIGHT))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
-                    .children(rows),
-            )
+            .child(rows)
             .children(empty.map(|text| {
                 div()
                     .px(px(8.))

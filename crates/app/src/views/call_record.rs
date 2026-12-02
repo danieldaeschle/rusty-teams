@@ -141,7 +141,7 @@ fn choice_chip(
     on_click: impl Fn(&mut App) + 'static,
 ) -> Stateful<Div> {
     let (background, foreground) = if selected {
-        (theme::accent(), theme::white())
+        (theme::accent(), theme::on_accent())
     } else {
         (theme::surface_raised(), theme::text())
     };

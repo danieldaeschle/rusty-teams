@@ -138,7 +138,9 @@ impl SettingsDialog {
         if section == SettingsSection::Appearance {
             if self.font_picker.is_none() {
                 let app = self.app.clone();
-                self.font_picker = Some(cx.new(|cx| FontPicker::new(app, window, cx)));
+                let dialog_focus = self.focus_handle.clone();
+                self.font_picker =
+                    Some(cx.new(|cx| FontPicker::new(app, dialog_focus, window, cx)));
             }
         } else {
             self.font_picker = None;

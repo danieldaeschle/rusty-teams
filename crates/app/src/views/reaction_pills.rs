@@ -139,7 +139,7 @@ fn pill(
     controls: Option<&ReactionControls>,
 ) -> Stateful<Div> {
     let (background, foreground) = if chip.mine {
-        (theme::accent(), theme::white())
+        (theme::accent(), theme::on_accent())
     } else if own {
         (theme::reaction_on_own(), theme::text_soft())
     } else {

@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 
 use gpui_kit::component::elevation::{self, Elevation, ElevationTokens};
 use gpui_kit::component::{Theme, ThemeMode};
@@ -60,6 +60,8 @@ fn color_with_alpha(hex: u32) -> Hsla {
 static CHOSEN_FONTS: RwLock<(Option<SharedString>, Option<SharedString>)> =
     RwLock::new((None, None));
 static UI_FONT: RwLock<Option<SharedString>> = RwLock::new(None);
+/// The code font the theme starts with, kept so the default can come back after another choice.
+static STARTING_MONO: OnceLock<SharedString> = OnceLock::new();
 
 /// Sets the installed fonts to use for the interface and for code. `None` keeps the default.
 pub fn set_chosen_fonts(ui: Option<SharedString>, code: Option<SharedString>) {
@@ -111,12 +113,12 @@ pub fn apply(cx: &mut App) {
         ThemeMode::Light
     };
     Theme::change(mode, None, cx);
+    let starting_mono = STARTING_MONO.get_or_init(|| Theme::global(cx).mono_font_family.clone());
+    let mono = mono.unwrap_or_else(|| starting_mono.clone());
     Theme::update(cx, |theme| {
         theme.font_family = ui_font;
         theme.font_size = px(BASE_FONT_SIZE);
-        if let Some(mono) = mono {
-            theme.mono_font_family = mono;
-        }
+        theme.mono_font_family = mono;
         theme.radius_lg = px(10.);
         let colors = &mut theme.colors;
         colors.background = color(palette().background);

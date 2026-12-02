@@ -81,11 +81,11 @@ impl TranscriptPanel {
                     .items_center()
                     .rounded_full()
                     .bg(theme::accent())
-                    .text_color(theme::white())
+                    .text_color(theme::on_accent())
                     .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
-                    .child(icon(IconName::ArrowDown, 13., theme::white()))
+                    .child(icon(IconName::ArrowDown, 13., theme::on_accent()))
                     .child("Jump to latest")
                     .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
             )

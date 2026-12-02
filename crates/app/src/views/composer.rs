@@ -57,6 +57,7 @@ use super::emoji_popup::{self, EmojiPopup};
 use super::format_toolbar::FormatButton;
 use super::fun_picker::{FunPicker, FunPickerEvent};
 use super::link_preview::ComposeLink;
+use crate::active_appearance::TextMetricsRevision;
 use crate::app_state::AppState;
 use crate::emoji;
 use crate::i18n::tr;
@@ -261,7 +262,7 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -320,6 +321,8 @@ impl Composer {
                 cx.notify();
             }
         });
+        let font_observer =
+            cx.observe_global::<TextMetricsRevision>(|this, cx| this.refresh_style(cx));
         let fun_picker = cx.new(|cx| FunPicker::new(app.clone(), window, cx));
         let picker_subscription = cx.subscribe_in(&fun_picker, window, Self::on_fun_pick);
         let decorations = input.update(cx, |state, cx| {
@@ -400,7 +403,13 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
-            _subscriptions: [subscription, observer, image_observer, picker_subscription],
+            _subscriptions: [
+                subscription,
+                observer,
+                image_observer,
+                picker_subscription,
+                font_observer,
+            ],
         }
     }
 

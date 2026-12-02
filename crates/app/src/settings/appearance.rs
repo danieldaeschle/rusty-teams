@@ -91,7 +91,8 @@ pub fn render(app: &Entity<AppState>, picker: &Entity<FontPicker>, cx: &App) -> 
             active_appearance::set_color_scheme(scheme, &store, cx);
         })
     });
-    let uses_accent = current.color_scheme.id == theme::default_scheme().id;
+    let uses_accent = current.color_scheme.id == theme::default_scheme().id
+        && theme::shade() != theme::Shade::HighContrast;
     let accent_swatches = AccentPreset::ALL.into_iter().map(|preset| {
         let app = app.clone();
         accent_swatch(preset, preset == current.accent).on_click(move |_, _, cx| {

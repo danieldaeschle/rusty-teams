@@ -1,5 +1,5 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -87,8 +87,8 @@ const IMPORTANCE_LABEL_SIZE: f32 = 12.;
 const IMPORTANCE_LINE_HEIGHT: f32 = 16.;
 const COMPACT_IMPORTANCE_LINE_HEIGHT: f32 = 14.;
 pub(super) const BUBBLE_PADDING_X: f32 = 12.;
-/// Advance of the no-break space that reserves the time's room: 489/2000 em in Google Sans Flex Regular at `BODY_SIZE`.
-const TIME_ROOM_WIDTH: f32 = 3.3;
+/// Width of a no-break space at `BODY_SIZE` when the interface font has none: 489/2000 em, as in Google Sans Flex.
+const FALLBACK_SPACE_WIDTH: f32 = 3.3;
 const PULSE_PERIOD: Duration = Duration::from_millis(1600);
 const RECEIPT_FADE_PERIOD: Duration = Duration::from_millis(600);
 pub const JUMP_HIGHLIGHT_PERIOD: Duration = Duration::from_millis(2400);
@@ -333,7 +333,7 @@ fn bubble(
     let padded_blocks = if has_reactions || trailing_content || jumbo.is_some() {
         None
     } else {
-        with_meta_room(&row.blocks, meta_room(row, own, saved))
+        with_meta_room(&row.blocks, meta_room(row, own, saved, cx))
     };
     let meta_inline = has_text(row) && padded_blocks.is_some();
     if let Some(jumbo) = jumbo {
@@ -633,7 +633,19 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize) -> AnyElement {
         .into_any_element()
 }
 
-fn meta_room(row: &MessageRow, own: bool, saved: bool) -> usize {
+/// Advance of the no-break space that reserves the time's room, in the interface font.
+fn space_width(cx: &App) -> f32 {
+    let text_system = cx.text_system();
+    let font_id = text_system.resolve_font(&font(cx.theme().font_family.clone()));
+    text_system
+        .advance(font_id, px(BODY_SIZE), '\u{a0}')
+        .map(|advance| f32::from(advance.width))
+        .ok()
+        .filter(|width| *width > 0.)
+        .unwrap_or(FALLBACK_SPACE_WIDTH)
+}
+
+fn meta_room(row: &MessageRow, own: bool, saved: bool, cx: &App) -> usize {
     let mut width = 12. + row.time.chars().count() as f32 * 6.;
     if saved {
         width += SAVED_MARK_SIZE + 4.;
@@ -644,7 +656,7 @@ fn meta_room(row: &MessageRow, own: bool, saved: bool) -> usize {
     if own {
         width += META_CHECK_SIZE + 4.;
     }
-    (width / TIME_ROOM_WIDTH).ceil() as usize
+    (width / space_width(cx)).ceil() as usize
 }
 
 fn with_meta_room(blocks: &[Block], room: usize) -> Option<Vec<Block>> {
