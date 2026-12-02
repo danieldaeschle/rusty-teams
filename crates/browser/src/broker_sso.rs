@@ -34,6 +34,9 @@ const COOKIE_REUSE: Duration = Duration::from_secs(5 * 60);
 /// A declined or failed prompt at the broker is not asked again on every hop of that sign-in.
 const FAILURE_REUSE: Duration = Duration::from_secs(30);
 const DECISION_SLACK: Duration = Duration::from_secs(1);
+/// MSAL gives up on a hidden-frame renewal (`prompt=none`) after about ten seconds, so holding
+/// it longer for a broker that waits on its PIN dialog only delays its fallback.
+const SILENT_BUDGET: Duration = Duration::from_secs(10);
 const REMEMBERED_REDIRECTS: usize = 64;
 /// Request headers the network stack sets itself. `Fetch.continueRequest` refuses most of them,
 /// and leaving them out lets the stack add its own.
@@ -230,7 +233,12 @@ async fn decide(
     let sign_in_url = trusted_https_url(request["url"].as_str().unwrap_or_default(), &[LOGIN_HOST]);
     let cookie = match (username, sign_in_url) {
         (Some(username), Some(url)) => {
-            tokio::time::timeout(sso.decision_budget, sso.cookie(&username, &url))
+            let budget = if is_silent(&url) {
+                sso.silent_budget
+            } else {
+                sso.decision_budget
+            };
+            tokio::time::timeout(budget, sso.cookie(&username, &url))
                 .await
                 .ok()
                 .flatten()
@@ -244,11 +252,19 @@ async fn decide(
     ));
 }
 
+/// A renewal that must not show anything: MSAL's hidden frame. The broker is still asked, and
+/// a cookie that comes too late for it is kept for the next request.
+fn is_silent(url: &Url) -> bool {
+    url.query_pairs()
+        .any(|(name, value)| name == "prompt" && value == "none")
+}
+
 /// Cookies per account and `sso_nonce`. One broker call runs at a time, as the broker answers
 /// them one by one anyway, and requests for a cookie already asked for wait for that answer.
 struct SingleSignOn {
     broker: Broker,
     decision_budget: Duration,
+    silent_budget: Duration,
     cookies: Mutex<Cookies>,
     broker_turn: tokio::sync::Mutex<()>,
 }
@@ -297,9 +313,11 @@ impl Cookies {
 impl SingleSignOn {
     fn new(broker: Broker) -> SingleSignOn {
         let timeouts = broker.timeouts();
+        let decision_budget = timeouts.accounts + timeouts.cookie + DECISION_SLACK;
         SingleSignOn {
             broker,
-            decision_budget: timeouts.accounts + timeouts.cookie + DECISION_SLACK,
+            decision_budget,
+            silent_budget: SILENT_BUDGET.min(decision_budget),
             cookies: Mutex::default(),
             broker_turn: tokio::sync::Mutex::new(()),
         }
@@ -839,6 +857,34 @@ mod tests {
             Some(&declined)
         );
         assert_eq!(fake.count("acquirePrtSsoCookie"), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_silent_renewal_does_not_wait_out_a_slow_broker() {
+        let cookie = json!({ "cookieItems": [
+            { "cookieName": "x-ms-RefreshTokenCredential", "cookieContent": "jwt" }
+        ]});
+        let slow = Answer::After(Duration::from_millis(250), cookie);
+        let (broker, fake) = start(QUICK, holding_ada(slow)).await;
+        let mut sso = SingleSignOn::new(broker);
+        sso.silent_budget = Duration::from_millis(50);
+        let sso = Arc::new(sso);
+        let (decisions, mut decided) = mpsc::unbounded_channel();
+        let ada = || Some("Ada@contoso.example".to_owned());
+        let silent = format!("{}&prompt=none", hinted("ada%40contoso.example"));
+        let started = Instant::now();
+        decide(sso.clone(), paused("r1", &silent), ada(), decisions.clone()).await;
+        assert!(started.elapsed() < Duration::from_millis(200));
+        let params = decided.recv().await.unwrap();
+        assert!(is_untouched(&json!({ "params": params }), "r1"));
+        let interactive = hinted("ada%40contoso.example");
+        decide(sso, paused("r2", &interactive), ada(), decisions).await;
+        let params = decided.recv().await.unwrap();
+        assert_eq!(
+            sso_cookie_of(&json!({ "params": params })).as_deref(),
+            Some("jwt")
+        );
+        assert_eq!(fake.count("acquirePrtSsoCookie"), 1);
     }
 
     #[test]
