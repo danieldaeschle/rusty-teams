@@ -166,11 +166,14 @@ mod frames {
 
     use std::time::Instant;
 
-    use calling::{CallState, CallUpdate, CaptionEntry, CaptionState, RosterEntry, call_channel};
+    use calling::{
+        CallState, CallUpdate, CaptionEntry, CaptionState, RosterEntry, VideoKey, VideoPicture,
+        call_channel,
+    };
     use gpui_kit::Entity;
 
     use crate::app_state::{AppHandle, AppState, Mode, Selection};
-    use crate::call::{ActiveCall, CallModel, ConsultCall};
+    use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::demo;
     use crate::render::{CODE_BLOCK_TAG, CODE_LINE_TAG};
     use crate::settings::select_selector;
@@ -661,7 +664,6 @@ mod frames {
         let mut call = gallery_call();
         call.model
             .apply(CallUpdate::ScreenShare(Some("8:orgid:guard-1".to_owned())));
-        call.share_stage.view.step_in((800., 450.));
         call
     }
 
@@ -1007,7 +1009,21 @@ mod frames {
                 let tags = if in_call_window {
                     let mut call_visual = call_window_context(&mut visual);
                     call_visual.simulate_resize(size(px(width), px(height)));
-                    collect(&mut call_visual, None)
+                    let mut tags = collect(&mut call_visual, None);
+                    if screen_name == "call-share" {
+                        call_visual.update(|_, cx| {
+                            app.update(cx, |state, cx| state.zoom_share(ZoomStep::In, cx))
+                        });
+                        const ZOOM_CHIP: &str =
+                            "shell/islands/main/call-stage/share-content/zoom-chip";
+                        collect(&mut call_visual, Some(ZOOM_CHIP));
+                        assert!(
+                            call_visual.debug_bounds(ZOOM_CHIP).is_some(),
+                            "manual zoom after stage sizing should show the zoom chip at {width}x{height}"
+                        );
+                        tags = collect(&mut call_visual, None);
+                    }
+                    tags
                 } else {
                     collect(&mut visual, status_menu.then_some(MENU))
                 };
@@ -1362,6 +1378,154 @@ mod frames {
             });
             assert!(found.is_empty(), "{}", found.join("\n"));
         }
+    }
+
+    fn publish_screen_frame(
+        visual: &mut VisualTestContext,
+        app: &Entity<AppState>,
+        width: u32,
+        height: u32,
+    ) {
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let call = state.call.as_mut().expect("sharing call mounted");
+                call.video.publish(
+                    VideoKey::Screen,
+                    VideoPicture::solid(width, height, 17, 31, 53),
+                );
+                call.pictures.apply(&call.video, cx);
+                assert!(call
+                    .pictures
+                    .live(&VideoKey::Screen, Instant::now())
+                    .is_some());
+                cx.notify();
+            });
+        });
+    }
+
+    fn assert_shared_frame_fits(
+        visual: &mut VisualTestContext,
+        source: (u32, u32),
+        scenario: &str,
+    ) -> (Bounds<Pixels>, Bounds<Pixels>) {
+        const STAGE: &str = "shell/islands/main/call-stage/share-content";
+        const FRAME: &str = "call-stage-share-frame";
+        const TOLERANCE: f32 = 1.;
+
+        collect(visual, Some(FRAME));
+        let stage = visual.debug_bounds(STAGE).expect("shared stage rendered");
+        let frame = visual
+            .debug_bounds(FRAME)
+            .expect("synthetic RenderImage reached the stage painter");
+        let stage_width = f32::from(stage.size.width);
+        let stage_height = f32::from(stage.size.height);
+        let scale = (stage_width / source.0 as f32)
+            .min(stage_height / source.1 as f32);
+        let expected_width = source.0 as f32 * scale;
+        let expected_height = source.1 as f32 * scale;
+        let expected_left = f32::from(stage.origin.x) + (stage_width - expected_width) / 2.;
+        let expected_top = f32::from(stage.origin.y) + (stage_height - expected_height) / 2.;
+        let actual_left = f32::from(frame.origin.x);
+        let actual_top = f32::from(frame.origin.y);
+        let actual_width = f32::from(frame.size.width);
+        let actual_height = f32::from(frame.size.height);
+
+        assert!(
+            (actual_left - expected_left).abs() <= TOLERANCE
+                && (actual_top - expected_top).abs() <= TOLERANCE
+                && (actual_width - expected_width).abs() <= TOLERANCE
+                && (actual_height - expected_height).abs() <= TOLERANCE,
+            "{scenario}: stage {stage:?} with {source:?} RenderImage should paint a centered contained frame at ({expected_left:.1}, {expected_top:.1}) {expected_width:.1}x{expected_height:.1}, got {}",
+            describe(frame)
+        );
+        (stage, frame)
+    }
+
+    #[gpui_kit::test]
+    fn shared_render_image_stays_centered_and_fitted_through_wide_and_tall_resizes(
+        cx: &mut TestAppContext,
+    ) {
+        let (main_window, app) = mount(cx);
+        let mut main_visual = VisualTestContext::from_window(main_window, cx);
+        main_visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = sharing_call();
+                call.share_stage.view.reset();
+                call.video
+                    .publish(VideoKey::Screen, VideoPicture::solid(1920, 1080, 17, 31, 53));
+                call.pictures.apply(&call.video, cx);
+                state.call = Some(call);
+                cx.notify();
+            });
+        });
+
+        let mut call_visual = call_window_context(&mut main_visual);
+        call_visual.simulate_resize(size(px(3440.), px(1440.)));
+        collect(&mut call_visual, Some("shell/islands/main/call-stage/share-content"));
+        let (_, fitted_wide) =
+            assert_shared_frame_fits(&mut call_visual, (1920, 1080), "wide-short viewport");
+
+        // Manual zoom and pan still affect the real image while the stage is
+        // stable; the next resize must return it to a whole-frame fit.
+        call_visual.update(|_, cx| {
+            app.update(cx, |state, cx| state.zoom_share(ZoomStep::In, cx));
+        });
+        collect(&mut call_visual, Some("call-stage-share-frame"));
+        let zoomed = call_visual
+            .debug_bounds("call-stage-share-frame")
+            .expect("zoomed share frame rendered");
+        assert!(
+            f32::from(zoomed.size.width) > f32::from(fitted_wide.size.width)
+                && f32::from(zoomed.size.height) > f32::from(fitted_wide.size.height),
+            "manual share zoom should enlarge the painted frame: fitted {}, zoomed {}",
+            describe(fitted_wide),
+            describe(zoomed)
+        );
+        call_visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.begin_share_pan((100., 100.), cx);
+                state.pan_share_to((140., 130.), cx);
+                state.end_share_pan(cx);
+            });
+        });
+        collect(&mut call_visual, Some("call-stage-share-frame"));
+        let panned = call_visual
+            .debug_bounds("call-stage-share-frame")
+            .expect("panned share frame rendered");
+        assert!(
+            panned.origin != zoomed.origin,
+            "manual share pan should move the painted frame: zoomed {}, panned {}",
+            describe(zoomed),
+            describe(panned)
+        );
+
+        call_visual.simulate_resize(size(px(900.), px(1400.)));
+        assert_shared_frame_fits(&mut call_visual, (1920, 1080), "tall viewport after zoom");
+        let remains_zoomed = call_visual.update(|_, cx| {
+            app.read(cx)
+                .call
+                .as_ref()
+                .is_some_and(|call| call.share_stage.view.is_zoomed())
+        });
+        assert!(
+            !remains_zoomed,
+            "resizing the stage must restore the whole-frame zoom state"
+        );
+
+        publish_screen_frame(&mut call_visual, &app, 1080, 1920);
+        assert_shared_frame_fits(&mut call_visual, (1080, 1920), "portrait source on tall stage");
+        call_visual.simulate_resize(size(px(1280.), px(720.)));
+        assert_shared_frame_fits(
+            &mut call_visual,
+            (1080, 1920),
+            "restored viewport with portrait source",
+        );
+        call_visual.simulate_resize(size(px(3440.), px(1440.)));
+        assert_shared_frame_fits(
+            &mut call_visual,
+            (1080, 1920),
+            "wide viewport with portrait source",
+        );
     }
 
     #[gpui_kit::test]

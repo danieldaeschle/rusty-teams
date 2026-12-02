@@ -24,6 +24,7 @@ pub const POP_OUT_TOOLTIP: &str = "Pop out";
 pub const POPPED_TEXT: &str = "Shared content is open in its own window";
 const LINE_HEIGHT: f32 = 20.;
 const CHIP_HEIGHT: f32 = 30.;
+const SHARE_FRAME_SELECTOR: &str = "call-stage-share-frame";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StageMode {
@@ -34,6 +35,10 @@ pub enum StageMode {
 
 fn stage_black() -> Hsla {
     hsla(0., 0., STAGE_BACKGROUND, 1.)
+}
+
+fn fitted_picture_size(stage_size: (f32, f32), image_size: (f32, f32)) -> (f32, f32) {
+    crate::call::contain_size(stage_size, image_size)
 }
 
 fn label_chip(text: String) -> Div {
@@ -67,20 +72,45 @@ fn picture(image: Option<Arc<RenderImage>>, stage: &ShareStage) -> AnyElement {
             .into_any_element();
     };
     let size = stage.size();
+    let pixels = image.size(0);
+    let image_size = fitted_picture_size(
+        size,
+        (pixels.width.0 as f32, pixels.height.0 as f32),
+    );
     let (offset_x, offset_y) = stage.view.offset(size);
     let zoom = stage.view.zoom();
     div()
         .absolute()
         .left(px(offset_x))
         .top(px(offset_y))
-        .w(px(size.0 * zoom))
-        .h(px(size.1 * zoom))
+        .w(relative(zoom))
+        .h(relative(zoom))
+        .flex()
+        .items_center()
+        .justify_center()
         .child(
             img(ImageSource::Render(image))
-                .size_full()
+                .id(SHARE_FRAME_SELECTOR)
+                .debug_selector(|| SHARE_FRAME_SELECTOR.into())
+                .w(px(image_size.0 * zoom))
+                .h(px(image_size.1 * zoom))
                 .object_fit(ObjectFit::Contain),
         )
         .into_any_element()
+}
+
+pub(super) fn share_stage_size_changed(
+    previous: Option<(f32, f32)>,
+    current: Option<(f32, f32)>,
+) -> bool {
+    match (previous, current) {
+        (Some(previous), Some(current)) => {
+            (previous.0 - current.0).abs() > 1. || (previous.1 - current.1).abs() > 1.
+        }
+        (None, Some((width, height))) => width > 1. && height > 1.,
+        (Some(_), None) => true,
+        (None, None) => false,
+    }
 }
 
 fn measure(stage: &ShareStage) -> impl IntoElement {
@@ -181,6 +211,9 @@ pub fn render_stage(
     state: &AppState,
     mode: StageMode,
 ) -> Option<AnyElement> {
+    if mode == StageMode::Docked && state.stage_fullscreen() {
+        return None;
+    }
     let call = state.call.as_ref()?;
     let label = call.model.sharing_label()?;
     let image = call.pictures.live(&VideoKey::Screen, Instant::now());
@@ -280,7 +313,12 @@ pub fn render_stage(
 }
 
 pub fn render_stage_overlay(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
-    if !state.stage_fullscreen() {
+    if !state.stage_fullscreen()
+        || state
+            .call
+            .as_ref()
+            .is_some_and(|call| call.share_stage.popped)
+    {
         return None;
     }
     let stage = render_stage(app, state, StageMode::Fullscreen)?;
@@ -296,4 +334,35 @@ pub fn render_stage_overlay(app: &Entity<AppState>, state: &AppState) -> Option<
             .child(stage)
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fitted_picture_size, share_stage_size_changed};
+
+    #[test]
+    fn fitted_picture_uses_measured_stage_size_for_wide_and_tall_frames() {
+        let wide_stage = (3380., 973.);
+        let wide_frame = fitted_picture_size(wide_stage, (1280., 720.));
+        assert!((wide_frame.1 - wide_stage.1).abs() < 0.01);
+        assert!((wide_frame.0 / wide_frame.1 - 1280. / 720.).abs() < 0.001);
+        assert!(wide_frame.0 < wide_stage.0);
+
+        let tall_frame = fitted_picture_size(wide_stage, (720., 1280.));
+        assert!((tall_frame.1 - wide_stage.1).abs() < 0.01);
+        assert!((tall_frame.0 / tall_frame.1 - 720. / 1280.).abs() < 0.001);
+        assert!(tall_frame.0 < wide_stage.0);
+    }
+
+    #[test]
+    fn stage_resize_detection_ignores_origin_and_small_rounding_changes() {
+        assert!(!share_stage_size_changed(
+            Some((800., 600.)),
+            Some((800.5, 600.5)),
+        ));
+        assert!(share_stage_size_changed(
+            Some((800., 600.)),
+            Some((1200., 900.)),
+        ));
+    }
 }
