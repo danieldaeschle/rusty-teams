@@ -39,6 +39,8 @@ pub mod ics_sync;
 pub mod image_view_gallery;
 pub mod importance;
 pub mod local_previews;
+pub mod mail_preview;
+pub mod mail_unread;
 pub mod manage_team;
 pub mod message_actions;
 pub mod notice;

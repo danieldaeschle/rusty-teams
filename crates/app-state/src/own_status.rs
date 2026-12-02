@@ -207,6 +207,13 @@ impl AppState {
         }
     }
 
+    pub fn set_more_menu_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.more_menu_open != open {
+            self.more_menu_open = open;
+            self.changed(cx);
+        }
+    }
+
     pub fn request_status_message(&mut self, cx: &mut Context<Self>) {
         self.status_message_request = true;
         cx.emit(AppEvent::StatusMessage);
