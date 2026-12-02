@@ -418,10 +418,7 @@ mod tests {
         assert!(!running);
         assert_translated(&status);
         assert!(!status.to_ascii_lowercase().contains("browser"));
-        let Phase::Loading {
-            running: still, ..
-        } = phase(&facts(60_000, &unsupported))
-        else {
+        let Phase::Loading { running: still, .. } = phase(&facts(60_000, &unsupported)) else {
             panic!("unsupported account must not give up after 30s")
         };
         assert!(!still);

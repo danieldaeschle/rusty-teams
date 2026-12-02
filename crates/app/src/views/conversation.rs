@@ -235,6 +235,8 @@ pub struct ConversationView {
     app: Entity<AppState>,
     pinned: bool,
     popped_out: bool,
+    // call window and pop-out each show the image viewer in there own window
+    window_id: WindowId,
     scroller: Entity<MessageScrollerState>,
     composer: Entity<Composer>,
     subject: Entity<InputState>,
@@ -528,8 +530,10 @@ impl ConversationView {
             items,
             index,
         };
-        self.app
-            .update(cx, |state, cx| state.request_image_viewer(request, cx));
+        let window = self.window_id;
+        self.app.update(cx, |state, cx| {
+            state.request_image_viewer(window, request, cx)
+        });
     }
 
     /// Downloads a Teams video clip into the image cache, then opens it in the system player.
@@ -726,6 +730,7 @@ impl ConversationView {
             app,
             pinned: pinned.is_some(),
             popped_out: false,
+            window_id: window.window_handle().window_id(),
             scroller,
             composer,
             subject,
@@ -1663,6 +1668,12 @@ impl Render for ConversationView {
                 let row = match rows.get(index) {
                     Some(Row::Message(message)) => {
                         let actions = env.message_actions(message, window, cx);
+                        if !message.series.has_prev
+                            && message.call.is_none()
+                            && actions.bot.is_none()
+                        {
+                            env.request_author_presence(message, cx);
+                        }
                         let state = env.app.read(cx);
                         render_message_row(message, index, actions, &state.directory, cx)
                     }

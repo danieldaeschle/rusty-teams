@@ -9,6 +9,7 @@ pub mod breakout;
 pub mod call;
 pub mod callee_gate;
 pub mod camera;
+pub mod camera_default;
 pub mod candidates;
 pub mod captions;
 pub mod capture;

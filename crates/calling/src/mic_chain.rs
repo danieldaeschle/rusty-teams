@@ -82,7 +82,7 @@ impl MicChain {
         self.dump(4, frame);
     }
 
-    /// The output stage leaves with DeepFilterNet (ADR 0026): after the hand-over its pause boost
+    /// The output stage leaves with DeepFilterNet (ADR 0027): after the hand-over its pause boost
     /// would lift the room noise that WebRTC noise suppression leaves in. The lift stays, because
     /// gain control follows the gain switch alone.
     fn fall_back_to_webrtc_noise_suppression(&mut self) {

@@ -56,6 +56,13 @@ use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
 
+/// Whether the main window may close now: not when it went into the tray natively (Windows) or a
+/// quit confirmation took over. On Linux and macOS a close into the tray is a real close.
+fn main_window_may_close(notifications: &Entity<NotificationCenter>, cx: &mut App) -> bool {
+    let hidden = notifications.update(cx, |notifications, cx| notifications.intercept_close(cx));
+    !hidden && !quit_instead_of_close(cx)
+}
+
 /// Closing the main window quits the app unless it goes to the tray. During a call
 /// that quit asks first: the window stays and the quit question takes over.
 fn quit_instead_of_close(cx: &mut App) -> bool {
@@ -480,10 +487,7 @@ impl AppShell {
             }
         });
         let closing = notifications.clone();
-        window.on_window_should_close(cx, move |_, cx| {
-            let hidden = closing.update(cx, |notifications, cx| notifications.intercept_close(cx));
-            !hidden && !quit_instead_of_close(cx)
-        });
+        window.on_window_should_close(cx, move |_, cx| main_window_may_close(&closing, cx));
         let mut shell = AppShell {
             state,
             rail,
@@ -925,9 +929,10 @@ impl AppShell {
     }
 
     fn open_image_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = window.window_handle().window_id();
         let Some(request) = self
             .state
-            .update(cx, |state, _| state.take_image_viewer_request())
+            .update(cx, |state, _| state.take_image_viewer_request(here))
         else {
             return;
         };
@@ -1230,6 +1235,11 @@ impl Render for AppShell {
             .into_iter()
             .flatten(),
             cx.listener(|this, _, window, cx| this.toggle_switcher("", window, cx)),
+            cx.listener(|this, _, window, cx| {
+                if main_window_may_close(&this.notifications, cx) {
+                    window.remove_window();
+                }
+            }),
         );
         let shell = div()
             .id("app-shell")
@@ -1240,10 +1250,7 @@ impl Render for AppShell {
         #[cfg(target_os = "macos")]
         let shell = shell.on_action(cx.listener(
             |this, _: &crate::app_menu::CloseWindow, window, cx| {
-                let hidden = this
-                    .notifications
-                    .update(cx, |notifications, cx| notifications.intercept_close(cx));
-                if !hidden && !quit_instead_of_close(cx) {
+                if main_window_may_close(&this.notifications, cx) {
                     window.remove_window();
                 }
             },

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, Utc};
 use store::{ChannelNotifications, MessageRecord, Sidebar, Store};
+use teams_core::GroupMentionKind;
 
 use super::rules::{ChannelSignals, ChatKind, ChatSignals, Incoming, Preview};
 use crate::app_state::chat_title;
@@ -247,10 +248,17 @@ fn channel_signals(
             .unwrap_or(false),
         _ => false,
     };
+    let group_kinds: Vec<GroupMentionKind> = teams_core::mentions(record)
+        .iter()
+        .filter(|mention| mention.group)
+        .map(|mention| mention.group_kind.unwrap_or(GroupMentionKind::Channel))
+        .collect();
     ChannelSignals {
-        mentions_channel: teams_core::mentions(record)
+        mentions_channel: group_kinds.contains(&GroupMentionKind::Channel),
+        mentions_team: group_kinds.contains(&GroupMentionKind::Team),
+        mentions_other_group: group_kinds
             .iter()
-            .any(|mention| mention.group),
+            .any(|kind| matches!(kind, GroupMentionKind::Tag | GroupMentionKind::Chat)),
         in_my_thread,
         hidden: channel_hidden(sidebar, &record.conversation_id),
         is_reply: record.reply_to_id.is_some(),
@@ -646,6 +654,11 @@ mod tests {
             collect_one(message.clone(), &store)
                 .signals
                 .mentions_channel
+        );
+        message.mentions_json = r#"[{"user_id":null,"name":"Team","target_id":"19:team","group":true,"group_kind":"team"}]"#.into();
+        let signals = collect_one(message.clone(), &store).signals;
+        assert!(
+            signals.mentions_team && !signals.mentions_channel && !signals.mentions_other_group
         );
         message.mentions_json = r#"[{"user_id":null,"name":"bot","target_id":"bot-1"}]"#.into();
         assert!(!collect_one(message, &store).signals.mentions_channel);

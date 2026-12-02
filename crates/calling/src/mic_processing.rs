@@ -94,7 +94,7 @@ impl MicSettings {
     /// desktop OS (WASAPI2/CoreAudio on Windows, Pulse/PipeWire on Linux, CoreAudio on macOS),
     /// like Teams in the browser, whose getUserMedia constraints map onto WebRTC's own echo
     /// cancellation, gain control and noise suppression. Music mode runs the software chain
-    /// (ADR 0026).
+    /// (ADR 0027).
     pub fn uses_device_track(self) -> bool {
         !self.music_mode
     }

@@ -1114,14 +1114,14 @@ fn devices_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> 
     let output_app = app.clone();
     let inputs = device_items(
         model.devices.input_entries(),
-        &model.input,
+        &model.input_in_use(),
         move |choice, cx| {
             input_app.update(cx, |state, cx| state.select_call_input(choice, cx));
         },
     );
     let outputs = device_items(
         model.devices.output_entries(),
-        &model.output,
+        &model.output_in_use(),
         move |choice, cx| {
             output_app.update(cx, |state, cx| state.select_call_output(choice, cx));
         },

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::adaptive_card::cards_view;
 use super::attachments::{FileActions, ImageActions, attachments_view, message_body};
-use super::avatar::{bot_avatar, person_avatar};
+use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
 use super::link_preview::{link_preview_card, meeting_join_chip};
@@ -769,12 +769,22 @@ fn others_row(
     let lead = if let Some(bot) = bot.filter(|_| first) {
         bot_avatar(bot, AVATAR_SIZE)
     } else if first {
-        person_avatar(
+        let avatar = person_avatar(
             directory,
             row.sender_id.as_deref(),
             &row.author,
             AVATAR_SIZE,
-        )
+        );
+        match row.sender_id.as_deref() {
+            Some(sender_id) => with_presence(
+                avatar,
+                directory.presence_of(sender_id),
+                AVATAR_SIZE,
+                theme::surface(),
+            )
+            .into_any_element(),
+            None => avatar,
+        }
     } else {
         div().size(px(AVATAR_SIZE)).into_any_element()
     };

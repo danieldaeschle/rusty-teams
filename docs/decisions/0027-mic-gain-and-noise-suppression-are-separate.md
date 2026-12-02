@@ -4,7 +4,7 @@ date: 2026-11-30
 superseded-by:
 ---
 
-# ADR 0026: Mic gain and noise suppression are separate switches
+# ADR 0027: Mic gain and noise suppression are separate switches
 
 ## Context
 

@@ -2,7 +2,8 @@
 //! that quits. During a call the app asks first, unless the user turned that off in
 //! the dialog; without a call it quits right away. "Hang up and quit" leaves the
 //! call the normal way, so the server drops us at once instead of after a timeout,
-//! then quits.
+//! then quits. On macOS the Dock menu, a `quit` Apple Event and log out take the same
+//! path through `mac_terminate`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -53,8 +54,10 @@ pub enum QuitFrom {
     MainWindow,
 }
 
-/// The window that shows the open question.
-struct QuitDialog(AnyWindowHandle);
+/// The window that shows the open question. `None` until the question opens; every
+/// phase change clears it, so it never names the window of an earlier question.
+#[derive(Default)]
+struct QuitDialog(Option<AnyWindowHandle>);
 
 impl Global for QuitDialog {}
 
@@ -133,6 +136,88 @@ fn phase(cx: &App) -> Phase {
 
 fn set_phase(phase: Phase, cx: &mut App) {
     cx.set_global(QuitPhase(phase));
+    cx.set_global(QuitDialog::default());
+}
+
+/// Where the question of a quit stands while the phase is `Asking`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Question {
+    /// Asked for, not on screen yet (its window may still be opening).
+    Opening,
+    Shown,
+    /// Went away without an answer: its window closed (into the tray, or the call
+    /// window when the call ended), which runs no dialog callback.
+    Gone,
+}
+
+fn question(cx: &mut App) -> Question {
+    if dialog_window_handle(cx).is_none() {
+        Question::Opening
+    } else if dialog_open(cx) {
+        Question::Shown
+    } else {
+        Question::Gone
+    }
+}
+
+/// The answer a quit macOS waits for gets now: `Some(true)` quit, `Some(false)` keep
+/// the app open, `None` not yet. Without a call the user's quit goes ahead; a question
+/// that went away while the call goes on keeps the app open, as Cancel does. While
+/// the question shows or opens the user answers it; a hang-up answers when it ends.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn waiting_answer(phase: Phase, in_call: bool, question: Question) -> Option<bool> {
+    match phase {
+        Phase::HangingUp => None,
+        _ if !in_call => Some(true),
+        Phase::Asking if question == Question::Gone => Some(false),
+        Phase::Asking | Phase::Idle => None,
+    }
+}
+
+/// Answers a quit macOS waits for (Dock menu, Apple Event, log out) once nothing is
+/// left to ask. The one place that answers it when the question did not; called
+/// when the call state changes and when a window closes.
+#[cfg(target_os = "macos")]
+pub(crate) fn settle(cx: &mut App) {
+    if !app_base::app_quit::waiting() {
+        return;
+    }
+    let in_call = app_state(cx).is_some_and(|state| state.read(cx).in_call());
+    let phase = phase(cx);
+    let question = if phase == Phase::Asking {
+        question(cx)
+    } else {
+        Question::Opening
+    };
+    match waiting_answer(phase, in_call, question) {
+        Some(true) => {
+            log::info!("quit macOS waits for: no call left, quitting");
+            quit_now(cx);
+        }
+        Some(false) => {
+            log::info!("quit macOS waits for: the question went away, keeping the app open");
+            cancel(cx);
+        }
+        None => {}
+    }
+}
+
+/// Ends a quit. A quit macOS started (Dock menu, Apple Event, log out) waits for an
+/// answer: give it, and AppKit quits. Else quit.
+fn quit_now(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    if crate::mac_terminate::reply(true, cx) {
+        return;
+    }
+    cx.quit();
+}
+
+/// The user kept the app open, or the question could not show.
+fn cancel(cx: &mut App) {
+    set_phase(Phase::Idle, cx);
+    #[cfg(target_os = "macos")]
+    crate::mac_terminate::reply(false, cx);
 }
 
 fn current_step(cx: &App) -> Step {
@@ -156,14 +241,17 @@ pub fn request(from: QuitFrom, cx: &mut App) {
 }
 
 fn request_now(from: QuitFrom, cx: &mut App) {
-    if phase(cx) == Phase::Asking && !dialog_open(cx) {
+    // The question went away without an answer: drop it and ask afresh. A quit macOS
+    // waits for now belongs to this request (`settle` answered the gone question's own
+    // when its window closed), so it is not answered here.
+    if phase(cx) == Phase::Asking && question(cx) == Question::Gone {
         set_phase(Phase::Idle, cx);
     }
     match current_step(cx) {
-        Step::QuitNow => cx.quit(),
+        Step::QuitNow => quit_now(cx),
         Step::Ask => {
             let Some(state) = app_state(cx) else {
-                cx.quit();
+                quit_now(cx);
                 return;
             };
             set_phase(Phase::Asking, cx);
@@ -206,7 +294,7 @@ fn active_window(cx: &mut App) -> Option<(AnyWindowHandle, bool)> {
 }
 
 fn dialog_window_handle(cx: &App) -> Option<AnyWindowHandle> {
-    cx.try_global::<QuitDialog>().map(|dialog| dialog.0)
+    cx.try_global::<QuitDialog>().and_then(|dialog| dialog.0)
 }
 
 fn show_dialog_window(cx: &mut App) {
@@ -233,11 +321,15 @@ fn dialog_open(cx: &mut App) -> bool {
 }
 
 fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
+    // The quit moved on while the window opened (log out hangs up, or it was settled).
+    if phase(cx) != Phase::Asking {
+        return;
+    }
     let Some(window) = window else {
-        set_phase(Phase::Idle, cx);
+        cancel(cx);
         return;
     };
-    cx.set_global(QuitDialog(window));
+    cx.set_global(QuitDialog(Some(window)));
     let prompt = Prompt::new();
     let opened = window.update(cx, move |_, window, cx| {
         window.open_dialog(cx, move |dialog: Dialog, _, cx| {
@@ -245,7 +337,7 @@ fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
         });
     });
     if opened.is_err() {
-        set_phase(Phase::Idle, cx);
+        cancel(cx);
     }
 }
 
@@ -260,7 +352,10 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
                 .primary()
                 .label(tr("common.cancel"))
                 .on_click(|_, window, cx| {
-                    set_phase(Phase::Idle, cx);
+                    // A log out may have started the hang-up meanwhile: it answers.
+                    if phase(cx) == Phase::Asking {
+                        cancel(cx);
+                    }
                     window.close_dialog(cx);
                 }),
         )
@@ -269,6 +364,11 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
                 .danger()
                 .label(tr("quit.hang_up_and_quit"))
                 .on_click(move |_, window, cx| {
+                    // A log out may have started the hang-up meanwhile: it quits.
+                    if phase(cx) != Phase::Asking {
+                        window.close_dialog(cx);
+                        return;
+                    }
                     accepted.accept(&state.read(cx).store);
                     set_phase(Phase::HangingUp, cx);
                     window.close_dialog(cx);
@@ -280,7 +380,7 @@ fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &Ap
         // Escape, Enter and the close button end here; Cancel resets it itself.
         .on_close(|_, _, cx| {
             if phase(cx) == Phase::Asking {
-                set_phase(Phase::Idle, cx);
+                cancel(cx);
             }
         })
         .footer(footer)
@@ -336,9 +436,33 @@ fn hang_up_and_quit(state: Entity<AppState>, cx: &mut App) {
             }
             cx.background_executor().timer(HANG_UP_POLL).await;
         }
-        cx.update(|cx| cx.quit());
+        cx.update(quit_now);
     })
     .detach();
+}
+
+/// Log out, restart or shutdown during a call: no question, leave the call, then quit.
+/// An open question goes away, and one still opening never shows (`ask` checks the
+/// phase); a hang-up already running quits on its own. This also covers a log out
+/// that arrives while a Dock quit still waits for its answer: the hang-up sends the
+/// one yes AppKit waits for (see `mac_terminate::should_terminate`).
+#[cfg(target_os = "macos")]
+pub(crate) fn hang_up_for_system(cx: &mut App) {
+    if phase(cx) == Phase::HangingUp {
+        return;
+    }
+    let Some(state) = app_state(cx) else {
+        quit_now(cx);
+        return;
+    };
+    let dialog = dialog_window_handle(cx).filter(|_| phase(cx) == Phase::Asking);
+    set_phase(Phase::HangingUp, cx);
+    if let Some(window) = dialog {
+        window
+            .update(cx, |_, window, cx| window.close_dialog(cx))
+            .ok();
+    }
+    hang_up_and_quit(state, cx);
 }
 
 #[cfg(test)]
@@ -348,8 +472,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        HANG_UP_WAIT, Phase, Prompt, QuitFrom, Step, dialog_window, hang_up_done, load_confirm,
-        save_confirm, step,
+        HANG_UP_WAIT, Phase, Prompt, Question, QuitFrom, Step, dialog_window, hang_up_done,
+        load_confirm, save_confirm, step, waiting_answer,
     };
 
     #[test]
@@ -447,5 +571,44 @@ mod tests {
         accepted.set_confirm(false);
         accepted.accept(&store);
         assert!(!load_confirm(&store));
+    }
+
+    #[test]
+    fn a_waiting_quit_goes_ahead_once_the_call_has_ended() {
+        for question in [Question::Opening, Question::Shown, Question::Gone] {
+            assert_eq!(waiting_answer(Phase::Asking, false, question), Some(true));
+        }
+        assert_eq!(
+            waiting_answer(Phase::Idle, false, Question::Opening),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn a_waiting_quit_is_cancelled_when_its_question_went_away_during_the_call() {
+        assert_eq!(
+            waiting_answer(Phase::Asking, true, Question::Gone),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_waiting_quit_waits_while_its_question_opens_or_shows() {
+        assert_eq!(waiting_answer(Phase::Asking, true, Question::Opening), None);
+        assert_eq!(waiting_answer(Phase::Asking, true, Question::Shown), None);
+        assert_eq!(
+            waiting_answer(Phase::Idle, true, Question::Opening),
+            None,
+            "the question is on its way"
+        );
+    }
+
+    #[test]
+    fn a_waiting_quit_is_answered_by_the_hang_up_itself() {
+        assert_eq!(waiting_answer(Phase::HangingUp, true, Question::Gone), None);
+        assert_eq!(
+            waiting_answer(Phase::HangingUp, false, Question::Gone),
+            None
+        );
     }
 }

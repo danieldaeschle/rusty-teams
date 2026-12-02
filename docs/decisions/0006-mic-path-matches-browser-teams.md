@@ -1,7 +1,7 @@
 ---
 status: superseded
 date: 2026-11-12
-superseded-by: 0026-mic-gain-and-noise-suppression-are-separate.md
+superseded-by: 0027-mic-gain-and-noise-suppression-are-separate.md
 ---
 
 # ADR 0006: The mic path matches Teams in the browser

@@ -6,9 +6,10 @@ use gpui_kit::*;
 use super::actions::ToggleCallMute;
 use super::call_end_view::render_call_end;
 use super::call_pop_out::zoom_listener;
-use super::call_stage::render_stage_overlay;
+use super::call_stage::{StageMode, render_stage_overlay, share_stage_size_changed};
 use super::call_view::render_call_view;
 use super::conversation::{ConversationView, hosted_conversation};
+use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
     HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
@@ -46,9 +47,13 @@ pub struct CallWindowView {
     app: Entity<AppState>,
     focus: FocusHandle,
     call_chat: Option<(String, Entity<ConversationView>)>,
+    image_viewer: Entity<ImageViewerHost>,
     prejoin: Option<Entity<PrejoinView>>,
     fullscreen: bool,
     was_fullscreen: bool,
+    last_stage_mode: Option<StageMode>,
+    last_stage_size: Option<(f32, f32)>,
+    last_maximized: Option<bool>,
     _app_subscription: Subscription,
     _media_subscription: Option<Subscription>,
     _activation_subscription: Subscription,
@@ -75,13 +80,20 @@ impl CallWindowView {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let viewer_app = app.clone();
+        let viewer_focus = Some(focus.clone());
+        let image_viewer = cx.new(|cx| ImageViewerHost::new(viewer_app, viewer_focus, window, cx));
         CallWindowView {
             app,
             focus,
             call_chat: None,
+            image_viewer,
             prejoin: None,
             fullscreen: false,
             was_fullscreen: false,
+            last_stage_mode: None,
+            last_stage_size: None,
+            last_maximized: None,
             _app_subscription: app_subscription,
             _media_subscription: media_subscription,
             _activation_subscription: activation_subscription,
@@ -129,6 +141,49 @@ impl CallWindowView {
         }
         if wanted != window.is_fullscreen() && (wanted || !self.was_fullscreen) {
             window.toggle_fullscreen();
+        }
+    }
+
+    fn refit_share_stage_for_layout(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (stage_mode, stage_size) = {
+            let state = self.app.read(cx);
+            let stage_mode = state
+                .call
+                .as_ref()
+                .filter(|call| call.model.screen_sharer.is_some())
+                .map(|call| {
+                    if call.share_stage.popped {
+                        StageMode::PopOut
+                    } else if state.stage_fullscreen() {
+                        StageMode::Fullscreen
+                    } else {
+                        StageMode::Docked
+                    }
+                });
+            let stage_size = state
+                .call
+                .as_ref()
+                .filter(|call| {
+                    call.model.screen_sharer.is_some() && !call.share_stage.popped
+                })
+                .map(|call| call.share_stage.size())
+                .filter(|(width, height)| *width > 1. && *height > 1.);
+            (stage_mode, stage_size)
+        };
+        let maximized = window.is_maximized();
+        let mode_changed = self.last_stage_mode != stage_mode;
+        let size_changed = share_stage_size_changed(self.last_stage_size, stage_size);
+        let maximized_changed = self.last_maximized.is_none_or(|last| last != maximized);
+        let owns_visible_stage = matches!(
+            stage_mode,
+            Some(StageMode::Docked | StageMode::Fullscreen)
+        );
+        self.last_stage_mode = stage_mode;
+        self.last_stage_size = stage_size;
+        self.last_maximized = Some(maximized);
+        if owns_visible_stage && (mode_changed || size_changed || maximized_changed) {
+            self.app
+                .update(cx, |state, cx| state.fit_share_stage(cx));
         }
     }
 
@@ -197,6 +252,7 @@ impl Focusable for CallWindowView {
 
 impl Render for CallWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refit_share_stage_for_layout(window, cx);
         let chat_thread = self.app.read(cx).call_chat_thread();
         self.sync_call_chat(chat_thread, window, cx);
         self.sync_prejoin(window, cx);
@@ -243,6 +299,7 @@ impl Render for CallWindowView {
             .debug_selector(|| CALL_WINDOW_TAG.into())
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .bg(theme::background())
             .text_color(theme::text())
@@ -304,5 +361,6 @@ impl Render for CallWindowView {
                     .children(stage),
             )
             .children(stage_overlay)
+            .child(self.image_viewer.clone())
     }
 }

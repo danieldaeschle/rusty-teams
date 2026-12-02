@@ -239,6 +239,17 @@ pub fn present_or_default(devices: &[AudioDevice], choice: &DeviceChoice) -> Dev
     }
 }
 
+/// The menu row for the device a saved choice uses: the listed device under its own key (a
+/// saved key may differ in case), or the system default when the saved device is missing or
+/// is a system alias the menu hides. An empty list keeps the choice, as `present_or_default`.
+pub fn in_use(devices: &[AudioDevice], choice: &DeviceChoice) -> DeviceChoice {
+    match listed(devices, choice) {
+        Some(device) if device.is_system_alias() => DeviceChoice::SystemDefault,
+        Some(device) => DeviceChoice::Device(device.key()),
+        None => present_or_default(devices, choice),
+    }
+}
+
 /// The microphone our own capture opens, with the device name it is matched by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureInput {
@@ -677,6 +688,30 @@ mod tests {
             present_or_default(&[], &DeviceChoice::Device("55".into())),
             DeviceChoice::Device("55".into())
         );
+    }
+
+    #[test]
+    fn the_menu_ticks_the_row_of_the_device_in_use() {
+        let mut devices = stale_mac_lists();
+        devices.push(device(2, "default", "default"));
+        let ticked = |choice: &str| in_use(&devices, &DeviceChoice::Device(choice.into()));
+        assert_eq!(ticked("81"), DeviceChoice::Device("81".into()));
+        assert_eq!(ticked("55"), DeviceChoice::SystemDefault);
+        assert_eq!(ticked("DEFAULT"), DeviceChoice::SystemDefault);
+        assert_eq!(
+            in_use(&devices, &DeviceChoice::SystemDefault),
+            DeviceChoice::SystemDefault
+        );
+        assert_eq!(
+            in_use(&[], &DeviceChoice::Device("55".into())),
+            DeviceChoice::Device("55".into())
+        );
+        let keys: Vec<DeviceChoice> = menu_entries(&devices)
+            .into_iter()
+            .map(|entry| entry.choice)
+            .collect();
+        assert!(keys.contains(&ticked("81")));
+        assert!(keys.contains(&ticked("55")));
     }
 
     #[test]
