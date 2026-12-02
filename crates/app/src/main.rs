@@ -28,6 +28,7 @@ pub mod notify;
 mod quit;
 mod settings;
 mod views;
+mod window_placement;
 
 pub use state::*;
 
@@ -168,11 +169,17 @@ fn transport(
     ))
 }
 
-fn main_window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
+fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
+    let min_size = size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT));
     let mut options = views::title_bar::window_options();
-    options.window_bounds = Some(WindowBounds::Windowed(bounds));
-    options.window_min_size = Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT)));
+    window_placement::apply_main_window_placement(
+        &mut options,
+        store,
+        size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
+        min_size,
+        cx,
+    );
+    options.window_min_size = Some(min_size);
     options.app_id = Some(LINUX_APP_ID.to_owned());
     if let Some(titlebar) = options.titlebar.as_mut() {
         titlebar.title = Some(APP_NAME.into());
@@ -431,10 +438,14 @@ fn main() {
                 move |cx| {
                     let (open_target, startup) = first_open.take().unwrap_or_default();
                     let state = state.clone();
-                    let opened =
-                        gpui_kit::open_window(main_window_options(cx), cx, move |window, cx| {
-                            cx.new(|cx| AppShell::new(state, open_target, startup, window, cx))
-                        });
+                    let store = state.read(cx).store.clone();
+                    let options = main_window_options(&store, cx);
+                    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+                        cx.new(|cx| {
+                            window_placement::track_main_window(store, window, cx);
+                            AppShell::new(state, open_target, startup, window, cx)
+                        })
+                    });
                     match opened {
                         Ok((handle, _)) => Some(handle.into()),
                         Err(error) => {
