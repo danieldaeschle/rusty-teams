@@ -9,6 +9,7 @@ use super::call_pop_out::zoom_listener;
 use super::call_stage::render_stage_overlay;
 use super::call_view::render_call_view;
 use super::conversation::{ConversationView, hosted_conversation};
+use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
     HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
@@ -46,6 +47,7 @@ pub struct CallWindowView {
     app: Entity<AppState>,
     focus: FocusHandle,
     call_chat: Option<(String, Entity<ConversationView>)>,
+    image_viewer: Entity<ImageViewerHost>,
     prejoin: Option<Entity<PrejoinView>>,
     fullscreen: bool,
     was_fullscreen: bool,
@@ -75,10 +77,14 @@ impl CallWindowView {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let viewer_app = app.clone();
+        let viewer_focus = Some(focus.clone());
+        let image_viewer = cx.new(|cx| ImageViewerHost::new(viewer_app, viewer_focus, window, cx));
         CallWindowView {
             app,
             focus,
             call_chat: None,
+            image_viewer,
             prejoin: None,
             fullscreen: false,
             was_fullscreen: false,
@@ -243,6 +249,7 @@ impl Render for CallWindowView {
             .debug_selector(|| CALL_WINDOW_TAG.into())
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .bg(theme::background())
             .text_color(theme::text())
@@ -304,5 +311,6 @@ impl Render for CallWindowView {
                     .children(stage),
             )
             .children(stage_overlay)
+            .child(self.image_viewer.clone())
     }
 }

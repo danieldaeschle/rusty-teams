@@ -188,7 +188,8 @@ pub struct AppState {
     pub post_follows: crate::post_follow::PostFollows,
     pub forward_request: Option<ForwardSource>,
     pub forward_selection: Option<ForwardSelection>,
-    pub image_viewer_request: Option<ViewerRequest>,
+    // the window that asked, so the viewer opens there and not behind a call window
+    pub image_viewer_request: Option<(WindowId, ViewerRequest)>,
     pub own_status: PresenceStatus,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub own_email: String,
