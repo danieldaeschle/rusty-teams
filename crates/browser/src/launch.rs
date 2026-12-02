@@ -18,6 +18,11 @@ pub trait Launcher: Send + Sync {
     fn terminate_listener(&self, port: u16) -> Result<(), BrowserError> {
         self.kill_listener(port)
     }
+
+    /// Whether the browser on `port` runs this launcher's profile; `None` when that cannot be told.
+    fn runs_own_profile(&self, _port: u16) -> Option<bool> {
+        None
+    }
 }
 
 pub struct ArgumentSpec<'a> {
@@ -238,6 +243,15 @@ impl Launcher for SystemLauncher {
 
     fn terminate_listener(&self, port: u16) -> Result<(), BrowserError> {
         crate::process::terminate_listener(self.config.platform, port)
+    }
+
+    fn runs_own_profile(&self, port: u16) -> Option<bool> {
+        crate::process::listener_runs_profile(
+            self.config.platform,
+            port,
+            self.config.engine,
+            &self.config.profile,
+        )
     }
 }
 

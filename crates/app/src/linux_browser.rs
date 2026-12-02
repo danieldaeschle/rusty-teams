@@ -476,6 +476,12 @@ pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
                     log::info!("Chrome process closed, watchdog will restart headless if needed");
                 }
                 browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
+                    if supervisor_browser.port_taken().await {
+                        let error = browser::BrowserError::PortTaken(supervisor_browser.config().port);
+                        log::warn!("{error}: not using it");
+                        publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                        continue;
+                    }
                     log::info!("Chrome browser ready on port");
                     close_stale_guest_logins(&supervisor_browser);
                     if supervisor_browser.is_visible_managed() {
@@ -541,6 +547,17 @@ impl LinuxTransport {
             tokio::time::sleep(POLL_STEP).await;
         }
     }
+
+    async fn refuse_another_browser(&self) -> session::Result<()> {
+        if !self.browser.port_taken().await {
+            return Ok(());
+        }
+        let port = self.browser.config().port;
+        Err(session::Error::NoBrowser {
+            endpoint: format!("127.0.0.1:{port}"),
+            reason: browser::BrowserError::PortTaken(port).to_string(),
+        })
+    }
 }
 
 impl session::Transport for LinuxTransport {
@@ -550,6 +567,7 @@ impl session::Transport for LinuxTransport {
             let _ = tokio::time::timeout(STARTUP_WAIT, init_done.wait_for(|done| *done)).await;
             let mut down_since: Option<tokio::time::Instant> = None;
             loop {
+                self.refuse_another_browser().await?;
                 let busy = self.browser.is_busy();
                 let visible_login = self.browser.is_visible_managed();
                 if !busy && !visible_login && self.inner.check().await.is_ok() {
@@ -579,6 +597,7 @@ impl session::Transport for LinuxTransport {
     ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
         Box::pin(async move {
             self.wait_if_busy().await;
+            self.refuse_another_browser().await?;
             if self.browser.is_visible_managed() {
                 return Ok(None);
             }
@@ -590,6 +609,7 @@ impl session::Transport for LinuxTransport {
     fn wake(&self, app: session::App) -> session::BoxFuture<'_, session::Result<()>> {
         Box::pin(async move {
             self.wait_if_busy().await;
+            self.refuse_another_browser().await?;
             if self.browser.is_visible_managed() {
                 return Ok(());
             }
@@ -601,6 +621,7 @@ impl session::Transport for LinuxTransport {
     fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
         Box::pin(async move {
             self.wait_if_busy().await;
+            self.refuse_another_browser().await?;
             if self.browser.is_visible_managed() {
                 return Ok(session::Diagnosis {
                     login_pending: true,
