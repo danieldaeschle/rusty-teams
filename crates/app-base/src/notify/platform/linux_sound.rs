@@ -134,33 +134,41 @@ fn play_on_rodio(
     }
 }
 
+#[cfg(target_os = "linux")]
 fn open_default_and_play(bytes: Vec<u8>, looped: bool, stop: &AtomicBool) -> Result<(), String> {
     let mut sink = rodio::DeviceSinkBuilder::open_default_sink()
         .map_err(|error| format!("cannot open audio output: {error}"))?;
     play_on_rodio(&mut sink, bytes, looped, stop)
 }
 
-fn open_sink() -> Result<rodio::MixerDeviceSink, String> {
-    let chosen = SOUND_OUTPUT
+fn selected_output_key() -> Option<String> {
+    SOUND_OUTPUT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    if let Some(key) = chosen.as_ref() {
-        if let Some(device) = rodio::cpal::default_host()
-            .output_devices()
-            .ok()
-            .into_iter()
-            .flatten()
-            .find(|device| {
-                let id = device.id().ok().map(|id| id.1).unwrap_or_default();
-                let name = device
-                    .description()
-                    .ok()
-                    .map(|description| description.name().to_owned())
-                    .unwrap_or_default();
-                device_matches_key(&id, &name, key)
-            })
-        {
+        .clone()
+}
+
+fn find_output_device(key: &str) -> Option<rodio::cpal::Device> {
+    rodio::cpal::default_host()
+        .output_devices()
+        .ok()
+        .into_iter()
+        .flatten()
+        .find(|device| {
+            let id = device.id().ok().map(|id| id.1).unwrap_or_default();
+            let name = device
+                .description()
+                .ok()
+                .map(|description| description.name().to_owned())
+                .unwrap_or_default();
+            device_matches_key(&id, &name, key)
+        })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_sink() -> Result<rodio::MixerDeviceSink, String> {
+    if let Some(key) = selected_output_key().as_ref() {
+        if let Some(device) = find_output_device(key) {
             match rodio::DeviceSinkBuilder::from_device(device)
                 .and_then(|builder| builder.open_stream())
             {
@@ -177,6 +185,133 @@ fn open_sink() -> Result<rodio::MixerDeviceSink, String> {
     }
     rodio::DeviceSinkBuilder::open_default_sink()
         .map_err(|error| format!("cannot open audio output: {error}"))
+}
+
+/// The stream config for a tone on a device that a call may be using at the same time.
+///
+/// rodio asks for a fixed buffer of about 50 ms (2048 frames at 48 kHz). On macOS cpal
+/// writes that as the device's `kAudioDevicePropertyBufferFrameSize`. That property is
+/// shared by every stream of this process on the device, so it also resizes the
+/// buffer under WebRTC's running call playout, which then plays loud and distorted.
+/// That buffer write is what breaks the call audio, and `BufferSize::Default` avoids it.
+/// cpal 0.17.3 sets the sample rate only for input streams, so for an output stream the
+/// rate below does not change the device. It only matches the tone to the device's rate.
+#[cfg(any(target_os = "macos", test))]
+fn shared_device_stream_config(
+    channels: u16,
+    stream_rate: u32,
+    nominal_rate: Option<f64>,
+) -> rodio::cpal::StreamConfig {
+    let sample_rate = nominal_rate
+        .filter(|rate| rate.is_finite() && *rate >= 1.0)
+        .map(|rate| rate.round() as u32)
+        .unwrap_or(stream_rate);
+    rodio::cpal::StreamConfig {
+        channels,
+        sample_rate,
+        buffer_size: rodio::cpal::BufferSize::Default,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn open_shared_device_sink(
+    device: rodio::cpal::Device,
+    nominal_rate: Option<f64>,
+) -> Result<rodio::MixerDeviceSink, String> {
+    let default = device
+        .default_output_config()
+        .map_err(|error| format!("cannot read output config: {error}"))?;
+    let config =
+        shared_device_stream_config(default.channels(), default.sample_rate(), nominal_rate);
+    // `from_device` sets a fixed buffer. `with_config` replaces the whole stream config,
+    // buffer size included (rodio 0.22 `DeviceSinkBuilder::with_config`), and the
+    // fallback in `open_sink_or_fallback` builds from supported configs, which keep
+    // `BufferSize::Default`.
+    rodio::DeviceSinkBuilder::from_device(device)
+        .map(|builder| builder.with_config(&config))
+        .and_then(|builder| builder.open_sink_or_fallback())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn device_uid(device: &rodio::cpal::Device) -> Option<String> {
+    device.id().ok().map(|id| id.1)
+}
+
+#[cfg(target_os = "macos")]
+fn describe_state(state: Option<super::macos_audio_device::DeviceState>) -> String {
+    match state {
+        Some(state) => format!(
+            "{} Hz, buffer {} frames",
+            state.nominal_rate, state.buffer_frames
+        ),
+        None => "unreadable".to_owned(),
+    }
+}
+
+/// Plays on the selected output, or the system default. Logs only when the selected
+/// output is unusable (once) or when the tone changed the output's rate or buffer size.
+#[cfg(target_os = "macos")]
+fn play_macos(bytes: Vec<u8>, looped: bool, stop: &AtomicBool) -> Result<(), String> {
+    use super::macos_audio_device::read_state;
+
+    let mut candidates = Vec::new();
+    if let Some(key) = selected_output_key() {
+        match find_output_device(&key) {
+            Some(device) => candidates.push((Some(key), device)),
+            None => note_missing_once(
+                &key,
+                "sound: selected output not found, using system default".to_owned(),
+            ),
+        }
+    }
+    if let Some(device) = rodio::cpal::default_host().default_output_device() {
+        let selected_is_default = candidates
+            .first()
+            .is_some_and(|(_, selected)| device_uid(selected) == device_uid(&device));
+        if !selected_is_default {
+            candidates.push((None, device));
+        }
+    }
+    let mut last_error = "cannot open audio output: no output device".to_owned();
+    for (key, device) in candidates {
+        let uid = device_uid(&device);
+        let before = uid.as_deref().and_then(read_state);
+        let mut sink = match open_shared_device_sink(device, before.map(|state| state.nominal_rate))
+        {
+            Ok(sink) => sink,
+            Err(error) => {
+                if let Some(key) = key {
+                    note_missing_once(
+                        &key,
+                        format!("sound: selected output failed ({error}), using system default"),
+                    );
+                }
+                last_error = format!("cannot open audio output: {error}");
+                continue;
+            }
+        };
+        let playing = uid.as_deref().and_then(read_state);
+        if before != playing {
+            crate::diagnostics::record(format!(
+                "sound: output changed when the tone stream opened ({} before, {} now), the call audio may be distorted",
+                describe_state(before),
+                describe_state(playing)
+            ));
+        }
+        let result = play_on_rodio(&mut sink, bytes, looped, stop);
+        drop(sink);
+        let after = uid.as_deref().and_then(read_state);
+        if after != playing {
+            crate::diagnostics::record(format!(
+                "sound: output changed after the tone ({} before, {} now)",
+                describe_state(playing),
+                describe_state(after)
+            ));
+        }
+        return result;
+    }
+    Err(last_error)
 }
 
 #[cfg(target_os = "linux")]
@@ -347,7 +482,11 @@ fn play(bytes: Vec<u8>, looped: bool, stop: Arc<AtomicBool>) -> Result<(), Strin
     {
         return play_linux(bytes, looped, &stop);
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        play_macos(bytes, looped, &stop)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let mut sink = open_sink()?;
         play_on_rodio(&mut sink, bytes, looped, &stop)
@@ -392,6 +531,29 @@ mod tests {
     fn bundled_notification_decodes_to_audible_samples() {
         let decoded = rodio::Decoder::try_from(Cursor::new(SOUND_BYTES)).unwrap();
         assert!(decoded.take(48000).any(|sample| sample.abs() > 0.001));
+    }
+
+    #[test]
+    fn a_tone_keeps_the_device_buffer_size_and_nominal_rate() {
+        let config = shared_device_stream_config(2, 44_100, Some(48_000.0));
+        assert_eq!(config.channels, 2);
+        assert_eq!(config.sample_rate, 48_000);
+        assert_eq!(config.buffer_size, rodio::cpal::BufferSize::Default);
+    }
+
+    #[test]
+    fn a_tone_uses_the_stream_rate_when_the_nominal_rate_is_unreadable() {
+        for nominal in [None, Some(0.0), Some(f64::NAN)] {
+            let config = shared_device_stream_config(2, 48_000, nominal);
+            assert_eq!(config.sample_rate, 48_000);
+            assert_eq!(config.buffer_size, rodio::cpal::BufferSize::Default);
+        }
+    }
+
+    #[test]
+    fn a_fractional_nominal_rate_rounds_to_the_nearest_hertz() {
+        let config = shared_device_stream_config(1, 44_100, Some(44_099.6));
+        assert_eq!(config.sample_rate, 44_100);
     }
 
     #[test]
