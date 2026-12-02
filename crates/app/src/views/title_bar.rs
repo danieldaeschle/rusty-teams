@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use gpui_kit::assets::IconName;
@@ -146,19 +147,25 @@ struct TitleBarRow {
     mode_label: Option<&'static str>,
     controls: Vec<AnyElement>,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
 
+/// `on_close` runs for the close button the app draws itself on Linux with client-side
+/// decorations. Every other close (the window manager's button, and on Windows the drawn button,
+/// which is a native caption control) goes through `on_window_should_close`.
 pub fn render_title_bar(
     app_icon: AppIcon,
     mode_label: Option<&'static str>,
     controls: impl IntoIterator<Item = AnyElement>,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     TitleBarRow {
         app_icon,
         mode_label,
         controls: controls.into_iter().collect(),
         on_search: Box::new(on_search),
+        on_close: Rc::new(on_close),
     }
 }
 
@@ -276,7 +283,9 @@ impl RenderOnce for TitleBarRow {
                     }
                 });
             });
+        let on_close = self.on_close;
         let bar = TitleBar::new()
+            .on_close_window(move |event, window, cx| on_close(event, window, cx))
             .h(px(TITLE_BAR_HEIGHT))
             .border_b_0()
             .bg(theme::background())
@@ -343,6 +352,7 @@ mod tests {
                     ]
                     .into_iter()
                     .flatten(),
+                    |_, _, _| {},
                     |_, _, _| {},
                 ))
         }
