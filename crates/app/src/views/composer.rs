@@ -564,13 +564,18 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let pasted = pasted.replace("\r\n", "\n");
-        let Some(start) = cursor
-            .checked_sub(pasted.len())
-            .filter(|start| self.draft.text().get(*start..cursor) == Some(pasted.as_str()))
+        let normalized = pasted.replace("\r\n", "\n");
+        let Some(start) = [pasted, normalized.as_str()]
+            .into_iter()
+            .find_map(|inserted| {
+                cursor
+                    .checked_sub(inserted.len())
+                    .filter(|start| self.draft.text().get(*start..cursor) == Some(inserted))
+            })
         else {
             return false;
         };
+        let pasted = normalized;
         let lines = Draft::from_markdown(&pasted).slice(0..usize::MAX);
         let cursor = self.draft.insert_lines(start..cursor, &lines);
         let changed_text = self.draft.text().get(start..cursor) != Some(pasted.as_str());

@@ -823,6 +823,37 @@ mod keys {
         assert!(typist.draft().marks().is_empty());
     }
 
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn pasted_windows_lines_link_their_urls(cx: &mut TestAppContext) {
+        use teams_core::MarkKind;
+
+        let mut typist = typist(cx);
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                "one https://a.b
+two https://c.d"
+                    .to_owned(),
+            ));
+        typist.press("ctrl-v");
+        assert_eq!(
+            typist.value(),
+            "one https://a.b
+two https://c.d"
+        );
+        let links: Vec<_> = typist
+            .draft()
+            .marks()
+            .iter()
+            .filter_map(|mark| match &mark.kind {
+                MarkKind::Link(url) => Some(url.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links, ["https://a.b", "https://c.d"]);
+    }
+
     #[gpui_kit::test]
     fn the_link_editor_changes_and_removes_an_autolink(cx: &mut TestAppContext) {
         use teams_core::{Mark, MarkKind};
