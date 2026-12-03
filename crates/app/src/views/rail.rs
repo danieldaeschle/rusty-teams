@@ -284,6 +284,7 @@ mod tests {
 
     #[test]
     fn items_follow_the_spec_order() {
+        let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
         let tabs: Vec<SidebarTab> = rail_items(0, 0, false, true, None)
             .iter()
@@ -303,6 +304,7 @@ mod tests {
 
     #[test]
     fn calendar_is_left_out_when_unavailable() {
+        let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
         let tabs: Vec<SidebarTab> = rail_items(0, 0, false, false, None)
             .iter()
@@ -314,6 +316,7 @@ mod tests {
 
     #[test]
     fn agents_comes_last_and_only_when_actions_exist() {
+        let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
         assert_eq!(rail_items(0, 0, false, true, None).len(), 5);
         let with_agents = rail_items(0, 0, false, true, Some(2));
@@ -329,6 +332,7 @@ mod tests {
 
     #[test]
     fn badges_follow_the_unread_inputs() {
+        let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
         let items = rail_items(3, 5, true, true, None);
         assert_eq!(items[0].badge, RailBadge::Count(3));
@@ -344,6 +348,7 @@ mod tests {
     #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[test]
     fn every_item_shows_its_shortcut_in_the_tooltip() {
+        let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
         let items = rail_items(0, 0, false, true, None);
         assert_eq!(tooltip_text(&items[0]), "Activity (Ctrl+1)");
