@@ -169,6 +169,10 @@ fn transport(
             user_data_folder,
             window_title: sign_in_title,
             log: |line| app_base::diagnostics::record(line),
+            apps: match account.context {
+                app_base::account_context::TeamsContext::Work => &session::App::ALL,
+                app_base::account_context::TeamsContext::Personal => &session::App::PERSONAL,
+            },
         });
         task_dialog::install_host(transport.clone());
         return transport;
@@ -272,10 +276,9 @@ fn main() {
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
-    // Cold start (ADR 0027, Linux/macOS only): if there is neither a persisted account context
-    // nor an already-migrated Work Chrome profile, ask for an email before opening any
-    // browser/backend. Windows keeps the old Work-default fallback for now.
-    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(unused_mut))]
+    // Cold start (ADR 0027): if there is neither a persisted account context nor an existing
+    // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
+    // for an email before opening any browser/backend.
     let mut needs_email_prompt = false;
     let account = if arguments.demo {
         app_base::account_context::AccountContext {
@@ -289,21 +292,12 @@ fn main() {
     } else if arguments.personal {
         app_base::account_context::adopt_personal("")
     } else {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            match app_base::account_context::load_or_detect_existing() {
-                Some(account) => account,
-                None => {
-                    needs_email_prompt = true;
-                    app_base::account_context::AccountContext::default()
-                }
+        match app_base::account_context::load_or_detect_existing() {
+            Some(account) => account,
+            None => {
+                needs_email_prompt = true;
+                app_base::account_context::AccountContext::default()
             }
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        {
-            app_base::account_context::AccountContext::path()
-                .map(|path| app_base::account_context::AccountContext::load(&path))
-                .unwrap_or_default()
         }
     };
     let mode = Mode {

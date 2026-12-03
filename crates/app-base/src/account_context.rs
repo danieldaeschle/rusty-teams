@@ -11,6 +11,21 @@ const WORK_CHROME_PROFILE: &str = "rusty-teams-chrome";
 const WORK_FIREFOX_PROFILE: &str = "rusty-teams-firefox";
 const PERSONAL_CHROME_PROFILE: &str = "rusty-teams-chrome-personal";
 const PERSONAL_FIREFOX_PROFILE: &str = "rusty-teams-firefox-personal";
+/// Windows has no managed Chromium profile: a WebView2 user data folder marks a Work install
+/// from before the email-prompt cold start. Must match `WEBVIEW_FOLDER` in `crates/app`.
+#[cfg(windows)]
+const WORK_WEBVIEW_FOLDER: &str = "WebView2";
+
+/// The on-disk trace that says "this machine ran the work path before the email prompt existed".
+#[cfg(windows)]
+fn work_profile_marker(profile_root: &Path) -> PathBuf {
+    profile_root.join(WORK_WEBVIEW_FOLDER)
+}
+
+#[cfg(not(windows))]
+fn work_profile_marker(profile_root: &Path) -> PathBuf {
+    profile_root.join(WORK_CHROME_PROFILE)
+}
 
 /// Product path the window is running: work Teams or personal Teams Free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -153,12 +168,16 @@ pub fn clear() {
     }
 }
 
-/// Loads the persisted context if one is already on disk. Otherwise, if a Work Chromium
-/// profile from before the email-prompt cold start (ADR 0027) is already on disk, adopts Work
-/// for it silently — existing installs keep working without being asked for an email. `None`
-/// only when neither is present, so the caller shows the email prompt.
+/// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
+/// from before the email-prompt cold start (ADR 0027) is already on disk — Chromium on
+/// Linux/macOS, the WebView2 user data folder on Windows — adopts Work for it silently, so
+/// existing installs keep working without being asked for an email. `None` only when neither is
+/// present, so the caller shows the email prompt.
 pub fn load_or_detect_existing() -> Option<AccountContext> {
     let context_path = AccountContext::path()?;
+    #[cfg(windows)]
+    let profile_root = crate::support::local_data_dir();
+    #[cfg(not(windows))]
     let profile_root = directories::BaseDirs::new().map(|dirs| dirs.data_dir().to_path_buf());
     load_or_detect_existing_in(&context_path, profile_root.as_deref())
 }
@@ -170,10 +189,10 @@ fn load_or_detect_existing_in(
     if context_path.is_file() {
         return Some(AccountContext::load(context_path));
     }
-    let has_work_chrome_profile = profile_root
-        .map(|root| root.join(WORK_CHROME_PROFILE).is_dir())
+    let has_work_profile = profile_root
+        .map(|root| work_profile_marker(root).is_dir())
         .unwrap_or(false);
-    if !has_work_chrome_profile {
+    if !has_work_profile {
         return None;
     }
     let account = AccountContext {
@@ -244,11 +263,11 @@ mod tests {
     }
 
     #[test]
-    fn load_or_detect_existing_adopts_work_for_an_already_installed_chrome_profile() {
+    fn load_or_detect_existing_adopts_work_for_an_already_installed_browser_profile() {
         let temp = tempfile::tempdir().unwrap();
         let context_path = temp.path().join("state").join(CONTEXT_FILE);
         let profile_root = temp.path().join("profiles");
-        std::fs::create_dir_all(profile_root.join(WORK_CHROME_PROFILE)).unwrap();
+        std::fs::create_dir_all(work_profile_marker(&profile_root)).unwrap();
 
         let detected = load_or_detect_existing_in(&context_path, Some(&profile_root));
         assert_eq!(
@@ -258,7 +277,7 @@ mod tests {
                 account_key: String::new(),
             })
         );
-        // Migrating an existing Chrome profile also persists the choice for next time.
+        // Migrating an existing browser profile also persists the choice for next time.
         assert_eq!(
             AccountContext::load(&context_path).context,
             TeamsContext::Work
