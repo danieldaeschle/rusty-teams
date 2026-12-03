@@ -208,6 +208,10 @@ mod frames {
     };
     use crate::views::forward_dialog::{FORWARD_CARD_TAG, FORWARD_PREVIEW_TAG};
     use crate::views::group_name::{GROUP_NAME_BUTTON, GROUP_NAME_FORM};
+    use crate::views::group_picture::{
+        GROUP_PICTURE_BUTTON, GROUP_PICTURE_DIALOG, GROUP_PICTURE_PREVIEW, GROUP_PICTURE_SAVE,
+        GROUP_PICTURE_UPLOAD,
+    };
     use crate::views::message_row::{
         BUBBLE_META_TAGS, BUBBLE_TAGS, IMPORTANCE_LABEL_TAG, bubble_padding_y, select_box_selector,
     };
@@ -2166,6 +2170,56 @@ mod frames {
                 .map(|chat| chat.title.clone())
         });
         assert_eq!(title.as_deref(), Some("Release planninx y"));
+    }
+
+    #[gpui_kit::test]
+    fn the_group_picture_dialog_centres_the_picture_above_upload_and_save(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat(MEMBERS_CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(GROUP_PICTURE_BUTTON));
+        let button = visual
+            .debug_bounds(GROUP_PICTURE_BUTTON)
+            .expect("group picture button rendered");
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(GROUP_PICTURE_DIALOG));
+        let dialog = visual
+            .debug_bounds(GROUP_PICTURE_DIALOG)
+            .expect("group picture dialog open");
+        let preview = visual.debug_bounds(GROUP_PICTURE_PREVIEW).expect("preview");
+        let upload = visual.debug_bounds(GROUP_PICTURE_UPLOAD).expect("upload");
+        let save = visual.debug_bounds(GROUP_PICTURE_SAVE).expect("save");
+        let inside = |part: Bounds<Pixels>| {
+            part.left() >= dialog.left() - px(TOLERANCE)
+                && part.right() <= dialog.right() + px(TOLERANCE)
+                && part.top() >= dialog.top() - px(TOLERANCE)
+                && part.bottom() <= dialog.bottom() + px(TOLERANCE)
+        };
+        for (name, part) in [("preview", preview), ("upload", upload), ("save", save)] {
+            assert!(
+                inside(part),
+                "{name} {part:?} outside the dialog {dialog:?}"
+            );
+        }
+        let off_centre = f32::from(preview.center().x - dialog.center().x).abs();
+        assert!(off_centre <= 1., "preview {off_centre}px off centre");
+        assert!(
+            upload.top() >= preview.bottom() && save.top() >= preview.bottom(),
+            "buttons {upload:?} {save:?} overlap the preview {preview:?}"
+        );
+        assert!(
+            upload.right() < save.left(),
+            "upload {upload:?} not left of save {save:?}"
+        );
+        assert!(
+            (f32::from(upload.left() - dialog.left())).abs() <= 1.
+                && (f32::from(dialog.right() - save.right())).abs() <= 1.,
+            "upload {upload:?} and save {save:?} not at the dialog edges {dialog:?}"
+        );
     }
 
     const FORWARD_CHAT: &str = "demo-chat-release";

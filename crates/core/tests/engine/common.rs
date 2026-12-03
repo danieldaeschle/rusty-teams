@@ -71,6 +71,8 @@ pub(crate) fn translated(messages: &[chatsvc::TranslateRequest]) -> Vec<chatsvc:
         .collect()
 }
 pub(crate) type ScheduledCall = (String, String, DateTime<Utc>, String);
+/// A chat picture as sent: chat id, JPEG.
+pub(crate) type SentPicture = (String, Vec<u8>);
 #[derive(Default)]
 pub(crate) struct Fake {
     pub(crate) chats: Mutex<Vec<Chat>>,
@@ -130,6 +132,7 @@ pub(crate) struct Fake {
     pub(crate) omit_member_email: Mutex<bool>,
     pub(crate) activity_feed: Mutex<chatsvc::ActivitySnapshot>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
+    pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -564,6 +567,18 @@ impl Remote for Handle {
         Ok(())
     }
 
+    async fn set_chat_picture(&self, chat_id: &str, jpeg: &[u8]) -> Result<String> {
+        self.record(format!("chat picture {chat_id}"));
+        self.chat_pictures
+            .lock()
+            .unwrap()
+            .push((chat_id.to_owned(), jpeg.to_vec()));
+        Ok(
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-picture/views/avatar_fullsize"
+                .to_owned(),
+        )
+    }
+
     async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.record(format!("remove member {chat_id} {user_id}"));
         Ok(())
@@ -845,7 +860,10 @@ impl Remote for Handle {
         if url.ends_with("/views/avatar_fullsize") {
             let mut bytes = Vec::new();
             image::RgbImage::new(4, 4)
-                .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
                 .unwrap();
             return Ok(Photo {
                 bytes,

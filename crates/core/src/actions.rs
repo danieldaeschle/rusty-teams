@@ -6,6 +6,7 @@ use graph::{
 };
 use store::MessageRecord;
 
+use crate::avatars::GroupPicture;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine};
 use crate::error::{Error, Result};
 use crate::external_image::external_image_url;
@@ -666,6 +667,26 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.set_chat_topic(chat_id, topic).await?;
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.title = topic.to_owned();
+            self.store.upsert_chats(std::slice::from_ref(&chat))?;
+        }
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    /// Teams' "Change picture" for a group chat: the picture made by `prepare_group_picture` is set on the
+    /// chat, which then shows it without fetching it back.
+    pub async fn set_chat_picture(&self, chat_id: &str, picture: GroupPicture) -> Result<()> {
+        let picture_url = self.remote.set_chat_picture(chat_id, &picture.jpeg).await?;
+        if let Ok(mut set) = self.set_pictures.lock() {
+            set.insert(
+                chat_id.to_owned(),
+                (picture_url.clone(), std::time::Instant::now()),
+            );
+        }
+        self.cache_chat_picture(&picture_url, picture.jpeg)?;
+        if let Some(mut chat) = self.store.chat(chat_id)? {
+            chat.picture_url = Some(picture_url);
+            chat.picture_known = true;
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);

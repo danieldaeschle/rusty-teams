@@ -91,7 +91,10 @@ pub use announcement::{
     ANNOUNCEMENT_APP_ID, ANNOUNCEMENT_BANNER_TYPE, AnnouncementBanner, BannerBackground,
     TeamsBannerImage, teams_theme,
 };
-pub use avatars::{Avatar, chat_picture_key, team_avatar_key};
+pub use avatars::{
+    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, chat_picture_key, prepare_group_picture,
+    team_avatar_key,
+};
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
 };

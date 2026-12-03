@@ -6,6 +6,9 @@ common:
   save:
     en: Save
     de: Speichern
+  upload:
+    en: Upload
+    de: Hochladen
   close:
     en: Close
     de: Schliessen

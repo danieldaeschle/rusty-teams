@@ -9,6 +9,8 @@ const ORGID_PREFIX: &str = "8:orgid:";
 const MEMBER_ROLE: &str = "Admin";
 const DAY_MS: i64 = 86_400_000;
 const TOPIC_PROPERTY: &str = "topic";
+const PICTURE_PROPERTY: &str = "picture";
+const PICTURE_PREFIX: &str = "URL@";
 pub const MAX_TOPIC_LENGTH: usize = 250;
 pub const INVALID_TOPIC_CHARACTER: char = ':';
 pub const MAX_HISTORY_DAYS: u32 = 999;
@@ -161,6 +163,19 @@ pub fn topic_request(region: &str, thread_id: &str, topic: &str) -> Request {
     )
 }
 
+/// Teams sets a group chat's picture as the thread property `picture`: `URL@` and the uploaded AMS view.
+pub fn picture_request(region: &str, thread_id: &str, picture_url: &str) -> Request {
+    Request::with_body(
+        Method::Put,
+        format!(
+            "{}/{}/properties?name={PICTURE_PROPERTY}",
+            threads_url(region),
+            encode(thread_id)
+        ),
+        json!({ PICTURE_PROPERTY: format!("{PICTURE_PREFIX}{picture_url}") }),
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopicProblem {
     TooLong,
@@ -242,6 +257,11 @@ impl<T: MessageTransport> ThreadMembers<T> {
         let request = topic_request(&self.region, thread_id, topic);
         ensure_success(&self.transport.send(request).await?)
     }
+
+    pub async fn set_picture(&self, thread_id: &str, picture_url: &str) -> Result<()> {
+        let request = picture_request(&self.region, thread_id, picture_url);
+        ensure_success(&self.transport.send(request).await?)
+    }
 }
 
 #[cfg(test)]
@@ -317,6 +337,22 @@ mod tests {
         assert_eq!(
             topic_request("emea", THREAD, "").body,
             Some(json!({"topic": ""}))
+        );
+    }
+
+    #[test]
+    fn picture_is_put_as_the_thread_property_with_the_url_prefix() {
+        let picture =
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-a/views/avatar_fullsize";
+        let request = picture_request("emea", THREAD, picture);
+        assert_eq!(request.method, Method::Put);
+        assert_eq!(
+            request.url,
+            "https://teams.cloud.microsoft/api/chatsvc/emea/v1/threads/19%3Aabc%40thread.v2/properties?name=picture"
+        );
+        assert_eq!(
+            request.body,
+            Some(json!({"picture": format!("URL@{picture}")}))
         );
     }
 
