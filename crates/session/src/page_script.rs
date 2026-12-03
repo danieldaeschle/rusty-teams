@@ -95,6 +95,17 @@ impl Session {
         }
         Ok(outcome)
     }
+
+    /// Runs `body` inside the app tab directly on `args`, with no acquire-token gate first.
+    /// For the personal path, where chatsvc/CSA calls carry only page cookies (ADR 0027): no
+    /// Graph scope, no consumer bearer, nothing held in Rust.
+    pub async fn run_page_script(&self, app: App, body: &str, args: &Value) -> Result<Value> {
+        let script = format!("(async () => {{\nconst args = {args};\n{body}\n}})");
+        let expression = format!("({script})()");
+        self.evaluate_in(app, &expression)
+            .await?
+            .ok_or(Error::NoAppTab)
+    }
 }
 
 #[cfg(test)]

@@ -121,11 +121,25 @@ pub struct Mode {
     pub demo: bool,
     pub read_only: bool,
     pub demo_sync: Option<std::time::Duration>,
+    /// Active Teams product path (ADR 0027). Default is work.
+    pub context: app_base::account_context::TeamsContext,
+    /// Cold start (ADR 0027, Linux/macOS): no persisted account context and no migrated Work
+    /// Chrome profile yet. No browser/backend has started; the splash shows an email prompt
+    /// instead (`ColdStartEmailPrompt`).
+    pub needs_email_prompt: bool,
+}
+
+impl Mode {
+    pub fn capabilities(self) -> app_base::capabilities::Capabilities {
+        app_base::capabilities::Capabilities::for_context(self.context)
+    }
 }
 
 pub struct AppState {
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
+    /// Personal Teams Free page-fetch session (ADR 0027); set once personal sync connects.
+    pub personal_session: Option<session::Session>,
     pub sidebar: Sidebar,
     pub favorite_ids: Vec<String>,
     pub selection: Option<Selection>,
@@ -321,6 +335,7 @@ impl AppState {
         let mut state = AppState {
             store,
             engine: None,
+            personal_session: None,
             sidebar,
             favorite_ids: Vec::new(),
             selection: None,
@@ -1309,6 +1324,14 @@ impl AppState {
     pub fn apply(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::Connection(connection) => {
+                // A later "sign in again" from another scope must not hide the personal-account stop.
+                if matches!(
+                    self.connection,
+                    crate::backend::ConnectionState::UnsupportedAccount
+                ) && matches!(connection, crate::backend::ConnectionState::LoginRequired)
+                {
+                    return;
+                }
                 if connection == self.connection {
                     return;
                 }
@@ -1465,8 +1488,88 @@ impl AppState {
                 self.refresh_saved(cx);
                 cx.emit(AppEvent::Status);
             }
+            BackendEvent::SwitchToPersonal => {
+                app_base::diagnostics::record(
+                    "connection: switching to the personal Teams Free path",
+                );
+                relaunch_into_personal(cx);
+            }
+            BackendEvent::PersonalSession(session) => {
+                self.personal_session = Some(session);
+                self.resend_outbox(cx);
+            }
         }
         cx.notify();
+    }
+
+    /// Cold-start email prompt (ADR 0027, Linux/macOS): classifies `email` via
+    /// `GetUserRealm.srf` and relaunches onto the right path. A lookup failure (offline, DNS)
+    /// lands on Work, same as an `Unknown` answer — the web client falls back the same way.
+    pub fn submit_cold_start_email(&mut self, email: String, cx: &mut Context<Self>) {
+        let email = email.trim().to_owned();
+        if email.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let realm = session::user_realm::lookup_realm(&email)
+                .await
+                .unwrap_or(session::RealmKind::Unknown);
+            this.update(cx, |state, cx| {
+                state.finish_cold_start_email(&email, realm, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn finish_cold_start_email(
+        &mut self,
+        email: &str,
+        realm: session::RealmKind,
+        cx: &mut Context<Self>,
+    ) {
+        match realm {
+            session::RealmKind::Personal => {
+                app_base::account_context::adopt_personal(email.to_owned());
+            }
+            session::RealmKind::Work | session::RealmKind::Unknown => {
+                app_base::account_context::adopt_work(email.to_owned());
+            }
+        }
+        relaunch_process(cx, "cold start email");
+    }
+}
+
+fn relaunch_into_personal(cx: &mut Context<AppState>) {
+    relaunch_process(cx, "personal path");
+}
+
+/// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
+/// the email prompt (ADR 0027), the same cold start a fresh install gets.
+pub fn switch_account(cx: &mut Context<AppState>) {
+    app_base::diagnostics::record("connection: switching account, back to the email prompt");
+    app_base::account_context::clear();
+    relaunch_process(cx, "switch account");
+}
+
+/// Stops the managed browser, then re-execs this binary. The next process reads whatever
+/// [`app_base::account_context::AccountContext`] is on disk now (already updated by the caller
+/// before this runs) — keeps argv clean instead of threading the target context through it.
+fn relaunch_process(cx: &mut Context<AppState>, reason: &'static str) {
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    crate::browser_control::stop_browser();
+    let mut command = std::process::Command::new(executable);
+    command.env(
+        app_base::updater::RELAUNCH_ENV,
+        std::process::id().to_string(),
+    );
+    match command.spawn() {
+        Ok(_) => cx.quit(),
+        Err(error) => {
+            app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"))
+        }
     }
 }
 
