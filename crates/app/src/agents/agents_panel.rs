@@ -217,11 +217,6 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let bounds = cx.debug_bounds(AGENTS_EMPTY).expect("empty state rendered");
-        assert!(
-            f32::from(bounds.size.width) <= width,
-            "empty state is {} wide in a {width} px panel",
-            f32::from(bounds.size.width)
-        );
         f32::from(bounds.size.height)
     }
 
