@@ -117,12 +117,17 @@ fn run(
     if let Err(error) = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok() {
         return fail(format!("COM: {error}"));
     }
+    let Some(primary) = config.apps.first().copied() else {
+        return fail("window: no apps configured".to_owned());
+    };
     let windows = match create_windows(&config.window_title, config.apps) {
         Ok(windows) => windows,
         Err(error) => return fail(format!("window: {error}")),
     };
-    let primary = config.apps.first().copied().unwrap_or(App::Teams);
-    let _ = window_sender.send(windows[&primary].0 as isize);
+    let Some(primary_window) = windows.get(&primary) else {
+        return fail(format!("window: missing {primary:?}"));
+    };
+    let _ = window_sender.send(primary_window.0 as isize);
     let shared = Rc::new(Shared {
         config,
         windows,
@@ -142,14 +147,7 @@ fn run(
     });
     SHARED.with(|slot| *slot.borrow_mut() = Some(shared.clone()));
     load(&shared);
-    unsafe {
-        SetTimer(
-            Some(shared.windows[&primary]),
-            SLEEP_TIMER,
-            SLEEP_CHECK_MS,
-            None,
-        )
-    };
+    unsafe { SetTimer(Some(*primary_window), SLEEP_TIMER, SLEEP_CHECK_MS, None) };
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
         unsafe {
@@ -659,9 +657,7 @@ fn maybe_sleep(shared: &Rc<Shared>) {
             .zip(&urls)
             .all(|(app, url)| app.is_park_url(url)),
         login_pending: urls.iter().any(|url| is_login_url(url)),
-        held: apps
-            .iter()
-            .any(|&app| shared.park_gate.borrow().held(app)),
+        held: apps.iter().any(|&app| shared.park_gate.borrow().held(app)),
         in_flight: apps
             .iter()
             .any(|&app| shared.park_gate.borrow().in_flight(app) > 0),

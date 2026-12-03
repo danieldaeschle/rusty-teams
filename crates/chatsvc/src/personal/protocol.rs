@@ -58,6 +58,8 @@ impl PersonalOperation {
 pub enum PersonalError {
     /// No live capture has documented this route yet.
     NotResearched(PersonalOperation),
+    /// The parity stage lists no operations, so it cannot be treated as researched.
+    StageEmpty,
 }
 
 impl fmt::Display for PersonalError {
@@ -67,6 +69,10 @@ impl fmt::Display for PersonalError {
                 formatter,
                 "personal Teams operation `{}` is not researched yet; capture teams.live.com first",
                 operation.as_str()
+            ),
+            Self::StageEmpty => write!(
+                formatter,
+                "personal chat stage has no operations to check yet"
             ),
         }
     }
