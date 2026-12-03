@@ -11,6 +11,7 @@ use crate::views::scroll_edge::with_top_edge;
 use crate::views::widgets::icon;
 
 const AGENTS_SCROLL_DIVIDER: &str = "shell/islands/sidebar/agents/divider-scroll";
+const AGENTS_EMPTY: &str = "shell/islands/sidebar/agents/empty";
 const DONE_LIMIT: usize = 50;
 const HISTORY_WINDOW: usize = 60;
 const EMPTY_TEXT: &str = "No agent runs yet. Hover a message and click the robot button.";
@@ -161,10 +162,10 @@ impl Render for AgentsPanel {
             .when(empty, |list| {
                 list.child(
                     div()
+                        .debug_selector(|| AGENTS_EMPTY.into())
+                        .w_full()
                         .py(px(32.))
                         .px(px(24.))
-                        .flex()
-                        .justify_center()
                         .text_center()
                         .text_size(px(13.))
                         .text_color(theme::text_muted())
@@ -177,9 +178,78 @@ impl Render for AgentsPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::split_runs;
+    use std::sync::Arc;
+
+    use gpui_kit::{
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, VisualTestContext, Window, div, px,
+    };
+    use store::Store;
+
+    use super::{AGENTS_EMPTY, AgentsPanel, split_runs};
+    use crate::agents::AgentRuns;
     use crate::agents::fixtures::finished_run;
     use crate::agents::runs::RunState;
+    use crate::app_state::{AppState, Mode};
+
+    struct Host {
+        width: f32,
+        panel: Entity<AgentsPanel>,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(self.width))
+                .h(px(600.))
+                .flex()
+                .flex_col()
+                .child(self.panel.clone())
+        }
+    }
+
+    fn empty_text_height(cx: &mut VisualTestContext, host: &Entity<Host>, width: f32) -> f32 {
+        host.update(cx, |host, cx| {
+            host.width = width;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = cx.debug_bounds(AGENTS_EMPTY).expect("empty state rendered");
+        assert!(
+            f32::from(bounds.size.width) <= width,
+            "empty state is {} wide in a {width} px panel",
+            f32::from(bounds.size.width)
+        );
+        f32::from(bounds.size.height)
+    }
+
+    #[gpui_kit::test]
+    fn the_empty_state_wraps_in_a_narrow_panel(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let store = Arc::new(Store::open_in_memory().expect("in-memory store"));
+        let mode = Mode {
+            demo: false,
+            read_only: false,
+            demo_sync: None,
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        let runs = cx.new(|cx| AgentRuns::new(app, cx));
+        let (host, cx) = cx.add_window_view(|_, cx| Host {
+            width: 1000.,
+            panel: cx.new(|cx| AgentsPanel::new(runs, cx)),
+        });
+        let one_line = empty_text_height(cx, &host, 1000.);
+        let narrow = empty_text_height(cx, &host, 240.);
+        let padding = 64.;
+        assert!(
+            narrow - padding >= 2. * (one_line - padding),
+            "text did not wrap: {narrow} px tall at 240 px, {one_line} px on one line"
+        );
+    }
 
     #[test]
     fn running_runs_go_first_and_done_is_capped_at_fifty() {
