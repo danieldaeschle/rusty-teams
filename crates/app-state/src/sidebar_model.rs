@@ -7,7 +7,7 @@ use store::{
     ChannelNotificationLevel, ChannelRecord, ChatRecord, MessageImportance, Sidebar, SidebarTeam,
     is_bot_id,
 };
-use teams_core::{ChatSection, is_event_preview};
+use teams_core::{ChatSection, chat_picture_key, is_event_preview};
 
 use crate::app_state::chat_title;
 use crate::data::{
@@ -152,6 +152,9 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
     if let Some(bot) = one_on_one_bot(chat, me) {
         return AvatarSpec::Bot(face(bot));
     }
+    if let Some(picture) = group_picture(chat) {
+        return AvatarSpec::Single(picture);
+    }
     if is_one_on_one(chat) || faces.len() < 2 {
         return AvatarSpec::Single(match faces.into_iter().next() {
             Some(first) => face(first),
@@ -170,6 +173,18 @@ pub fn avatar_for(chat: &ChatRecord, me: Option<&Person>) -> AvatarSpec {
             name: chat_title(chat),
         }),
     }
+}
+
+/// A group chat with its own picture shows it, as Teams does; the chat's initials stand in until it loads.
+pub fn group_picture(chat: &ChatRecord) -> Option<Face> {
+    let url = chat
+        .picture_url
+        .as_deref()
+        .filter(|_| chat.kind == GROUP_KIND)?;
+    Some(Face {
+        user_id: Some(chat_picture_key(url)),
+        name: chat_title(chat),
+    })
 }
 
 pub fn chat_item(chat: &ChatRecord, input: &SectionInput<'_>, folder_id: Option<&str>) -> ChatItem {
@@ -1375,6 +1390,26 @@ mod tests {
         assert_eq!(
             avatar_for(&meeting_chat("meeting-1"), None),
             AvatarSpec::Meeting
+        );
+    }
+
+    #[test]
+    fn a_group_with_its_own_picture_shows_it_instead_of_its_members() {
+        let picture =
+            "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-a/views/avatar_fullsize";
+        let mut group = chat("g", "group", false);
+        group.picture_url = Some(picture.into());
+        assert_eq!(
+            avatar_for(&group, Some(&me())),
+            AvatarSpec::Single(Face {
+                user_id: Some(chat_picture_key(picture)),
+                name: "G".into(),
+            })
+        );
+        let mut direct = chat("d", "oneOnOne", false);
+        direct.picture_url = Some(picture.into());
+        assert!(
+            matches!(avatar_for(&direct, Some(&me())), AvatarSpec::Single(face) if face.name == "Ada Example")
         );
     }
 

@@ -44,6 +44,45 @@ async fn avatars_are_fetched_cached_and_not_refetched_inside_seven_days() {
     assert!(events.try_recv().is_err());
 }
 #[tokio::test]
+async fn a_group_chat_picture_is_fetched_from_its_url_into_the_avatar_cache() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    let mut events = engine.subscribe();
+    let picture =
+        "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-a/views/avatar_fullsize";
+    let key = teams_core::chat_picture_key(picture);
+    engine.fetch_avatars(&[key.clone()]).await.unwrap();
+    assert_eq!(
+        *fake.hosted_requests.lock().unwrap(),
+        vec![picture.to_owned()]
+    );
+    assert!(fake.photo_requests.lock().unwrap().is_empty());
+    assert!(engine.avatar(&key).unwrap().bytes.starts_with(b"\x89PNG"));
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::AvatarsChanged {
+            user_ids: vec![key.clone()]
+        }
+    );
+    engine.fetch_avatars(&[key]).await.unwrap();
+    assert_eq!(fake.hosted_requests.lock().unwrap().len(), 1);
+
+    let broken = teams_core::chat_picture_key(
+        "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/broken/views/avatar_fullsize",
+    );
+    assert!(engine.fetch_avatars(&[broken.clone()]).await.is_err());
+    assert!(engine.avatar(&broken).is_none());
+    engine.fetch_avatars(&[broken]).await.unwrap();
+    assert_eq!(fake.hosted_requests.lock().unwrap().len(), 2);
+
+    let elsewhere = teams_core::chat_picture_key(
+        "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=x",
+    );
+    assert!(engine.fetch_avatars(&[elsewhere]).await.is_err());
+    assert_eq!(fake.hosted_requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn stale_avatars_are_fetched_again() {
     let fake = Arc::new(Fake::default());
     fake.photos.lock().unwrap().insert("ada".into(), vec![9]);
