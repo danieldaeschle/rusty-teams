@@ -54,9 +54,7 @@ impl ChatParityStage {
 pub fn ensure_stage(protocol: &PersonalProtocol, stage: ChatParityStage) -> Result<()> {
     let ops = stage.operations();
     if ops.is_empty() {
-        return Err(PersonalError::NotResearched(
-            PersonalOperation::ListConversations,
-        ));
+        return Err(PersonalError::StageEmpty);
     }
     for operation in ops {
         protocol.ensure_researched(*operation)?;
@@ -140,6 +138,19 @@ mod tests {
     fn read_only_stage_is_open() {
         let protocol = PersonalProtocol::new();
         assert!(ensure_stage(&protocol, ChatParityStage::ReadOnly).is_ok());
+    }
+
+    #[test]
+    fn empty_stages_are_not_reported_as_list_conversations() {
+        let protocol = PersonalProtocol::new();
+        assert_eq!(
+            ensure_stage(&protocol, ChatParityStage::ComposerActivitySearch),
+            Err(PersonalError::StageEmpty)
+        );
+        assert_eq!(
+            ensure_stage(&protocol, ChatParityStage::NotificationsDeepLinks),
+            Err(PersonalError::StageEmpty)
+        );
     }
 
     #[test]

@@ -97,12 +97,23 @@ async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> ch
             Some(chat_record(&graph, &my_user_id))
         })
         .collect();
+    // Compare against the store before upsert: after upsert the fingerprint matches and
+    // every chat would look unchanged. CSA stays on syncToken=0 until a follow-up token
+    // URL is captured; unchanged chats skip the per-chat messages GET.
+    let refresh: Vec<_> = chats
+        .iter()
+        .filter(|chat| chat_needs_messages(store, chat))
+        .map(|chat| chat.id.clone())
+        .collect();
     if !chats.is_empty() {
         let _ = store.upsert_chats(&chats);
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
 
-    for chat in &chats {
+    for chat in chats
+        .iter()
+        .filter(|chat| refresh.iter().any(|id| id == &chat.id))
+    {
         let natives = match fetch_messages(&transport, &chat.id).await {
             Ok(messages) => messages,
             Err(error) => {
@@ -336,6 +347,28 @@ fn enrich_titles_from_messages(store: &Store, my_user_id: &str) -> bool {
     store.upsert_chats(&updated).is_ok()
 }
 
+fn same_millis(left: Option<chrono::DateTime<Utc>>, right: Option<chrono::DateTime<Utc>>) -> bool {
+    left.map(|time| time.timestamp_millis()) == right.map(|time| time.timestamp_millis())
+}
+
+/// True when this chat has no stored copy, its last-message fingerprint changed, or the
+/// store has the chat row but no messages yet.
+fn chat_needs_messages(store: &Store, incoming: &store::ChatRecord) -> bool {
+    let Some(stored) = store.chat(&incoming.id).ok().flatten() else {
+        return true;
+    };
+    if stored.last_message_preview != incoming.last_message_preview
+        || stored.last_message_deleted != incoming.last_message_deleted
+        || !same_millis(stored.last_message_at, incoming.last_message_at)
+    {
+        return true;
+    }
+    store
+        .messages(&incoming.id, None, 1)
+        .map(|rows| rows.is_empty())
+        .unwrap_or(true)
+}
+
 fn is_placeholder_name(name: &str) -> bool {
     name.is_empty() || name == "?" || name == UNKNOWN_USER_NAME
 }
@@ -441,5 +474,31 @@ mod tests {
         let chat = store.chat("19:uni01_example@thread.v2").unwrap().unwrap();
         assert_eq!(chat.title, "Ada Example");
         assert_eq!(chat.member_summary, "Ada Example");
+    }
+
+    #[test]
+    fn unchanged_chat_with_messages_skips_a_refetch() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = ChatRecord {
+            id: "19:steady@thread.v2".into(),
+            last_message_at: Some(Utc::now()),
+            last_message_preview: Some("hi".into()),
+            ..ChatRecord::default()
+        };
+        store.upsert_chats(&[chat.clone()]).unwrap();
+        assert!(chat_needs_messages(&store, &chat));
+        store
+            .upsert_messages(&[MessageRecord {
+                conversation_id: chat.id.clone(),
+                message_id: "1".into(),
+                body_html: "<p>hi</p>".into(),
+                created_at: Utc::now(),
+                ..MessageRecord::default()
+            }])
+            .unwrap();
+        assert!(!chat_needs_messages(&store, &chat));
+        let mut newer = chat.clone();
+        newer.last_message_preview = Some("later".into());
+        assert!(chat_needs_messages(&store, &newer));
     }
 }
