@@ -522,6 +522,13 @@ async fn editing_a_post_keeps_or_replaces_its_subject() {
         .edit_post_html(CHANNEL, "m0030", "<p>body</p>", &[], Some(""))
         .await
         .unwrap();
+    let cleared = engine
+        .store()
+        .messages_by_id(CHANNEL, &["m0030".to_owned()])
+        .unwrap()
+        .remove("m0030")
+        .unwrap();
+    assert_eq!(cleared.subject, None);
     let reply_id = engine
         .open_conversation(CHANNEL)
         .unwrap()

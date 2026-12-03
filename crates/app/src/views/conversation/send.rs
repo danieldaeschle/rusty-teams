@@ -607,10 +607,11 @@ impl ConversationView {
             if let Some(mut record) = self.own_record(&edit.message_id, cx) {
                 record.body_html = outgoing.html();
                 record.edited_at = Some(Utc::now());
-                if let Some(subject) = &subject {
-                    record.subject = Some(subject.clone()).filter(|subject| !subject.is_empty());
-                }
+                record.subject = edited_subject(record.subject, subject.as_deref());
                 let _ = store.upsert_messages(std::slice::from_ref(&record));
+                if record.subject.is_none() {
+                    let _ = store.clear_message_subject(&conversation_id, &record.message_id);
+                }
                 self.rebuild(false, cx);
             }
             return;
@@ -627,10 +628,11 @@ impl ConversationView {
         if let Some(mut record) = original.clone() {
             record.body_html = outgoing.html();
             record.edited_at = Some(Utc::now());
-            if let Some(subject) = &subject {
-                record.subject = Some(subject.clone()).filter(|subject| !subject.is_empty());
-            }
+            record.subject = edited_subject(record.subject, subject.as_deref());
             let _ = store.upsert_messages(std::slice::from_ref(&record));
+            if record.subject.is_none() {
+                let _ = store.clear_message_subject(&conversation_id, &record.message_id);
+            }
         }
         let message_id = edit.message_id.clone();
         self.saving_edits.insert(message_id.clone());
@@ -746,5 +748,12 @@ impl ConversationView {
         if self.sent_previews.len() > SENT_PREVIEWS_KEPT {
             self.sent_previews.pop_front();
         }
+    }
+}
+
+fn edited_subject(stored: Option<String>, edited: Option<&str>) -> Option<String> {
+    match edited {
+        Some(subject) => Some(subject.trim().to_owned()).filter(|subject| !subject.is_empty()),
+        None => stored,
     }
 }

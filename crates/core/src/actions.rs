@@ -822,6 +822,10 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
+        if subject.as_deref() == Some("") {
+            self.store
+                .clear_message_subject(conversation_id, message_id)?;
+        }
         self.refresh_message(conversation_id, message_id).await?;
         Ok(())
     }

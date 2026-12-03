@@ -69,7 +69,6 @@ impl Graph {
         .await
     }
 
-    /// `subject` replaces the post subject, an empty one removes it; `None` leaves it as it is.
     pub async fn edit_message(
         &self,
         target: &MessageTarget,
