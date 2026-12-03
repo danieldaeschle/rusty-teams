@@ -11,9 +11,11 @@ mod scope;
 mod session;
 #[cfg(test)]
 mod test_tab;
+pub mod token_plane;
 mod trace;
 mod transport;
 pub mod trusted_url;
+pub mod user_realm;
 
 pub use app::{App, MCAS_SUFFIX, Target, find_app_tab, has_login_tab, is_login_url, is_mcas_url};
 pub use error::{Error, Result};
@@ -26,5 +28,7 @@ pub use request::{
 };
 pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
 pub use session::{DEFAULT_ENDPOINT, Session, SessionConfig, TabHold, UNSEAL_SCRIPT};
+pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
 pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, Transport};
+pub use user_realm::{RealmKind, classify_realm_json};

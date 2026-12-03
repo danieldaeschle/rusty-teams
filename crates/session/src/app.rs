@@ -6,10 +6,15 @@ pub const MCAS_SUFFIX: &str = ".mcas.ms";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum App {
     Teams,
+    /// Teams Free on `teams.live.com` (ADR 0027). Not in [`App::ALL`] until the personal session is wired.
+    Personal,
 }
 
 impl App {
+    /// Work-account tabs only.
     pub const ALL: [App; 1] = [App::Teams];
+    /// Personal Teams Free tab set (ADR 0027).
+    pub const PERSONAL: [App; 1] = [App::Personal];
 
     pub fn origins(self) -> &'static [&'static str] {
         match self {
@@ -17,15 +22,17 @@ impl App {
                 "https://teams.cloud.microsoft",
                 "https://teams.microsoft.com",
             ],
+            App::Personal => &["https://teams.live.com"],
         }
     }
 
     /// With `mcas` the URL goes through the MCAS proxy, where the MSAL cache of a proxied
-    /// tenant lives.
+    /// tenant lives. Personal Teams Free is not proxied through MCAS in this client.
     pub fn start_url(self, mcas: bool) -> &'static str {
         match (self, mcas) {
             (App::Teams, false) => "https://teams.cloud.microsoft/",
             (App::Teams, true) => "https://teams.cloud.microsoft.mcas.ms/",
+            (App::Personal, _) => "https://teams.live.com/",
         }
     }
 
@@ -34,6 +41,7 @@ impl App {
         match (self, mcas) {
             (App::Teams, false) => "https://teams.cloud.microsoft/robots.txt",
             (App::Teams, true) => "https://teams.cloud.microsoft.mcas.ms/robots.txt",
+            (App::Personal, _) => "https://teams.live.com/robots.txt",
         }
     }
 
@@ -79,6 +87,7 @@ impl std::fmt::Display for App {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             App::Teams => "teams",
+            App::Personal => "teams-personal",
         })
     }
 }
@@ -237,5 +246,17 @@ mod tests {
             websocket_url: None,
         });
         assert!(has_login_tab(&targets));
+    }
+
+    #[test]
+    fn personal_app_uses_teams_live() {
+        assert_eq!(App::Personal.start_url(false), "https://teams.live.com/");
+        assert_eq!(
+            App::Personal.park_url(true),
+            "https://teams.live.com/robots.txt"
+        );
+        assert!(App::Personal.is_app_url("https://teams.live.com/v2/"));
+        assert!(!App::Personal.is_app_url("https://teams.cloud.microsoft/"));
+        assert!(!App::ALL.contains(&App::Personal));
     }
 }

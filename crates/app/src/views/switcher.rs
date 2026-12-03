@@ -311,11 +311,41 @@ impl Switcher {
     }
 
     fn schedule_server_search(&mut self, query: String, cx: &mut Context<Self>) {
-        let Some(engine) = self.app.read(cx).engine.clone() else {
+        let state = self.app.read(cx);
+        if let Some(engine) = state.engine.clone() {
+            let generation = self.generation;
+            let search_session = self.search_session.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SERVER_DEBOUNCE).await;
+                let still_current = this
+                    .update(cx, |switcher, _| switcher.generation == generation)
+                    .unwrap_or(false);
+                if !still_current {
+                    return;
+                }
+                let receiver = runtime::spawn(async move {
+                    engine.server_suggestions(&search_session, &query).await
+                });
+                let suggestions = match receiver.await {
+                    Ok(Ok(suggestions)) => suggestions,
+                    _ => return,
+                };
+                this.update(cx, |switcher, cx| {
+                    switcher.apply_server(generation, suggestions, cx)
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        // Personal path: resolve emails via middle-tier searchUsers (no Graph engine).
+        let Some(session) = state.personal_session.clone() else {
             return;
         };
+        if !query.contains('@') {
+            return;
+        }
         let generation = self.generation;
-        let search_session = self.search_session.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SERVER_DEBOUNCE).await;
             let still_current = this
@@ -326,18 +356,63 @@ impl Switcher {
             }
             let receiver =
                 runtime::spawn(
-                    async move { engine.server_suggestions(&search_session, &query).await },
+                    async move { chatsvc::personal::search_people(&session, &query).await },
                 );
-            let suggestions = match receiver.await {
-                Ok(Ok(suggestions)) => suggestions,
+            let people = match receiver.await {
+                Ok(Ok(people)) => people,
                 _ => return,
             };
             this.update(cx, |switcher, cx| {
-                switcher.apply_server(generation, suggestions, cx)
+                switcher.apply_personal_people(generation, people, cx)
             })
             .ok();
         })
         .detach();
+    }
+
+    fn apply_personal_people(
+        &mut self,
+        generation: u64,
+        people: Vec<chatsvc::personal::PersonalPerson>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+        let shown_titles: HashSet<String> = self
+            .results
+            .iter()
+            .map(|candidate| candidate.title.clone())
+            .collect();
+        let my_user_id = self
+            .app
+            .read(cx)
+            .directory
+            .me
+            .as_ref()
+            .map(|me| me.user_id.clone())
+            .or_else(|| self.app.read(cx).store.meta("me_user_id").ok().flatten());
+        self.people = people
+            .into_iter()
+            .filter(|person| Some(person.user_id.as_str()) != my_user_id.as_deref())
+            .filter(|person| !shown_titles.contains(&person.display_name))
+            .take(MAX_PEOPLE_RESULTS)
+            .map(|person| {
+                let subtitle = [person.email.as_deref(), person.organization.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                PersonResult {
+                    user_id: person.user_id,
+                    name: person.display_name,
+                    subtitle,
+                }
+            })
+            .collect();
+        self.highlighted = self.highlighted.min(self.result_count().saturating_sub(1));
+        cx.notify();
     }
 
     fn apply_server(&mut self, generation: u64, suggestions: Suggestions, cx: &mut Context<Self>) {

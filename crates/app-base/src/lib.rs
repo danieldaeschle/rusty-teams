@@ -1,3 +1,4 @@
+pub mod account_context;
 pub mod agent_api;
 pub mod agents;
 pub mod app_quit;
@@ -5,6 +6,7 @@ pub mod appearance;
 pub mod assets;
 pub mod autostart;
 pub mod avatar_image;
+pub mod capabilities;
 pub mod channel_files;
 pub mod crash_log;
 pub mod demo_cards;
