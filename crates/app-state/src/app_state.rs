@@ -123,8 +123,8 @@ pub struct Mode {
     pub demo_sync: Option<std::time::Duration>,
     /// Active Teams product path (ADR 0027). Default is work.
     pub context: app_base::account_context::TeamsContext,
-    /// Cold start (ADR 0027, Linux/macOS): no persisted account context and no migrated Work
-    /// Chrome profile yet. No browser/backend has started; the splash shows an email prompt
+    /// Cold start (ADR 0027): no persisted account context and no existing Work browser
+    /// profile yet. No browser/backend has started; the splash shows an email prompt
     /// instead (`ColdStartEmailPrompt`).
     pub needs_email_prompt: bool,
 }
@@ -1502,7 +1502,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// Cold-start email prompt (ADR 0027, Linux/macOS): classifies `email` via
+    /// Cold-start email prompt (ADR 0027): classifies `email` via
     /// `GetUserRealm.srf` and relaunches onto the right path. A lookup failure (offline, DNS)
     /// lands on Work, same as an `Unknown` answer — the web client falls back the same way.
     pub fn submit_cold_start_email(&mut self, email: String, cx: &mut Context<Self>) {
