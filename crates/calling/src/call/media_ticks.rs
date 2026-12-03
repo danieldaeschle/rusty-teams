@@ -5,6 +5,8 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+const LOCAL_PUBLISH_STOP_TIMEOUT: Duration = Duration::from_secs(1);
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_stats(
     s: &mut DriveState,
@@ -680,6 +682,25 @@ pub(super) async fn restart_ice(
         Err(_) => {
             timeline.record("ICE restart", "cancelled by hangup");
             advance(state, CallSignal::LocalLeave, control);
+            if tokio::time::timeout(
+                LOCAL_PUBLISH_STOP_TIMEOUT,
+                stop_local_publish(
+                    &mut s.local_video,
+                    &s.remote,
+                    &s.media_links,
+                    &mut s.media_description_request,
+                    control,
+                    timeline,
+                ),
+            )
+            .await
+            .is_err()
+            {
+                timeline.record(
+                    "updateMediaDescriptions",
+                    "publish-off timed out; leaving anyway",
+                );
+            }
             return DriveStep::Stop;
         }
         Ok(Err(_)) => {
