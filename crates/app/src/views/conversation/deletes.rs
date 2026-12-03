@@ -12,14 +12,23 @@ impl ConversationView {
             return;
         };
         let state = self.app.read(cx);
-        let (mode, engine) = (state.mode, state.engine.clone());
+        let (mode, engine, personal) = (
+            state.mode,
+            state.engine.clone(),
+            state.personal_session.is_some(),
+        );
         if mode.demo {
             self.remember_delete(&record, cx);
             self.store_deleted(record, true, cx);
             return;
         }
         let Some(engine) = engine.filter(|_| !mode.read_only) else {
-            self.show_notice("Read-only mode: message not deleted", cx);
+            let message = if personal && !mode.read_only {
+                crate::i18n::tr("notice.personal_delete_unavailable")
+            } else {
+                "Read-only mode: message not deleted".into()
+            };
+            self.show_notice(&message, cx);
             return;
         };
         self.remember_delete(&record, cx);
