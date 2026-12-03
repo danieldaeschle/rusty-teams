@@ -2555,6 +2555,14 @@ fn encode_png(palette: &Palette) -> Vec<u8> {
     })
 }
 
+/// A new url for a picture set on a demo group, never fetched: each change gets its own cache key.
+pub(crate) fn new_group_picture_url() -> String {
+    format!(
+        "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-{}/views/avatar_fullsize",
+        Utc::now().timestamp_millis()
+    )
+}
+
 /// A rocket over a dusk sky, the kind of picture a team sets on its group chat.
 fn release_picture_png() -> Vec<u8> {
     let scale = PHOTO_SIZE as f32 / DEMO_PHOTO_SIDE as f32;

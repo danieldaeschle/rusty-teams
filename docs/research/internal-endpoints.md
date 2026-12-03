@@ -55,6 +55,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/drafts?view&pageSize&startTime` | GET | `crates/chatsvc/src/drafts.rs` | scheduled messages | R | no |
 | `/users/ME/drafts`, `/users/ME/drafts/{id}` | POST, PUT, DELETE | `crates/chatsvc/src/drafts.rs` | create, reschedule, cancel scheduled message | W | no |
 | `/threads/{id}/consumptionhorizons` | GET | `crates/chatsvc/src/receipts.rs` | member read receipts | R | no - no per-member read horizons in Graph |
+| `/threads/{id}/properties?name=picture` | PUT | `crates/chatsvc/src/members.rs` (`set_picture`) | group chat picture (`URL@` + AMS `avatar_fullsize` view) | W | no - Graph has no chat picture |
 | `/agents/{botMri}/invoke` (fallback region `de`) | POST | `crates/chatsvc/src/cards.rs` | adaptive card action invoke | W | no - Bot Framework invoke |
 
 ## Middle tier MT (`teams.cloud.microsoft/api/mt/{region}`, `teams.microsoft.com/api/mt/...`)
@@ -133,6 +134,12 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/search/api/v2/init?cvid&scenario=powerbar` | GET | `crates/chatsvc/src/substrate_search/mod.rs` | search session | R | no |
 | `/search/api/v1/suggestions?...` | GET, POST | `crates/chatsvc/src/substrate_search/mod.rs` | zero-query and typeahead suggestions | R | partly - `/search/query`; no people or chat ranking |
 | `/searchservice/api/v2/query` | POST | `crates/chatsvc/src/substrate_search/mod.rs` | message, people and file search (KQL) | R | partly - `/search/query` chatMessage, KQL subset |
+
+## AMS (`de-prod.asyncgw.teams.microsoft.com/v1/objects`, Skype token)
+
+| Path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `/v1/objects` (type `avatar/group`), `/v1/objects/{id}/content/avatar` (AMS makes the `avatar_fullsize` and `avatar_fullsize_transparent` views; those take no upload) | POST, PUT | `crates/chatsvc/src/ams.rs` (`upload_group_picture`), `crates/chatsvc/assets/ams_group_picture.js` | upload a group chat picture, readable by the chat's members | W | no |
 
 ## Link previews (`*.asyncgw.teams.microsoft.com/urlp/v1/url`)
 

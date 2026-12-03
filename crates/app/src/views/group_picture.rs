@@ -1,0 +1,275 @@
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::Dialog;
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use teams_core::{GroupPicture, MAX_GROUP_PICTURE_BYTES};
+
+use super::avatar::{photo_avatar, spec_avatar};
+use crate::app_state::AppState;
+use crate::avatar_image::AvatarPhoto;
+use crate::i18n::tr;
+use crate::sidebar_model::avatar_for;
+use crate::theme;
+
+pub const GROUP_PICTURE_BUTTON: &str = "shell/islands/main/group-picture-button";
+pub const GROUP_PICTURE_DIALOG: &str = "shell/islands/main/group-picture-dialog";
+pub const GROUP_PICTURE_PREVIEW: &str = "shell/islands/main/group-picture-preview";
+pub const GROUP_PICTURE_UPLOAD: &str = "shell/islands/main/group-picture-upload";
+pub const GROUP_PICTURE_SAVE: &str = "shell/islands/main/group-picture-save";
+pub const BUTTON_TOOLTIP: &str = "Change picture";
+const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
+const WRONG_TYPE: &str = "Choose a PNG or JPEG picture.";
+const TOO_LARGE: &str = "Choose a picture smaller than 4 MB.";
+const UNREADABLE: &str = "This picture can't be used. Choose another one.";
+const DIALOG_WIDTH: f32 = 420.;
+const PREVIEW_SIZE: f32 = 160.;
+const PREVIEW_TOP: f32 = 28.;
+const BODY_GAP: f32 = 24.;
+const MESSAGE_SIZE: f32 = 12.;
+
+/// Why a chosen file is not taken, in the words the dialog shows.
+fn refusal(path: &Path, size: u64) -> Option<&'static str> {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    if !extension.is_some_and(|extension| PICTURE_EXTENSIONS.contains(&extension.as_str())) {
+        Some(WRONG_TYPE)
+    } else if size > MAX_GROUP_PICTURE_BYTES as u64 {
+        Some(TOO_LARGE)
+    } else {
+        None
+    }
+}
+
+/// The picture as it will be sent, and its preview.
+fn read_picture(path: &Path) -> Result<(GroupPicture, AvatarPhoto), &'static str> {
+    let size = std::fs::metadata(path).map_err(|_| UNREADABLE)?.len();
+    if let Some(reason) = refusal(path, size) {
+        return Err(reason);
+    }
+    // Read at most one byte past the limit: the size above is not to be trusted for a pipe or device.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            file.take(MAX_GROUP_PICTURE_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|_| UNREADABLE)?;
+    if bytes.len() > MAX_GROUP_PICTURE_BYTES {
+        return Err(TOO_LARGE);
+    }
+    let picture = teams_core::prepare_group_picture(&bytes).map_err(|_| UNREADABLE)?;
+    let preview = AvatarPhoto::from_bytes(picture.jpeg.clone()).ok_or(UNREADABLE)?;
+    Ok((picture, preview))
+}
+
+struct Chosen {
+    picture: GroupPicture,
+    preview: Arc<AvatarPhoto>,
+}
+
+struct GroupPictureForm {
+    app: Entity<AppState>,
+    chat_id: String,
+    chosen: Option<Chosen>,
+    problem: Option<&'static str>,
+    /// Counts the files chosen; only the last one read is kept, and Save waits for it.
+    reads: u64,
+    reading: bool,
+    _app_changes: Subscription,
+}
+
+impl GroupPictureForm {
+    fn new(app: Entity<AppState>, chat_id: String, cx: &mut Context<Self>) -> Self {
+        let app_changes = cx.observe(&app, |_, _, cx| cx.notify());
+        GroupPictureForm {
+            app,
+            chat_id,
+            chosen: None,
+            problem: None,
+            reads: 0,
+            reading: false,
+            _app_changes: app_changes,
+        }
+    }
+
+    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| this.load(path, window, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn load(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.reads += 1;
+        let read_number = self.reads;
+        self.reading = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = cx
+                .background_executor()
+                .spawn(async move { read_picture(&path) })
+                .await;
+            this.update(cx, |this, cx| {
+                if read_number != this.reads {
+                    return;
+                }
+                this.reading = false;
+                match read {
+                    Ok((picture, preview)) => {
+                        this.chosen = Some(Chosen {
+                            picture,
+                            preview: Arc::new(preview),
+                        });
+                        this.problem = None;
+                    }
+                    Err(problem) => {
+                        this.chosen = None;
+                        this.problem = Some(problem);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reading {
+            return;
+        }
+        let Some(chosen) = self.chosen.take() else {
+            return;
+        };
+        let chat_id = self.chat_id.clone();
+        self.app.update(cx, |state, cx| {
+            state.set_chat_picture(&chat_id, chosen.picture, cx)
+        });
+        window.close_dialog(cx);
+    }
+
+    fn current_picture(&self, cx: &App) -> AnyElement {
+        let app = self.app.read(cx);
+        let directory = &app.directory;
+        let chat = app
+            .sidebar
+            .chats
+            .iter()
+            .find(|chat| chat.id == self.chat_id);
+        let spec = chat.map(|chat| avatar_for(chat, directory.me.as_ref()));
+        match spec {
+            Some(spec) => spec_avatar(directory, &spec, PREVIEW_SIZE, theme::popup()),
+            None => div().size(px(PREVIEW_SIZE)).into_any_element(),
+        }
+    }
+}
+
+impl Render for GroupPictureForm {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let preview = match &self.chosen {
+            Some(chosen) => photo_avatar(&chosen.preview, PREVIEW_SIZE),
+            None => self.current_picture(cx),
+        };
+        v_flex()
+            .debug_selector(|| GROUP_PICTURE_DIALOG.into())
+            .w_full()
+            .gap(px(BODY_GAP))
+            .child(
+                v_flex()
+                    .w_full()
+                    .pt(px(PREVIEW_TOP))
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .debug_selector(|| GROUP_PICTURE_PREVIEW.into())
+                            .size(px(PREVIEW_SIZE))
+                            .flex_none()
+                            .child(preview),
+                    )
+                    .when_some(self.problem, |column, problem| {
+                        column.child(
+                            div()
+                                .text_size(px(MESSAGE_SIZE))
+                                .text_color(theme::red_soft())
+                                .child(problem),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        Button::new("group-picture-upload")
+                            .icon(IconName::Upload)
+                            .label(tr("common.upload"))
+                            .debug_selector(|| GROUP_PICTURE_UPLOAD.into())
+                            .on_click(cx.listener(|form, _, window, cx| form.choose(window, cx))),
+                    )
+                    .child(
+                        Button::new("group-picture-save")
+                            .primary()
+                            .label(tr("common.save"))
+                            .disabled(self.chosen.is_none() || self.reading)
+                            .debug_selector(|| GROUP_PICTURE_SAVE.into())
+                            .on_click(cx.listener(|form, _, window, cx| form.save(window, cx))),
+                    ),
+            )
+    }
+}
+
+/// Teams' group picture dialog: the picture as it is, Upload to choose another, Save to set it.
+pub fn open_group_picture_dialog(
+    app: Entity<AppState>,
+    chat_id: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = cx.new(|cx| GroupPictureForm::new(app, chat_id, cx));
+    window.open_dialog(cx, move |dialog: Dialog, _, _| {
+        dialog.w(px(DIALOG_WIDTH)).child(form.clone())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{TOO_LARGE, WRONG_TYPE, refusal};
+
+    #[test]
+    fn only_png_and_jpeg_files_up_to_four_megabytes_are_taken() {
+        assert_eq!(refusal(Path::new("team.png"), 10), None);
+        assert_eq!(refusal(Path::new("team.JPG"), 10), None);
+        assert_eq!(refusal(Path::new("team.jpeg"), 4 * 1024 * 1024), None);
+        assert_eq!(refusal(Path::new("team.gif"), 10), Some(WRONG_TYPE));
+        assert_eq!(refusal(Path::new("team"), 10), Some(WRONG_TYPE));
+        assert_eq!(
+            refusal(Path::new("team.png"), 4 * 1024 * 1024 + 1),
+            Some(TOO_LARGE)
+        );
+    }
+}

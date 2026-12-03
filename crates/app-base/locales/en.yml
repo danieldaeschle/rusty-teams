@@ -4,6 +4,7 @@ meta:
 common:
   cancel: Cancel
   save: Save
+  upload: Upload
   close: Close
   delete: Delete
   ok: OK

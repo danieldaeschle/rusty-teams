@@ -90,7 +90,8 @@ impl<R: Remote> SyncEngine<R> {
             self.resolve_bot_partners(&page.items, &my_user_id).await;
             refresh.pages += 1;
             refresh.fetched += page.items.len();
-            let (records, hidden) = self.split_page(&page, &my_user_id)?;
+            let (mut records, hidden) = self.split_page(&page, &my_user_id)?;
+            self.keep_set_pictures(&mut records);
             let any_changed = self.any_chat_changed(&records)?;
             self.store.upsert_chats(&records)?;
             self.store_external_people().await?;

@@ -7,6 +7,9 @@ use super::super::chat_members::members_popover;
 use super::super::chat_pop_out;
 use super::super::find_panel::{FindPanel, FindPanelEvent};
 use super::super::group_name::group_name_button;
+use super::super::group_picture::{
+    BUTTON_TOOLTIP as PICTURE_TOOLTIP, GROUP_PICTURE_BUTTON, open_group_picture_dialog,
+};
 use super::super::profile_card::opens_profile;
 use super::super::widgets::icon;
 use crate::app_state::Selection;
@@ -157,13 +160,13 @@ impl ConversationView {
                             external = Some(chat_header_actions::external_badge());
                         }
                     } else {
-                        if chat.kind == GROUP_KIND
+                        let editable = chat.kind == GROUP_KIND
                             && me.is_some_and(|me| {
                                 chat.members
                                     .iter()
                                     .any(|member| member.user_id.as_deref() == Some(&me.user_id))
-                            })
-                        {
+                            });
+                        if editable {
                             rename = Some(group_name_button(
                                 &self.app,
                                 &self.group_name,
@@ -180,7 +183,31 @@ impl ConversationView {
                                 AvatarSpec::Pair(face(faces[0].clone()), face(faces[1].clone()))
                             }
                         };
-                        lead = Some(spec_avatar(directory, &spec, 36., theme::surface()));
+                        let avatar = spec_avatar(directory, &spec, 36., theme::surface());
+                        lead = Some(if editable {
+                            let (app, chat_id) = (self.app.clone(), chat_id.clone());
+                            div()
+                                .id("group-picture-button")
+                                .debug_selector(|| GROUP_PICTURE_BUTTON.into())
+                                .flex_none()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .tooltip(|window, cx| {
+                                    Tooltip::new(PICTURE_TOOLTIP).build(window, cx)
+                                })
+                                .on_click(move |_, window, cx| {
+                                    open_group_picture_dialog(
+                                        app.clone(),
+                                        chat_id.clone(),
+                                        window,
+                                        cx,
+                                    )
+                                })
+                                .child(avatar)
+                                .into_any_element()
+                        } else {
+                            avatar
+                        });
                         stack = Some(members_popover(
                             &self.app,
                             chat_id,
