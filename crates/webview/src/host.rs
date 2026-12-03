@@ -48,6 +48,8 @@ pub struct HostConfig {
     pub user_data_folder: PathBuf,
     pub window_title: String,
     pub log: fn(&str),
+    /// Work or personal surface(s) this host opens and parks (ADR 0027).
+    pub apps: &'static [App],
 }
 
 struct View {
@@ -115,7 +117,7 @@ fn run(
     if let Err(error) = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok() {
         return fail(format!("COM: {error}"));
     }
-    let windows = match create_windows(&config.window_title) {
+    let windows = match create_windows(&config.window_title, config.apps) {
         Ok(windows) => windows,
         Err(error) => return fail(format!("window: {error}")),
     };
@@ -156,7 +158,7 @@ fn run(
     }
 }
 
-fn create_windows(title: &str) -> windows::core::Result<HashMap<App, HWND>> {
+fn create_windows(title: &str, apps: &[App]) -> windows::core::Result<HashMap<App, HWND>> {
     let instance = HINSTANCE(unsafe { GetModuleHandleW(None) }?.0);
     let class = WNDCLASSW {
         lpfnWndProc: Some(window_procedure),
@@ -167,7 +169,7 @@ fn create_windows(title: &str) -> windows::core::Result<HashMap<App, HWND>> {
     unsafe { RegisterClassW(&class) };
     let title = HSTRING::from(title);
     let mut windows = HashMap::new();
-    for app in App::ALL {
+    for app in apps {
         let window = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -184,7 +186,7 @@ fn create_windows(title: &str) -> windows::core::Result<HashMap<App, HWND>> {
                 None,
             )
         }?;
-        windows.insert(app, window);
+        windows.insert(*app, window);
     }
     Ok(windows)
 }
@@ -208,7 +210,7 @@ fn create_views(
 ) -> std::result::Result<(), String> {
     let environment = create_environment(&shared.config.user_data_folder)?;
     *shared.environment.borrow_mut() = Some(environment.clone());
-    for app in App::ALL {
+    for app in shared.config.apps.iter().copied() {
         let view = create_view(shared, &environment, app, first_url(app))
             .map_err(|error| format!("{app} webview: {error}"))?;
         shared.views.borrow_mut().insert(app, view);
@@ -645,23 +647,21 @@ fn restart(shared: &Rc<Shared>) {
     shared.restarting.set(false);
 }
 
-/// Both apps parked and unused for a while: the web views close so the browser processes exit.
+/// All apps parked and unused for a while: the web views close so the browser processes exit.
 fn maybe_sleep(shared: &Rc<Shared>) {
-    let urls: Vec<String> = App::ALL
-        .iter()
-        .map(|&app| current_url(shared, app))
-        .collect();
+    let apps = shared.config.apps;
+    let urls: Vec<String> = apps.iter().map(|&app| current_url(shared, app)).collect();
     let activity = Activity {
         restarting: shared.restarting.get(),
-        all_parked: App::ALL
+        all_parked: apps
             .iter()
             .zip(&urls)
             .all(|(app, url)| app.is_park_url(url)),
         login_pending: urls.iter().any(|url| is_login_url(url)),
-        held: App::ALL
+        held: apps
             .iter()
             .any(|&app| shared.park_gate.borrow().held(app)),
-        in_flight: App::ALL
+        in_flight: apps
             .iter()
             .any(|&app| shared.park_gate.borrow().in_flight(app) > 0),
         dialogs_open: !shared.dialogs.borrow().is_empty(),
@@ -706,7 +706,7 @@ fn maybe_sleep(shared: &Rc<Shared>) {
 
 /// Brings the web views back at the park page, or `full` at the running app when it was asked to reload.
 fn wake_views(shared: &Rc<Shared>, full: Option<App>) {
-    if !shared.sleep.borrow_mut().wake() {
+    if !shared.sleep.borrow_mut().wake(shared.config.apps) {
         return;
     }
     (shared.config.log)(&match full {

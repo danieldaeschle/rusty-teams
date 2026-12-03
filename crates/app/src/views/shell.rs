@@ -491,8 +491,8 @@ impl AppShell {
         });
         let closing = notifications.clone();
         window.on_window_should_close(cx, move |_, cx| main_window_may_close(&closing, cx));
-        // Cold start (ADR 0027, Linux/macOS): no account context and no migrated Work Chrome
-        // profile yet, so ask for an email before any browser/backend starts.
+        // Cold start (ADR 0027): no account context and no existing Work browser profile yet,
+        // so ask for an email before any browser/backend starts.
         let email_prompt = state
             .read(cx)
             .mode
