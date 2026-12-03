@@ -438,6 +438,7 @@ pub struct AgentProposalRecord {
     pub id: String,
     pub conversation_id: String,
     pub reply_to_message_id: Option<String>,
+    pub subject: Option<String>,
     pub text: String,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,
