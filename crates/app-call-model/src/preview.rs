@@ -104,13 +104,13 @@ impl CameraPreview {
                 let blur = self.blur.clone();
                 let latest_request = self.background_request.clone();
                 std::thread::spawn(move || {
-                    let Ok(picture) = BackgroundPicture::load(&path) else {
-                        return;
-                    };
+                    let picture = BackgroundPicture::load(&path).ok();
                     let latest = latest_request.lock().expect("background request lock");
                     if *latest == request {
-                        blur.set_picture(Some(Arc::new(picture)));
-                        blur.set_enabled(true);
+                        // A picture that cannot be read leaves no background, not the one chosen before.
+                        let shown = picture.is_some();
+                        blur.set_picture(picture.map(Arc::new));
+                        blur.set_enabled(shown);
                     }
                 });
             }
