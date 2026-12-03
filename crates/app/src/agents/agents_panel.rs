@@ -14,6 +14,7 @@ const AGENTS_SCROLL_DIVIDER: &str = "shell/islands/sidebar/agents/divider-scroll
 const AGENTS_EMPTY: &str = "shell/islands/sidebar/agents/empty";
 const DONE_LIMIT: usize = 50;
 const HISTORY_WINDOW: usize = 60;
+const EMPTY_PAD_Y: f32 = 32.;
 const EMPTY_TEXT: &str = "No agent runs yet. Hover a message and click the robot button.";
 const STATUS_ICON: f32 = 12.;
 
@@ -164,7 +165,7 @@ impl Render for AgentsPanel {
                     div()
                         .debug_selector(|| AGENTS_EMPTY.into())
                         .w_full()
-                        .py(px(32.))
+                        .py(px(EMPTY_PAD_Y))
                         .px(px(24.))
                         .text_center()
                         .text_size(px(13.))
@@ -186,7 +187,7 @@ mod tests {
     };
     use store::Store;
 
-    use super::{AGENTS_EMPTY, AgentsPanel, split_runs};
+    use super::{AGENTS_EMPTY, AgentsPanel, EMPTY_PAD_Y, split_runs};
     use crate::agents::AgentRuns;
     use crate::agents::fixtures::finished_run;
     use crate::agents::runs::RunState;
@@ -244,7 +245,7 @@ mod tests {
         });
         let one_line = empty_text_height(cx, &host, 1000.);
         let narrow = empty_text_height(cx, &host, 240.);
-        let padding = 64.;
+        let padding = 2. * EMPTY_PAD_Y;
         assert!(
             narrow - padding >= 2. * (one_line - padding),
             "text did not wrap: {narrow} px tall at 240 px, {one_line} px on one line"
