@@ -263,9 +263,14 @@ async fn personal_attempt(
     outgoing: &Outgoing,
     display_name: &str,
 ) -> teams_core::Result<Delivered> {
-    if outgoing.reply.is_some() || !matches!(record.target, OutboxTarget::Flat) {
+    if outgoing.reply.is_some() {
         return Err(teams_core::Error::Unsupported(
-            "personal Teams Free only sends plain chat messages",
+            "Replying on personal Teams Free",
+        ));
+    }
+    if !matches!(record.target, OutboxTarget::Flat) {
+        return Err(teams_core::Error::Unsupported(
+            "Threaded posts on personal Teams Free",
         ));
     }
     let message_id = chatsvc::personal::post_html_message(
@@ -291,9 +296,14 @@ pub async fn deliver_personal(
     target: OutboxTarget,
     outgoing: &Outgoing,
 ) -> teams_core::Result<Delivered> {
-    if outgoing.reply.is_some() || !matches!(target, OutboxTarget::Flat) {
+    if outgoing.reply.is_some() {
         return Err(teams_core::Error::Unsupported(
-            "personal Teams Free only sends plain chat messages",
+            "Replying on personal Teams Free",
+        ));
+    }
+    if !matches!(target, OutboxTarget::Flat) {
+        return Err(teams_core::Error::Unsupported(
+            "Threaded posts on personal Teams Free",
         ));
     }
     let display_name = {

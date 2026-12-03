@@ -88,6 +88,15 @@ notice:
   refused_org:
     en: "Sign-in to %{name} did not finish, so your home organization is open. Switch to %{name} again to retry."
     de: "Die Anmeldung bei %{name} wurde nicht abgeschlossen, darum ist deine Stammorganisation geöffnet. Wechsle erneut zu %{name}, um es nochmal zu versuchen."
+  personal_reaction_unavailable:
+    en: "Not available on personal Teams Free yet: reaction not sent"
+    de: "Auf persönlichem Teams Free noch nicht verfügbar: Reaktion nicht gesendet"
+  personal_delete_unavailable:
+    en: "Not available on personal Teams Free yet: message not deleted"
+    de: "Auf persönlichem Teams Free noch nicht verfügbar: Nachricht nicht gelöscht"
+  personal_reply_unavailable:
+    en: "Not available on personal Teams Free yet: only plain chat messages can be sent"
+    de: "Auf persönlichem Teams Free noch nicht verfügbar: Es können nur einfache Chat-Nachrichten gesendet werden"
 settings:
   search:
     no_results:

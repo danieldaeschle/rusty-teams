@@ -105,6 +105,10 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.app.read(cx).personal_session.is_some() {
+            self.show_notice(&crate::i18n::tr("notice.personal_reply_unavailable"), cx);
+            return;
+        }
         let Some((record, preview)) = self.reply_target(message_id, cx) else {
             return;
         };
@@ -247,7 +251,20 @@ impl ConversationView {
             return;
         }
         let conversation_id = current.selection.conversation_id().to_owned();
-        let (target, thread_root_id) = self.outbox_route(reply_root);
+        let (target, thread_root_id) = self.outbox_route(reply_root.clone());
+        if personal_ready
+            && (outgoing.reply.is_some() || !matches!(target, OutboxTarget::Flat))
+        {
+            self.discard_outbox_row(&id, cx);
+            self.restore_unsent(
+                &crate::i18n::tr("notice.personal_reply_unavailable"),
+                &outgoing,
+                reply_root.as_deref(),
+                window,
+                cx,
+            );
+            return;
+        }
         let created_at = Utc::now();
         self.push_pending(
             id.clone(),
