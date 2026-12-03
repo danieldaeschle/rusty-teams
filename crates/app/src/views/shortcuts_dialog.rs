@@ -6,6 +6,7 @@ use super::shortcuts::{Group, shortcuts_in};
 use super::widgets::symbol;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
+use crate::window_corners::WindowCorners as _;
 
 const CARD_WIDTH: f32 = 520.;
 const CARD_RADIUS: f32 = 10.;
@@ -107,7 +108,7 @@ fn group_block(group: Group) -> Div {
 }
 
 impl Render for ShortcutsDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("shortcuts-layer")
             .absolute()
@@ -120,6 +121,7 @@ impl Render for ShortcutsDialog {
             .child(
                 div()
                     .id("shortcuts-backdrop")
+                    .window_corners(window, cx)
                     .absolute()
                     .top_0()
                     .left_0()

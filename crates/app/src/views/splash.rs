@@ -172,6 +172,7 @@ impl Splash {
         &self,
         phase: &Phase,
         action: Option<AnyElement>,
+        corners: Corners<Pixels>,
         cx: &App,
     ) -> Option<AnyElement> {
         let fading = self.hidden_at.map(|hidden_at| hidden_at.elapsed());
@@ -200,6 +201,9 @@ impl Splash {
             .items_center()
             .justify_center()
             .bg(theme::background())
+            // It starts below the title bar, so only the bottom corners are the window's.
+            .rounded_bl(corners.bottom_left)
+            .rounded_br(corners.bottom_right)
             .child(logo(app_icon, still))
             .child(bar(running, still))
             .child(status_line(status, still))

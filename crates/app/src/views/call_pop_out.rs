@@ -6,6 +6,7 @@ use super::shortcuts::{ZoomShareIn, ZoomShareOut, ZoomShareReset};
 use crate::app_state::AppState;
 use crate::call::ZoomStep;
 use crate::theme;
+use crate::window_corners::WindowCorners as _;
 
 pub const POP_OUT_TITLE: &str = "Shared content";
 pub const POP_OUT_SIZE: (f32, f32) = (960., 600.);
@@ -102,9 +103,15 @@ impl Render for SharePopOutView {
             .track_focus(&self.focus)
             .size_full()
             .bg(theme::background())
+            .window_corners(window, cx)
             .on_action(zoom_listener::<ZoomShareIn>(&self.app, ZoomStep::In))
             .on_action(zoom_listener::<ZoomShareOut>(&self.app, ZoomStep::Out))
             .on_action(zoom_listener::<ZoomShareReset>(&self.app, ZoomStep::Reset))
-            .children(render_stage(&self.app, state, StageMode::PopOut))
+            .children(render_stage(
+                &self.app,
+                state,
+                StageMode::PopOut,
+                gpui_kit::component::window_corner_radii(window, cx),
+            ))
     }
 }

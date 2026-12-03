@@ -19,6 +19,7 @@ use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::{AppState, Selection};
 use crate::call::ZoomStep;
 use crate::theme;
+use crate::window_corners::WindowCorners as _;
 
 pub const CALL_WINDOW_TAG: &str = "call-window";
 pub const CALL_WINDOW_SIZE: (f32, f32) = (1180., 760.);
@@ -283,7 +284,11 @@ impl Render for CallWindowView {
                     .clone()
                     .map(|prejoin| prejoin.into_any_element())
             });
-        let stage_overlay = render_stage_overlay(&self.app, state);
+        let stage_overlay = render_stage_overlay(
+            &self.app,
+            state,
+            gpui_kit::component::window_corner_radii(window, cx),
+        );
         elevation::set_app_modal_layers(window, open_dialogs, cx);
         self.sync_fullscreen(fullscreen, window);
         let title_bar = (!fullscreen).then(|| self.title_bar(title, cx));
@@ -298,6 +303,7 @@ impl Render for CallWindowView {
             .relative()
             .size_full()
             .bg(theme::background())
+            .window_corners(window, cx)
             .text_color(theme::text())
             .text_size(px(14.))
             .on_action(call_action::<ToggleCallMute>(

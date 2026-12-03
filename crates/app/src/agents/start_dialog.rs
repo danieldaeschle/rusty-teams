@@ -23,6 +23,7 @@ use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::widgets::{icon, symbol};
+use crate::window_corners::WindowCorners as _;
 
 const CARD_WIDTH: f32 = 520.;
 const CARD_RADIUS: f32 = 10.;
@@ -652,6 +653,7 @@ impl Render for StartDialog {
             .child(
                 div()
                     .id("agent-dialog-backdrop")
+                    .window_corners(window, cx)
                     .absolute()
                     .top_0()
                     .left_0()
