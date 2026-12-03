@@ -57,7 +57,7 @@ the error above.
   Teams-triggered transceiver stops are a known class of failure in 1:1 calls.
 - WebRTC specification (RFC 8829 §4.1.4): once a transceiver is `Stopped` it
   cannot be reused; a new transceiver must be added with a new SDP offer.
-- Code analysis: `signaling_loop.rs` passes `sent_share_mids` to the cleanup;
+- Code analysis: `signaling_loop.rs` passes `sending_share_mid` to the cleanup;
   `sdp.rs::share_mids()` collects only mids with `role == ScreenShare`; and
   `sdp.rs::role_of_teams_line()` assigns `ScreenShare` only when the label
   attribute is exactly `applicationsharing-video`.

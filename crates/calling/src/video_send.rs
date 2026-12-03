@@ -587,8 +587,7 @@ impl LocalVideo {
     pub fn has_share_line(&self) -> bool {
         self.lines
             .as_ref()
-            .and_then(|lines| lines.share.as_ref())
-            .is_some_and(|share| share.direction() != RtpTransceiverDirection::Stopped)
+            .is_some_and(|lines| lines.share.is_some())
     }
 
     pub fn add_share_line(

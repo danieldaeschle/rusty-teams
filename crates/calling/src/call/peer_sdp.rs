@@ -421,10 +421,13 @@ pub(super) async fn answer_offer_with(
                     && !kept_share_mids.contains(&mid)
                     && Some(&mid) != sending_share_mid.as_ref()
             });
-            // Stop only receive-only slots (gallery). A SendRecv transceiver
-            // such as the 1:1 share line must not be stopped here: the server
-            // may omit its applicationsharing-video label on a re-offer, which
-            // would leave it out of kept_share_mids even though it is still ours.
+            // Stop only RecvOnly transceivers. Transceivers we pre-allocate for
+            // outgoing video (camera, share in 1:1 or conference) are always
+            // SendRecv. RecvOnly slots are remote-participant gallery slots from
+            // the server. If the server omits applicationsharing-video on a
+            // re-offer (e.g. an ICE-restart that carries no content labels), the
+            // 1:1 share transceiver would be "unused" per the checks above even
+            // though it is still ours — the RecvOnly guard prevents stopping it.
             if is_video
                 && unused
                 && transceiver.direction() == RtpTransceiverDirection::RecvOnly
