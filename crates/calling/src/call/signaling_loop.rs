@@ -1554,7 +1554,9 @@ mod tests {
         let started_at = Instant::now();
         let reconnect_window = Duration::from_secs(30);
         let first_failure = started_at + Duration::from_secs(2);
-        let mut state = CallState::Connected { since: started_at };
+        let mut state = CallState::Connected {
+            since: started_at.into_std(),
+        };
         let mut restart_requested = false;
         let mut restart_attempted = false;
         let mut reconnect_deadline = None;
