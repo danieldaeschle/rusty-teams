@@ -278,6 +278,7 @@ fn main() {
     // Cold start (ADR 0027, Linux/macOS only): if there is neither a persisted account context
     // nor an already-migrated Work Chrome profile, ask for an email before opening any
     // browser/backend. Windows keeps the old Work-default fallback for now.
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(unused_mut))]
     let mut needs_email_prompt = false;
     let account = if arguments.demo {
         app_base::account_context::AccountContext {
