@@ -31,6 +31,9 @@ const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
 const PHOTO_SIZE: usize = 48;
 const DEMO_PHOTO_SIDE: usize = 240;
+/// The picture the Release planning group set for itself (served from the image below, never fetched).
+const RELEASE_PICTURE_URL: &str =
+    "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-release/views/avatar_fullsize";
 const STAGING_IMAGE_KEY: &str = "demo://staging-dashboard";
 const PENDING_IMAGE_KEY: &str = "demo://pending-screenshot";
 const STAGING_SIZE: (usize, usize) = (960, 540);
@@ -865,6 +868,8 @@ pub fn seed(store: &Store) {
             last_message_sender_id: demo.preview.map(|(id, _, _)| id.to_owned()),
             last_message_sender_name: demo.preview.map(|(_, name, _)| name.to_owned()),
             last_message_deleted: demo.deleted,
+            picture_url: (demo.id == RELEASE_CHAT).then(|| RELEASE_PICTURE_URL.to_owned()),
+            picture_known: true,
             ..Default::default()
         })
         .collect();
@@ -1069,6 +1074,10 @@ pub fn seed_directory(state: &mut AppState) {
     directory.set_avatar(MARA_ID, photo(&MARA));
     directory.set_avatar(PRIYA_ID, photo(&PRIYA));
     directory.set_avatar(TOBIAS_ID, photo(&TOBIAS));
+    directory.set_avatar(
+        &teams_core::chat_picture_key(RELEASE_PICTURE_URL),
+        crate::data::avatar_state_from("image/png", release_picture_png(), false),
+    );
     for (user_id, kind) in [
         (MARA_ID, PresenceKind::Available),
         (JONAS_ID, PresenceKind::Busy),
@@ -2487,6 +2496,30 @@ fn encode_png(palette: &Palette) -> Vec<u8> {
             palette.shirt
         } else {
             palette.background
+        }
+    })
+}
+
+/// A rocket over a dusk sky, the kind of picture a team sets on its group chat.
+fn release_picture_png() -> Vec<u8> {
+    let scale = PHOTO_SIZE as f32 / DEMO_PHOTO_SIDE as f32;
+    encode_rgb(DEMO_PHOTO_SIDE, DEMO_PHOTO_SIDE, |column, row| {
+        let (x, y) = ((column as f32 + 0.5) * scale, (row as f32 + 0.5) * scale);
+        let body = (x - 24.).abs() < 4. && (14.0..34.).contains(&y);
+        let nose = y < 14. && y > 8. && (x - 24.).abs() < (y - 8.) * 4. / 6.;
+        let fins = (30.0..36.).contains(&y) && (x - 24.).abs() < 4. + (y - 30.);
+        let flame = (34.0..40.).contains(&y) && (x - 24.).abs() < (40. - y) / 2.;
+        if body || nose || fins {
+            [0xf5, 0xf5, 0xf4]
+        } else if flame {
+            [0xfb, 0xbf, 0x24]
+        } else {
+            let t = y / PHOTO_SIZE as f32;
+            [
+                (0x1e as f32 + t * (0xc2 - 0x1e) as f32) as u8,
+                (0x1b as f32 + t * (0x41 - 0x1b) as f32) as u8,
+                (0x4b as f32 + t * (0x0c - 0x4b) as f32) as u8,
+            ]
         }
     })
 }

@@ -842,6 +842,16 @@ impl Remote for Handle {
         if url.contains("broken") {
             return unsupported();
         }
+        if url.ends_with("/views/avatar_fullsize") {
+            let mut bytes = Vec::new();
+            image::RgbImage::new(4, 4)
+                .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+                .unwrap();
+            return Ok(Photo {
+                bytes,
+                content_type: "image/png".to_owned(),
+            });
+        }
         let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
         bytes.extend([
             0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 0, 40, 0, 0, 0, 20,
