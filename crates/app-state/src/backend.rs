@@ -582,6 +582,9 @@ async fn realtime_loop(
                     let _ = events.send(BackendEvent::Connection(
                         ConnectionState::UnsupportedAccount,
                     ));
+                    // Persist personal context so the next process starts teams.live.com.
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
                     // The work path cannot recover while this account stays signed in.
                     std::future::pending::<()>().await;
                 }
