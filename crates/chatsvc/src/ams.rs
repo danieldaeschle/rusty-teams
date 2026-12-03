@@ -13,11 +13,16 @@ const UPLOAD_BODY: &str = concat!(
     include_str!("../assets/skype_token.js"),
     include_str!("../assets/ams_upload.js")
 );
+const GROUP_PICTURE_BODY: &str = concat!(
+    include_str!("../assets/skype_token.js"),
+    include_str!("../assets/ams_group_picture.js")
+);
 const DOWNLOAD_BODY: &str = concat!(
     include_str!("../assets/skype_token.js"),
     include_str!("../assets/ams_download.js")
 );
 const FULL_SIZE_VIEW: &str = "/views/imgpsh_fullsize";
+const GROUP_PICTURE_VIEW: &str = "/views/avatar_fullsize";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmsImage {
@@ -29,7 +34,12 @@ pub fn full_size_url(object_id: &str) -> String {
     format!("{AMS_BASE}v1/objects/{object_id}{FULL_SIZE_VIEW}")
 }
 
-fn uploaded_image(body: &Value) -> Result<AmsImage> {
+/// The view a group chat's `picture` thread property points at.
+pub fn group_picture_url(object_id: &str) -> String {
+    format!("{AMS_BASE}v1/objects/{object_id}{GROUP_PICTURE_VIEW}")
+}
+
+fn uploaded_object_id(body: &Value) -> Result<String> {
     let object_id = body
         .get("id")
         .and_then(Value::as_str)
@@ -40,9 +50,22 @@ fn uploaded_image(body: &Value) -> Result<AmsImage> {
                     .all(|character| character.is_ascii_alphanumeric() || character == '-')
         })
         .ok_or_else(|| Error::UnexpectedAnswer("ams upload has no object id".into()))?;
+    Ok(object_id.to_owned())
+}
+
+fn uploaded_image(body: &Value) -> Result<AmsImage> {
+    let object_id = uploaded_object_id(body)?;
     Ok(AmsImage {
-        object_id: object_id.to_owned(),
-        url: full_size_url(object_id),
+        url: full_size_url(&object_id),
+        object_id,
+    })
+}
+
+fn uploaded_group_picture(body: &Value) -> Result<AmsImage> {
+    let object_id = uploaded_object_id(body)?;
+    Ok(AmsImage {
+        url: group_picture_url(&object_id),
+        object_id,
     })
 }
 
@@ -85,6 +108,31 @@ impl Ams {
         uploaded_image(&answer.body)
     }
 
+    /// Teams' group chat picture: one `avatar/group` object readable by the chat's members, the picture
+    /// uploaded as its `avatar` content; AMS makes the views from it (`avatar_fullsize` and
+    /// `avatar_fullsize_transparent`; those two take no upload). Answers the `avatar_fullsize` view the
+    /// chat's `picture` property is set to.
+    pub async fn upload_group_picture(&self, thread_id: &str, jpeg: &[u8]) -> Result<AmsImage> {
+        let arguments = json!({
+            "base": AMS_BASE,
+            "conversationId": thread_id,
+            "jpeg": STANDARD.encode(jpeg),
+        });
+        let answer = self
+            .session
+            .run_with_token(
+                App::Teams,
+                &Scope::new(CSA_RESOURCE, CSA_SCOPE),
+                GROUP_PICTURE_BODY,
+                &arguments,
+                false,
+            )
+            .await?;
+        let answer = skype_fetch_answer(answer);
+        ensure_success(&answer)?;
+        uploaded_group_picture(&answer.body)
+    }
+
     /// Reads an AMS image view such as `.../v1/objects/{id}/views/imgo` with the Skype token.
     pub async fn download_image(&self, url: &str) -> Result<LinkImage> {
         let Some(url) = trusted_ams_image_url(url) else {
@@ -122,5 +170,24 @@ mod tests {
         );
         assert!(uploaded_image(&json!({"id": "../x"})).is_err());
         assert!(uploaded_image(&json!({})).is_err());
+    }
+
+    #[test]
+    fn an_uploaded_group_picture_becomes_its_avatar_view() {
+        let picture = uploaded_group_picture(&json!({"id": "0-weu-d4-abc123"})).unwrap();
+        assert_eq!(
+            picture.url,
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d4-abc123/views/avatar_fullsize"
+        );
+        assert!(crate::is_ams_object_url(&picture.url));
+        assert!(uploaded_group_picture(&json!({"id": "a/b"})).is_err());
+    }
+
+    #[test]
+    fn the_group_picture_upload_creates_an_avatar_object_with_its_avatar_content() {
+        assert!(GROUP_PICTURE_BODY.contains("type: 'avatar/group'"));
+        assert!(GROUP_PICTURE_BODY.contains("permissions: {[args.conversationId]: ['read']}"));
+        assert!(GROUP_PICTURE_BODY.contains("'/content/avatar'"));
+        assert!(GROUP_PICTURE_BODY.contains("atob(args.jpeg)"));
     }
 }

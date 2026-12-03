@@ -9,7 +9,7 @@ use crate::store::{Store, json_ids};
 use crate::time::{optional_from_millis, optional_to_millis, to_millis};
 
 const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, last_read_at, unread, \
-     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at";
+     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url";
 
 impl Store {
     pub fn upsert_chats(&self, chats: &[ChatRecord]) -> Result<()> {
@@ -18,8 +18,8 @@ impl Store {
         {
             let mut upsert = transaction.prepare_cached(
                 "INSERT INTO chats (id, kind, title, member_summary, last_message_at, last_read_at, unread,
-                    last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14)
+                    last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture_url)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16)
                  ON CONFLICT (id) DO UPDATE SET
                     kind = excluded.kind,
                     title = CASE WHEN excluded.title IN ('(only you)', 'Unknown User') AND chats.title NOT IN ('', '?', '(only you)', 'Unknown User')
@@ -41,7 +41,8 @@ impl Store {
                     last_message_sender_id = CASE WHEN ?13 THEN chats.last_message_sender_id ELSE excluded.last_message_sender_id END,
                     last_message_sender_name = CASE WHEN ?13 THEN chats.last_message_sender_name ELSE excluded.last_message_sender_name END,
                     last_message_deleted = CASE WHEN ?13 THEN chats.last_message_deleted ELSE excluded.last_message_deleted END,
-                    preview_at = CASE WHEN ?13 THEN chats.preview_at ELSE excluded.preview_at END",
+                    preview_at = CASE WHEN ?13 THEN chats.preview_at ELSE excluded.preview_at END,
+                    picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END",
             )?;
             let mut clear_members =
                 transaction.prepare_cached("DELETE FROM chat_members WHERE chat_id = ?1")?;
@@ -65,6 +66,8 @@ impl Store {
                     chat.keeps_stored_preview,
                     optional_to_millis(chat.preview_at),
                     chat.without_last_message,
+                    chat.picture_url,
+                    chat.picture_known,
                 ])?;
                 clear_members.execute([&chat.id])?;
                 for (position, member) in chat.members.iter().enumerate() {
@@ -234,6 +237,8 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         last_message_deleted: row.get(10)?,
         muted: row.get(11)?,
         preview_at: optional_from_millis(row.get(12)?),
+        picture_url: row.get(13)?,
+        picture_known: false,
         last_event_system: false,
         keeps_stored_preview: false,
         without_last_message: false,

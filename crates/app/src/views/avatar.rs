@@ -107,6 +107,11 @@ fn photo_disc(photo: &Arc<AvatarPhoto>, size: f32, radius: f32) -> AnyElement {
     .into_any_element()
 }
 
+/// A round picture that is not anyone's avatar yet, such as a group picture chosen but not saved.
+pub fn photo_avatar(photo: &Arc<AvatarPhoto>, size: f32) -> AnyElement {
+    photo_disc(photo, size, size / 2.)
+}
+
 pub fn person_avatar(
     directory: &Directory,
     user_id: Option<&str>,

@@ -70,6 +70,12 @@ pub fn is_ams_image_url(url: &str) -> bool {
     trusted_ams_image_url(url).is_some()
 }
 
+/// An AMS object view on the chat service hosts (`*.asm.skype.com` or `*.asyncgw.teams.microsoft.com`), such as a group chat's picture.
+pub fn is_ams_object_url(url: &str) -> bool {
+    trusted_https_url(url, &AMS_OBJECT_HOSTS)
+        .is_some_and(|parsed| parsed.path().starts_with(OBJECTS_PATH))
+}
+
 pub fn trusted_ams_image_url(url: &str) -> Option<Url> {
     trusted_https_url(url, &AMS_HOSTS).filter(|parsed| parsed.path().starts_with(OBJECTS_PATH))
 }

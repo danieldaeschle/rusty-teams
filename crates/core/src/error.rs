@@ -18,6 +18,8 @@ pub enum Error {
     Unsupported(&'static str),
     #[error("banner image: {0}")]
     BannerImage(&'static str),
+    #[error("{0}")]
+    ChatPicture(&'static str),
     /// The post is out; only its banner card could not be set.
     #[error("posted without the banner")]
     PostedWithoutBanner,
