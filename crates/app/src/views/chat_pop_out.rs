@@ -9,6 +9,7 @@ use super::image_viewer_host::ImageViewerHost;
 use super::shell::AppShell;
 use crate::app_state::{AppState, Selection, selection_title};
 use crate::theme;
+use crate::window_corners::WindowCorners as _;
 
 pub const POP_OUT_CHAT_LABEL: &str = "Pop out chat";
 pub const POP_IN_TOOLTIP: &str = "Pop in back to the main window";
@@ -57,7 +58,7 @@ impl ChatPopOutView {
 }
 
 impl Render for ChatPopOutView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .id("chat-pop-out")
             .track_focus(&self.focus)
@@ -65,6 +66,7 @@ impl Render for ChatPopOutView {
             .size_full()
             .p(px(ISLAND_GAP))
             .bg(theme::background())
+            .window_corners(window, cx)
             .child(hosted_conversation(self.conversation.clone(), cx))
             .child(self.image_viewer.clone())
     }

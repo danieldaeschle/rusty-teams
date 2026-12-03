@@ -52,6 +52,7 @@ use crate::sidebar_model::Step;
 use crate::theme;
 use crate::updater::{self, IdleInputs, UpdateStatus};
 use crate::user_activity::{self, UserInput};
+use crate::window_corners::WindowCorners as _;
 use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -1019,7 +1020,7 @@ impl AppShell {
 }
 
 impl AppShell {
-    fn render_splash(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_splash(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let phase = if self.splash.is_up() {
             let opening = self.conversation.read(cx).opening_title();
             let state = self.state.read(cx);
@@ -1076,7 +1077,8 @@ impl AppShell {
                     }))
                     .into_any_element()
             });
-        self.splash.render(&phase, way_home, cx)
+        let corners = gpui_kit::component::window_corner_radii(window, cx);
+        self.splash.render(&phase, way_home, corners, cx)
     }
 
     fn islands(
@@ -1183,7 +1185,7 @@ impl Render for AppShell {
         let calendar_tab = self.sidebar.read(cx).tab() == SidebarTab::Calendar;
         let chats_tab = self.sidebar.read(cx).tab() == SidebarTab::Chats;
         let calls_tab = self.sidebar.read(cx).tab() == SidebarTab::Calls;
-        let splash = self.render_splash(cx);
+        let splash = self.render_splash(window, cx);
         let calendar_open = calendar_tab;
         let calls_open = calls_tab;
         let show_sidebar = !calendar_open && !calls_open;
@@ -1447,6 +1449,7 @@ impl Render for AppShell {
             .relative()
             .size_full()
             .bg(theme::background())
+            .window_corners(window, cx)
             .text_color(theme::text())
             .text_size(px(14.))
             .child(crate::frame_log::probe("first"))
@@ -1474,7 +1477,7 @@ impl Render for AppShell {
             .children(splash)
             .children(self.image_viewer.clone())
             .children(self.switcher.clone())
-            .children(render_task_dialog(self.state.read(cx), cx))
+            .children(render_task_dialog(self.state.read(cx), window, cx))
             .children(self.forward_dialog.clone())
             .children(self.status_dialog.clone())
             .children(self.calendar_event_peek.clone())

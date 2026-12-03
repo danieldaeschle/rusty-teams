@@ -13,6 +13,7 @@ use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::shared_tab::{entry_badge, modified_text};
 use crate::views::widgets::symbol;
+use crate::window_corners::WindowCorners as _;
 
 pub const CLOUD_PICKER_TAG: &str = "composer/cloud-picker";
 pub const ATTACH_CLOUD_LABEL: &str = "Attach cloud files";
@@ -656,6 +657,7 @@ impl Render for CloudPicker {
             anchored().position(point(px(0.), px(0.))).child(
                 div()
                     .id("cloud-picker-backdrop")
+                    .window_corners(window, cx)
                     .track_focus(&self.focus_handle)
                     .w(viewport.width)
                     .h(viewport.height)

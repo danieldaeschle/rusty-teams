@@ -17,6 +17,7 @@ use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::own_status::{NOTE_DURATIONS, NOTE_LIMIT, NoteDuration, clamp_note};
 use crate::theme::{self, ElevatedSurface as _};
+use crate::window_corners::WindowCorners as _;
 
 const CARD_WIDTH: f32 = 440.;
 const CARD_RADIUS: f32 = 10.;
@@ -236,7 +237,7 @@ impl StatusMessageDialog {
 }
 
 impl Render for StatusMessageDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let enabled = can_finish(self.length);
         div()
             .id("status-message-layer")
@@ -250,6 +251,7 @@ impl Render for StatusMessageDialog {
             .child(
                 div()
                     .id("status-message-backdrop")
+                    .window_corners(window, cx)
                     .absolute()
                     .top_0()
                     .left_0()
