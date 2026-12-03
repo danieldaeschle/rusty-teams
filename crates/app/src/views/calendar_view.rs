@@ -1135,7 +1135,7 @@ fn load_notices(
     rows
 }
 
-fn event_menu(
+pub(super) fn event_menu(
     menu: PopupMenu,
     state: &Entity<AppState>,
     event: &CalendarEvent,
@@ -1336,6 +1336,7 @@ impl Render for CalendarView {
                                 today,
                                 offset,
                                 layout.weekdays(),
+                                send_response,
                             ))
                         } else {
                             calendar
