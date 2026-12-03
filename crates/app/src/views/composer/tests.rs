@@ -1830,6 +1830,7 @@ two https://c.d"
                         message_id: "m1".into(),
                         excerpt: "old".into(),
                         scheduled: None,
+                        post: false,
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -1856,6 +1857,59 @@ two https://c.d"
             assert_eq!(composer.tray.items().len(), 1);
             assert!(composer.can_send(cx));
             assert_eq!(composer.outgoing(cx).unwrap().text(), "half reply");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn editing_a_post_shows_and_saves_its_subject(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::InputState;
+
+        use super::super::{EditPreview, Outgoing};
+
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            let subject = cx.new(|cx| InputState::new(window, cx));
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-channel", window, cx);
+                composer.set_post_layout(Some(subject), cx);
+                composer.set_post_subject("Draft subject", window, cx);
+                let draft = Outgoing {
+                    banner: None,
+                    draft: teams_core::Draft::plain("old body"),
+                    subject: Some("Release plan".into()),
+                    mentions: Vec::new(),
+                    link_preview: None,
+                    reply: None,
+                    edit: Some(EditPreview {
+                        message_id: "m1".into(),
+                        excerpt: "old body".into(),
+                        scheduled: None,
+                        post: true,
+                    }),
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    importance: Default::default(),
+                };
+                composer.begin_edit(draft, window, cx);
+            });
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let composer = composer.read(cx);
+            assert!(composer.post_layout());
+            let outgoing = composer.outgoing(cx).unwrap();
+            assert_eq!(outgoing.subject.as_deref(), Some("Release plan"));
+        });
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| composer.cancel_edit(window, cx));
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let composer = composer.read(cx);
+            assert_eq!(
+                composer.post_subject_text(cx).as_deref(),
+                Some("Draft subject")
+            );
         });
     }
 

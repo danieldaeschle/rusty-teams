@@ -172,12 +172,14 @@ pub trait Remote {
     async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()>;
     async fn set_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()>;
     async fn unset_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()>;
+    /// `subject` replaces the post subject, an empty one removes it; `None` sends none.
     async fn edit_message(
         &self,
         target: &MessageTarget,
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        subject: Option<&str>,
     ) -> Result<()>;
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
@@ -968,12 +970,19 @@ impl Remote for Graph {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        subject: Option<&str>,
     ) -> Result<()> {
         match chatsvc_conversation(target) {
             Some(conversation) if mentions.is_empty() => {
                 let html = format!("{}{html}{}", extras.kept_html(), extras.files_html());
                 Ok(Messages::new(self.session())
-                    .edit_message(&conversation, target.message_id(), &html)
+                    .edit_message_with_mentions(
+                        &conversation,
+                        target.message_id(),
+                        &html,
+                        None,
+                        subject,
+                    )
                     .await?)
             }
             Some(conversation) => {
@@ -981,7 +990,9 @@ impl Remote for Graph {
                     if matches!(conversation, ConversationRef::Chat { .. }) {
                         return Err(Error::Unsupported("editing in a team or tag mention"));
                     }
-                    return Ok(Graph::edit_message(self, target, html, mentions, extras).await?);
+                    return Ok(
+                        Graph::edit_message(self, target, html, mentions, extras, subject).await?,
+                    );
                 };
                 let html = format!(
                     "{}{}{}",
@@ -995,10 +1006,11 @@ impl Remote for Graph {
                         target.message_id(),
                         &html,
                         Some(&serde_json::Value::Array(entries).to_string()),
+                        subject,
                     )
                     .await?)
             }
-            None => Ok(Graph::edit_message(self, target, html, mentions, extras).await?),
+            None => Ok(Graph::edit_message(self, target, html, mentions, extras, subject).await?),
         }
     }
 

@@ -174,7 +174,7 @@ impl Composer {
         )
     }
     pub(super) fn render_edit_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let edit = self.editing.as_ref()?;
+        let edit = self.editing.as_ref().filter(|_| !self.post_layout())?;
         Some(
             h_flex()
                 .w_full()

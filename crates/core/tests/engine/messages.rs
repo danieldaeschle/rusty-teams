@@ -498,6 +498,53 @@ async fn channel_posts_and_replies_can_be_reacted_edited_and_deleted() {
     assert!(engine.set_reaction("unknown", "m1", "like").await.is_err());
 }
 #[tokio::test]
+async fn editing_a_post_keeps_or_replaces_its_subject() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let mut root = engine
+        .open_conversation(CHANNEL)
+        .unwrap()
+        .into_iter()
+        .find(|record| record.message_id == "m0030")
+        .unwrap();
+    root.subject = Some("Release plan".to_owned());
+    engine.store().upsert_messages(&[root.clone()]).unwrap();
+
+    engine.edit_message(CHANNEL, "m0030", "body").await.unwrap();
+    engine.store().upsert_messages(&[root.clone()]).unwrap();
+    engine
+        .edit_post_html(CHANNEL, "m0030", "<p>body</p>", &[], Some(" New plan "))
+        .await
+        .unwrap();
+    engine.store().upsert_messages(&[root.clone()]).unwrap();
+    engine
+        .edit_post_html(CHANNEL, "m0030", "<p>body</p>", &[], Some(""))
+        .await
+        .unwrap();
+    let reply_id = engine
+        .open_conversation(CHANNEL)
+        .unwrap()
+        .into_iter()
+        .find(|record| record.reply_to_id.is_some())
+        .unwrap()
+        .message_id;
+    engine
+        .edit_post_html(CHANNEL, &reply_id, "<p>body</p>", &[], Some(""))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *fake.subjects_sent.lock().unwrap(),
+        [
+            Some("Release plan".to_owned()),
+            Some("New plan".to_owned()),
+            Some(String::new()),
+            None,
+        ]
+    );
+}
+#[tokio::test]
 async fn channel_messages_of_mine_are_editable_and_deletable() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;

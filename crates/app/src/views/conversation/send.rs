@@ -536,15 +536,17 @@ impl ConversationView {
         let Some(record) = self.own_record(message_id, cx) else {
             return;
         };
-        let edit = EditPreview {
-            message_id: record.message_id.clone(),
-            excerpt: reply_excerpt(&record),
-            scheduled: None,
-        };
         let in_chat = matches!(
             self.current.as_ref().map(|current| &current.selection),
             Some(Selection::Chat(_))
         );
+        let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
+        let edit = EditPreview {
+            message_id: record.message_id.clone(),
+            excerpt: reply_excerpt(&record),
+            scheduled: None,
+            post,
+        };
         let mentions = if in_chat {
             teams_core::user_mention_inputs(&record)
         } else {
@@ -553,7 +555,7 @@ impl ConversationView {
         let draft = Outgoing {
             banner: None,
             draft: message_draft(&record),
-            subject: None,
+            subject: record.subject.clone().filter(|_| post),
             mentions,
             reply: None,
             edit: Some(edit),
@@ -598,10 +600,16 @@ impl ConversationView {
         };
         let state = self.app.read(cx);
         let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
+        let subject = edit
+            .post
+            .then(|| outgoing.subject.clone().unwrap_or_default());
         if mode.demo {
             if let Some(mut record) = self.own_record(&edit.message_id, cx) {
                 record.body_html = outgoing.html();
                 record.edited_at = Some(Utc::now());
+                if let Some(subject) = &subject {
+                    record.subject = Some(subject.clone()).filter(|subject| !subject.is_empty());
+                }
                 let _ = store.upsert_messages(std::slice::from_ref(&record));
                 self.rebuild(false, cx);
             }
@@ -619,6 +627,9 @@ impl ConversationView {
         if let Some(mut record) = original.clone() {
             record.body_html = outgoing.html();
             record.edited_at = Some(Utc::now());
+            if let Some(subject) = &subject {
+                record.subject = Some(subject.clone()).filter(|subject| !subject.is_empty());
+            }
             let _ = store.upsert_messages(std::slice::from_ref(&record));
         }
         let message_id = edit.message_id.clone();
@@ -628,11 +639,12 @@ impl ConversationView {
         let edited_conversation = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .edit_message_html(
+                .edit_post_html(
                     &conversation_id,
                     &edit.message_id,
                     &sent.html(),
                     &sent.mentions,
+                    subject.as_deref(),
                 )
                 .await
         });

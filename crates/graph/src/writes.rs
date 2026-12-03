@@ -69,18 +69,28 @@ impl Graph {
         .await
     }
 
+    /// `subject` replaces the post subject, an empty one removes it; `None` leaves it as it is.
     pub async fn edit_message(
         &self,
         target: &MessageTarget,
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        subject: Option<&str>,
     ) -> Result<()> {
+        let mut body = message_body(html, mentions, extras);
+        if let Some(subject) = subject {
+            body["subject"] = if subject.is_empty() {
+                Value::Null
+            } else {
+                json!(subject)
+            };
+        }
         self.write(
             Method::Patch,
             &target.url(),
             target.write_scope(),
-            Some(message_body(html, mentions, extras)),
+            Some(body),
         )
         .await
     }
