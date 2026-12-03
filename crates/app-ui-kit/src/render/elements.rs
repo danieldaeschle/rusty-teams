@@ -476,6 +476,62 @@ fn code_font(cx: &App) -> SharedString {
 const KEYCAP: char = '\u{20e3}';
 const VARIATION_SELECTOR: char = '\u{fe0f}';
 
+/// Every emoji in the text that shows as a picture: keycaps, flags and the rest. The caller
+/// drops those Teams draws with its own picture. The others take the app's color emoji font;
+/// a fallback face such as an installed Segoe UI Emoji (COLR) would draw without color.
+pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let mut ranges = keycap_ranges(text);
+    if !text.is_ascii() {
+        let glyphs: Vec<_> = text
+            .grapheme_indices(true)
+            .filter(|(_, grapheme)| {
+                is_flag(grapheme)
+                    || (grapheme
+                        .chars()
+                        .next()
+                        .is_some_and(|first| emoji_starts().contains(&first))
+                        && app_base::emoticons::shows_as_emoji(grapheme))
+            })
+            .map(|(start, grapheme)| start..start + grapheme.len())
+            .filter(|range| !ranges.iter().any(|keycap| keycap.start == range.start))
+            .collect();
+        ranges.extend(glyphs);
+    }
+    ranges.sort_by_key(|range| range.start);
+    ranges
+}
+
+/// The first code point of every emoji in the picker's index (emojibase). ✓, ★ and other
+/// symbols that are not emoji are left out, so they keep the text font.
+fn emoji_starts() -> &'static std::collections::HashSet<char> {
+    static STARTS: std::sync::LazyLock<std::collections::HashSet<char>> =
+        std::sync::LazyLock::new(|| {
+            include_str!("../../../app/assets/emoji/emoji.tsv")
+                .lines()
+                .filter_map(|line| line.chars().next())
+                .collect()
+        });
+    &STARTS
+}
+
+/// A pair of regional indicators (🇮🇹) or a black flag with tag characters (🏴󠁧󠁢󠁳󠁣󠁴󠁿).
+fn is_flag(grapheme: &str) -> bool {
+    const REGIONAL: std::ops::RangeInclusive<char> = '\u{1f1e6}'..='\u{1f1ff}';
+    const TAGS: std::ops::RangeInclusive<char> = '\u{e0020}'..='\u{e007f}';
+    let mut characters = grapheme.chars();
+    match characters.next() {
+        Some(first) if REGIONAL.contains(&first) => characters
+            .next()
+            .is_some_and(|second| REGIONAL.contains(&second)),
+        Some('\u{1f3f4}') => {
+            let rest: Vec<char> = characters.collect();
+            !rest.is_empty() && rest.iter().all(|character| TAGS.contains(character))
+        }
+        _ => false,
+    }
+}
+
 /// Font fallback maps the keycap base digit to the text font and leaves the combining keycap as a box.
 pub fn keycap_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
@@ -536,15 +592,31 @@ pub fn split_highlights(
 fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement {
     let mono = code_font(cx);
     let emoji_family = SharedString::from(theme::EMOJI_FONT_FAMILY);
+    let keycaps = keycap_ranges(&inline.text);
+    // Emoji drawn as glyphs: not under a Teams picture, and not in inline code, which keeps its
+    // monospace font (keycaps there as before).
+    let glyphs: Vec<_> = emoji_glyph_ranges(&inline.text)
+        .into_iter()
+        .filter(|range| {
+            inline.segments.iter().all(|segment| {
+                let pictured = segment.emoji.is_some() && segment.range == *range;
+                let in_code = segment.style.code
+                    && segment.range.start <= range.start
+                    && range.end <= segment.range.end
+                    && !keycaps.contains(range);
+                !pictured && !in_code
+            })
+        })
+        .collect();
     let mut font_overrides: Vec<_> = inline
         .segments
         .iter()
         .filter(|segment| segment.style.code)
         .map(|segment| (segment.range.clone(), mono.clone()))
         .chain(
-            keycap_ranges(&inline.text)
-                .into_iter()
-                .map(|range| (range, emoji_family.clone())),
+            glyphs
+                .iter()
+                .map(|range| (range.clone(), emoji_family.clone())),
         )
         .chain(
             inline
@@ -555,7 +627,6 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
         )
         .collect();
     font_overrides.sort_by_key(|(range, _)| range.start);
-    let keycaps = keycap_ranges(&inline.text);
     let inline_images: Vec<_> = inline
         .emoji()
         .into_iter()
@@ -629,7 +700,7 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             SelectableRichText::new(
                 ElementId::Name(id.into()),
                 inline.text.clone(),
-                split_highlights(highlights, &keycaps, inline.text.len()),
+                split_highlights(highlights, &glyphs, inline.text.len()),
             )
             .links(inline.links())
             .font_overrides(font_overrides)
@@ -771,7 +842,31 @@ fn luminance(color: Rgba) -> f32 {
 mod tests {
     use gpui_kit::{Rgba, rgb};
 
-    use super::{MIN_CONTRAST, contrast, keycap_ranges, readable, split_highlights};
+    use super::{
+        MIN_CONTRAST, contrast, emoji_glyph_ranges, keycap_ranges, readable, split_highlights,
+    };
+
+    #[test]
+    fn emoji_drawn_as_glyphs_get_the_emoji_font_and_text_symbols_do_not() {
+        // ©, ✓, ★, ● and a bare ❤ are text; the rest show as emoji.
+        let text = "ciao \u{1f600} \u{a9} 1\u{fe0f}\u{20e3} \u{1f44d}\u{1f3fd} \u{1f1ee}\u{1f1f9} \
+                    \u{2713} \u{2605} \u{25cf} \u{2764} \u{1f468}\u{200d}\u{1f4bb} ok";
+        let found: Vec<&str> = emoji_glyph_ranges(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "\u{1f600}",
+                "1\u{fe0f}\u{20e3}",
+                "\u{1f44d}\u{1f3fd}",
+                "\u{1f1ee}\u{1f1f9}",
+                "\u{1f468}\u{200d}\u{1f4bb}"
+            ]
+        );
+        assert!(emoji_glyph_ranges("plain text").is_empty());
+    }
     use app_base::theme;
     use gpui_kit::{FontWeight, HighlightStyle};
 
