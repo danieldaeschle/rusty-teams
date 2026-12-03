@@ -15,7 +15,7 @@ impl AppState {
 
     /// A guest org has no calendar for the account, like in Teams.
     pub fn calendar_available(&self) -> bool {
-        self.orgs.active_guest().is_none()
+        self.orgs.active_guest().is_none() && self.mode.capabilities().calendar()
     }
 
     /// Orgs to offer in the account menu; a single org needs no switcher, like Teams.

@@ -1890,6 +1890,22 @@ auth:
   sign_in:
     en: Sign in
     de: Anmelden
+  email_prompt:
+    title:
+      en: Sign in to Teams
+      de: Bei Teams anmelden
+    hint:
+      en: Enter your email so Rusty Teams can open the right sign-in page for work/school or personal accounts.
+      de: Gib deine E-Mail-Adresse ein, damit Rusty Teams die richtige Anmeldeseite für Arbeits-, Schul- oder private Konten öffnet.
+    placeholder:
+      en: name@example.com
+      de: name@beispiel.ch
+    continue:
+      en: Continue
+      de: Weiter
+    checking:
+      en: Checking…
+      de: Wird geprüft…
   splash:
     starting:
       en: Starting Rusty Teams
@@ -2005,6 +2021,9 @@ status_menu:
   clear_work_location:
     en: Clear work location
     de: Arbeitsort löschen
+  switch_account:
+    en: Switch account
+    de: Konto wechseln
 sidebar:
   pinned:
     en: Pinned

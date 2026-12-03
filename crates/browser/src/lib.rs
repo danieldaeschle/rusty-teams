@@ -25,5 +25,5 @@ pub use launch::{
     user_agent,
 };
 pub use sign_in_choice::{InstalledBrowser, SignInBrowser, automatic_browser, installed_browsers};
-pub use targets::{APPS, App, LoginState, Mode, Tab};
+pub use targets::{APPS, App, LoginState, Mode, PERSONAL_APPS, Tab};
 pub use watchdog::{BrowserEvent, Watchdog, WatchdogConfig};
