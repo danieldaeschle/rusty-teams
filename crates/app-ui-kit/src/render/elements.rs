@@ -700,14 +700,50 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             SelectableRichText::new(
                 ElementId::Name(id.into()),
                 inline.text.clone(),
-                split_highlights(highlights, &glyphs, inline.text.len()),
+                hide_ranges(
+                    split_highlights(highlights, &glyphs, inline.text.len()),
+                    &glyphs,
+                    theme::text(),
+                ),
             )
             .links(inline.links())
             .font_overrides(font_overrides)
             .pills(pills)
-            .inline_images(inline_images),
+            .inline_images(inline_images)
+            .emoji_glyphs(glyphs),
         )
         .into_any_element()
+}
+
+/// Makes the text under `ranges` transparent: those emoji are drawn again at picture size.
+/// `highlights` covers the whole text, cut at the ranges' edges, as `split_highlights` gives it.
+/// An underline or strikethrough that took the text color keeps it (`text` when unset).
+fn hide_ranges(
+    highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    ranges: &[std::ops::Range<usize>],
+    text: Hsla,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let hidden = |range: &std::ops::Range<usize>| {
+        ranges
+            .iter()
+            .any(|glyph| glyph.start <= range.start && range.end <= glyph.end)
+    };
+    highlights
+        .into_iter()
+        .map(|(range, mut style)| {
+            if hidden(&range) {
+                let shown = style.color.unwrap_or(text);
+                if let Some(underline) = style.underline.as_mut() {
+                    underline.color.get_or_insert(shown);
+                }
+                if let Some(strikethrough) = style.strikethrough.as_mut() {
+                    strikethrough.color.get_or_insert(shown);
+                }
+                style.color = Some(transparent_black());
+            }
+            (range, style)
+        })
+        .collect()
 }
 
 fn is_placeholder(inline: &Inline, segment: &super::blocks::Segment) -> bool {
@@ -840,11 +876,39 @@ fn luminance(color: Rgba) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Rgba, rgb};
+    use gpui_kit::{Rgba, rgb, transparent_black};
 
     use super::{
-        MIN_CONTRAST, contrast, emoji_glyph_ranges, keycap_ranges, readable, split_highlights,
+        MIN_CONTRAST, contrast, emoji_glyph_ranges, hide_ranges, keycap_ranges, readable,
+        split_highlights,
     };
+
+    #[test]
+    fn emoji_drawn_again_are_hidden_in_the_text_and_nothing_else() {
+        let bold = HighlightStyle {
+            font_weight: Some(FontWeight::BOLD),
+            ..Default::default()
+        };
+        let text = "hi 😀 there";
+        let glyphs = [3..7];
+        let hidden = hide_ranges(
+            split_highlights(vec![(0..text.len(), bold)], &glyphs, text.len()),
+            &glyphs,
+            gpui_kit::white(),
+        );
+        let colors: Vec<_> = hidden
+            .iter()
+            .map(|(range, style)| (range.clone(), style.color, style.font_weight))
+            .collect();
+        assert_eq!(
+            colors,
+            vec![
+                (0..3, None, Some(FontWeight::BOLD)),
+                (3..7, Some(transparent_black()), Some(FontWeight::BOLD)),
+                (7..text.len(), None, Some(FontWeight::BOLD)),
+            ]
+        );
+    }
 
     #[test]
     fn emoji_drawn_as_glyphs_get_the_emoji_font_and_text_symbols_do_not() {
