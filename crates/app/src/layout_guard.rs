@@ -1394,10 +1394,11 @@ mod frames {
                     VideoPicture::solid(width, height, 17, 31, 53),
                 );
                 call.pictures.apply(&call.video, cx);
-                assert!(call
-                    .pictures
-                    .live(&VideoKey::Screen, Instant::now())
-                    .is_some());
+                assert!(
+                    call.pictures
+                        .live(&VideoKey::Screen, Instant::now())
+                        .is_some()
+                );
                 cx.notify();
             });
         });
@@ -1419,8 +1420,7 @@ mod frames {
             .expect("synthetic RenderImage reached the stage painter");
         let stage_width = f32::from(stage.size.width);
         let stage_height = f32::from(stage.size.height);
-        let scale = (stage_width / source.0 as f32)
-            .min(stage_height / source.1 as f32);
+        let scale = (stage_width / source.0 as f32).min(stage_height / source.1 as f32);
         let expected_width = source.0 as f32 * scale;
         let expected_height = source.1 as f32 * scale;
         let expected_left = f32::from(stage.origin.x) + (stage_width - expected_width) / 2.;
@@ -1451,8 +1451,10 @@ mod frames {
             app.update(cx, |state, cx| {
                 let mut call = sharing_call();
                 call.share_stage.view.reset();
-                call.video
-                    .publish(VideoKey::Screen, VideoPicture::solid(1920, 1080, 17, 31, 53));
+                call.video.publish(
+                    VideoKey::Screen,
+                    VideoPicture::solid(1920, 1080, 17, 31, 53),
+                );
                 call.pictures.apply(&call.video, cx);
                 state.call = Some(call);
                 cx.notify();
@@ -1461,7 +1463,10 @@ mod frames {
 
         let mut call_visual = call_window_context(&mut main_visual);
         call_visual.simulate_resize(size(px(3440.), px(1440.)));
-        collect(&mut call_visual, Some("shell/islands/main/call-stage/share-content"));
+        collect(
+            &mut call_visual,
+            Some("shell/islands/main/call-stage/share-content"),
+        );
         let (_, fitted_wide) =
             assert_shared_frame_fits(&mut call_visual, (1920, 1080), "wide-short viewport");
 
@@ -1513,7 +1518,11 @@ mod frames {
         );
 
         publish_screen_frame(&mut call_visual, &app, 1080, 1920);
-        assert_shared_frame_fits(&mut call_visual, (1080, 1920), "portrait source on tall stage");
+        assert_shared_frame_fits(
+            &mut call_visual,
+            (1080, 1920),
+            "portrait source on tall stage",
+        );
         call_visual.simulate_resize(size(px(1280.), px(720.)));
         assert_shared_frame_fits(
             &mut call_visual,

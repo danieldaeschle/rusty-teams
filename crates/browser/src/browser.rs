@@ -86,6 +86,10 @@ struct Inner {
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
     /// Whether the browser on the port runs this profile, kept while the port keeps answering.
     owner: std::sync::Mutex<Option<bool>>,
+    /// Counts the app's launches of the browser, so watchers reconnect at once.
+    launches: tokio::sync::watch::Sender<u64>,
+    /// The user name of the account the app is signed in as, once it knows it.
+    login_hint: std::sync::OnceLock<Box<dyn Fn() -> Option<String> + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -109,6 +113,26 @@ fn remove_mcas_marker(marker: &std::path::Path) -> std::io::Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
+}
+
+/// The Teams start URLs among `urls` with `login_hint` added; the others unchanged.
+fn with_login_hint(urls: Vec<String>, hint: Option<&str>) -> Vec<String> {
+    let Some(hint) = hint.map(str::trim).filter(|hint| hint.contains('@')) else {
+        return urls;
+    };
+    let teams = [App::Teams.start_url(false), App::Teams.start_url(true)];
+    urls.into_iter()
+        .map(|start| {
+            let is_teams = teams.iter().any(|teams| start.starts_with(teams));
+            match url::Url::parse(&start) {
+                Ok(mut url) if is_teams => {
+                    url.query_pairs_mut().append_pair("login_hint", hint);
+                    url.into()
+                }
+                _ => start,
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn start_urls(mcas: bool) -> Vec<String> {
@@ -187,12 +211,21 @@ impl Browser {
                 mcas,
                 other_wait: std::sync::Mutex::new(None),
                 owner: std::sync::Mutex::new(None),
+                launches: tokio::sync::watch::Sender::new(0),
+                login_hint: std::sync::OnceLock::new(),
             }),
         }
     }
 
     pub fn config(&self) -> &Config {
         &self.inner.config
+    }
+
+    /// Where to read the user name of the account the app is signed in as. Teams passes a
+    /// `login_hint` of its start URL on to its sign-in, so a sign-in in a fresh profile already
+    /// names the account. Set once; later calls are ignored.
+    pub fn set_login_hint(&self, hint: impl Fn() -> Option<String> + Send + Sync + 'static) {
+        let _ = self.inner.login_hint.set(Box::new(hint));
     }
 
     /// The shared BiDi session of a Firefox browser; `None` for Chromium.
@@ -627,6 +660,30 @@ impl Browser {
         targets::parse_version(&response.body).ok()
     }
 
+    /// The browser-level DevTools socket of this profile's browser while the app wants it, on the
+    /// loopback port the app checked: never an address the port's answer points elsewhere.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn devtools_url(&self) -> Option<String> {
+        if !self.is_wanted() {
+            return None;
+        }
+        let Some(info) = self.version().await else {
+            self.forget_owner();
+            return None;
+        };
+        if self.port_taken().await {
+            return None;
+        }
+        let path = url::Url::parse(&info.websocket_url).ok()?.path().to_owned();
+        path.starts_with("/devtools/browser/")
+            .then(|| format!("ws://127.0.0.1:{}{path}", self.inner.config.port))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn launches(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.launches.subscribe()
+    }
+
     fn mode(&self) -> Mode {
         std::fs::read_to_string(&self.inner.config.mode_file)
             .map(|content| Mode::from_mode_file(&content))
@@ -719,12 +776,14 @@ impl Browser {
             }
             return Err(BrowserError::PortBusy(config.port));
         }
+        let hint = self.inner.login_hint.get().and_then(|hint| hint());
         let request = LaunchRequest {
             headless,
-            start_urls,
+            start_urls: with_login_hint(start_urls, hint.as_deref()),
         };
         self.forget_owner();
         self.inner.launcher.spawn(&request)?;
+        self.inner.launches.send_modify(|launches| *launches += 1);
         let mode = if headless {
             Mode::Headless
         } else {
@@ -974,6 +1033,32 @@ mod tests {
     fn only_teams_starts() {
         assert_eq!(start_urls(false), ["https://teams.cloud.microsoft/"]);
         assert_eq!(start_urls(true), ["https://teams.cloud.microsoft.mcas.ms/"]);
+    }
+
+    #[test]
+    fn the_known_account_rides_on_the_teams_start_urls() {
+        let hint = Some("Ada+Lovelace@contoso.example");
+        assert_eq!(
+            with_login_hint(start_urls(false), hint),
+            ["https://teams.cloud.microsoft/?login_hint=Ada%2BLovelace%40contoso.example"]
+        );
+        assert_eq!(
+            with_login_hint(start_urls_for_tenant(true, "aaaa-01"), hint),
+            [
+                "https://teams.cloud.microsoft.mcas.ms/?tenantId=aaaa-01&login_hint=Ada%2BLovelace%40contoso.example"
+            ]
+        );
+        let other = vec!["https://outlook.cloud.microsoft/mail/".to_owned()];
+        assert_eq!(with_login_hint(other.clone(), hint), other);
+        assert_eq!(with_login_hint(start_urls(false), None), start_urls(false));
+        assert_eq!(
+            with_login_hint(start_urls(false), Some(" ")),
+            start_urls(false)
+        );
+        assert_eq!(
+            with_login_hint(start_urls(false), Some("not-a-name")),
+            start_urls(false)
+        );
     }
 
     #[test]

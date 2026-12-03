@@ -38,6 +38,8 @@ finish-args:
   - --talk-name=org.freedesktop.Flatpak
   # CalDAV app passwords in the desktop keyring (ADR 0019).
   - --talk-name=org.freedesktop.secrets
+  # Single sign-on through the identity broker (ADR 0028).
+  - --talk-name=com.microsoft.identity.broker1
   # Downloaded files and attachments.
   - --filesystem=xdg-download
 build-options:
