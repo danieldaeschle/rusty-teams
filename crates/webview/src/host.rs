@@ -121,7 +121,8 @@ fn run(
         Ok(windows) => windows,
         Err(error) => return fail(format!("window: {error}")),
     };
-    let _ = window_sender.send(windows[&App::Teams].0 as isize);
+    let primary = config.apps.first().copied().unwrap_or(App::Teams);
+    let _ = window_sender.send(windows[&primary].0 as isize);
     let shared = Rc::new(Shared {
         config,
         windows,
@@ -143,7 +144,7 @@ fn run(
     load(&shared);
     unsafe {
         SetTimer(
-            Some(shared.windows[&App::Teams]),
+            Some(shared.windows[&primary]),
             SLEEP_TIMER,
             SLEEP_CHECK_MS,
             None,
