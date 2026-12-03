@@ -1201,6 +1201,8 @@ impl AppState {
                     state.send_call_command(CallCommand::SetBackground(
                         calling::BackgroundChoice::Image(path),
                     ));
+                    // The camera previews in settings and before joining wait for the picture too.
+                    cx.notify();
                 }
                 Some(_) => {}
                 None => state.raise_notice(
