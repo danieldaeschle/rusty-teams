@@ -421,7 +421,14 @@ pub(super) async fn answer_offer_with(
                     && !kept_share_mids.contains(&mid)
                     && Some(&mid) != sending_share_mid.as_ref()
             });
-            if is_video && unused {
+            // Stop only receive-only slots (gallery). A SendRecv transceiver
+            // such as the 1:1 share line must not be stopped here: the server
+            // may omit its applicationsharing-video label on a re-offer, which
+            // would leave it out of kept_share_mids even though it is still ours.
+            if is_video
+                && unused
+                && transceiver.direction() == RtpTransceiverDirection::RecvOnly
+            {
                 let _ = transceiver.stop();
             }
         }
