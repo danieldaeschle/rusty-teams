@@ -656,6 +656,10 @@ impl ConversationView {
                 this.saving_edits.remove(&message_id);
                 if failed && let Some(record) = &original {
                     let _ = store.upsert_messages(std::slice::from_ref(record));
+                    if record.subject.is_none() {
+                        let _ =
+                            store.clear_message_subject(&edited_conversation, &record.message_id);
+                    }
                 }
                 this.rebuild(false, cx);
                 let same_chat = this.conversation_id().as_deref() == Some(&*edited_conversation);
