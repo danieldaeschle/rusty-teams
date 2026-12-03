@@ -644,7 +644,7 @@ pub(super) async fn on_keep_alive(
 pub(super) async fn restart_ice(
     s: &mut DriveState,
     state: &mut CallState,
-    control: &CallControl,
+    control: &mut CallControl,
     timeline: &Timeline,
 ) -> DriveStep {
     s.restart_requested = false;
@@ -673,12 +673,20 @@ pub(super) async fn restart_ice(
     let deadline = s
         .reconnect_deadline
         .expect("reconnecting call has a deadline");
-    match tokio::time::timeout_at(deadline, restart).await {
+    match control
+        .until_hangup(tokio::time::timeout_at(deadline, restart))
+        .await
+    {
         Err(_) => {
+            timeline.record("ICE restart", "cancelled by hangup");
+            advance(state, CallSignal::LocalLeave, control);
+            return DriveStep::Stop;
+        }
+        Ok(Err(_)) => {
             advance(state, CallSignal::ReconnectTimedOut, control);
             return DriveStep::Stop;
         }
-        Ok(Ok((browser_offer, signaled, reply_tags))) => {
+        Ok(Ok(Ok((browser_offer, signaled, reply_tags)))) => {
             s.same_peer = Some(SamePeerOffer {
                 browser_offer,
                 signaled,
@@ -688,7 +696,7 @@ pub(super) async fn restart_ice(
             s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
             s.same_peer_grace_until = None;
         }
-        Ok(Err(error)) => timeline.record("ICE restart offer failed", error.to_string()),
+        Ok(Ok(Err(error))) => timeline.record("ICE restart offer failed", error.to_string()),
     }
     DriveStep::Stay
 }

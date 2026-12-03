@@ -1406,12 +1406,13 @@ pub(super) async fn on_peer_event(
             timeline.record("PeerConnection state", format!("{connection:?}"));
             match connection {
                 PeerConnectionState::Connected => {
-                    if s.restart_attempted {
+                    if clear_restart_after_connected(
+                        &mut s.restart_requested,
+                        &mut s.restart_attempted,
+                        &mut s.reconnect_deadline,
+                    ) {
                         timeline.record("ICE restart", "peer reconnected");
                     }
-                    s.restart_requested = false;
-                    s.restart_attempted = false;
-                    s.reconnect_deadline = None;
                     if s.callee_gate.media_connected() {
                         advance(state, CallSignal::MediaConnected, control);
                     }
@@ -1435,15 +1436,16 @@ pub(super) async fn on_peer_event(
                         s.reconnect_deadline = Some(Instant::now() + options.reconnect_window);
                     }
                 }
-                PeerConnectionState::Failed if state.started_at().is_some() => {
-                    advance(state, CallSignal::MediaDisconnected, control);
-                    s.reconnect_deadline
-                        .get_or_insert_with(|| Instant::now() + options.reconnect_window);
-                    s.restart_requested = !s.restart_attempted;
-                }
                 PeerConnectionState::Failed => {
-                    advance(state, CallSignal::MediaFailed, control);
-                    return Ok(DriveStep::Stop);
+                    return Ok(on_peer_failed(
+                        &mut s.restart_requested,
+                        s.restart_attempted,
+                        &mut s.reconnect_deadline,
+                        options.reconnect_window,
+                        state,
+                        control,
+                        Instant::now(),
+                    ));
                 }
                 _ => {}
             }
@@ -1507,6 +1509,134 @@ pub(super) async fn on_peer_event(
     }
 
     Ok(DriveStep::Stay)
+}
+
+fn on_peer_failed(
+    restart_requested: &mut bool,
+    restart_attempted: bool,
+    reconnect_deadline: &mut Option<Instant>,
+    reconnect_window: Duration,
+    state: &mut CallState,
+    control: &CallControl,
+    now: Instant,
+) -> DriveStep {
+    if state.started_at().is_some() {
+        advance(state, CallSignal::MediaDisconnected, control);
+        reconnect_deadline.get_or_insert(now + reconnect_window);
+        *restart_requested = !restart_attempted;
+        DriveStep::Stay
+    } else {
+        advance(state, CallSignal::MediaFailed, control);
+        DriveStep::Stop
+    }
+}
+
+fn clear_restart_after_connected(
+    restart_requested: &mut bool,
+    restart_attempted: &mut bool,
+    reconnect_deadline: &mut Option<Instant>,
+) -> bool {
+    let attempted = *restart_attempted;
+    *restart_requested = false;
+    *restart_attempted = false;
+    *reconnect_deadline = None;
+    attempted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_peer_event_failure_requests_once_and_keeps_the_first_deadline() {
+        let (handle, control) = crate::control::call_channel();
+        drop(handle);
+        let started_at = Instant::now();
+        let reconnect_window = Duration::from_secs(30);
+        let first_failure = started_at + Duration::from_secs(2);
+        let mut state = CallState::Connected { since: started_at };
+        let mut restart_requested = false;
+        let mut restart_attempted = false;
+        let mut reconnect_deadline = None;
+
+        assert!(matches!(
+            on_peer_failed(
+                &mut restart_requested,
+                restart_attempted,
+                &mut reconnect_deadline,
+                reconnect_window,
+                &mut state,
+                &control,
+                first_failure,
+            ),
+            DriveStep::Stay
+        ));
+        assert!(matches!(state, CallState::Reconnecting { .. }));
+        assert!(restart_requested);
+        let first_deadline = reconnect_deadline.expect("first failure starts reconnect window");
+        assert_eq!(first_deadline, first_failure + reconnect_window);
+
+        // restart_ice consumes the request and marks its one attempt before a later failure.
+        restart_requested = false;
+        restart_attempted = true;
+        let second_failure = first_failure + Duration::from_secs(5);
+        assert!(matches!(
+            on_peer_failed(
+                &mut restart_requested,
+                restart_attempted,
+                &mut reconnect_deadline,
+                reconnect_window,
+                &mut state,
+                &control,
+                second_failure,
+            ),
+            DriveStep::Stay
+        ));
+        assert!(!restart_requested);
+        assert_eq!(reconnect_deadline, Some(first_deadline));
+    }
+
+    #[test]
+    fn on_peer_event_connected_clears_restart_state_and_deadline() {
+        let mut restart_requested = true;
+        let mut restart_attempted = true;
+        let mut reconnect_deadline = Some(Instant::now() + Duration::from_secs(30));
+
+        assert!(clear_restart_after_connected(
+            &mut restart_requested,
+            &mut restart_attempted,
+            &mut reconnect_deadline,
+        ));
+        assert!(!restart_requested);
+        assert!(!restart_attempted);
+        assert_eq!(reconnect_deadline, None);
+    }
+
+    #[test]
+    fn on_peer_event_failure_before_start_stops_the_call() {
+        let (handle, control) = crate::control::call_channel();
+        drop(handle);
+        let mut state = CallState::Connecting;
+        let mut restart_requested = false;
+        let restart_attempted = false;
+        let mut reconnect_deadline = None;
+
+        assert!(matches!(
+            on_peer_failed(
+                &mut restart_requested,
+                restart_attempted,
+                &mut reconnect_deadline,
+                Duration::from_secs(30),
+                &mut state,
+                &control,
+                Instant::now(),
+            ),
+            DriveStep::Stop
+        ));
+        assert!(matches!(state, CallState::Ended { .. }));
+        assert!(!restart_requested);
+        assert_eq!(reconnect_deadline, None);
+    }
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
