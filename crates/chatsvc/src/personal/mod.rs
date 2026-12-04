@@ -10,6 +10,7 @@ pub mod chat;
 mod cookie_fetch;
 pub mod hosts;
 pub mod people;
+pub mod presence;
 mod protocol;
 
 pub use chat::{
@@ -24,4 +25,8 @@ pub use hosts::{
     PERSONAL_ORIGIN, conversation_properties_url, messages_url, notes_messages_url,
 };
 pub use people::{PersonalPerson, search_people};
+pub use presence::{
+    CONSUMER_CLIENT_TYPE, CONSUMER_CLIENT_TYPE_HEADER, PERSONAL_PRESENCE_URL, mri_for_user_id,
+    presences,
+};
 pub use protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
