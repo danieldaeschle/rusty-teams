@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use gpui_kit::Context;
-use store::{MessageRecord, OutboxRecord, OutboxState, OutboxTarget, plain_text};
+use serde_json::{Value, json};
+use store::{MessageRecord, OutboxRecord, OutboxState, OutboxTarget, Store, plain_text};
+use teams_core::{QuoteInfo, quote_html};
 use uuid::Uuid;
 
 use crate::app_state::{AppEvent, AppState};
@@ -255,29 +257,79 @@ async fn resend_record(engine: &Arc<Engine>, record: OutboxRecord) {
     };
 }
 
-/// Sends through the personal page-fetch session (ADR 0027): a plain chat message, cookie
-/// credentials only, no reply/thread/banner — teams.live.com has no channels yet.
+fn personal_reply_html(store: &Store, record: &OutboxRecord, outgoing: &Outgoing) -> String {
+    let Some(reply) = outgoing.reply.as_ref() else {
+        return outgoing.html();
+    };
+    let original = store
+        .messages_by_id(&record.conversation_id, &[reply.message_id.clone()])
+        .ok()
+        .and_then(|mut messages| messages.remove(&reply.message_id));
+    let blockquote = quote_html(&QuoteInfo {
+        message_id: reply.message_id.clone(),
+        preview: reply.excerpt.clone(),
+        sender_name: original
+            .as_ref()
+            .and_then(|message| message.sender_name.clone())
+            .or_else(|| Some(reply.author.clone())),
+    });
+    format!("{blockquote}{}", outgoing.html())
+}
+
+fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &Outgoing) -> Value {
+    let quoted: Vec<Value> = match outgoing.reply.as_ref() {
+        Some(reply) => {
+            let original = store
+                .messages_by_id(&record.conversation_id, &[reply.message_id.clone()])
+                .ok()
+                .and_then(|mut messages| messages.remove(&reply.message_id));
+            let sender = original
+                .as_ref()
+                .and_then(|message| message.sender_id.as_deref())
+                .map(|user_id| format!("8:live:{user_id}"))
+                .unwrap_or_else(|| format!("8:live:{}", reply.author));
+            let time = original
+                .map(|message| message.created_at.timestamp_millis())
+                .unwrap_or_else(|| Utc::now().timestamp_millis());
+            vec![json!({"messageId": reply.message_id, "sender": sender, "time": time})]
+        }
+        None => Vec::new(),
+    };
+    json!({
+        "importance": outgoing.importance.stored(),
+        "links": "[]",
+        "mentions": "[]",
+        "onbehalfof": null,
+        "files": "[]",
+        "qtdMsgs": Value::Array(quoted).to_string(),
+        "formatVariant": "TEAMS",
+    })
+}
+
+/// Sends through the personal page-fetch session (ADR 0027): plain chat messages and
+/// quote replies on `teams.live.com`, with no channels, banners or uploads.
 async fn personal_attempt(
     messages: &chatsvc::personal::PersonalMessages,
+    store: &Store,
     record: &OutboxRecord,
     outgoing: &Outgoing,
     display_name: &str,
 ) -> teams_core::Result<Delivered> {
-    if outgoing.reply.is_some() {
+    if !matches!(record.target, OutboxTarget::Flat)
+        || (outgoing.reply.is_some() && outgoing.has_attachments())
+    {
         return Err(teams_core::Error::Unsupported(
-            "Replying on personal Teams Free",
+            "personal Teams Free only sends chat messages and quote replies",
         ));
     }
-    if !matches!(record.target, OutboxTarget::Flat) {
-        return Err(teams_core::Error::Unsupported(
-            "Threaded posts on personal Teams Free",
-        ));
-    }
-    let message_id = chatsvc::personal::post_html_message(
+    let html = personal_reply_html(store, record, outgoing);
+    let properties = personal_message_properties(store, record, outgoing);
+    let message_id = chatsvc::personal::post_html_message_with_properties(
         messages,
         &record.conversation_id,
-        &outgoing.html(),
+        &html,
         display_name,
+        &properties,
     )
     .await
     .map_err(teams_core::Error::from)?;
@@ -296,14 +348,11 @@ pub async fn deliver_personal(
     target: OutboxTarget,
     outgoing: &Outgoing,
 ) -> teams_core::Result<Delivered> {
-    if outgoing.reply.is_some() {
+    if !matches!(target, OutboxTarget::Flat)
+        || (outgoing.reply.is_some() && outgoing.has_attachments())
+    {
         return Err(teams_core::Error::Unsupported(
-            "Replying on personal Teams Free",
-        ));
-    }
-    if !matches!(target, OutboxTarget::Flat) {
-        return Err(teams_core::Error::Unsupported(
-            "Threaded posts on personal Teams Free",
+            "personal Teams Free only sends chat messages and quote replies",
         ));
     }
     let display_name = {
@@ -315,11 +364,28 @@ pub async fn deliver_personal(
         }
     };
     let messages = chatsvc::personal::messages(session);
-    let html = outgoing.html();
-    let message_id =
-        chatsvc::personal::post_html_message(&messages, conversation_id, &html, &display_name)
-            .await
-            .map_err(teams_core::Error::from)?;
+    let record = OutboxRecord {
+        id: String::new(),
+        conversation_id: conversation_id.to_owned(),
+        target,
+        thread_root_id: None,
+        payload: String::new(),
+        images: Vec::new(),
+        state: OutboxState::Sending,
+        last_error: None,
+        created_at: Utc::now(),
+    };
+    let html = personal_reply_html(store, &record, outgoing);
+    let properties = personal_message_properties(store, &record, outgoing);
+    let message_id = chatsvc::personal::post_html_message_with_properties(
+        &messages,
+        conversation_id,
+        &html,
+        &display_name,
+        &properties,
+    )
+    .await
+    .map_err(teams_core::Error::from)?;
     let my_user_id = store.meta("me_user_id").ok().flatten();
     let created_at = message_id
         .parse::<i64>()
@@ -368,6 +434,7 @@ pub async fn refresh_personal_conversation(
 
 async fn personal_resend(
     messages: &chatsvc::personal::PersonalMessages,
+    store: &Store,
     record: &OutboxRecord,
     outgoing: &Outgoing,
     display_name: &str,
@@ -380,7 +447,7 @@ async fn personal_resend(
         {
             tokio::time::sleep(delay).await;
         }
-        match personal_attempt(messages, record, outgoing, display_name).await {
+        match personal_attempt(messages, store, record, outgoing, display_name).await {
             Ok(_) => return Ok(()),
             Err(error) if is_permanent(&error) => return Err(short_error(&error)),
             Err(error) => failure = short_error(&error),
@@ -396,7 +463,7 @@ async fn personal_resend_record(
     display_name: &str,
 ) {
     let outcome = match outgoing_of(&record) {
-        Some(outgoing) => personal_resend(messages, &record, &outgoing, display_name).await,
+        Some(outgoing) => personal_resend(messages, store, &record, &outgoing, display_name).await,
         None => Err("The saved message could not be read".to_owned()),
     };
     match outcome {

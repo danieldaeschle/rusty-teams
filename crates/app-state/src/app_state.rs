@@ -2,20 +2,20 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use chatsvc::TypingEvent;
+use chatsvc::{PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use store::{ChatRecord, Sidebar, Store};
 use teams_core::{
-    ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef, PinnedMessage, PresenceStatus,
-    ScheduledDraft,
+    Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
+    PinnedMessage, PresenceStatus, ScheduledDraft,
 };
 
 use crate::backend::{BackendEvent, ConnectionState, Engine, LiveState};
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
-use crate::data::{self, Directory};
+use crate::data::{self, Directory, PresenceKind};
 use crate::forward_selection::ForwardSelection;
 use crate::image_view_gallery::ViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
@@ -140,6 +140,8 @@ pub struct AppState {
     pub engine: Option<Arc<Engine>>,
     /// Personal Teams Free page-fetch session (ADR 0027); set once personal sync connects.
     pub personal_session: Option<session::Session>,
+    /// The personal realtime client is started once, on the first PersonalSession event.
+    personal_realtime_started: bool,
     pub sidebar: Sidebar,
     pub favorite_ids: Vec<String>,
     pub selection: Option<Selection>,
@@ -337,6 +339,7 @@ impl AppState {
             store,
             engine: None,
             personal_session: None,
+            personal_realtime_started: false,
             sidebar,
             favorite_ids: Vec::new(),
             selection: None,
@@ -960,6 +963,65 @@ impl AppState {
             .collect()
     }
 
+    /// Personal Teams Free has no Graph engine, so Trouter presence writes straight to the
+    /// directory with the same value mapping the work path uses.
+    fn apply_personal_presence(&mut self, updates: Vec<PresenceUpdate>, cx: &mut Context<Self>) {
+        let mut changed = Vec::new();
+        for update in updates {
+            let activity = update.activity.as_deref().and_then(Activity::from_service);
+            let mut kind = data::presence_kind_of(Availability::from_service(&update.availability));
+            if activity == Some(Activity::OutOfOffice) {
+                kind = PresenceKind::OutOfOffice;
+            }
+            let activity_changed = self.directory.set_activity(&update.user_id, activity);
+            let presence_changed = self.directory.set_presence(&update.user_id, kind);
+            if activity_changed || presence_changed {
+                changed.push(update.user_id);
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        self.directory.save_presence(&self.store, &changed);
+        cx.emit(AppEvent::Directory);
+        cx.notify();
+    }
+
+    fn start_personal_realtime(&mut self, session: session::Session, cx: &mut Context<Self>) {
+        if self.personal_realtime_started {
+            return;
+        }
+        self.personal_realtime_started = true;
+        cx.spawn(async move |this, cx| {
+            let mut realtime = match Realtime::start_with(&session, RealtimeConfig::personal())
+                .await
+            {
+                Ok(realtime) => realtime,
+                Err(error) => {
+                    crate::diagnostics::record(format!("personal realtime: start failed: {error}"));
+                    return;
+                }
+            };
+            while let Some(event) = realtime.recv().await {
+                match event {
+                    RealtimeEvent::Presence(updates) => {
+                        let _ = this.update(cx, |state, cx| {
+                            state.apply_personal_presence(updates, cx);
+                        });
+                    }
+                    RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
+                        crate::diagnostics::record(format!(
+                            "personal realtime: {:?} {}",
+                            status.kind, status.detail
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
         let now = Instant::now();
         let pushed = self.live == LiveState::Live;
@@ -1496,7 +1558,8 @@ impl AppState {
                 relaunch_into_personal(cx);
             }
             BackendEvent::PersonalSession(session) => {
-                self.personal_session = Some(session);
+                self.personal_session = Some(session.clone());
+                self.start_personal_realtime(session, cx);
                 self.resend_outbox(cx);
             }
         }

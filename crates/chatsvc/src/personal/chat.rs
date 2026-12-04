@@ -110,13 +110,97 @@ pub async fn post_html_message(
     html: &str,
     display_name: &str,
 ) -> ChatResult<String> {
+    post_html_message_with_properties(
+        messages,
+        conversation_id,
+        html,
+        display_name,
+        &Value::Object(Default::default()),
+    )
+    .await
+}
+
+/// Quoted replies use the same chatsvc `qtdMsgs` property the work client writes.
+pub async fn post_html_message_with_properties(
+    messages: &PersonalMessages,
+    conversation_id: &str,
+    html: &str,
+    display_name: &str,
+    properties: &Value,
+) -> ChatResult<String> {
     PersonalProtocol::new().ensure_researched(PersonalOperation::SendMessage)?;
     messages
         .post_message(
             &ConversationRef::chat(conversation_id),
             html,
             display_name,
-            &Value::Object(Default::default()),
+            properties,
+        )
+        .await
+}
+
+pub async fn edit_html(
+    messages: &PersonalMessages,
+    conversation_id: &str,
+    message_id: &str,
+    html: &str,
+) -> ChatResult<()> {
+    PersonalProtocol::new().ensure_researched(PersonalOperation::EditMessage)?;
+    messages
+        .edit_message(&ConversationRef::chat(conversation_id), message_id, html)
+        .await
+}
+
+pub async fn delete_message(
+    messages: &PersonalMessages,
+    conversation_id: &str,
+    message_id: &str,
+) -> ChatResult<()> {
+    PersonalProtocol::new().ensure_researched(PersonalOperation::DeleteMessage)?;
+    messages
+        .soft_delete_message(&ConversationRef::chat(conversation_id), message_id)
+        .await
+}
+
+pub async fn undelete_message(
+    messages: &PersonalMessages,
+    conversation_id: &str,
+    message_id: &str,
+) -> ChatResult<()> {
+    PersonalProtocol::new().ensure_researched(PersonalOperation::DeleteMessage)?;
+    messages
+        .undelete_message(&ConversationRef::chat(conversation_id), message_id)
+        .await
+}
+
+pub async fn set_reaction(
+    messages: &PersonalMessages,
+    conversation_id: &str,
+    message_id: &str,
+    reaction_type: &str,
+) -> ChatResult<()> {
+    PersonalProtocol::new().ensure_researched(PersonalOperation::React)?;
+    messages
+        .set_emotion(
+            &ConversationRef::chat(conversation_id),
+            message_id,
+            reaction_type,
+        )
+        .await
+}
+
+pub async fn unset_reaction(
+    messages: &PersonalMessages,
+    conversation_id: &str,
+    message_id: &str,
+    reaction_type: &str,
+) -> ChatResult<()> {
+    PersonalProtocol::new().ensure_researched(PersonalOperation::React)?;
+    messages
+        .unset_emotion(
+            &ConversationRef::chat(conversation_id),
+            message_id,
+            reaction_type,
         )
         .await
 }
@@ -154,14 +238,17 @@ mod tests {
     }
 
     #[test]
-    fn controlled_writes_stay_blocked_until_edit_delete_react_are_captured() {
+    fn controlled_writes_are_open_after_live_capture() {
         let protocol = PersonalProtocol::new();
-        assert!(ensure_stage(&protocol, ChatParityStage::ControlledWrites).is_err());
-        assert!(
-            protocol
-                .ensure_researched(PersonalOperation::SendMessage)
-                .is_ok()
-        );
+        assert!(ensure_stage(&protocol, ChatParityStage::ControlledWrites).is_ok());
+        for operation in [
+            PersonalOperation::SendMessage,
+            PersonalOperation::EditMessage,
+            PersonalOperation::DeleteMessage,
+            PersonalOperation::React,
+        ] {
+            assert!(protocol.ensure_researched(operation).is_ok());
+        }
     }
 
     #[test]

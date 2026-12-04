@@ -105,10 +105,6 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.app.read(cx).personal_session.is_some() {
-            self.show_notice(&crate::i18n::tr("notice.personal_reply_unavailable"), cx);
-            return;
-        }
         let Some((record, preview)) = self.reply_target(message_id, cx) else {
             return;
         };
@@ -252,19 +248,6 @@ impl ConversationView {
         }
         let conversation_id = current.selection.conversation_id().to_owned();
         let (target, thread_root_id) = self.outbox_route(reply_root.clone());
-        if personal_ready
-            && (outgoing.reply.is_some() || !matches!(target, OutboxTarget::Flat))
-        {
-            self.discard_outbox_row(&id, cx);
-            self.restore_unsent(
-                &crate::i18n::tr("notice.personal_reply_unavailable"),
-                &outgoing,
-                reply_root.as_deref(),
-                window,
-                cx,
-            );
-            return;
-        }
         let created_at = Utc::now();
         self.push_pending(
             id.clone(),
@@ -682,6 +665,7 @@ impl ConversationView {
         let subject = edit
             .post
             .then(|| outgoing.subject.clone().unwrap_or_default());
+        let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
         if mode.demo {
             if let Some(mut record) = self.own_record(&edit.message_id, cx) {
                 record.body_html = outgoing.html();
@@ -695,14 +679,15 @@ impl ConversationView {
             }
             return;
         }
-        let Some(engine) = engine.filter(|_| !mode.read_only) else {
+        let engine = engine.filter(|_| !mode.read_only);
+        if engine.is_none() && personal_session.is_none() {
             self.notice = Some("Read-only mode: edit not saved".to_owned());
             self.show_main_composer(cx);
             self.composer
                 .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
             cx.notify();
             return;
-        };
+        }
         let original = self.own_record(&edit.message_id, cx);
         if let Some(mut record) = original.clone() {
             record.body_html = outgoing.html();
@@ -719,15 +704,29 @@ impl ConversationView {
         let sent = outgoing.clone();
         let edited_conversation = conversation_id.clone();
         let receiver = runtime::spawn(async move {
-            engine
-                .edit_post_html(
+            if let Some(engine) = engine {
+                engine
+                    .edit_post_html(
+                        &conversation_id,
+                        &edit.message_id,
+                        &sent.html(),
+                        &sent.mentions,
+                        subject.as_deref(),
+                    )
+                    .await
+                    .map_err(|error| short_error(&error))
+            } else {
+                let session = personal_session.expect("personal session");
+                let messages = chatsvc::personal::messages(&session);
+                chatsvc::personal::edit_html(
+                    &messages,
                     &conversation_id,
                     &edit.message_id,
                     &sent.html(),
-                    &sent.mentions,
-                    subject.as_deref(),
                 )
                 .await
+                .map_err(|error| error.to_string())
+            }
         });
         cx.spawn_in(window, async move |this, cx| {
             let failed = !matches!(receiver.await, Ok(Ok(())));

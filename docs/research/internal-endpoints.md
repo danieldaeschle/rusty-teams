@@ -207,15 +207,17 @@ Sanitised capture of `https://teams.live.com/v2/` (2026-11-30). Query strings, a
 | `experimental-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token, second host | R | no |
 | `teams.live.com/api/mt/beta/users/me/` | GET | (browser) | own profile (MT bearer; not used as the ready probe) | R | no |
 | `teams.live.com/api/mt/beta/users/searchUsers` | POST | `crates/chatsvc/src/personal/` | New-chat people lookup. Body `{ "emails": ["a@b.c"] }` and/or `{ "searchKeyword": "…" }`. Headers: `Authorization: Bearer` from page MSAL audience `https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite`, plus `X-Skypetoken`. Answer: map email → `{ userProfiles: [{ mri, displayName, email, type, … }], status }` | R | no |
-| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages` | GET, POST | `crates/chatsvc/src/personal/` | read and send messages. Header `X-Skypetoken`. `{thread}` not stored | R/W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages` | GET, POST | `crates/chatsvc/src/personal/` | read and send messages. Header `X-Skypetoken`. `{thread}` not stored. Quote reply uses the same POST with `properties.qtdMsgs`. Verified in `48:notes` on 2026-12-03 | R/W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages/{messageId}` | PUT, DELETE | `crates/chatsvc/src/personal/chat.rs` | edit own message (`id`, `content`, `messagetype`, `contenttype`, `properties.edittime`) and soft delete (`?behavior=softDelete`). Verified in `48:notes` | W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages/{messageId}/properties?name=emotions` | PUT, DELETE | `crates/chatsvc/src/personal/chat.rs` | add / remove reaction with `{"emotions":{"key":...,"value":...}}`; removal omits `value`. Verified in `48:notes` | W | no |
 | `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48:notes/messages` | GET, POST | `crates/chatsvc/src/personal/` | notes chat messages | R/W | no |
 | `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/properties` | PUT | `crates/chatsvc/src/personal/hosts.rs` | conversation properties | W | no |
 | `teams.live.com/api/mt/v2.0/me/calendars/default/calendarView` | GET | (not wired) | personal calendar view | R | no |
 | `teams.live.com/ups/global/v1/presence/getpresence/` | POST | (not wired) | presence | R | no |
 | `teams.live.com/ups/global/v1/me/endpoints/` | PUT | (not wired) | presence endpoint | W | no |
-| `go.trouter.teams.microsoft.com/` | GET | (browser) | Trouter bootstrap | R | no |
-| `wss://*.trouter.skype.com/v4/c` | WS | (browser) | realtime after bootstrap | R | no |
-| `teams.microsoft.com/registrar/prod/v2/registrations` | POST | (browser) | Trouter registration | R | no |
+| `go.trouter.teams.microsoft.com/` | GET | (browser), `crates/chatsvc/src/realtime/host.rs` | Trouter bootstrap; captured default host for the personal client | R | no |
+| `wss://go.trouter.teams.microsoft.com/v4/c` | WS | `crates/chatsvc/assets/trouter.js` (run by `crates/chatsvc/src/realtime/runner.rs` with `App::Personal`) | personal realtime control channel; `user.authenticate` carries `X-Skypetoken` in-page | R | no |
+| `teams.microsoft.com/registrar/prod/v2/registrations` | POST, DELETE | `crates/chatsvc/assets/trouter.js` (personal variant) | Trouter registration with `X-Skypetoken`; `clientDescription.appId=SkypeSpacesWeb`, `templateKey=TFLSkypeSpacesWeb_2.0`, `platform=edgeChromium` | W | no |
 
 Message list JSON matches the work chatsvc shape (`messagetype`, `content`, `from`, `originalarrivaltime`, …). CSA updates expose `chats[].id`. Personal page-fetch attaches `X-Skypetoken` from consumer authz inside the tab; Rust never holds that token. Sign-in ready looks for a fresh `auth.fl.teams.microsoft.com` MSAL access token in page storage. Middle-tier (`/api/mt/…`) calls need the separate page MSAL token for `mtsvc.fl.teams.microsoft.com` (also never held in Rust). `msgapi.teams.live.com` was not called.
 
