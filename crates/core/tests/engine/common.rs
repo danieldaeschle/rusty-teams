@@ -98,6 +98,7 @@ pub(crate) struct Fake {
     pub(crate) external_requests: Mutex<Vec<String>>,
     pub(crate) mentions_sent: Mutex<Vec<Vec<OutgoingMention>>>,
     pub(crate) extras_sent: Mutex<Vec<MessageExtras>>,
+    pub(crate) subjects_sent: Mutex<Vec<Option<String>>>,
     pub(crate) chatsvc_posts: Mutex<Vec<(String, String, String, serde_json::Value)>>,
     pub(crate) folder_requests: Mutex<usize>,
     pub(crate) directory_users: Mutex<Vec<User>>,
@@ -699,8 +700,13 @@ impl Remote for Handle {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        subject: Option<&str>,
     ) -> Result<()> {
         self.record(format!("edit {} {html}", describe(target)));
+        self.subjects_sent
+            .lock()
+            .unwrap()
+            .push(subject.map(str::to_owned));
         self.mentions_sent.lock().unwrap().push(mentions.to_vec());
         self.extras_sent.lock().unwrap().push(extras.clone());
         Ok(())

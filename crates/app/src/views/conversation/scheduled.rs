@@ -225,6 +225,7 @@ impl ConversationView {
             message_id: draft.id,
             excerpt,
             scheduled: Some(draft.send_at),
+            post: false,
         });
         self.show_main_composer(cx);
         self.composer

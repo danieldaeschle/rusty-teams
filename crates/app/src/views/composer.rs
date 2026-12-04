@@ -1011,6 +1011,9 @@ impl Composer {
             self.draft_before_edit = Some((self.compose(cx), image_ids));
         }
         self.restore(&draft, window, cx);
+        if draft.edit.as_ref().is_some_and(|edit| edit.post) {
+            self.begin_post_edit(draft.subject.as_deref(), window, cx);
+        }
         self.focus(window, cx);
     }
 
@@ -1026,9 +1029,13 @@ impl Composer {
                     .into_iter()
                     .filter(|id| self.tray.image(*id).is_some())
                     .collect();
+                self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
                 self.restore_content(&outgoing, image_ids, window, cx);
             }
-            None => self.set_text("", window, cx),
+            None => {
+                self.set_post_subject("", window, cx);
+                self.set_text("", window, cx);
+            }
         }
     }
 
@@ -1127,6 +1134,10 @@ impl Composer {
 
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    pub fn is_editing_post(&self) -> bool {
+        self.editing.as_ref().is_some_and(|edit| edit.post)
     }
 
     /// Images that no longer sit in the text give way to new attachments.

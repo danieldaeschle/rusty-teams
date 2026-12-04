@@ -88,7 +88,30 @@ impl Composer {
     }
 
     pub(super) fn post_layout(&self) -> bool {
-        self.post_subject.is_some() && self.editing.is_none()
+        self.post_subject.is_some() && self.editing.as_ref().is_none_or(|edit| edit.post)
+    }
+
+    pub(super) fn set_post_subject(
+        &self,
+        subject: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(input) = &self.post_subject {
+            input.update(cx, |input, cx| {
+                input.set_value(subject.to_owned(), window, cx)
+            });
+        }
+    }
+
+    pub(super) fn begin_post_edit(
+        &mut self,
+        subject: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_announcement(window, cx);
+        self.set_post_subject(subject.unwrap_or_default(), window, cx);
     }
 
     pub(super) fn post_subject_text(&self, cx: &App) -> Option<String> {
@@ -312,7 +335,7 @@ impl Composer {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if !self.post_layout() {
+        if !self.post_layout() || self.editing.is_some() {
             return None;
         }
         let active = self.announcement.is_some();
@@ -426,10 +449,7 @@ impl Composer {
     }
 
     pub(super) fn render_post_header(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let subject = self
-            .post_subject
-            .clone()
-            .filter(|_| self.editing.is_none())?;
+        let subject = self.post_subject.clone().filter(|_| self.post_layout())?;
         let directory = &self.app.read(cx).directory;
         let author = directory.me.as_ref().map(|me| {
             h_flex()

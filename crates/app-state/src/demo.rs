@@ -2294,6 +2294,19 @@ fn channel_messages() -> Vec<MessageRecord> {
     records.extend(rollout_replies);
     records.extend(code_post(channel, tobias));
     records.extend(shared_channel_messages(channel, mara, tobias));
+    records.push(with_subject(
+        message(
+            "demo-channel-1-3",
+            "r1",
+            None,
+            (DEMO_USER_ID, DEMO_USER_NAME),
+            at(0, 10, 0),
+            "<p>Staging is ready, please check your features before Thursday.</p>",
+            "[]",
+            false,
+        ),
+        "Release 43 review",
+    ));
     records
 }
 
