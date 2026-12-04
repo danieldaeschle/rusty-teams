@@ -43,7 +43,7 @@ async fn run(
     owner: Option<isize>,
     cx: &mut AsyncApp,
 ) {
-    let identity = fetch_identity(engine, &dialog.scope.conversation_id).await;
+    let identity = fetch_identity(engine).await;
     let context = HostContext {
         user_id: identity.user_id,
         user_display_name: identity.display_name,
@@ -81,7 +81,7 @@ async fn run(
     }
 }
 
-async fn fetch_identity(engine: Option<Arc<Engine>>, conversation_id: &str) -> DialogIdentity {
+async fn fetch_identity(engine: Option<Arc<Engine>>) -> DialogIdentity {
     let empty = DialogIdentity {
         user_id: String::new(),
         display_name: String::new(),
@@ -90,8 +90,7 @@ async fn fetch_identity(engine: Option<Arc<Engine>>, conversation_id: &str) -> D
     let Some(engine) = engine else {
         return empty;
     };
-    let conversation_id = conversation_id.to_owned();
-    let lookup = runtime::spawn(async move { engine.dialog_identity(&conversation_id).await.ok() });
+    let lookup = runtime::spawn(async move { engine.dialog_identity().await.ok() });
     lookup.await.ok().flatten().unwrap_or(empty)
 }
 

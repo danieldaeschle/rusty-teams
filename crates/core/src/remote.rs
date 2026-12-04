@@ -617,6 +617,11 @@ pub trait Remote {
         Err(Error::Unsupported("GIF search"))
     }
 
+    /// The tenant this session signs in to: a guest tenant when set, else the home tenant.
+    async fn my_tenant_id(&self) -> Result<String> {
+        Err(Error::Unsupported("tenant lookup"))
+    }
+
     async fn server_search_init(
         &self,
         _identity: &SearchIdentity,
@@ -1645,6 +1650,18 @@ impl Remote for Graph {
 
     async fn search_gifs(&self, query: &str) -> Result<Vec<Gif>> {
         Ok(Gifs::new(self.session()).search(query).await?)
+    }
+
+    async fn my_tenant_id(&self) -> Result<String> {
+        if let Some(tenant) = self.session().tenant() {
+            return Ok(tenant.to_owned());
+        }
+        chatsvc::list_tenants(self.session())
+            .await?
+            .into_iter()
+            .find(|tenant| !tenant.guest)
+            .map(|tenant| tenant.id)
+            .ok_or(Error::Unsupported("an account without a home tenant"))
     }
 
     async fn server_search_init(
