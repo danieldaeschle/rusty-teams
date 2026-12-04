@@ -133,7 +133,7 @@ fn recap_header(recap: &RecapCard, index: usize, open: RowAction, share: RowActi
                         .hover(|button| button.opacity(0.85))
                         .text_size(px(VIEW_RECAP_SIZE))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::white())
+                        .text_color(theme::on_accent())
                         .child("View recap"),
                 ),
         )
