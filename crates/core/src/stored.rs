@@ -84,6 +84,13 @@ impl FileKind {
     }
 }
 
+/// The highlighter language for a text or code file the viewer opens, by extension; `plaintext`
+/// shows it without colours. `None` when no grammar matches; the viewer shows those as plain text.
+pub fn preview_language(name: &str) -> Option<&'static str> {
+    let (_, extension) = name.rsplit_once('.')?;
+    crate::code_language(extension).map(|language| language.id)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuoteInfo {
     pub message_id: String,
@@ -951,6 +958,38 @@ mod tests {
     use chrono::Utc;
 
     use super::*;
+
+    #[test]
+    fn only_text_and_code_files_have_a_preview_language() {
+        assert_eq!(preview_language("main.RS"), Some("rust"));
+        assert_eq!(preview_language("tool.py"), Some("python"));
+        assert_eq!(preview_language("README.md"), Some("markdown"));
+        assert_eq!(preview_language("notes.txt"), Some(crate::PLAIN_LANGUAGE));
+        assert_eq!(preview_language("run.sh"), Some("bash"));
+        for name in [
+            "a.docx", "a.xlsx", "a.pdf", "a.png", "a.zip", "a.mp4", "a.csv", "noext", "a.xyz",
+            ".bashrc", "Makefile",
+        ] {
+            assert_eq!(preview_language(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn files_without_a_known_extension_are_other_and_open_as_plain_text() {
+        for name in [
+            ".bashrc",
+            "Makefile",
+            "Dockerfile.dev",
+            ".env.local",
+            "base.apk",
+            "notes.xyz",
+        ] {
+            assert_eq!(FileKind::from_name(name), FileKind::Other, "{name}");
+        }
+        for name in ["a.docx", "a.pdf"] {
+            assert_ne!(FileKind::from_name(name), FileKind::Other, "{name}");
+        }
+    }
 
     fn record(body_html: &str, attachments_json: &str) -> MessageRecord {
         MessageRecord {
