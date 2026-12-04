@@ -66,6 +66,7 @@ pub struct SelectableRichText {
     links: Vec<(Range<usize>, String)>,
     pills: Vec<Pill>,
     inline_images: Vec<(Range<usize>, PathBuf)>,
+    emoji_glyphs: Vec<Range<usize>>,
 }
 
 impl SelectableRichText {
@@ -82,6 +83,7 @@ impl SelectableRichText {
             links: Vec::new(),
             pills: Vec::new(),
             inline_images: Vec::new(),
+            emoji_glyphs: Vec::new(),
         }
     }
 
@@ -92,6 +94,13 @@ impl SelectableRichText {
 
     pub fn inline_images(mut self, images: Vec<(Range<usize>, PathBuf)>) -> Self {
         self.inline_images = images;
+        self
+    }
+
+    /// Emoji drawn from `family` as large as an inline image, so they sit at the size of
+    /// Teams' pictures beside them. The caller hides their glyphs in the text.
+    pub fn emoji_glyphs(mut self, ranges: Vec<Range<usize>>) -> Self {
+        self.emoji_glyphs = ranges;
         self
     }
 
@@ -143,6 +152,70 @@ fn paint_inline_images(
             0,
             false,
         );
+    }
+}
+
+/// How much larger an emoji glyph is drawn so one emoji is as wide as an inline image, from
+/// the width of one emoji at text size. Never smaller: a heading's emoji keep their size.
+fn emoji_scale(one_emoji_width: Pixels, side: Pixels) -> f32 {
+    if one_emoji_width <= px(0.) {
+        return 1.;
+    }
+    (side / one_emoji_width).max(1.)
+}
+
+/// Redraws each emoji glyph centred on its place in the text, scaled so one emoji is as wide
+/// as an inline image (`INLINE_IMAGE_SIZE`, at most the line height). The scale comes from a
+/// reference emoji, so a sequence the font draws as several glyphs grows wider, not smaller.
+fn paint_emoji_glyphs(
+    ranges: &[Range<usize>],
+    family: &SharedString,
+    text: &SharedString,
+    layout: &TextLayout,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let line_height = layout.line_height();
+    let left = layout.bounds().left();
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let side = line_height.min(px(INLINE_IMAGE_SIZE));
+    if ranges.is_empty() {
+        return;
+    }
+    let run = |len| TextRun {
+        len,
+        font: Font {
+            family: family.clone(),
+            ..style.font()
+        },
+        color: style.color.opacity(1.),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    const REFERENCE: &str = "\u{1f600}";
+    let reference =
+        window
+            .text_system()
+            .shape_line(REFERENCE.into(), font_size, &[run(REFERENCE.len())], None);
+    let scaled_size = font_size * emoji_scale(reference.width, side);
+    for range in ranges {
+        let Some(line) = pill_lines(text, range.clone(), left, |index| {
+            layout.position_for_index(index)
+        })
+        .into_iter()
+        .next() else {
+            continue;
+        };
+        let emoji = SharedString::from(text[range.clone()].to_string());
+        let shaped =
+            window
+                .text_system()
+                .shape_line(emoji.clone(), scaled_size, &[run(emoji.len())], None);
+        let center_x = line.left + (line.right - line.left) / 2.;
+        let origin = point(center_x - shaped.width / 2., line.top);
+        let _ = shaped.paint(origin, line_height, TextAlign::Left, None, window, cx);
     }
 }
 
@@ -383,6 +456,14 @@ impl Element for SelectableRichText {
             cx,
         );
         paint_inline_images(&self.inline_images, &self.text, &layout, window, cx);
+        paint_emoji_glyphs(
+            &self.emoji_glyphs,
+            &SharedString::from(app_base::theme::EMOJI_FONT_FAMILY),
+            &self.text,
+            &layout,
+            window,
+            cx,
+        );
 
         let hovered_link = hitbox.is_hovered(window)
             && link_at(&layout, &self.links, window.mouse_position()).is_some();
@@ -483,6 +564,14 @@ mod tests {
         })
     }
 
+    #[test]
+    fn emoji_grow_to_picture_size_and_never_shrink() {
+        use super::emoji_scale;
+        use gpui_kit::px;
+        assert_eq!(emoji_scale(px(16.), px(20.)), 1.25);
+        assert_eq!(emoji_scale(px(23.), px(20.)), 1.);
+        assert_eq!(emoji_scale(px(0.), px(20.)), 1.);
+    }
     #[gpui_kit::test]
     fn drag_selects_styled_text_for_copy(cx: &mut TestAppContext) {
         let handle = mount(cx);
