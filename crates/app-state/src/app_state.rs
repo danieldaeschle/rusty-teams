@@ -1184,11 +1184,34 @@ impl AppState {
             return;
         }
         // The unread badge is local state, so it clears on both paths. Only the server
-        // receipt needs an engine; personal Teams Free waits for a read-receipt capture.
-        let _ = self
+        // receipt needs a transport: the Graph engine on work, the consumer
+        // `consumptionhorizon` property on personal Teams Free.
+        let now = chrono::Utc::now();
+        let last_message_at = self
             .store
-            .mark_chat_read(conversation_id, chrono::Utc::now());
+            .chat(conversation_id)
+            .ok()
+            .flatten()
+            .and_then(|chat| chat.last_message_at)
+            .unwrap_or(now);
+        let _ = self.store.mark_chat_read(conversation_id, now);
         self.reload_sidebar(cx);
+        if let Some(session) = self.personal_session.clone() {
+            let horizon = chatsvc::read_horizon::read_up_to(last_message_at, now);
+            let conversation_id = conversation_id.to_owned();
+            drop(crate::runtime::spawn(async move {
+                if let Err(error) = chatsvc::personal::read_horizon::set_read_horizon(
+                    &session,
+                    &conversation_id,
+                    &horizon,
+                )
+                .await
+                {
+                    app_base::diagnostics::record(format!("personal read horizon: {error}"));
+                }
+            }));
+            return;
+        }
         let Some(engine) = self.engine.clone() else {
             return;
         };
