@@ -124,7 +124,8 @@ fn run(
         Ok(windows) => windows,
         Err(error) => return fail(format!("window: {error}")),
     };
-    let Some(primary_window) = windows.get(&primary) else {
+    // Copy the HWND: `windows` moves into `Shared` before `SetTimer` uses it.
+    let Some(primary_window) = windows.get(&primary).copied() else {
         return fail(format!("window: missing {primary:?}"));
     };
     let _ = window_sender.send(primary_window.0 as isize);
@@ -147,7 +148,7 @@ fn run(
     });
     SHARED.with(|slot| *slot.borrow_mut() = Some(shared.clone()));
     load(&shared);
-    unsafe { SetTimer(Some(*primary_window), SLEEP_TIMER, SLEEP_CHECK_MS, None) };
+    unsafe { SetTimer(Some(primary_window), SLEEP_TIMER, SLEEP_CHECK_MS, None) };
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
         unsafe {
