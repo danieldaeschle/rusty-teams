@@ -87,7 +87,7 @@ impl PageScript {
     fn personal_ensure_body(&self) -> String {
         format!(
             "const auth = (async () => {{\n\
-             const args = {{url: 'https://teams.live.com/api/mt/beta/users/me/', method: 'GET', headers: {{}}}};\n\
+             const args = {{url: 'https://teams.live.com/', method: 'GET', headers: {{}}}};\n\
              {script}\n\
              }})();\n\
              const authResult = await auth;\n\
@@ -500,6 +500,10 @@ mod tests {
         assert!(ensure.contains("window.__rustyTeamsPersonalSkype"));
         assert!(ensure.contains("token: cached.token"));
         assert!(!ensure.contains("Authorization: 'Bearer '"));
+        // Priming only needs the SkypeToken. A /api/mt/ URL would also demand an
+        // mtsvc MSAL token and abort realtime before the worker ever starts.
+        assert!(ensure.contains("url: 'https://teams.live.com/'"));
+        assert!(!ensure.contains("url: 'https://teams.live.com/api/mt/"));
 
         let work = PageScript::new(&RealtimeConfig::default());
         assert!(work.worker_source.contains(WORK_REGISTRAR));
