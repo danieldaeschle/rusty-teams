@@ -49,7 +49,14 @@ impl PersonalOperation {
     pub fn is_researched(self) -> bool {
         matches!(
             self,
-            Self::ListConversations | Self::ReadMessages | Self::SendMessage | Self::SearchPeople
+            Self::ListConversations
+                | Self::ReadMessages
+                | Self::SendMessage
+                | Self::SearchPeople
+                | Self::EditMessage
+                | Self::DeleteMessage
+                | Self::React
+                | Self::RealtimeConnect
         )
     }
 }
@@ -118,6 +125,10 @@ mod tests {
             PersonalOperation::ReadMessages,
             PersonalOperation::SendMessage,
             PersonalOperation::SearchPeople,
+            PersonalOperation::EditMessage,
+            PersonalOperation::DeleteMessage,
+            PersonalOperation::React,
+            PersonalOperation::RealtimeConnect,
         ] {
             assert!(protocol.ensure_researched(operation).is_ok());
         }

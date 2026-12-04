@@ -145,18 +145,14 @@ impl ConversationView {
             return ReactionAttempt::Blocked;
         };
         let state = self.app.read(cx);
-        let (mode, engine, store, personal) = (
-            state.mode,
-            state.engine.clone(),
-            state.store.clone(),
-            state.personal_session.is_some(),
-        );
+        let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
+        let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
         let engine = engine.filter(|_| !mode.read_only);
-        if !mode.demo && engine.is_none() {
-            let message = if personal && !mode.read_only {
+        if !mode.demo && engine.is_none() && personal_session.is_none() {
+            let message = if mode.context == app_base::account_context::TeamsContext::Personal {
                 crate::i18n::tr("notice.personal_reaction_unavailable")
             } else {
-                "Read-only mode: reaction not sent".into()
+                "Read-only mode: reaction not sent".to_owned()
             };
             self.show_notice(&message, cx);
             return ReactionAttempt::Blocked;
@@ -193,7 +189,7 @@ impl ConversationView {
             }
         };
         let glyph = wanted.as_str();
-        let Some(engine) = engine.filter(|_| !mode.demo) else {
+        if engine.is_none() && personal_session.is_none() {
             let mut reactions = teams_core::reactions(&record);
             set_own_reaction(
                 &mut reactions,
@@ -209,7 +205,7 @@ impl ConversationView {
             }
             self.rebuild(false, cx);
             return ReactionAttempt::Acted;
-        };
+        }
         let entries = self
             .pending_reactions
             .entry(message_id.to_owned())
@@ -224,14 +220,38 @@ impl ConversationView {
         let receiver = runtime::spawn({
             let (conversation_id, message_id) = (conversation_id.clone(), message_id.clone());
             async move {
-                if added {
-                    engine
-                        .set_reaction(&conversation_id, &message_id, &reaction_type)
-                        .await
+                if let Some(engine) = engine {
+                    let outcome = if added {
+                        engine
+                            .set_reaction(&conversation_id, &message_id, &reaction_type)
+                            .await
+                    } else {
+                        engine
+                            .unset_reaction(&conversation_id, &message_id, &reaction_type)
+                            .await
+                    };
+                    outcome.map_err(|error| short_error(&error))
                 } else {
-                    engine
-                        .unset_reaction(&conversation_id, &message_id, &reaction_type)
+                    let session = personal_session.expect("personal session");
+                    let messages = chatsvc::personal::messages(&session);
+                    let outcome = if added {
+                        chatsvc::personal::set_reaction(
+                            &messages,
+                            &conversation_id,
+                            &message_id,
+                            &reaction_type,
+                        )
                         .await
+                    } else {
+                        chatsvc::personal::unset_reaction(
+                            &messages,
+                            &conversation_id,
+                            &message_id,
+                            &reaction_type,
+                        )
+                        .await
+                    };
+                    outcome.map_err(|error| error.to_string())
                 }
             }
         });

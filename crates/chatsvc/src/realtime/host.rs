@@ -4,6 +4,8 @@ use session::{App, IC3, Scope, Session};
 use super::RealtimeConfig;
 
 pub const DEFAULT_TROUTER_HOST: &str = "go-eu.trouter.teams.microsoft.com";
+/// Live-captured Teams Free bootstrap host (2026-12-03).
+pub const PERSONAL_TROUTER_HOST: &str = "go.trouter.teams.microsoft.com";
 const DISCOVER_BODY: &str = include_str!("../../assets/discover_host.js");
 const TROUTER_DOMAIN: &str = ".trouter.teams.microsoft.com";
 
