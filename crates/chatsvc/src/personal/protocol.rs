@@ -56,6 +56,7 @@ impl PersonalOperation {
                 | Self::EditMessage
                 | Self::DeleteMessage
                 | Self::React
+                | Self::Presence
                 | Self::RealtimeConnect
         )
     }
@@ -128,6 +129,7 @@ mod tests {
             PersonalOperation::EditMessage,
             PersonalOperation::DeleteMessage,
             PersonalOperation::React,
+            PersonalOperation::Presence,
             PersonalOperation::RealtimeConnect,
         ] {
             assert!(protocol.ensure_researched(operation).is_ok());
