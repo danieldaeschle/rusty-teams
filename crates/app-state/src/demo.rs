@@ -2435,8 +2435,29 @@ fn shared_channel_messages(
             ),
             &format!("[{}]", reference("Rollout-Plan.pdf", 2_306_867)),
         ),
+        with_attachments(
+            message(
+                channel,
+                "t9",
+                None,
+                mara,
+                at(21, 9, 0),
+                "<p>The export parser.</p>",
+                "[]",
+                false,
+            ),
+            &format!(
+                "[{},{},{}]",
+                reference("parser.rs", 640),
+                reference("Dockerfile.dev", 380),
+                reference("tool.exe", 5_242_880)
+            ),
+        ),
     ]
 }
+
+/// The text the viewer shows for the demo file `parser.rs`.
+pub const DEMO_FILE_TEXT: &str = "use std::collections::HashMap;\n\n/// Counts the words in `text`. This comment is long on purpose, so that the viewer has a line to wrap over several rows.\nfn count_words(text: &str) -> HashMap<&str, usize> {\n    let mut counts = HashMap::new();\n    for word in text.split_whitespace() {\n        *counts.entry(word).or_insert(0) += 1;\n    }\n    counts\n}\n\nfn main() {\n    let counts = count_words(\"to be or not to be\");\n    println!(\"{} distinct words\", counts.len());\n}\n";
 
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;

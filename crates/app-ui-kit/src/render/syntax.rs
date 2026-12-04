@@ -1254,7 +1254,7 @@ pub fn highlight(code: &str, language: &str) -> Option<Vec<(Range<usize>, Token)
     value
 }
 
-fn highlight_uncached(code: &str, language: &str) -> Option<Vec<(Range<usize>, Token)>> {
+pub fn highlight_uncached(code: &str, language: &str) -> Option<Vec<(Range<usize>, Token)>> {
     Some(match rules_for(language)? {
         Rules::Code(grammar) => highlight_code(code, grammar),
         Rules::Markup => highlight_markup(code),

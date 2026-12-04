@@ -9,4 +9,7 @@ pub(crate) mod syntax;
 pub use blocks::{
     Block, TableCell, layout_blocks, layout_card_blocks, strip_image_placeholders, table_images,
 };
-pub use elements::{CODE_BLOCK_TAG, CODE_LINE_TAG, render_blocks, render_table};
+pub use elements::{
+    CODE_BLOCK_TAG, CODE_LINE_TAG, CODE_ROW_HEIGHT, highlight_styles, render_blocks,
+    render_code_row, render_table,
+};

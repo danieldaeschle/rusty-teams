@@ -35,6 +35,8 @@ const LOCAL_IMAGE_PREFIX: &str = "../hostedContents/";
 const LOCAL_IMAGE_SUFFIX: &str = "/$value";
 
 pub type FileActivate = Rc<dyn Fn(usize, &mut App)>;
+/// Opens the file in the text viewer; false when the file is not opened in the viewer.
+pub type FilePreview = Rc<dyn Fn(usize, &mut Window, &mut App) -> bool>;
 /// Opens the image viewer, or plays the clip for a video thumbnail.
 pub type ImageOpen = Rc<dyn Fn(&ImageRef, &mut App)>;
 #[derive(Clone)]
@@ -47,6 +49,7 @@ pub struct ImageActions {
 pub struct FileActions {
     pub states: Vec<Option<DownloadState>>,
     pub activate: FileActivate,
+    pub preview: FilePreview,
 }
 
 pub fn fit_image(size: Option<(u32, u32)>) -> (f32, f32) {
@@ -374,6 +377,7 @@ fn file_view(
 ) -> AnyElement {
     let badge = file_badge(card.kind, FILE_BADGE_SIZE);
     let url = card.open_url.clone();
+    let preview_file = actions.map(|actions| actions.preview.clone());
     let state = actions
         .and_then(|actions| actions.states.get(index))
         .and_then(Option::as_ref);
@@ -438,7 +442,14 @@ fn file_view(
                     .bg(theme::accent()),
             )
         })
-        .on_click(move |_, _, cx| app_base::open_link::open_url(cx, &url))
+        .on_click(move |_, window, cx| {
+            if !preview_file
+                .as_ref()
+                .is_some_and(|preview| preview(index, window, cx))
+            {
+                app_base::open_link::open_url(cx, &url)
+            }
+        })
         .into_any_element()
 }
 
