@@ -21,7 +21,7 @@ const REGISTRATION_OFF: &str = "const RINGABLE = false;";
 const WORK_REGISTRAR: &str = "'https://teams.cloud.microsoft/registrar/prod/V2/registrations'";
 const PERSONAL_REGISTRAR: &str = "'https://teams.microsoft.com/registrar/prod/v2/registrations'";
 const BEARER_HEADER: &str = "Authorization: 'Bearer ' + state.token";
-const SKYPE_HEADER: &str = "X-Skypetoken: state.token";
+const SKYPE_HEADER: &str = "'X-Skypetoken': state.token";
 const WORK_CALLING_REGISTRATION: &str =
     "{appId: 'SkypeSpacesWeb', templateKey: 'SkypeSpacesWeb_2.6'}";
 const PERSONAL_CALLING_REGISTRATION: &str =
@@ -486,6 +486,15 @@ mod tests {
         assert!(!script.worker_source.contains(WORK_REGISTRAR));
         assert_eq!(script.worker_source.matches(SKYPE_HEADER).count(), 3);
         assert!(!script.worker_source.contains(BEARER_HEADER));
+        // The replacement lands inside an object literal, so the header name stays quoted.
+        // Unquoted it reads `{X-Skypetoken: ...}`, which is a SyntaxError in the page.
+        assert!(
+            script
+                .worker_source
+                .contains("headers: {'X-Skypetoken': state.token")
+        );
+        assert!(!script.worker_source.contains("{X-Skypetoken"));
+        assert!(!script.worker_source.contains(", X-Skypetoken"));
         assert!(script.worker_source.contains(PERSONAL_CALLING_REGISTRATION));
         assert!(
             script

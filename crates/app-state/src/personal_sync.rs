@@ -94,7 +94,9 @@ async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> ch
                 })
                 .collect();
             let graph = graph_chat_from_aggregator(chat, members)?;
-            Some(chat_record(&graph, &my_user_id))
+            let mut record = chat_record(&graph, &my_user_id);
+            keep_local_read(store, &mut record);
+            Some(record)
         })
         .collect();
     // Compare against the store before upsert: after upsert the fingerprint matches and
@@ -351,6 +353,27 @@ fn same_millis(left: Option<chrono::DateTime<Utc>>, right: Option<chrono::DateTi
     left.map(|time| time.timestamp_millis()) == right.map(|time| time.timestamp_millis())
 }
 
+/// Personal CSA carries no read viewpoint, so [`chat_record`] falls back to «unread when the
+/// last message is not mine» and every viewed chat would flip back on the next pass. A local
+/// read marker that already covers the last message keeps the chat read; a newer message
+/// moves `last_message_at` past the marker, so the chat goes unread again.
+fn keep_local_read(store: &Store, chat: &mut store::ChatRecord) {
+    let Ok(Some(stored)) = store.chat(&chat.id) else {
+        return;
+    };
+    let Some(local_read) = stored.last_read_at else {
+        return;
+    };
+    if chat.last_message_at.is_some_and(|at| at > local_read) {
+        return;
+    }
+    chat.unread = false;
+    chat.last_read_at = Some(
+        chat.last_read_at
+            .map_or(local_read, |server| server.max(local_read)),
+    );
+}
+
 /// True when this chat has no stored copy, its last-message fingerprint changed, or the
 /// store has the chat row but no messages yet.
 fn chat_needs_messages(store: &Store, incoming: &store::ChatRecord) -> bool {
@@ -474,6 +497,40 @@ mod tests {
         let chat = store.chat("19:uni01_example@thread.v2").unwrap().unwrap();
         assert_eq!(chat.title, "Ada Example");
         assert_eq!(chat.member_summary, "Ada Example");
+    }
+
+    #[test]
+    fn a_viewed_chat_stays_read_until_a_newer_message_arrives() {
+        let store = Store::open_in_memory().unwrap();
+        let last_message_at = Utc::now();
+        let chat = ChatRecord {
+            id: "19:viewed@thread.v2".into(),
+            last_message_at: Some(last_message_at),
+            ..ChatRecord::default()
+        };
+        store.upsert_chats(&[chat.clone()]).unwrap();
+
+        // CSA has no viewpoint, so the mapper calls a chat with an incoming last message unread.
+        let mut incoming = ChatRecord {
+            id: chat.id.clone(),
+            last_message_at: Some(last_message_at),
+            unread: true,
+            ..ChatRecord::default()
+        };
+        keep_local_read(&store, &mut incoming);
+        assert!(incoming.unread, "nothing read yet");
+
+        store
+            .mark_chat_read(&chat.id, last_message_at + chrono::Duration::seconds(5))
+            .unwrap();
+        keep_local_read(&store, &mut incoming);
+        assert!(!incoming.unread, "a local read covers the last message");
+
+        let mut newer = incoming.clone();
+        newer.last_message_at = Some(last_message_at + chrono::Duration::seconds(30));
+        newer.unread = true;
+        keep_local_read(&store, &mut newer);
+        assert!(newer.unread, "a newer message is unread again");
     }
 
     #[test]

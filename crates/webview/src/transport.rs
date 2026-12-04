@@ -135,7 +135,7 @@ impl Transport for WebViewTransport {
             let requests = self.requests.clone();
             let waker = self.waker.clone();
             let mut commands = channel.commands;
-            tokio::spawn(async move {
+            app_base::runtime::handle().spawn(async move {
                 while let Some(command) = commands.recv().await {
                     if requests.send(UiRequest::Call { app, command }).is_err() {
                         break;
