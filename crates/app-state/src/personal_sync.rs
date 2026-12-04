@@ -2,7 +2,7 @@
 //!
 //! Uses page-fetch chatsvc/CSA on `teams.live.com`. No Graph SyncEngine.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +20,9 @@ use crate::backend::{BackendEvent, ConnectionState, EventSender};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
+/// How many chat rows a pass keeps in its snapshot and retitles. Personal accounts hold far
+/// fewer; anything beyond this still gets a per-chat read instead of being dropped.
+const TRACKED_CHATS: usize = 500;
 const META_USER_ID: &str = "me_user_id";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_TENANT_ID: &str = "me_tenant_id";
@@ -76,8 +79,33 @@ async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> ch
     remember_me(store, &updates);
     infer_me_from_chats(store, &updates);
     let my_user_id = store.meta(META_USER_ID).ok().flatten().unwrap_or_default();
-    let name_hints = name_hints_from_updates(&updates);
+    let stored = StoredChats::load(store);
 
+    let (chats, refresh) = map_chats(store, &updates, &my_user_id, &stored);
+    if !chats.is_empty() {
+        let _ = store.upsert_chats(&chats);
+        let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
+    }
+
+    let fetched = fetch_changed_messages(&transport, store, events, &chats, &refresh).await;
+    // Names only arrive with messages, so a pass that fetched nothing has nothing to retitle.
+    if fetched > 0 && enrich_titles_from_messages(store, &my_user_id) {
+        let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
+    }
+    Ok(())
+}
+
+/// Turns the CSA `chats` array into store rows and names the chats whose messages need a GET.
+/// Compares against the store before the upsert: afterwards the fingerprint matches and every
+/// chat would look unchanged. CSA stays on syncToken=0 until a follow-up token URL is
+/// captured, so unchanged chats are the only thing keeping the request volume down.
+fn map_chats(
+    store: &Store,
+    updates: &Value,
+    my_user_id: &str,
+    stored: &StoredChats,
+) -> (Vec<store::ChatRecord>, HashSet<String>) {
+    let name_hints = name_hints_from_updates(updates);
     let chats: Vec<_> = updates
         .get("chats")
         .and_then(Value::as_array)
@@ -94,35 +122,38 @@ async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> ch
                 })
                 .collect();
             let graph = graph_chat_from_aggregator(chat, members)?;
-            let mut record = chat_record(&graph, &my_user_id);
-            keep_local_read(store, &mut record);
+            let mut record = chat_record(&graph, my_user_id);
+            keep_local_read(stored.get(store, &record.id).as_ref(), &mut record);
             Some(record)
         })
         .collect();
-    // Compare against the store before upsert: after upsert the fingerprint matches and
-    // every chat would look unchanged. CSA stays on syncToken=0 until a follow-up token
-    // URL is captured; unchanged chats skip the per-chat messages GET.
-    let refresh: Vec<_> = chats
+    let refresh: HashSet<_> = chats
         .iter()
-        .filter(|chat| chat_needs_messages(store, chat))
+        .filter(|chat| chat_needs_messages(stored.get(store, &chat.id).as_ref(), store, chat))
         .map(|chat| chat.id.clone())
         .collect();
-    if !chats.is_empty() {
-        let _ = store.upsert_chats(&chats);
-        let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
-    }
+    (chats, refresh)
+}
 
-    for chat in chats
-        .iter()
-        .filter(|chat| refresh.iter().any(|id| id == &chat.id))
-    {
-        let natives = match fetch_messages(&transport, &chat.id).await {
+/// Fetches and stores messages for the chats named by `refresh`. Returns how many chats got
+/// a successful GET, which is the only pass that can bring new display names.
+async fn fetch_changed_messages(
+    transport: &PersonalCookieTransport,
+    store: &Store,
+    events: &EventSender,
+    chats: &[store::ChatRecord],
+    refresh: &HashSet<String>,
+) -> usize {
+    let mut fetched = 0;
+    for chat in chats.iter().filter(|chat| refresh.contains(&chat.id)) {
+        let natives = match fetch_messages(transport, &chat.id).await {
             Ok(messages) => messages,
             Err(error) => {
                 log::warn!("personal messages for {}: {error}", chat.id);
                 continue;
             }
         };
+        fetched += 1;
         let records: Vec<_> = natives
             .iter()
             .filter_map(|native| {
@@ -137,11 +168,7 @@ async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> ch
             }));
         }
     }
-
-    if enrich_titles_from_messages(store, &my_user_id) {
-        let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
-    }
-    Ok(())
+    fetched
 }
 
 fn remember_me(store: &Store, updates: &Value) {
@@ -285,17 +312,23 @@ fn mri_user_id(mri_or_url: &str) -> String {
 
 /// CSA members ship without names; message `imdisplayname` fills them after the first fetch.
 fn enrich_titles_from_messages(store: &Store, my_user_id: &str) -> bool {
-    let Ok(chats) = store.recent_chats(500) else {
+    let Ok(chats) = store.recent_chats(TRACKED_CHATS) else {
         return false;
     };
+    // One lookup for every member instead of one query per chat.
+    let mut wanted: Vec<String> = chats
+        .iter()
+        .flat_map(|chat| {
+            chat.members
+                .iter()
+                .filter_map(|member| member.user_id.clone())
+        })
+        .collect();
+    wanted.sort();
+    wanted.dedup();
+    let names = store.display_names(&wanted).unwrap_or_default();
     let mut updated = Vec::new();
     for mut chat in chats {
-        let ids: Vec<String> = chat
-            .members
-            .iter()
-            .filter_map(|member| member.user_id.clone())
-            .collect();
-        let names = store.display_names(&ids).unwrap_or_default();
         let mut members_changed = false;
         for member in &mut chat.members {
             let Some(id) = member.user_id.as_deref() else {
@@ -353,15 +386,36 @@ fn same_millis(left: Option<chrono::DateTime<Utc>>, right: Option<chrono::DateTi
     left.map(|time| time.timestamp_millis()) == right.map(|time| time.timestamp_millis())
 }
 
+/// One read of the chat table per pass. The sync asks about every chat it receives, and a
+/// query per chat every eight seconds is wasted work on a laptop. Chats outside the
+/// snapshot (a long history) still fall back to a single indexed read.
+struct StoredChats(HashMap<String, store::ChatRecord>);
+
+impl StoredChats {
+    fn load(store: &Store) -> Self {
+        let chats = store.recent_chats(TRACKED_CHATS).unwrap_or_default();
+        StoredChats(
+            chats
+                .into_iter()
+                .map(|chat| (chat.id.clone(), chat))
+                .collect(),
+        )
+    }
+
+    fn get(&self, store: &Store, chat_id: &str) -> Option<store::ChatRecord> {
+        match self.0.get(chat_id) {
+            Some(chat) => Some(chat.clone()),
+            None => store.chat(chat_id).ok().flatten(),
+        }
+    }
+}
+
 /// Personal CSA carries no read viewpoint, so [`chat_record`] falls back to «unread when the
 /// last message is not mine» and every viewed chat would flip back on the next pass. A local
 /// read marker that already covers the last message keeps the chat read; a newer message
 /// moves `last_message_at` past the marker, so the chat goes unread again.
-fn keep_local_read(store: &Store, chat: &mut store::ChatRecord) {
-    let Ok(Some(stored)) = store.chat(&chat.id) else {
-        return;
-    };
-    let Some(local_read) = stored.last_read_at else {
+fn keep_local_read(stored: Option<&store::ChatRecord>, chat: &mut store::ChatRecord) {
+    let Some(local_read) = stored.and_then(|stored| stored.last_read_at) else {
         return;
     };
     if chat.last_message_at.is_some_and(|at| at > local_read) {
@@ -376,8 +430,12 @@ fn keep_local_read(store: &Store, chat: &mut store::ChatRecord) {
 
 /// True when this chat has no stored copy, its last-message fingerprint changed, or the
 /// store has the chat row but no messages yet.
-fn chat_needs_messages(store: &Store, incoming: &store::ChatRecord) -> bool {
-    let Some(stored) = store.chat(&incoming.id).ok().flatten() else {
+fn chat_needs_messages(
+    stored: Option<&store::ChatRecord>,
+    store: &Store,
+    incoming: &store::ChatRecord,
+) -> bool {
+    let Some(stored) = stored else {
         return true;
     };
     if stored.last_message_preview != incoming.last_message_preview
@@ -517,20 +575,35 @@ mod tests {
             unread: true,
             ..ChatRecord::default()
         };
-        keep_local_read(&store, &mut incoming);
+        keep_local_read(Some(&chat), &mut incoming);
         assert!(incoming.unread, "nothing read yet");
 
         store
             .mark_chat_read(&chat.id, last_message_at + chrono::Duration::seconds(5))
             .unwrap();
-        keep_local_read(&store, &mut incoming);
+        let read = store.chat(&chat.id).unwrap().unwrap();
+        keep_local_read(Some(&read), &mut incoming);
         assert!(!incoming.unread, "a local read covers the last message");
 
         let mut newer = incoming.clone();
         newer.last_message_at = Some(last_message_at + chrono::Duration::seconds(30));
         newer.unread = true;
-        keep_local_read(&store, &mut newer);
+        keep_local_read(Some(&read), &mut newer);
         assert!(newer.unread, "a newer message is unread again");
+    }
+
+    #[test]
+    fn the_chat_snapshot_answers_known_chats_and_reads_unknown_ones() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = ChatRecord {
+            id: "19:snapshot@thread.v2".into(),
+            last_message_at: Some(Utc::now()),
+            ..ChatRecord::default()
+        };
+        store.upsert_chats(&[chat.clone()]).unwrap();
+        let snapshot = StoredChats::load(&store);
+        assert!(snapshot.get(&store, &chat.id).is_some());
+        assert!(snapshot.get(&store, "19:absent@thread.v2").is_none());
     }
 
     #[test]
@@ -543,7 +616,9 @@ mod tests {
             ..ChatRecord::default()
         };
         store.upsert_chats(&[chat.clone()]).unwrap();
-        assert!(chat_needs_messages(&store, &chat));
+        assert!(chat_needs_messages(None, &store, &chat));
+        let known = store.chat(&chat.id).unwrap().unwrap();
+        assert!(chat_needs_messages(Some(&known), &store, &chat));
         store
             .upsert_messages(&[MessageRecord {
                 conversation_id: chat.id.clone(),
@@ -553,9 +628,9 @@ mod tests {
                 ..MessageRecord::default()
             }])
             .unwrap();
-        assert!(!chat_needs_messages(&store, &chat));
+        assert!(!chat_needs_messages(Some(&known), &store, &chat));
         let mut newer = chat.clone();
         newer.last_message_preview = Some("later".into());
-        assert!(chat_needs_messages(&store, &newer));
+        assert!(chat_needs_messages(Some(&known), &store, &newer));
     }
 }
