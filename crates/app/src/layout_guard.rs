@@ -758,6 +758,7 @@ mod frames {
                 demo: true,
                 read_only: false,
                 demo_sync: None,
+                ..Default::default()
             };
             let state = cx.new(|_| AppState::new(store, mode));
             install_globals(&state, UserInput::new(), cx);

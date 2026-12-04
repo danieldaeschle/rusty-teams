@@ -145,10 +145,20 @@ impl ConversationView {
             return ReactionAttempt::Blocked;
         };
         let state = self.app.read(cx);
-        let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
+        let (mode, engine, store, personal) = (
+            state.mode,
+            state.engine.clone(),
+            state.store.clone(),
+            state.personal_session.is_some(),
+        );
         let engine = engine.filter(|_| !mode.read_only);
         if !mode.demo && engine.is_none() {
-            self.show_notice("Read-only mode: reaction not sent", cx);
+            let message = if personal && !mode.read_only {
+                crate::i18n::tr("notice.personal_reaction_unavailable")
+            } else {
+                "Read-only mode: reaction not sent".into()
+            };
+            self.show_notice(&message, cx);
             return ReactionAttempt::Blocked;
         }
         let my_user_id = self.row_context(cx).my_user_id;

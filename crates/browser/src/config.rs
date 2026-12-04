@@ -173,6 +173,18 @@ impl Config {
         ))
     }
 
+    /// Same as [`detect`], then overrides the Chromium or Firefox profile folder name.
+    pub fn detect_with_profile_names(
+        chrome_profile: &str,
+        firefox_profile: &str,
+    ) -> Result<Config, BrowserError> {
+        let config = Config::detect()?;
+        Ok(match config.engine {
+            Engine::Firefox => config.with_profile_name(firefox_profile),
+            Engine::Chromium => config.with_profile_name(chrome_profile),
+        })
+    }
+
     /// Uses `chosen` as the sign-in browser, else the first Chromium browser, else the first
     /// Firefox-based one on Linux and macOS. A Firefox browser gets its own profile.
     pub(crate) fn select_browser(

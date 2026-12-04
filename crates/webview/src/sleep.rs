@@ -116,12 +116,12 @@ impl<C> Sleep<C> {
     }
 
     /// Answers whether the views have to be created now.
-    pub(crate) fn wake(&mut self) -> bool {
+    pub(crate) fn wake(&mut self, apps: &[App]) -> bool {
         if !self.asleep {
             return false;
         }
         self.asleep = false;
-        self.loading = App::ALL.into_iter().collect();
+        self.loading = apps.iter().copied().collect();
         true
     }
 
@@ -248,15 +248,15 @@ mod tests {
     fn calls_wait_for_the_page_after_waking_and_run_in_order() {
         let mut sleep = Sleep::default();
         sleep.fall_asleep();
-        assert!(sleep.wake());
-        assert!(!sleep.wake());
+        assert!(sleep.wake(&App::ALL));
+        assert!(!sleep.wake(&App::ALL));
         assert_eq!(sleep.admit(App::Teams, 1), None);
         assert_eq!(sleep.admit(App::Teams, 2), None);
         assert!(!sleep.should_sleep(idle(), sleep.last_use + SLEEP_AFTER));
         assert_eq!(sleep.loaded(App::Teams), vec![1, 2]);
         assert_eq!(sleep.admit(App::Teams, 4), Some(4));
         sleep.fall_asleep();
-        assert!(sleep.wake());
+        assert!(sleep.wake(&App::ALL));
         assert_eq!(sleep.admit(App::Teams, 3), None);
         assert_eq!(sleep.reset(), vec![3]);
         assert_eq!(sleep.admit(App::Teams, 5), Some(5));

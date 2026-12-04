@@ -1205,6 +1205,7 @@ mod tests {
             demo: true,
             read_only: false,
             demo_sync: None,
+            ..Default::default()
         };
         let app = cx.update(|cx| {
             cx.new(|_| {

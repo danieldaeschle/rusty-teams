@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use app_base::account_context::TeamsContext;
 use calling::EngineEvent;
 use chatsvc::{
     Calendar, CalendarEvent, EventKind, MessageEvent, Pins, Realtime, RealtimeConfig,
@@ -81,6 +82,10 @@ pub enum BackendEvent {
     /// Microsoft refused the open guest org's tokens while the home org still signs in.
     GuestOrgRefused(String),
     OrgMessage(crate::org_watch::OrgMessage),
+    /// Work path refused a personal MSA; the UI should relaunch into the personal profile.
+    SwitchToPersonal,
+    /// The personal Teams Free session, once connected, so the outbox can send through it.
+    PersonalSession(Session),
 }
 
 impl BackendEvent {
@@ -107,11 +112,13 @@ impl BackendEvent {
             BackendEvent::Orgs(_) => "Orgs".into(),
             BackendEvent::GuestOrgRefused(_) => "GuestOrgRefused".into(),
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
+            BackendEvent::SwitchToPersonal => "SwitchToPersonal".into(),
+            BackendEvent::PersonalSession(_) => "PersonalSession".into(),
         }
     }
 }
 
-type EventSender = mpsc::UnboundedSender<BackendEvent>;
+pub(crate) type EventSender = mpsc::UnboundedSender<BackendEvent>;
 
 pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
@@ -188,6 +195,26 @@ pub fn start(
     guest_tenant: Option<String>,
     refused_org: Option<String>,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
+    start_with_context(
+        store,
+        transport,
+        ringable,
+        activity,
+        guest_tenant,
+        refused_org,
+        TeamsContext::Work,
+    )
+}
+
+pub fn start_with_context(
+    store: Arc<Store>,
+    transport: Arc<dyn Transport>,
+    ringable: bool,
+    activity: watch::Receiver<bool>,
+    guest_tenant: Option<String>,
+    refused_org: Option<String>,
+    context: TeamsContext,
+) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
     crate::runtime::handle().spawn(supervise(
         store,
@@ -196,6 +223,7 @@ pub fn start(
         activity,
         guest_tenant,
         refused_org,
+        context,
         sender,
     ));
     receiver
@@ -208,16 +236,28 @@ async fn supervise(
     activity: watch::Receiver<bool>,
     guest_tenant: Option<String>,
     refused_org: Option<String>,
+    context: TeamsContext,
     events: EventSender,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
+    if matches!(context, TeamsContext::Personal) {
+        crate::personal_sync::supervise_personal(store, transport, events).await;
+        return;
+    }
     let home = loop {
         match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,
             Err(error) => {
                 let state = classify_session_error(&error);
+                let switch = matches!(state, ConnectionState::UnsupportedAccount);
                 let wait = retry_after(&state);
                 let _ = events.send(BackendEvent::Connection(state));
+                if switch {
+                    // Persist personal context so the next process starts teams.live.com.
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
+                    std::future::pending::<()>().await;
+                }
                 // UnsupportedAccount waits a minute: no sign-in loop, and a work account in the same browser is picked up.
                 tokio::time::sleep(wait).await;
             }
@@ -428,8 +468,14 @@ async fn refresh_loop(
                     continue;
                 }
                 let state = classify_core_error(&error);
+                let switch = matches!(state, ConnectionState::UnsupportedAccount);
                 let wait = retry_after(&state);
                 let _ = events.send(BackendEvent::Connection(state));
+                if switch {
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
+                    std::future::pending::<()>().await;
+                }
                 tokio::time::sleep(wait).await;
             }
         }
@@ -532,6 +578,16 @@ async fn realtime_loop(
             }
             Err(error) => {
                 crate::diagnostics::record(format!("live: start failed: {error}"));
+                if session::is_consumer_token_refused(&error.to_string()) {
+                    let _ = events.send(BackendEvent::Connection(
+                        ConnectionState::UnsupportedAccount,
+                    ));
+                    // Persist personal context so the next process starts teams.live.com.
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
+                    // The work path cannot recover while this account stays signed in.
+                    std::future::pending::<()>().await;
+                }
                 let _ = events.send(BackendEvent::Live(LiveState::Failed));
                 let _ = link.send(LinkSignal::Disconnected);
             }
