@@ -62,6 +62,7 @@ pub struct Proposal {
     pub id: String,
     pub conversation_id: String,
     pub reply_to_message_id: Option<String>,
+    pub subject: Option<String>,
     pub text: String,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
@@ -77,6 +78,7 @@ pub struct NewProposal {
     pub conversation_id: String,
     pub text: String,
     pub reply_to_message_id: Option<String>,
+    pub subject: Option<String>,
     pub mentions: Vec<ProposalMention>,
     pub images: Vec<ProposalImage>,
     pub free_writing_ask: Option<FreeWritingAsk>,
@@ -456,6 +458,7 @@ impl AgentHub {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             reply_to_message_id: new.reply_to_message_id,
+            subject: new.subject,
             text: new.text,
             mentions: new.mentions,
             images: new.images,
@@ -469,6 +472,7 @@ impl AgentHub {
             id: proposal.id.clone(),
             conversation_id: proposal.conversation_id.clone(),
             reply_to_message_id: proposal.reply_to_message_id.clone(),
+            subject: proposal.subject.clone(),
             text: proposal.text.clone(),
             mentions: proposal
                 .mentions
@@ -910,6 +914,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
         id: record.id,
         conversation_id: record.conversation_id,
         reply_to_message_id: record.reply_to_message_id,
+        subject: record.subject,
         text: record.text,
         mentions: record
             .mentions
@@ -1339,6 +1344,7 @@ mod tests {
                 id: "old".to_owned(),
                 conversation_id: "c3".to_owned(),
                 reply_to_message_id: None,
+                subject: None,
                 text: "x".to_owned(),
                 mentions: Vec::new(),
                 images: vec![AttachmentImage {

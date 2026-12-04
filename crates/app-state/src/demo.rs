@@ -962,6 +962,7 @@ fn seed_agent_access(store: &Store) {
         id: "demo-proposal".to_owned(),
         conversation_id: RELEASE_CHAT.to_owned(),
         reply_to_message_id: Some("m1".to_owned()),
+        subject: None,
         text: AGENT_DEMO_PROPOSAL.to_owned(),
         mentions: vec![store::AgentProposalMention {
             user_id: MARA_ID.to_owned(),
@@ -977,6 +978,21 @@ fn seed_agent_access(store: &Store) {
         agent: Some("claude".to_owned()),
         session_id: None,
         created_at: Utc::now() - Duration::minutes(1),
+        state: "pending".to_owned(),
+        resolved_at: None,
+    });
+    let _ = store.insert_agent_proposal(&store::AgentProposalRecord {
+        id: "demo-post-proposal".to_owned(),
+        conversation_id: "demo-channel-1-3".to_owned(),
+        reply_to_message_id: None,
+        subject: Some("Release 43 checklist".to_owned()),
+        text: "- Changelog reviewed\n- Staging smoke test green\n- Rollback plan in the runbook"
+            .to_owned(),
+        mentions: Vec::new(),
+        images: Vec::new(),
+        agent: Some("claude".to_owned()),
+        session_id: None,
+        created_at: Utc::now() - Duration::minutes(2),
         state: "pending".to_owned(),
         resolved_at: None,
     });

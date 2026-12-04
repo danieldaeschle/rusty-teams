@@ -29,6 +29,7 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         id: id.to_owned(),
         conversation_id: conversation_id.to_owned(),
         reply_to_message_id: None,
+        subject: None,
         text: format!("text {id}"),
         mentions: Vec::new(),
         images: Vec::new(),
@@ -130,6 +131,7 @@ fn proposal_mentions_and_images_survive_a_restart_and_images_go_when_resolved() 
             name: "Ada Example".to_owned(),
         }],
         images: vec![image],
+        subject: Some("Release plan".to_owned()),
         ..proposal("p1", "c1", 1)
     };
     store.insert_agent_proposal(&rich).unwrap();

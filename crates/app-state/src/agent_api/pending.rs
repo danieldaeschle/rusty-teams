@@ -177,6 +177,7 @@ mod tests {
                 id: id.into(),
                 conversation_id: conversation_id.into(),
                 reply_to_message_id: None,
+                subject: None,
                 text: "Looks\n good  to me".into(),
                 mentions: Vec::new(),
                 images: Vec::new(),
