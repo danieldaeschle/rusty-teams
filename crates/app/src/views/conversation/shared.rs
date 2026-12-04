@@ -336,7 +336,15 @@ impl ConversationView {
                     self.shared.new_folder_open = false;
                     self.load_library(cx);
                 } else {
-                    self.download_library_entry(&conversation_id, &entry, cx);
+                    let card = file_card(&entry);
+                    let source = DownloadSource::Library(library_file(
+                        &entry,
+                        self.shared.listed_at,
+                        Instant::now(),
+                    ));
+                    if !self.preview_file(card.clone(), source.clone(), LIBRARY_KEY, window, cx) {
+                        self.activate_file(&conversation_id, LIBRARY_KEY, card, source, cx);
+                    }
                 }
             }
             SharedCommand::OpenInBrowser(index) => {
@@ -370,13 +378,23 @@ impl ConversationView {
                     return;
                 };
                 match item.content {
-                    SharedContent::File(card) => self.activate_file(
-                        &conversation_id,
-                        &item.message_id,
-                        card,
-                        DownloadSource::Share,
-                        cx,
-                    ),
+                    SharedContent::File(card) => {
+                        if !self.preview_file(
+                            card.clone(),
+                            DownloadSource::Share,
+                            &item.message_id,
+                            window,
+                            cx,
+                        ) {
+                            self.activate_file(
+                                &conversation_id,
+                                &item.message_id,
+                                card,
+                                DownloadSource::Share,
+                                cx,
+                            )
+                        }
+                    }
                     SharedContent::Link(url) => app_base::open_link::open_url(cx, &url),
                 }
             }

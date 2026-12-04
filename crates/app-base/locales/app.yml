@@ -1959,6 +1959,22 @@ shell:
   settings_and_more:
     en: Settings and more
     de: Einstellungen und mehr
+text_viewer:
+  too_large:
+    en: "This file is too large to preview (over %{size})."
+    de: "Diese Datei ist zu groß für die Vorschau (über %{size})."
+  download:
+    en: Download
+    de: Herunterladen
+  open_in_browser:
+    en: Open in browser
+    de: Im Browser öffnen
+  cant_preview:
+    en: This file can't be previewed.
+    de: Für diese Datei gibt es keine Vorschau.
+  failed:
+    en: "Could not load the file: %{detail}"
+    de: "Die Datei konnte nicht geladen werden: %{detail}"
 status_menu:
   guest_org:
     en: "%{name} (Guest)"

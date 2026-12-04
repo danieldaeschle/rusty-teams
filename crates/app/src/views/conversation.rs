@@ -17,7 +17,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::{ChannelTabRecord, MessageRecord, OutboxTarget, is_bot_id};
-use teams_core::{ExecuteAction, FileCard, ImageRef, WindowDirection, without_islands};
+use teams_core::{ExecuteAction, FileCard, FileKind, ImageRef, WindowDirection, without_islands};
 
 mod channel_details;
 pub use channel_details::{
@@ -65,6 +65,7 @@ use super::pin_banner::{pin_banner_inset, pin_banner_overlay};
 use super::post_card::render_post;
 use super::reaction_picker::{PickHandler, ReactionPicker};
 use super::scroll_edge::edge_divider;
+use super::text_viewer::open_text_viewer;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
@@ -492,6 +493,7 @@ impl ConversationView {
     ) -> FileActions {
         let conversation_id = self.conversation_id().unwrap_or_default();
         let (key, cards) = (message_key.to_owned(), files.to_vec());
+        let (preview_cards, preview_view, preview_key) = (cards.clone(), view.clone(), key.clone());
         let open_urls: Vec<&str> = files.iter().map(|card| card.open_url.as_str()).collect();
         FileActions {
             states: self
@@ -508,7 +510,47 @@ impl ConversationView {
                 })
                 .ok();
             }),
+            preview: Rc::new(move |index, window, cx| {
+                let Some(card) = preview_cards.get(index).cloned() else {
+                    return false;
+                };
+                preview_view
+                    .update(cx, |this, cx| {
+                        this.preview_file(card, DownloadSource::Share, &preview_key, window, cx)
+                    })
+                    .unwrap_or(false)
+            }),
         }
+    }
+
+    /// Opens a file of kind `Other` in the viewer; false for any other file. `message_key` is the
+    /// key its download is tracked under, for the viewer's Download button.
+    pub(super) fn preview_file(
+        &mut self,
+        card: FileCard,
+        source: DownloadSource,
+        message_key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if card.open_url.is_empty() || card.kind != FileKind::Other {
+            return false;
+        }
+        let (view, conversation_id, key) = (
+            cx.weak_entity(),
+            self.conversation_id().unwrap_or_default(),
+            message_key.to_owned(),
+        );
+        let (download_card, download_source) = (card.clone(), source.clone());
+        let download: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+            let (card, source) = (download_card.clone(), download_source.clone());
+            view.update(cx, |this, cx| {
+                this.activate_file(&conversation_id, &key, card, source, cx)
+            })
+            .ok();
+        });
+        open_text_viewer(self.app.clone(), card, source, download, window, cx);
+        true
     }
 
     fn open_image_viewer(&mut self, message_key: &str, url: &str, cx: &mut Context<Self>) {
