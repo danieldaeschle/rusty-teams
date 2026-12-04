@@ -433,6 +433,7 @@ pub(super) async fn on_command(
                     &s.current.peer,
                     &s.factory,
                     &mut s.local_video,
+                    &s.layout_plan,
                     s.direct_video_mid.as_deref(),
                 )
             {
@@ -563,6 +564,7 @@ pub(super) async fn on_command(
                     &s.current.peer,
                     &s.factory,
                     &mut s.local_video,
+                    &s.layout_plan,
                     s.direct_video_mid.as_deref(),
                 )
             {
