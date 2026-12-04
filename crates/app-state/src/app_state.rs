@@ -966,6 +966,7 @@ impl AppState {
     /// Personal Teams Free has no Graph engine, so Trouter presence writes straight to the
     /// directory with the same value mapping the work path uses.
     fn apply_personal_presence(&mut self, updates: Vec<PresenceUpdate>, cx: &mut Context<Self>) {
+        let received = updates.len();
         let mut changed = Vec::new();
         for update in updates {
             let activity = update.activity.as_deref().and_then(Activity::from_service);
@@ -979,6 +980,10 @@ impl AppState {
                 changed.push(update.user_id);
             }
         }
+        log::debug!(
+            "personal presence: {received} updates, {} changed",
+            changed.len()
+        );
         if changed.is_empty() {
             return;
         }
@@ -993,12 +998,19 @@ impl AppState {
         }
         self.personal_realtime_started = true;
         cx.spawn(async move |this, cx| {
-            let mut realtime = match Realtime::start_with(&session, RealtimeConfig::personal())
-                .await
-            {
-                Ok(realtime) => realtime,
-                Err(error) => {
+            // The Trouter client is built with Tokio timers and sockets, so it has to start on
+            // the network runtime. The GPUI executor only waits for the result.
+            let started = app_base::runtime::spawn(async move {
+                Realtime::start_with(&session, RealtimeConfig::personal()).await
+            });
+            let mut realtime = match started.await {
+                Ok(Ok(realtime)) => realtime,
+                Ok(Err(error)) => {
                     crate::diagnostics::record(format!("personal realtime: start failed: {error}"));
+                    return;
+                }
+                Err(_) => {
+                    crate::diagnostics::record("personal realtime: start task dropped".to_owned());
                     return;
                 }
             };
@@ -1134,16 +1146,19 @@ impl AppState {
         if self.mode.read_only {
             return;
         }
-        if let Some(engine) = self.engine.clone() {
-            let _ = self
-                .store
-                .mark_chat_read(conversation_id, chrono::Utc::now());
-            self.reload_sidebar(cx);
-            let conversation_id = conversation_id.to_owned();
-            drop(crate::runtime::spawn(async move {
-                engine.mark_read(&conversation_id).await
-            }));
-        }
+        // The unread badge is local state, so it clears on both paths. Only the server
+        // receipt needs an engine; personal Teams Free waits for a read-receipt capture.
+        let _ = self
+            .store
+            .mark_chat_read(conversation_id, chrono::Utc::now());
+        self.reload_sidebar(cx);
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let conversation_id = conversation_id.to_owned();
+        drop(crate::runtime::spawn(async move {
+            engine.mark_read(&conversation_id).await
+        }));
     }
 
     pub fn mark_channel_read(&mut self, channel_id: &str, cx: &mut Context<Self>) {
