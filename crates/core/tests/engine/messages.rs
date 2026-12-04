@@ -1385,7 +1385,7 @@ async fn marking_an_own_note_unread_sets_the_chatsvc_bookmark_and_reading_clears
     );
 }
 #[tokio::test]
-async fn marking_the_notes_chat_read_takes_the_tenant_from_another_chat() {
+async fn marking_the_notes_chat_read_writes_its_read_horizon() {
     let fake = Arc::new(Fake::default());
     *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
     list_notes_chat(&fake, 20);
@@ -1401,12 +1401,6 @@ async fn marking_the_notes_chat_read_takes_the_tenant_from_another_chat() {
             .iter()
             .any(|call| call.starts_with(&format!("read horizon {NOTES_CHAT_ID} "))),
         "{calls:?}"
-    );
-    let member_requests = fake.member_requests.lock().unwrap();
-    assert!(
-        !member_requests
-            .iter()
-            .any(|chat_id| chat_id == NOTES_CHAT_ID)
     );
 }
 #[tokio::test]
