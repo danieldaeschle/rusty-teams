@@ -206,6 +206,7 @@ mod probe {
             &calling::DeviceChoice::SystemDefault,
             None,
             queue.clone(),
+            calling::pcm::Downmix::Speech,
         )
         .map_err(|error| failed("microphone", error))?;
         eprintln!("{}", started.source);

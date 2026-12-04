@@ -146,11 +146,13 @@ pub mod native {
         /// The track will capture audio from the selected recording device.
         fn create_device_audio_track(&self, label: &str) -> RtcAudioTrack;
 
-        /// Create a Platform ADM audio track with explicit WebRTC noise suppression toggle.
+        /// Create a Platform ADM audio track with explicit WebRTC noise suppression and
+        /// automatic gain control toggles.
         fn create_device_audio_track_with_options(
             &self,
             label: &str,
             noise_suppression: bool,
+            auto_gain_control: bool,
         ) -> RtcAudioTrack;
 
         // Device enumeration
@@ -229,8 +231,13 @@ pub mod native {
             &self,
             label: &str,
             noise_suppression: bool,
+            auto_gain_control: bool,
         ) -> RtcAudioTrack {
-            self.handle.create_device_audio_track_with_options(label, noise_suppression)
+            self.handle.create_device_audio_track_with_options(
+                label,
+                noise_suppression,
+                auto_gain_control,
+            )
         }
 
         fn playout_devices(&self) -> i16 {

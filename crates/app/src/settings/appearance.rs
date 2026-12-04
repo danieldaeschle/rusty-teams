@@ -1,8 +1,7 @@
 use gpui_kit::component::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::rows::{Choice, ROW_INSET, caption, control_row, select_with_width, titled};
+use super::rows::{Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled};
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
@@ -19,8 +18,6 @@ const TILE_RADIUS: f32 = 12.;
 const PREVIEW_HEIGHT: f32 = 96.;
 const PREVIEW_RADIUS: f32 = TILE_RADIUS - TILE_PADDING;
 const PREVIEW_ICON_SIZE: f32 = 48.;
-const RADIO_SIZE: f32 = 16.;
-const RADIO_DOT_SIZE: f32 = 8.;
 const THEME_SELECT_WIDTH: f32 = 240.;
 const LANGUAGE_SELECT_WIDTH: f32 = 240.;
 
@@ -180,30 +177,6 @@ fn tile(id: SharedString, label: &'static str, selected: bool, preview: Div) -> 
                 )
                 .child(radio(selected)),
         )
-}
-
-fn radio(selected: bool) -> Div {
-    div()
-        .size(px(RADIO_SIZE))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_1()
-        .border_color(if selected {
-            theme::accent()
-        } else {
-            theme::text_muted()
-        })
-        .when(selected, |radio| {
-            radio.child(
-                div()
-                    .size(px(RADIO_DOT_SIZE))
-                    .rounded_full()
-                    .bg(theme::accent()),
-            )
-        })
 }
 
 fn preview_frame(background: Hsla) -> Div {
