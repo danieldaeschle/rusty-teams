@@ -12,6 +12,7 @@ pub mod hosts;
 pub mod people;
 pub mod presence;
 mod protocol;
+pub mod read_horizon;
 
 pub use chat::{
     ChatParityStage, PersonalMessages, chat_ids_from_updates, delete_message, edit_html,
@@ -30,3 +31,4 @@ pub use presence::{
     presences,
 };
 pub use protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
+pub use read_horizon::set_read_horizon;

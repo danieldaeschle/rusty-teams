@@ -56,6 +56,7 @@ impl PersonalOperation {
                 | Self::EditMessage
                 | Self::DeleteMessage
                 | Self::React
+                | Self::ReadReceipts
                 | Self::Presence
                 | Self::RealtimeConnect
         )
@@ -129,6 +130,7 @@ mod tests {
             PersonalOperation::EditMessage,
             PersonalOperation::DeleteMessage,
             PersonalOperation::React,
+            PersonalOperation::ReadReceipts,
             PersonalOperation::Presence,
             PersonalOperation::RealtimeConnect,
         ] {
