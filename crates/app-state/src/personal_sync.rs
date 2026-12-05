@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatsvc::personal::{PersonalCookieTransport, fetch_messages, fetch_updates};
+use chatsvc::personal::{
+    PersonalCookieTransport, fetch_messages, fetch_updates, sync_token_from_updates,
+};
 use chrono::Utc;
 use serde_json::Value;
 use session::{Session, SessionConfig, Transport};
@@ -26,6 +28,7 @@ const TRACKED_CHATS: usize = 500;
 const META_USER_ID: &str = "me_user_id";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_TENANT_ID: &str = "me_tenant_id";
+const META_CSA_SYNC_TOKEN: &str = "personal.csa_sync_token";
 
 /// The signed-in display name recorded by [`remember_me`], for the outbox's personal send
 /// (`imdisplayname` on a posted message). Empty when sync has not run yet.
@@ -75,7 +78,18 @@ pub async fn supervise_personal(
 
 async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> chatsvc::Result<()> {
     let transport = PersonalCookieTransport::new(session);
-    let updates = fetch_updates(&transport).await?;
+    let token = store.meta(META_CSA_SYNC_TOKEN).ok().flatten();
+    let updates = match fetch_updates(&transport, token.as_deref()).await {
+        Ok(updates) => updates,
+        Err(error) if token.is_some() => {
+            // A stale token must not wedge the feed; fall back to the initial sync once.
+            log::warn!("personal CSA sync token was rejected: {error}");
+            let _ = store.set_meta(META_CSA_SYNC_TOKEN, "0");
+            fetch_updates(&transport, None).await?
+        }
+        Err(error) => return Err(error),
+    };
+    remember_sync_token(store, &updates);
     remember_me(store, &updates);
     infer_me_from_chats(store, &updates);
     let my_user_id = store.meta(META_USER_ID).ok().flatten().unwrap_or_default();
@@ -97,8 +111,8 @@ async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> ch
 
 /// Turns the CSA `chats` array into store rows and names the chats whose messages need a GET.
 /// Compares against the store before the upsert: afterwards the fingerprint matches and every
-/// chat would look unchanged. CSA stays on syncToken=0 until a follow-up token URL is
-/// captured, so unchanged chats are the only thing keeping the request volume down.
+/// chat would look unchanged. The CSA delta token keeps the feed incremental; unchanged chats
+/// are the only thing keeping per-chat request volume down.
 fn map_chats(
     store: &Store,
     updates: &Value,
@@ -169,6 +183,13 @@ async fn fetch_changed_messages(
         }
     }
     fetched
+}
+
+/// Keeps the delta token returned by CSA so the next pass asks only for changes.
+fn remember_sync_token(store: &Store, updates: &Value) {
+    if let Some(token) = sync_token_from_updates(updates) {
+        let _ = store.set_meta(META_CSA_SYNC_TOKEN, &token);
+    }
 }
 
 fn remember_me(store: &Store, updates: &Value) {
@@ -489,6 +510,21 @@ mod tests {
         assert_eq!(
             store.meta(META_DISPLAY_NAME).unwrap().as_deref(),
             Some("Example")
+        );
+    }
+
+    #[test]
+    fn a_returned_csa_token_is_remembered_and_missing_one_keeps_it() {
+        let store = Store::open_in_memory().unwrap();
+        remember_sync_token(&store, &json!({"metadata": {"syncToken": "a+b/c="}}));
+        assert_eq!(
+            store.meta(META_CSA_SYNC_TOKEN).unwrap().as_deref(),
+            Some("a+b/c=")
+        );
+        remember_sync_token(&store, &json!({"metadata": {}}));
+        assert_eq!(
+            store.meta(META_CSA_SYNC_TOKEN).unwrap().as_deref(),
+            Some("a+b/c=")
         );
     }
 

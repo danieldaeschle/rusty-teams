@@ -10,8 +10,18 @@ pub const CHATSVC_CONVERSATIONS: &str =
 
 /// Conversation list / delta feed (CSA updates).
 /// Initial sync uses `syncToken=0`; an empty syncToken is rejected by the service.
+pub const CSA_UPDATES_BASE: &str = "https://teams.live.com/api/csa/api/v3/teams/users/me/updates";
 pub const CSA_UPDATES: &str =
     "https://teams.live.com/api/csa/api/v3/teams/users/me/updates?syncToken=0";
+
+/// The CSA response returns the next token in `metadata.syncToken`. Reuse it until the
+/// service rejects it; a rejected token falls back to the initial `0` sync.
+pub fn csa_updates_url(token: Option<&str>) -> String {
+    let token = token
+        .filter(|token| !token.is_empty() && *token != "0")
+        .unwrap_or("0");
+    format!("{CSA_UPDATES_BASE}?syncToken={}", encode_component(token))
+}
 
 /// Middle-tier people lookup (New chat). Needs the page MSAL `mtsvc` bearer plus SkypeToken.
 pub const PEOPLE_SEARCH_USERS: &str = "https://teams.live.com/api/mt/beta/users/searchUsers";
@@ -60,5 +70,20 @@ mod tests {
         assert!(CSA_UPDATES.starts_with(PERSONAL_ORIGIN));
         assert!(CSA_UPDATES.contains("/api/csa/"));
         assert!(CSA_UPDATES.contains("syncToken=0"));
+    }
+
+    #[test]
+    fn csa_updates_url_defaults_to_the_initial_sync() {
+        assert_eq!(csa_updates_url(None), CSA_UPDATES);
+        assert_eq!(csa_updates_url(Some("")), CSA_UPDATES);
+        assert_eq!(csa_updates_url(Some("0")), CSA_UPDATES);
+    }
+
+    #[test]
+    fn csa_updates_url_encodes_a_returned_token() {
+        assert_eq!(
+            csa_updates_url(Some("a+b/c=")),
+            "https://teams.live.com/api/csa/api/v3/teams/users/me/updates?syncToken=a%2Bb%2Fc%3D"
+        );
     }
 }

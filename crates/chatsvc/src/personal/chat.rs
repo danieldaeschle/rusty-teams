@@ -4,7 +4,7 @@ use serde_json::Value;
 use session::{Request, Session};
 
 use super::cookie_fetch::PersonalCookieTransport;
-use super::hosts::{CSA_UPDATES, messages_url};
+use super::hosts::{csa_updates_url, messages_url};
 use super::protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
 use crate::error::{Error, Result as ChatResult};
 use crate::messages::{ConversationRef, MessageTransport, Messages, ensure_success};
@@ -87,8 +87,21 @@ pub fn native_messages_from_list(body: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-pub async fn fetch_updates<T: MessageTransport>(transport: &T) -> ChatResult<Value> {
-    let answer = transport.send(Request::get(CSA_UPDATES)).await?;
+/// The next delta token from a CSA updates body. `None` keeps the current token.
+pub fn sync_token_from_updates(body: &Value) -> Option<String> {
+    body.pointer("/metadata/syncToken")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+}
+
+pub async fn fetch_updates<T: MessageTransport>(
+    transport: &T,
+    sync_token: Option<&str>,
+) -> ChatResult<Value> {
+    let answer = transport
+        .send(Request::get(&csa_updates_url(sync_token)))
+        .await?;
     ensure_success(&answer)?;
     Ok(answer.body)
 }
@@ -262,6 +275,14 @@ mod tests {
             chat_ids_from_updates(&body),
             vec!["48:notes".to_owned(), "19:example@thread.v2".to_owned()]
         );
+    }
+
+    #[test]
+    fn sync_token_from_updates_reads_metadata_without_inventing_one() {
+        let body = json!({"metadata": {"syncToken": "a+b/c="}});
+        assert_eq!(sync_token_from_updates(&body).as_deref(), Some("a+b/c="));
+        assert_eq!(sync_token_from_updates(&json!({"metadata": {}})), None);
+        assert_eq!(sync_token_from_updates(&json!({})), None);
     }
 
     #[test]

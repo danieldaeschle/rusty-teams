@@ -202,7 +202,7 @@ Sanitised capture of `https://teams.live.com/v2/` (2026-11-30). Query strings, a
 | `login.microsoftonline.com/consumers/oauth2/v2.0/token` | POST | (browser) | consumer token | R | no |
 | `login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/oauth2/v2.0/token` | POST | (browser) | same token, consumer tenant | R | no |
 | `teams.live.com/api/auth/v2.0/authz/consumer` | POST | `crates/chatsvc/assets/personal_cookie_fetch.js` | consumer authz → SkypeToken. Headers: Bearer (auth.fl.teams MSAL access token from page cache), `x-ms-client-type: desktop`, `x-ms-client-version: 27/24010100000`. Answer shape `{ skypeToken: { skypetoken, expiresIn, … } }`. Token stays in the page | R | no |
-| `teams.live.com/api/csa/api/v3/teams/users/me/updates?syncToken=0` | GET | `crates/chatsvc/src/personal/` | personal conversation list. Header `X-Skypetoken`. Empty syncToken is rejected; `0` is the initial sync | R | no |
+| `teams.live.com/api/csa/api/v3/teams/users/me/updates?syncToken={token}` | GET | `crates/chatsvc/src/personal/` | personal conversation list. Header `X-Skypetoken`. Empty syncToken is rejected; `0` is the initial sync; reuse `metadata.syncToken` from the answer on the next pass and fall back to `0` if rejected | R | no |
 | `us-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token | R | no |
 | `experimental-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token, second host | R | no |
 | `teams.live.com/api/mt/beta/users/me/` | GET | (browser) | own profile (MT bearer; not used as the ready probe) | R | no |
