@@ -614,9 +614,7 @@ impl ConversationView {
             let outcome = std::fs::write(&target, demo_recap::DEMO_FILE_BYTES)
                 .map(|_| target)
                 .map_err(|error| short_error(&error));
-            self.recap
-                .downloads
-                .insert(download, finished_state(outcome));
+            settle(&mut self.recap.downloads, download, outcome);
             return;
         }
         let (Some(engine), Some(details)) = (engine, details) else {
@@ -641,9 +639,7 @@ impl ConversationView {
                                     .insert(download, DownloadState::Saving(percent));
                             }
                             SaveEvent::Finished(outcome) => {
-                                this.recap
-                                    .downloads
-                                    .insert(download, finished_state(outcome));
+                                settle(&mut this.recap.downloads, download, outcome);
                             }
                         }
                     }
@@ -658,11 +654,16 @@ impl ConversationView {
     }
 }
 
-fn finished_state(outcome: Result<PathBuf, String>) -> DownloadState {
+/// Success clears the state, like file cards: the button is a plain download button again.
+fn settle(
+    downloads: &mut HashMap<RecapDownload, DownloadState>,
+    download: RecapDownload,
+    outcome: Result<PathBuf, String>,
+) {
     match outcome {
-        Ok(path) => DownloadState::Saved(path),
-        Err(reason) => DownloadState::Failed(reason),
-    }
+        Ok(_) => downloads.remove(&download),
+        Err(reason) => downloads.insert(download, DownloadState::Failed(reason)),
+    };
 }
 
 async fn save_download(

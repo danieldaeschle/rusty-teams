@@ -73,7 +73,7 @@ use crate::backend::Engine;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::demo_library::DemoLibrary;
-use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
+use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile};
 use crate::emoji;
 use crate::i18n::tr;
 use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of};
@@ -460,17 +460,17 @@ fn shown_in_view(mode: &ViewMode, record: &store::OutboxRecord) -> bool {
 
 enum DownloadEvent {
     Progress(u8),
-    Finished(Result<PathBuf, String>),
+    Finished(Result<(), String>),
 }
 
 async fn save_file(
     engine: &Engine,
     card: &FileCard,
+    target: &Path,
     source: &DownloadSource,
     events: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
-) -> Result<PathBuf, String> {
-    let mut part = PartFile::create(&downloads::downloads_directory(), &card.name)
-        .map_err(|error| short_error(&error))?;
+) -> Result<(), String> {
+    let mut part = PartFile::create_at(target).map_err(|error| short_error(&error))?;
     let write = |bytes: &[u8]| part.write(bytes);
     let progress = |percent| {
         let _ = events.send(DownloadEvent::Progress(percent));
@@ -577,16 +577,19 @@ impl ConversationView {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
         match downloads::click_action(self.downloads.state(&key)) {
             ClickAction::Ignore => {}
-            ClickAction::Start => self.start_download(key, card, source, cx),
-            ClickAction::Reveal(path) => {
-                let folder = path
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(downloads::downloads_directory);
-                match downloads::reveal_target(&path, path.exists(), folder) {
-                    RevealTarget::File(path) => downloads::reveal_in_file_manager(&path),
-                    RevealTarget::Folder(folder) => cx.open_with_system(&folder),
-                }
+            ClickAction::Start => {
+                let directory = downloads::downloads_directory();
+                let name = downloads::free_name(&directory, &card.name);
+                let receiver = cx.prompt_for_new_path(&directory, Some(&name));
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(target))) = receiver.await {
+                        this.update(cx, |this, cx| {
+                            this.start_download(key, card, source, target, cx)
+                        })
+                        .ok();
+                    }
+                })
+                .detach();
             }
         }
     }
@@ -596,6 +599,7 @@ impl ConversationView {
         key: DownloadKey,
         card: FileCard,
         source: DownloadSource,
+        target: PathBuf,
         cx: &mut Context<Self>,
     ) {
         if !self.downloads.begin(&key) {
@@ -619,7 +623,7 @@ impl ConversationView {
                     }
                 }
                 let outcome =
-                    downloads::write_demo_file(&card.name).map_err(|error| short_error(&error));
+                    downloads::write_demo_file(&target).map_err(|error| short_error(&error));
                 this.update(cx, |this, cx| {
                     this.downloads.finish(&key, outcome);
                     cx.notify();
@@ -634,7 +638,7 @@ impl ConversationView {
             return;
         };
         drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &source, &sender).await;
+            let outcome = save_file(&engine, &card, &target, &source, &sender).await;
             let _ = sender.send(DownloadEvent::Finished(outcome));
         }));
         cx.spawn(async move |this, cx| {
