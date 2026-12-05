@@ -452,8 +452,14 @@ impl ConversationView {
             }
             Ok(Ok(Some(_))) => self.rebuild(true, cx),
             failure => {
-                if let Ok(Err(error)) = &failure {
-                    self.notice = Some(format!("Could not load the post: {}", short_error(error)));
+                match &failure {
+                    Ok(Err(error)) => {
+                        self.notice =
+                            Some(format!("Could not load the post: {}", short_error(error)))
+                    }
+                    // The post came back empty, e.g. deleted: say so, as a chat jump does.
+                    Ok(Ok(None)) => self.notice = Some("Could not find the message".to_owned()),
+                    _ => {}
                 }
                 if still_waiting {
                     self.back_to_threads(cx);

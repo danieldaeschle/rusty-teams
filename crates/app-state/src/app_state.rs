@@ -151,6 +151,8 @@ pub struct AppState {
     /// A failed org restart is told once; the refused guest org asks for it again on every retry.
     pub(crate) org_restart_failure_shown: bool,
     pub pending_jump: Option<(String, String)>,
+    /// A message link waiting until a sync brings its conversation into the sidebar.
+    pub pending_link: Option<crate::call::remote_command::PendingLink>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
@@ -346,6 +348,7 @@ impl AppState {
             refused_org: None,
             org_restart_failure_shown: false,
             pending_jump: None,
+            pending_link: None,
             cards: CardState::default(),
             task_dialog: None,
             bot_apps: HashMap::new(),
@@ -1648,6 +1651,114 @@ mod tests {
             store.presences().unwrap(),
             vec![("alice".to_owned(), "Available".to_owned())]
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_message_link_waits_for_its_chat_then_jumps(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link("msteams:/l/message/19%3Aa%40thread.v2/1791368000000", cx);
+                assert!(state.pending_link.is_some());
+                assert_eq!(state.pending_jump, None);
+                state.sidebar.chats.push(chat("19:a@thread.v2", "A", false));
+                state.open_pending_link(cx);
+                assert!(state.pending_link.is_none());
+                assert_eq!(
+                    state.pending_jump,
+                    Some(("19:a@thread.v2".into(), "1791368000000".into()))
+                );
+            })
+        });
+    }
+
+    fn notice_text(state: &AppState) -> Option<&str> {
+        state.notice.as_ref().map(|notice| notice.text.as_str())
+    }
+
+    #[gpui_kit::test]
+    fn a_link_that_is_not_a_message_link_raises_a_notice(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link("https://example.com/l/message/19:a@thread.v2/1", cx);
+                assert!(state.pending_link.is_none());
+                assert_eq!(
+                    notice_text(state),
+                    Some("This link does not open a Teams message")
+                );
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_link_whose_chat_never_syncs_expires_with_a_notice(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let link = "msteams:/l/message/19%3Aa%40thread.v2/1791368000000";
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link(link, cx);
+                assert_eq!(state.pending_link_to_keep(), Some(link));
+                assert_eq!(notice_text(state), None);
+                let pending = state.pending_link.as_mut().unwrap();
+                pending.since = std::time::Instant::now() - std::time::Duration::from_secs(61);
+                // An expired link is not carried into a restart either.
+                assert_eq!(state.pending_link_to_keep(), None);
+                state.sidebar.chats.push(chat("19:a@thread.v2", "A", false));
+                state.open_pending_link(cx);
+                assert!(state.pending_link.is_none());
+                assert_eq!(state.pending_jump, None);
+                assert_eq!(notice_text(state), Some("Could not find that message"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_pending_link_expires_without_a_sidebar_update(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_message_link("msteams:/l/message/19%3Aa%40thread.v2/1791368000000", cx)
+            })
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(61));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let state = app.read(cx);
+            assert!(state.pending_link.is_none());
+            assert_eq!(notice_text(state), Some("Could not find that message"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_uncached_channel_reply_link_opens_at_its_root_post(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let mut sidebar = sidebar();
+                sidebar.teams[0].channels[0].id = "19:ch@thread.tacv2".into();
+                state.sidebar = sidebar;
+                state.open_message_link(
+                    "https://teams.microsoft.com/l/message/19:ch@thread.tacv2/1791368000555?parentMessageId=1791368000000",
+                    cx,
+                );
+                assert_eq!(
+                    state.pending_jump,
+                    Some(("19:ch@thread.tacv2".into(), "1791368000000".into()))
+                );
+            })
+        });
     }
 
     #[gpui_kit::test]

@@ -2,7 +2,7 @@
 //! keeps the other flags of the process but must not repeat these.
 use std::ffi::OsString;
 
-use crate::orgs::{OPEN_CONVERSATION_FLAG, REFUSED_ORG_FLAG};
+use crate::orgs::{OPEN_CONVERSATION_FLAG, OPEN_LINK_FLAG, REFUSED_ORG_FLAG};
 
 pub const JOIN_FLAG: &str = "--join";
 pub const HANG_UP_FLAG: &str = "--hang-up";
@@ -10,12 +10,13 @@ pub const ADMIT_ALL_FLAG: &str = "--admit-all";
 pub const UNMUTE_FLAG: &str = "--unmute";
 pub const CALL_FLAG: &str = "--call";
 
-const ONE_SHOT_WITH_VALUE: [&str; 8] = [
+const ONE_SHOT_WITH_VALUE: [&str; 9] = [
     "--query",
     "--type",
     "--open",
     "--open-channel",
     OPEN_CONVERSATION_FLAG,
+    OPEN_LINK_FLAG,
     REFUSED_ORG_FLAG,
     JOIN_FLAG,
     CALL_FLAG,
@@ -29,9 +30,9 @@ const ONE_SHOT: [&str; 5] = [
 ];
 
 /// `current` without its one-shot flags, plus `added` for the next start.
-pub fn restart_arguments(
+pub fn restart_arguments<'a>(
     current: impl IntoIterator<Item = OsString>,
-    added: Option<(&str, &str)>,
+    added: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Vec<OsString> {
     let mut arguments = Vec::new();
     let mut current = current.into_iter();
@@ -45,7 +46,7 @@ pub fn restart_arguments(
         }
         arguments.push(argument);
     }
-    if let Some((flag, value)) = added {
+    for (flag, value) in added {
         arguments.push(flag.into());
         arguments.push(value.into());
     }
@@ -53,7 +54,9 @@ pub fn restart_arguments(
 }
 
 /// This process's own arguments for the process that replaces it.
-pub fn current_restart_arguments(added: Option<(&str, &str)>) -> Vec<OsString> {
+pub fn current_restart_arguments<'a>(
+    added: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<OsString> {
     restart_arguments(std::env::args_os().skip(1), added)
 }
 
@@ -75,11 +78,38 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_carries_the_open_target_and_a_pending_link() {
+        let current = arguments(&[
+            "--endpoint",
+            "x",
+            OPEN_LINK_FLAG,
+            "msteams:/l/message/19:old/1",
+        ]);
+        let added = [
+            (OPEN_CONVERSATION_FLAG, "19:new"),
+            (OPEN_LINK_FLAG, "msteams:/l/message/19:new/2"),
+        ];
+        assert_eq!(
+            restart_arguments(current, added),
+            arguments(&[
+                "--endpoint",
+                "x",
+                OPEN_CONVERSATION_FLAG,
+                "19:new",
+                OPEN_LINK_FLAG,
+                "msteams:/l/message/19:new/2",
+            ])
+        );
+    }
+
+    #[test]
     fn a_restart_drops_every_one_shot_flag() {
         let current = arguments(&[
             "--demo",
             REFUSED_ORG_FLAG,
             "bbbb-02",
+            OPEN_LINK_FLAG,
+            "msteams:/l/message/19:old/1",
             JOIN_FLAG,
             "https://teams.microsoft.com/l/meetup-join/x",
             "--switcher",
