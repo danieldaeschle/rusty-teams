@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -7,27 +7,23 @@ const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
 const MAX_NAME_BYTES: usize = 255;
 const MAX_EXTENSION_BYTES: usize = 32;
-const DEMO_DIRECTORY: &str = "rusty-teams-demo";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadState {
     Saving(u8),
-    Saved(PathBuf),
     Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClickAction {
     Start,
-    Reveal(PathBuf),
     Ignore,
 }
 
 pub fn click_action(state: Option<&DownloadState>) -> ClickAction {
     match state {
         None | Some(DownloadState::Failed(_)) => ClickAction::Start,
-        Some(DownloadState::Saved(path)) => ClickAction::Reveal(path.clone()),
         Some(DownloadState::Saving(_)) => ClickAction::Ignore,
     }
 }
@@ -53,12 +49,6 @@ pub fn button_look(state: Option<&DownloadState>) -> ButtonLook {
             percent: Some(*percent),
             tooltip: "Saving".to_owned(),
             clickable: false,
-        },
-        Some(DownloadState::Saved(_)) => ButtonLook {
-            symbol: "folder_open",
-            percent: None,
-            tooltip: "Show in folder".to_owned(),
-            clickable: true,
         },
         Some(DownloadState::Failed(reason)) => ButtonLook {
             symbol: "refresh",
@@ -136,15 +126,17 @@ impl Downloads {
         }
     }
 
-    pub fn finish(&mut self, key: &DownloadKey, outcome: Result<PathBuf, String>) {
+    /// Success clears the state: the button is a plain download button again.
+    pub fn finish(&mut self, key: &DownloadKey, outcome: Result<(), String>) {
         if !matches!(self.state(key), Some(DownloadState::Saving(_))) {
             return;
         }
-        let state = match outcome {
-            Ok(path) => DownloadState::Saved(path),
-            Err(reason) => DownloadState::Failed(reason),
+        match outcome {
+            Ok(()) => self.states.remove(key),
+            Err(reason) => self
+                .states
+                .insert(key.clone(), DownloadState::Failed(reason)),
         };
-        self.states.insert(key.clone(), state);
     }
 }
 
@@ -226,34 +218,24 @@ pub fn pick_downloads_directory(download: Option<PathBuf>, home: Option<PathBuf>
     download.or(home).unwrap_or_else(std::env::temp_dir)
 }
 
+// Linux without ~/.config/user-dirs.dirs reports no download dir, though ~/Downloads exists.
+fn home_downloads(home: &Path) -> Option<PathBuf> {
+    Some(home.join("Downloads")).filter(|folder| folder.is_dir())
+}
+
 pub fn downloads_directory() -> PathBuf {
     let directories = directories::UserDirs::new();
     pick_downloads_directory(
-        directories
-            .as_ref()
-            .and_then(|directories| directories.download_dir().map(Path::to_path_buf)),
+        directories.as_ref().and_then(|directories| {
+            directories
+                .download_dir()
+                .map(Path::to_path_buf)
+                .or_else(|| home_downloads(directories.home_dir()))
+        }),
         directories
             .as_ref()
             .map(|directories| directories.home_dir().to_path_buf()),
     )
-}
-
-pub fn demo_directory() -> PathBuf {
-    std::env::temp_dir().join(DEMO_DIRECTORY)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RevealTarget {
-    File(PathBuf),
-    Folder(PathBuf),
-}
-
-pub fn reveal_target(path: &Path, exists: bool, fallback_folder: PathBuf) -> RevealTarget {
-    if exists {
-        RevealTarget::File(path.to_path_buf())
-    } else {
-        RevealTarget::Folder(fallback_folder)
-    }
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -305,36 +287,23 @@ fn part_path(target: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn reserve_name(directory: &Path, file_name: &str) -> std::io::Result<(PathBuf, File)> {
-    let create_new = |path: &Path| OpenOptions::new().write(true).create_new(true).open(path);
-    for number in 0usize.. {
-        let candidate = directory.join(numbered_name(file_name, number));
-        match create_new(&candidate) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-        match create_new(&part_path(&candidate)) {
-            Ok(part) => return Ok((candidate, part)),
-            Err(error) => {
-                let _ = std::fs::remove_file(&candidate);
-                if error.kind() != std::io::ErrorKind::AlreadyExists {
-                    return Err(error);
-                }
-            }
-        }
-    }
-    unreachable!("the numbering loop only returns")
+/// The name the save dialog proposes: the first one in `directory` that is not taken.
+pub fn free_name(directory: &Path, file_name: &str) -> String {
+    let file_name = safe_file_name(file_name);
+    (0usize..)
+        .map(|number| numbered_name(&file_name, number))
+        .find(|name| !directory.join(name).exists())
+        .expect("the numbering never runs out")
 }
 
 impl PartFile {
-    pub fn create(directory: &Path, file_name: &str) -> std::io::Result<Self> {
-        std::fs::create_dir_all(directory)?;
-        let (target, file) = reserve_name(directory, &safe_file_name(file_name))?;
+    /// Writes `<target>.part`, then `finish` renames it over `target` (the user confirmed any overwrite).
+    pub fn create_at(target: &Path) -> std::io::Result<Self> {
+        let part = part_path(target);
         Ok(PartFile {
-            file: Some(file),
-            part: part_path(&target),
-            target,
+            file: Some(File::create(&part)?),
+            part,
+            target: target.to_path_buf(),
             finished: false,
         })
     }
@@ -346,13 +315,13 @@ impl PartFile {
         }
     }
 
-    pub fn finish(mut self) -> std::io::Result<PathBuf> {
+    pub fn finish(mut self) -> std::io::Result<()> {
         if let Some(mut file) = self.file.take() {
             file.flush()?;
         }
         std::fs::rename(&self.part, &self.target)?;
         self.finished = true;
-        Ok(self.target.clone())
+        Ok(())
     }
 }
 
@@ -361,13 +330,12 @@ impl Drop for PartFile {
         if !self.finished {
             self.file.take();
             let _ = std::fs::remove_file(&self.part);
-            let _ = std::fs::remove_file(&self.target);
         }
     }
 }
 
-pub fn write_demo_file(file_name: &str) -> std::io::Result<PathBuf> {
-    let mut part = PartFile::create(&demo_directory(), file_name)?;
+pub fn write_demo_file(target: &Path) -> std::io::Result<()> {
+    let mut part = PartFile::create_at(target)?;
     part.write(DEMO_CONTENT)?;
     part.finish()
 }
@@ -387,44 +355,14 @@ mod tests {
     }
 
     #[test]
-    fn numbering_skips_names_that_exist() {
+    fn the_proposed_name_skips_names_that_exist() {
         let directory = tempfile::tempdir().unwrap();
+        assert_eq!(free_name(directory.path(), "plan.pdf"), "plan.pdf");
         std::fs::write(directory.path().join("plan.pdf"), b"").unwrap();
+        assert_eq!(free_name(directory.path(), "plan.pdf"), "plan (1).pdf");
         std::fs::write(directory.path().join("plan (1).pdf"), b"").unwrap();
-        let (path, _) = reserve_name(directory.path(), "plan.pdf").unwrap();
-        assert_eq!(path, directory.path().join("plan (2).pdf"));
-        let (next, _) = reserve_name(directory.path(), "plan.pdf").unwrap();
-        assert_eq!(next, directory.path().join("plan (3).pdf"));
-        assert_eq!(
-            reserve_name(directory.path(), "new.pdf").unwrap().0,
-            directory.path().join("new.pdf")
-        );
-    }
-
-    #[test]
-    fn a_stale_part_file_is_left_alone() {
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::write(directory.path().join("plan.pdf.part"), b"old").unwrap();
-        let (path, _) = reserve_name(directory.path(), "plan.pdf").unwrap();
-        assert_eq!(path, directory.path().join("plan (1).pdf"));
-        assert!(!directory.path().join("plan.pdf").exists());
-        assert_eq!(
-            std::fs::read(directory.path().join("plan.pdf.part")).unwrap(),
-            b"old"
-        );
-    }
-
-    #[test]
-    fn concurrent_saves_of_one_name_get_separate_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut first = PartFile::create(directory.path(), "a.txt").unwrap();
-        let mut second = PartFile::create(directory.path(), "a.txt").unwrap();
-        first.write(b"1").unwrap();
-        second.write(b"2").unwrap();
-        let first_path = first.finish().unwrap();
-        let second_path = second.finish().unwrap();
-        assert_eq!(std::fs::read(first_path).unwrap(), b"1");
-        assert_eq!(std::fs::read(second_path).unwrap(), b"2");
+        assert_eq!(free_name(directory.path(), "plan.pdf"), "plan (2).pdf");
+        assert_eq!(free_name(directory.path(), "../x.pdf"), ".._x.pdf");
     }
 
     #[test]
@@ -477,6 +415,16 @@ mod tests {
     }
 
     #[test]
+    fn home_downloads_needs_an_existing_folder() {
+        let home = std::env::temp_dir().join(format!("rt-home-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(home_downloads(&home), None);
+        std::fs::create_dir(home.join("Downloads")).unwrap();
+        assert_eq!(home_downloads(&home), Some(home.join("Downloads")));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn downloads_directory_falls_back_to_home_then_temp() {
         let download = Some(PathBuf::from("/dl"));
         let home = Some(PathBuf::from("/home/me"));
@@ -492,8 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn click_starts_reveals_or_waits_by_state() {
-        let path = PathBuf::from("/d/a.pdf");
+    fn click_starts_or_waits_by_state() {
         assert_eq!(click_action(None), ClickAction::Start);
         assert_eq!(
             click_action(Some(&DownloadState::Failed("x".into()))),
@@ -503,10 +450,6 @@ mod tests {
             click_action(Some(&DownloadState::Saving(5))),
             ClickAction::Ignore
         );
-        assert_eq!(
-            click_action(Some(&DownloadState::Saved(path.clone()))),
-            ClickAction::Reveal(path)
-        );
     }
 
     fn key(message: &str, url: &str) -> DownloadKey {
@@ -514,7 +457,7 @@ mod tests {
     }
 
     #[test]
-    fn states_move_from_saving_to_saved_or_failed() {
+    fn states_move_from_saving_to_cleared_or_failed() {
         let mut downloads = Downloads::default();
         let key = key("m1", "u");
         assert!(downloads.begin(&key));
@@ -528,11 +471,8 @@ mod tests {
         );
         assert!(downloads.begin(&key));
         assert_eq!(downloads.state(&key), Some(&DownloadState::Saving(0)));
-        downloads.finish(&key, Ok(PathBuf::from("/d/a.pdf")));
-        assert_eq!(
-            downloads.state(&key),
-            Some(&DownloadState::Saved(PathBuf::from("/d/a.pdf")))
-        );
+        downloads.finish(&key, Ok(()));
+        assert_eq!(downloads.state(&key), None);
     }
 
     #[test]
@@ -540,15 +480,16 @@ mod tests {
         let mut downloads = Downloads::default();
         let key = key("m1", "u");
         downloads.set_progress(&key, 10);
-        downloads.finish(&key, Ok(PathBuf::from("/x")));
+        downloads.finish(&key, Err("late".into()));
         assert_eq!(downloads.state(&key), None);
         downloads.begin(&key);
-        downloads.finish(&key, Ok(PathBuf::from("/d/a.pdf")));
+        downloads.finish(&key, Err("offline".into()));
         downloads.set_progress(&key, 50);
-        assert!(matches!(
+        downloads.finish(&key, Ok(()));
+        assert_eq!(
             downloads.state(&key),
-            Some(DownloadState::Saved(_))
-        ));
+            Some(&DownloadState::Failed("offline".into()))
+        );
     }
 
     #[test]
@@ -572,11 +513,6 @@ mod tests {
         let saving = button_look(Some(&DownloadState::Saving(42)));
         assert_eq!(saving.percent, Some(42));
         assert!(!saving.clickable);
-        let saved = button_look(Some(&DownloadState::Saved(PathBuf::from("/a"))));
-        assert_eq!(
-            (saved.symbol, saved.tooltip.as_str()),
-            ("folder_open", "Show in folder")
-        );
         let failed = button_look(Some(&DownloadState::Failed("HTTP 404".into())));
         assert_eq!(failed.symbol, "refresh");
         assert_eq!(failed.tooltip, "Save failed: HTTP 404. Click to retry");
@@ -591,21 +527,8 @@ mod tests {
         );
         assert_eq!(progress_fraction(None), None);
         assert_eq!(
-            progress_fraction(Some(&DownloadState::Saved(PathBuf::new()))),
+            progress_fraction(Some(&DownloadState::Failed("x".into()))),
             None
-        );
-    }
-
-    #[test]
-    fn missing_file_falls_back_to_the_folder() {
-        let path = Path::new("/d/a.pdf");
-        assert_eq!(
-            reveal_target(path, true, PathBuf::from("/d")),
-            RevealTarget::File(path.to_path_buf())
-        );
-        assert_eq!(
-            reveal_target(path, false, PathBuf::from("/d")),
-            RevealTarget::Folder(PathBuf::from("/d"))
         );
     }
 
@@ -620,51 +543,36 @@ mod tests {
     #[test]
     fn part_file_is_renamed_on_finish() {
         let directory = tempfile::tempdir().unwrap();
-        let mut part = PartFile::create(directory.path(), "a.txt").unwrap();
+        let target = directory.path().join("a.txt");
+        let mut part = PartFile::create_at(&target).unwrap();
         part.write(b"hi").unwrap();
         assert!(directory.path().join("a.txt.part").exists());
-        let path = part.finish().unwrap();
-        assert_eq!(path, directory.path().join("a.txt"));
-        assert_eq!(std::fs::read(&path).unwrap(), b"hi");
+        part.finish().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"hi");
         assert!(!directory.path().join("a.txt.part").exists());
     }
 
     #[test]
-    fn part_file_is_removed_when_dropped_unfinished() {
+    fn dropping_unfinished_removes_the_part_and_keeps_an_existing_target() {
         let directory = tempfile::tempdir().unwrap();
-        let mut part = PartFile::create(directory.path(), "a.txt").unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::write(&target, b"old").unwrap();
+        let mut part = PartFile::create_at(&target).unwrap();
         part.write(b"hi").unwrap();
         drop(part);
-        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
     }
 
     #[test]
-    fn a_file_that_appears_meanwhile_is_not_replaced() {
+    fn finishing_replaces_the_file_the_user_chose() {
         let directory = tempfile::tempdir().unwrap();
-        let part = PartFile::create(directory.path(), "a.txt").unwrap();
-        let other = PartFile::create(directory.path(), "a.txt").unwrap();
-        drop(part);
-        std::fs::write(directory.path().join("a.txt"), b"browser").unwrap();
-        let mut other = other;
-        other.write(b"ours").unwrap();
-        assert_eq!(other.finish().unwrap(), directory.path().join("a (1).txt"));
-        assert_eq!(
-            std::fs::read(directory.path().join("a.txt")).unwrap(),
-            b"browser"
-        );
-    }
-
-    #[test]
-    fn existing_files_are_never_overwritten() {
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::write(directory.path().join("a.txt"), b"old").unwrap();
-        let mut part = PartFile::create(directory.path(), "a.txt").unwrap();
+        let target = directory.path().join("a.txt");
+        std::fs::write(&target, b"old").unwrap();
+        let mut part = PartFile::create_at(&target).unwrap();
         part.write(b"new").unwrap();
-        let path = part.finish().unwrap();
-        assert_eq!(path, directory.path().join("a (1).txt"));
-        assert_eq!(
-            std::fs::read(directory.path().join("a.txt")).unwrap(),
-            b"old"
-        );
+        part.finish().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 }
