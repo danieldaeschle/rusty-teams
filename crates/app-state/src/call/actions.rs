@@ -403,11 +403,7 @@ impl AppState {
         if let Some(call) = self.call.as_mut() {
             call.report.clone_from(&report);
         }
-        let rights_conversation = self
-            .call
-            .as_ref()
-            .and_then(|call| call.conversation_id.clone());
-        self.apply_recording_rights(rights_conversation.as_deref(), cx);
+        self.apply_recording_rights();
         self.follow_call(call_id, updates, report, cx);
         cx.emit(AppEvent::Call);
         cx.notify();

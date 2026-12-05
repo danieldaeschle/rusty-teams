@@ -213,7 +213,6 @@ pub struct AppState {
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
-    pub own_tenant: Option<String>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
     pub call_report_enabled: bool,
@@ -406,7 +405,6 @@ impl AppState {
             markdown_mode,
             actions_on_right_click,
             demo_chat_desktop: HashMap::new(),
-            own_tenant: None,
             call_share_motion: false,
             call_share_standout: false,
             call_report_enabled: true,
@@ -1434,6 +1432,7 @@ impl AppState {
                 if !self.take_org_list(list) {
                     return;
                 }
+                self.apply_recording_rights();
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::GuestOrgRefused(tenant_id) => {

@@ -54,7 +54,7 @@ impl<R: Remote> SyncEngine<R> {
             .channel(channel_id)?
             .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
         Ok(channel_link(&ChannelAddress {
-            tenant_id: self.my_tenant_id_from_any_chat().await?,
+            tenant_id: self.my_tenant_id().await?,
             group_id: channel.team_id,
             channel_id: channel.id,
             channel_name: channel.name,
@@ -64,7 +64,7 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn team_link(&self, team_id: &str) -> Result<String> {
         let team_thread_id = self.known_team_thread_id(team_id)?;
-        let tenant_id = self.my_tenant_id_from_any_chat().await?;
+        let tenant_id = self.my_tenant_id().await?;
         Ok(team_link(&team_thread_id, team_id, &tenant_id))
     }
 

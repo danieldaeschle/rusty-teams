@@ -195,7 +195,7 @@ async fn task_submit_wraps_the_data_for_the_dialog() {
 async fn dialog_identity_names_the_user_and_the_tenant() {
     let fake = Arc::new(Fake::default());
     let engine = card_engine(&fake, BOT_GUID).await;
-    let identity = engine.dialog_identity(CHAT).await.unwrap();
+    let identity = engine.dialog_identity().await.unwrap();
     assert_eq!(identity.user_id, ME);
     assert_eq!(identity.display_name, "Me Myself");
     assert_eq!(identity.tenant_id, "tenant-1");
