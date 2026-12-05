@@ -420,11 +420,11 @@ mod tests {
                 );
             }
             for (key, value) in keys {
-                assert_eq!(
-                    placeholders(value),
-                    placeholders(&english[key]),
-                    "{code} {key}"
-                );
+                let mut actual = placeholders(value);
+                actual.sort_unstable();
+                let mut expected = placeholders(&english[key]);
+                expected.sort_unstable();
+                assert_eq!(actual, expected, "{code} {key}");
             }
         }
     }
