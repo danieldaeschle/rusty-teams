@@ -1,0 +1,795 @@
+_version: 1
+meta:
+  native_name: English
+common:
+  cancel: Cancel
+  save: Save
+  close: Close
+  delete: Delete
+  ok: OK
+  add: Add
+  remove: Remove
+  join: Join
+  leave: Leave
+  retry: Retry
+  invite: Invite
+  admit: Admit
+  deny: Deny
+  stop: Stop
+  resume: Resume
+  done: Done
+  send: Send
+  sending: Sending...
+  you: You
+  create: Create
+  attach: Attach
+  chat: Chat
+  call: Call
+  settings: Settings
+  open: Open
+  quit: Quit
+notice:
+  generic_detail: "Something went wrong: %{detail}"
+  refused_org_no_sign_in: "%{name} asks for a sign-in that Rusty Teams cannot show here yet, so your home organization is open"
+  refused_org: "Sign-in to %{name} did not finish, so your home organization is open. Switch to %{name} again to retry."
+settings:
+  search:
+    no_results: No settings found
+  nav:
+    general: General
+    notifications: Notifications and activity
+    appearance: Appearance and accessibility
+    chats: Chats and channels
+    calls: Calls
+    calendar: Calendar
+    calendar_accounts: Calendar accounts
+    devices: Devices
+    agents: Agents
+    mcp: MCP
+    help: Help
+    about: About
+  help:
+    caption_client: CLIENT
+    caption_paths: PATHS
+    caption_packages: SUPPORT PACKAGES
+    caption_actions: SUPPORT
+    packages_empty: No support packages yet
+    copy_path_tooltip: Copy path
+    preview_truncated: Showing the first 256 KB
+    preview_binary: This file is not plain text and cannot be previewed here.
+    preview_error: Could not read this file.
+    version: Version
+    platform: Platform
+    locale: Language and timezone
+    signed_in: Signed in
+    "yes": "Yes"
+    "no": "No"
+    debug_logging: Debug logging
+    debug_logging_on_detail: Writing detailed logs to diagnostics.log - turn off when you are done
+    debug_logging_off_detail: Off by default - enable before reproducing a bug
+    clear_logs: Clear logs
+    clear_logs_detail: "Removes diagnostics, crash logs, and call dumps on this computer"
+    clear_logs_button: Clear
+    logs_path: Logs root
+    bundles_path: Support packages
+    detail: "Create a local support package, then open an upstream GitHub issue and attach the files. Nothing is uploaded automatically."
+    create_bundle: Support package
+    create_bundle_detail: Scrubbed diagnostics and recent call reports on this computer
+    create_bundle_button: Create
+    open_issue: GitHub issue
+    open_issue_detail: Opens danieldaeschle/rusty-teams with a pre-filled draft
+    open_issue_button: Open
+    copy_summary: Client summary
+    copy_summary_detail: Copy the same English block used in the issue
+    copy_button: Copy
+    open_logs: Logs folder
+    open_logs_detail: diagnostics.log and call dumps
+  caption:
+    system: SYSTEM
+    browser: BROWSER
+    compose_box: COMPOSE BOX
+    translation: TRANSLATION
+    language: LANGUAGE
+    regional_format: REGIONAL FORMAT
+    theme: THEME
+    app_icon: APP ICON
+    appearance_and_sound: APPEARANCE AND SOUND
+    sound: SOUND
+  calendar:
+    section_google: GOOGLE
+    section_caldav: CALDAV
+    section_ics: ICS SUBSCRIPTIONS
+    section_home: HOME CALENDAR
+    section_write: ALSO WRITE TO
+    google_title: Google Calendar
+    google_client_status_title: OAuth client
+    google_client_status_own: Your client
+    google_client_status_builtin: "Built-in client, or TEAMS_GOOGLE_CLIENT_ID when set"
+    google_client_status_missing: "No client yet. Save one here, or use a build that includes one."
+    google_client_id: Client ID
+    google_client_secret: Client secret
+    google_client_secret_kept: A secret is saved. Leave this empty to keep it.
+    google_client_save: Save
+    google_client_reset: Use built-in client
+    google_client_saved: Saved. Connect Google uses this client.
+    google_client_saved_reconnect: Saved. Connect Google again. Existing tokens belong to the previous client.
+    google_client_cleared: Cleared. Connect uses the built-in client again.
+    google_client_cleared_reconnect: Cleared. Connect Google again. Existing tokens belong to the previous client.
+    google_client_secret_required: Enter the client secret. A saved secret can be left blank.
+    google_client_save_failed: The Google client could not be saved.
+    google_client_guide_1: "1. Open https://console.cloud.google.com/ and choose a project."
+    google_client_guide_2: "2. Enable the Google Calendar API."
+    google_client_guide_3: "3. Google Auth Platform (OAuth consent screen): External. Add the calendar and userinfo.email scopes. Under Audience, add your Google account as a test user, or publish the app."
+    google_client_guide_4: "4. Clients, then Create client (older consoles: Credentials, OAuth client ID), application type Desktop. Do not set a redirect URI. The app uses http://127.0.0.1 on a free port."
+    google_client_guide_5: "5. Paste the client ID and client secret here, save, then choose Connect Google."
+    caldav_title: CalDAV calendar
+    caldav_url: Server URL
+    caldav_username: Username
+    caldav_password: App password
+    caldav_connect: Connect CalDAV
+    caldav_hint: "Use an app password. Templates fill a typical URL for Nextcloud, Fastmail, or iCloud."
+    caldav_template_nextcloud: Nextcloud
+    caldav_template_fastmail: Fastmail
+    caldav_template_icloud: iCloud
+    caldav_connected: CalDAV account connected
+    caldav_connect_failed: CalDAV connect failed
+    caldav_readonly: Read-only
+    ics_title: ICS subscription
+    ics_url: ICS URL
+    ics_name: Display name
+    ics_connect: Add subscription
+    ics_hint: Read-only. For holidays or shared calendar links (including Proton share links).
+    ics_connected: ICS subscription added
+    ics_connect_failed: ICS subscription failed
+    connect_button: Connect Google
+    connect_hint: "Opens a browser for sign-in. If Google says the app is not verified, choose Advanced, then continue."
+    finish_in_browser: Finish sign-in in your browser.
+    open_browser_again: Open browser again
+    copy_link: Copy link
+    connected_detail: Connected accounts appear below. Disconnect removes tokens from this device.
+    google_account: Google account
+    disconnect: Disconnect
+    primary: Primary calendar
+    show_in_grid: Show in calendar grid
+    also_write_to: "Also write new meetings to %{name}"
+    outlook_mailbox: Outlook (Microsoft mailbox)
+    dual_write_when_google_home: Also write when home is not Outlook
+    outlook_home_detail: Default when no other home calendar is chosen
+    no_extra_targets: No extra write targets
+    connect_then_dual_write: "Connect another account, then enable dual-write on a calendar above."
+    section_view: VIEW
+    default_view: Default view
+    default_view_detail: The view the calendar opens in
+    last_used: Last used
+    work_days: Work days
+    work_hours: Work hours
+    mailbox_detail: "Saved to your Outlook mailbox, like in Teams and Outlook"
+    work_start: Start
+    work_end: End
+    time_scale: Time scale
+    time_scale_detail: Height of a grid row
+    minutes: "%{count} minutes"
+    weekend: Work week on a non-work day
+    weekend_detail: What Today shows in Work week when today is not a work day
+    weekend_next: Show next week
+    weekend_this: Show this week
+    work_hours_not_saved: Work hours were not saved to your mailbox.
+    connect_in_settings: Connect Google in Settings › Calendar
+    google_label: Google
+    not_in_build: Google Calendar is not included in this build.
+    sign_in_start_failed: Could not start Google sign-in.
+    sign_in_cancelled: Google sign-in was cancelled.
+    connected: "Google Calendar connected (%{email})."
+    picker_connect_hint: Connect Google in Settings › Calendar
+  general:
+    auto_start: Auto-start Teams
+    open_in_background: Open application in background
+    show_in_tray: Show icon in the tray
+    show_in_tray_detail: "In the macOS menu bar or the system tray. Without it, closing the window quits the app"
+    close_to_tray: "On close, keep the application running"
+    close_to_tray_detail: The title bar X hides the window to the tray
+    confirm_quit_in_call: Ask before quitting during a call
+    confirm_quit_in_call_detail: Asks before Quit or closing the window ends a running call
+    confirm_quit_in_call_detail_macos: "Asks before ⌘Q, Quit in the menu bar or closing the window ends a running call"
+    sign_in_browser: Teams session browser
+    sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
+    sign_in_browser_automatic: Automatic
+    external_browser: Open links and Google sign-in with
+    external_browser_detail: Does not change the Teams session browser.
+    external_browser_system: System default
+    up_arrow: Up arrow key behaviour in compose box
+    up_arrow_detail: Choose what happens when you press Up arrow at the beginning of the compose box.
+    translation_not_loaded: Translation settings not loaded yet
+    translation_title: Translation
+    translate_into: Translate messages into this language
+    behavior_title: How to handle messages in other languages
+    behavior_ask: Ask me before translating
+    behavior_auto: Auto-translate all messages
+    behavior_never: Never translate
+    never_translate: Never translate messages in these languages
+  notifications:
+    flash_taskbar: Flash taskbar when notifications are received
+    flash_taskbar_detail: "On new messages, until you open the window"
+    play_sounds: Play sounds with notifications
+    urgent_sounds: Play sounds with urgent and priority contact notifications
+    call_sounds: "Play sounds with incoming calls, requests to join, and meeting start notifications"
+    busy_sounds: "Play sounds when I'm busy or in a meeting"
+    hide_in_calls: Hide notifications during calls and meetings
+    hide_in_calls_detail: No message toasts while a call is active
+    position: Position on the screen
+    position_detail: Corner of the main screen
+    test: Test notification
+    test_detail: Shows a toast with the settings above
+    send_test: Send test notification
+    notification_sound: Notification sound
+    urgent_sound: Urgent sound
+    chat_messages: Chat message notifications
+    meeting_chats: Meeting chat notifications
+    likes_reactions: Likes and reactions
+    teams_channels: Teams and channels
+    show_preview: Show message preview
+  appearance:
+    color_scheme: Color scheme
+    color_scheme_detail: The colors to use for Rusty Teams
+    theme: Theme
+    theme_detail: The theme to use for Teams
+    theme_follow_os: Follow operating system theme
+    theme_light: Light
+    theme_dark: Dark
+    theme_high_contrast: High contrast
+    app_icon: App icon
+    app_icon_detail_windows: "Shown in the title bar, taskbar and tray. Pinned shortcuts keep the icon of the .exe"
+    app_icon_detail: "Shown in the title bar, taskbar and tray"
+    language:
+      title: Language
+      detail: Language for Rusty Teams and controls
+      follow_system: Follow system
+    region:
+      title: Region
+      detail: "Date and number format, also when the app language differs"
+      follow_system: "Follow system (%{region})"
+    clock:
+      title: Time format
+      detail: "Times in chats, calendar and notifications"
+      auto: "Automatic (%{example})"
+      hours_24: "24-hour (%{example})"
+      hours_12: "12-hour (%{example})"
+    first_day:
+      title: First day of week
+      detail: "Calendar weeks, months and date pickers start on this day"
+      auto: "Automatic (%{day})"
+  chats:
+    density: Message density
+    read_receipts: Read receipts
+    message_actions: Show message actions on right click
+    muted_section: Show muted items in their own section
+    enter_to: "When writing a message, press Enter to"
+    markdown: Format messages using mark-down
+    markdown_detail: "Use mark-down language to define the structure and appearance of messages. Your formatting will take effect once you send your message. When this is on, the formatting options menu won't be visible."
+  calls:
+    ringtones: Ringtones
+rail:
+  activity: Activity
+  chat: Chat
+  teams: Teams
+  calendar: Calendar
+  calls: Calls
+  agents: Agents
+  shortcut_activity: Open Activity
+  shortcut_chats: Show Chats
+  shortcut_channels: Show Channels
+  shortcut_calendar: Open Calendar
+  shortcut_calls: Show Calls
+  shortcut_agents: Open Agents
+app_menu:
+  about: "About %{app}"
+  settings: Settings…
+  services: Services
+  hide: "Hide %{app}"
+  hide_others: Hide Others
+  show_main_window: Show Main Window
+  show_all: Show All
+  quit: "Quit %{app}"
+  undo: Undo
+  redo: Redo
+  cut: Cut
+  copy: Copy
+  paste: Paste
+  select_all: Select All
+  minimize: Minimize
+  zoom: Zoom
+  paste_and_match_style: Paste and Match Style
+  delete: Delete
+  actual_size: Actual Size
+  zoom_in: Zoom In
+  zoom_out: Zoom Out
+  full_screen: Enter Full Screen
+  close: Close
+  bring_all_to_front: Bring All to Front
+  help: "%{app} Help"
+  collect_support_files: Collect Support Files
+  check_for_updates: Check for Updates…
+quit:
+  title: "Quit %{app}?"
+  body: You are still in a call. Quitting hangs up.
+  always_ask: Always ask before quitting
+  hang_up_and_quit: Hang up and quit
+tray:
+  open: Open
+  quit: Quit
+  do_not_disturb: Do not disturb
+  notifications: Notifications
+  mute_sound: Mute sound
+notify:
+  mark_read: Mark as read
+  reply: Reply
+  decline: Decline
+  accept: Accept
+  audio: Audio
+  video: Video
+  join: Join
+  snooze: Snooze
+install:
+  title: Install Rusty Teams?
+  body: "Put Rusty Teams into %{folder} and add it to the application menu?"
+  move: Install
+  not_now: Not now
+  dont_ask: "Don't ask again"
+  failed: "Could not install: %{detail}"
+  removed: Removed from the application menu
+  remove_failed: "Could not remove: %{detail}"
+  menu_title: Application menu
+  installed_detail: "Installed in %{folder}"
+  other_copy_detail: "Another build is installed in %{folder}"
+  not_installed_detail: Not installed. Install puts Rusty Teams into the application menu
+  replace: Replace with this build
+  remove: Remove
+  ask_on_start: Ask to install on start
+  updates_title: Updates
+  updates_detail: "%{version}. An installed copy updates itself. Other copies open the release page"
+  updates_detail_dev: "%{version}. This build does not look for releases"
+  updates_dev_build: This build does not look for releases
+  check_now: Check now
+  update_checking: Checking for updates...
+  auto_updates: Updates
+  auto_updates_detail: Look for new releases. An installed copy updates itself; other copies open the release page
+  update_available_title: Update available
+  update_available_body: "Rusty Teams %{version} is available. You have %{current}."
+  update_now: Update
+  update_downloading: "Downloading %{version}... %{percent}%"
+  hide: Hide
+  update_ready_title: Update ready
+  update_ready_body: "%{version} is downloaded. Restart Rusty Teams to finish the update."
+  later: Later
+  restart_now: Restart now
+  open_release: Open release
+  up_to_date: Rusty Teams is up to date
+  update_failed: "Update check failed: %{detail}"
+calls:
+  notice:
+    not_connected: Not connected to Teams yet
+    read_only: Calls are off in read-only mode
+    not_callable: This chat cannot be called
+    meeting_unavailable: This meeting cannot be joined
+    answer_failed: Could not answer the call
+    consult_ended: The consultation ended
+    response_failed: Could not send your response
+    delete_failed: Could not delete the meeting
+    delete_read_only: Meetings cannot be deleted in read-only mode.
+    no_meeting_chat: This meeting chat is not available
+    invite_failed: Could not add that person
+    no_peer: This call cannot be extended
+    missed: Call missed
+    not_found: Could not find that meeting
+    meet_now_failed: Could not start the meeting
+    consent_first: Accept the recording notice first
+    on_hold: Resume the call first
+    change_running: "Another change is still running, try again in a moment"
+    video_failed: "Video could not start, the call stays audio only"
+    share_queued: Sharing starts in a moment
+    share_refused: The other side did not accept the screen share
+    portal_unavailable: Screen sharing needs a desktop portal on this system
+    share_source_gone: The shared source is no longer available
+    files_later: Files can be added once the chat exists.
+    calendar_load_failed: "We couldn't load your calendar."
+    no_calls: No calls yet
+    video_starts_once_connected: Video starts once the call is connected
+    call_transferred: Call transferred
+    transfer_failed: The transfer did not go through
+    recording_join_failed: The recording service could not join
+    echo_test_failed: The test call could not start
+    captions_join_failed: The captions service could not join
+    caption_language_failed: Could not change the spoken language
+    camera_start: "Camera could not start: %{detail}"
+    camera_restart: "Camera could not restart: %{detail}"
+    sharing_start: "Sharing could not start: %{detail}"
+    raise_hand_failed: Could not raise your hand
+    lower_hand_failed: Could not lower your hand
+    lower_that_hand_failed: Could not lower that hand
+    lower_all_hands_failed: Could not lower all hands
+    confirm_recording_failed: Could not confirm the recording notice
+    hold_failed: Could not put the call on hold
+    resume_failed: Could not resume the call
+    transfer_not_allowed: This call cannot be transferred
+    transfer_call_failed: Could not transfer the call
+    transferring: "Transferring to %{detail}..."
+    whiteboards_meetings_only: Whiteboards belong to meetings
+    whiteboard_open_failed: The whiteboard could not be opened
+    reaction_failed: Could not send the reaction
+    recording_not_started: The recording did not start
+    recording_start_failed: The recording could not start
+    captions_start_failed: Captions could not start
+    hold_change_failed: The hold did not go through
+    recording_stop_failed: The recording could not be stopped
+    background_image_failed: That background image could not be used
+    camera_stopped: "Camera stopped: %{detail}"
+    screen_share_stopped: "Screen share stopped: %{detail}"
+    admit_failed: Could not admit that person
+    admit_all_failed: Could not admit everyone
+    deny_failed: Could not deny that person
+    remove_participant_failed: Could not remove that person
+    mute_participant_failed: Could not mute that person
+    mute_all_failed: Could not mute everyone
+    meeting_lock_failed: Could not change the meeting lock
+    change_role_failed: Could not change that role
+    mic_setting_failed: Could not change that microphone setting
+    camera_setting_failed: Could not change that camera setting
+    attendee_settings_failed: Could not change the attendee settings
+    invite_person_failed: Could not invite that person
+    spotlight_failed: Could not spotlight that person
+    stop_spotlight_failed: Could not stop the spotlight
+  page:
+    title: Calls
+    history: History
+    speed_dial: Speed dial
+    speed_dial_empty: Add people to speed dial for quick access.
+    speed_dial_add: Add to speed dial
+    pick_one: Pick one person to call
+  chrome:
+    video_call: Video call
+    audio_call: Audio call
+    call_options: Call options
+    meet_now: Meet now
+    stop_sharing: Stop sharing
+    raise_hand: Raise hand
+    lower_hand: Lower hand
+    lower_all_hands: Lower all hands
+    end_meeting_for_all: End meeting for everyone
+    open_chat: Open the chat
+    close_chat: Close the chat
+    share_entire_screen: Share entire screen
+    share_screen_n: "Share screen %{n}"
+    share_window: Share a window
+    share_window_ellipsis: Share a window...
+    computer_sound_on: Computer sound on
+    computer_sound_off: Computer sound off
+    sharing_label: "You are sharing: %{label}"
+    no_microphone: No microphone found
+    audio_off_meeting: Audio is off for this meeting
+    no_camera: No camera found
+    sharing_when_connected: Sharing starts once the call is connected
+    no_windows: No windows found
+    lobby_waiting: Waiting in the lobby...
+    include_computer_sound: Include computer sound
+    optimize_motion: Optimize for motion
+    show_me_over_content: Show me over my content
+    camera_on_first: Turn your camera on first
+    noise_suppression: Noise suppression
+    music_mode: Music mode
+    push_to_talk: Unmuted - release Ctrl+Space to mute
+    hand_raised: Hand raised
+    hand_position: "Hand %{position}"
+    reconnecting: Reconnecting...
+    microphone: Microphone
+    speaker: Speaker
+    return_main: Return to main meeting
+    breakout_room: Breakout room
+    on_hold: On hold
+    you_on_hold: "You're on hold"
+    open_in_browser: Open in browser
+    recording_notice: This meeting is being recorded
+    recording_accept_hint: Your microphone and camera stay off until you accept.
+    transfer: Transfer
+    resume_person: "Resume %{name}"
+    video_quality: Video quality
+    auto: Auto
+    effects: Effects
+    mirror_video: Mirror my video
+    auto_framing: Auto framing
+    adjust_brightness: Adjust brightness
+    soft_focus: Soft focus
+    background: Background
+    background_none: None
+    background_blur: Blur
+    add_image: Add image...
+  prejoin:
+    camera_off: Your camera is off
+    default_device: Default device
+    starting_camera: Starting camera...
+    camera_failed: "Camera could not start: %{detail}"
+    background: Background
+    camera: Camera
+    microphone: Microphone
+    speaker: Speaker
+    join_now: Join now
+    choose_av: "Choose your video and audio settings, then join"
+  join_dialog:
+    title: Join with a meeting ID
+    meeting_id: Meeting ID
+    passcode: Passcode
+    passcode_placeholder: Passcode (if the invitation has one)
+  meeting:
+    new_title: New meeting
+    title_label: Title
+    title_placeholder: Add a title
+    people: People
+    date: Date
+    start: Start
+    end: End
+    repeat: Repeat
+    details: Details
+    details_placeholder: Add details
+    teams_link_added: Teams meeting link is added
+calendar:
+  peek:
+    all_day: All day
+    teams_meeting: Microsoft Teams meeting
+    google_meet: Google Meet
+    series: Series
+    invited_you: "%{name} invited you."
+    accepted: Accepted
+    declined: Declined
+    tentative: Tentative
+    no_response: "Didn't respond"
+    email_organizer: Email organizer
+    message_placeholder: Add a message (optional)
+    accept: Accept
+    decline: Decline
+    tentative_action: Tentative
+    this_occurrence: This occurrence
+    entire_series: Entire series
+    join_link: Join link
+    tracking: Tracking
+    organizer: Organizer
+    required: Required
+    optional: Optional
+    attendees_unknown: Attendee list not available.
+    when_starts: When the event starts
+    minute_before: "%{count} minute before"
+    minutes_before: "%{count} minutes before"
+    hour_before: "%{count} hour before"
+    hours_before: "%{count} hours before"
+    day_before: "%{count} day before"
+    days_before: "%{count} days before"
+    view_source: View source
+    open_in_google: Open in Google Calendar
+    email_guests: Email guests
+    canceled_prefix: "Canceled: "
+    no_title: (No title)
+  view:
+    title: Calendar
+    today: Today
+    span_day: Day
+    span_work_week: Work week
+    span_week: Week
+    span_month: Month
+    previous_day: Go to previous day
+    previous_week: Go to previous week
+    previous_month: Go to previous month
+    next_day: Go to next day
+    next_week: Go to next week
+    next_month: Go to next month
+    join_with_id: Join with an ID
+    meet_now: Meet now
+    new_meeting: New meeting
+    toggle_pane: Show or hide the calendar list
+    loading: Loading…
+    source_failed: "%{source} couldn't be loaded."
+    more: "+%{count} more"
+    copy_join_info: Copy join info
+    chat_with_participants: Chat with participants
+    previous_month_short: Previous month
+    next_month_short: Next month
+    add_calendar: Add calendar
+    my_calendars: My calendars
+    show_all: Show all
+    show_fewer: Show fewer
+    series: Series
+  weekday:
+    mon: Monday
+    tue: Tuesday
+    wed: Wednesday
+    thu: Thursday
+    fri: Friday
+    sat: Saturday
+    sun: Sunday
+  weekday_short:
+    mon: Mon
+    tue: Tue
+    wed: Wed
+    thu: Thu
+    fri: Fri
+    sat: Sat
+    sun: Sun
+  month:
+    m01: January
+    m02: February
+    m03: March
+    m04: April
+    m05: May
+    m06: June
+    m07: July
+    m08: August
+    m09: September
+    m10: October
+    m11: November
+    m12: December
+agents:
+  start:
+    new_session: New session
+    recent_sessions: Recent sessions
+    other_sessions: Other sessions
+    recent: Recent
+    browse: Browse...
+    session: Session
+    working_dir: Working dir
+    message_to_session: Message to the session
+    extra_instructions: Extra instructions (optional)
+    show_prompt: Show prompt
+    send: Send
+    allow_and_start: Allow and start
+    start: Start
+    message_placeholder: Type the message to send
+    chat_invisible: "Agents can't see this chat yet."
+  settings:
+    note: "Agents get the message, its sender and up to 20 earlier messages. Nothing is sent to Teams without you."
+    on_this_computer: ON THIS COMPUTER
+    scan_again: Scan again
+    no_cli_found: "No Claude, Copilot, Codex, Cursor or Antigravity CLI is waiting to be added."
+    agents_header: AGENTS
+    actions_header: ACTIONS - IN THIS ORDER IN THE MENU
+    write_with: Write with
+    rewrite_hint: Rewrite in the composer and the chat assistant island. Microsoft Copilot needs the licence.
+    answer_with: "Answer with %{name}"
+    new_action: New action
+    custom_agent: Custom agent
+    unknown_agent: Unknown agent
+auth:
+  sign_in: Sign in
+  splash:
+    starting: Starting Rusty Teams
+    signing_in: Signing in
+    opening_browser: Opening the browser for sign-in…
+    awaiting_browser: Sign in to Teams in the browser window that opened
+    finishing: Finishing sign-in…
+    browser_failed: "Could not open a browser for sign-in (Chrome, Edge, Brave, Helium, Firefox, Zen)"
+    browser_still_loading_hint: The Teams logo in the browser means the login page is still loading
+    first_start_hint: First start can take a little longer once
+    loading_chats: Loading your chats
+    syncing: Syncing new messages
+    opening: "Opening %{title}"
+    cannot_reach: "Cannot reach Teams, trying again"
+    personal_account_unsupported: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+  banner:
+    connecting: Connecting...
+    reconnecting: Reconnecting...
+    offline: Something went wrong while connecting to Teams. Reconnect to keep the conversation going.
+    sign_in: Sign-in required. Sign in to Teams in the browser window that opened.
+    back_to_org: "Back to %{name}"
+    personal_account_unsupported: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
+    live_unavailable: Live updates unavailable
+    last_synced: "Last synced %{time}"
+shell:
+  settings_and_more: Settings and more
+status_menu:
+  guest_org: "%{name} (Guest)"
+  view_account: View account
+  set_status_message: Set status message
+  resume_notifications: Resume notifications
+  chat_list: Chat list
+  translation: Translation
+  notification_settings: Notification settings
+  test_call: Make a test call
+  simulate_incoming: Simulate incoming call
+  duration: Duration
+  reset_status: Reset status
+  work_location_today: Set work location for today
+  office: Office
+  remote: Remote
+  clear_work_location: Clear work location
+sidebar:
+  pinned: Pinned
+  quick_views: Quick views
+  teams: Teams
+  proposal_from: "Proposal from %{agent}"
+  show_message_previews: Show message previews
+  mark_all_read: Mark all as read
+  collapse_all: Collapse all sections
+  hidden_teams: Hidden teams
+  see_all_channels: See all channels
+  see_fewer_channels: See fewer channels
+  loading_older: Loading older chats
+  new_chat: New chat
+  new_chat_shortcut: New chat (Ctrl+N)
+  more_options: More options
+  draft: Draft
+  draft_prefix: "Draft:"
+  not_sent: Not sent
+  see_more: "See more (%{count})"
+  see_less: See less
+  new_section: New section
+  rename_section: Rename section
+  move_up: Move up
+  move_down: Move down
+  delete_section: Delete section
+  delete_section_title: "Delete section \"%{name}\"?"
+  delete_section_detail: Chats in it move back to Chats.
+  new_channel: New channel
+  new_message: New message
+  new_items: New items
+  notifications: Notifications
+  notify_banner_activity: Banner and activity
+  notify_activity_only: Activity only
+  notify_off: "Off"
+  include_thread_replies: Include thread replies
+  filter:
+    placeholder: Filter by person or chat name
+    channel_placeholder: Filter by channel name
+    no_matches: "We didn't find any matches."
+    clear: Clear filters
+    clear_text: Clear filter text
+    show_box: Show filter text box
+    close_box: Close filter text box
+    show_shortcut: "%{label} (Ctrl+Shift+F)"
+    unread: Unread
+  pill:
+    unread: Unread
+    mentions: "@Mentions"
+    chats: Chats
+    meetings: Meeting chats
+    muted: Muted
+  quick_view:
+    mentions: Mentions
+    drafts: Drafts
+    saved: Saved
+    mentions_empty: "No mentions yet. When someone @mentions you, it shows up here."
+    drafts_empty: No drafts. Messages you start and do not send show up here.
+    saved_empty: No saved messages. Use Save message in the ... menu of a message.
+shortcuts:
+  title: Keyboard shortcuts
+  group:
+    general: General
+    navigation: Navigation
+    composer: Messages and composer
+    calls: Calls
+regional:
+  today: Today
+  yesterday: Yesterday
+  tomorrow: Tomorrow
+  today_clock: "today %{clock}"
+  today_at: "today at %{clock}"
+  yesterday_at: "yesterday at %{clock}"
+  date_at: "%{date} at %{clock}"
+  until: "until %{time}"
+  region:
+    at: Austria
+    au: Australia
+    br: Brazil
+    ca: Canada
+    ch: Switzerland
+    cz: Czechia
+    de: Germany
+    dk: Denmark
+    es: Spain
+    fi: Finland
+    fr: France
+    gb: United Kingdom
+    ie: Ireland
+    in: India
+    it: Italy
+    jp: Japan
+    nl: Netherlands
+    "no": Norway
+    pl: Poland
+    se: Sweden
+    us: United States
