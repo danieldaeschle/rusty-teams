@@ -203,6 +203,9 @@ pub struct AppState {
     pub held_call: Option<ActiveCall>,
     pub call_end: Option<crate::call::end_screen::CallEndScreen>,
     pub call_media: Option<Entity<CallMedia>>,
+    /// Told only when the lit segments of the mic level row change; only that
+    /// row observes it, so the call window does not redraw with the level.
+    pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -395,6 +398,7 @@ impl AppState {
             call_end: None,
             held_call: None,
             call_media: None,
+            call_mic_level: None,
             call_launcher: None,
             call_count: 0,
             call_share_sound: false,

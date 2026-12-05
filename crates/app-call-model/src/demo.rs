@@ -35,6 +35,13 @@ const CYCLE_TICKS: u32 = 40;
 const REMOTE_SPEAKS: std::ops::Range<u32> = 0..18;
 const LOCAL_SPEAKS: std::ops::Range<u32> = 24..32;
 const SPEAKING_LEVEL: f32 = 0.3;
+/// The own level while the demo speaks, one per tick: it rises and falls like
+/// speech, so the microphone menu's level row moves.
+const LOCAL_LEVELS: [f32; 8] = [0.04, 0.12, 0.3, 0.18, 0.07, 0.25, 0.1, 0.03];
+
+fn local_level(phase: u32) -> f32 {
+    LOCAL_LEVELS[(phase - LOCAL_SPEAKS.start) as usize % LOCAL_LEVELS.len()]
+}
 const SPEAKER_TICKS: u32 = 10;
 const VIDEO_PERIOD: Duration = Duration::from_millis(125);
 const DEMO_CAMERAS: usize = 4;
@@ -623,7 +630,7 @@ async fn speak_until_hangup(
                 let phase = ticks % CYCLE_TICKS;
                 let remote_speaks = REMOTE_SPEAKS.contains(&phase);
                 control.send(CallUpdate::Levels {
-                    local: if LOCAL_SPEAKS.contains(&phase) && !muted { SPEAKING_LEVEL } else { 0.0 },
+                    local: if LOCAL_SPEAKS.contains(&phase) && !muted { local_level(phase) } else { 0.0 },
                     remote: if remote_speaks { SPEAKING_LEVEL } else { 0.0 },
                 });
                 if people.len() > 1 && ticks.is_multiple_of(scene.speaker_ticks()) {

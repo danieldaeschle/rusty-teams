@@ -181,6 +181,7 @@ mod frames {
     use crate::settings_section::SettingsSection;
     use crate::user_activity::UserInput;
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
+    use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::CHAT_PANEL_TAG;
     use crate::views::call_window::CALL_WINDOW_TAG;
@@ -313,6 +314,7 @@ mod frames {
         "shell/islands/main/call-stage",
     ];
     const MENU: &str = "popup-menu";
+    const MIC_CONTROLS: &str = "shell/islands/main/call-header/controls/mic";
     const OWN_STATUS: &str = "shell/title-bar/own-status";
     const RECAP_TAB: &str = "shell/islands/main/recap-tab";
     const RECAP_MEETING_CHAT: &str = "demo-chat-meeting-standup";
@@ -1525,6 +1527,100 @@ mod frames {
             &mut call_visual,
             (1080, 1920),
             "wide viewport with portrait source",
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_mic_level_row_sits_in_the_mic_menu_and_keys_pass_over_it(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = gallery_call();
+                let device = |index: u16, name: &str| calling::AudioDevice {
+                    index,
+                    guid: format!("guard-{index}"),
+                    name: name.to_owned(),
+                };
+                call.model.apply(CallUpdate::Devices(calling::DeviceLists {
+                    inputs: vec![device(0, "Headset Microphone"), device(1, "USB Microphone")],
+                    outputs: vec![device(0, "Headset")],
+                }));
+                call.model.apply(CallUpdate::Levels {
+                    local: 0.1,
+                    remote: 0.0,
+                });
+                state.call = Some(call);
+                state.call_mic.noise_suppression = calling::NoiseSuppression::Off;
+                cx.notify();
+            })
+        });
+        let lit = visual.update(|_, cx| app.read(cx).call.as_ref().unwrap().model.mic_level);
+        assert!(lit > 0, "the level lights segments");
+        let mut call_visual = call_window_context(&mut visual);
+        call_visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut call_visual, Some(MIC_CONTROLS));
+        let mic = call_visual
+            .debug_bounds(MIC_CONTROLS)
+            .expect("mic controls rendered");
+        let chevron = point(mic.right() - px(6.), mic.center().y);
+        call_visual.simulate_click(chevron, Default::default());
+        collect(&mut call_visual, Some(MIC_LEVEL_TAG));
+        let menu = call_visual.debug_bounds(MENU).expect("mic menu open");
+        let meter = call_visual
+            .debug_bounds(MIC_LEVEL_TAG)
+            .expect("mic level row rendered");
+        let mut found = Vec::new();
+        if !contains(menu, meter) {
+            found.push(format!(
+                "level row {} leaves the menu {}",
+                describe(meter),
+                describe(menu)
+            ));
+        }
+        let rows = menu_rows(&mut call_visual);
+        let own = rows
+            .iter()
+            .find(|row| contains(row.item, meter))
+            .map(|row| row.index);
+        assert!(own.is_some(), "the level row sits in a menu row");
+        for row in rows.iter().filter(|row| Some(row.index) != own) {
+            if overlaps(row.item, meter) {
+                found.push(format!(
+                    "level row {} overlaps menu row {} {}",
+                    describe(meter),
+                    row.index,
+                    describe(row.item)
+                ));
+            }
+        }
+        let above = rows
+            .iter()
+            .filter(|row| row.item.bottom() <= meter.top())
+            .count();
+        assert!(above >= 4, "the level row sits under the microphones");
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        // First key: the label. Then Default device, the two microphones,
+        // and past the level row the first two noise suppression levels.
+        for _ in 0..6 {
+            call_visual.simulate_keystrokes("down");
+        }
+        // The pointer resting on the level row does not take the pick away.
+        call_visual.simulate_mouse_move(meter.center(), None, Default::default());
+        call_visual.simulate_keystrokes("enter");
+        call_visual.run_until_parked();
+        let picked = visual.update(|_, cx| app.read(cx).call_mic.noise_suppression);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.call = None;
+                cx.notify();
+            })
+        });
+        assert_eq!(
+            picked,
+            calling::NoiseSuppression::ALL[1],
+            "arrow keys and the pointer must pass over the level row"
         );
     }
 
