@@ -28,6 +28,7 @@ async fn main() {
         user_data_folder: folder,
         window_title: "Rusty Teams probe - Sign in".into(),
         log: |line| println!("{line}"),
+        apps: &session::App::ALL,
     });
     let session = match Session::with_transport(transport, SessionConfig::default()).await {
         Ok(session) => session,

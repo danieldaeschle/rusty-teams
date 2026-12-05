@@ -846,7 +846,7 @@ pub fn activity_snapshot() -> ActivitySnapshot {
     }
 }
 
-pub fn seed(store: &Store) {
+fn seed_chats(store: &Store) {
     let chats: Vec<ChatRecord> = demo_chats()
         .into_iter()
         .map(|demo| ChatRecord {
@@ -872,6 +872,22 @@ pub fn seed(store: &Store) {
     for chat_id in MUTED_CHATS {
         let _ = store.set_chat_muted(chat_id, true);
     }
+}
+
+/// Personal demo: chats and messages only — no Teams/channel fixtures (ADR 0027).
+pub fn seed_personal(store: &Store) {
+    seed_chats(store);
+    let _ = store.set_meta("me_user_id", DEMO_USER_ID);
+    let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
+    let _ = store.upsert_messages(&release_messages());
+    let _ = store.upsert_messages(&unread_messages());
+    let _ = store.upsert_messages(&priority_messages());
+    let _ = store.upsert_messages(&notes_messages());
+    let _ = store.set_meta("demo_personal", "1");
+}
+
+pub fn seed(store: &Store) {
+    seed_chats(store);
     let teams: Vec<TeamRecord> = DEMO_TEAMS
         .iter()
         .map(|(id, name, _)| TeamRecord {

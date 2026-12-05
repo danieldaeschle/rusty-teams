@@ -1,0 +1,18 @@
+---
+description: HARD STOP — issues use GitHub types Bug and Feature, never the bug or enhancement labels
+alwaysApply: true
+---
+
+# Issue types, not type labels
+
+On `danieldaeschle/rusty-teams` issues, the kind of issue is the GitHub issue type. Never put that kind on a label.
+
+- A defect is type `Bug`. Never add the label `bug`.
+- A feature request is type `Feature`. Never add the label `enhancement`.
+- Set the type with `gh issue edit <n> --repo danieldaeschle/rusty-teams --type Bug` or `--type Feature`.
+- If an issue already has `bug` or `enhancement`, remove that label in the same turn. Leave `area:*`, `platform:*`, `status:*`, `accessibility`, and the other labels.
+- One issue has one type. When a report mixes a defect and a request, set `Bug` if something is broken, otherwise `Feature`.
+
+Pull requests have no issue type. There, `fix` stays the label `bug` and `feat` stays the label `enhancement`.
+
+Do not add `bug` or `enhancement` while triaging, and do not copy them from an issue template onto an issue.

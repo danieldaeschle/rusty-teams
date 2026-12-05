@@ -149,14 +149,22 @@ pub fn aggregator_members(chat: &Value) -> Vec<NativeMember> {
         .into_iter()
         .flatten()
         .filter_map(|member| {
-            let user_id = member["mri"].as_str()?.strip_prefix(ORGID_PREFIX)?;
+            let mri = member["mri"].as_str()?;
+            // Work uses `8:orgid:…`; personal Teams Free uses `8:live:…`. Prefer the
+            // chatsvc MRI strip so ids match message `from` / `imdisplayname` rows.
+            let user_id = chatsvc::graph_events::user_id(mri);
+            if user_id.is_empty() {
+                return None;
+            }
             Some(NativeMember {
                 user_id: user_id.to_owned(),
                 owner: member["role"]
                     .as_str()
                     .is_some_and(|role| role.eq_ignore_ascii_case(OWNER_ROLE)),
+                // Personal CSA members often omit both; sync fills names from messages.
                 name: member["friendlyName"]
                     .as_str()
+                    .or_else(|| member["displayName"].as_str())
                     .map(str::trim)
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned),

@@ -88,6 +88,15 @@ notice:
   refused_org:
     en: "Sign-in to %{name} did not finish, so your home organization is open. Switch to %{name} again to retry."
     de: "Die Anmeldung bei %{name} wurde nicht abgeschlossen, darum ist deine Stammorganisation geöffnet. Wechsle erneut zu %{name}, um es nochmal zu versuchen."
+  personal_reaction_unavailable:
+    en: "Not available on personal Teams Free yet: reaction not sent"
+    de: "Auf persönlichem Teams Free noch nicht verfügbar: Reaktion nicht gesendet"
+  personal_delete_unavailable:
+    en: "Not available on personal Teams Free yet: message not deleted"
+    de: "Auf persönlichem Teams Free noch nicht verfügbar: Nachricht nicht gelöscht"
+  personal_reply_unavailable:
+    en: "Not available on personal Teams Free yet: only plain chat messages can be sent"
+    de: "Auf persönlichem Teams Free noch nicht verfügbar: Es können nur einfache Chat-Nachrichten gesendet werden"
 settings:
   search:
     no_results:
@@ -1890,6 +1899,22 @@ auth:
   sign_in:
     en: Sign in
     de: Anmelden
+  email_prompt:
+    title:
+      en: Sign in to Teams
+      de: Bei Teams anmelden
+    hint:
+      en: Enter your email so Rusty Teams can open the right sign-in page for work/school or personal accounts.
+      de: Gib deine E-Mail-Adresse ein, damit Rusty Teams die richtige Anmeldeseite für Arbeits-, Schul- oder private Konten öffnet.
+    placeholder:
+      en: name@example.com
+      de: name@beispiel.ch
+    continue:
+      en: Continue
+      de: Weiter
+    checking:
+      en: Checking…
+      de: Wird geprüft…
   splash:
     starting:
       en: Starting Rusty Teams
@@ -2005,6 +2030,9 @@ status_menu:
   clear_work_location:
     en: Clear work location
     de: Arbeitsort löschen
+  switch_account:
+    en: Switch account
+    de: Konto wechseln
 sidebar:
   pinned:
     en: Pinned
