@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use session::{Error, Method, Request, Scope, Session, SessionConfig};
+use session::{App, Error, Method, Request, Scope, Session, SessionConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -104,6 +104,7 @@ fn fast_config() -> SessionConfig {
 }
 
 const TEAMS_TAB: [&str; 1] = ["https://teams.cloud.microsoft/v2/"];
+const PERSONAL_TAB: [&str; 1] = ["https://teams.live.com/v2/"];
 
 #[tokio::test]
 async fn request_returns_body() {
@@ -290,6 +291,33 @@ async fn missing_token_with_login_tab_is_login_required() {
         .await
         .unwrap_err();
     assert!(matches!(error, Error::LoginRequired(_)), "{error}");
+}
+
+#[tokio::test]
+async fn run_page_script_skips_the_token_acquire_gate() {
+    let browser = start_browser(
+        vec![json!({"status": 200, "body": {"ok": true}})],
+        PERSONAL_TAB.to_vec(),
+    )
+    .await;
+    let session = Session::connect_with(
+        &browser.endpoint,
+        SessionConfig {
+            apps: &App::PERSONAL,
+            ..fast_config()
+        },
+    )
+    .await
+    .unwrap();
+    let outcome = session
+        .run_page_script(App::Personal, "return args;", &json!({"ok": true}))
+        .await
+        .unwrap();
+    assert_eq!(outcome["body"]["ok"], true);
+    let expressions = browser.expressions.lock().unwrap();
+    assert_eq!(expressions.len(), 1);
+    assert!(!expressions[0].contains("acquire"));
+    assert!(expressions[0].contains("\"ok\":true"));
 }
 
 #[tokio::test]

@@ -121,6 +121,16 @@ impl<T: MessageTransport> Messages<T> {
         }
     }
 
+    /// Personal Teams Free chatsvc (`consumer` on `teams.live.com`). Use a page-fetch transport.
+    pub fn for_personal(transport: T) -> Self {
+        Messages {
+            transport,
+            base_url: "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations"
+                .to_owned(),
+            retry_delay: DEFAULT_RETRY_DELAY,
+        }
+    }
+
     pub fn with_retry_delay(mut self, retry_delay: Duration) -> Self {
         self.retry_delay = retry_delay;
         self

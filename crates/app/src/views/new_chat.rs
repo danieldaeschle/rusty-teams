@@ -170,6 +170,15 @@ fn pick_from_user(user: graph::User) -> Option<Pick> {
     })
 }
 
+fn pick_from_personal(person: chatsvc::personal::PersonalPerson) -> Pick {
+    Pick {
+        user_id: person.user_id,
+        name: person.display_name,
+        mail: person.email,
+        organization: person.organization,
+    }
+}
+
 fn pick_from_search_person(person: &SearchPerson) -> Option<Pick> {
     let user_id = person.user_id.clone()?;
     let mail = person
@@ -421,6 +430,21 @@ impl NewChatDraft {
                     this.update(cx, |this, cx| this.apply_search(generation, result, cx))
                         .ok();
                 }));
+            } else if let Some(session) = self.app.read(cx).personal_session.clone() {
+                // Personal path: middle-tier searchUsers (no Graph engine).
+                self.searching = true;
+                let generation = self.generation;
+                self.search = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+                    let receiver = runtime::spawn(async move {
+                        chatsvc::personal::search_people(&session, &query).await
+                    });
+                    let result = receiver.await;
+                    this.update(cx, |this, cx| {
+                        this.apply_personal_search(generation, result, cx)
+                    })
+                    .ok();
+                }));
             }
         }
         cx.notify();
@@ -461,6 +485,41 @@ impl NewChatDraft {
                     .iter()
                     .filter_map(pick_from_search_person)
                     .collect();
+            }
+            _ => self.search_failed = true,
+        }
+        self.highlighted = held
+            .and_then(|user_id| {
+                self.results(cx)
+                    .iter()
+                    .position(|pick| pick.user_id == user_id)
+            })
+            .unwrap_or(0);
+        cx.notify();
+    }
+
+    fn apply_personal_search(
+        &mut self,
+        generation: u64,
+        result: Result<
+            chatsvc::Result<Vec<chatsvc::personal::PersonalPerson>>,
+            tokio::sync::oneshot::error::RecvError,
+        >,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+        self.searching = false;
+        let held = self
+            .results(cx)
+            .into_iter()
+            .nth(self.highlighted)
+            .map(|pick| pick.user_id);
+        match result {
+            Ok(Ok(people)) => {
+                self.search_failed = false;
+                self.remote = people.into_iter().map(pick_from_personal).collect();
             }
             _ => self.search_failed = true,
         }
@@ -1075,6 +1134,7 @@ mod tests {
                 demo: true,
                 read_only: false,
                 demo_sync: None,
+                ..Default::default()
             };
             cx.update(|cx| {
                 let app = cx.new(|_| {

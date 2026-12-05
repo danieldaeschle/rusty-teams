@@ -1278,7 +1278,10 @@ impl ConversationView {
         let Some(selection) = self.current.as_ref().map(|c| c.selection.clone()) else {
             return;
         };
-        if (state.engine.is_none() && !state.mode.demo) || state.mode.read_only {
+        // Personal Teams Free has no engine, but the unread badge is still ours to clear.
+        let connected =
+            state.engine.is_some() || state.personal_session.is_some() || state.mode.demo;
+        if !connected || state.mode.read_only {
             return;
         }
         let unread = match &selection {

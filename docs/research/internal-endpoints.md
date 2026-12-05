@@ -11,6 +11,7 @@ Columns: R = read, W = write. "Graph?" = could Graph replace it.
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `login.microsoftonline.com/{tenant}/oauth2/v2.0/token` | POST | `crates/session/assets/fetch.js` | refresh access token per resource from the MSAL refresh token | W | no - the auth flow itself |
+| `login.microsoftonline.com/GetUserRealm.srf?login={email}&json=1` | GET | `crates/session/src/user_realm.rs` | cold-start email prompt (ADR 0027, Linux/macOS): classify an email as work/school vs. consumer *before* any browser profile opens, so the right product path (Work vs. Personal) starts first try. Called directly over `reqwest` (rustls) — the only Microsoft request Rust makes itself instead of through a signed-in page; there is no session yet to run a page-fetch in. `ConsumerDomain: true` → Personal, `NameSpaceType: "Managed"`/`"Federated"` → Work, anything else (including a failed request) → `Unknown`, which the cold-start flow (`AppState::submit_cold_start_email`) maps to Work, matching the web client's own fallback | R | no |
 | `teams.cloud.microsoft/` | page load | `crates/browser/src/targets.rs`, `crates/browser/src/launch.rs`, `crates/session/src/app.rs`, `crates/webview/src/host.rs` | Teams web session that holds the MSAL cache | R | no |
 | `teams.cloud.microsoft/robots.txt` | page load | `crates/session/src/app.rs` | parked tab | R | no |
 | `outlook.office.com/mail/`, `outlook.cloud.microsoft/mail/`, `outlook.cloud.microsoft/owa/favicon.ico` | page load | `crates/browser/src/targets.rs`, `crates/session/src/app.rs`, `crates/webview/src/host.rs` | second token source (Graph `Chat.*` tokens), parked tab | R | no |
@@ -186,13 +187,46 @@ Teams on the web links (opened in a window, not requested by us): `crates/app-st
 
 `crates/chatsvc/src/calendar/reminders.rs` (`/me/reminderView`, snooze, dismiss), `crates/chatsvc/src/calendar/schedule.rs` (`/me/events`, RSVP, iCalUId lookup), `crates/chatsvc/src/recap.rs` and `crates/chatsvc/src/transcripts.rs` (`/chats/{id}/messages`, `/chats/{id}`, `/me/onlineMeetings`, attendance reports), `crates/calling/src/signaling.rs` (`/me`). These are Graph already.
 
-## Personal Teams Free (not listed yet)
+## Meeting reminder push (unproven)
 
-No `teams.live.com` / `msgapi.teams.live.com` rows are committed here yet. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) requires a sanitised live capture of the consumer web client before hosts, auth headers and paths are added. Until then the work path refuses personal accounts (`AADSTS9002332` → `UnsupportedAccount`; ADR 0025).
+Roadmap mentions Teams «push event 128» for meeting start reminders. No host/path is listed here because the event is **not proven** in captures or in the fork realtime parser (`EventKind` has no calendar-reminder kind). Reminder SoT remains Graph `reminderView` (see Graph section above). Research note: `docs/research/meeting-reminder-push.md`.
+
+## Personal Teams Free
+
+Sanitised capture of `https://teams.live.com/v2/` (2026-11-30). Query strings, account ids, thread ids, tokens and response bodies are not stored. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) and ADR 0027. The work path still refuses this account until live personal start is wired (`AADSTS9002332` → `UnsupportedAccount`). Page-fetch only; `NativeHttp` stays work-only.
+
+| Host + path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `teams.live.com/v2/` | GET | `crates/session/src/app.rs` (`App::Personal`) | personal web app | R | no |
+| `login.microsoftonline.com/consumers/oauth2/v2.0/authorize` | GET | (browser) | consumer sign-in | R | no |
+| `login.microsoftonline.com/consumers/oauth2/v2.0/token` | POST | (browser) | consumer token | R | no |
+| `login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/oauth2/v2.0/token` | POST | (browser) | same token, consumer tenant | R | no |
+| `teams.live.com/api/auth/v2.0/authz/consumer` | POST | `crates/chatsvc/assets/personal_cookie_fetch.js` | consumer authz → SkypeToken. Headers: Bearer (auth.fl.teams MSAL access token from page cache), `x-ms-client-type: desktop`, `x-ms-client-version: 27/24010100000`. Answer shape `{ skypeToken: { skypetoken, expiresIn, … } }`. Token stays in the page | R | no |
+| `teams.live.com/api/csa/api/v3/teams/users/me/updates?syncToken=0` | GET | `crates/chatsvc/src/personal/` | personal conversation list. Header `X-Skypetoken`. Empty syncToken is rejected; `0` is the initial sync | R | no |
+| `us-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token | R | no |
+| `experimental-api.asm.skype.com/v1/skypetokenauth` | POST | (browser) | Skype token, second host | R | no |
+| `teams.live.com/api/mt/beta/users/me/` | GET | (browser) | own profile (MT bearer; not used as the ready probe) | R | no |
+| `teams.live.com/api/mt/beta/users/searchUsers` | POST | `crates/chatsvc/src/personal/` | New-chat people lookup. Body `{ "emails": ["a@b.c"] }` and/or `{ "searchKeyword": "…" }`. Headers: `Authorization: Bearer` from page MSAL audience `https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite`, plus `X-Skypetoken`. Answer: map email → `{ userProfiles: [{ mri, displayName, email, type, … }], status }` | R | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages` | GET, POST | `crates/chatsvc/src/personal/` | read and send messages. Header `X-Skypetoken`. `{thread}` not stored. Quote reply uses the same POST with `properties.qtdMsgs`. Verified in `48:notes` on 2026-12-03 | R/W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages/{messageId}` | PUT, DELETE | `crates/chatsvc/src/personal/chat.rs` | edit own message (`id`, `content`, `messagetype`, `contenttype`, `properties.edittime`) and soft delete (`?behavior=softDelete`). Verified in `48:notes` | W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/messages/{messageId}/properties?name=emotions` | PUT, DELETE | `crates/chatsvc/src/personal/chat.rs` | add / remove reaction with `{"emotions":{"key":...,"value":...}}`; removal omits `value`. Verified in `48:notes` | W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/48:notes/messages` | GET, POST | `crates/chatsvc/src/personal/` | notes chat messages | R/W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/properties` | PUT | `crates/chatsvc/src/personal/hosts.rs` | conversation properties | W | no |
+| `teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/{thread}/properties?name=consumptionhorizon` | PUT, GET | `crates/chatsvc/src/personal/read_horizon.rs` | mark read. Body `{"consumptionhorizon":"{arrival};{now};{messageId}"}` (format shared with the work path, `crates/chatsvc/src/read_horizon.rs`); `GET` on the conversation returns `properties.consumptionhorizon`. Proven by a page probe on `48:notes` on 2026-12-04: `200`, value read back byte for byte, both the message-id and the `;0` form accepted, previous value restored. The capture saw no write because every opened chat was already read | W | no |
+| `teams.live.com/api/mt/v2.0/me/calendars/default/calendarView` | GET | (not wired) | personal calendar view | R | no |
+| `teams.live.com/ups/global/v1/presence/getpresence/` | POST | `crates/chatsvc/src/personal/presence.rs` | consumer presence of many users. Header `x-ms-client-consumer-type: teams4life`, body `[{ "mri": "8:live:…" }]`, answer carries `availability`, `activity`, `deviceType`. Verified live on 2026-12-04 | R | no |
+| `teams.live.com/ups/global/v1/pubsub/subscriptions/{epid}`, `/me/endpoints/` | POST, PUT | (not wired) | presence push and endpoint registration: consumer UPS answers `400` "value not valid", `401` and `410`. Presence in personal mode refreshes on request, not on push | W | no |
+| `go.trouter.teams.microsoft.com/` | GET | (browser), `crates/chatsvc/src/realtime/host.rs` | Trouter bootstrap; captured default host for the personal client | R | no |
+| `wss://go.trouter.teams.microsoft.com/v4/c` | WS | `crates/chatsvc/assets/trouter.js` (run by `crates/chatsvc/src/realtime/runner.rs` with `App::Personal`) | personal realtime control channel; `user.authenticate` carries `X-Skypetoken` in-page | R | no |
+| `teams.microsoft.com/registrar/prod/v2/registrations` | POST, DELETE | `crates/chatsvc/assets/trouter.js` (personal variant) | Trouter registration with `X-Skypetoken`; `clientDescription.appId=SkypeSpacesWeb`, `templateKey=TFLSkypeSpacesWeb_2.0`, `platform=edgeChromium` | W | no |
+
+Message list JSON matches the work chatsvc shape (`messagetype`, `content`, `from`, `originalarrivaltime`, …). CSA updates expose `chats[].id`. Personal page-fetch attaches `X-Skypetoken` from consumer authz inside the tab; Rust never holds that token. Sign-in ready looks for a fresh `auth.fl.teams.microsoft.com` MSAL access token in page storage. Middle-tier (`/api/mt/…`) calls need the separate page MSAL token for `mtsvc.fl.teams.microsoft.com` (also never held in Rust). `msgapi.teams.live.com` was not called.
+
 
 ## Open follow-ups
 
 - Graph calls above live in `chatsvc` and `calling`, not in the `graph` crate.
+- Prove or retire Roadmap «event 128» with a Teams web capture before adding a Trouter subscription.
 - `chatsvc` builds its service base URLs per module (`https://teams.cloud.microsoft/api/{chatsvc,mt,csa,nss}/{region}`); CSA base exists twice (`pins/mod.rs`, `translate.rs`). One `chatsvc` base-URL module would remove the repeats.
 - `recap.rs` and `transcripts.rs` duplicate the Graph chat scan and SharePoint item lookup.
 - Calling: `CHATSVC_REGION` is owned by `signaling.rs` and reused by MT modules; meeting options read and write use two hosts (`teams.microsoft.com` read with `emea//beta`, `teams.cloud.microsoft` write).
