@@ -306,7 +306,7 @@ fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &
     })
 }
 
-/// Sends through the personal page-fetch session (ADR 0027): plain chat messages and
+/// Sends through the personal page-fetch session (ADR 0029): plain chat messages and
 /// quote replies on `teams.live.com`, with no channels, banners or uploads.
 async fn personal_attempt(
     messages: &chatsvc::personal::PersonalMessages,
@@ -521,7 +521,7 @@ impl AppState {
         .detach();
     }
 
-    /// Personal path (ADR 0027): no Engine/SyncEngine, sends through the page-fetch session.
+    /// Personal path (ADR 0029): no Engine/SyncEngine, sends through the page-fetch session.
     fn resend_outbox_via_personal(&mut self, session: session::Session, cx: &mut Context<Self>) {
         let Ok(records) = self.store.sending_outbox() else {
             return;

@@ -233,7 +233,7 @@ pub struct AppShell {
     open_target: Option<OpenTarget>,
     update: UpdateStatus,
     splash: Splash,
-    /// Cold-start email prompt (ADR 0027); `Some` only while [`Mode::needs_email_prompt`] holds.
+    /// Cold-start email prompt (ADR 0029); `Some` only while [`Mode::needs_email_prompt`] holds.
     email_prompt: Option<Entity<ColdStartEmailPrompt>>,
     toasts: NoticeToasts,
     user_input: Arc<UserInput>,
@@ -491,7 +491,7 @@ impl AppShell {
         });
         let closing = notifications.clone();
         window.on_window_should_close(cx, move |_, cx| main_window_may_close(&closing, cx));
-        // Cold start (ADR 0027): no account context and no existing Work browser profile yet,
+        // Cold start (ADR 0029): no account context and no existing Work browser profile yet,
         // so ask for an email before any browser/backend starts.
         let email_prompt = state
             .read(cx)
@@ -1032,7 +1032,7 @@ impl AppShell {
 impl AppShell {
     fn render_splash(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.state.read(cx).mode.needs_email_prompt {
-            // The cold-start email prompt (ADR 0027) owns the screen instead; there is no
+            // The cold-start email prompt (ADR 0029) owns the screen instead; there is no
             // backend/browser running yet for the splash's connection/browser-sign-in facts.
             return None;
         }

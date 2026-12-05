@@ -11,7 +11,7 @@ Columns: R = read, W = write. "Graph?" = could Graph replace it.
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `login.microsoftonline.com/{tenant}/oauth2/v2.0/token` | POST | `crates/session/assets/fetch.js` | refresh access token per resource from the MSAL refresh token | W | no - the auth flow itself |
-| `login.microsoftonline.com/GetUserRealm.srf?login={email}&json=1` | GET | `crates/session/src/user_realm.rs` | cold-start email prompt (ADR 0027, Linux/macOS): classify an email as work/school vs. consumer *before* any browser profile opens, so the right product path (Work vs. Personal) starts first try. Called directly over `reqwest` (rustls) — the only Microsoft request Rust makes itself instead of through a signed-in page; there is no session yet to run a page-fetch in. `ConsumerDomain: true` → Personal, `NameSpaceType: "Managed"`/`"Federated"` → Work, anything else (including a failed request) → `Unknown`, which the cold-start flow (`AppState::submit_cold_start_email`) maps to Work, matching the web client's own fallback | R | no |
+| `login.microsoftonline.com/GetUserRealm.srf?login={email}&json=1` | GET | `crates/session/src/user_realm.rs` | cold-start email prompt (ADR 0029, Linux/macOS): classify an email as work/school vs. consumer *before* any browser profile opens, so the right product path (Work vs. Personal) starts first try. Called directly over `reqwest` (rustls) — the only Microsoft request Rust makes itself instead of through a signed-in page; there is no session yet to run a page-fetch in. `ConsumerDomain: true` → Personal, `NameSpaceType: "Managed"`/`"Federated"` → Work, anything else (including a failed request) → `Unknown`, which the cold-start flow (`AppState::submit_cold_start_email`) maps to Work, matching the web client's own fallback | R | no |
 | `teams.cloud.microsoft/` | page load | `crates/browser/src/targets.rs`, `crates/browser/src/launch.rs`, `crates/session/src/app.rs`, `crates/webview/src/host.rs` | Teams web session that holds the MSAL cache | R | no |
 | `teams.cloud.microsoft/robots.txt` | page load | `crates/session/src/app.rs` | parked tab | R | no |
 | `outlook.office.com/mail/`, `outlook.cloud.microsoft/mail/`, `outlook.cloud.microsoft/owa/favicon.ico` | page load | `crates/browser/src/targets.rs`, `crates/session/src/app.rs`, `crates/webview/src/host.rs` | second token source (Graph `Chat.*` tokens), parked tab | R | no |
@@ -193,7 +193,7 @@ Roadmap mentions Teams «push event 128» for meeting start reminders. No host/p
 
 ## Personal Teams Free
 
-Sanitised capture of `https://teams.live.com/v2/` (2026-11-30). Query strings, account ids, thread ids, tokens and response bodies are not stored. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) and ADR 0027. The work path still refuses this account until live personal start is wired (`AADSTS9002332` → `UnsupportedAccount`). Page-fetch only; `NativeHttp` stays work-only.
+Sanitised capture of `https://teams.live.com/v2/` (2026-11-30). Query strings, account ids, thread ids, tokens and response bodies are not stored. Feature [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) and ADR 0029. The work path still refuses this account until live personal start is wired (`AADSTS9002332` → `UnsupportedAccount`). Page-fetch only; `NativeHttp` stays work-only.
 
 | Host + path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|

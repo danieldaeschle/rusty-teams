@@ -64,7 +64,7 @@ const DEMO_WEBVIEW_FOLDER: &str = "rusty-teams-demo-WebView2";
 #[derive(Default)]
 struct Arguments {
     demo: bool,
-    /// Demo fixtures without work-only Teams/channel chrome (ADR 0027).
+    /// Demo fixtures without work-only Teams/channel chrome (ADR 0029).
     demo_personal: bool,
     /// Live personal Teams Free path (`teams.live.com`).
     personal: bool,
@@ -279,7 +279,7 @@ fn main() {
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
-    // Cold start (ADR 0027): if there is neither a persisted account context nor an existing
+    // Cold start (ADR 0029): if there is neither a persisted account context nor an existing
     // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
     // for an email before opening any browser/backend.
     let mut needs_email_prompt = false;
@@ -366,7 +366,7 @@ fn main() {
     );
     let user_input = user_activity::UserInput::new();
     // No browser/backend while the cold-start email prompt is up: nothing is known yet about
-    // which path (work/personal) to even try (ADR 0027).
+    // which path (work/personal) to even try (ADR 0029).
     let receiver = (!arguments.demo && !needs_email_prompt).then(|| {
         let (ui_events, ui_receiver) = tokio::sync::mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -383,7 +383,7 @@ fn main() {
         {
             linux_browser::attach_ui_events(ui_events.clone());
             // Lets app-state's relaunch (switch to personal, switch account) stop Chrome/Firefox
-            // first, without app-state depending on this platform-only module (ADR 0027).
+            // first, without app-state depending on this platform-only module (ADR 0029).
             state::browser_control::set_stop_hook(linux_browser::stop);
         }
         #[cfg(windows)]

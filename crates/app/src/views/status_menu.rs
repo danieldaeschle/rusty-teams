@@ -388,7 +388,7 @@ fn settings_more_menu(
         .item(PopupMenuItem::element(move |_, cx| {
             super::window_zoom::menu_row(&zoom_app, cx)
         }));
-    // Clears the persisted account context and relaunches onto the email prompt (ADR 0027).
+    // Clears the persisted account context and relaunches onto the email prompt (ADR 0029).
     // Hidden in demo mode: the relaunch drops argv and would exit the demo without --demo.
     let popup = if demo {
         popup

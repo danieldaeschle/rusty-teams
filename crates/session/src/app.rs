@@ -6,14 +6,14 @@ pub const MCAS_SUFFIX: &str = ".mcas.ms";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum App {
     Teams,
-    /// Teams Free on `teams.live.com` (ADR 0027). Not in [`App::ALL`] until the personal session is wired.
+    /// Teams Free on `teams.live.com` (ADR 0029). Not in [`App::ALL`] until the personal session is wired.
     Personal,
 }
 
 impl App {
     /// Work-account tabs only.
     pub const ALL: [App; 1] = [App::Teams];
-    /// Personal Teams Free tab set (ADR 0027).
+    /// Personal Teams Free tab set (ADR 0029).
     pub const PERSONAL: [App; 1] = [App::Personal];
 
     pub fn origins(self) -> &'static [&'static str] {

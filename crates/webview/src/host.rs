@@ -48,7 +48,7 @@ pub struct HostConfig {
     pub user_data_folder: PathBuf,
     pub window_title: String,
     pub log: fn(&str),
-    /// Work or personal surface(s) this host opens and parks (ADR 0027).
+    /// Work or personal surface(s) this host opens and parks (ADR 0029).
     pub apps: &'static [App],
 }
 

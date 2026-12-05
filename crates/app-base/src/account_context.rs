@@ -1,4 +1,4 @@
-//! Active Teams context for one signed-in Microsoft account (ADR 0027).
+//! Active Teams context for one signed-in Microsoft account (ADR 0029).
 //!
 //! Guest org switching remains a work-context detail via [`crate::orgs`].
 
@@ -161,7 +161,7 @@ pub fn adopt_work(account_key: impl Into<String>) -> AccountContext {
 }
 
 /// Deletes the persisted context, so the next cold start asks for an email again
-/// ("switch account", ADR 0027).
+/// ("switch account", ADR 0029).
 pub fn clear() {
     if let Some(path) = AccountContext::path() {
         let _ = std::fs::remove_file(path);
@@ -169,7 +169,7 @@ pub fn clear() {
 }
 
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
-/// from before the email-prompt cold start (ADR 0027) is already on disk — Chromium on
+/// from before the email-prompt cold start (ADR 0029) is already on disk — Chromium on
 /// Linux/macOS, the WebView2 user data folder on Windows — adopts Work for it silently, so
 /// existing installs keep working without being asked for an email. `None` only when neither is
 /// present, so the caller shows the email prompt.

@@ -874,7 +874,7 @@ fn seed_chats(store: &Store) {
     }
 }
 
-/// Personal demo: chats and messages only — no Teams/channel fixtures (ADR 0027).
+/// Personal demo: chats and messages only — no Teams/channel fixtures (ADR 0029).
 pub fn seed_personal(store: &Store) {
     seed_chats(store);
     let _ = store.set_meta("me_user_id", DEMO_USER_ID);

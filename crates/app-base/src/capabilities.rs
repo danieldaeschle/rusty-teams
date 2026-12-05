@@ -1,4 +1,4 @@
-//! Product surfaces allowed for the active Teams context (ADR 0027 / #169).
+//! Product surfaces allowed for the active Teams context (ADR 0029 / #169).
 
 use crate::account_context::TeamsContext;
 

@@ -299,7 +299,7 @@ fn login_launch_decision(
     }
 }
 
-/// True when the status has a non-parked tab for either Teams or Personal (ADR 0027): one
+/// True when the status has a non-parked tab for either Teams or Personal (ADR 0029): one
 /// managed browser serves exactly one of the two, so the hide-after-login tracker works the
 /// same for both without caring which.
 fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
@@ -574,7 +574,7 @@ fn start_with_profiles_and_surface(
     let park = ParkClock::new();
     // Parking checks the MSAL cache over CDP, so it runs with a Chromium Work browser only.
     // macOS keeps the clock but never parks: nobody has run it there yet. Personal has no MSAL
-    // cache to check (ADR 0027), so it never parks either.
+    // cache to check (ADR 0029), so it never parks either.
     if cfg!(target_os = "linux") && browser.bidi().is_none() && !personal {
         linux_park::spawn(park.clone(), browser.clone(), endpoint);
     }

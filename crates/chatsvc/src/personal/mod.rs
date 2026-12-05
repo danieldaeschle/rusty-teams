@@ -1,4 +1,4 @@
-//! Personal Teams Free protocol adapter (ADR 0027 / #169).
+//! Personal Teams Free protocol adapter (ADR 0029 / #169).
 //!
 //! Hosts and paths come from a sanitised `teams.live.com` capture in
 //! `docs/research/internal-endpoints.md`. List/read/send are researched; other
