@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use chatsvc::{PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent};
@@ -140,8 +141,10 @@ pub struct AppState {
     pub engine: Option<Arc<Engine>>,
     /// Personal Teams Free page-fetch session (ADR 0027); set once personal sync connects.
     pub personal_session: Option<session::Session>,
-    /// The personal realtime client is started once, on the first PersonalSession event.
+    /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
+    /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
+    pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     pub sidebar: Sidebar,
     pub favorite_ids: Vec<String>,
     pub selection: Option<Selection>,
@@ -339,6 +342,7 @@ impl AppState {
             engine: None,
             personal_session: None,
             personal_realtime_started: false,
+            pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             sidebar,
             favorite_ids: Vec::new(),
             selection: None,
@@ -994,7 +998,6 @@ impl AppState {
         if self.personal_realtime_started {
             return;
         }
-        self.personal_realtime_started = true;
         cx.spawn(async move |this, cx| {
             // The Trouter client is built with Tokio timers and sockets, so it has to start on
             // the network runtime. The GPUI executor only waits for the result.
@@ -1002,7 +1005,12 @@ impl AppState {
                 Realtime::start_with(&session, RealtimeConfig::personal()).await
             });
             let mut realtime = match started.await {
-                Ok(Ok(realtime)) => realtime,
+                Ok(Ok(realtime)) => {
+                    // Only a successful start disables retries; a transient failure must not
+                    // leave personal presence disabled for the whole process.
+                    let _ = this.update(cx, |state, _| state.personal_realtime_started = true);
+                    realtime
+                }
                 Ok(Err(error)) => {
                     crate::diagnostics::record(format!("personal realtime: start failed: {error}"));
                     return;
@@ -1199,22 +1207,45 @@ impl AppState {
         let _ = self.store.mark_chat_read(conversation_id, now);
         self.reload_sidebar(cx);
         if let Some(session) = self.personal_session.clone() {
-            // Opening a chat that already looked read has no receipt to send, so the server
-            // value stays as it was instead of being rewritten on every visit.
-            if !was_unread {
+            // A chat that already looked read has no new receipt, but a receipt that failed on
+            // an earlier open is still pending. Keep the server value untouched otherwise.
+            let horizon = if was_unread {
+                Some(chatsvc::read_horizon::read_up_to(last_message_at, now))
+            } else {
+                let mut pending = self
+                    .pending_receipts
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                pending.remove(conversation_id)
+            };
+            let Some(horizon) = horizon else {
                 return;
-            }
-            let horizon = chatsvc::read_horizon::read_up_to(last_message_at, now);
+            };
             let conversation_id = conversation_id.to_owned();
+            let pending = self.pending_receipts.clone();
+            pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(conversation_id.clone(), horizon.clone());
             drop(crate::runtime::spawn(async move {
-                if let Err(error) = chatsvc::personal::read_horizon::set_read_horizon(
+                match chatsvc::personal::read_horizon::set_read_horizon(
                     &session,
                     &conversation_id,
                     &horizon,
                 )
                 .await
                 {
-                    app_base::diagnostics::record(format!("personal read horizon: {error}"));
+                    Ok(()) => {
+                        pending
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .remove(&conversation_id);
+                    }
+                    Err(error) => {
+                        // The badge already cleared locally; the receipt stays pending and is
+                        // retried on the next open or when the personal session reconnects.
+                        app_base::diagnostics::record(format!("personal read horizon: {error}"));
+                    }
                 }
             }));
             return;
@@ -1226,6 +1257,42 @@ impl AppState {
         drop(crate::runtime::spawn(async move {
             engine.mark_read(&conversation_id).await
         }));
+    }
+
+    /// Retry receipts that failed while the personal session was unavailable.
+    fn resend_pending_receipts(&self, session: &session::Session) {
+        let pending: Vec<(String, String)> = self
+            .pending_receipts
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .map(|(conversation_id, horizon)| (conversation_id.clone(), horizon.clone()))
+            .collect();
+        for (conversation_id, horizon) in pending {
+            let session = session.clone();
+            let pending = self.pending_receipts.clone();
+            drop(crate::runtime::spawn(async move {
+                match chatsvc::personal::read_horizon::set_read_horizon(
+                    &session,
+                    &conversation_id,
+                    &horizon,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        pending
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .remove(&conversation_id);
+                    }
+                    Err(error) => {
+                        app_base::diagnostics::record(format!(
+                            "personal read horizon retry: {error}"
+                        ));
+                    }
+                }
+            }));
+        }
     }
 
     pub fn mark_channel_read(&mut self, channel_id: &str, cx: &mut Context<Self>) {
@@ -1642,6 +1709,7 @@ impl AppState {
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
+                self.resend_pending_receipts(&session);
                 self.start_personal_realtime(session, cx);
                 self.resend_outbox(cx);
             }
@@ -1658,9 +1726,16 @@ impl AppState {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let realm = session::user_realm::lookup_realm(&email)
-                .await
-                .unwrap_or(session::RealmKind::Unknown);
+            // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
+            let lookup_email = email.clone();
+            let realm = match app_base::runtime::spawn(async move {
+                session::user_realm::lookup_realm(&lookup_email).await
+            })
+            .await
+            {
+                Ok(Ok(realm)) => realm,
+                Ok(Err(_)) | Err(_) => session::RealmKind::Unknown,
+            };
             this.update(cx, |state, cx| {
                 state.finish_cold_start_email(&email, realm, cx)
             })
@@ -1687,7 +1762,13 @@ impl AppState {
     }
 }
 
+static PERSONAL_RELAUNCH: AtomicBool = AtomicBool::new(false);
+
 fn relaunch_into_personal(cx: &mut Context<AppState>) {
+    // refresh_loop and realtime_loop can both emit SwitchToPersonal before cx.quit().
+    if PERSONAL_RELAUNCH.swap(true, Ordering::SeqCst) {
+        return;
+    }
     relaunch_process(cx, "personal path");
 }
 
