@@ -163,9 +163,7 @@ impl CallWindowView {
             let stage_size = state
                 .call
                 .as_ref()
-                .filter(|call| {
-                    call.model.screen_sharer.is_some() && !call.share_stage.popped
-                })
+                .filter(|call| call.model.screen_sharer.is_some() && !call.share_stage.popped)
                 .map(|call| call.share_stage.size())
                 .filter(|(width, height)| *width > 1. && *height > 1.);
             (stage_mode, stage_size)
@@ -174,16 +172,13 @@ impl CallWindowView {
         let mode_changed = self.last_stage_mode != stage_mode;
         let size_changed = share_stage_size_changed(self.last_stage_size, stage_size);
         let maximized_changed = self.last_maximized.is_none_or(|last| last != maximized);
-        let owns_visible_stage = matches!(
-            stage_mode,
-            Some(StageMode::Docked | StageMode::Fullscreen)
-        );
+        let owns_visible_stage =
+            matches!(stage_mode, Some(StageMode::Docked | StageMode::Fullscreen));
         self.last_stage_mode = stage_mode;
         self.last_stage_size = stage_size;
         self.last_maximized = Some(maximized);
         if owns_visible_stage && (mode_changed || size_changed || maximized_changed) {
-            self.app
-                .update(cx, |state, cx| state.fit_share_stage(cx));
+            self.app.update(cx, |state, cx| state.fit_share_stage(cx));
         }
     }
 

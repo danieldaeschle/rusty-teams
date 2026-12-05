@@ -16,9 +16,9 @@ const SLOW_UI_HANDLER: std::time::Duration = std::time::Duration::from_millis(30
 static PATH: OnceLock<PathBuf> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-const OWN_CRATE_PREFIXES: [&str; 10] = [
+const OWN_CRATE_PREFIXES: [&str; 11] = [
     "app", "app_base", "state", "calling", "chatsvc", "session", "webview", "mcp", "agents",
-    "teams",
+    "teams", "browser",
 ];
 
 const WEBRTC_KEPT_MARKERS: [&str; 6] = [
@@ -461,6 +461,7 @@ mod tests {
     fn own_crate_prefixes_match() {
         assert!(is_own_crate("app::linux_browser"));
         assert!(is_own_crate("state::notice"));
+        assert!(is_own_crate("browser::broker_sso"));
         assert!(is_own_crate("app_base::diagnostics"));
         assert!(!is_own_crate("hyper::client"));
     }
