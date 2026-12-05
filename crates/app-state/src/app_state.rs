@@ -1162,6 +1162,12 @@ impl AppState {
         cx.notify();
     }
 
+    /// A read receipt only needs sending for a chat the sidebar still shows as unread;
+    /// opening a read chat must leave the server's `consumptionhorizon` alone.
+    fn writes_read_horizon(chat: Option<&store::ChatRecord>) -> bool {
+        chat.is_some_and(|chat| chat.unread)
+    }
+
     pub fn mark_chat_read(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         if self.keeps_unread(conversation_id) {
             self.keep_unread = None;
@@ -1187,16 +1193,17 @@ impl AppState {
         // receipt needs a transport: the Graph engine on work, the consumer
         // `consumptionhorizon` property on personal Teams Free.
         let now = chrono::Utc::now();
-        let last_message_at = self
-            .store
-            .chat(conversation_id)
-            .ok()
-            .flatten()
-            .and_then(|chat| chat.last_message_at)
-            .unwrap_or(now);
+        let chat = self.store.chat(conversation_id).ok().flatten();
+        let was_unread = Self::writes_read_horizon(chat.as_ref());
+        let last_message_at = chat.and_then(|chat| chat.last_message_at).unwrap_or(now);
         let _ = self.store.mark_chat_read(conversation_id, now);
         self.reload_sidebar(cx);
         if let Some(session) = self.personal_session.clone() {
+            // Opening a chat that already looked read has no receipt to send, so the server
+            // value stays as it was instead of being rewritten on every visit.
+            if !was_unread {
+                return;
+            }
             let horizon = chatsvc::read_horizon::read_up_to(last_message_at, now);
             let conversation_id = conversation_id.to_owned();
             drop(crate::runtime::spawn(async move {
@@ -1891,6 +1898,15 @@ mod tests {
             store.presences().unwrap(),
             vec![("alice".to_owned(), "Available".to_owned())]
         );
+    }
+
+    #[test]
+    fn only_an_unread_chat_has_a_read_horizon_to_send() {
+        assert!(AppState::writes_read_horizon(Some(&chat(
+            "c1", "First", true
+        ))));
+        assert!(!AppState::writes_read_horizon(Some(&chat("c2", "", false))));
+        assert!(!AppState::writes_read_horizon(None));
     }
 
     #[gpui_kit::test]
