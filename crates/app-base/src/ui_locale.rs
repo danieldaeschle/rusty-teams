@@ -539,7 +539,7 @@ mod tests {
     fn ui_locale_unknown_preference_falls_back_to_auto() {
         let _guard = locale_test_lock();
         let store = Store::open_in_memory().expect("in-memory store");
-        let _ = store.set_meta(META_KEY, "preference=fr");
+        let _ = store.set_meta(META_KEY, "preference=zz");
         assert_eq!(load(&store), LocalePreference::Auto);
     }
 
