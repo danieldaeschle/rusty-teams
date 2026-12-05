@@ -41,7 +41,7 @@ pub fn button_look(state: Option<&DownloadState>) -> ButtonLook {
         None => ButtonLook {
             symbol: "download",
             percent: None,
-            tooltip: "Save to Downloads".to_owned(),
+            tooltip: "Download".to_owned(),
             clickable: true,
         },
         Some(DownloadState::Saving(percent)) => ButtonLook {
@@ -505,10 +505,7 @@ mod tests {
     #[test]
     fn button_follows_the_state() {
         let idle = button_look(None);
-        assert_eq!(
-            (idle.symbol, idle.tooltip.as_str()),
-            ("download", "Save to Downloads")
-        );
+        assert_eq!((idle.symbol, idle.tooltip.as_str()), ("download", "Download"));
         assert!(idle.clickable);
         let saving = button_look(Some(&DownloadState::Saving(42)));
         assert_eq!(saving.percent, Some(42));
