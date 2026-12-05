@@ -5,7 +5,7 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{
     button::Button,
     h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -254,6 +254,31 @@ pub fn select_with_width(
     choices: Vec<Choice>,
 ) -> impl IntoElement {
     let scrollable = choices.len() > SCROLL_MENU_AFTER;
+    menu_select(id, label, width, disabled, move |menu| {
+        let menu = if scrollable {
+            menu.max_h(px(MENU_MAX_HEIGHT)).scrollable(true)
+        } else {
+            menu
+        };
+        choices.iter().fold(menu, |menu, choice| {
+            let choose = choice.choose.clone();
+            menu.item(
+                PopupMenuItem::new(choice.label.clone())
+                    .checked(choice.checked)
+                    .on_click(move |_, _, cx| choose(cx)),
+            )
+        })
+    })
+}
+
+/// A select-looking button whose menu is built by `build`, for menus that are not a plain list.
+pub(crate) fn menu_select(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    width: f32,
+    disabled: bool,
+    build: impl Fn(PopupMenu) -> PopupMenu + 'static,
+) -> impl IntoElement {
     let id: ElementId = id.into();
     Button::new(id.clone())
         .debug_selector(|| select_selector(&id.to_string()))
@@ -271,20 +296,6 @@ pub fn select_with_width(
                 .child(div().flex_1().min_w_0().truncate().child(label.into()))
                 .child(icon(IconName::ChevronDown, 12., theme::text_muted())),
         )
-        .dropdown_menu(move |menu, _, _| {
-            let menu = if scrollable {
-                menu.max_h(px(MENU_MAX_HEIGHT)).scrollable(true)
-            } else {
-                menu
-            };
-            choices.iter().fold(menu, |menu, choice| {
-                let choose = choice.choose.clone();
-                menu.item(
-                    PopupMenuItem::new(choice.label.clone())
-                        .checked(choice.checked)
-                        .on_click(move |_, _, cx| choose(cx)),
-                )
-            })
-        })
+        .dropdown_menu(move |menu, _, _| build(menu))
         .listbox()
 }

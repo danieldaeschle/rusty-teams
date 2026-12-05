@@ -73,10 +73,7 @@ fn picture(image: Option<Arc<RenderImage>>, stage: &ShareStage) -> AnyElement {
     };
     let size = stage.size();
     let pixels = image.size(0);
-    let image_size = fitted_picture_size(
-        size,
-        (pixels.width.0 as f32, pixels.height.0 as f32),
-    );
+    let image_size = fitted_picture_size(size, (pixels.width.0 as f32, pixels.height.0 as f32));
     let (offset_x, offset_y) = stage.view.offset(size);
     let zoom = stage.view.zoom();
     div()

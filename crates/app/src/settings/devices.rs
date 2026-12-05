@@ -8,12 +8,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::rows::{
-    Choice, caption, control_row, locked_toggle_row, row, select, text_button, toggle_row,
+    Choice, SELECT_WIDTH, caption, control_row, locked_toggle_row, menu_select, row, select,
+    text_button, toggle_row,
 };
 use crate::app_state::AppState;
-use crate::call::{BackgroundPick, CameraPreview, preview_backgrounds};
+use crate::call::{BackgroundPick, CameraPreview};
 use crate::i18n::tr;
 use crate::theme;
+use crate::views::call_extras::{CameraMenu, background_items};
 use crate::views::prejoin_view::demo_devices;
 
 const FPS_TICK: Duration = Duration::from_millis(500);
@@ -84,7 +86,10 @@ pub struct DevicesView {
 
 impl DevicesView {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let app_subscription = cx.observe(&app, |view, _, cx| view.sync_preview_block(cx));
+        let app_subscription = cx.observe(&app, |view, _, cx| {
+            view.sync_preview_block(cx);
+            view.sync_background(cx);
+        });
         let release = cx.on_release(|view, cx| view.preview.stop(cx));
         let (preview, mut updates) = CameraPreview::new();
         let state = app.read(cx);
@@ -92,13 +97,6 @@ impl DevicesView {
         let camera = state.call_camera.clone();
         preview.set_effects(state.call_effects);
         let preview_blocked = camera_in_call(state);
-        let background = Some(state.call_background.clone())
-            .filter(|pick| {
-                preview_backgrounds(&state.call_backgrounds)
-                    .iter()
-                    .any(|(known, _)| known == pick)
-            })
-            .unwrap_or_default();
         cx.spawn(async move |this, cx| {
             while updates.recv().await.is_some() {
                 if this.update(cx, |view, cx| view.take_frames(cx)).is_err() {
@@ -130,13 +128,16 @@ impl DevicesView {
                 DeviceLists::default()
             },
             camera,
-            background,
+            background: BackgroundPick::None,
             preview_blocked,
             _app_subscription: app_subscription,
             _release: release,
         };
         view.load_devices(demo, cx);
-        view.apply_background(cx);
+        view.sync_background(cx);
+        // Teams' backgrounds are otherwise fetched only when a call starts.
+        let app = view.app.clone();
+        cx.defer(move |cx| app.update(cx, |state, cx| state.refresh_call_backgrounds(cx)));
         view.start_preview(cx);
         view
     }
@@ -196,18 +197,17 @@ impl DevicesView {
         cx.notify();
     }
 
-    fn select_background(&mut self, pick: BackgroundPick, cx: &mut Context<Self>) {
-        self.background = pick.clone();
-        self.app
-            .update(cx, |state, cx| state.set_call_background(pick, cx));
-        self.apply_background(cx);
-        cx.notify();
-    }
-
-    fn apply_background(&self, cx: &App) {
+    /// The menu sets the app's background, as in a call; the preview follows it.
+    fn sync_background(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        if let Some(choice) = state.call_backgrounds.choice_for(&self.background) {
+        let pick = state.call_background.clone();
+        if pick == self.background {
+            return;
+        }
+        if let Some(choice) = state.call_backgrounds.choice_for(&pick) {
             self.preview.set_background(choice);
+            self.background = pick;
+            cx.notify();
         }
     }
 
@@ -401,21 +401,11 @@ impl DevicesView {
                 )
             })
             .collect();
-        let backgrounds = preview_backgrounds(&self.app.read(cx).call_backgrounds);
-        let background_label = backgrounds
-            .iter()
-            .find(|(pick, _)| *pick == self.background)
-            .map_or("None".to_owned(), |(_, label)| label.clone());
-        let background_choices = backgrounds
-            .into_iter()
-            .map(|(pick, label)| {
-                let view = view.clone();
-                let checked = pick == self.background;
-                Choice::new(label, checked, move |cx| {
-                    view.update(cx, |view, cx| view.select_background(pick.clone(), cx))
-                })
-            })
-            .collect();
+        let state = self.app.read(cx);
+        // The app's choice, not the one the preview shows: a picture still downloading is chosen.
+        let background_menu = CameraMenu::of(state);
+        let background_label = background_menu.label();
+        let background_app = self.app.clone();
         let image = self.preview.image(Instant::now());
         v_flex()
             .w_full()
@@ -447,11 +437,14 @@ impl DevicesView {
                             .child(device_label("Camera"))
                             .child(select("camera-select", camera_label, false, camera_choices))
                             .child(device_label("Background"))
-                            .child(select(
+                            .child(menu_select(
                                 "background-select",
                                 background_label,
+                                SELECT_WIDTH,
                                 false,
-                                background_choices,
+                                move |menu| {
+                                    background_items(menu, &background_app, &background_menu)
+                                },
                             )),
                     ),
             )

@@ -209,7 +209,7 @@ pub fn outgoing_for(entry: &ProposalEntry, reply: Option<ReplyPreview>) -> Outgo
     Outgoing {
         banner: None,
         draft: Draft::from_markdown(&markdown),
-        subject: None,
+        subject: entry.proposal.subject.clone(),
         mentions: entry
             .proposal
             .mentions
@@ -301,7 +301,10 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
     let agent = agent_label(entry.proposal.agent.as_deref());
     match &entry.status {
         ProposalStatus::Pending => (
-            format!("{agent} proposes a reply"),
+            match entry.proposal.subject {
+                Some(_) => format!("{agent} proposes a post"),
+                None => format!("{agent} proposes a reply"),
+            },
             theme::accent_text(),
             Some(format!(" - {}", age_label(entry.proposal.created_at, now))),
         ),
@@ -379,6 +382,15 @@ pub fn render(
             .text_color(theme::text_muted())
             .child(quote)
     });
+    let subject = entry.proposal.subject.clone().map(|subject| {
+        div()
+            .w_full()
+            .text_size(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::text_strong())
+            .when(stale, |subject| subject.opacity(0.6))
+            .child(subject)
+    });
     let labels = entry.mention_labels.clone();
     let body = div()
         .id("proposal-text")
@@ -452,6 +464,7 @@ pub fn render(
         .debug_selector(|| PROPOSAL_CARD.into())
         .child(header)
         .children(quote)
+        .children(subject)
         .child(body)
         .children(images)
         .child(buttons)
@@ -482,6 +495,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             id: "p1".to_owned(),
             conversation_id: "c1".to_owned(),
             reply_to_message_id: None,
+            subject: None,
             text: text.to_owned(),
             mentions: mentions
                 .iter()

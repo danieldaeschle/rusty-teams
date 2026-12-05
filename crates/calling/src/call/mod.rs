@@ -569,6 +569,11 @@ async fn drive(
         let same_peer_grace_until = session.same_peer_grace_until;
         let outgoing_deadline = session.outgoing_deadline;
         let keep_alive_at = session.keep_alive_at;
+        let restart_ready = session.restart_requested
+            && session.same_peer.is_none()
+            && session.next.is_none()
+            && session.glare_resend.is_none()
+            && reconnect_deadline.is_some_and(|end| end > Instant::now());
         let wake = tokio::select! {
             Some(callback) = session.callbacks.recv() => DriveWake::Callback(callback),
             Some(result) = session.echo_add_rx.recv(), if echo_add_pending => DriveWake::EchoAdd(result),
@@ -580,6 +585,7 @@ async fn drive(
             _ = sleep_until(device_deadline.unwrap_or_else(far_future)), if device_deadline.is_some() => {
                 DriveWake::DeviceSettle
             }
+            _ = std::future::ready(()), if restart_ready => DriveWake::RestartIce,
             _ = sleep_until(reconnect_deadline.unwrap_or_else(far_future)), if reconnect_deadline.is_some() => {
                 DriveWake::Reconnect
             }
@@ -720,6 +726,9 @@ async fn drive(
                 )
                 .await?
             }
+            DriveWake::RestartIce => {
+                media_ticks::restart_ice(&mut session, state, control, timeline).await
+            }
             DriveWake::Reconnect => {
                 media_ticks::on_reconnect_timeout(
                     &mut session,
@@ -856,6 +865,7 @@ enum DriveWake {
     Stats,
     Device(Option<String>),
     DeviceSettle,
+    RestartIce,
     Reconnect,
     Leave,
     NextPeerTimeout,
@@ -1247,6 +1257,108 @@ mod tests {
             if let Err(error) = local_offer(layout).await {
                 panic!("{layout:?}: {error}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn ice_restart_rotates_credentials_on_established_media_legs() {
+        use libwebrtc::audio_source::native::NativeAudioSource;
+        use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+        async fn exchange(
+            layout: Layout,
+            caller: &PeerConnection,
+            receiver: &PeerConnection,
+            browser: &str,
+            wire: &SignaledOffer,
+        ) {
+            if layout == Layout::Conference {
+                // A native peer can answer the underlying WebRTC layout. Only the
+                // Teams mixer can answer the folded conference wire format.
+                receiver
+                    .set_remote_description(parse_sdp(browser, SdpType::Offer).unwrap())
+                    .await
+                    .unwrap();
+                let answer = receiver
+                    .create_answer(AnswerOptions::default())
+                    .await
+                    .unwrap();
+                let text = answer.to_string();
+                receiver.set_local_description(answer).await.unwrap();
+                set_browser_answer(caller, &text).await.unwrap();
+            } else {
+                let answer = answer_offer(
+                    receiver,
+                    None,
+                    &wire.sdp,
+                    AnswerVideo::Receive,
+                    None,
+                    false,
+                    None,
+                )
+                .await
+                .unwrap();
+                apply_answer(caller, &answer.answer_sdp, wire, browser)
+                    .await
+                    .unwrap();
+            }
+        }
+        let factory = devices::shared_factory();
+        for layout in [Layout::OneToOne, Layout::Conference] {
+            let new_peer = || {
+                factory
+                    .create_peer_connection(RtcConfiguration::default())
+                    .unwrap()
+            };
+            let caller = new_peer();
+            let receiver = new_peer();
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+            let mic = factory.create_audio_track("microphone", source);
+            let initial = create_offer(&caller, &factory, &mic, layout, None)
+                .await
+                .unwrap();
+            exchange(
+                layout,
+                &caller,
+                &receiver,
+                &initial.browser_offer,
+                &initial.signaled,
+            )
+            .await;
+
+            Gathered::default().restart(&caller);
+            let (browser, restart) = build_same_peer_offer(
+                &caller,
+                &initial.plan,
+                layout,
+                false,
+                false,
+                false,
+                CAMERA_MID,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            for field in ["a=ice-ufrag:", "a=ice-pwd:"] {
+                let previous = initial
+                    .signaled
+                    .sdp
+                    .lines()
+                    .find(|line| line.starts_with(field))
+                    .unwrap();
+                let fresh = restart
+                    .sdp
+                    .lines()
+                    .find(|line| line.starts_with(field))
+                    .unwrap();
+                assert!(
+                    previous != fresh,
+                    "{layout:?} restart should rotate {field}"
+                );
+            }
+            exchange(layout, &caller, &receiver, &browser, &restart).await;
+            caller.close();
+            receiver.close();
         }
     }
 

@@ -10,7 +10,7 @@ use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_mill
 
 const PENDING_STATE: &str = "pending";
 
-const PROPOSAL_COLUMNS: &str = "id, conversation_id, reply_to_message_id, text, agent, session_id, created_at, state, resolved_at, mentions";
+const PROPOSAL_COLUMNS: &str = "id, conversation_id, reply_to_message_id, text, agent, session_id, created_at, state, resolved_at, mentions, subject";
 
 const REACTION_COLUMNS: &str =
     "id, conversation_id, message_id, emoji, agent, session_id, created_at, state, resolved_at";
@@ -21,7 +21,7 @@ impl Store {
         let transaction = connection.transaction()?;
         transaction.execute(
             &format!(
-                "INSERT INTO agent_proposals ({PROPOSAL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                "INSERT INTO agent_proposals ({PROPOSAL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
             ),
             params![
                 proposal.id,
@@ -34,6 +34,7 @@ impl Store {
                 proposal.state,
                 optional_to_millis(proposal.resolved_at),
                 mentions_json(&proposal.mentions),
+                proposal.subject,
             ],
         )?;
         replace_images(&transaction, PROPOSAL_OWNER, &proposal.id, &proposal.images)?;
@@ -183,6 +184,7 @@ fn proposal_from_row(row: &Row<'_>) -> rusqlite::Result<AgentProposalRecord> {
         created_at: from_millis(row.get(6)?),
         state: row.get(7)?,
         resolved_at: optional_from_millis(row.get(8)?),
+        subject: row.get(10)?,
     })
 }
 

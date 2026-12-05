@@ -2,33 +2,19 @@ use teams_core::{Draft, MentionInput};
 
 use crate::render::{Block, layout_blocks};
 
-const BODY_PREVIEW_CHARACTERS: usize = 1200;
-
-fn body_preview(text: &str) -> String {
-    let text = text.trim();
-    let cut: String = text.chars().take(BODY_PREVIEW_CHARACTERS).collect();
-    if cut.len() == text.len() {
-        return cut;
-    }
-    match cut.rfind('\n') {
-        Some(newline) => cut[..newline].to_owned(),
-        None => cut,
-    }
-}
-
 pub fn body_blocks(text: &str, mentions: &[mcp::ProposalMention]) -> Vec<Block> {
     let inputs: Vec<MentionInput> = mentions
         .iter()
         .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
         .collect();
-    let preview = body_preview(text);
-    let (html, _) = teams_core::apply_mentions(&Draft::from_markdown(&preview).to_html(), &inputs);
+    let (html, _) =
+        teams_core::apply_mentions(&Draft::from_markdown(text.trim()).to_html(), &inputs);
     layout_blocks(&teams_core::html_to_spans(&html))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BODY_PREVIEW_CHARACTERS, body_blocks, body_preview};
+    use super::body_blocks;
     use crate::render::Block;
 
     #[test]
@@ -47,20 +33,13 @@ mod tests {
     }
 
     #[test]
-    fn long_bodies_are_cut_at_the_last_line_break() {
-        let text = format!("{}\n{}", "a".repeat(1000), "b".repeat(500));
-        assert_eq!(body_preview(&text), "a".repeat(1000));
-        assert_eq!(body_preview("short"), "short");
-    }
-
-    #[test]
-    fn long_bodies_are_cut_before_layout() {
-        let long = "word ".repeat(2000);
+    fn long_bodies_keep_their_end() {
+        let long = format!("{}the end", "word ".repeat(2000));
         let blocks = body_blocks(&long, &[]);
         let Block::Paragraph(inline) = &blocks[0] else {
             panic!("{blocks:?}");
         };
-        assert!(inline.text.chars().count() <= BODY_PREVIEW_CHARACTERS);
+        assert!(inline.text.ends_with("the end"));
     }
 
     #[test]

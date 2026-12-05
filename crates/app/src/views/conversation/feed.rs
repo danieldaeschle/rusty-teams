@@ -333,7 +333,8 @@ impl ConversationView {
                     .into_any_element(),
             );
         }
-        let editing = self.composer.read(cx).is_editing();
+        let composer = self.composer.read(cx);
+        let editing = composer.is_editing() && !composer.is_editing_post();
         let cancel = editing.then(|| {
             h_flex()
                 .w_full()

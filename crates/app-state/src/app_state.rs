@@ -213,7 +213,6 @@ pub struct AppState {
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
-    pub own_tenant: Option<String>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
     pub call_report_enabled: bool,
@@ -406,7 +405,6 @@ impl AppState {
             markdown_mode,
             actions_on_right_click,
             demo_chat_desktop: HashMap::new(),
-            own_tenant: None,
             call_share_motion: false,
             call_share_standout: false,
             call_report_enabled: true,
@@ -806,6 +804,9 @@ impl AppState {
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
+            if self.mode.demo {
+                self.request_demo_emoticons(images, cx);
+            }
             return;
         };
         let wanted = self
@@ -851,6 +852,33 @@ impl AppState {
         if changed {
             cx.emit(AppEvent::Images(wanted));
             cx.notify();
+        }
+    }
+
+    /// The demo has no account to fetch images with; Teams emoticon images are public, so the demo
+    /// downloads those itself, as the jumbo emoji do, and shows emoji in text as Teams does.
+    fn request_demo_emoticons(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        let wanted = self.directory.images_to_request(
+            images
+                .into_iter()
+                .map(|image| image.url)
+                .filter(|url| url.starts_with(chatsvc::teams_cdn::EMOTICON_BASE_URL)),
+        );
+        for url in wanted {
+            let download = app_base::runtime::spawn(data::download_demo_emoticon(url.clone()));
+            cx.spawn(async move |this, cx| {
+                let path = download.await.ok().flatten();
+                this.update(cx, |state, cx| {
+                    match path {
+                        Some(path) => state.directory.set_image(&url, &path),
+                        None => state.directory.mark_image_failed(&url),
+                    }
+                    cx.emit(AppEvent::Images(vec![url]));
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
         }
     }
 
@@ -1404,6 +1432,7 @@ impl AppState {
                 if !self.take_org_list(list) {
                     return;
                 }
+                self.apply_recording_rights();
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::GuestOrgRefused(tenant_id) => {

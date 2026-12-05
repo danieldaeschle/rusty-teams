@@ -2,13 +2,13 @@
 
 Feature parity with the Microsoft Teams desktop client.
 
-**Parity: 87 %** (103 done, 22 partial, 6 missing of 131). Partial counts half.
+**Parity: 87 %** (103 done, 23 partial, 6 missing of 132). Partial counts half.
 
 ## By area
 
 | Area | Parity | Done | Partial | Missing |
 |---|---|---|---|---|
-| [Sign-in and app](#sign-in-and-app) | 100 % | 7 | 0 | 0 |
+| [Sign-in and app](#sign-in-and-app) | 94 % | 7 | 1 | 0 |
 | [Chat list](#chat-list) | 100 % | 10 | 0 | 0 |
 | [Reading](#reading) | 98 % | 19 | 1 | 0 |
 | [Writing](#writing) | 100 % | 15 | 0 | 0 |
@@ -36,6 +36,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Tray icon, close to tray | Done | Linux: StatusNotifierItem (KDE, GNOME with AppIndicator). macOS: menu-bar via `tray-icon`, same close-to-tray path as Linux. Windows: `tray-icon` |
 | Linux install and menu entry | Done | Offers to install itself to `~/.local/share/rusty-teams` with a `.desktop` entry (Settings > General to install, replace, remove or ask again); the Teams icon is downloaded from Microsoft, not shipped. That copy updates itself after asking. Other Linux installs open the release page. Flatpak does not check |
 | Sign in on Linux without starting Chrome by hand | Done | The app starts the browser picked in Settings > General (Automatic: the default browser when it is supported, else the first installed of Chrome, Chromium, Edge, Brave, Helium, Vivaldi) headless with its own profile, shows the window for the login and hides it again afterwards; a watchdog restarts a dead or hung browser |
+| Single sign-on through the device on Linux | Partial | With Microsoft's Intune broker or Himmelblau on the session bus, the sign-in of the account the broker holds carries its device cookie, so conditional access that requires a registered or compliant device lets it through (ADR 0028). Chromium browsers only, Flatpak included; not with Firefox |
 | Single instance, second start brings the window to front | Done |  |
 | Sign in on macOS without starting Chrome by hand | Done | Same managed browser as on Linux, profile in Application Support. Takes the first of Chrome, Chromium, Edge, Brave, Helium, Vivaldi; checked live with Helium |
 | Sign in with a Firefox browser | Partial | Firefox, Zen, LibreWolf or Floorp over WebDriver BiDi. Settings > General > Teams session browser picks the browser; Automatic takes the default browser when it is supported, else the first installed; own profile `rusty-teams-firefox` (ADR 0003). Checked live with Zen 1.24 on macOS: headless start, login window and back, page scripts and bindings, restart after a crashed app run. A full Teams sign-in and Linux not run yet |

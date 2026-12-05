@@ -24,8 +24,7 @@ const LANGUAGE_SELECT_WIDTH: f32 = 240.;
 fn language_label(pref: LocalePreference) -> String {
     match pref {
         LocalePreference::Auto => tr("settings.appearance.language.follow_system"),
-        LocalePreference::English => tr("settings.appearance.language.english"),
-        LocalePreference::German => tr("settings.appearance.language.german"),
+        LocalePreference::Fixed(code) => app_base::ui_locale::native_name(code),
     }
 }
 fn app_icon_detail() -> String {
@@ -42,7 +41,14 @@ fn app_icon_detail() -> String {
 pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let current = active_appearance::current(cx);
     let locale_pref = active_locale::current_preference(cx);
-    let language_choices = LocalePreference::ALL
+    let mut preferences = vec![LocalePreference::Auto];
+    preferences.extend(
+        app_base::ui_locale::available_locales()
+            .iter()
+            .copied()
+            .map(LocalePreference::Fixed),
+    );
+    let language_choices = preferences
         .into_iter()
         .map(|pref| {
             let app = app.clone();

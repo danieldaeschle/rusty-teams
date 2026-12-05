@@ -2,7 +2,9 @@ mod common;
 
 use std::time::Duration;
 
-use browser::{App, BrowserEvent, LoginState, Mode, RendererState, Watchdog, WatchdogConfig};
+use browser::{
+    App, BrowserError, BrowserEvent, LoginState, Mode, RendererState, Watchdog, WatchdogConfig,
+};
 use common::harness;
 use tokio::sync::mpsc::Receiver;
 
@@ -519,4 +521,78 @@ async fn the_mcas_proxy_is_remembered_per_profile_not_per_process() {
     // a second profile in the same process does not pick it up
     assert!(!plain.browser.behind_mcas());
     assert!(!plain.mode_file.with_extension("mcas").exists());
+}
+
+#[tokio::test]
+async fn a_browser_of_another_profile_on_the_port_is_never_driven_or_stopped() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
+    assert!(matches!(
+        harness.browser.ensure_running().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    assert!(matches!(
+        harness.browser.login_window().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    assert!(matches!(
+        harness.browser.tabs().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    assert!(!harness.browser.teams_has_msal_cache().await);
+    assert_eq!(
+        harness
+            .browser
+            .close_tenant_login_tabs(&["tenant".into()])
+            .await,
+        0
+    );
+    harness.browser.stop().await.unwrap();
+    assert!(harness.launcher.requests.lock().unwrap().is_empty());
+    assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
+    assert!(harness.browser.is_running().await);
+    assert_eq!(harness.mock.urls(), [TEAMS]);
+}
+
+#[tokio::test]
+async fn the_browser_of_this_profile_on_the_port_is_adopted() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    *harness.launcher.own_profile.lock().unwrap() = Some(true);
+    harness.browser.ensure_running().await.unwrap();
+    assert!(harness.launcher.requests.lock().unwrap().is_empty());
+    assert!(harness.browser.tabs().await.is_ok());
+}
+
+#[tokio::test]
+async fn a_left_over_visible_mode_does_not_pass_another_browser_for_the_sign_in_window() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    std::fs::write(&harness.mode_file, "visible").unwrap();
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
+    assert!(matches!(
+        harness.browser.login_window().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    std::fs::write(&harness.mode_file, "headless").unwrap();
+    assert!(matches!(
+        harness.browser.headless().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    assert!(harness.launcher.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_owner_is_asked_again_once_the_port_stopped_answering() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    *harness.launcher.own_profile.lock().unwrap() = Some(true);
+    assert!(!harness.browser.port_taken().await);
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
+    assert!(!harness.browser.port_taken().await);
+    harness.mock.kill_now();
+    assert!(!harness.browser.is_running().await);
+    harness.mock.start(&[TEAMS]).await;
+    assert!(harness.browser.port_taken().await);
 }

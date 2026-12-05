@@ -536,15 +536,17 @@ impl ConversationView {
         let Some(record) = self.own_record(message_id, cx) else {
             return;
         };
-        let edit = EditPreview {
-            message_id: record.message_id.clone(),
-            excerpt: reply_excerpt(&record),
-            scheduled: None,
-        };
         let in_chat = matches!(
             self.current.as_ref().map(|current| &current.selection),
             Some(Selection::Chat(_))
         );
+        let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
+        let edit = EditPreview {
+            message_id: record.message_id.clone(),
+            excerpt: reply_excerpt(&record),
+            scheduled: None,
+            post,
+        };
         let mentions = if in_chat {
             teams_core::user_mention_inputs(&record)
         } else {
@@ -553,7 +555,7 @@ impl ConversationView {
         let draft = Outgoing {
             banner: None,
             draft: message_draft(&record),
-            subject: None,
+            subject: record.subject.clone().filter(|_| post),
             mentions,
             reply: None,
             edit: Some(edit),
@@ -598,11 +600,18 @@ impl ConversationView {
         };
         let state = self.app.read(cx);
         let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
+        let subject = edit
+            .post
+            .then(|| outgoing.subject.clone().unwrap_or_default());
         if mode.demo {
             if let Some(mut record) = self.own_record(&edit.message_id, cx) {
                 record.body_html = outgoing.html();
                 record.edited_at = Some(Utc::now());
+                record.subject = edited_subject(record.subject, subject.as_deref());
                 let _ = store.upsert_messages(std::slice::from_ref(&record));
+                if record.subject.is_none() {
+                    let _ = store.clear_message_subject(&conversation_id, &record.message_id);
+                }
                 self.rebuild(false, cx);
             }
             return;
@@ -619,7 +628,11 @@ impl ConversationView {
         if let Some(mut record) = original.clone() {
             record.body_html = outgoing.html();
             record.edited_at = Some(Utc::now());
+            record.subject = edited_subject(record.subject, subject.as_deref());
             let _ = store.upsert_messages(std::slice::from_ref(&record));
+            if record.subject.is_none() {
+                let _ = store.clear_message_subject(&conversation_id, &record.message_id);
+            }
         }
         let message_id = edit.message_id.clone();
         self.saving_edits.insert(message_id.clone());
@@ -628,11 +641,12 @@ impl ConversationView {
         let edited_conversation = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             engine
-                .edit_message_html(
+                .edit_post_html(
                     &conversation_id,
                     &edit.message_id,
                     &sent.html(),
                     &sent.mentions,
+                    subject.as_deref(),
                 )
                 .await
         });
@@ -642,6 +656,10 @@ impl ConversationView {
                 this.saving_edits.remove(&message_id);
                 if failed && let Some(record) = &original {
                     let _ = store.upsert_messages(std::slice::from_ref(record));
+                    if record.subject.is_none() {
+                        let _ =
+                            store.clear_message_subject(&edited_conversation, &record.message_id);
+                    }
                 }
                 this.rebuild(false, cx);
                 let same_chat = this.conversation_id().as_deref() == Some(&*edited_conversation);
@@ -734,5 +752,12 @@ impl ConversationView {
         if self.sent_previews.len() > SENT_PREVIEWS_KEPT {
             self.sent_previews.pop_front();
         }
+    }
+}
+
+fn edited_subject(stored: Option<String>, edited: Option<&str>) -> Option<String> {
+    match edited {
+        Some(subject) => Some(subject.trim().to_owned()).filter(|subject| !subject.is_empty()),
+        None => stored,
     }
 }

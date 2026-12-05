@@ -28,6 +28,7 @@ pub mod notify;
 mod quit;
 mod settings;
 mod views;
+mod window_placement;
 
 pub use state::*;
 
@@ -141,6 +142,7 @@ fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
     #[cfg(windows)] sign_in_title: String,
+    #[cfg(not(windows))] store: &Arc<Store>,
 ) -> Arc<dyn session::Transport> {
     #[cfg(windows)]
     if endpoint.is_none() {
@@ -161,18 +163,24 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return linux_browser::start(session::DEFAULT_ENDPOINT);
+        return linux_browser::start(session::DEFAULT_ENDPOINT, store.clone());
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
     ))
 }
 
-fn main_window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
+fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
+    let min_size = size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT));
     let mut options = views::title_bar::window_options();
-    options.window_bounds = Some(WindowBounds::Windowed(bounds));
-    options.window_min_size = Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT)));
+    window_placement::apply_main_window_placement(
+        &mut options,
+        store,
+        size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
+        min_size,
+        cx,
+    );
+    options.window_min_size = Some(min_size);
     options.app_id = Some(LINUX_APP_ID.to_owned());
     if let Some(titlebar) = options.titlebar.as_mut() {
         titlebar.title = Some(APP_NAME.into());
@@ -309,7 +317,11 @@ fn main() {
             sign_in_title.clone(),
         );
         #[cfg(not(windows))]
-        let transport = transport(arguments.endpoint.as_deref(), arguments.database.as_deref());
+        let transport = transport(
+            arguments.endpoint.as_deref(),
+            arguments.database.as_deref(),
+            &store,
+        );
         let activity = user_activity::track(user_input.clone());
         let guest_tenant = orgs.active_guest().map(|org| org.id.clone());
         let mut backend_events = backend::start(
@@ -431,10 +443,14 @@ fn main() {
                 move |cx| {
                     let (open_target, startup) = first_open.take().unwrap_or_default();
                     let state = state.clone();
-                    let opened =
-                        gpui_kit::open_window(main_window_options(cx), cx, move |window, cx| {
-                            cx.new(|cx| AppShell::new(state, open_target, startup, window, cx))
-                        });
+                    let store = state.read(cx).store.clone();
+                    let options = main_window_options(&store, cx);
+                    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+                        cx.new(|cx| {
+                            window_placement::track_main_window(store, window, cx);
+                            AppShell::new(state, open_target, startup, window, cx)
+                        })
+                    });
                     match opened {
                         Ok((handle, _)) => Some(handle.into()),
                         Err(error) => {

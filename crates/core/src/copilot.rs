@@ -14,7 +14,7 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn ask_copilot(&self, chat_id: &str, prompt: &str) -> Result<String> {
         let ask = CopilotAsk {
             user_id: self.my_user_id().await?,
-            tenant_id: self.my_tenant_id(chat_id).await?,
+            tenant_id: self.my_tenant_id().await?,
             chat_id: chat_id.to_owned(),
             prompt: prompt.to_owned(),
             locale: COPILOT_LOCALE.to_owned(),
@@ -31,7 +31,7 @@ impl<R: Remote> SyncEngine<R> {
         action: ComposeAction,
     ) -> Result<String> {
         let rewrite = ComposeRewrite {
-            tenant_id: self.my_tenant_id(chat_id).await?,
+            tenant_id: self.my_tenant_id().await?,
             thread_id: chat_id.to_owned(),
             user_html: user_html.to_owned(),
             action,

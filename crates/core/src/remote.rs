@@ -172,12 +172,14 @@ pub trait Remote {
     async fn send_typing(&self, conversation: &ConversationRef, active: bool) -> Result<()>;
     async fn set_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()>;
     async fn unset_reaction(&self, target: &MessageTarget, reaction_type: &str) -> Result<()>;
+    /// `subject` replaces the post subject, an empty one removes it; `None` sends none.
     async fn edit_message(
         &self,
         target: &MessageTarget,
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        subject: Option<&str>,
     ) -> Result<()>;
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
@@ -615,6 +617,11 @@ pub trait Remote {
         Err(Error::Unsupported("GIF search"))
     }
 
+    /// The tenant this session signs in to: a guest tenant when set, else the home tenant.
+    async fn my_tenant_id(&self) -> Result<String> {
+        Err(Error::Unsupported("tenant lookup"))
+    }
+
     async fn server_search_init(
         &self,
         _identity: &SearchIdentity,
@@ -968,12 +975,19 @@ impl Remote for Graph {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        subject: Option<&str>,
     ) -> Result<()> {
         match chatsvc_conversation(target) {
             Some(conversation) if mentions.is_empty() => {
                 let html = format!("{}{html}{}", extras.kept_html(), extras.files_html());
                 Ok(Messages::new(self.session())
-                    .edit_message(&conversation, target.message_id(), &html)
+                    .edit_message_with_mentions(
+                        &conversation,
+                        target.message_id(),
+                        &html,
+                        None,
+                        subject,
+                    )
                     .await?)
             }
             Some(conversation) => {
@@ -981,7 +995,9 @@ impl Remote for Graph {
                     if matches!(conversation, ConversationRef::Chat { .. }) {
                         return Err(Error::Unsupported("editing in a team or tag mention"));
                     }
-                    return Ok(Graph::edit_message(self, target, html, mentions, extras).await?);
+                    return Ok(
+                        Graph::edit_message(self, target, html, mentions, extras, subject).await?,
+                    );
                 };
                 let html = format!(
                     "{}{}{}",
@@ -995,10 +1011,11 @@ impl Remote for Graph {
                         target.message_id(),
                         &html,
                         Some(&serde_json::Value::Array(entries).to_string()),
+                        subject,
                     )
                     .await?)
             }
-            None => Ok(Graph::edit_message(self, target, html, mentions, extras).await?),
+            None => Ok(Graph::edit_message(self, target, html, mentions, extras, subject).await?),
         }
     }
 
@@ -1633,6 +1650,18 @@ impl Remote for Graph {
 
     async fn search_gifs(&self, query: &str) -> Result<Vec<Gif>> {
         Ok(Gifs::new(self.session()).search(query).await?)
+    }
+
+    async fn my_tenant_id(&self) -> Result<String> {
+        if let Some(tenant) = self.session().tenant() {
+            return Ok(tenant.to_owned());
+        }
+        chatsvc::list_tenants(self.session())
+            .await?
+            .into_iter()
+            .find(|tenant| !tenant.guest)
+            .map(|tenant| tenant.id)
+            .ok_or(Error::Unsupported("an account without a home tenant"))
     }
 
     async fn server_search_init(

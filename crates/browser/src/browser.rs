@@ -84,6 +84,12 @@ struct Inner {
     bidi: Option<Bidi>,
     /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
+    /// Whether the browser on the port runs this profile, kept while the port keeps answering.
+    owner: std::sync::Mutex<Option<bool>>,
+    /// Counts the app's launches of the browser, so watchers reconnect at once.
+    launches: tokio::sync::watch::Sender<u64>,
+    /// The user name of the account the app is signed in as, once it knows it.
+    login_hint: std::sync::OnceLock<Box<dyn Fn() -> Option<String> + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -107,6 +113,26 @@ fn remove_mcas_marker(marker: &std::path::Path) -> std::io::Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
+}
+
+/// The Teams start URLs among `urls` with `login_hint` added; the others unchanged.
+fn with_login_hint(urls: Vec<String>, hint: Option<&str>) -> Vec<String> {
+    let Some(hint) = hint.map(str::trim).filter(|hint| hint.contains('@')) else {
+        return urls;
+    };
+    let teams = [App::Teams.start_url(false), App::Teams.start_url(true)];
+    urls.into_iter()
+        .map(|start| {
+            let is_teams = teams.iter().any(|teams| start.starts_with(teams));
+            match url::Url::parse(&start) {
+                Ok(mut url) if is_teams => {
+                    url.query_pairs_mut().append_pair("login_hint", hint);
+                    url.into()
+                }
+                _ => start,
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn start_urls(mcas: bool) -> Vec<String> {
@@ -184,12 +210,22 @@ impl Browser {
                 wanted: AtomicBool::new(false),
                 mcas,
                 other_wait: std::sync::Mutex::new(None),
+                owner: std::sync::Mutex::new(None),
+                launches: tokio::sync::watch::Sender::new(0),
+                login_hint: std::sync::OnceLock::new(),
             }),
         }
     }
 
     pub fn config(&self) -> &Config {
         &self.inner.config
+    }
+
+    /// Where to read the user name of the account the app is signed in as. Teams passes a
+    /// `login_hint` of its start URL on to its sign-in, so a sign-in in a fresh profile already
+    /// names the account. Set once; later calls are ignored.
+    pub fn set_login_hint(&self, hint: impl Fn() -> Option<String> + Send + Sync + 'static) {
+        let _ = self.inner.login_hint.set(Box::new(hint));
     }
 
     /// The shared BiDi session of a Firefox browser; `None` for Chromium.
@@ -216,12 +252,17 @@ impl Browser {
     }
 
     pub async fn is_running(&self) -> bool {
-        if self.inner.bidi.is_none() {
-            return self.version().await.is_some();
+        let running = if self.inner.bidi.is_none() {
+            self.version().await.is_some()
+        } else {
+            http::request(self.inner.config.port, "GET", "/", Duration::from_secs(2))
+                .await
+                .is_ok_and(|response| response.status == 200)
+        };
+        if !running {
+            self.forget_owner();
         }
-        http::request(self.inner.config.port, "GET", "/", Duration::from_secs(2))
-            .await
-            .is_ok_and(|response| response.status == 200)
+        running
     }
 
     pub async fn probe_renderer(&self) -> RendererState {
@@ -263,6 +304,9 @@ impl Browser {
         } else {
             let response =
                 http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await?;
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(self.inner.config.port));
+            }
             targets::parse_tabs(&response.body)?
         };
         self.note_mcas(&tabs);
@@ -310,6 +354,9 @@ impl Browser {
         let _guard = self.inner.operation.lock().await;
         self.inner.wanted.store(true, Ordering::SeqCst);
         if self.is_running().await {
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(self.inner.config.port));
+            }
             self.adopt_session_locked().await?;
             return self.ensure_tabs_locked().await;
         }
@@ -518,6 +565,9 @@ impl Browser {
             return 0;
         }
         let _guard = self.inner.operation.lock().await;
+        if self.port_taken().await {
+            return 0;
+        }
         let Ok(response) =
             http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await
         else {
@@ -546,7 +596,7 @@ impl Browser {
     /// A guest sign-in passes that tenant's Teams URL.
     pub async fn login_window_at(&self, urls: Vec<String>) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
-        if self.is_visible_managed() && self.is_running().await {
+        if self.is_visible_managed() && self.is_running().await && !self.port_taken().await {
             return Ok(());
         }
         self.inner.wanted.store(true, Ordering::SeqCst);
@@ -571,6 +621,7 @@ impl Browser {
         if self.inner.config.mode_file.exists()
             && self.mode() == Mode::Headless
             && self.is_running().await
+            && !self.port_taken().await
         {
             return Ok(());
         }
@@ -607,6 +658,30 @@ impl Browser {
         .await
         .ok()?;
         targets::parse_version(&response.body).ok()
+    }
+
+    /// The browser-level DevTools socket of this profile's browser while the app wants it, on the
+    /// loopback port the app checked: never an address the port's answer points elsewhere.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn devtools_url(&self) -> Option<String> {
+        if !self.is_wanted() {
+            return None;
+        }
+        let Some(info) = self.version().await else {
+            self.forget_owner();
+            return None;
+        };
+        if self.port_taken().await {
+            return None;
+        }
+        let path = url::Url::parse(&info.websocket_url).ok()?.path().to_owned();
+        path.starts_with("/devtools/browser/")
+            .then(|| format!("ws://127.0.0.1:{}{path}", self.inner.config.port))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn launches(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.launches.subscribe()
     }
 
     fn mode(&self) -> Mode {
@@ -696,13 +771,19 @@ impl Browser {
         let config = &self.inner.config;
         tokio::time::sleep(self.jitter()).await;
         if self.is_running().await {
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(config.port));
+            }
             return Err(BrowserError::PortBusy(config.port));
         }
+        let hint = self.inner.login_hint.get().and_then(|hint| hint());
         let request = LaunchRequest {
             headless,
-            start_urls,
+            start_urls: with_login_hint(start_urls, hint.as_deref()),
         };
+        self.forget_owner();
         self.inner.launcher.spawn(&request)?;
+        self.inner.launches.send_modify(|launches| *launches += 1);
         let mode = if headless {
             Mode::Headless
         } else {
@@ -773,8 +854,37 @@ impl Browser {
         }
     }
 
+    /// True when another program answers on the port: it is never driven, adopted, closed or
+    /// killed. The answer is kept until the port stops answering or the app starts or stops its
+    /// browser.
+    pub async fn port_taken(&self) -> bool {
+        if let Ok(owner) = self.inner.owner.lock()
+            && let Some(own) = *owner
+        {
+            return !own;
+        }
+        let launcher = self.inner.launcher.clone();
+        let port = self.inner.config.port;
+        let own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
+            .await
+            .ok()
+            .flatten();
+        if own.is_some()
+            && let Ok(mut owner) = self.inner.owner.lock()
+        {
+            *owner = own;
+        }
+        own == Some(false)
+    }
+
+    fn forget_owner(&self) {
+        if let Ok(mut owner) = self.inner.owner.lock() {
+            *owner = None;
+        }
+    }
+
     async fn stop_locked(&self, kill_fallback: bool) -> Result<(), BrowserError> {
-        if !self.is_running().await {
+        if !self.is_running().await || self.port_taken().await {
             return Ok(());
         }
         self.close_gracefully().await;
@@ -923,6 +1033,32 @@ mod tests {
     fn only_teams_starts() {
         assert_eq!(start_urls(false), ["https://teams.cloud.microsoft/"]);
         assert_eq!(start_urls(true), ["https://teams.cloud.microsoft.mcas.ms/"]);
+    }
+
+    #[test]
+    fn the_known_account_rides_on_the_teams_start_urls() {
+        let hint = Some("Ada+Lovelace@contoso.example");
+        assert_eq!(
+            with_login_hint(start_urls(false), hint),
+            ["https://teams.cloud.microsoft/?login_hint=Ada%2BLovelace%40contoso.example"]
+        );
+        assert_eq!(
+            with_login_hint(start_urls_for_tenant(true, "aaaa-01"), hint),
+            [
+                "https://teams.cloud.microsoft.mcas.ms/?tenantId=aaaa-01&login_hint=Ada%2BLovelace%40contoso.example"
+            ]
+        );
+        let other = vec!["https://outlook.cloud.microsoft/mail/".to_owned()];
+        assert_eq!(with_login_hint(other.clone(), hint), other);
+        assert_eq!(with_login_hint(start_urls(false), None), start_urls(false));
+        assert_eq!(
+            with_login_hint(start_urls(false), Some(" ")),
+            start_urls(false)
+        );
+        assert_eq!(
+            with_login_hint(start_urls(false), Some("not-a-name")),
+            start_urls(false)
+        );
     }
 
     #[test]

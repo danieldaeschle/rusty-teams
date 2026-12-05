@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use teams_core::{FontSize, PROFILE_LINK_PREFIX, Span};
 
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
@@ -133,7 +135,9 @@ impl Inline {
     pub fn plain_text(&self) -> String {
         self.segments
             .iter()
-            .filter(|segment| segment.emoji.is_none())
+            .filter(|segment| {
+                segment.emoji.is_none() || &self.text[segment.range.clone()] != EMOJI_PLACEHOLDER
+            })
             .map(|segment| self.text[segment.range.clone()].replace(CODE_PADDING, ""))
             .collect()
     }
@@ -675,7 +679,12 @@ fn pad_code(inline: Inline) -> Inline {
         if segment.style.code && touches(previous) {
             padded.push(CODE_PADDING, StyleFlags::default(), None);
         }
-        padded.push(text, segment.style, segment.link.as_deref());
+        padded.push_part(
+            text,
+            segment.style,
+            segment.link.as_deref(),
+            segment.emoji.as_deref(),
+        );
         if segment.style.code && touches(inline.segments.get(index + 1)) {
             padded.push(CODE_PADDING, StyleFlags::default(), None);
         }
@@ -689,6 +698,7 @@ fn append_inline(spans: &[Span], style: StyleFlags, link: Option<&str>, out: &mu
             Span::Text(text) if link.is_none() && !style.code => {
                 push_linkified(text, style, out);
             }
+            Span::Text(text) if !style.code => push_with_emoji(text, style, link, out),
             Span::Text(text) => out.push(text, style, link),
             Span::Bold(children) => append_inline(
                 children,
@@ -854,7 +864,7 @@ fn append_inline(spans: &[Span], style: StyleFlags, link: Option<&str>, out: &mu
 fn push_linkified(text: &str, style: StyleFlags, out: &mut Inline) {
     let mut rest = text;
     while let Some((start, end)) = find_url(rest) {
-        out.push(&rest[..start], style, None);
+        push_with_emoji(&rest[..start], style, None, out);
         let visible = &rest[start..end];
         let target = if visible.starts_with("www.") {
             format!("https://{visible}")
@@ -871,7 +881,26 @@ fn push_linkified(text: &str, style: StyleFlags, out: &mut Inline) {
         );
         rest = &rest[end..];
     }
-    out.push(rest, style, None);
+    push_with_emoji(rest, style, None, out);
+}
+
+/// Text whose emoji keep their glyph (width, copied text) and carry the Teams still image drawn
+/// over it, as Teams shows emoji in a message.
+fn push_with_emoji(text: &str, style: StyleFlags, link: Option<&str>, out: &mut Inline) {
+    if text.is_ascii() {
+        out.push(text, style, link);
+        return;
+    }
+    let mut plain_start = 0;
+    for (start, grapheme) in text.grapheme_indices(true) {
+        let Some(url) = app_base::emoticons::still_image_url(grapheme) else {
+            continue;
+        };
+        out.push(&text[plain_start..start], style, link);
+        out.push_part(grapheme, style, link, Some(&url));
+        plain_start = start + grapheme.len();
+    }
+    out.push(&text[plain_start..], style, link);
 }
 
 fn find_url(text: &str) -> Option<(usize, usize)> {
@@ -922,6 +951,36 @@ mod tests {
 
     fn text(value: &str) -> Span {
         Span::Text(value.to_owned())
+    }
+
+    #[test]
+    fn teams_emoji_in_text_carry_their_image_and_stay_in_copied_text() {
+        let blocks = layout_blocks(&[text("ok \u{1f60a} done \u{1f600}")]);
+        let Block::Paragraph(inline) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        let emoji = inline.emoji();
+        assert_eq!(emoji.len(), 1, "only the emoji Teams has an image for");
+        assert_eq!(&inline.text[emoji[0].0.clone()], "\u{1f60a}");
+        assert!(
+            emoji[0]
+                .1
+                .starts_with("https://statics.teams.cdn.office.net/")
+        );
+        assert_eq!(inline.plain_text(), "ok \u{1f60a} done \u{1f600}");
+    }
+
+    #[test]
+    fn an_emoji_next_to_inline_code_keeps_its_image() {
+        let blocks = layout_blocks(&[
+            text("run "),
+            Span::Code("cargo test".into()),
+            text(" \u{1f680}"),
+        ]);
+        let Block::Paragraph(inline) = &blocks[0] else {
+            panic!("paragraph");
+        };
+        assert_eq!(inline.emoji().len(), 1);
     }
 
     #[test]

@@ -75,12 +75,21 @@ impl Graph {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        subject: Option<&str>,
     ) -> Result<()> {
+        let mut body = message_body(html, mentions, extras);
+        if let Some(subject) = subject {
+            body["subject"] = if subject.is_empty() {
+                Value::Null
+            } else {
+                json!(subject)
+            };
+        }
         self.write(
             Method::Patch,
             &target.url(),
             target.write_scope(),
-            Some(message_body(html, mentions, extras)),
+            Some(body),
         )
         .await
     }
