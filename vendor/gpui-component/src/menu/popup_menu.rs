@@ -23,6 +23,8 @@ use gpui_base::TestSupportExt as _;
 use std::rc::Rc;
 
 const CONTEXT: &str = "PopupMenu";
+/// Opacity of an inactive row's content, see [`PopupMenuItem::inactive_when`].
+const INACTIVE_OPACITY: f32 = 0.4;
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -62,6 +64,15 @@ pub enum PopupMenuItem {
         handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
         /// Keep the menu open after a click, for toggles such as a switch row.
         keep_open: bool,
+        /// The accessible name of the row. The custom element has no text
+        /// the menu can read.
+        aria_label: Option<SharedString>,
+        /// Read on every render and every click: while it returns true the
+        /// row looks inactive and a click or Enter does nothing.
+        inactive: Option<Rc<dyn Fn(&App) -> bool>>,
+        /// Read on every render: the on/off state of a switch row, for
+        /// assistive technology.
+        toggled: Option<Rc<dyn Fn(&App) -> bool>>,
     },
     /// A submenu item that opens another popup menu.
     Submenu {
@@ -103,6 +114,9 @@ impl PopupMenuItem {
             render: Box::new(move |window, cx| builder(window, cx).into_any_element()),
             handler: None,
             keep_open: false,
+            aria_label: None,
+            inactive: None,
+            toggled: None,
         }
     }
 
@@ -237,6 +251,74 @@ impl PopupMenuItem {
         self
     }
 
+    /// Set the accessible name of an element item.
+    ///
+    /// A [`PopupMenuItem::ElementItem`] renders a custom element, so the
+    /// menu has no label for its `menuitem` node. Other items use their
+    /// visible label and ignore this.
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        if let PopupMenuItem::ElementItem { aria_label, .. } = &mut self {
+            *aria_label = Some(label.into());
+        }
+        self
+    }
+
+    /// Make an element item inactive while `inactive` returns true.
+    ///
+    /// Unlike [`disabled`](Self::disabled), which is fixed when the menu is
+    /// built, this is read on every render and at click time. While it is
+    /// true the row has no hover highlight and a default cursor, and a click
+    /// or Enter runs no handler and leaves the menu open. The row stays
+    /// reachable with the arrow keys. Once it returns false, the row acts as
+    /// a normal item again: a pick runs the handler and closes the menu
+    /// (unless [`keep_open`](Self::keep_open) is set).
+    ///
+    /// Only works for [`PopupMenuItem::ElementItem`].
+    pub fn inactive_when(mut self, inactive: impl Fn(&App) -> bool + 'static) -> Self {
+        match &mut self {
+            PopupMenuItem::ElementItem { inactive: i, .. } => *i = Some(Rc::new(inactive)),
+            _ => debug_assert!(false, "inactive_when only works on element items"),
+        }
+        self
+    }
+
+    /// Make an element item a switch row whose on/off state `toggled`
+    /// returns, read on every render.
+    ///
+    /// The row's node becomes a `menuitemcheckbox` with that state, so a
+    /// screen reader announces on or off. Only works for
+    /// [`PopupMenuItem::ElementItem`].
+    pub fn toggled_when(mut self, toggled: impl Fn(&App) -> bool + 'static) -> Self {
+        match &mut self {
+            PopupMenuItem::ElementItem { toggled: t, .. } => *t = Some(Rc::new(toggled)),
+            _ => debug_assert!(false, "toggled_when only works on element items"),
+        }
+        self
+    }
+
+    /// The on/off state of a switch row right now, see
+    /// [`toggled_when`](Self::toggled_when). `None` for other items.
+    pub fn is_toggled(&self, cx: &App) -> Option<bool> {
+        match self {
+            PopupMenuItem::ElementItem {
+                toggled: Some(toggled),
+                ..
+            } => Some(toggled(cx)),
+            _ => None,
+        }
+    }
+
+    /// Whether the item is inactive right now, see [`inactive_when`](Self::inactive_when).
+    pub fn is_inactive(&self, cx: &App) -> bool {
+        match self {
+            PopupMenuItem::ElementItem {
+                inactive: Some(inactive),
+                ..
+            } => inactive(cx),
+            _ => false,
+        }
+    }
+
     /// Whether a click on this item leaves the menu open.
     #[inline]
     pub fn keeps_open(&self) -> bool {
@@ -314,7 +396,8 @@ impl PopupMenuItem {
             PopupMenuItem::Item { label, .. }
             | PopupMenuItem::Label(label)
             | PopupMenuItem::Submenu { label, .. } => Some(label.clone()),
-            PopupMenuItem::Separator | PopupMenuItem::ElementItem { .. } => None,
+            PopupMenuItem::ElementItem { aria_label, .. } => aria_label.clone(),
+            PopupMenuItem::Separator => None,
         }
     }
 }
@@ -916,6 +999,10 @@ impl PopupMenu {
                 if item.is_some_and(|item| !item.is_clickable()) {
                     return;
                 }
+                // An inactive row does nothing and leaves the menu open.
+                if item.is_some_and(|item| item.is_inactive(cx)) {
+                    return;
+                }
                 match item {
                     Some(PopupMenuItem::Item {
                         handler, action, ..
@@ -1373,35 +1460,46 @@ impl PopupMenu {
                 icon,
                 disabled,
                 ..
-            } => this
-                .when(!disabled, |this| {
-                    this.on_click(
-                        cx.listener(move |this, _, window, cx| this.on_click(ix, window, cx)),
-                    )
-                })
-                .disabled(*disabled)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_h(item_height)
-                        .items_center()
-                        .gap(icon_gap)
-                        .children(Self::render_icon(
-                            ix,
-                            has_left_icon,
-                            is_left_check,
-                            icon.clone(),
-                            listbox,
-                        ))
-                        .child(
-                            div().flex_1().min_w_0().px(label_inset).child(
-                                div()
-                                    .debug_selector(|| label_selector(ix))
-                                    .child((render)(window, cx)),
-                            ),
+            } => {
+                let inactive = item.is_inactive(cx);
+                this
+                    // Keep the arrow-key highlight on an inactive row, but no
+                    // highlight under the pointer.
+                    .selected(selected && (!inactive || window.last_input_was_keyboard()))
+                    .inactive(inactive)
+                    .toggled(item.is_toggled(cx))
+                    .when(!disabled, |this| {
+                        this.on_click(
+                            cx.listener(move |this, _, window, cx| this.on_click(ix, window, cx)),
                         )
-                        .children(right_check_icon.map(|icon| icon.ml_3())),
-                ),
+                    })
+                    .disabled(*disabled)
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h(item_height)
+                            .items_center()
+                            .gap(icon_gap)
+                            // Dim the whole row, check mark included, but not
+                            // the arrow-key highlight behind it.
+                            .when(inactive, |this| this.opacity(INACTIVE_OPACITY))
+                            .children(Self::render_icon(
+                                ix,
+                                has_left_icon,
+                                is_left_check,
+                                icon.clone(),
+                                listbox,
+                            ))
+                            .child(
+                                div().flex_1().min_w_0().px(label_inset).child(
+                                    div()
+                                        .debug_selector(|| label_selector(ix))
+                                        .child((render)(window, cx)),
+                                ),
+                            )
+                            .children(right_check_icon.map(|icon| icon.ml_3())),
+                    )
+            }
             PopupMenuItem::Item {
                 icon,
                 label,
@@ -1657,5 +1755,48 @@ mod tests {
         );
         assert_eq!(PopupMenuItem::separator().a11y_label(), None);
         assert_eq!(PopupMenuItem::element(|_, _| div()).a11y_label(), None);
+        assert_eq!(
+            PopupMenuItem::element(|_, _| div())
+                .aria_label("Off")
+                .a11y_label(),
+            Some("Off".into())
+        );
+        assert_eq!(
+            PopupMenuItem::new("Open").aria_label("Other").a11y_label(),
+            Some("Open".into())
+        );
+    }
+
+    #[gpui::test]
+    fn popup_menu_item_inactive_when_is_read_live(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+
+        let blocked = Rc::new(Cell::new(true));
+        let item = PopupMenuItem::element(|_, _| div()).inactive_when({
+            let blocked = blocked.clone();
+            move |_| blocked.get()
+        });
+        assert!(cx.update(|cx| item.is_inactive(cx)));
+        blocked.set(false);
+        assert!(!cx.update(|cx| item.is_inactive(cx)));
+        assert!(!cx.update(|cx| PopupMenuItem::new("Open").is_inactive(cx)));
+    }
+
+    #[gpui::test]
+    fn popup_menu_item_toggled_when_is_read_live(cx: &mut gpui::TestAppContext) {
+        use std::cell::Cell;
+
+        let on = Rc::new(Cell::new(false));
+        let item = PopupMenuItem::element(|_, _| div()).toggled_when({
+            let on = on.clone();
+            move |_| on.get()
+        });
+        assert_eq!(cx.update(|cx| item.is_toggled(cx)), Some(false));
+        on.set(true);
+        assert_eq!(cx.update(|cx| item.is_toggled(cx)), Some(true));
+        assert_eq!(
+            cx.update(|cx| PopupMenuItem::element(|_, _| div()).is_toggled(cx)),
+            None
+        );
     }
 }

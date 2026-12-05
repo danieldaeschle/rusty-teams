@@ -48,6 +48,11 @@ settings:
     mcp: MCP
     help: Help
     about: About
+  devices:
+    auto_gain: "Automatically adjust mic sensitivity"
+    noise_suppression: "Noise suppression"
+    noise_suppression_detail: "Removes background noise from your microphone"
+    off_in_music_mode: "Off while music mode is on"
   help:
     caption_client: CLIENT
     caption_paths: PATHS

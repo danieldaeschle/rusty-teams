@@ -48,6 +48,11 @@ settings:
     mcp: MCP
     help: Hilfe
     about: Info
+  devices:
+    auto_gain: "Mikrofonempfindlichkeit automatisch anpassen"
+    noise_suppression: "Rauschunterdrückung"
+    noise_suppression_detail: "Entfernt Hintergrundgeräusche aus Ihrem Mikrofon"
+    off_in_music_mode: "Aus, solange der Musikmodus an ist"
   help:
     caption_client: CLIENT
     caption_paths: PFADE
