@@ -1198,6 +1198,19 @@ pub fn forwarded_message(
     send_in_chat(chat, preview, &format!("{comment_html}{quotes}"), now)
 }
 
+/// A 38 line config with one very long line, to try a code block that scrolls both ways.
+fn tall_code() -> String {
+    let mut lines = vec!["# release freeze settings".to_owned()];
+    for n in 1..=18 {
+        lines.push(format!("[branch.release_{n}]\nfrozen = true"));
+    }
+    lines.insert(
+        10,
+        format!("allowed_authors = [{}]", "\"dev@example.com\", ".repeat(14)),
+    );
+    lines.join("\n")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn message(
     conversation: &str,
@@ -1865,6 +1878,19 @@ fn release_messages() -> Vec<MessageRecord> {
             jonas,
             at(0, 10, 14),
             "<p><at id=\"0\">Mara Lindqvist</at> can you take a quick look at this? It runs before <code>cargo test</code>.</p><pre><code class=\"language-rust\">// only release branches\nfn freeze(branch: &amp;str) -&gt; bool {\n    branch.starts_with(\"release/\")\n}</code></pre>",
+            "[]",
+            false,
+        ),
+        message(
+            chat,
+            "m4b",
+            None,
+            jonas,
+            at(0, 10, 20),
+            &format!(
+                "<p>And the config it reads, in case the long line matters:</p><pre><code class=\"language-toml\">{}</code></pre>",
+                tall_code()
+            ),
             "[]",
             false,
         ),

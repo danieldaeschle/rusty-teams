@@ -1,3 +1,4 @@
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -29,6 +30,8 @@ static COPIED_BLOCK: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex:
 static COPY_CLICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub const CODE_LINE_TAG: &str = "message/code-line";
 pub const CODE_BLOCK_TAG: &str = "message/code-block";
+pub const CODE_BODY_TAG: &str = "message/code-block-body";
+pub const CODE_LINES_TAG: &str = "message/code-block-lines";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
     render_block_list(blocks, id, own, 0, cx)
@@ -135,9 +138,13 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
         .map(|number| number.to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    // Lines do not wrap, so the numbers stay beside their lines; a long line scrolls.
-    let body = h_flex()
+    // Lines do not wrap, so the numbers stay beside their lines; a long line scrolls sideways
+    // and a tall block scrolls up and down with its numbers.
+    let rows = h_flex()
         .w_full()
+        // The scroll area is a row flex box: without this the rows stretch to its height and
+        // never overflow vertically.
+        .self_start()
         .items_start()
         .py(px(8.))
         .child(
@@ -150,19 +157,23 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
                 .child(numbers),
         )
         .child(
+            // flex_none keeps the text at its natural width so it overflows the scroll area
+            // instead of being squeezed to the block's width.
             div()
-                .id(ElementId::Name(format!("{id}-lines").into()))
-                .flex_1()
-                .min_w_0()
+                .flex_none()
                 .pr(px(10.))
-                .overflow_x_scroll()
                 .whitespace_nowrap()
+                .debug_selector(|| CODE_LINES_TAG.into())
                 .child(SelectableRichText::new(
                     ElementId::Name(id.clone().into()),
                     code.to_owned(),
                     highlights,
                 )),
         );
+    let body = CodeBody {
+        id: ElementId::Name(format!("{id}-body").into()),
+        rows,
+    };
     v_flex()
         .debug_selector(|| CODE_BLOCK_TAG.into())
         .w_full()
@@ -186,6 +197,72 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
         ))
         .child(body)
         .into_any_element()
+}
+
+/// Teams caps a code block at this height; the rest scrolls.
+const CODE_BLOCK_MAX_HEIGHT: f32 = 372.;
+
+/// The scrolling part of a code block. A block taller than its cap keeps the wheel while hovered,
+/// even at its top or bottom; a short block leaves the wheel to the chat.
+#[derive(IntoElement)]
+struct CodeBody {
+    id: ElementId,
+    rows: Div,
+}
+
+impl RenderOnce for CodeBody {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+            .read(cx)
+            .clone();
+        let consumes = std::rc::Rc::new(std::cell::Cell::new(false));
+        let guard = {
+            let handle = handle.clone();
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
+                    // Capture decides before the scroll area moves; the bubble pass runs after it
+                    // (this canvas is painted first) and keeps the chat from moving too.
+                    let (decide, stop) = (consumes.clone(), consumes.clone());
+                    let handle = handle.clone();
+                    let hit = hitbox.clone();
+                    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, _| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let delta = event.delta.pixel_delta(window.line_height());
+                        let hovered = hit.should_handle_scroll(window);
+                        let max = handle.max_offset();
+                        decide.set(hovered && !delta.y.is_zero() && max.y > px(0.));
+                    });
+                    window.on_mouse_event(move |_: &ScrollWheelEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Bubble && stop.replace(false) {
+                            cx.stop_propagation();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
+        // The cap sits on this outer box: the scrollable copies its own max height onto its
+        // content too, which would stop the content from overflowing.
+        v_flex()
+            .debug_selector(|| CODE_BODY_TAG.into())
+            .relative()
+            .w_full()
+            .max_h(px(CODE_BLOCK_MAX_HEIGHT))
+            .child(guard)
+            .child(
+                self.rows
+                    .overflow_scrollbar()
+                    .id(self.id)
+                    .track_scroll(&handle),
+            )
+    }
 }
 
 fn render_code_line(code: &str, id: String, own: bool, cx: &App) -> AnyElement {

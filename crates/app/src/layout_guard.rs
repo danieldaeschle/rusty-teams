@@ -175,7 +175,7 @@ mod frames {
     use crate::app_state::{AppHandle, AppState, Mode, Selection};
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::demo;
-    use crate::render::{CODE_BLOCK_TAG, CODE_LINE_TAG};
+    use crate::render::{CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG};
     use crate::settings::select_selector;
     use crate::settings::{item_selector, label, label_selector, metrics};
     use crate::settings_section::SettingsSection;
@@ -1768,6 +1768,140 @@ mod frames {
             })
             .collect();
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn a_long_code_line_scrolls_sideways(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &format!("{}\nshort", "x".repeat(300)));
+        let block = visual.debug_bounds(CODE_BLOCK_TAG).expect("code block");
+        let lines = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        assert!(
+            lines.size.width > block.size.width,
+            "the long line keeps its width instead of being squeezed: lines {lines:?} block {block:?}"
+        );
+        visual.simulate_event(ScrollWheelEvent {
+            position: point(lines.left() + px(40.), lines.center().y),
+            delta: ScrollDelta::Pixels(point(px(-50.), px(0.))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        let scrolled = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        assert!(
+            scrolled.left() < lines.left(),
+            "a sideways wheel scrolls the code: before {lines:?} after {scrolled:?}"
+        );
+    }
+
+    /// `lines` short lines of code.
+    fn code_of(lines: usize) -> String {
+        (1..=lines)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Opens the demo chat with one stored message holding a code block with this `code`.
+    fn open_code_chat(cx: &mut TestAppContext, code: &str) -> VisualTestContext {
+        const CHAT: &str = "demo-chat-priya";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let record = store::MessageRecord {
+                    conversation_id: CHAT.to_owned(),
+                    message_id: "tall-code".to_owned(),
+                    sender_id: Some(demo::DEMO_USER_ID.to_owned()),
+                    sender_name: Some("Me".to_owned()),
+                    // Newer than every demo message, so the block is the last row and the chat
+                    // sits at its end.
+                    created_at: chrono::Utc::now().max(demo::at(0, 10, 48)),
+                    body_html: format!("<pre><code>{code}</code></pre>"),
+                    links_json: "[]".to_owned(),
+                    attachments_json: "[]".to_owned(),
+                    reactions_json: "[]".to_owned(),
+                    mentions_json: "[]".to_owned(),
+                    ..Default::default()
+                };
+                state
+                    .store
+                    .upsert_messages(&[record])
+                    .expect("store message");
+                state.select(Selection::Chat(CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(CODE_LINES_TAG));
+        visual
+    }
+
+    fn wheel_over_code(visual: &mut VisualTestContext, delta: f32) {
+        let body = visual.debug_bounds(CODE_BODY_TAG).expect("code body");
+        visual.simulate_event(ScrollWheelEvent {
+            position: body.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            ..Default::default()
+        });
+        collect(visual, None);
+    }
+
+    #[gpui_kit::test]
+    fn a_tall_code_block_stops_at_372px_and_scrolls(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &code_of(40));
+        let body = visual.debug_bounds(CODE_BODY_TAG).expect("code body");
+        assert!(
+            (f32::from(body.size.height) - 372.).abs() < TOLERANCE,
+            "a 40 line block is capped: {body:?}"
+        );
+        let lines = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        wheel_over_code(&mut visual, -100.);
+        let scrolled = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        assert!(
+            scrolled.top() < lines.top() - px(50.),
+            "the wheel scrolls the code: before {lines:?} after {scrolled:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_short_code_block_keeps_its_height(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &code_of(3));
+        let body = visual.debug_bounds(CODE_BODY_TAG).expect("code body");
+        let lines = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        let line = f32::from(lines.size.height) / 3.;
+        assert!(line > 10., "three lines of text: {lines:?}");
+        // Three lines plus the 8px above and below.
+        assert!(
+            (f32::from(body.size.height) - (3. * line + 16.)).abs() < TOLERANCE,
+            "a 3 line block is as high as its lines: {body:?} {lines:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_stays_put_when_a_code_block_is_at_its_edge(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &code_of(40));
+        // The chat sits at its end, so only a wheel up could move it. The block starts at its top
+        // edge: a wheel up there must still not reach the chat, which has history above.
+        let block = visual.debug_bounds(CODE_BLOCK_TAG).expect("block").top();
+        let lines = visual.debug_bounds(CODE_LINES_TAG).expect("lines").top();
+        wheel_over_code(&mut visual, 100.);
+        assert_eq!(
+            visual.debug_bounds(CODE_BLOCK_TAG).expect("block").top(),
+            block,
+            "the chat did not move"
+        );
+        assert_eq!(
+            visual.debug_bounds(CODE_LINES_TAG).expect("lines").top(),
+            lines,
+            "the block stayed at its top"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_scrolls_over_a_short_code_block(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &code_of(3));
+        let block = visual.debug_bounds(CODE_BLOCK_TAG).expect("block").top();
+        wheel_over_code(&mut visual, 100.);
+        let moved = visual.debug_bounds(CODE_BLOCK_TAG).expect("block").top();
+        assert!(moved > block, "the chat moved: {block:?} to {moved:?}");
     }
 
     fn inside_horizontally(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
