@@ -1,9 +1,9 @@
 // From:
 // https://github.com/zed-industries/zed/blob/56daba28d40301ee4c05546fadb691d070b7b2b6/crates/gpui/examples/window_shadow.rs
 use gpui::{
-    AnyElement, App, CursorStyle, Decorations, Edges, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement, Pixels, Point, RenderOnce, ResizeEdge, Size, Styled as _, Tiling,
-    Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, Corners, CursorStyle, Decorations, Edges, Global, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce,
+    ResizeEdge, Size, Styled as _, Tiling, Window, div, point, prelude::FluentBuilder as _, px,
 };
 
 use crate::ActiveTheme;
@@ -15,11 +15,56 @@ pub(crate) const SHADOW_SIZE: Pixels = px(20.0);
 const BORDER_SIZE: Pixels = px(1.0);
 /// Half-width of the resize hit band on each side of the visible frame (inner border).
 const RESIZE_HIT_SIZE: Pixels = px(4.0);
+
+/// The corner radius of client-decorated windows, square by default.
 ///
-/// GPUI currently clips overflowing children to a rectangular content mask. A non-zero
-/// radius here would round the frame itself but leave child backgrounds visible in the
-/// corners, so keep the generic window wrapper square until rounded content masks exist.
-pub(crate) const BORDER_RADIUS: Pixels = px(0.0);
+/// GPUI clips overflowing children to a rectangular content mask, so a radius rounds the
+/// frame but not the children: an app that sets one rounds every element that reaches a
+/// window corner with [`window_corner_radii`] (title bar, full-window backdrops).
+#[derive(Clone, Copy, Default)]
+pub struct WindowCornerRadius(pub Pixels);
+
+impl Global for WindowCornerRadius {}
+
+/// The radius of each corner of the window's content: [`WindowCornerRadius`] where the
+/// frame shows, less the frame's 1 px border so the content follows the border's inner curve;
+/// none on sides tiled against the screen edge, maximized or fullscreen, or with server
+/// decorations.
+pub fn window_corner_radii(window: &Window, cx: &App) -> Corners<Pixels> {
+    inside_border(frame_radii(window, cx))
+}
+
+/// The radius of each corner of the frame itself.
+fn frame_radii(window: &Window, cx: &App) -> Corners<Pixels> {
+    let radius = cx
+        .try_global::<WindowCornerRadius>()
+        .map_or(px(0.0), |radius| radius.0);
+    match window.window_decorations() {
+        Decorations::Server => Corners::all(px(0.0)),
+        Decorations::Client { tiling } => corner_radii(radius, &tiling),
+    }
+}
+
+/// A rounded corner has the border on both its sides, so the content inside curves 1 px less.
+fn inside_border(radii: Corners<Pixels>) -> Corners<Pixels> {
+    let inner = |radius: Pixels| (radius - BORDER_SIZE).max(px(0.0));
+    Corners {
+        top_left: inner(radii.top_left),
+        top_right: inner(radii.top_right),
+        bottom_left: inner(radii.bottom_left),
+        bottom_right: inner(radii.bottom_right),
+    }
+}
+
+fn corner_radii(radius: Pixels, tiling: &Tiling) -> Corners<Pixels> {
+    let round = |a: bool, b: bool| if a || b { px(0.0) } else { radius };
+    Corners {
+        top_left: round(tiling.top, tiling.left),
+        top_right: round(tiling.top, tiling.right),
+        bottom_left: round(tiling.bottom, tiling.left),
+        bottom_right: round(tiling.bottom, tiling.right),
+    }
+}
 
 /// Create a new window border.
 pub fn window_border() -> WindowBorder {
@@ -152,6 +197,7 @@ impl RenderOnce for WindowBorder {
             self.shadow_size
         };
         let resize_hit_size = self.resize_hit_size;
+        let radii = frame_radii(window, cx);
         window.set_client_inset(platform_inset);
         let window_size = window.window_bounds().get_bounds().size;
         let is_window_active = window.is_window_active();
@@ -177,12 +223,6 @@ impl RenderOnce for WindowBorder {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .when(!(tiling.top || tiling.right), |div| {
-                div.rounded_tr(BORDER_RADIUS)
-            })
-            .when(!(tiling.top || tiling.left), |div| {
-                div.rounded_tl(BORDER_RADIUS)
-            })
             .when(!tiling.top, |div| div.pt(visual_shadow))
             .when(!tiling.bottom, |div| div.pb(visual_shadow))
             .when(!tiling.left, |div| div.pl(visual_shadow))
@@ -211,12 +251,10 @@ impl RenderOnce for WindowBorder {
                     .min_h_0()
                     .min_w_0()
                     .overflow_hidden()
-                    .when(!(tiling.top || tiling.right), |div| {
-                        div.rounded_tr(BORDER_RADIUS)
-                    })
-                    .when(!(tiling.top || tiling.left), |div| {
-                        div.rounded_tl(BORDER_RADIUS)
-                    })
+                    .rounded_tl(radii.top_left)
+                    .rounded_tr(radii.top_right)
+                    .rounded_bl(radii.bottom_left)
+                    .rounded_br(radii.bottom_right)
                     .border_color(border_color)
                     .when(!tiling.top, |div| div.border_t(BORDER_SIZE))
                     .when(!tiling.bottom, |div| div.border_b(BORDER_SIZE))
@@ -290,6 +328,31 @@ fn cursor_style_for_resize_edge(edge: ResizeEdge) -> CursorStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corners_against_a_tiled_side_stay_square() {
+        let radius = px(12.0);
+        assert_eq!(corner_radii(radius, &Tiling::default()), Corners::all(radius));
+        let left = corner_radii(
+            radius,
+            &Tiling {
+                left: true,
+                ..Tiling::default()
+            },
+        );
+        assert_eq!((left.top_left, left.bottom_left), (px(0.0), px(0.0)));
+        assert_eq!((left.top_right, left.bottom_right), (radius, radius));
+        assert_eq!(corner_radii(radius, &Tiling::tiled()), Corners::all(px(0.0)));
+        assert_eq!(
+            inside_border(left),
+            Corners {
+                top_left: px(0.0),
+                top_right: px(11.0),
+                bottom_left: px(0.0),
+                bottom_right: px(11.0),
+            }
+        );
+    }
 
     #[test]
     fn only_client_decorated_windows_use_the_client_border() {
