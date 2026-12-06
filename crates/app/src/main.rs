@@ -27,6 +27,7 @@ mod main_window;
 pub mod notify;
 mod quit;
 mod settings;
+mod sign_out;
 mod views;
 mod window_placement;
 
@@ -228,6 +229,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
     let arguments = parse_arguments();
+    let mut sign_out_notice = None;
     if !arguments.demo && arguments.database.is_none() {
         let relaunch_value = std::env::var(updater::RELAUNCH_ENV).ok();
         if let Some(value) = &relaunch_value {
@@ -244,6 +246,11 @@ fn main() {
         {
             return;
         }
+        #[cfg(windows)]
+        let webview_folder = Some(data_path(WEBVIEW_FOLDER));
+        #[cfg(not(windows))]
+        let webview_folder: Option<PathBuf> = None;
+        sign_out_notice = sign_out::finish_pending(webview_folder.as_deref());
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
@@ -393,6 +400,11 @@ fn main() {
                 state.refused_org = arguments.refused_org.clone();
                 state
             });
+            if let Some(key) = sign_out_notice {
+                state.update(cx, |state, cx| {
+                    state.raise_notice(app_base::ui_locale::tr(key), None, cx)
+                });
+            }
             views::shell::install_globals(&state, user_input, cx);
             #[cfg(target_os = "macos")]
             mac_terminate::attach(&state, cx);
