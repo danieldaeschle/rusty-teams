@@ -107,14 +107,20 @@ impl ShareStage {
         (width, height)
     }
 
+    pub fn fit(&mut self) -> bool {
+        let changed = self.view.is_zoomed() || self.pan_from.is_some();
+        self.view.reset();
+        self.pan_from = None;
+        changed
+    }
+
     pub fn pointer(&self, position: (f32, f32)) -> (f32, f32) {
         let (left, top, _, _) = self.bounds.get();
         (position.0 - left, position.1 - top)
     }
 
     pub fn end(&mut self) {
-        self.view.reset();
-        self.pan_from = None;
+        self.fit();
         self.popped = false;
     }
 }
@@ -170,6 +176,19 @@ mod tests {
         assert_eq!(view.percent(), 125);
         view.reset();
         assert_eq!(view.percent(), 100);
+    }
+
+    #[test]
+    fn stage_fit_resets_zoom_and_active_pan() {
+        let mut stage = ShareStage::default();
+        stage.view.zoom_around(2., (400., 225.), STAGE);
+        stage.pan_from = Some((120., 80.));
+
+        assert!(stage.fit());
+        assert_eq!(stage.view.zoom(), ZOOM_MIN);
+        assert_eq!(stage.view.offset(STAGE), (0., 0.));
+        assert_eq!(stage.pan_from, None);
+        assert!(!stage.fit());
     }
 
     #[test]

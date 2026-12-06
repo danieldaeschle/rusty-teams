@@ -9,6 +9,7 @@ pub mod breakout;
 pub mod call;
 pub mod callee_gate;
 pub mod camera;
+pub mod camera_default;
 pub mod candidates;
 pub mod captions;
 pub mod capture;
@@ -101,7 +102,7 @@ pub use health::{CallHealth, HealthSample, Limitation, NetworkLevel, TransportDe
 pub use hold::HoldState;
 pub use level::SpeakingDetector;
 pub use meeting_options::{MeetingOptions, OptionWrite};
-pub use mic_processing::{ApmConfig, MicSettings, NoiseSuppression};
+pub use mic_processing::{ApmConfig, DeviceTrackOptions, MicSettings, NoiseMode};
 pub use mute::MuteCommand;
 pub use organizer::{MeetingCapability, Modality, RecorderOption, modality_allowed};
 pub use push::Caller;

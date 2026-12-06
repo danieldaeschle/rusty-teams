@@ -155,7 +155,7 @@ export TEAMS_GOOGLE_CLIENT_SECRET="…"
 
 | Task | Command |
 |---|---|
-| Linux build needs clang 21+ (libwebrtc's hermetic libc++) + mold (set in `.cargo/config.toml`); sccache shares compiled deps across worktrees | `sudo apt install clang mold sccache`, clang from [apt.llvm.org](https://apt.llvm.org) if the distro one is older than 21 |
+| Linux build needs clang 21+ (libwebrtc's hermetic libc++), mold (set in `.cargo/config.toml`) and the system libraries CI installs (`.github/actions/setup-linux`); sccache shares compiled deps across worktrees | `sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfontconfig-dev libasound2-dev libpulse-dev libva-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libwayland-dev libpipewire-0.3-dev`, clang from [apt.llvm.org](https://apt.llvm.org) if the distro one is older than 21 |
 | Against Chrome on a debug port | `cargo run -p app -- --endpoint http://127.0.0.1:9222` |
 | Windows exe from WSL/Linux | `scripts/build-windows.sh crates/app teams` |
 | macOS .app (Apple Silicon, macOS 14+), Xcode CLT only | `scripts/build-macos.sh crates/app teams` |
@@ -194,7 +194,7 @@ It signs you in through a real Teams web page and lets that page make the API ca
 <details>
 <summary><b>Sign-in and tokens</b></summary>
 
-1. A hidden browser page loads Teams web with its own profile. On Windows this is WebView2, so single sign-on with the Windows account usually just works.
+1. A hidden browser page loads Teams web with its own profile. On Windows this is WebView2, so single sign-on with the Windows account usually just works. On Linux with a Chromium browser, including the Flatpak, a sign-in of an account that an identity broker on the session bus holds (Microsoft's Intune broker or Himmelblau) carries the broker's SSO cookie, so device-based conditional access passes.
 2. If Teams asks for a login, the login window shows itself. After that the page stays parked in the background.
 3. Every API call is sent to that page over CDP. A small script (`crates/session/assets/fetch.js`) picks the matching token from the page's MSAL cache, refreshes it when needed, and runs the `fetch`.
 4. The page only hands out access tokens. Rust sends the requests itself and keeps each token in memory until shortly before it expires, never stored or logged. Websocket exchanges and calls that need the app's cookies still run inside the page. `TEAMS_PAGE_FETCH=1` sends everything through the page again.

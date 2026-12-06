@@ -23,6 +23,7 @@ use crate::app_state::AppState;
 use crate::call::week_grid::is_effective_all_day;
 use crate::i18n::{tr, tr_args};
 use crate::theme::{self, ElevatedSurface as _};
+use crate::views::avatar::person_avatar;
 
 const CARD_WIDTH: f32 = 440.;
 const CARD_RADIUS: f32 = 10.;
@@ -57,6 +58,8 @@ pub struct EventPeek {
     agenda: Option<(String, Vec<Block>)>,
     collapsed: Vec<ResponseType>,
     message: Entity<InputState>,
+    /// The people's addresses last asked for, so a notify that changes none of them asks nothing.
+    asked_addresses: Vec<String>,
     _observation: Subscription,
 }
 
@@ -86,6 +89,7 @@ impl EventPeek {
         // observe (not subscribe): detail enrichment only notifies AppState, it does not emit.
         let observation = cx.observe(&watched, |this, _, cx| {
             this.pull_event(cx);
+            this.request_avatars(cx);
             cx.notify();
         });
         let mut peek = EventPeek {
@@ -95,11 +99,13 @@ impl EventPeek {
             agenda: None,
             collapsed: Vec::new(),
             message,
+            asked_addresses: Vec::new(),
             _observation: observation,
         };
         // The clicked calendar block can be a stale clone. If details are already
         // cached, enrich_calendar_event() emits no notify, so pull once now.
         peek.pull_event(cx);
+        peek.request_avatars(cx);
         let pulled = peek
             .event
             .body_preview
@@ -112,6 +118,37 @@ impl EventPeek {
             ));
         }
         peek
+    }
+
+    /// The organizer's and attendees' photos: the event only carries their email addresses.
+    fn request_avatars(&mut self, cx: &mut Context<Self>) {
+        let addresses: Vec<String> = self
+            .event
+            .organizer_address
+            .iter()
+            .chain(
+                self.event
+                    .attendees
+                    .iter()
+                    .filter_map(|attendee| attendee.address.as_ref()),
+            )
+            .cloned()
+            .collect();
+        if addresses.is_empty() || addresses == self.asked_addresses {
+            return;
+        }
+        self.asked_addresses = addresses.clone();
+        self.state
+            .update(cx, |state, cx| state.request_address_avatars(addresses, cx));
+    }
+
+    /// The person's photo when their address led to one, else their initials.
+    fn face(&self, name: &str, address: Option<&str>, cx: &App) -> AnyElement {
+        let directory = &self.state.read(cx).directory;
+        match address.and_then(|address| directory.user_id_for_address(address)) {
+            Some(user_id) => person_avatar(directory, Some(user_id), name, AVATAR_SIZE),
+            None => avatar(app_base::format::initials(name)).into_any_element(),
+        }
     }
 
     fn pull_event(&mut self, cx: &mut Context<Self>) {
@@ -438,7 +475,7 @@ impl EventPeek {
         let subject = self.subject_label();
         let can_rsvp = event.response != ResponseType::Organizer && event.organizer_name.is_some();
         let organizer = self.organizer_label();
-        let initials = app_base::format::initials(&organizer);
+        let organizer_face = self.face(&organizer, event.organizer_address.as_deref(), cx);
         let summary = response_summary(event);
 
         let header_actions = h_flex()
@@ -485,7 +522,7 @@ impl EventPeek {
                 h_flex()
                     .gap(px(ROW_GAP))
                     .items_start()
-                    .child(avatar(initials))
+                    .child(organizer_face)
                     .child(
                         v_flex()
                             .gap(px(2.))
@@ -747,7 +784,8 @@ impl EventPeek {
                     .child(tr("calendar.peek.tracking")),
             );
         if !organizer.is_empty() {
-            panel = panel.child(person_row(&organizer, tr("calendar.peek.organizer")));
+            let face = self.face(&organizer, self.event.organizer_address.as_deref(), cx);
+            panel = panel.child(person_row(face, &organizer, tr("calendar.peek.organizer")));
         }
 
         let roster: Vec<&EventAttendee> = self
@@ -808,7 +846,8 @@ impl EventPeek {
                     } else {
                         tr("calendar.peek.optional")
                     };
-                    person_row(&attendee.name, role)
+                    let face = self.face(&attendee.name, attendee.address.as_deref(), cx);
+                    person_row(face, &attendee.name, role)
                 }));
             }
             panel = panel.child(section);
@@ -935,29 +974,25 @@ fn avatar(initials: String) -> Div {
         .child(initials)
 }
 
-fn person_row(name: &str, role: String) -> Div {
-    h_flex()
-        .gap(px(ROW_GAP))
-        .items_center()
-        .child(avatar(app_base::format::initials(name)))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w(px(0.))
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .text_color(theme::text())
-                        .truncate()
-                        .child(name.to_owned()),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme::text_muted())
-                        .child(role),
-                ),
-        )
+fn person_row(face: AnyElement, name: &str, role: String) -> Div {
+    h_flex().gap(px(ROW_GAP)).items_center().child(face).child(
+        v_flex()
+            .flex_1()
+            .min_w(px(0.))
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(theme::text())
+                    .truncate()
+                    .child(name.to_owned()),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme::text_muted())
+                    .child(role),
+            ),
+    )
 }
 
 fn group_label(group: ResponseType) -> String {

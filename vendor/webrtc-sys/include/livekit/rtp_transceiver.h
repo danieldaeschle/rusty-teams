@@ -62,9 +62,9 @@ class RtpTransceiver {
 
   void set_direction(RtpTransceiverDirection direction) const;
 
-  RtpTransceiverDirection current_direction() const;
+  OptionalRtpTransceiverDirection current_direction() const;
 
-  RtpTransceiverDirection fired_direction() const;
+  OptionalRtpTransceiverDirection fired_direction() const;
 
   void stop_standard() const;
 

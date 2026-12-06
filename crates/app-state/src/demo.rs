@@ -962,6 +962,7 @@ fn seed_agent_access(store: &Store) {
         id: "demo-proposal".to_owned(),
         conversation_id: RELEASE_CHAT.to_owned(),
         reply_to_message_id: Some("m1".to_owned()),
+        subject: None,
         text: AGENT_DEMO_PROPOSAL.to_owned(),
         mentions: vec![store::AgentProposalMention {
             user_id: MARA_ID.to_owned(),
@@ -977,6 +978,21 @@ fn seed_agent_access(store: &Store) {
         agent: Some("claude".to_owned()),
         session_id: None,
         created_at: Utc::now() - Duration::minutes(1),
+        state: "pending".to_owned(),
+        resolved_at: None,
+    });
+    let _ = store.insert_agent_proposal(&store::AgentProposalRecord {
+        id: "demo-post-proposal".to_owned(),
+        conversation_id: "demo-channel-1-3".to_owned(),
+        reply_to_message_id: None,
+        subject: Some("Release 43 checklist".to_owned()),
+        text: "- Changelog reviewed\n- Staging smoke test green\n- Rollback plan in the runbook"
+            .to_owned(),
+        mentions: Vec::new(),
+        images: Vec::new(),
+        agent: Some("claude".to_owned()),
+        session_id: None,
+        created_at: Utc::now() - Duration::minutes(2),
         state: "pending".to_owned(),
         resolved_at: None,
     });
@@ -1180,6 +1196,19 @@ pub fn forwarded_message(
         .map(|item| item.text.as_str())
         .unwrap_or_default();
     send_in_chat(chat, preview, &format!("{comment_html}{quotes}"), now)
+}
+
+/// A 38 line config with one very long line, to try a code block that scrolls both ways.
+fn tall_code() -> String {
+    let mut lines = vec!["# release freeze settings".to_owned()];
+    for n in 1..=18 {
+        lines.push(format!("[branch.release_{n}]\nfrozen = true"));
+    }
+    lines.insert(
+        10,
+        format!("allowed_authors = [{}]", "\"dev@example.com\", ".repeat(14)),
+    );
+    lines.join("\n")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1854,6 +1883,19 @@ fn release_messages() -> Vec<MessageRecord> {
         ),
         message(
             chat,
+            "m4b",
+            None,
+            jonas,
+            at(0, 10, 20),
+            &format!(
+                "<p>And the config it reads, in case the long line matters:</p><pre><code class=\"language-toml\">{}</code></pre>",
+                tall_code()
+            ),
+            "[]",
+            false,
+        ),
+        message(
+            chat,
             "m5",
             None,
             mara,
@@ -1923,7 +1965,7 @@ fn release_messages() -> Vec<MessageRecord> {
             None,
             me,
             at(0, 13, 35),
-            "<p>Thanks, renamed. Tagging now.</p>",
+            "<p>Thanks, renamed \u{1f60a} <strong>Tagging</strong> now \u{1f680}</p>",
             "[]",
             false,
         ),
@@ -2278,6 +2320,19 @@ fn channel_messages() -> Vec<MessageRecord> {
     records.extend(rollout_replies);
     records.extend(code_post(channel, tobias));
     records.extend(shared_channel_messages(channel, mara, tobias));
+    records.push(with_subject(
+        message(
+            "demo-channel-1-3",
+            "r1",
+            None,
+            (DEMO_USER_ID, DEMO_USER_NAME),
+            at(0, 10, 0),
+            "<p>Staging is ready, please check your features before Thursday.</p>",
+            "[]",
+            false,
+        ),
+        "Release 43 review",
+    ));
     records
 }
 
@@ -2517,6 +2572,31 @@ fn encode_rgb(width: usize, height: usize, pixel: impl Fn(usize, usize) -> [u8; 
     png_chunk(&mut png, b"IDAT", &zlib);
     png_chunk(&mut png, b"IEND", &[]);
     png
+}
+
+/// The demo person with this email address, as the directory lookup would find them.
+pub fn user_id_for_address(address: &str) -> Option<&'static str> {
+    PEOPLE_DIRECTORY
+        .iter()
+        .find(|(_, _, _, email)| email.eq_ignore_ascii_case(address))
+        .map(|(user_id, ..)| *user_id)
+}
+
+/// The demo person's email address for a display name, so demo meetings carry one like real ones.
+pub fn address_for_name(name: &str) -> Option<String> {
+    PEOPLE_DIRECTORY
+        .iter()
+        .find(|(_, person, _, _)| *person == name)
+        .map(|(.., email)| (*email).to_owned())
+}
+
+/// Gives demo meetings of a known demo person that person's address as organizer.
+pub fn add_organizer_addresses(events: &mut [chatsvc::calendar::CalendarEvent]) {
+    for event in events {
+        if event.organizer_address.is_none() {
+            event.organizer_address = event.organizer_name.as_deref().and_then(address_for_name);
+        }
+    }
 }
 
 pub fn team_members() -> Vec<crate::manage_team::TeamMember> {

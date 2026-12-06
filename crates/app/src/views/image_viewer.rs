@@ -690,7 +690,11 @@ impl ImageViewer {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let command = event.keystroke.modifiers.secondary();
         match (event.keystroke.key.as_str(), command) {
-            ("escape", _) => cx.emit(ImageViewerEvent::Close),
+            ("escape", _) => {
+                // the call window also listens to escape, it must only close the viewer
+                cx.stop_propagation();
+                cx.emit(ImageViewerEvent::Close);
+            }
             ("left", false) => self.go(-1, window, cx),
             ("right", false) => self.go(1, window, cx),
             ("r", false) => self.rotate(window, cx),

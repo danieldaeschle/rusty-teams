@@ -61,6 +61,7 @@ pub mod group_name;
 pub mod image_memory;
 pub mod image_menu;
 pub mod image_viewer;
+pub mod image_viewer_host;
 pub mod join_dialog;
 pub mod jumbo_emoji;
 mod last_views;

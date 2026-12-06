@@ -350,50 +350,19 @@ impl<R: Remote> SyncEngine<R> {
         Ok(user.id)
     }
 
-    pub(crate) async fn my_tenant_id(&self, chat_id: &str) -> Result<String> {
-        if chat_id == NOTES_CHAT_ID {
-            return self.my_tenant_id_from_any_chat().await;
-        }
-        self.my_tenant_id_from(chat_id).await
-    }
-
-    async fn my_tenant_id_from(&self, chat_id: &str) -> Result<String> {
+    pub(crate) async fn my_tenant_id(&self) -> Result<String> {
         let tenant = self
             .my_tenant_id
             .get_or_try_init(|| async {
                 if let Some(cached) = self.store.meta(META_TENANT_ID)? {
                     return Ok::<_, Error>(cached);
                 }
-                let my_user_id = self.my_user_id().await?;
-                let members = self.remote.chat_members(chat_id).await?;
-                let tenant = members
-                    .iter()
-                    .find(|member| member.user_id.as_deref() == Some(my_user_id.as_str()))
-                    .and_then(|member| member.tenant_id.clone())
-                    .ok_or(Error::Unsupported("a chat without my tenant id"))?;
+                let tenant = self.remote.my_tenant_id().await?;
                 self.store.set_meta(META_TENANT_ID, &tenant)?;
                 Ok(tenant)
             })
             .await?;
         Ok(tenant.clone())
-    }
-
-    pub(crate) async fn my_tenant_id_from_any_chat(&self) -> Result<String> {
-        if let Some(tenant) = self.my_tenant_id.get() {
-            return Ok(tenant.clone());
-        }
-        if let Some(cached) = self.store.meta(META_TENANT_ID)? {
-            return Ok(cached);
-        }
-        let any_chat_id = self
-            .store
-            .sidebar()?
-            .chats
-            .into_iter()
-            .map(|chat| chat.id)
-            .find(|chat_id| chat_id != NOTES_CHAT_ID)
-            .ok_or(Error::Unsupported("a tenant id without a known chat"))?;
-        self.my_tenant_id_from(&any_chat_id).await
     }
 
     pub async fn meeting_join_url(&self, chat_id: &str) -> Result<Option<String>> {

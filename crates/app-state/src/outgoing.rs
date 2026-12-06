@@ -47,6 +47,8 @@ pub struct EditPreview {
     pub message_id: String,
     pub excerpt: String,
     pub scheduled: Option<DateTime<Utc>>,
+    /// The edit shows the subject field of a channel post and saves its value.
+    pub post: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

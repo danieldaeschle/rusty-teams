@@ -5,7 +5,8 @@ use calling::Progress;
 use chrono::{DateTime, Utc};
 use store::{ChannelNotificationLevel, ChannelNotifications, MessageImportance};
 use teams_core::{
-    DesktopNotifications, MeetingChatNotifications, NotificationAccountSettings, NotificationPreset,
+    ActivityAlert, DesktopNotifications, MeetingChatNotifications, NotificationAccountSettings,
+    NotificationPreset,
 };
 
 use super::sound_settings::SoundSettings;
@@ -111,6 +112,8 @@ pub enum Preview {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChannelSignals {
     pub mentions_channel: bool,
+    pub mentions_team: bool,
+    pub mentions_other_group: bool,
     pub in_my_thread: bool,
     pub hidden: bool,
     pub is_reply: bool,
@@ -187,11 +190,32 @@ pub struct Decision {
     pub urgent_sound: bool,
 }
 
-pub fn alerts(incoming: &Incoming) -> bool {
-    channel_alerts(incoming) && (!incoming.muted || incoming.mentions_me)
+pub fn alerts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
+    channel_alerts(account, incoming) && (!incoming.muted || incoming.mentions_me)
 }
 
-fn channel_alerts(incoming: &Incoming) -> bool {
+/// @channel and @team follow the account's "Channel mentions" and "Team mentions", not the
+/// channel's own setting, as in Teams.
+fn group_mention_alert(
+    account: &NotificationAccountSettings,
+    signals: ChannelSignals,
+) -> ActivityAlert {
+    [
+        (signals.mentions_channel, account.channel_mentions),
+        (signals.mentions_team, account.team_mentions),
+    ]
+    .into_iter()
+    .filter(|(mentioned, _)| *mentioned)
+    .map(|(_, alert)| alert)
+    .max_by_key(|alert| match alert {
+        ActivityAlert::Off => 0,
+        ActivityAlert::OnlyFeed => 1,
+        ActivityAlert::OnlyBanner | ActivityAlert::BannerAndFeed => 2,
+    })
+    .unwrap_or(ActivityAlert::Off)
+}
+
+fn channel_alerts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
     if !matches!(incoming.kind, ChatKind::Channel { .. }) || incoming.mentions_me {
         return true;
     }
@@ -199,7 +223,10 @@ fn channel_alerts(incoming: &Incoming) -> bool {
     if signals.hidden {
         return false;
     }
-    if signals.mentions_channel || signals.in_my_thread {
+    if signals.mentions_other_group
+        || signals.in_my_thread
+        || group_mention_alert(account, signals) != ActivityAlert::Off
+    {
         return true;
     }
     let notifications = signals.notifications;
@@ -207,23 +234,28 @@ fn channel_alerts(incoming: &Incoming) -> bool {
         && (!signals.is_reply || notifications.include_replies)
 }
 
-fn channel_toasts(incoming: &Incoming) -> bool {
+fn channel_toasts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
     if !matches!(incoming.kind, ChatKind::Channel { .. }) || incoming.mentions_me {
         return true;
     }
     let signals = incoming.signals;
-    signals.mentions_channel
+    signals.mentions_other_group
         || signals.in_my_thread
-        || signals.notifications.level == ChannelNotificationLevel::BannerAndFeed
+        || group_mention_alert(account, signals).shows_banner()
+        || (signals.notifications.level == ChannelNotificationLevel::BannerAndFeed
+            && (!signals.is_reply || signals.notifications.include_replies))
 }
 
 fn account_toasts(account: &NotificationAccountSettings, incoming: &Incoming) -> bool {
     if matches!(incoming.kind, ChatKind::Channel { .. }) {
+        let group_banner = group_mention_alert(account, incoming.signals).shows_banner();
         return if incoming.mentions_me {
-            account.personal_mentions.shows_banner()
+            account.personal_mentions.shows_banner() || group_banner
         } else {
             account.preset != NotificationPreset::MentionsAndReplies
                 || incoming.signals.in_my_thread
+                || incoming.signals.mentions_other_group
+                || group_banner
         };
     }
     let chat = incoming.chat;
@@ -256,8 +288,8 @@ const SILENT: Decision = Decision {
 /// Teams lets urgent messages through Do not disturb ("You'll only get notifications for urgent messages and from your priority contacts").
 pub fn decide(settings: &Settings, incoming: &Incoming, environment: Environment) -> Decision {
     let urgent = incoming.is_urgent();
-    let suppressed = !alerts(incoming)
-        || !channel_toasts(incoming)
+    let suppressed = !alerts(&settings.account, incoming)
+        || !channel_toasts(&settings.account, incoming)
         || environment.chat_in_foreground
         || environment.system_quiet
         || (environment.own_do_not_disturb && !urgent)
@@ -649,14 +681,63 @@ mod tests {
     fn muted_chat_only_alerts_and_notifies_for_mentions() {
         let mut muted = group();
         muted.muted = true;
-        assert!(!alerts(&muted));
+        assert!(!alerts(&defaults(), &muted));
         assert_eq!(
             decide(&Settings::default(), &muted, Environment::default()),
             SILENT
         );
         muted.mentions_me = true;
-        assert!(alerts(&muted));
+        assert!(alerts(&defaults(), &muted));
         assert!(decide(&Settings::default(), &muted, Environment::default()).toast);
+    }
+
+    fn defaults() -> NotificationAccountSettings {
+        NotificationAccountSettings::default()
+    }
+
+    #[test]
+    fn team_and_channel_mentions_follow_the_account_settings() {
+        let triggers: [fn(&mut Incoming); 2] = [
+            |incoming| incoming.signals.mentions_channel = true,
+            |incoming| incoming.signals.mentions_team = true,
+        ];
+        for trigger in triggers {
+            let mut mention = channel_with(ChannelNotificationLevel::Off, false);
+            mention.signals.is_reply = true;
+            trigger(&mut mention);
+            let off = with_account(|account| {
+                account.channel_mentions = ActivityAlert::Off;
+                account.team_mentions = ActivityAlert::Off;
+            });
+            assert!(!channel_alerts(&off.account, &mention));
+            assert_eq!(decide(&off, &mention, Environment::default()), SILENT);
+            let feed = with_account(|account| {
+                account.channel_mentions = ActivityAlert::OnlyFeed;
+                account.team_mentions = ActivityAlert::OnlyFeed;
+            });
+            assert!(channel_alerts(&feed.account, &mention));
+            assert!(!decide(&feed, &mention, Environment::default()).toast);
+            let mentions_only = with_account(|account| {
+                account.preset = NotificationPreset::MentionsAndReplies;
+            });
+            assert!(decide(&mentions_only, &mention, Environment::default()).toast);
+        }
+        let mut feed_mention_reply = channel_with(ChannelNotificationLevel::BannerAndFeed, false);
+        feed_mention_reply.signals.is_reply = true;
+        feed_mention_reply.signals.mentions_team = true;
+        let team_feed = with_account(|account| account.team_mentions = ActivityAlert::OnlyFeed);
+        assert!(channel_alerts(&team_feed.account, &feed_mention_reply));
+        assert!(!decide(&team_feed, &feed_mention_reply, Environment::default()).toast);
+        let mut me_and_team = channel_with(ChannelNotificationLevel::Off, false);
+        me_and_team.mentions_me = true;
+        me_and_team.signals.mentions_team = true;
+        let personal_feed =
+            with_account(|account| account.personal_mentions = ActivityAlert::OnlyFeed);
+        assert!(decide(&personal_feed, &me_and_team, Environment::default()).toast);
+        let mut team_only = channel_with(ChannelNotificationLevel::Off, false);
+        team_only.signals.mentions_team = true;
+        let channel_off = with_account(|account| account.channel_mentions = ActivityAlert::Off);
+        assert!(decide(&channel_off, &team_only, Environment::default()).toast);
     }
 
     fn with_account(change: impl FnOnce(&mut NotificationAccountSettings)) -> Settings {
@@ -755,40 +836,42 @@ mod tests {
     #[test]
     fn banner_and_activity_posts_toast_and_feed() {
         let post = channel_with(ChannelNotificationLevel::BannerAndFeed, false);
-        assert!(channel_alerts(&post));
+        assert!(channel_alerts(&defaults(), &post));
         assert!(toast_of(&post));
     }
 
     #[test]
     fn activity_only_posts_feed_without_a_toast() {
         let post = channel_with(ChannelNotificationLevel::Feed, false);
-        assert!(channel_alerts(&post));
+        assert!(channel_alerts(&defaults(), &post));
         assert_eq!(
             decide(&Settings::default(), &post, Environment::default()),
             SILENT
         );
-        assert!(channel_alerts(&channel()));
+        assert!(channel_alerts(&defaults(), &channel()));
     }
 
     #[test]
     fn off_channel_stays_silent_except_for_mentions_and_my_threads() {
         let mut post = channel_with(ChannelNotificationLevel::Off, true);
-        assert!(!channel_alerts(&post));
+        assert!(!channel_alerts(&defaults(), &post));
         assert_eq!(
             decide(&Settings::default(), &post, Environment::default()),
             SILENT
         );
         post.signals.is_reply = true;
-        assert!(!channel_alerts(&post));
-        let triggers: [fn(&mut Incoming); 3] = [
+        assert!(!channel_alerts(&defaults(), &post));
+        let triggers: [fn(&mut Incoming); 5] = [
             |incoming| incoming.mentions_me = true,
             |incoming| incoming.signals.mentions_channel = true,
+            |incoming| incoming.signals.mentions_team = true,
+            |incoming| incoming.signals.mentions_other_group = true,
             |incoming| incoming.signals.in_my_thread = true,
         ];
         for trigger in triggers {
             let mut mention = channel_with(ChannelNotificationLevel::Off, false);
             trigger(&mut mention);
-            assert!(channel_alerts(&mention));
+            assert!(channel_alerts(&defaults(), &mention));
             assert!(toast_of(&mention));
         }
     }
@@ -801,12 +884,12 @@ mod tests {
         ] {
             let mut reply = channel_with(level, false);
             reply.signals.is_reply = true;
-            assert!(!channel_alerts(&reply));
+            assert!(!channel_alerts(&defaults(), &reply));
             reply.signals.in_my_thread = true;
-            assert!(channel_alerts(&reply));
+            assert!(channel_alerts(&defaults(), &reply));
             let mut included = channel_with(level, true);
             included.signals.is_reply = true;
-            assert!(channel_alerts(&included));
+            assert!(channel_alerts(&defaults(), &included));
         }
         let mut banner_reply = channel_with(ChannelNotificationLevel::BannerAndFeed, true);
         banner_reply.signals.is_reply = true;
@@ -829,18 +912,18 @@ mod tests {
             let mut message = channel();
             trigger(&mut message);
             message.signals.hidden = true;
-            assert!(!channel_alerts(&message));
+            assert!(!channel_alerts(&defaults(), &message));
         }
         let mut mention = channel();
         mention.signals.hidden = true;
         mention.mentions_me = true;
-        assert!(channel_alerts(&mention));
+        assert!(channel_alerts(&defaults(), &mention));
     }
 
     #[test]
     fn chats_ignore_channel_signals() {
-        assert!(channel_alerts(&group()));
-        assert!(channel_alerts(&incoming(ChatKind::Direct)));
+        assert!(channel_alerts(&defaults(), &group()));
+        assert!(channel_alerts(&defaults(), &incoming(ChatKind::Direct)));
     }
 
     #[test]

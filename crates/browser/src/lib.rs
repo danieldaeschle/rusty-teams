@@ -1,5 +1,9 @@
 mod bidi;
 mod bidi_transport;
+#[cfg(target_os = "linux")]
+mod broker;
+#[cfg(target_os = "linux")]
+mod broker_sso;
 mod browser;
 mod config;
 mod error;
@@ -14,6 +18,8 @@ mod watchdog;
 
 pub use bidi::{Bidi, Context, remote_value_to_json};
 pub use bidi_transport::{BidiTransport, session_transport};
+#[cfg(target_os = "linux")]
+pub use broker_sso::broker_sso;
 pub use browser::{Browser, RendererState, Status, Timeouts, tenant_start_url};
 pub use config::{
     Config, ConfigInputs, DEFAULT_PORT, Engine, FIREFOX_PROFILE_NAME, PROFILE_NAME, Platform,

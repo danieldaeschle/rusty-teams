@@ -144,9 +144,22 @@ pub struct Directory {
     pub avatars_failed: HashMap<String, Instant>,
     /// People of other organizations, with their organization's name when known.
     pub external: HashMap<String, Option<String>>,
+    /// Directory lookups of email addresses (lowercase), such as a calendar event's people.
+    pub address_ids: HashMap<String, AddressLookup>,
 }
 
 const IMAGE_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// An address nobody had, or whose lookup failed, is asked for again after this long.
+const ADDRESS_RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Where the directory lookup of one email address stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressLookup {
+    Pending,
+    Found(String),
+    /// Nobody has the address, or the lookup failed, at this time.
+    Missing(Instant),
+}
 
 impl Directory {
     pub fn is_external(&self, user_id: &str) -> bool {
@@ -207,6 +220,39 @@ impl Directory {
                 !self.avatars.contains_key(user_id)
                     && !failed_recently
                     && seen.insert(user_id.clone())
+            })
+            .collect()
+    }
+
+    /// The user id found for `address`, if the directory has someone with it.
+    pub fn user_id_for_address(&self, address: &str) -> Option<&str> {
+        match self.address_ids.get(&address.trim().to_lowercase())? {
+            AddressLookup::Found(user_id) => Some(user_id),
+            AddressLookup::Pending | AddressLookup::Missing(_) => None,
+        }
+    }
+
+    /// The addresses to look up now, lowercase and without repeats: never looked up, or missing for
+    /// a while. Marks them as being looked up.
+    pub fn addresses_to_resolve(
+        &mut self,
+        addresses: impl IntoIterator<Item = String>,
+    ) -> Vec<String> {
+        addresses
+            .into_iter()
+            .map(|address| address.trim().to_lowercase())
+            .filter(|address| address.contains('@'))
+            .filter(|address| {
+                let due = match self.address_ids.get(address) {
+                    None => true,
+                    Some(AddressLookup::Missing(at)) => at.elapsed() >= ADDRESS_RETRY_AFTER,
+                    Some(AddressLookup::Pending | AddressLookup::Found(_)) => false,
+                };
+                if due {
+                    self.address_ids
+                        .insert(address.clone(), AddressLookup::Pending);
+                }
+                due
             })
             .collect()
     }
@@ -290,10 +336,14 @@ impl Directory {
         self.presence_pending.extend(user_ids.iter().cloned());
     }
 
-    pub fn settle_presence(&mut self, user_ids: &[String]) {
+    pub fn settle_presence(&mut self, user_ids: &[String]) -> bool {
+        let mut loading_cleared = false;
         for user_id in user_ids {
-            self.presence_pending.remove(user_id);
+            loading_cleared |= self.presence_pending.remove(user_id)
+                && !self.presence.contains_key(user_id)
+                && !self.presence_cached.contains_key(user_id);
         }
+        loading_cleared
     }
 
     pub fn waiting_presence_ids(&self) -> Vec<String> {
@@ -694,6 +744,39 @@ pub fn fetch_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     run(async move { engine.fetch_image(&image).await.map(|_| ()) })
 }
 
+/// A public Teams emoticon image for the demo, saved in the user's cache folder; `None` when it cannot
+/// be fetched (offline).
+pub async fn download_demo_emoticon(url: String) -> Option<std::path::PathBuf> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .ok()?;
+    let bytes = client
+        .get(&url)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .bytes()
+        .await
+        .ok()?;
+    let stem = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    // The user's own cache folder, not the shared temp folder another user could plant files in.
+    let folder = directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)?
+        .cache_dir()
+        .join("demo-emoticons");
+    std::fs::create_dir_all(&folder).ok()?;
+    let path = folder.join(format!("{stem:016x}.png"));
+    // Written aside and renamed, so a second demo never reads a half-written file.
+    let partial = folder.join(format!("{stem:016x}.{}.part", std::process::id()));
+    std::fs::write(&partial, &bytes).ok()?;
+    std::fs::rename(&partial, &path).ok()?;
+    Some(path)
+}
+
 pub fn fetch_avatars(engine: &Arc<Engine>, user_ids: Vec<String>) -> Done {
     let engine = engine.clone();
     run(async move { engine.fetch_avatars(&user_ids).await })
@@ -743,6 +826,52 @@ pub fn remove_from_folder(engine: &Arc<Engine>, conversation_id: &str, folder_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_looked_up_once_whatever_its_case() {
+        let mut directory = Directory::default();
+        let wanted = directory.addresses_to_resolve([
+            " Mara@Example.com".to_owned(),
+            "mara@example.com".to_owned(),
+            "no address".to_owned(),
+        ]);
+        assert_eq!(wanted, vec!["mara@example.com".to_owned()]);
+        assert!(
+            directory
+                .addresses_to_resolve(["MARA@example.com".to_owned()])
+                .is_empty()
+        );
+        assert_eq!(directory.user_id_for_address("mara@example.com"), None);
+
+        directory.address_ids.insert(
+            "mara@example.com".to_owned(),
+            AddressLookup::Found("8:orgid:mara".to_owned()),
+        );
+        assert_eq!(
+            directory.user_id_for_address("Mara@Example.com "),
+            Some("8:orgid:mara")
+        );
+    }
+
+    #[test]
+    fn a_missing_address_is_asked_for_again_only_after_a_while() {
+        let mut directory = Directory::default();
+        directory.address_ids.insert(
+            "new@example.com".to_owned(),
+            AddressLookup::Missing(Instant::now()),
+        );
+        directory.address_ids.insert(
+            "old@example.com".to_owned(),
+            AddressLookup::Missing(Instant::now() - ADDRESS_RETRY_AFTER),
+        );
+        let wanted = directory
+            .addresses_to_resolve(["new@example.com".to_owned(), "old@example.com".to_owned()]);
+        assert_eq!(wanted, vec!["old@example.com".to_owned()]);
+        assert_eq!(
+            directory.address_ids.get("old@example.com"),
+            Some(&AddressLookup::Pending)
+        );
+    }
 
     #[test]
     fn out_of_office_shows_over_the_availability() {
@@ -1021,7 +1150,10 @@ mod tests {
             directory.presence_of("c"),
             Presence::Live(PresenceKind::Busy)
         );
-        directory.settle_presence(&ids);
+        assert!(directory.settle_presence(&ids));
+        assert!(!directory.settle_presence(&ids));
+        directory.mark_presence_pending(&ids[1..]);
+        assert!(!directory.settle_presence(&ids[1..]));
         assert_eq!(
             directory.presence_of("a"),
             Presence::Live(PresenceKind::Unknown)

@@ -86,8 +86,11 @@ impl RenderEnv {
                     .filter_map(ReactionChip::custom_emoji_image),
             )
             .chain(
-                app_ui_kit::render::blocks::emoji_urls(&message.blocks)
+                // A jumbo row draws its emoji big and animated, not its text blocks.
+                (message.jumbo.is_none())
+                    .then(|| app_ui_kit::render::blocks::emoji_urls(&message.blocks))
                     .into_iter()
+                    .flatten()
                     .map(inline_emoji_image),
             )
             .filter(|image| self.app.read(cx).directory.image(&image.url).is_none())
@@ -521,7 +524,7 @@ impl RenderEnv {
         })
     }
 
-    fn request_author_presence(&self, message: &MessageRow, cx: &mut App) {
+    pub(super) fn request_author_presence(&self, message: &MessageRow, cx: &mut App) {
         let Some(sender_id) = message.sender_id.clone().filter(|_| !message.own) else {
             return;
         };
