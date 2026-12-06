@@ -157,10 +157,10 @@ mod frames {
     use std::time::Duration;
 
     use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ROW_PADDING};
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
     use gpui_kit::{
-        AppContext as _, Bounds, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext,
-        VisualTestContext, WindowOptions, point, px, size,
+        AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
+        TestAppContext, VisualTestContext, WindowOptions, point, px, size,
     };
     use store::Store;
 
@@ -175,7 +175,7 @@ mod frames {
     use crate::app_state::{AppHandle, AppState, Mode, Selection};
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::demo;
-    use crate::render::{CODE_BLOCK_TAG, CODE_LINE_TAG};
+    use crate::render::{CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG};
     use crate::settings::select_selector;
     use crate::settings::{item_selector, label, label_selector, metrics};
     use crate::settings_section::SettingsSection;
@@ -1394,10 +1394,11 @@ mod frames {
                     VideoPicture::solid(width, height, 17, 31, 53),
                 );
                 call.pictures.apply(&call.video, cx);
-                assert!(call
-                    .pictures
-                    .live(&VideoKey::Screen, Instant::now())
-                    .is_some());
+                assert!(
+                    call.pictures
+                        .live(&VideoKey::Screen, Instant::now())
+                        .is_some()
+                );
                 cx.notify();
             });
         });
@@ -1419,8 +1420,7 @@ mod frames {
             .expect("synthetic RenderImage reached the stage painter");
         let stage_width = f32::from(stage.size.width);
         let stage_height = f32::from(stage.size.height);
-        let scale = (stage_width / source.0 as f32)
-            .min(stage_height / source.1 as f32);
+        let scale = (stage_width / source.0 as f32).min(stage_height / source.1 as f32);
         let expected_width = source.0 as f32 * scale;
         let expected_height = source.1 as f32 * scale;
         let expected_left = f32::from(stage.origin.x) + (stage_width - expected_width) / 2.;
@@ -1451,8 +1451,10 @@ mod frames {
             app.update(cx, |state, cx| {
                 let mut call = sharing_call();
                 call.share_stage.view.reset();
-                call.video
-                    .publish(VideoKey::Screen, VideoPicture::solid(1920, 1080, 17, 31, 53));
+                call.video.publish(
+                    VideoKey::Screen,
+                    VideoPicture::solid(1920, 1080, 17, 31, 53),
+                );
                 call.pictures.apply(&call.video, cx);
                 state.call = Some(call);
                 cx.notify();
@@ -1461,7 +1463,10 @@ mod frames {
 
         let mut call_visual = call_window_context(&mut main_visual);
         call_visual.simulate_resize(size(px(3440.), px(1440.)));
-        collect(&mut call_visual, Some("shell/islands/main/call-stage/share-content"));
+        collect(
+            &mut call_visual,
+            Some("shell/islands/main/call-stage/share-content"),
+        );
         let (_, fitted_wide) =
             assert_shared_frame_fits(&mut call_visual, (1920, 1080), "wide-short viewport");
 
@@ -1513,7 +1518,11 @@ mod frames {
         );
 
         publish_screen_frame(&mut call_visual, &app, 1080, 1920);
-        assert_shared_frame_fits(&mut call_visual, (1080, 1920), "portrait source on tall stage");
+        assert_shared_frame_fits(
+            &mut call_visual,
+            (1080, 1920),
+            "portrait source on tall stage",
+        );
         call_visual.simulate_resize(size(px(1280.), px(720.)));
         assert_shared_frame_fits(
             &mut call_visual,
@@ -1768,6 +1777,140 @@ mod frames {
             })
             .collect();
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn a_long_code_line_scrolls_sideways(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &format!("{}\nshort", "x".repeat(300)));
+        let block = visual.debug_bounds(CODE_BLOCK_TAG).expect("code block");
+        let lines = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        assert!(
+            lines.size.width > block.size.width,
+            "the long line keeps its width instead of being squeezed: lines {lines:?} block {block:?}"
+        );
+        visual.simulate_event(ScrollWheelEvent {
+            position: point(lines.left() + px(40.), lines.center().y),
+            delta: ScrollDelta::Pixels(point(px(-50.), px(0.))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        let scrolled = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        assert!(
+            scrolled.left() < lines.left(),
+            "a sideways wheel scrolls the code: before {lines:?} after {scrolled:?}"
+        );
+    }
+
+    /// `lines` short lines of code.
+    fn code_of(lines: usize) -> String {
+        (1..=lines)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Opens the demo chat with one stored message holding a code block with this `code`.
+    fn open_code_chat(cx: &mut TestAppContext, code: &str) -> VisualTestContext {
+        const CHAT: &str = "demo-chat-priya";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let record = store::MessageRecord {
+                    conversation_id: CHAT.to_owned(),
+                    message_id: "tall-code".to_owned(),
+                    sender_id: Some(demo::DEMO_USER_ID.to_owned()),
+                    sender_name: Some("Me".to_owned()),
+                    // Newer than every demo message, so the block is the last row and the chat
+                    // sits at its end.
+                    created_at: chrono::Utc::now().max(demo::at(0, 10, 48)),
+                    body_html: format!("<pre><code>{code}</code></pre>"),
+                    links_json: "[]".to_owned(),
+                    attachments_json: "[]".to_owned(),
+                    reactions_json: "[]".to_owned(),
+                    mentions_json: "[]".to_owned(),
+                    ..Default::default()
+                };
+                state
+                    .store
+                    .upsert_messages(&[record])
+                    .expect("store message");
+                state.select(Selection::Chat(CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(CODE_LINES_TAG));
+        visual
+    }
+
+    fn wheel_over_code(visual: &mut VisualTestContext, delta: f32) {
+        let body = visual.debug_bounds(CODE_BODY_TAG).expect("code body");
+        visual.simulate_event(ScrollWheelEvent {
+            position: body.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            ..Default::default()
+        });
+        collect(visual, None);
+    }
+
+    #[gpui_kit::test]
+    fn a_tall_code_block_stops_at_372px_and_scrolls(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &code_of(40));
+        let body = visual.debug_bounds(CODE_BODY_TAG).expect("code body");
+        assert!(
+            (f32::from(body.size.height) - 372.).abs() < TOLERANCE,
+            "a 40 line block is capped: {body:?}"
+        );
+        let lines = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        wheel_over_code(&mut visual, -100.);
+        let scrolled = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        assert!(
+            scrolled.top() < lines.top() - px(50.),
+            "the wheel scrolls the code: before {lines:?} after {scrolled:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_short_code_block_keeps_its_height(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &code_of(3));
+        let body = visual.debug_bounds(CODE_BODY_TAG).expect("code body");
+        let lines = visual.debug_bounds(CODE_LINES_TAG).expect("code lines");
+        let line = f32::from(lines.size.height) / 3.;
+        assert!(line > 10., "three lines of text: {lines:?}");
+        // Three lines plus the 8px above and below.
+        assert!(
+            (f32::from(body.size.height) - (3. * line + 16.)).abs() < TOLERANCE,
+            "a 3 line block is as high as its lines: {body:?} {lines:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_stays_put_when_a_code_block_is_at_its_edge(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &code_of(40));
+        // The chat sits at its end, so only a wheel up could move it. The block starts at its top
+        // edge: a wheel up there must still not reach the chat, which has history above.
+        let block = visual.debug_bounds(CODE_BLOCK_TAG).expect("block").top();
+        let lines = visual.debug_bounds(CODE_LINES_TAG).expect("lines").top();
+        wheel_over_code(&mut visual, 100.);
+        assert_eq!(
+            visual.debug_bounds(CODE_BLOCK_TAG).expect("block").top(),
+            block,
+            "the chat did not move"
+        );
+        assert_eq!(
+            visual.debug_bounds(CODE_LINES_TAG).expect("lines").top(),
+            lines,
+            "the block stayed at its top"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_scrolls_over_a_short_code_block(cx: &mut TestAppContext) {
+        let mut visual = open_code_chat(cx, &code_of(3));
+        let block = visual.debug_bounds(CODE_BLOCK_TAG).expect("block").top();
+        wheel_over_code(&mut visual, 100.);
+        let moved = visual.debug_bounds(CODE_BLOCK_TAG).expect("block").top();
+        assert!(moved > block, "the chat moved: {block:?} to {moved:?}");
     }
 
     fn inside_horizontally(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
@@ -3347,9 +3490,9 @@ mod frames {
         );
     }
 
-    /// A disabled row is skipped by Enter, even after the pointer hovered it.
+    /// An inactive row is skipped by Enter, even after the pointer hovered it.
     #[gpui_kit::test]
-    fn share_menu_enter_skips_a_hovered_disabled_row(cx: &mut TestAppContext) {
+    fn share_menu_enter_skips_a_hovered_inactive_row(cx: &mut TestAppContext) {
         let (mut call_window, app) = open_share_menu(cx, false);
         let bounds = row(&mut call_window, SHARE_STANDOUT_ROW);
         call_window.simulate_mouse_move(bounds.center(), None, Default::default());
@@ -3358,11 +3501,547 @@ mod frames {
         collect(&mut call_window, None);
         assert!(
             !call_window.update(|_, cx| app.read(cx).call_share_standout),
-            "Enter toggled the disabled standout row"
+            "Enter toggled the inactive standout row"
         );
         assert!(
             call_window.debug_bounds(SHARE_SOUND_ROW).is_some(),
+            "Enter on an inactive row closed the menu"
+        );
+    }
+
+    /// The standout row reads the camera live: when the camera comes on
+    /// while the menu is open, the row toggles and the menu stays open.
+    #[gpui_kit::test]
+    fn share_menu_standout_works_once_the_camera_comes_on(cx: &mut TestAppContext) {
+        let (mut call_window, app) = open_share_menu(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model.camera_on = true;
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        let bounds = row(&mut call_window, SHARE_STANDOUT_ROW);
+        call_window.simulate_click(bounds.center(), Default::default());
+        collect(&mut call_window, None);
+        assert!(
+            call_window.update(|_, cx| app.read(cx).call_share_standout),
+            "the standout switch stayed blocked after the camera came on"
+        );
+        assert!(
+            call_window.debug_bounds(SHARE_SOUND_ROW).is_some(),
+            "toggling the standout switch closed the share menu"
+        );
+    }
+
+    const MIC_CONTROLS: &str = "shell/islands/main/call-header/controls/mic";
+    const MUSIC_MODE_ROW: &str = "call-menu/call-music-mode";
+    const NOISE_ROW: &str = "call-menu/call-noise-suppression";
+
+    /// The row lookups match English labels; the i18n tests switch the
+    /// process-wide language, so hold their lock while a test looks rows up.
+    fn english_ui() -> std::sync::MutexGuard<'static, ()> {
+        let guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        guard
+    }
+
+    fn noise_label() -> String {
+        crate::i18n::tr("settings.devices.noise_suppression")
+    }
+
+    fn gain_label() -> String {
+        crate::i18n::tr("settings.devices.auto_gain")
+    }
+
+    /// Opens the microphone menu of a call with music mode off and noise
+    /// suppression on, and returns the call window.
+    fn open_mic_menu(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+        open_mic_menu_with(cx, false)
+    }
+
+    /// Opens the microphone menu of a call with the given music mode and
+    /// noise suppression on, and returns the call window.
+    fn open_mic_menu_with(
+        cx: &mut TestAppContext,
+        music_mode: bool,
+    ) -> (VisualTestContext, Entity<AppState>) {
+        let (mut call_window, app) = mount_mic_call(cx, music_mode);
+        let mic = call_window.debug_bounds(MIC_CONTROLS).unwrap();
+        // The menu chevron sits at the right end of the mic control.
+        let chevron = point(mic.right() - px(8.), mic.center().y);
+        call_window.simulate_click(chevron, Default::default());
+        collect(&mut call_window, Some(MUSIC_MODE_ROW));
+        (call_window, app)
+    }
+
+    /// Mounts a call with the given music mode and noise suppression on,
+    /// with the microphone menu still closed, and returns the call window.
+    fn mount_mic_call(
+        cx: &mut TestAppContext,
+        music_mode: bool,
+    ) -> (VisualTestContext, Entity<AppState>) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.call = Some(gallery_call());
+                state.call_mic = calling::MicSettings {
+                    music_mode,
+                    ..calling::MicSettings::default()
+                };
+                cx.notify();
+            })
+        });
+        let mut call_window = call_window_context(&mut visual);
+        collect(&mut call_window, Some(MIC_CONTROLS));
+        (call_window, app)
+    }
+
+    fn mic_row(window: &mut VisualTestContext, path: &'static str) -> Bounds<Pixels> {
+        window
+            .debug_bounds(path)
+            .unwrap_or_else(|| panic!("{path} missing: the microphone menu closed"))
+    }
+
+    /// The Music mode switch in the microphone menu toggles in place: the
+    /// menu stays open, and a second click flips it back from the live state.
+    #[gpui_kit::test]
+    fn mic_menu_music_mode_keeps_the_menu_open(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = open_mic_menu(cx);
+        let music = |window: &mut VisualTestContext| {
+            window.update(|_, cx| app.read(cx).call_mic.music_mode)
+        };
+        for expected in [true, false] {
+            let bounds = mic_row(&mut call_window, MUSIC_MODE_ROW);
+            call_window.simulate_click(bounds.center(), Default::default());
+            collect(&mut call_window, None);
+            assert_eq!(music(&mut call_window), expected);
+            assert!(
+                call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
+                "clicking Music mode closed the microphone menu"
+            );
+        }
+    }
+
+    /// A click on the Music mode switch track toggles the row but leaves
+    /// focus in the menu.
+    #[gpui_kit::test]
+    fn mic_menu_switch_click_keeps_focus_in_the_menu(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = open_mic_menu(cx);
+        let focused =
+            |window: &mut VisualTestContext| window.update(|window, cx| window.focused(cx));
+        let before = focused(&mut call_window);
+        assert!(before.is_some(), "the open menu holds focus");
+        let bounds = mic_row(&mut call_window, MUSIC_MODE_ROW);
+        let track = point(bounds.right() - px(10.), bounds.center().y);
+        call_window.simulate_click(track, Default::default());
+        collect(&mut call_window, None);
+        assert!(call_window.update(|_, cx| app.read(cx).call_mic.music_mode));
+        assert!(
+            focused(&mut call_window) == before,
+            "clicking the switch track moved focus out of the menu"
+        );
+    }
+
+    /// Music mode turns noise suppression off. After the switch goes on in
+    /// the open menu, the noise suppression switch must not change.
+    #[gpui_kit::test]
+    fn mic_menu_noise_switch_follows_live_music_mode(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = open_mic_menu(cx);
+        let bounds = mic_row(&mut call_window, MUSIC_MODE_ROW);
+        call_window.simulate_click(bounds.center(), Default::default());
+        collect(&mut call_window, None);
+        let bounds = mic_row(&mut call_window, NOISE_ROW);
+        call_window.simulate_click(bounds.center(), Default::default());
+        collect(&mut call_window, None);
+        let mic = call_window.update(|_, cx| app.read(cx).call_mic);
+        assert!(mic.music_mode);
+        assert!(
+            mic.noise_suppression,
+            "noise suppression changed while music mode was on"
+        );
+        assert!(
+            call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
+            "a click on the blocked noise switch closed the microphone menu"
+        );
+        // Hover then Enter on the blocked row: still nothing, menu stays open.
+        call_window.simulate_mouse_move(bounds.center(), None, Default::default());
+        collect(&mut call_window, None);
+        call_window.simulate_keystrokes("enter");
+        collect(&mut call_window, None);
+        let mic = call_window.update(|_, cx| app.read(cx).call_mic);
+        assert!(mic.noise_suppression);
+        assert!(
+            call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
+            "Enter on the blocked noise switch closed the microphone menu"
+        );
+    }
+
+    /// Opened with music mode on, then music mode goes off in the open
+    /// menu: the noise switch works again without reopening the menu.
+    #[gpui_kit::test]
+    fn mic_menu_noise_switch_works_after_music_mode_goes_off(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = open_mic_menu_with(cx, true);
+        let bounds = mic_row(&mut call_window, MUSIC_MODE_ROW);
+        call_window.simulate_click(bounds.center(), Default::default());
+        collect(&mut call_window, None);
+        assert!(!call_window.update(|_, cx| app.read(cx).call_mic.music_mode));
+        let bounds = mic_row(&mut call_window, NOISE_ROW);
+        call_window.simulate_click(bounds.center(), Default::default());
+        collect(&mut call_window, None);
+        let mic = call_window.update(|_, cx| app.read(cx).call_mic);
+        assert!(
+            !mic.noise_suppression,
+            "the noise switch stayed blocked after music mode went off"
+        );
+        assert!(
+            call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
+            "toggling noise suppression closed the microphone menu"
+        );
+    }
+
+    /// The noise switch toggles by hover and Enter too, in place.
+    #[gpui_kit::test]
+    fn mic_menu_noise_switch_enter_keeps_the_menu_open(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = open_mic_menu(cx);
+        let bounds = mic_row(&mut call_window, NOISE_ROW);
+        call_window.simulate_mouse_move(bounds.center(), None, Default::default());
+        collect(&mut call_window, None);
+        call_window.simulate_keystrokes("enter");
+        collect(&mut call_window, None);
+        let mic = call_window.update(|_, cx| app.read(cx).call_mic);
+        assert!(!mic.noise_suppression);
+        assert!(
+            call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
+            "Enter on the noise switch closed the microphone menu"
+        );
+    }
+
+    const MIC_CHEVRON: &str = "call-mic-menu";
+
+    fn focused(window: &mut VisualTestContext) -> Option<FocusHandle> {
+        window.update(|window, cx| window.focused(cx))
+    }
+
+    /// The `menuitem` node of the open menu with this accessible name. A
+    /// switch row is a `menuitemcheckbox`.
+    fn menu_item(window: &mut VisualTestContext, label: &str) -> Option<ElementSnapshot> {
+        window.update(|window, cx| {
+            window.render_frame(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| {
+                    matches!(item.role(), Some(Role::MenuItem | Role::MenuItemCheckBox))
+                        && item.label() == Some(label)
+                })
+        })
+    }
+
+    /// A disabled row is skipped by Enter, even after the pointer hovered
+    /// it: the menu stays open. A listen-only call shows "No microphone
+    /// found" as a disabled row.
+    #[gpui_kit::test]
+    fn mic_menu_enter_skips_a_hovered_disabled_row(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model.listen_only = true;
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        let mic = call_window.debug_bounds(MIC_CONTROLS).unwrap();
+        let chevron = point(mic.right() - px(8.), mic.center().y);
+        call_window.simulate_click(chevron, Default::default());
+        collect(&mut call_window, Some(MUSIC_MODE_ROW));
+        let hint = menu_item(
+            &mut call_window,
+            crate::views::call_view::NO_MICROPHONE_HINT,
+        )
+        .expect("the disabled microphone hint row is missing");
+        call_window.simulate_mouse_move(hint.bounds().center(), None, Default::default());
+        collect(&mut call_window, None);
+        call_window.simulate_keystrokes("enter");
+        collect(&mut call_window, None);
+        assert!(
+            call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
             "Enter on a disabled row closed the menu"
+        );
+    }
+
+    /// Switch rows tell assistive technology whether they are on, and
+    /// follow the live state while the menu is open.
+    #[gpui_kit::test]
+    fn share_menu_switch_rows_announce_their_state(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, _app) = open_share_menu(cx, true);
+        let sound = |window: &mut VisualTestContext| {
+            menu_item(window, "Include computer sound")
+                .expect("sound row missing")
+                .checked()
+        };
+        assert_eq!(sound(&mut call_window), Some(false));
+        let bounds = row(&mut call_window, SHARE_SOUND_ROW);
+        call_window.simulate_click(bounds.center(), Default::default());
+        collect(&mut call_window, None);
+        assert_eq!(
+            sound(&mut call_window),
+            Some(true),
+            "the row still reads off"
+        );
+        let standout =
+            menu_item(&mut call_window, "Show me over my content").expect("standout row missing");
+        assert_eq!(standout.checked(), Some(false));
+    }
+
+    /// Without a camera the standout switch reads off, as it shows.
+    #[gpui_kit::test]
+    fn share_menu_inactive_standout_announces_off(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = open_share_menu(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.call_share_standout = true;
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        let standout =
+            menu_item(&mut call_window, "Show me over my content").expect("standout row missing");
+        assert_eq!(standout.checked(), Some(false));
+    }
+
+    #[gpui_kit::test]
+    fn mic_menu_music_mode_announces_its_state(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, _app) = open_mic_menu_with(cx, true);
+        let music = menu_item(&mut call_window, "Music mode").expect("Music mode row missing");
+        assert_eq!(music.checked(), Some(true));
+    }
+
+    fn chevron_focused(window: &mut VisualTestContext) -> bool {
+        window.update(|window, cx| {
+            window.render_frame(cx);
+            window
+                .try_find(MIC_CHEVRON)
+                .and_then(|chevron| chevron.focused())
+                == Some(true)
+        })
+    }
+
+    /// Tabs to the microphone menu chevron and opens the menu with Space.
+    fn open_mic_menu_by_keyboard(window: &mut VisualTestContext) {
+        for _ in 0..40 {
+            if chevron_focused(window) {
+                break;
+            }
+            window.simulate_keystrokes("tab");
+            collect(window, None);
+        }
+        assert!(
+            chevron_focused(window),
+            "Tab never reached the menu chevron"
+        );
+        window.simulate_keystrokes("space");
+        collect(window, Some(MUSIC_MODE_ROW));
+    }
+
+    /// Moves the menu highlight down with the arrow keys onto `label`.
+    fn arrow_to(window: &mut VisualTestContext, label: &str) {
+        for _ in 0..20 {
+            let item = menu_item(window, label).unwrap_or_else(|| panic!("{label} row missing"));
+            if item.selected() == Some(true) {
+                return;
+            }
+            window.simulate_keystrokes("down");
+            collect(window, None);
+        }
+        panic!("the arrow keys never reached {label}");
+    }
+
+    /// Every switch row in the call menus is a custom element; its
+    /// `menuitem` node must still carry the row's label as accessible name.
+    fn assert_switch_rows_named(window: &mut VisualTestContext, labels: &[String]) {
+        for label in labels {
+            assert!(
+                menu_item(window, label).is_some(),
+                "the {label} switch row has no accessible name"
+            );
+        }
+    }
+
+    /// Clicks the call control with this element id.
+    fn click_control(window: &mut VisualTestContext, id: &'static str) {
+        let bounds = window.update(|window, cx| {
+            window.render_frame(cx);
+            window
+                .try_find(id)
+                .unwrap_or_else(|| panic!("{id} missing"))
+                .bounds()
+        });
+        window.simulate_click(bounds.center(), Default::default());
+        collect(window, None);
+    }
+
+    #[gpui_kit::test]
+    fn share_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        // Camera off: the standout row is inactive and shows its hint.
+        let (mut call_window, _app) = open_share_menu(cx, false);
+        assert_switch_rows_named(
+            &mut call_window,
+            &[
+                "Include computer sound".into(),
+                "Optimize for motion".into(),
+                "Show me over my content".into(),
+            ],
+        );
+    }
+
+    #[gpui_kit::test]
+    fn mic_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, _app) = open_mic_menu(cx);
+        assert_switch_rows_named(
+            &mut call_window,
+            &[gain_label(), noise_label(), "Music mode".into()],
+        );
+    }
+
+    /// The View menu sits in the More menu as a submenu.
+    #[gpui_kit::test]
+    fn view_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, _app) = mount_mic_call(cx, false);
+        click_control(&mut call_window, "call-more");
+        let view = menu_item(&mut call_window, "View").expect("View row missing");
+        call_window.simulate_mouse_move(view.bounds().center(), None, Default::default());
+        collect(&mut call_window, None);
+        call_window.simulate_click(view.bounds().center(), Default::default());
+        collect(&mut call_window, None);
+        assert_switch_rows_named(
+            &mut call_window,
+            &[
+                "Hide people without video".into(),
+                "Hide me".into(),
+                "Hide meeting timer".into(),
+                "Chat bubbles".into(),
+            ],
+        );
+    }
+
+    #[gpui_kit::test]
+    fn camera_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        use crate::i18n::tr;
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                if let Some(call) = state.call.as_mut() {
+                    call.model
+                        .apply(CallUpdate::Cameras(vec![calling::CameraDevice {
+                            key: "0".into(),
+                            name: "Guard Camera".into(),
+                        }]));
+                }
+                cx.notify();
+            })
+        });
+        collect(&mut call_window, None);
+        click_control(&mut call_window, "call-camera-menu");
+        assert_switch_rows_named(
+            &mut call_window,
+            &[
+                tr("calls.chrome.mirror_video"),
+                tr("calls.chrome.auto_framing"),
+                tr("calls.chrome.adjust_brightness"),
+                tr("calls.chrome.soft_focus"),
+            ],
+        );
+    }
+
+    /// A blocked noise switch gets no highlight under the pointer and reads
+    /// off; once Music mode goes off in the open menu, the same row lights
+    /// up again and reads on.
+    #[gpui_kit::test]
+    fn mic_menu_blocked_noise_switch_has_no_hover_highlight(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, _app) = open_mic_menu_with(cx, true);
+        let bounds = mic_row(&mut call_window, NOISE_ROW);
+        call_window.simulate_mouse_move(bounds.center(), None, Default::default());
+        collect(&mut call_window, None);
+        let noise = menu_item(&mut call_window, &noise_label()).expect("noise row missing");
+        assert_eq!(
+            noise.selected(),
+            Some(false),
+            "a blocked row lit up on hover"
+        );
+        assert_eq!(noise.checked(), Some(false), "a blocked switch reads on");
+        let music = mic_row(&mut call_window, MUSIC_MODE_ROW);
+        call_window.simulate_click(music.center(), Default::default());
+        collect(&mut call_window, None);
+        call_window.simulate_mouse_move(bounds.center(), None, Default::default());
+        collect(&mut call_window, None);
+        let noise = menu_item(&mut call_window, &noise_label()).expect("noise row missing");
+        assert_eq!(
+            noise.selected(),
+            Some(true),
+            "an active row did not light up"
+        );
+        assert_eq!(noise.checked(), Some(true));
+    }
+
+    /// Keyboard only: Tab to the chevron, Space opens the menu, the arrow
+    /// keys reach the noise switch and Enter flips it. The menu stays open
+    /// and keeps focus.
+    #[gpui_kit::test]
+    fn mic_menu_noise_switch_keyboard_toggle(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, false);
+        open_mic_menu_by_keyboard(&mut call_window);
+        let before = focused(&mut call_window);
+        arrow_to(&mut call_window, &noise_label());
+        call_window.simulate_keystrokes("enter");
+        collect(&mut call_window, None);
+        let mic = call_window.update(|_, cx| app.read(cx).call_mic);
+        assert!(!mic.noise_suppression);
+        assert!(
+            call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
+            "Enter on the noise switch closed the microphone menu"
+        );
+        assert!(
+            focused(&mut call_window) == before,
+            "the toggle moved focus out of the menu"
+        );
+    }
+
+    /// With Music mode on, the arrow keys still reach the blocked noise
+    /// switch; Enter on it does nothing and the menu stays.
+    #[gpui_kit::test]
+    fn mic_menu_keyboard_reaches_a_blocked_noise_switch(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, app) = mount_mic_call(cx, true);
+        open_mic_menu_by_keyboard(&mut call_window);
+        arrow_to(&mut call_window, &noise_label());
+        call_window.simulate_keystrokes("enter");
+        collect(&mut call_window, None);
+        let mic = call_window.update(|_, cx| app.read(cx).call_mic);
+        assert!(mic.noise_suppression);
+        assert!(
+            call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
+            "Enter on the blocked noise switch closed the microphone menu"
         );
     }
 }

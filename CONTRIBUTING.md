@@ -52,6 +52,10 @@ A PR that passes gets `status: needs review` and goes into the review queue. `ga
 
 Build setup is in the [README](README.md#quick-start), the Windows cross build in [docs/build-windows.md](docs/build-windows.md). The everyday commands (demo run, format, tests, UI check) are in [AGENTS.md](AGENTS.md#commands).
 
+## Translations
+
+App strings are `crates/app-base/locales/<code>.yml`. `en.yml` is the source. Copy it to a new code, translate the values, and leave the keys and `%{placeholders}` as they are. Keep each value on one line. A missing key stays English. Set `meta.native_name` to the language's own name (`Français`, not `French` and not `English`). Settings lists every language file compiled into the app, under that name, after the next build. German in this repository uses Swiss spelling (`ss`, never `ß`).
+
 ## Code
 
 - Small modules, full variable names (`request_id`, not `rid`).

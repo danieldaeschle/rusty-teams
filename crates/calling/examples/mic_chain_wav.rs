@@ -1,28 +1,28 @@
 //! Runs a 48 kHz mono 16-bit WAV through the mic chain and writes every stage next to it.
-//! Usage: cargo run -p calling --release --example mic_chain_wav -- <input.wav> <output-dir> [auto|low|off]
+//! Usage: cargo run -p calling --release --example mic_chain_wav -- <input.wav> <output-dir> [noise=on|off] [gain=on|off]
 
+use calling::MicSettings;
 use calling::audio::{ClipGenerator, FRAME_SAMPLES};
 use calling::mic_chain::MicChain;
 use calling::wav_dump::StageDumps;
-use calling::{MicSettings, NoiseSuppression};
 
 fn main() {
     let mut arguments = std::env::args().skip(1);
     let (Some(input), Some(output)) = (arguments.next(), arguments.next()) else {
-        eprintln!("usage: mic_chain_wav <input.wav> <output-dir> [auto|low|off]");
+        eprintln!("usage: mic_chain_wav <input.wav> <output-dir> [noise=on|off] [gain=on|off]");
         std::process::exit(2);
     };
-    let level = arguments
-        .next()
-        .and_then(|key| NoiseSuppression::from_key(&key))
-        .unwrap_or_default();
+    let mut settings = MicSettings::default();
+    for argument in arguments {
+        match argument.as_str() {
+            "noise=off" => settings.noise_suppression = false,
+            "gain=off" => settings.auto_gain = false,
+            _ => {}
+        }
+    }
     let bytes = std::fs::read(&input).expect("read input");
     let mut clip = ClipGenerator::from_wav(&bytes).expect("48 kHz mono 16-bit WAV");
     let frames = bytes.len().saturating_sub(44) / 2 / FRAME_SAMPLES;
-    let settings = MicSettings {
-        noise_suppression: level,
-        music_mode: false,
-    };
     let dumps = StageDumps::create(std::path::Path::new(&output)).expect("create output dir");
     let mut chain = MicChain::new(
         settings.apm_config(),

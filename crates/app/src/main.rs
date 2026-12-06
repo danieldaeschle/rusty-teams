@@ -153,6 +153,7 @@ fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
     #[cfg(windows)] sign_in_title: String,
+    #[cfg(not(windows))] store: &Arc<Store>,
 ) -> Arc<dyn session::Transport> {
     #[cfg(windows)]
     if endpoint.is_none() {
@@ -173,7 +174,7 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return linux_browser::start();
+        return linux_browser::start(store.clone());
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
@@ -344,7 +345,11 @@ fn main() {
             sign_in_title.clone(),
         );
         #[cfg(not(windows))]
-        let transport = transport(arguments.endpoint.as_deref(), arguments.database.as_deref());
+        let transport = transport(
+            arguments.endpoint.as_deref(),
+            arguments.database.as_deref(),
+            &store,
+        );
         let activity = user_activity::track(user_input.clone());
         let guest_tenant = orgs.active_guest().map(|org| org.id.clone());
         let mut backend_events = backend::start(

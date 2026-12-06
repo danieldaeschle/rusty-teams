@@ -4,9 +4,89 @@ pub struct StayAwake {
     request: Option<windows::Win32::Foundation::HANDLE>,
     #[cfg(not(windows))]
     inhibitor: Option<std::process::Child>,
+    #[cfg(target_os = "linux")]
+    _portal: Option<portal::Inhibitor>,
 }
 
 const REASON: &str = "Teams call in progress";
+
+/// GNOME dims and locks the screen despite a logind idle inhibitor; it follows the desktop portal.
+#[cfg(target_os = "linux")]
+mod portal {
+    use std::collections::HashMap;
+
+    use tokio::sync::oneshot;
+    use zbus::Connection;
+    use zbus::zvariant::{OwnedObjectPath, Value};
+
+    const SERVICE: &str = "org.freedesktop.portal.Desktop";
+    const PATH: &str = "/org/freedesktop/portal/desktop";
+    const INTERFACE: &str = "org.freedesktop.portal.Inhibit";
+    const SUSPEND: u32 = 4;
+    const IDLE: u32 = 8;
+
+    /// The portal drops the inhibitor when its bus connection closes, so a thread owns the connection.
+    pub struct Inhibitor {
+        _release: oneshot::Sender<()>,
+    }
+
+    pub fn acquire(reason: &str) -> Option<Inhibitor> {
+        let (release, released) = oneshot::channel();
+        let reason = reason.to_owned();
+        std::thread::Builder::new()
+            .name("portal-inhibit".into())
+            .spawn(move || hold(&reason, released))
+            .ok()?;
+        Some(Inhibitor { _release: release })
+    }
+
+    fn hold(reason: &str, released: oneshot::Receiver<()>) {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        runtime.block_on(async {
+            let mut released = released;
+            // A portal that never answers must not keep this thread alive after the call.
+            let inhibited = tokio::select! {
+                inhibited = inhibit(reason) => inhibited,
+                _ = &mut released => return,
+            };
+            let Some((connection, request)) = inhibited else {
+                return;
+            };
+            let _ = released.await;
+            let _ = connection
+                .call_method(
+                    Some(SERVICE),
+                    &request,
+                    Some("org.freedesktop.portal.Request"),
+                    "Close",
+                    &(),
+                )
+                .await;
+        });
+    }
+
+    async fn inhibit(reason: &str) -> Option<(Connection, OwnedObjectPath)> {
+        let connection = Connection::session().await.ok()?;
+        let options = HashMap::from([("reason", Value::from(reason))]);
+        let reply = connection
+            .call_method(
+                Some(SERVICE),
+                PATH,
+                Some(INTERFACE),
+                "Inhibit",
+                &("", IDLE | SUSPEND, options),
+            )
+            .await
+            .ok()?;
+        let request = reply.body().deserialize().ok()?;
+        Some((connection, request))
+    }
+}
 
 #[cfg(windows)]
 mod platform {
@@ -71,7 +151,11 @@ impl StayAwake {
             .stderr(std::process::Stdio::null())
             .spawn()
             .ok();
-        StayAwake { inhibitor }
+        StayAwake {
+            inhibitor,
+            #[cfg(target_os = "linux")]
+            _portal: portal::acquire(REASON),
+        }
     }
 
     pub fn holding(&self) -> bool {

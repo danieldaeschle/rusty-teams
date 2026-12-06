@@ -14,6 +14,9 @@ const RELAUNCH_WAIT: Duration = Duration::from_secs(5);
 const POLL_STEP: Duration = Duration::from_millis(100);
 const CHECK_WAIT: Duration = Duration::from_millis(250);
 const HIDE_POLL: Duration = Duration::from_millis(500);
+const META_EMAIL: &str = "me_email";
+#[cfg(target_os = "linux")]
+const META_USER_ID: &str = "me_user_id";
 const HIDE_STABLE_CHECKS: u32 = 4;
 /// A refusal sooner than this after a guest window signed in means the window did not help: leave instead.
 const GUEST_RENEW_GAP: Duration = Duration::from_secs(10 * 60);
@@ -413,7 +416,7 @@ fn endpoint(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-pub fn start() -> Arc<dyn session::Transport> {
+pub fn start(store: Arc<store::Store>) -> Arc<dyn session::Transport> {
     let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
     let browser = match browser::Config::detect() {
         Ok(config) => {
@@ -427,7 +430,24 @@ pub fn start() -> Arc<dyn session::Transport> {
         }
     };
     let endpoint = &endpoint(browser.config().port);
+    let meta = move |key: &str| {
+        store
+            .meta(key)
+            .ok()
+            .flatten()
+            .filter(|value| !value.is_empty())
+    };
+    browser.set_login_hint({
+        let meta = meta.clone();
+        move || meta(META_EMAIL)
+    });
     let _ = LINUX_BROWSER.set(browser.clone());
+    #[cfg(target_os = "linux")]
+    app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), move || {
+        meta(META_USER_ID)
+    }));
+    #[cfg(not(target_os = "linux"))]
+    let _ = meta;
     let (init_done_tx, init_done_rx) = watch::channel(false);
     let headless_notify = Arc::new(Notify::new());
     let supervisor_browser = browser.clone();
