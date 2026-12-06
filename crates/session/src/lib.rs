@@ -1,4 +1,5 @@
 mod app;
+mod approval;
 mod error;
 mod events;
 mod http;
@@ -16,6 +17,7 @@ mod transport;
 pub mod trusted_url;
 
 pub use app::{App, MCAS_SUFFIX, Target, find_app_tab, has_login_tab, is_login_url, is_mcas_url};
+pub use approval::ApprovalTransport;
 pub use error::{Error, Result};
 pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use native::ensure_crypto_provider;
