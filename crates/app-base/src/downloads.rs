@@ -8,23 +8,28 @@ const PART_SUFFIX: &str = ".part";
 const PART_OVERHEAD: usize = 1 + 6 + PART_SUFFIX.len();
 const MAX_NAME_BYTES: usize = 255;
 const MAX_EXTENSION_BYTES: usize = 32;
+const DEMO_DIRECTORY: &str = "rusty-teams-demo";
+const ASK_KEY: &str = "ask_where_to_save_files";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DownloadState {
     Saving(u8),
+    Saved(PathBuf),
     Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClickAction {
     Start,
+    Reveal(PathBuf),
     Ignore,
 }
 
 pub fn click_action(state: Option<&DownloadState>) -> ClickAction {
     match state {
         None | Some(DownloadState::Failed(_)) => ClickAction::Start,
+        Some(DownloadState::Saved(path)) => ClickAction::Reveal(path.clone()),
         Some(DownloadState::Saving(_)) => ClickAction::Ignore,
     }
 }
@@ -50,6 +55,12 @@ pub fn button_look(state: Option<&DownloadState>) -> ButtonLook {
             percent: Some(*percent),
             tooltip: "Saving".to_owned(),
             clickable: false,
+        },
+        Some(DownloadState::Saved(path)) => ButtonLook {
+            symbol: "folder_open",
+            percent: None,
+            tooltip: format!("Show in folder: {}", display_path(path, home_dir())),
+            clickable: true,
         },
         Some(DownloadState::Failed(reason)) => ButtonLook {
             symbol: "refresh",
@@ -127,17 +138,15 @@ impl Downloads {
         }
     }
 
-    /// Success clears the state: the button is a plain download button again.
-    pub fn finish(&mut self, key: &DownloadKey, outcome: Result<(), String>) {
+    pub fn finish(&mut self, key: &DownloadKey, outcome: Result<PathBuf, String>) {
         if !matches!(self.state(key), Some(DownloadState::Saving(_))) {
             return;
         }
-        match outcome {
-            Ok(()) => self.states.remove(key),
-            Err(reason) => self
-                .states
-                .insert(key.clone(), DownloadState::Failed(reason)),
+        let state = match outcome {
+            Ok(path) => DownloadState::Saved(path),
+            Err(reason) => DownloadState::Failed(reason),
         };
+        self.states.insert(key.clone(), state);
     }
 }
 
@@ -239,6 +248,51 @@ pub fn downloads_directory() -> PathBuf {
     )
 }
 
+/// Local setting, like Teams' "Always ask where to save files": off by default.
+pub fn load_ask_where(store: &store::Store) -> bool {
+    store.meta(ASK_KEY).ok().flatten().as_deref() == Some("1")
+}
+
+pub fn save_ask_where(store: &store::Store, ask: bool) {
+    if let Err(error) = store.set_meta(ASK_KEY, if ask { "1" } else { "0" }) {
+        log::warn!("saving {ASK_KEY} failed: {error}");
+    }
+}
+
+pub fn demo_directory() -> PathBuf {
+    std::env::temp_dir().join(DEMO_DIRECTORY)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevealTarget {
+    File(PathBuf),
+    Folder(PathBuf),
+}
+
+pub fn reveal_target(path: &Path, exists: bool, fallback_folder: PathBuf) -> RevealTarget {
+    if exists {
+        RevealTarget::File(path.to_path_buf())
+    } else {
+        RevealTarget::Folder(fallback_folder)
+    }
+}
+
+fn home_dir() -> Option<&'static Path> {
+    static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| directories::UserDirs::new().map(|d| d.home_dir().to_path_buf()))
+        .as_deref()
+}
+
+/// The path for a tooltip: the home folder shown as `~`, except on Windows, which has no such habit.
+pub fn display_path(path: &Path, home: Option<&Path>) -> String {
+    #[cfg(not(windows))]
+    if let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) {
+        return Path::new("~").join(rest).display().to_string();
+    }
+    let _ = home;
+    path.display().to_string()
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn explorer_select_argument(path: &Path) -> String {
     format!("/select,\"{}\"", path.display())
@@ -278,6 +332,7 @@ fn reveal_command(path: &Path) -> std::process::Command {
 pub struct PartFile {
     file: tempfile::NamedTempFile,
     target: PathBuf,
+    replace: bool,
 }
 
 /// The name the save dialog proposes: the first one in `directory` that is not taken.
@@ -291,8 +346,9 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
 
 impl PartFile {
     /// Writes a uniquely named `<target>.XXXXXX.part` next to `target` (same folder, so the rename
-    /// stays on one filesystem); `finish` renames it over `target` (the user confirmed any overwrite).
-    /// Dropping it unfinished deletes it.
+    /// stays on one filesystem). `finish` renames it over `target` only if `target` already existed
+    /// here (the user confirmed the overwrite); otherwise it claims a free name. Dropping it
+    /// unfinished deletes it.
     pub fn create_at(target: &Path) -> std::io::Result<Self> {
         let name = target
             .file_name()
@@ -301,15 +357,23 @@ impl PartFile {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
             _ => Path::new("."),
         };
+        std::fs::create_dir_all(directory)?;
         let mut prefix = name.to_owned();
         prefix.push(".");
-        let file = tempfile::Builder::new()
-            .prefix(&prefix)
-            .suffix(PART_SUFFIX)
-            .tempfile_in(directory)?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(&prefix).suffix(PART_SUFFIX).rand_bytes(6); // 6: see PART_OVERHEAD
+        // tempfile defaults to 0600; a download gets the usual 0666 minus the user's umask.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        let file = builder.tempfile_in(directory)?;
         Ok(PartFile {
             file,
             target: target.to_path_buf(),
+            // An existing target here means the user confirmed "replace" in the OS dialog.
+            replace: target.exists(),
         })
     }
 
@@ -317,16 +381,50 @@ impl PartFile {
         self.file.write_all(bytes)
     }
 
-    pub fn finish(mut self) -> std::io::Result<()> {
+    /// Returns the path actually written. A target that did not exist at `create_at` is claimed
+    /// with create_new, so a download that finished first is never overwritten: this one moves
+    /// to the next numbered name.
+    pub fn finish(mut self) -> std::io::Result<PathBuf> {
         self.file.flush()?;
-        self.file
-            .persist(&self.target)
-            .map_err(|error| error.error)?;
-        Ok(())
+        if self.replace {
+            self.file
+                .persist(&self.target)
+                .map_err(|error| error.error)?;
+            return Ok(self.target);
+        }
+        let file_name = self
+            .target
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        for number in 0usize.. {
+            let candidate = self
+                .target
+                .with_file_name(numbered_name(&file_name, number));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(_) => {
+                    return match self.file.persist(&candidate) {
+                        Ok(_) => Ok(candidate),
+                        Err(error) => {
+                            let _ = std::fs::remove_file(&candidate);
+                            Err(error.error)
+                        }
+                    };
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("the numbering never runs out")
     }
 }
 
-pub fn write_demo_file(target: &Path) -> std::io::Result<()> {
+pub fn write_demo_file(target: &Path) -> std::io::Result<PathBuf> {
     let mut part = PartFile::create_at(target)?;
     part.write(DEMO_CONTENT)?;
     part.finish()
@@ -431,7 +529,8 @@ mod tests {
     }
 
     #[test]
-    fn click_starts_or_waits_by_state() {
+    fn click_starts_reveals_or_waits_by_state() {
+        let path = PathBuf::from("/d/a.pdf");
         assert_eq!(click_action(None), ClickAction::Start);
         assert_eq!(
             click_action(Some(&DownloadState::Failed("x".into()))),
@@ -441,6 +540,10 @@ mod tests {
             click_action(Some(&DownloadState::Saving(5))),
             ClickAction::Ignore
         );
+        assert_eq!(
+            click_action(Some(&DownloadState::Saved(path.clone()))),
+            ClickAction::Reveal(path)
+        );
     }
 
     fn key(message: &str, url: &str) -> DownloadKey {
@@ -448,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn states_move_from_saving_to_cleared_or_failed() {
+    fn states_move_from_saving_to_saved_or_failed() {
         let mut downloads = Downloads::default();
         let key = key("m1", "u");
         assert!(downloads.begin(&key));
@@ -462,8 +565,11 @@ mod tests {
         );
         assert!(downloads.begin(&key));
         assert_eq!(downloads.state(&key), Some(&DownloadState::Saving(0)));
-        downloads.finish(&key, Ok(()));
-        assert_eq!(downloads.state(&key), None);
+        downloads.finish(&key, Ok(PathBuf::from("/d/a.pdf")));
+        assert_eq!(
+            downloads.state(&key),
+            Some(&DownloadState::Saved(PathBuf::from("/d/a.pdf")))
+        );
     }
 
     #[test]
@@ -471,14 +577,22 @@ mod tests {
         let mut downloads = Downloads::default();
         let key = key("m1", "u");
         downloads.set_progress(&key, 10);
-        downloads.finish(&key, Err("late".into()));
+        downloads.finish(&key, Ok(PathBuf::from("/x")));
         assert_eq!(downloads.state(&key), None);
         downloads.begin(&key);
-        downloads.finish(&key, Err("offline".into()));
+        downloads.finish(&key, Ok(PathBuf::from("/d/a.pdf")));
         downloads.set_progress(&key, 50);
-        downloads.finish(&key, Ok(()));
-        assert_eq!(
+        assert!(matches!(
             downloads.state(&key),
+            Some(DownloadState::Saved(_))
+        ));
+        let failed = self::key("m2", "u");
+        downloads.begin(&failed);
+        downloads.finish(&failed, Err("offline".into()));
+        downloads.set_progress(&failed, 50);
+        downloads.finish(&failed, Ok(PathBuf::from("/d/b.pdf")));
+        assert_eq!(
+            downloads.state(&failed),
             Some(&DownloadState::Failed("offline".into()))
         );
     }
@@ -504,6 +618,11 @@ mod tests {
         let saving = button_look(Some(&DownloadState::Saving(42)));
         assert_eq!(saving.percent, Some(42));
         assert!(!saving.clickable);
+        let saved = button_look(Some(&DownloadState::Saved(PathBuf::from("/a"))));
+        assert_eq!(
+            (saved.symbol, saved.tooltip.as_str()),
+            ("folder_open", "Show in folder: /a")
+        );
         let failed = button_look(Some(&DownloadState::Failed("HTTP 404".into())));
         assert_eq!(failed.symbol, "refresh");
         assert_eq!(failed.tooltip, "Save failed: HTTP 404. Click to retry");
@@ -518,9 +637,44 @@ mod tests {
         );
         assert_eq!(progress_fraction(None), None);
         assert_eq!(
-            progress_fraction(Some(&DownloadState::Failed("x".into()))),
+            progress_fraction(Some(&DownloadState::Saved(PathBuf::new()))),
             None
         );
+    }
+
+    #[test]
+    fn missing_file_falls_back_to_the_folder() {
+        let path = Path::new("/d/a.pdf");
+        assert_eq!(
+            reveal_target(path, true, PathBuf::from("/d")),
+            RevealTarget::File(path.to_path_buf())
+        );
+        assert_eq!(
+            reveal_target(path, false, PathBuf::from("/d")),
+            RevealTarget::Folder(PathBuf::from("/d"))
+        );
+    }
+
+    #[test]
+    fn asking_where_to_save_is_off_until_turned_on() {
+        let store = store::Store::open_in_memory().unwrap();
+        assert!(!load_ask_where(&store));
+        save_ask_where(&store, true);
+        assert!(load_ask_where(&store));
+        save_ask_where(&store, false);
+        assert!(!load_ask_where(&store));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn home_shows_as_a_tilde() {
+        let home = Some(Path::new("/home/me"));
+        assert_eq!(
+            display_path(Path::new("/home/me/Downloads/a.pdf"), home),
+            "~/Downloads/a.pdf"
+        );
+        assert_eq!(display_path(Path::new("/srv/a.pdf"), home), "/srv/a.pdf");
+        assert_eq!(display_path(Path::new("/srv/a.pdf"), None), "/srv/a.pdf");
     }
 
     #[test]
@@ -538,9 +692,18 @@ mod tests {
         let mut part = PartFile::create_at(&target).unwrap();
         part.write(b"hi").unwrap();
         assert_eq!(part_files(directory.path()), 1);
-        part.finish().unwrap();
+        assert_eq!(part.finish().unwrap(), target);
         assert_eq!(std::fs::read(&target).unwrap(), b"hi");
         assert_eq!(part_files(directory.path()), 0);
+    }
+
+    #[test]
+    fn a_missing_download_folder_is_created() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("Downloads").join("a.txt");
+        let mut part = PartFile::create_at(&target).unwrap();
+        part.write(b"hi").unwrap();
+        assert_eq!(part.finish().unwrap(), target);
     }
 
     fn part_files(directory: &Path) -> usize {
@@ -567,11 +730,15 @@ mod tests {
         let mut second = PartFile::create_at(&target).unwrap();
         first.write(b"first").unwrap();
         second.write(b"second").unwrap();
-        first.finish().unwrap();
-        second.finish().unwrap();
-        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+        let first_path = first.finish().unwrap();
+        let second_path = second.finish().unwrap();
+        let numbered = directory.path().join("a (1).txt");
+        assert_eq!(first_path, target);
+        assert_eq!(second_path, numbered);
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        assert_eq!(std::fs::read(&numbered).unwrap(), b"second");
         assert_eq!(std::fs::read(&theirs).unwrap(), b"mine");
-        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 3);
     }
 
     #[test]
@@ -587,13 +754,22 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_download_claims_no_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut part = PartFile::create_at(&directory.path().join("a.txt")).unwrap();
+        part.write(b"hi").unwrap();
+        drop(part);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
     fn finishing_replaces_the_file_the_user_chose() {
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("a.txt");
         std::fs::write(&target, b"old").unwrap();
         let mut part = PartFile::create_at(&target).unwrap();
         part.write(b"new").unwrap();
-        part.finish().unwrap();
+        assert_eq!(part.finish().unwrap(), target);
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }

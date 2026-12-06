@@ -70,7 +70,7 @@ impl Default for RecapState {
 
 enum SaveEvent {
     Progress(u8),
-    Finished(Result<(), String>),
+    Finished(Result<PathBuf, String>),
 }
 
 impl ConversationView {
@@ -612,9 +612,11 @@ impl ConversationView {
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<SaveEvent>();
         if demo {
             let outcome = std::fs::write(&target, demo_recap::DEMO_FILE_BYTES)
-                .map(|_| ())
+                .map(|_| target)
                 .map_err(|error| short_error(&error));
-            settle(&mut self.recap.downloads, download, outcome);
+            self.recap
+                .downloads
+                .insert(download, finished_state(outcome));
             return;
         }
         let (Some(engine), Some(details)) = (engine, details) else {
@@ -639,7 +641,9 @@ impl ConversationView {
                                     .insert(download, DownloadState::Saving(percent));
                             }
                             SaveEvent::Finished(outcome) => {
-                                settle(&mut this.recap.downloads, download, outcome);
+                                this.recap
+                                    .downloads
+                                    .insert(download, finished_state(outcome));
                             }
                         }
                     }
@@ -654,16 +658,11 @@ impl ConversationView {
     }
 }
 
-/// Success clears the state, like file cards: the button is a plain download button again.
-fn settle(
-    downloads: &mut HashMap<RecapDownload, DownloadState>,
-    download: RecapDownload,
-    outcome: Result<(), String>,
-) {
+fn finished_state(outcome: Result<PathBuf, String>) -> DownloadState {
     match outcome {
-        Ok(_) => downloads.remove(&download),
-        Err(reason) => downloads.insert(download, DownloadState::Failed(reason)),
-    };
+        Ok(path) => DownloadState::Saved(path),
+        Err(reason) => DownloadState::Failed(reason),
+    }
 }
 
 async fn save_download(
@@ -673,7 +672,7 @@ async fn save_download(
     details: &RecordingDetails,
     target: PathBuf,
     events: &tokio::sync::mpsc::UnboundedSender<SaveEvent>,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     match download {
         RecapDownload::Transcript(format) => {
             let bytes = Recap::new(engine.remote().session())
@@ -701,7 +700,7 @@ async fn save_download(
             }
         }
     }
-    Ok(())
+    Ok(target)
 }
 
 /// Expiry from the last open, so the recording lines have their final text in the first frame.

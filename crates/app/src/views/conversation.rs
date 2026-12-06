@@ -73,7 +73,7 @@ use crate::backend::Engine;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::demo_library::DemoLibrary;
-use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile};
+use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
 use crate::emoji;
 use crate::i18n::tr;
 use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of};
@@ -460,7 +460,7 @@ fn shown_in_view(mode: &ViewMode, record: &store::OutboxRecord) -> bool {
 
 enum DownloadEvent {
     Progress(u8),
-    Finished(Result<(), String>),
+    Finished(Result<PathBuf, String>),
 }
 
 async fn save_file(
@@ -469,7 +469,7 @@ async fn save_file(
     target: &Path,
     source: &DownloadSource,
     events: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let mut part = PartFile::create_at(target).map_err(|error| short_error(&error))?;
     let write = |bytes: &[u8]| part.write(bytes);
     let progress = |percent| {
@@ -577,9 +577,31 @@ impl ConversationView {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
         match downloads::click_action(self.downloads.state(&key)) {
             ClickAction::Ignore => {}
+            ClickAction::Reveal(path) => {
+                let folder = path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(downloads::downloads_directory);
+                match downloads::reveal_target(&path, path.exists(), folder) {
+                    RevealTarget::File(path) => downloads::reveal_in_file_manager(&path),
+                    RevealTarget::Folder(folder) => cx.open_with_system(&folder),
+                }
+            }
             ClickAction::Start => {
-                let directory = downloads::downloads_directory();
+                let (demo, ask) = {
+                    let state = self.app.read(cx);
+                    (state.mode.demo, downloads::load_ask_where(&state.store))
+                };
+                let directory = if demo {
+                    downloads::demo_directory()
+                } else {
+                    downloads::downloads_directory()
+                };
                 let name = downloads::free_name(&directory, &card.name);
+                if !ask {
+                    self.start_download(key, card, source, directory.join(name), cx);
+                    return;
+                }
                 let receiver = cx.prompt_for_new_path(&directory, Some(&name));
                 cx.spawn(async move |this, cx| {
                     if let Ok(Ok(Some(target))) = receiver.await {

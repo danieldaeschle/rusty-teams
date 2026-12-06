@@ -85,6 +85,7 @@ pub struct MessagesView<'a> {
 pub fn download_label(state: Option<&DownloadState>) -> Option<String> {
     match state? {
         DownloadState::Saving(percent) => Some(percent_label(*percent)),
+        DownloadState::Saved(_) => Some("Saved".to_owned()),
         DownloadState::Failed(_) => Some("Failed, click to retry".to_owned()),
     }
 }
