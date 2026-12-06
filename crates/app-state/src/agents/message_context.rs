@@ -210,6 +210,7 @@ mod tests {
             id: "19:chat".to_owned(),
             kind: "chat".to_owned(),
             title: "Ops".to_owned(),
+            picture: None,
             member_summary: String::new(),
             last_message_at: None,
             preview_at: None,

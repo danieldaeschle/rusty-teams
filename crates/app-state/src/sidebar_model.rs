@@ -808,6 +808,13 @@ mod tests {
     }
 
     #[test]
+    fn a_group_chat_without_a_picture_keeps_the_member_faces() {
+        let group = chat("g", GROUP_KIND, false);
+        assert_eq!(group.picture, None);
+        assert!(matches!(avatar_for(&group, None), AvatarSpec::Pair(..)));
+    }
+
+    #[test]
     fn next_chat_is_the_following_row_then_the_previous_one() {
         let chats = [
             chat("a", "group", false),

@@ -55,6 +55,8 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         id: chat.id.clone(),
         kind: chat.chat_type.clone(),
         title: chat.title(my_user_id),
+        // A chat picture is a thread property of the consumer chat service; Graph has none.
+        picture: None,
         member_summary: others
             .iter()
             .map(|member| member.name())

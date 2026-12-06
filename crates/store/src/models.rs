@@ -26,6 +26,8 @@ pub struct ChatRecord {
     pub id: String,
     pub kind: String,
     pub title: String,
+    /// The chat's own picture (`picture` thread property), for a group chat that sets one.
+    pub picture: Option<String>,
     pub member_summary: String,
     pub last_message_at: Option<DateTime<Utc>>,
     pub preview_at: Option<DateTime<Utc>>,
