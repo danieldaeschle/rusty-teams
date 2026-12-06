@@ -75,6 +75,8 @@ struct Arguments {
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
     refused_org: Option<String>,
+    chrome_approval: bool,
+    chrome_user_data: Option<PathBuf>,
 }
 
 fn parse_arguments() -> Arguments {
@@ -108,6 +110,14 @@ fn parse_arguments() -> Arguments {
             }
             "--database" => arguments.database = input.next().map(PathBuf::from),
             "--endpoint" => arguments.endpoint = input.next(),
+            "--chrome-approval" => arguments.chrome_approval = true,
+            "--chrome-user-data" => match input.next() {
+                Some(dir) => arguments.chrome_user_data = Some(PathBuf::from(dir)),
+                None => {
+                    eprintln!("--chrome-user-data requires a directory");
+                    std::process::exit(2);
+                }
+            },
             "--open" => {
                 arguments.open_target = input
                     .next()
@@ -127,6 +137,18 @@ fn parse_arguments() -> Arguments {
             _ => {}
         }
     }
+    if arguments.chrome_approval {
+        if arguments.endpoint.is_some() {
+            eprintln!("--chrome-approval cannot be combined with --endpoint");
+            std::process::exit(2);
+        }
+        if arguments.demo {
+            eprintln!("--chrome-approval has no effect with --demo");
+        }
+    } else if arguments.chrome_user_data.is_some() {
+        eprintln!("--chrome-user-data requires --chrome-approval");
+        std::process::exit(2);
+    }
     arguments
 }
 
@@ -141,9 +163,16 @@ fn data_path(name: &str) -> PathBuf {
 fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
+    chrome_approval: bool,
+    chrome_user_data: Option<&std::path::Path>,
     #[cfg(windows)] sign_in_title: String,
     #[cfg(not(windows))] store: &Arc<Store>,
 ) -> Arc<dyn session::Transport> {
+    if chrome_approval {
+        return Arc::new(session::ApprovalTransport::new(
+            chrome_user_data.map(std::path::Path::to_path_buf),
+        ));
+    }
     #[cfg(windows)]
     if endpoint.is_none() {
         let user_data_folder = match database.and_then(std::path::Path::parent) {
@@ -314,12 +343,16 @@ fn main() {
         let transport = transport(
             arguments.endpoint.as_deref(),
             arguments.database.as_deref(),
+            arguments.chrome_approval,
+            arguments.chrome_user_data.as_deref(),
             sign_in_title.clone(),
         );
         #[cfg(not(windows))]
         let transport = transport(
             arguments.endpoint.as_deref(),
             arguments.database.as_deref(),
+            arguments.chrome_approval,
+            arguments.chrome_user_data.as_deref(),
             &store,
         );
         let activity = user_activity::track(user_input.clone());
