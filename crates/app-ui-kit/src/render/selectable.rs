@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::base::{
@@ -65,7 +64,7 @@ pub struct SelectableRichText {
     styled_text: StyledText,
     links: Vec<(Range<usize>, String)>,
     pills: Vec<Pill>,
-    inline_images: Vec<(Range<usize>, PathBuf)>,
+    inline_images: Vec<(Range<usize>, Resource)>,
     emoji_glyphs: Vec<Range<usize>>,
 }
 
@@ -92,7 +91,8 @@ impl SelectableRichText {
         self
     }
 
-    pub fn inline_images(mut self, images: Vec<(Range<usize>, PathBuf)>) -> Self {
+    /// Pictures drawn over their text range: Teams' downloaded pictures and bundled ones.
+    pub fn inline_images(mut self, images: Vec<(Range<usize>, Resource)>) -> Self {
         self.inline_images = images;
         self
     }
@@ -118,16 +118,18 @@ impl SelectableRichText {
     }
 }
 
+/// Paints each picture that has loaded and answers the ranges it covered.
 fn paint_inline_images(
-    images: &[(Range<usize>, PathBuf)],
+    images: &[(Range<usize>, Resource)],
     text: &str,
     layout: &TextLayout,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Vec<Range<usize>> {
+    let mut painted = Vec::new();
     let line_height = layout.line_height();
     let left = layout.bounds().left();
-    for (range, path) in images {
+    for (range, resource) in images {
         let Some(line) = pill_lines(text, range.clone(), left, |index| {
             layout.position_for_index(index)
         })
@@ -135,9 +137,7 @@ fn paint_inline_images(
         .next() else {
             continue;
         };
-        let Some(Ok(image)) =
-            window.use_asset::<ImgResourceLoader>(&Resource::Path(path.clone().into()), cx)
-        else {
+        let Some(Ok(image)) = window.use_asset::<ImgResourceLoader>(resource, cx) else {
             continue;
         };
         let side = line_height.min(px(INLINE_IMAGE_SIZE));
@@ -152,7 +152,9 @@ fn paint_inline_images(
             0,
             false,
         );
+        painted.push(range.clone());
     }
+    painted
 }
 
 /// How much larger an emoji glyph is drawn so one emoji is as wide as an inline image, from
@@ -455,9 +457,16 @@ impl Element for SelectableRichText {
             window,
             cx,
         );
-        paint_inline_images(&self.inline_images, &self.text, &layout, window, cx);
+        let pictured = paint_inline_images(&self.inline_images, &self.text, &layout, window, cx);
+        // An emoji with a bundled picture is drawn from the font only until the picture loads.
+        let glyphs: Vec<_> = self
+            .emoji_glyphs
+            .iter()
+            .filter(|range| !pictured.contains(range))
+            .cloned()
+            .collect();
         paint_emoji_glyphs(
-            &self.emoji_glyphs,
+            &glyphs,
             &SharedString::from(app_base::theme::EMOJI_FONT_FAMILY),
             &self.text,
             &layout,

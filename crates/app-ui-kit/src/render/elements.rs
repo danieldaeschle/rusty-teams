@@ -9,6 +9,7 @@ use super::hooks::jump_to_quoted;
 use super::selectable::{Pill, SelectableRichText};
 use super::syntax::{self, Token};
 use crate::widgets::symbol;
+use app_base::emoji::fluent;
 use app_base::theme;
 
 const LIST_GAP: f32 = 2.;
@@ -485,6 +486,8 @@ pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     if !text.is_ascii() {
         let glyphs: Vec<_> = text
             .grapheme_indices(true)
+            // A lone digit, # or * is text: the keycaps that start with one are found above.
+            .filter(|(_, grapheme)| !grapheme.starts_with(|first: char| first.is_ascii()))
             .filter(|(_, grapheme)| {
                 is_flag(grapheme)
                     || (grapheme
@@ -494,7 +497,6 @@ pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
                         && app_base::emoticons::shows_as_emoji(grapheme))
             })
             .map(|(start, grapheme)| start..start + grapheme.len())
-            .filter(|range| !ranges.iter().any(|keycap| keycap.start == range.start))
             .collect();
         ranges.extend(glyphs);
     }
@@ -627,10 +629,20 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
         )
         .collect();
     font_overrides.sort_by_key(|(range, _)| range.start);
+    // Teams' own pictures, then Fluent Emoji 3D for the emoji drawn as glyphs that have one.
     let inline_images: Vec<_> = inline
         .emoji()
         .into_iter()
-        .filter_map(|(range, url)| Some((range, super::hooks::inline_image(&url, cx)?)))
+        .filter_map(|(range, url)| {
+            Some((
+                range,
+                Resource::Path(super::hooks::inline_image(&url, cx)?.into()),
+            ))
+        })
+        .chain(glyphs.iter().filter_map(|range| {
+            let path = fluent::picture_path(&inline.text[range.clone()])?;
+            Some((range.clone(), Resource::Embedded(path.into())))
+        }))
         .collect();
     // A placeholder is hidden under its image; an emoji glyph only once its image is there to
     // cover it, so it still shows while the image loads or when it cannot. One highlight per
@@ -882,6 +894,16 @@ mod tests {
         MIN_CONTRAST, contrast, emoji_glyph_ranges, hide_ranges, keycap_ranges, readable,
         split_highlights,
     };
+
+    #[test]
+    fn digits_beside_emoji_stay_text() {
+        let text = "3D \u{1f600} #1 *2 1\u{fe0f}\u{20e3} #\u{20e3}";
+        let glyphs: Vec<_> = emoji_glyph_ranges(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(glyphs, ["\u{1f600}", "1\u{fe0f}\u{20e3}", "#\u{20e3}"]);
+    }
 
     #[test]
     fn emoji_drawn_again_are_hidden_in_the_text_and_nothing_else() {
