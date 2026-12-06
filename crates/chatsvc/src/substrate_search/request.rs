@@ -273,7 +273,6 @@ fn people_filter() -> Value {
                 "ImplicitContact",
                 "ChatImplicitContact",
                 "OrganizationContact",
-                "EDUser",
                 "Unknown",
             ],
         ),
@@ -314,7 +313,6 @@ mod tests {
             .iter()
             .map(|term| term["Term"]["PeopleSubtype"].as_str().unwrap())
             .collect();
-        assert!(names.contains(&"EDUser"));
         assert!(names.contains(&"ChatImplicitContact"));
         assert!(names.contains(&"ImplicitContact"));
         assert!(names.contains(&"OrganizationContact"));

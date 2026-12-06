@@ -6,7 +6,7 @@ use cpal::{Device, SampleFormat, Stream, StreamConfig};
 use crate::capture::Capture;
 use crate::devices::DeviceChoice;
 use crate::error::{Error, Result};
-use crate::pcm::{MonoResampler, SampleQueue};
+use crate::pcm::{Downmix, MonoResampler, SampleQueue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopbackKind {
@@ -76,6 +76,7 @@ pub fn start_microphone(
     choice: &DeviceChoice,
     label: Option<&str>,
     queue: SampleQueue,
+    downmix: Downmix,
 ) -> Result<MicrophoneStart> {
     match crate::mic_windows::start_communications_microphone(choice, queue.clone()) {
         Ok((capture, name, effects)) => {
@@ -93,7 +94,7 @@ pub fn start_microphone(
             })
         }
         Err(error) => {
-            let (capture, name) = start_cpal_microphone(choice, label, queue)?;
+            let (capture, name) = start_cpal_microphone(choice, label, queue, downmix)?;
             Ok(MicrophoneStart {
                 capture,
                 source: format!("cpal ({name}), wasapi communications failed: {error}"),
@@ -107,8 +108,9 @@ pub fn start_microphone(
     choice: &DeviceChoice,
     label: Option<&str>,
     queue: SampleQueue,
+    downmix: Downmix,
 ) -> Result<MicrophoneStart> {
-    let (capture, name) = start_cpal_microphone(choice, label, queue)?;
+    let (capture, name) = start_cpal_microphone(choice, label, queue, downmix)?;
     Ok(MicrophoneStart {
         capture,
         source: format!("cpal ({name})"),
@@ -119,6 +121,7 @@ fn start_cpal_microphone(
     choice: &DeviceChoice,
     label: Option<&str>,
     queue: SampleQueue,
+    downmix: Downmix,
 ) -> Result<(Capture, String)> {
     let device = match choice {
         DeviceChoice::SystemDefault => cpal::default_host()
@@ -137,7 +140,13 @@ fn start_cpal_microphone(
     let config = device
         .default_input_config()
         .map_err(|error| audio_error("microphone format", error))?;
-    let capture = start_cpal_input(device, config.sample_format(), config.config(), queue)?;
+    let capture = start_cpal_input(
+        device,
+        config.sample_format(),
+        config.config(),
+        queue,
+        downmix,
+    )?;
     Ok((capture, name))
 }
 
@@ -170,7 +179,13 @@ fn start_endpoint_loopback(queue: SampleQueue) -> Result<Capture> {
     let config = device
         .default_output_config()
         .map_err(|error| audio_error("output format", error))?;
-    start_cpal_input(device, config.sample_format(), config.config(), queue)
+    start_cpal_input(
+        device,
+        config.sample_format(),
+        config.config(),
+        queue,
+        Downmix::Average,
+    )
 }
 
 #[cfg(not(windows))]
@@ -241,10 +256,11 @@ fn start_cpal_input(
     format: SampleFormat,
     config: StreamConfig,
     queue: SampleQueue,
+    downmix: Downmix,
 ) -> Result<Capture> {
     let (ready_sender, ready) = mpsc::channel::<Result<()>>();
     let capture = Capture::spawn_thread("sound-input", move |stop| {
-        match build_stream(&device, format, &config, queue) {
+        match build_stream(&device, format, &config, queue, downmix) {
             Ok(stream) => {
                 let started = stream.play().map_err(|error| audio_error("start", error));
                 let _ = ready_sender.send(started);
@@ -269,9 +285,10 @@ fn build_stream(
     format: SampleFormat,
     config: &StreamConfig,
     queue: SampleQueue,
+    downmix: Downmix,
 ) -> Result<Stream> {
     let channels = usize::from(config.channels);
-    let mut resampler = MonoResampler::new(config.sample_rate);
+    let mut resampler = MonoResampler::new(config.sample_rate, downmix);
     let mut converted = Vec::new();
     let failed = |_error| {};
     match format {

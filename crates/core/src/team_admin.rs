@@ -46,7 +46,7 @@ impl<R: Remote> SyncEngine<R> {
             .team_thread_id(team_id)?
             .ok_or_else(|| Error::UnknownConversation(team_id.to_owned()))?;
         let object_id = self.my_user_id().await?;
-        let tenant_id = self.my_tenant_id_from_any_chat().await?;
+        let tenant_id = self.my_tenant_id().await?;
         let source = self.folder_source()?;
         let created = source
             .create_channel(
@@ -166,10 +166,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn mailbox_ids(&self) -> Result<(String, String)> {
-        Ok((
-            self.my_user_id().await?,
-            self.my_tenant_id_from_any_chat().await?,
-        ))
+        Ok((self.my_user_id().await?, self.my_tenant_id().await?))
     }
 }
 

@@ -142,7 +142,11 @@ const MIGRATIONS: &[Migration] = &[
         after: None,
     },
     Migration {
-        script: include_str!("migrations/0034_chat_picture.sql"),
+        script: include_str!("migrations/0034_agent_proposal_subject.sql"),
+        after: None,
+    },
+    Migration {
+        script: include_str!("migrations/0035_chat_picture.sql"),
         after: None,
     },
 ];

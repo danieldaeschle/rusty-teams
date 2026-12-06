@@ -29,6 +29,13 @@ pub(super) fn gathering_settled(complete: bool, since_udp_relay: Option<Duration
 }
 
 impl Gathered {
+    pub(super) fn restart(&self, peer: &PeerConnection) {
+        self.candidates.lock().expect("candidates lock").clear();
+        *self.relay_seen_at.lock().expect("relay time lock") = None;
+        self.complete.store(false, Ordering::SeqCst);
+        peer.restart_ice();
+    }
+
     pub(super) fn settled(&self) -> bool {
         let since_udp_relay = self
             .relay_seen_at
@@ -86,6 +93,7 @@ pub(super) enum AnswerVideo<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Change {
+    IceRestart,
     Hold(bool),
     Camera(bool),
     Share(bool),

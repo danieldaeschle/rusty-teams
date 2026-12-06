@@ -60,10 +60,10 @@ impl<R: Remote> SyncEngine<R> {
         locked(&self.chat_apps).get(conversation_id).cloned()
     }
 
-    pub async fn dialog_identity(&self, conversation_id: &str) -> Result<DialogIdentity> {
+    pub async fn dialog_identity(&self) -> Result<DialogIdentity> {
         let user_id = self.my_user_id().await?;
         self.ensure_display_name().await?;
-        let tenant_id = self.my_tenant_id(conversation_id).await?;
+        let tenant_id = self.my_tenant_id().await?;
         Ok(DialogIdentity {
             user_id,
             display_name: self.me().map(|me| me.display_name).unwrap_or_default(),
