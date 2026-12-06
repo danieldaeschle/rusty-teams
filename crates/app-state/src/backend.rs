@@ -155,7 +155,7 @@ fn refresh_refused(error: &teams_core::Error) -> bool {
 }
 
 fn image_directory() -> Option<std::path::PathBuf> {
-    directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(IMAGE_DIRECTORY))
 }
 

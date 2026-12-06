@@ -13,8 +13,7 @@ const SOUND_DIRECTORY: &str = "sounds";
 const PARTIAL_SUFFIX: &str = ".partial";
 
 pub fn cache_directory() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)
-        .map(|directories| directories.cache_dir().join(SOUND_DIRECTORY))
+    store::account::project_dirs().map(|directories| directories.cache_dir().join(SOUND_DIRECTORY))
 }
 
 pub fn is_mp3(bytes: &[u8]) -> bool {

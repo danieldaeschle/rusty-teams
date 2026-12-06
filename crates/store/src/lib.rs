@@ -1,3 +1,4 @@
+pub mod account;
 mod activity;
 mod attachment_images;
 mod avatars;

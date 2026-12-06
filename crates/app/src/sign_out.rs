@@ -270,7 +270,7 @@ fn remove_caldav_passwords(targets: &[PathBuf]) {
 /// marker of the old tenant.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles() -> Vec<PathBuf> {
-    let Ok(config) = browser::Config::detect() else {
+    let Some(config) = crate::linux_browser::account_browser_config() else {
         return Vec::new();
     };
     let Some(parent) = config.mode_file.parent() else {
@@ -283,9 +283,10 @@ fn browser_profiles() -> Vec<PathBuf> {
 fn profile_paths(parent: &Path) -> Vec<PathBuf> {
     [browser::PROFILE_NAME, browser::FIREFOX_PROFILE_NAME]
         .into_iter()
+        .map(|name| store::account::scoped(name).into_owned())
         .flat_map(|name| {
             [
-                parent.join(name),
+                parent.join(&name),
                 parent.join(format!("{name}.mode")),
                 parent.join(format!("{name}.mcas")),
             ]
@@ -298,7 +299,7 @@ fn profile_paths(parent: &Path) -> Vec<PathBuf> {
 /// and killed when it does not close.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn stop_sign_in_browser() -> Result<(), String> {
-    let Ok(config) = browser::Config::detect() else {
+    let Some(config) = crate::linux_browser::account_browser_config() else {
         return Ok(());
     };
     let launcher = std::sync::Arc::new(browser::SystemLauncher::new(config.clone()));

@@ -3,6 +3,8 @@ use std::path::Path;
 
 pub const AUTOSTART_FLAG: &str = "--autostart";
 const BACKGROUND_META_KEY: &str = "startup.open_in_background";
+#[cfg(any(not(windows), test))]
+const ENTRY_ID: &str = "rusty-teams";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StartupSettings {
@@ -13,7 +15,7 @@ pub struct StartupSettings {
 impl StartupSettings {
     pub fn load(store: &store::Store, read_system: bool) -> StartupSettings {
         StartupSettings {
-            auto_start: read_system && is_enabled(crate::APP_NAME),
+            auto_start: read_system && is_enabled(&crate::app_name()),
             open_in_background: store.meta(BACKGROUND_META_KEY).ok().flatten().as_deref()
                 == Some("1"),
         }
@@ -32,7 +34,15 @@ impl StartupSettings {
 }
 
 pub fn launch_command(executable: &Path) -> String {
-    format!("\"{}\" {AUTOSTART_FLAG}", executable.display())
+    command_with(executable, &store::account::arguments())
+}
+
+fn command_with(executable: &Path, account: &[String]) -> String {
+    let account: String = account
+        .iter()
+        .map(|argument| format!(" {argument}"))
+        .collect();
+    format!("\"{}\"{account} {AUTOSTART_FLAG}", executable.display())
 }
 
 pub fn desktop_entry(name: &str, executable: &Path) -> String {
@@ -49,19 +59,27 @@ pub fn launched_by_autostart(arguments: impl IntoIterator<Item = String>) -> boo
 }
 
 #[cfg(not(windows))]
-fn entry_path(name: &str) -> Option<std::path::PathBuf> {
-    let file_name = format!("{}.desktop", name.to_lowercase().replace(' ', "-"));
-    directories::BaseDirs::new().map(|base| base.config_dir().join("autostart").join(file_name))
+fn entry_path() -> Option<std::path::PathBuf> {
+    directories::BaseDirs::new().map(|base| {
+        base.config_dir()
+            .join("autostart")
+            .join(entry_file_name(store::account::current()))
+    })
+}
+
+#[cfg(any(not(windows), test))]
+fn entry_file_name(account: Option<&str>) -> String {
+    format!("{}.desktop", store::account::scoped_for(ENTRY_ID, account))
 }
 
 #[cfg(not(windows))]
-pub fn is_enabled(name: &str) -> bool {
-    entry_path(name).is_some_and(|path| path.is_file())
+pub fn is_enabled(_name: &str) -> bool {
+    entry_path().is_some_and(|path| path.is_file())
 }
 
 #[cfg(not(windows))]
 pub fn set_enabled(name: &str, enabled: bool) -> io::Result<()> {
-    let path = entry_path(name).ok_or_else(|| io::Error::other("no config directory"))?;
+    let path = entry_path().ok_or_else(|| io::Error::other("no config directory"))?;
     if !enabled {
         return match std::fs::remove_file(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -143,7 +161,8 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        AUTOSTART_FLAG, StartupSettings, desktop_entry, launch_command, launched_by_autostart,
+        AUTOSTART_FLAG, StartupSettings, command_with, desktop_entry, entry_file_name,
+        launch_command, launched_by_autostart,
     };
 
     #[test]
@@ -179,6 +198,17 @@ mod tests {
         assert!(entry.starts_with("[Desktop Entry]\n"));
         assert!(entry.contains(&format!("Exec=\"/opt/teams\" {AUTOSTART_FLAG}\n")));
         assert!(entry.contains("Name=Rusty Teams\n"));
+    }
+
+    #[test]
+    fn an_account_starts_itself_and_has_its_own_entry() {
+        let account = ["--account".to_owned(), "work".to_owned()];
+        assert_eq!(
+            command_with(Path::new("/opt/teams"), &account),
+            format!("\"/opt/teams\" --account work {AUTOSTART_FLAG}")
+        );
+        assert_eq!(entry_file_name(None), "rusty-teams.desktop");
+        assert_eq!(entry_file_name(Some("work")), "rusty-teams-work.desktop");
     }
 
     #[test]

@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use directories::ProjectDirs;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{Error, Result};
@@ -29,7 +28,7 @@ fn report_slow_lock(message: String) {
 }
 
 pub fn default_database_path() -> Result<PathBuf> {
-    let directories = ProjectDirs::from("", "", DATA_DIR_NAME).ok_or(Error::NoDataDirectory)?;
+    let directories = crate::account::project_dirs().ok_or(Error::NoDataDirectory)?;
     Ok(directories.data_dir().join(DATABASE_FILE))
 }
 

@@ -9,7 +9,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use app_base::APP_NAME;
 use app_base::ui_locale::{tr, tr_with};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -343,7 +342,8 @@ fn ask(state: Entity<AppState>, window: Option<AnyWindowHandle>, cx: &mut App) {
 
 fn build_dialog(dialog: Dialog, state: Entity<AppState>, prompt: Prompt, cx: &App) -> Dialog {
     let app_icon = crate::active_appearance::current(cx).app_icon;
-    let app = [("app", APP_NAME)];
+    let name = app_base::app_name();
+    let app = [("app", name.as_ref())];
     let accepted = prompt.clone();
     let footer = DialogFooter::new()
         .child(

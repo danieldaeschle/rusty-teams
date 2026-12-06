@@ -37,7 +37,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use directories::ProjectDirs;
 use gpui_kit::*;
 use store::Store;
 
@@ -64,6 +63,7 @@ const DEMO_WEBVIEW_FOLDER: &str = "rusty-teams-demo-WebView2";
 #[derive(Default)]
 struct Arguments {
     demo: bool,
+    account: Option<String>,
     read_only: bool,
     database: Option<PathBuf>,
     endpoint: Option<String>,
@@ -78,12 +78,23 @@ struct Arguments {
     refused_org: Option<String>,
 }
 
-fn parse_arguments() -> Arguments {
+fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
     let mut arguments = Arguments::default();
-    let mut input = std::env::args().skip(1);
+    let mut input = input.into_iter();
     while let Some(flag) = input.next() {
+        if let Some(name) = flag
+            .strip_prefix(store::account::ACCOUNT_FLAG)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            arguments.account = Some(name.to_owned());
+            continue;
+        }
         match flag.as_str() {
             "--demo" => arguments.demo = true,
+            store::account::ACCOUNT_FLAG => {
+                arguments.account = Some(input.next().unwrap_or_default())
+            }
+            diagnostics::DEBUG_LOG_FLAG => {}
             "--read-only" => arguments.read_only = true,
             "--switcher" => {
                 arguments.switcher_query.get_or_insert_with(String::new);
@@ -125,16 +136,16 @@ fn parse_arguments() -> Arguments {
                     .and_then(|value| value.parse().ok())
                     .map(OpenTarget::Channel)
             }
-            _ => {}
+            _ => return Err(format!("unknown argument {flag:?}")),
         }
     }
-    arguments
+    Ok(arguments)
 }
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 fn data_path(name: &str) -> PathBuf {
-    ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
@@ -164,7 +175,7 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return linux_browser::start(session::DEFAULT_ENDPOINT, store.clone());
+        return linux_browser::start(store.clone());
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
@@ -182,9 +193,9 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
         cx,
     );
     options.window_min_size = Some(min_size);
-    options.app_id = Some(LINUX_APP_ID.to_owned());
+    options.app_id = Some(::store::account::scoped(LINUX_APP_ID).into_owned());
     if let Some(titlebar) = options.titlebar.as_mut() {
-        titlebar.title = Some(APP_NAME.into());
+        titlebar.title = Some(app_base::app_name().into());
     }
     options
 }
@@ -203,6 +214,19 @@ fn open_store(path: &std::path::Path) -> Store {
 }
 
 fn main() {
+    let arguments = match parse_arguments(std::env::args().skip(1)) {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(account) = &arguments.account
+        && let Err(error) = store::account::select(account)
+    {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())
@@ -228,7 +252,6 @@ fn main() {
     store::report_slow_locks_to(|message| diagnostics::record(message));
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
-    let arguments = parse_arguments();
     let mut sign_out_notice = None;
     if !arguments.demo && arguments.database.is_none() {
         let relaunch_value = std::env::var(updater::RELAUNCH_ENV).ok();
@@ -241,8 +264,11 @@ fn main() {
             .as_ref()
             .map(RemoteCommand::encode)
             .unwrap_or_default();
-        if single_instance::claim(SINGLE_INSTANCE_NAME, relaunched, &command)
-            == single_instance::Claim::Forwarded
+        if single_instance::claim(
+            &store::account::scoped(SINGLE_INSTANCE_NAME),
+            relaunched,
+            &command,
+        ) == single_instance::Claim::Forwarded
         {
             return;
         }
@@ -261,7 +287,9 @@ fn main() {
     };
     #[cfg(windows)]
     if arguments.demo {
-        inline_video::configure(std::env::temp_dir().join(DEMO_WEBVIEW_FOLDER));
+        inline_video::configure(
+            std::env::temp_dir().join(&*store::account::scoped(DEMO_WEBVIEW_FOLDER)),
+        );
     }
     let orgs = if arguments.demo {
         app_base::orgs::Orgs::default()
@@ -299,7 +327,7 @@ fn main() {
     #[cfg(windows)]
     let sign_in_title = format!(
         "{} - {}",
-        app_base::APP_NAME,
+        app_base::app_name(),
         app_base::ui_locale::tr("auth.sign_in")
     );
     let user_input = user_activity::UserInput::new();
@@ -503,4 +531,88 @@ fn main() {
     linux_browser::stop();
     #[cfg(windows)]
     updater::exit_now();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ADMIT_ALL_FLAG, Arguments, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
+        autostart, diagnostics, parse_arguments,
+    };
+
+    fn parse(input: &[&str]) -> Result<Arguments, String> {
+        parse_arguments(input.iter().map(|argument| argument.to_string()))
+    }
+
+    #[test]
+    fn the_account_is_read_with_a_space_or_an_equals_sign() {
+        for input in [["--account", "work"].as_slice(), &["--account=work"]] {
+            let arguments = parse(input).expect("parsed");
+            assert_eq!(arguments.account.as_deref(), Some("work"), "{input:?}");
+        }
+        assert_eq!(
+            parse(&["--account"]).expect("parsed").account.as_deref(),
+            Some("")
+        );
+    }
+
+    #[test]
+    fn unknown_arguments_are_rejected() {
+        for (input, rejected) in [
+            (["--acount", "work"].as_slice(), "--acount"),
+            (&["--demo --account work"], "--demo --account work"),
+            (&["--demo", "work"], "work"),
+            (&["-d"], "-d"),
+            (&["--account-work"], "--account-work"),
+            (&["msteams:/l/chat/0/0"], "msteams:/l/chat/0/0"),
+        ] {
+            assert_eq!(
+                parse(input).err(),
+                Some(format!("unknown argument {rejected:?}")),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_flag_the_app_passes_itself_is_accepted() {
+        let input = [
+            "--demo",
+            "--account",
+            "work",
+            "--read-only",
+            "--switcher",
+            "--query",
+            "text",
+            "--type",
+            "text",
+            "--reply-last",
+            "--channels-tab",
+            autostart::AUTOSTART_FLAG,
+            diagnostics::DEBUG_LOG_FLAG,
+            "--demo-sync",
+            "2.5",
+            JOIN_FLAG,
+            "https://teams.microsoft.com/l/meetup-join/x",
+            HANG_UP_FLAG,
+            ADMIT_ALL_FLAG,
+            UNMUTE_FLAG,
+            CALL_FLAG,
+            "echo",
+            "--database",
+            "/tmp/cache.db",
+            "--endpoint",
+            "http://127.0.0.1:9222",
+            "--open",
+            "1",
+            app_base::orgs::OPEN_CONVERSATION_FLAG,
+            "19:x@thread.v2",
+            "--open-channel",
+            "1",
+        ];
+        let arguments = parse(&input).expect("parsed");
+        assert!(arguments.demo && arguments.read_only && arguments.autostart);
+        assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
+        assert!(parse(&[]).is_ok());
+    }
 }
