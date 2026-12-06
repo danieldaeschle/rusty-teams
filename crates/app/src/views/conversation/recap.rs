@@ -70,7 +70,7 @@ impl Default for RecapState {
 
 enum SaveEvent {
     Progress(u8),
-    Finished(Result<PathBuf, String>),
+    Finished(Result<(), String>),
 }
 
 impl ConversationView {
@@ -612,7 +612,7 @@ impl ConversationView {
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<SaveEvent>();
         if demo {
             let outcome = std::fs::write(&target, demo_recap::DEMO_FILE_BYTES)
-                .map(|_| target)
+                .map(|_| ())
                 .map_err(|error| short_error(&error));
             settle(&mut self.recap.downloads, download, outcome);
             return;
@@ -658,7 +658,7 @@ impl ConversationView {
 fn settle(
     downloads: &mut HashMap<RecapDownload, DownloadState>,
     download: RecapDownload,
-    outcome: Result<PathBuf, String>,
+    outcome: Result<(), String>,
 ) {
     match outcome {
         Ok(_) => downloads.remove(&download),
@@ -673,7 +673,7 @@ async fn save_download(
     details: &RecordingDetails,
     target: PathBuf,
     events: &tokio::sync::mpsc::UnboundedSender<SaveEvent>,
-) -> Result<PathBuf, String> {
+) -> Result<(), String> {
     match download {
         RecapDownload::Transcript(format) => {
             let bytes = Recap::new(engine.remote().session())
@@ -701,7 +701,7 @@ async fn save_download(
             }
         }
     }
-    Ok(target)
+    Ok(())
 }
 
 /// Expiry from the last open, so the recording lines have their final text in the first frame.
