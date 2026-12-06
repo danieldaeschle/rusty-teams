@@ -807,3 +807,9 @@ regional:
     pl: Poland
     se: Sweden
     us: United States
+text_viewer:
+  too_large: "This file is too large to preview (over %{size})."
+  download: Download
+  open_in_browser: Open in browser
+  cant_preview: This file can't be previewed.
+  failed: "Could not load the file: %{detail}"
