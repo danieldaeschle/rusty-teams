@@ -224,6 +224,8 @@ mod tests {
             last_event_system: false,
             keeps_stored_preview: false,
             without_last_message: false,
+            picture_url: None,
+            picture_known: false,
         });
         state
     }
