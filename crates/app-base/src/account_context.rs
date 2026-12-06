@@ -16,15 +16,26 @@ const PERSONAL_FIREFOX_PROFILE: &str = "rusty-teams-firefox-personal";
 #[cfg(windows)]
 const WORK_WEBVIEW_FOLDER: &str = "WebView2";
 
-/// The on-disk trace that says "this machine ran the work path before the email prompt existed".
+/// The on-disk traces that say "this machine ran the work path before the email prompt".
+/// Linux and macOS keep one managed profile per browser engine, and a Firefox-only install
+/// (`rusty-teams-firefox`) is as much an existing work install as a Chromium one.
 #[cfg(windows)]
-fn work_profile_marker(profile_root: &Path) -> PathBuf {
-    profile_root.join(WORK_WEBVIEW_FOLDER)
+fn work_profile_markers(profile_root: &Path) -> Vec<PathBuf> {
+    vec![profile_root.join(WORK_WEBVIEW_FOLDER)]
 }
 
 #[cfg(not(windows))]
-fn work_profile_marker(profile_root: &Path) -> PathBuf {
-    profile_root.join(WORK_CHROME_PROFILE)
+fn work_profile_markers(profile_root: &Path) -> Vec<PathBuf> {
+    vec![
+        profile_root.join(WORK_CHROME_PROFILE),
+        profile_root.join(WORK_FIREFOX_PROFILE),
+    ]
+}
+
+fn has_work_profile(profile_root: &Path) -> bool {
+    work_profile_markers(profile_root)
+        .iter()
+        .any(|marker| marker.is_dir())
 }
 
 /// Product path the window is running: work Teams or personal Teams Free.
@@ -169,8 +180,9 @@ pub fn clear() {
 }
 
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
-/// from before the email-prompt cold start (ADR 0029) is already on disk — Chromium on
-/// Linux/macOS, the WebView2 user data folder on Windows — adopts Work for it silently, so
+/// from before the email-prompt cold start (ADR 0029) is already on disk — the managed Chromium
+/// or Firefox profile on Linux/macOS, the WebView2 user data folder on Windows — adopts Work
+/// for it silently, so
 /// existing installs keep working without being asked for an email. `None` only when neither is
 /// present, so the caller shows the email prompt.
 pub fn load_or_detect_existing() -> Option<AccountContext> {
@@ -182,6 +194,26 @@ pub fn load_or_detect_existing() -> Option<AccountContext> {
     load_or_detect_existing_in(&context_path, profile_root.as_deref())
 }
 
+/// Cold start when the app does not open its own browser (`--endpoint`, ADR 0029).
+///
+/// There is no managed profile to migrate from, so a missing `account-context.json` assumes the
+/// work path instead of asking for an email that an upgrade cannot answer. A persisted choice
+/// still wins, and nothing is written.
+pub fn load_or_assume_work_for_external_endpoint() -> AccountContext {
+    match AccountContext::path() {
+        Some(path) => load_or_assume_work_in(&path),
+        None => AccountContext::default(),
+    }
+}
+
+fn load_or_assume_work_in(context_path: &Path) -> AccountContext {
+    if context_path.is_file() {
+        AccountContext::load(context_path)
+    } else {
+        AccountContext::default()
+    }
+}
+
 fn load_or_detect_existing_in(
     context_path: &Path,
     profile_root: Option<&Path>,
@@ -189,9 +221,7 @@ fn load_or_detect_existing_in(
     if context_path.is_file() {
         return Some(AccountContext::load(context_path));
     }
-    let has_work_profile = profile_root
-        .map(|root| work_profile_marker(root).is_dir())
-        .unwrap_or(false);
+    let has_work_profile = profile_root.map(has_work_profile).unwrap_or(false);
     if !has_work_profile {
         return None;
     }
@@ -205,6 +235,47 @@ fn load_or_detect_existing_in(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(windows))]
+    #[test]
+    fn a_firefox_only_install_is_an_existing_work_profile_too() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let profile_root = temp.path().join("profiles");
+        std::fs::create_dir_all(profile_root.join(WORK_FIREFOX_PROFILE)).unwrap();
+
+        let detected = load_or_detect_existing_in(&context_path, Some(&profile_root));
+        assert_eq!(
+            detected,
+            Some(AccountContext {
+                context: TeamsContext::Work,
+                account_key: String::new(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_external_endpoint_without_a_context_assumes_work_and_writes_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+
+        let account = load_or_assume_work_in(&context_path);
+        assert_eq!(account.context, TeamsContext::Work);
+        assert!(!context_path.exists());
+    }
+
+    #[test]
+    fn an_external_endpoint_keeps_the_persisted_choice() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join(CONTEXT_FILE);
+        let account = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "abc".to_owned(),
+        };
+        account.save(&context_path).unwrap();
+
+        assert_eq!(load_or_assume_work_in(&context_path), account);
+    }
+
     use super::*;
 
     #[test]
@@ -267,7 +338,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let context_path = temp.path().join("state").join(CONTEXT_FILE);
         let profile_root = temp.path().join("profiles");
-        std::fs::create_dir_all(work_profile_marker(&profile_root)).unwrap();
+        std::fs::create_dir_all(&work_profile_markers(&profile_root)[0]).unwrap();
 
         let detected = load_or_detect_existing_in(&context_path, Some(&profile_root));
         assert_eq!(

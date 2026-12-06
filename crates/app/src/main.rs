@@ -294,6 +294,11 @@ fn main() {
         }
     } else if arguments.personal {
         app_base::account_context::adopt_personal("")
+    } else if arguments.endpoint.is_some() {
+        // `--endpoint` drives a browser the app does not manage, so there is no profile of
+        // ours to migrate from: assume work rather than ask for an email an upgrade cannot
+        // answer (ADR 0029).
+        app_base::account_context::load_or_assume_work_for_external_endpoint()
     } else {
         match app_base::account_context::load_or_detect_existing() {
             Some(account) => account,
