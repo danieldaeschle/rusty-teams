@@ -7,7 +7,6 @@ publish.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
-tempfile.workspace = true
 
 [dependencies]
 agents.workspace = true
@@ -24,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 session.workspace = true
 store.workspace = true
+tempfile.workspace = true
 teams-core.workspace = true
 tokio.workspace = true
 url.workspace = true
