@@ -1,10 +1,11 @@
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
+/// What the temp name adds to the target name: "." + 6 random chars (tempfile's default) + ".part".
+const PART_OVERHEAD: usize = 1 + 6 + PART_SUFFIX.len();
 const MAX_NAME_BYTES: usize = 255;
 const MAX_EXTENSION_BYTES: usize = 32;
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
@@ -210,7 +211,7 @@ pub fn numbered_name(file_name: &str, number: usize) -> String {
     } else {
         format!(" ({number})")
     };
-    let budget = MAX_NAME_BYTES.saturating_sub(PART_SUFFIX.len() + suffix.len() + extension.len());
+    let budget = MAX_NAME_BYTES.saturating_sub(PART_OVERHEAD + suffix.len() + extension.len());
     format!("{}{suffix}{extension}", truncate_on_boundary(stem, budget))
 }
 
@@ -275,16 +276,8 @@ fn reveal_command(path: &Path) -> std::process::Command {
 }
 
 pub struct PartFile {
-    file: Option<File>,
-    part: PathBuf,
+    file: tempfile::NamedTempFile,
     target: PathBuf,
-    finished: bool,
-}
-
-fn part_path(target: &Path) -> PathBuf {
-    let mut name = target.as_os_str().to_owned();
-    name.push(PART_SUFFIX);
-    PathBuf::from(name)
 }
 
 /// The name the save dialog proposes: the first one in `directory` that is not taken.
@@ -297,40 +290,39 @@ pub fn free_name(directory: &Path, file_name: &str) -> String {
 }
 
 impl PartFile {
-    /// Writes `<target>.part`, then `finish` renames it over `target` (the user confirmed any overwrite).
+    /// Writes a uniquely named `<target>.XXXXXX.part` next to `target` (same folder, so the rename
+    /// stays on one filesystem); `finish` renames it over `target` (the user confirmed any overwrite).
+    /// Dropping it unfinished deletes it.
     pub fn create_at(target: &Path) -> std::io::Result<Self> {
-        let part = part_path(target);
+        let name = target
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("the target has no file name"))?;
+        let directory = match target.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        let mut prefix = name.to_owned();
+        prefix.push(".");
+        let file = tempfile::Builder::new()
+            .prefix(&prefix)
+            .suffix(PART_SUFFIX)
+            .tempfile_in(directory)?;
         Ok(PartFile {
-            file: Some(File::create(&part)?),
-            part,
+            file,
             target: target.to_path_buf(),
-            finished: false,
         })
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        match self.file.as_mut() {
-            Some(file) => file.write_all(bytes),
-            None => Err(std::io::Error::other("the file is already closed")),
-        }
+        self.file.write_all(bytes)
     }
 
     pub fn finish(mut self) -> std::io::Result<()> {
-        if let Some(mut file) = self.file.take() {
-            file.flush()?;
-        }
-        std::fs::rename(&self.part, &self.target)?;
-        self.finished = true;
+        self.file.flush()?;
+        self.file
+            .persist(&self.target)
+            .map_err(|error| error.error)?;
         Ok(())
-    }
-}
-
-impl Drop for PartFile {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.file.take();
-            let _ = std::fs::remove_file(&self.part);
-        }
     }
 }
 
@@ -370,16 +362,16 @@ mod tests {
         let long = format!("{}.pdf", "x".repeat(400));
         for number in [0, 1, 123] {
             let name = numbered_name(&long, number);
-            assert!(name.len() + PART_SUFFIX.len() <= 255, "{}", name.len());
+            assert!(name.len() + PART_OVERHEAD <= 255, "{}", name.len());
             assert!(name.ends_with(".pdf"));
         }
         assert!(numbered_name(&long, 12).ends_with(" (12).pdf"));
         let wide = format!("{}.txt", "\u{e4}".repeat(200));
         let name = numbered_name(&wide, 1);
-        assert!(name.len() + PART_SUFFIX.len() <= 255);
+        assert!(name.len() + PART_OVERHEAD <= 255);
         assert!(name.ends_with(" (1).txt"));
         let huge_extension = format!("a.{}", "e".repeat(400));
-        assert!(numbered_name(&huge_extension, 0).len() + PART_SUFFIX.len() <= 255);
+        assert!(numbered_name(&huge_extension, 0).len() + PART_OVERHEAD <= 255);
     }
 
     #[test]
@@ -416,12 +408,11 @@ mod tests {
 
     #[test]
     fn home_downloads_needs_an_existing_folder() {
-        let home = std::env::temp_dir().join(format!("rt-home-{}", std::process::id()));
-        std::fs::create_dir_all(&home).unwrap();
-        assert_eq!(home_downloads(&home), None);
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path();
+        assert_eq!(home_downloads(home), None);
         std::fs::create_dir(home.join("Downloads")).unwrap();
-        assert_eq!(home_downloads(&home), Some(home.join("Downloads")));
-        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(home_downloads(home), Some(home.join("Downloads")));
     }
 
     #[test]
@@ -505,7 +496,10 @@ mod tests {
     #[test]
     fn button_follows_the_state() {
         let idle = button_look(None);
-        assert_eq!((idle.symbol, idle.tooltip.as_str()), ("download", "Download"));
+        assert_eq!(
+            (idle.symbol, idle.tooltip.as_str()),
+            ("download", "Download")
+        );
         assert!(idle.clickable);
         let saving = button_look(Some(&DownloadState::Saving(42)));
         assert_eq!(saving.percent, Some(42));
@@ -543,10 +537,41 @@ mod tests {
         let target = directory.path().join("a.txt");
         let mut part = PartFile::create_at(&target).unwrap();
         part.write(b"hi").unwrap();
-        assert!(directory.path().join("a.txt.part").exists());
+        assert_eq!(part_files(directory.path()), 1);
         part.finish().unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"hi");
-        assert!(!directory.path().join("a.txt.part").exists());
+        assert_eq!(part_files(directory.path()), 0);
+    }
+
+    fn part_files(directory: &Path) -> usize {
+        std::fs::read_dir(directory)
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e == "part")
+            })
+            .count()
+    }
+
+    #[test]
+    fn downloads_to_one_target_do_not_share_or_touch_part_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("a.txt");
+        let theirs = directory.path().join("a.txt.part");
+        std::fs::write(&theirs, b"mine").unwrap();
+        let mut first = PartFile::create_at(&target).unwrap();
+        let mut second = PartFile::create_at(&target).unwrap();
+        first.write(b"first").unwrap();
+        second.write(b"second").unwrap();
+        first.finish().unwrap();
+        second.finish().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"mine");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     #[test]
