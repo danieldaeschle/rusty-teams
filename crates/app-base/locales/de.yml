@@ -32,6 +32,9 @@ notice:
   generic_detail: "Etwas ist schiefgelaufen: %{detail}"
   refused_org_no_sign_in: "%{name} verlangt eine Anmeldung, die Rusty Teams hier noch nicht anzeigen kann, darum ist deine Stammorganisation geöffnet"
   refused_org: "Die Anmeldung bei %{name} wurde nicht abgeschlossen, darum ist deine Stammorganisation geöffnet. Wechsle erneut zu %{name}, um es nochmal zu versuchen."
+  personal_reaction_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Reaktion nicht gesendet"
+  personal_delete_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Nachricht nicht gelöscht"
+  personal_reply_unavailable: "Auf persönlichem Teams Free noch nicht verfügbar: Es können nur einfache Chat-Nachrichten gesendet werden"
 settings:
   search:
     no_results: Keine Einstellungen gefunden

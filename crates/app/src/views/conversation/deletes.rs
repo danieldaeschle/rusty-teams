@@ -13,22 +13,38 @@ impl ConversationView {
         };
         let state = self.app.read(cx);
         let (mode, engine) = (state.mode, state.engine.clone());
+        let engine = engine.filter(|_| !mode.read_only);
+        let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
         if mode.demo {
             self.remember_delete(&record, cx);
             self.store_deleted(record, true, cx);
             return;
         }
-        let Some(engine) = engine.filter(|_| !mode.read_only) else {
-            self.show_notice("Read-only mode: message not deleted", cx);
+        if engine.is_none() && personal_session.is_none() {
+            let message = if mode.context == app_base::account_context::TeamsContext::Personal {
+                crate::i18n::tr("notice.personal_delete_unavailable")
+            } else {
+                "Read-only mode: message not deleted".to_owned()
+            };
+            self.show_notice(&message, cx);
             return;
-        };
+        }
         self.remember_delete(&record, cx);
         let (conversation_id, message_id) = (record.conversation_id, record.message_id);
         let (failed_conversation, failed_message) = (conversation_id.clone(), message_id.clone());
         let receiver = runtime::spawn(async move {
-            engine
-                .soft_delete_message(&conversation_id, &message_id)
-                .await
+            if let Some(engine) = engine {
+                engine
+                    .soft_delete_message(&conversation_id, &message_id)
+                    .await
+                    .map_err(|error| short_error(&error))
+            } else {
+                let session = personal_session.expect("personal session");
+                let messages = chatsvc::personal::messages(&session);
+                chatsvc::personal::delete_message(&messages, &conversation_id, &message_id)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
         });
         cx.spawn(async move |this, cx| {
             let error = match receiver.await {
@@ -55,6 +71,7 @@ impl ConversationView {
         };
         let state = self.app.read(cx);
         let (mode, engine) = (state.mode, state.engine.clone());
+        let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
         if mode.read_only && !mode.demo {
             return;
         }
@@ -67,16 +84,26 @@ impl ConversationView {
             return;
         }
         let engine = engine.filter(|_| !mode.demo);
+        let personal_session = personal_session.filter(|_| !mode.demo);
         self.store_deleted(record.clone(), false, cx);
-        let Some(engine) = engine else {
+        if engine.is_none() && personal_session.is_none() {
             return;
-        };
+        }
         let (conversation_id, message_id) =
             (record.conversation_id.clone(), record.message_id.clone());
         let receiver = runtime::spawn(async move {
-            engine
-                .undo_soft_delete_message(&conversation_id, &message_id)
-                .await
+            if let Some(engine) = engine {
+                engine
+                    .undo_soft_delete_message(&conversation_id, &message_id)
+                    .await
+                    .map_err(|error| short_error(&error))
+            } else {
+                let session = personal_session.expect("personal session");
+                let messages = chatsvc::personal::messages(&session);
+                chatsvc::personal::undelete_message(&messages, &conversation_id, &message_id)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
         });
         cx.spawn(async move |this, cx| {
             if matches!(receiver.await, Ok(Ok(()))) {

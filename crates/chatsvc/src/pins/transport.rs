@@ -57,11 +57,19 @@ impl SkypeTokenTransport {
 }
 
 pub fn skype_fetch_args(request: &Request) -> Value {
-    let headers: serde_json::Map<String, Value> = request
+    let mut headers: serde_json::Map<String, Value> = request
         .headers
         .iter()
         .map(|(name, value)| (name.clone(), Value::String(value.clone())))
         .collect();
+    // Match session WireRequest: JSON bodies need Content-Type or MT returns 415.
+    if request.body.is_some()
+        && !headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case("Content-Type"))
+    {
+        headers.insert("Content-Type".into(), Value::String("application/json".into()));
+    }
     json!({
         "method": request.method.as_str(),
         "url": request.url,
@@ -133,6 +141,11 @@ mod tests {
             ..Request::get("https://csa/pin")
         };
         assert_eq!(skype_fetch_args(&post)["method"], "POST");
+        let with_body = Request::with_body(Method::Post, "https://csa/pin", json!({"a": 1}));
+        assert_eq!(
+            skype_fetch_args(&with_body)["headers"]["Content-Type"],
+            "application/json"
+        );
     }
 
     #[test]

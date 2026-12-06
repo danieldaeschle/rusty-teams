@@ -9,7 +9,8 @@ use crate::store::{Store, json_ids};
 use crate::time::{optional_from_millis, optional_to_millis, to_millis};
 
 const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, last_read_at, unread, \
-     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at";
+     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, \
+     preview_at, picture";
 
 impl Store {
     pub fn upsert_chats(&self, chats: &[ChatRecord]) -> Result<()> {
@@ -18,10 +19,11 @@ impl Store {
         {
             let mut upsert = transaction.prepare_cached(
                 "INSERT INTO chats (id, kind, title, member_summary, last_message_at, last_read_at, unread,
-                    last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14)
+                    last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16)
                  ON CONFLICT (id) DO UPDATE SET
                     kind = excluded.kind,
+                    picture = excluded.picture,
                     title = CASE WHEN excluded.title IN ('(only you)', 'Unknown User') AND chats.title NOT IN ('', '?', '(only you)', 'Unknown User')
                         THEN chats.title ELSE excluded.title END,
                     member_summary = excluded.member_summary,
@@ -65,6 +67,7 @@ impl Store {
                     chat.keeps_stored_preview,
                     optional_to_millis(chat.preview_at),
                     chat.without_last_message,
+                    chat.picture,
                 ])?;
                 clear_members.execute([&chat.id])?;
                 for (position, member) in chat.members.iter().enumerate() {
@@ -234,6 +237,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         last_message_deleted: row.get(10)?,
         muted: row.get(11)?,
         preview_at: optional_from_millis(row.get(12)?),
+        picture: row.get(13)?,
         last_event_system: false,
         keeps_stored_preview: false,
         without_last_message: false,

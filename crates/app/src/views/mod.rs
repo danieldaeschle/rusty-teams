@@ -46,6 +46,7 @@ pub mod channel_admin_dialogs;
 pub mod chat_members;
 mod chat_menu;
 pub mod chat_pop_out;
+pub mod cold_start_email;
 pub mod composer;
 pub mod connection_banner;
 pub mod conversation;

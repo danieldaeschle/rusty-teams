@@ -95,6 +95,24 @@ impl Session {
         }
         Ok(outcome)
     }
+
+    /// Runs `body` inside the app tab directly on `args`, with no acquire-token gate first.
+    /// For the personal path, where chatsvc/CSA calls carry only page cookies (ADR 0029): no
+    /// Graph scope, no consumer bearer, nothing held in Rust.
+    pub async fn run_page_script(&self, app: App, body: &str, args: &Value) -> Result<Value> {
+        let script = format!("(async () => {{\nconst args = {args};\n{body}\n}})");
+        let expression = format!("({script})()");
+        // Same cold-start race as `run_with_token`: the app tab can still hold a document
+        // without storage access for about a second after launch.
+        let outcome = match self.evaluate_in(app, &expression).await {
+            Err(Error::Cdp(text)) if text.contains(LOADING_DOCUMENT_DENIAL) => {
+                tokio::time::sleep(LOADING_DOCUMENT_WAIT).await;
+                self.evaluate_in(app, &expression).await
+            }
+            outcome => outcome,
+        }?;
+        outcome.ok_or(Error::NoAppTab)
+    }
 }
 
 #[cfg(test)]

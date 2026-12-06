@@ -4,13 +4,16 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use gpui_kit::Context;
-use store::{MessageRecord, OutboxRecord, OutboxState, OutboxTarget, plain_text};
+use serde_json::{Value, json};
+use store::{MessageRecord, OutboxRecord, OutboxState, OutboxTarget, Store, plain_text};
+use teams_core::{QuoteInfo, quote_html};
 use uuid::Uuid;
 
 use crate::app_state::{AppEvent, AppState};
 use crate::backend::Engine;
 use crate::notice::short_error;
 use crate::outgoing::Outgoing;
+use crate::personal_sync::my_display_name;
 use crate::runtime;
 use crate::stored_outgoing::{decode, encode};
 
@@ -254,14 +257,236 @@ async fn resend_record(engine: &Arc<Engine>, record: OutboxRecord) {
     };
 }
 
+fn personal_reply_html(store: &Store, record: &OutboxRecord, outgoing: &Outgoing) -> String {
+    let Some(reply) = outgoing.reply.as_ref() else {
+        return outgoing.html();
+    };
+    let original = store
+        .messages_by_id(&record.conversation_id, &[reply.message_id.clone()])
+        .ok()
+        .and_then(|mut messages| messages.remove(&reply.message_id));
+    let blockquote = quote_html(&QuoteInfo {
+        message_id: reply.message_id.clone(),
+        preview: reply.excerpt.clone(),
+        sender_name: original
+            .as_ref()
+            .and_then(|message| message.sender_name.clone())
+            .or_else(|| Some(reply.author.clone())),
+    });
+    format!("{blockquote}{}", outgoing.html())
+}
+
+fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &Outgoing) -> Value {
+    let quoted: Vec<Value> = match outgoing.reply.as_ref() {
+        Some(reply) => {
+            let original = store
+                .messages_by_id(&record.conversation_id, &[reply.message_id.clone()])
+                .ok()
+                .and_then(|mut messages| messages.remove(&reply.message_id));
+            let sender = original
+                .as_ref()
+                .and_then(|message| message.sender_id.as_deref())
+                .map(|user_id| format!("8:live:{user_id}"))
+                .unwrap_or_else(|| format!("8:live:{}", reply.author));
+            let time = original
+                .map(|message| message.created_at.timestamp_millis())
+                .unwrap_or_else(|| Utc::now().timestamp_millis());
+            vec![json!({"messageId": reply.message_id, "sender": sender, "time": time})]
+        }
+        None => Vec::new(),
+    };
+    json!({
+        "importance": outgoing.importance.stored(),
+        "links": "[]",
+        "mentions": "[]",
+        "onbehalfof": null,
+        "files": "[]",
+        "qtdMsgs": Value::Array(quoted).to_string(),
+        "formatVariant": "TEAMS",
+    })
+}
+
+/// Sends through the personal page-fetch session (ADR 0029): plain chat messages and
+/// quote replies on `teams.live.com`, with no channels, banners or uploads.
+async fn personal_attempt(
+    messages: &chatsvc::personal::PersonalMessages,
+    store: &Store,
+    record: &OutboxRecord,
+    outgoing: &Outgoing,
+    display_name: &str,
+) -> teams_core::Result<Delivered> {
+    if !matches!(record.target, OutboxTarget::Flat)
+        || (outgoing.reply.is_some() && outgoing.has_attachments())
+    {
+        return Err(teams_core::Error::Unsupported(
+            "personal Teams Free only sends chat messages and quote replies",
+        ));
+    }
+    let html = personal_reply_html(store, record, outgoing);
+    let properties = personal_message_properties(store, record, outgoing);
+    let message_id = chatsvc::personal::post_html_message_with_properties(
+        messages,
+        &record.conversation_id,
+        &html,
+        display_name,
+        &properties,
+    )
+    .await
+    .map_err(teams_core::Error::from)?;
+    Ok(Delivered::Complete {
+        message_id: Some(message_id),
+    })
+}
+
+/// Immediate personal deliver for compose (mirrors Work `deliver` + finish_send).
+/// Upserts the posted message right away so Sending can clear; conversation refresh
+/// runs in the background and must not block that status.
+pub async fn deliver_personal(
+    session: &session::Session,
+    store: &store::Store,
+    conversation_id: &str,
+    target: OutboxTarget,
+    outgoing: &Outgoing,
+) -> teams_core::Result<Delivered> {
+    if !matches!(target, OutboxTarget::Flat)
+        || (outgoing.reply.is_some() && outgoing.has_attachments())
+    {
+        return Err(teams_core::Error::Unsupported(
+            "personal Teams Free only sends chat messages and quote replies",
+        ));
+    }
+    let display_name = {
+        let name = my_display_name(store);
+        if name.is_empty() {
+            "Me".to_owned()
+        } else {
+            name
+        }
+    };
+    let messages = chatsvc::personal::messages(session);
+    let record = OutboxRecord {
+        id: String::new(),
+        conversation_id: conversation_id.to_owned(),
+        target,
+        thread_root_id: None,
+        payload: String::new(),
+        images: Vec::new(),
+        state: OutboxState::Sending,
+        last_error: None,
+        created_at: Utc::now(),
+    };
+    let html = personal_reply_html(store, &record, outgoing);
+    let properties = personal_message_properties(store, &record, outgoing);
+    let message_id = chatsvc::personal::post_html_message_with_properties(
+        &messages,
+        conversation_id,
+        &html,
+        &display_name,
+        &properties,
+    )
+    .await
+    .map_err(teams_core::Error::from)?;
+    let my_user_id = store.meta("me_user_id").ok().flatten();
+    let created_at = message_id
+        .parse::<i64>()
+        .ok()
+        .and_then(chrono::DateTime::<Utc>::from_timestamp_millis)
+        .unwrap_or_else(Utc::now);
+    let record = store::MessageRecord {
+        conversation_id: conversation_id.to_owned(),
+        message_id: message_id.clone(),
+        sender_id: my_user_id,
+        sender_name: Some(display_name),
+        created_at,
+        body_html: html,
+        ..store::MessageRecord::default()
+    };
+    let _ = store.upsert_messages(&[record]);
+    Ok(Delivered::Complete {
+        message_id: Some(message_id),
+    })
+}
+
+/// Pull the open personal conversation after send. Call after `finish_send` so the
+/// Sending spinner is already cleared.
+pub async fn refresh_personal_conversation(
+    session: &session::Session,
+    store: &store::Store,
+    conversation_id: &str,
+) -> bool {
+    let transport = chatsvc::personal::PersonalCookieTransport::new(session);
+    let Ok(natives) = chatsvc::personal::fetch_messages(&transport, conversation_id).await else {
+        return false;
+    };
+    let synced: Vec<_> = natives
+        .iter()
+        .filter_map(|native| {
+            let graph = teams_core::native::graph_message(conversation_id, native)?;
+            teams_core::message_record(conversation_id, &graph)
+        })
+        .collect();
+    if synced.is_empty() {
+        return false;
+    }
+    let _ = store.upsert_messages(&synced);
+    true
+}
+
+async fn personal_resend(
+    messages: &chatsvc::personal::PersonalMessages,
+    store: &Store,
+    record: &OutboxRecord,
+    outgoing: &Outgoing,
+    display_name: &str,
+) -> Result<(), String> {
+    let mut failure = String::new();
+    for attempt_number in 0..=RETRY_BACKOFF.len() {
+        if let Some(delay) = attempt_number
+            .checked_sub(1)
+            .map(|index| RETRY_BACKOFF[index])
+        {
+            tokio::time::sleep(delay).await;
+        }
+        match personal_attempt(messages, store, record, outgoing, display_name).await {
+            Ok(_) => return Ok(()),
+            Err(error) if is_permanent(&error) => return Err(short_error(&error)),
+            Err(error) => failure = short_error(&error),
+        }
+    }
+    Err(failure)
+}
+
+async fn personal_resend_record(
+    messages: &chatsvc::personal::PersonalMessages,
+    store: &store::Store,
+    record: OutboxRecord,
+    display_name: &str,
+) {
+    let outcome = match outgoing_of(&record) {
+        Some(outgoing) => personal_resend(messages, store, &record, &outgoing, display_name).await,
+        None => Err("The saved message could not be read".to_owned()),
+    };
+    match outcome {
+        Ok(()) => store.delete_outbox(&record.id).ok(),
+        Err(error) => store.mark_outbox_failed(&record.id, &error).ok(),
+    };
+}
+
 impl AppState {
     pub fn resend_outbox(&mut self, cx: &mut Context<Self>) {
         if self.mode.demo || self.mode.read_only {
             return;
         }
-        let Some(engine) = self.engine.clone() else {
+        if let Some(engine) = self.engine.clone() {
+            self.resend_outbox_via_engine(engine, cx);
             return;
-        };
+        }
+        if let Some(session) = self.personal_session.clone() {
+            self.resend_outbox_via_personal(session, cx);
+        }
+    }
+
+    fn resend_outbox_via_engine(&mut self, engine: Arc<Engine>, cx: &mut Context<Self>) {
         let Ok(records) = self.store.sending_outbox() else {
             return;
         };
@@ -287,6 +512,39 @@ impl AppState {
             });
         }
         drop(finished);
+        cx.spawn(async move |this, cx| {
+            while let Some(conversation_id) = finished_conversations.recv().await {
+                this.update(cx, |state, cx| state.outbox_changed(conversation_id, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Personal path (ADR 0029): no Engine/SyncEngine, sends through the page-fetch session.
+    fn resend_outbox_via_personal(&mut self, session: session::Session, cx: &mut Context<Self>) {
+        let Ok(records) = self.store.sending_outbox() else {
+            return;
+        };
+        let store = self.store.clone();
+        let display_name = {
+            let name = my_display_name(&store);
+            // chatsvc still wants imdisplayname; sync may not have recorded it yet.
+            if name.is_empty() {
+                "Me".to_owned()
+            } else {
+                name
+            }
+        };
+        let (finished, mut finished_conversations) = tokio::sync::mpsc::unbounded_channel();
+        runtime::handle().spawn(async move {
+            let messages = chatsvc::personal::messages(&session);
+            for record in records {
+                let conversation_id = record.conversation_id.clone();
+                personal_resend_record(&messages, &store, record, &display_name).await;
+                let _ = finished.send(conversation_id);
+            }
+        });
         cx.spawn(async move |this, cx| {
             while let Some(conversation_id) = finished_conversations.recv().await {
                 this.update(cx, |state, cx| state.outbox_changed(conversation_id, cx))

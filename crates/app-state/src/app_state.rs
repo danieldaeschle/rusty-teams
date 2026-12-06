@@ -1,21 +1,22 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use chatsvc::TypingEvent;
+use chatsvc::{PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use store::{ChatRecord, Sidebar, Store};
 use teams_core::{
-    ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef, PinnedMessage, PresenceStatus,
-    ScheduledDraft,
+    Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
+    PinnedMessage, PresenceStatus, ScheduledDraft,
 };
 
 use crate::backend::{BackendEvent, ConnectionState, Engine, LiveState};
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
-use crate::data::{self, Directory};
+use crate::data::{self, Directory, PresenceKind};
 use crate::forward_selection::ForwardSelection;
 use crate::image_view_gallery::ViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
@@ -121,11 +122,29 @@ pub struct Mode {
     pub demo: bool,
     pub read_only: bool,
     pub demo_sync: Option<std::time::Duration>,
+    /// Active Teams product path (ADR 0029). Default is work.
+    pub context: app_base::account_context::TeamsContext,
+    /// Cold start (ADR 0029): no persisted account context and no existing Work browser
+    /// profile yet. No browser/backend has started; the splash shows an email prompt
+    /// instead (`ColdStartEmailPrompt`).
+    pub needs_email_prompt: bool,
+}
+
+impl Mode {
+    pub fn capabilities(self) -> app_base::capabilities::Capabilities {
+        app_base::capabilities::Capabilities::for_context(self.context)
+    }
 }
 
 pub struct AppState {
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
+    /// Personal Teams Free page-fetch session (ADR 0029); set once personal sync connects.
+    pub personal_session: Option<session::Session>,
+    /// The personal realtime client is started once, on the first successful PersonalSession event.
+    personal_realtime_started: bool,
+    /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
+    pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     pub sidebar: Sidebar,
     pub favorite_ids: Vec<String>,
     pub selection: Option<Selection>,
@@ -321,6 +340,9 @@ impl AppState {
         let mut state = AppState {
             store,
             engine: None,
+            personal_session: None,
+            personal_realtime_started: false,
+            pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             sidebar,
             favorite_ids: Vec::new(),
             selection: None,
@@ -943,6 +965,81 @@ impl AppState {
             .collect()
     }
 
+    /// Personal Teams Free has no Graph engine, so Trouter presence writes straight to the
+    /// directory with the same value mapping the work path uses.
+    fn apply_personal_presence(&mut self, updates: Vec<PresenceUpdate>, cx: &mut Context<Self>) {
+        let received = updates.len();
+        let mut changed = Vec::new();
+        for update in updates {
+            let activity = update.activity.as_deref().and_then(Activity::from_service);
+            let mut kind = data::presence_kind_of(Availability::from_service(&update.availability));
+            if activity == Some(Activity::OutOfOffice) {
+                kind = PresenceKind::OutOfOffice;
+            }
+            let activity_changed = self.directory.set_activity(&update.user_id, activity);
+            let presence_changed = self.directory.set_presence(&update.user_id, kind);
+            if activity_changed || presence_changed {
+                changed.push(update.user_id);
+            }
+        }
+        log::debug!(
+            "personal presence: {received} updates, {} changed",
+            changed.len()
+        );
+        if changed.is_empty() {
+            return;
+        }
+        self.directory.save_presence(&self.store, &changed);
+        cx.emit(AppEvent::Directory);
+        cx.notify();
+    }
+
+    fn start_personal_realtime(&mut self, session: session::Session, cx: &mut Context<Self>) {
+        if self.personal_realtime_started {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            // The Trouter client is built with Tokio timers and sockets, so it has to start on
+            // the network runtime. The GPUI executor only waits for the result.
+            let started = app_base::runtime::spawn(async move {
+                Realtime::start_with(&session, RealtimeConfig::personal()).await
+            });
+            let mut realtime = match started.await {
+                Ok(Ok(realtime)) => {
+                    // Only a successful start disables retries; a transient failure must not
+                    // leave personal presence disabled for the whole process.
+                    let _ = this.update(cx, |state, _| state.personal_realtime_started = true);
+                    realtime
+                }
+                Ok(Err(error)) => {
+                    crate::diagnostics::record(format!("personal realtime: start failed: {error}"));
+                    return;
+                }
+                Err(_) => {
+                    crate::diagnostics::record("personal realtime: start task dropped".to_owned());
+                    return;
+                }
+            };
+            while let Some(event) = realtime.recv().await {
+                match event {
+                    RealtimeEvent::Presence(updates) => {
+                        let _ = this.update(cx, |state, cx| {
+                            state.apply_personal_presence(updates, cx);
+                        });
+                    }
+                    RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
+                        crate::diagnostics::record(format!(
+                            "personal realtime: {:?} {}",
+                            status.kind, status.detail
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
         let now = Instant::now();
         let pushed = self.live == LiveState::Live;
@@ -965,6 +1062,45 @@ impl AppState {
                     cx.notify();
                 }
             });
+        } else if let Some(session) = self.personal_session.clone() {
+            // Personal Teams Free has no Graph engine, so presence is read through the same
+            // page-fetch session the personal chats use.
+            self.directory.mark_presence_requested(&wanted, now);
+            let ids = wanted.clone();
+            cx.spawn(async move |this, cx| {
+                let transport = chatsvc::personal::PersonalCookieTransport::new(&session);
+                let lookups = ids.clone();
+                let found = app_base::runtime::spawn(async move {
+                    chatsvc::personal::presences(&transport, &lookups).await
+                })
+                .await;
+                let updates = match found {
+                    Ok(Ok(presences)) => presences
+                        .into_iter()
+                        .map(|presence| PresenceUpdate {
+                            user_id: presence.user_id,
+                            availability: presence.availability,
+                            activity: presence.activity,
+                        })
+                        .collect::<Vec<_>>(),
+                    Ok(Err(error)) => {
+                        crate::diagnostics::record(format!("personal presence: {error}"));
+                        Vec::new()
+                    }
+                    Err(_) => {
+                        crate::diagnostics::record("personal presence: task dropped".to_owned());
+                        Vec::new()
+                    }
+                };
+                let _ = this.update(cx, |state, cx| {
+                    state.apply_personal_presence(updates, cx);
+                    if state.directory.settle_presence(&ids) {
+                        cx.emit(AppEvent::Directory);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }
 
@@ -1034,6 +1170,12 @@ impl AppState {
         cx.notify();
     }
 
+    /// A read receipt only needs sending for a chat the sidebar still shows as unread;
+    /// opening a read chat must leave the server's `consumptionhorizon` alone.
+    fn writes_read_horizon(chat: Option<&store::ChatRecord>) -> bool {
+        chat.is_some_and(|chat| chat.unread)
+    }
+
     pub fn mark_chat_read(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         if self.keeps_unread(conversation_id) {
             self.keep_unread = None;
@@ -1055,14 +1197,100 @@ impl AppState {
         if self.mode.read_only {
             return;
         }
-        if let Some(engine) = self.engine.clone() {
-            let _ = self
-                .store
-                .mark_chat_read(conversation_id, chrono::Utc::now());
-            self.reload_sidebar(cx);
+        // The unread badge is local state, so it clears on both paths. Only the server
+        // receipt needs a transport: the Graph engine on work, the consumer
+        // `consumptionhorizon` property on personal Teams Free.
+        let now = chrono::Utc::now();
+        let chat = self.store.chat(conversation_id).ok().flatten();
+        let was_unread = Self::writes_read_horizon(chat.as_ref());
+        let last_message_at = chat.and_then(|chat| chat.last_message_at).unwrap_or(now);
+        let _ = self.store.mark_chat_read(conversation_id, now);
+        self.reload_sidebar(cx);
+        if let Some(session) = self.personal_session.clone() {
+            // A chat that already looked read has no new receipt, but a receipt that failed on
+            // an earlier open is still pending. Keep the server value untouched otherwise.
+            let horizon = if was_unread {
+                Some(chatsvc::read_horizon::read_up_to(last_message_at, now))
+            } else {
+                let mut pending = self
+                    .pending_receipts
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                pending.remove(conversation_id)
+            };
+            let Some(horizon) = horizon else {
+                return;
+            };
             let conversation_id = conversation_id.to_owned();
+            let pending = self.pending_receipts.clone();
+            pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(conversation_id.clone(), horizon.clone());
             drop(crate::runtime::spawn(async move {
-                engine.mark_read(&conversation_id).await
+                match chatsvc::personal::read_horizon::set_read_horizon(
+                    &session,
+                    &conversation_id,
+                    &horizon,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        pending
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .remove(&conversation_id);
+                    }
+                    Err(error) => {
+                        // The badge already cleared locally; the receipt stays pending and is
+                        // retried on the next open or when the personal session reconnects.
+                        app_base::diagnostics::record(format!("personal read horizon: {error}"));
+                    }
+                }
+            }));
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let conversation_id = conversation_id.to_owned();
+        drop(crate::runtime::spawn(async move {
+            engine.mark_read(&conversation_id).await
+        }));
+    }
+
+    /// Retry receipts that failed while the personal session was unavailable.
+    fn resend_pending_receipts(&self, session: &session::Session) {
+        let pending: Vec<(String, String)> = self
+            .pending_receipts
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .iter()
+            .map(|(conversation_id, horizon)| (conversation_id.clone(), horizon.clone()))
+            .collect();
+        for (conversation_id, horizon) in pending {
+            let session = session.clone();
+            let pending = self.pending_receipts.clone();
+            drop(crate::runtime::spawn(async move {
+                match chatsvc::personal::read_horizon::set_read_horizon(
+                    &session,
+                    &conversation_id,
+                    &horizon,
+                )
+                .await
+                {
+                    Ok(()) => {
+                        pending
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .remove(&conversation_id);
+                    }
+                    Err(error) => {
+                        app_base::diagnostics::record(format!(
+                            "personal read horizon retry: {error}"
+                        ));
+                    }
+                }
             }));
         }
     }
@@ -1309,6 +1537,14 @@ impl AppState {
     pub fn apply(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::Connection(connection) => {
+                // A later "sign in again" from another scope must not hide the personal-account stop.
+                if matches!(
+                    self.connection,
+                    crate::backend::ConnectionState::UnsupportedAccount
+                ) && matches!(connection, crate::backend::ConnectionState::LoginRequired)
+                {
+                    return;
+                }
                 if connection == self.connection {
                     return;
                 }
@@ -1465,8 +1701,103 @@ impl AppState {
                 self.refresh_saved(cx);
                 cx.emit(AppEvent::Status);
             }
+            BackendEvent::SwitchToPersonal => {
+                app_base::diagnostics::record(
+                    "connection: switching to the personal Teams Free path",
+                );
+                relaunch_into_personal(cx);
+            }
+            BackendEvent::PersonalSession(session) => {
+                self.personal_session = Some(session.clone());
+                self.resend_pending_receipts(&session);
+                self.start_personal_realtime(session, cx);
+                self.resend_outbox(cx);
+            }
         }
         cx.notify();
+    }
+
+    /// Cold-start email prompt (ADR 0029): classifies `email` via
+    /// `GetUserRealm.srf` and relaunches onto the right path. A lookup failure (offline, DNS)
+    /// lands on Work, same as an `Unknown` answer — the web client falls back the same way.
+    pub fn submit_cold_start_email(&mut self, email: String, cx: &mut Context<Self>) {
+        let email = email.trim().to_owned();
+        if email.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
+            let lookup_email = email.clone();
+            let realm = match app_base::runtime::spawn(async move {
+                session::user_realm::lookup_realm(&lookup_email).await
+            })
+            .await
+            {
+                Ok(Ok(realm)) => realm,
+                Ok(Err(_)) | Err(_) => session::RealmKind::Unknown,
+            };
+            this.update(cx, |state, cx| {
+                state.finish_cold_start_email(&email, realm, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn finish_cold_start_email(
+        &mut self,
+        email: &str,
+        realm: session::RealmKind,
+        cx: &mut Context<Self>,
+    ) {
+        match realm {
+            session::RealmKind::Personal => {
+                app_base::account_context::adopt_personal(email.to_owned());
+            }
+            session::RealmKind::Work | session::RealmKind::Unknown => {
+                app_base::account_context::adopt_work(email.to_owned());
+            }
+        }
+        relaunch_process(cx, "cold start email");
+    }
+}
+
+static PERSONAL_RELAUNCH: AtomicBool = AtomicBool::new(false);
+
+fn relaunch_into_personal(cx: &mut Context<AppState>) {
+    // refresh_loop and realtime_loop can both emit SwitchToPersonal before cx.quit().
+    if PERSONAL_RELAUNCH.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    relaunch_process(cx, "personal path");
+}
+
+/// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
+/// the email prompt (ADR 0029), the same cold start a fresh install gets.
+pub fn switch_account(cx: &mut Context<AppState>) {
+    app_base::diagnostics::record("connection: switching account, back to the email prompt");
+    app_base::account_context::clear();
+    relaunch_process(cx, "switch account");
+}
+
+/// Stops the managed browser, then re-execs this binary. The next process reads whatever
+/// [`app_base::account_context::AccountContext`] is on disk now (already updated by the caller
+/// before this runs) — keeps argv clean instead of threading the target context through it.
+fn relaunch_process(cx: &mut Context<AppState>, reason: &'static str) {
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    crate::browser_control::stop_browser();
+    let mut command = std::process::Command::new(executable);
+    command.env(
+        app_base::updater::RELAUNCH_ENV,
+        std::process::id().to_string(),
+    );
+    match command.spawn() {
+        Ok(_) => cx.quit(),
+        Err(error) => {
+            app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"))
+        }
     }
 }
 
@@ -1648,6 +1979,15 @@ mod tests {
             store.presences().unwrap(),
             vec![("alice".to_owned(), "Available".to_owned())]
         );
+    }
+
+    #[test]
+    fn only_an_unread_chat_has_a_read_horizon_to_send() {
+        assert!(AppState::writes_read_horizon(Some(&chat(
+            "c1", "First", true
+        ))));
+        assert!(!AppState::writes_read_horizon(Some(&chat("c2", "", false))));
+        assert!(!AppState::writes_read_horizon(None));
     }
 
     #[gpui_kit::test]

@@ -93,9 +93,13 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
             }),
             ..text("auth.banner.offline")
         },
-        BannerKind::SignIn => {
+        BannerKind::SignIn | BannerKind::UnsupportedAccount => {
+            let key = match kind {
+                BannerKind::SignIn => "auth.banner.sign_in",
+                _ => "auth.banner.personal_account_unsupported",
+            };
             #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(unused_mut))]
-            let mut banner = text("auth.banner.sign_in");
+            let mut banner = text(key);
             // Windows signs in through the embedded view. The managed window exists
             // only on Linux and macOS, so other platforms get no button.
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -104,7 +108,6 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
             }
             banner
         }
-        BannerKind::UnsupportedAccount => text("auth.banner.personal_account_unsupported"),
         BannerKind::LiveUnavailable => BannerText {
             action: Some(app_base::ui_locale::tr("common.retry")),
             ..text("auth.banner.live_unavailable")
@@ -359,11 +362,6 @@ mod tests {
             ),
             Some(BannerKind::UnsupportedAccount)
         );
-        assert!(
-            banner_text(BannerKind::UnsupportedAccount, None)
-                .action
-                .is_none()
-        );
         assert_eq!(
             banner_kind(&ConnectionState::Failed("x".into()), LiveState::Off, &idle),
             Some(BannerKind::Offline)
@@ -391,6 +389,12 @@ mod tests {
         assert!(banner_text(BannerKind::Reconnecting, None).action.is_some());
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(banner_text(BannerKind::SignIn, None).action.is_some());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert!(
+            banner_text(BannerKind::UnsupportedAccount, None)
+                .action
+                .is_some()
+        );
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         assert!(banner_text(BannerKind::SignIn, None).action.is_none());
         assert!(banner_text(BannerKind::Offline, None).action.is_none());
