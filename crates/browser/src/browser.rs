@@ -1162,15 +1162,15 @@ mod tests {
         assert_eq!(with_login_hint(other.clone(), hint), other);
         assert_eq!(
             with_login_hint(start_urls(&APPS, false), None),
-            start_urls(false)
+            start_urls(&APPS, false)
         );
         assert_eq!(
             with_login_hint(start_urls(&APPS, false), Some(" ")),
-            start_urls(false)
+            start_urls(&APPS, false)
         );
         assert_eq!(
             with_login_hint(start_urls(&APPS, false), Some("not-a-name")),
-            start_urls(false)
+            start_urls(&APPS, false)
         );
     }
 
