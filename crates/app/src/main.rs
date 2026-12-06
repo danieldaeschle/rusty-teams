@@ -416,6 +416,10 @@ fn main() {
             .detach();
             theme::load_fonts(cx);
             active_appearance::install(&store, cx);
+            #[cfg(target_os = "linux")]
+            if !mode.demo {
+                active_appearance::show_app_icon_on_desktop(cx);
+            }
             active_locale::install(&store, cx);
             theme::apply(cx);
             #[cfg(target_os = "macos")]
