@@ -11,7 +11,7 @@ use super::super::profile_card::opens_profile;
 use super::super::widgets::icon;
 use crate::app_state::Selection;
 use crate::data::{is_one_on_one, one_on_one_bot, others};
-use crate::sidebar_model::{AvatarSpec, Face};
+use crate::sidebar_model::{AvatarSpec, Face, group_picture};
 use crate::theme;
 use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH, SIDEBAR_WIDTH};
 use gpui_kit::assets::IconName;
@@ -77,12 +77,36 @@ impl ConversationView {
     pub(super) fn tabs_below_title(&self, window: &Window) -> bool {
         self.header_width(window) < TABS_INLINE_MIN_WIDTH
     }
+    /// The list asks for a group's picture only for rows it draws, and not for a muted chat's row.
+    fn request_group_picture(&self, current: &Current, cx: &mut Context<Self>) {
+        let Selection::Chat(chat_id) = &current.selection else {
+            return;
+        };
+        let app = self.app.read(cx);
+        let Some(key) = app
+            .sidebar
+            .chats
+            .iter()
+            .find(|chat| &chat.id == chat_id)
+            .and_then(group_picture)
+            .and_then(|picture| picture.user_id)
+            .filter(|key| app.directory.avatar(key).is_none())
+        else {
+            return;
+        };
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |state, cx| state.request_avatars(vec![key], cx));
+        });
+    }
+
     pub(super) fn render_header(
         &self,
         current: &Current,
         tabs: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        self.request_group_picture(current, cx);
         let app = self.app.read(cx);
         let directory = &app.directory;
         let me = directory.me.as_ref();
@@ -101,7 +125,9 @@ impl ConversationView {
                     let first = faces.first().cloned().map(face);
                     if let Some(bot) = one_on_one_bot(chat, me) {
                         lead = Some(bot_tile(directory, &face(bot), 36.));
-                    } else if is_one_on_one(chat) || faces.len() < 2 {
+                    } else if is_one_on_one(chat)
+                        || (faces.len() < 2 && group_picture(chat).is_none())
+                    {
                         let name = first
                             .as_ref()
                             .map_or(current.title.as_str(), |face| face.name.as_str());
@@ -148,8 +174,13 @@ impl ConversationView {
                         if chat.title.trim().is_empty() {
                             names_title = Some(chat_header_actions::group_title(directory, &faces));
                         }
-                        let pair = AvatarSpec::Pair(face(faces[0].clone()), face(faces[1].clone()));
-                        lead = Some(spec_avatar(directory, &pair, 36., theme::surface()));
+                        let spec = match group_picture(chat) {
+                            Some(picture) => AvatarSpec::Single(picture),
+                            None => {
+                                AvatarSpec::Pair(face(faces[0].clone()), face(faces[1].clone()))
+                            }
+                        };
+                        lead = Some(spec_avatar(directory, &spec, 36., theme::surface()));
                         stack = Some(members_popover(
                             &self.app,
                             chat_id,

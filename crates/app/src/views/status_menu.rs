@@ -28,6 +28,7 @@ pub const MENU_WIDTH: f32 = 250.;
 pub(crate) const TITLE_AVATAR_SIZE: f32 = 28.;
 pub(crate) const OWN_AVATAR_DISC: &str = "shell/title-bar/own-status/avatar/disc";
 pub(crate) const SETTINGS_MORE_TAG: &str = "shell/title-bar/settings-more";
+pub(crate) const SIGN_OUT_TAG: &str = "shell/title-bar/own-status/sign-out";
 const VIEW_ACCOUNT_URL: &str = "https://myaccount.microsoft.com";
 const TITLE_PRESENCE_SIZE: f32 = 14.;
 const HEADER_AVATAR_SIZE: f32 = 40.;
@@ -132,6 +133,7 @@ fn header(context: &MenuContext, cx: &App) -> Div {
         HEADER_AVATAR_SIZE,
         theme::surface(),
     );
+    let sign_out_app = context.app.clone();
     let line = |text: String, color: Hsla| {
         div()
             .w_full()
@@ -152,13 +154,21 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
+                    h_flex()
                         .w_full()
-                        .truncate()
-                        .text_size(px(14.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child(context.person.display_name.clone()),
+                        .gap(px(8.))
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme::text())
+                                .child(context.person.display_name.clone()),
+                        )
+                        .child(sign_out_link(sign_out_app)),
                 )
                 .child(line(context.email.clone(), theme::text_muted()))
                 .child(
@@ -180,6 +190,22 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .clone()
                         .map(|note| line(note, theme::text_soft())),
                 ),
+        )
+}
+
+/// Top right of the account card, where Teams puts it.
+/// A button, so it takes keyboard focus and Enter like the rest of the menu.
+fn sign_out_link(app: Entity<AppState>) -> impl IntoElement {
+    div()
+        .debug_selector(|| SIGN_OUT_TAG.into())
+        .flex_none()
+        .child(
+            Button::new("status-menu-sign-out")
+                .text()
+                .text_size(px(12.))
+                .text_color(theme::text_soft())
+                .label(tr("status_menu.sign_out"))
+                .on_click(move |_, window, cx| crate::sign_out::confirm(&app, window, cx)),
         )
 }
 

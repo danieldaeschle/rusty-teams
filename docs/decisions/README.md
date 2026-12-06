@@ -44,6 +44,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0026](0026-linux-withdraws-notifications-of-read-chats.md) | Linux withdraws the notifications of a read chat from the desktop history |
 | [0027](0027-mic-gain-and-noise-suppression-are-separate.md) | Mic gain and noise suppression are separate switches |
 | [0028](0028-linux-sign-in-uses-the-identity-broker.md) | Linux sign-in uses the identity broker for the account it holds |
+| [0029](0029-sign-out-removes-the-account-on-restart.md) | Sign out removes the account from the device on the next start |
 | [0030](0030-accounts-run-side-by-side.md) | Accounts run side by side, one process per account |
 
-Records `0001` to `0021` are the decisions already shipped. `0024` to `0028` and `0030` are proposed. `0027` supersedes `0006`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` is proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
+Records `0001` to `0021` are the decisions already shipped. `0024` to `0030` are proposed. `0027` supersedes `0006`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` is proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

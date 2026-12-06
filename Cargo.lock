@@ -9470,6 +9470,7 @@ dependencies = [
  "futures-util",
  "graph",
  "iana-time-zone",
+ "image",
  "log",
  "percent-encoding",
  "regex",

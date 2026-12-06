@@ -412,6 +412,16 @@ fn with_own_port(config: browser::Config, candidates: &[u16]) -> browser::Config
     config.with_port(port)
 }
 
+/// This account's sign-in browser: its own profile and the port it runs on.
+pub(crate) fn account_browser_config() -> Option<browser::Config> {
+    let config = browser::Config::detect().ok()?;
+    let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
+    Some(with_own_port(
+        account_config(config, store::account::current()),
+        &candidates,
+    ))
+}
+
 fn endpoint(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
