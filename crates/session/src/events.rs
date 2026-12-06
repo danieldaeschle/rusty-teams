@@ -254,7 +254,7 @@ async fn pump<S>(
     }
 }
 
-fn answer_of(frame: &Value) -> Result<Value> {
+pub(crate) fn answer_of(frame: &Value) -> Result<Value> {
     if let Some(failure) = frame.get("error") {
         let reason = failure
             .get("message")
