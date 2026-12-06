@@ -133,10 +133,11 @@ fn install_hook(armed: bool) {
     webrtc_sys::noise_hook::set_capture_hook(armed.then_some(capture_hook));
 }
 
-/// Arms the capture hook while the platform ADM device track is outgoing in Auto mode.
-/// WebRTC's built-in NS is disabled on the Auto device track so DeepFilterNet runs alone on
-/// 48 kHz microphones, while 16 kHz headsets, warm-up frames and overloaded CPUs fall back
-/// cleanly to single-stage WebRTC NS inside the hook.
+/// Arms the capture hook while the platform ADM device track is outgoing with noise suppression on.
+/// On Windows that device track has WebRTC's built-in NS off, so DeepFilterNet runs alone on
+/// 48 kHz microphones. On Linux and macOS the track keeps WebRTC NS on, and DeepFilterNet runs
+/// in addition (`MicSettings::device_track_options`). On every OS, 16 kHz headsets, warm-up
+/// frames and overloaded CPUs fall back to WebRTC NS inside the hook.
 pub fn apply_for_outgoing(settings: MicSettings, device_track_outgoing: bool) {
     if settings.ml_noise_suppression() {
         prepare();
@@ -301,7 +302,6 @@ impl Default for NoiseStage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mic_processing::NoiseSuppression;
 
     fn white_noise(frame_len: usize, amplitude: f32, state: &mut u32) -> Vec<f32> {
         (0..frame_len)
@@ -415,16 +415,21 @@ mod tests {
     #[test]
     fn auto_arms_the_hook_on_all_platforms_and_overload_falls_back_until_hangup() {
         let auto = MicSettings::default();
-        let low = MicSettings {
-            noise_suppression: NoiseSuppression::Low,
-            music_mode: false,
+        let off = MicSettings {
+            noise_suppression: false,
+            ..auto
+        };
+        let fixed_gain = MicSettings {
+            auto_gain: false,
+            ..auto
         };
         let music = MicSettings {
-            noise_suppression: NoiseSuppression::Auto,
             music_mode: true,
+            ..auto
         };
         assert!(!should_arm_hook(auto, false));
-        assert!(!should_arm_hook(low, true));
+        assert!(!should_arm_hook(off, true));
+        assert!(should_arm_hook(fixed_gain, fixed_gain.uses_device_track()));
         assert!(!should_arm_hook(music, true));
         assert!(should_arm_hook(auto, auto.uses_device_track()));
 
@@ -434,13 +439,13 @@ mod tests {
 
         OVERLOADED.store(true, Ordering::Relaxed);
         apply_for_outgoing(auto, true);
-        // Hook stays armed so fallback WebRTC NS keeps protecting the Windows Auto track (built-in NS off).
+        // Hook stays armed so fallback WebRTC NS keeps protecting the Windows device track (built-in NS off).
         assert!(HOOK_ARMED.load(Ordering::Relaxed));
         assert!(overloaded());
 
         clear();
         assert!(!overloaded());
-        apply_for_outgoing(low, true);
+        apply_for_outgoing(off, true);
         assert!(!HOOK_ARMED.load(Ordering::Relaxed));
         clear();
     }

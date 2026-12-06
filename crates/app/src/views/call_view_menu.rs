@@ -50,7 +50,9 @@ fn layout_item(app: &Entity<AppState>, model: &CallModel, layout: CallLayout) ->
 ///
 /// The menu stays open, so the user can flip several switches and then pick
 /// an item that closes it. The menu is built once when it opens, so the
-/// switch reads `on` from the live state on every render.
+/// switch reads `on` from the live state on every render. The label is
+/// also the row's accessible name, and the row tells assistive technology
+/// whether the switch is on.
 pub(super) fn switch_item(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -59,18 +61,25 @@ pub(super) fn switch_item(
     toggle: impl Fn(&mut AppState, &mut Context<AppState>) + 'static,
 ) -> PopupMenuItem {
     let label = label.into();
+    let name = label.clone();
+    let on = std::rc::Rc::new(on);
+    let render_on = on.clone();
     let render_app = app.clone();
+    let toggled_app = app.clone();
     let app = app.clone();
     PopupMenuItem::element(move |_, cx| {
         h_flex()
             .id(SharedString::from(format!("{id}-row")))
+            .debug_selector(move || format!("call-menu/{id}"))
             .w_full()
             .gap(px(16.))
             .items_center()
             .justify_between()
             .child(label.clone())
-            .child(menu_switch(id, on(render_app.read(cx))))
+            .child(menu_switch(id, render_on(render_app.read(cx))))
     })
+    .aria_label(name)
+    .toggled_when(move |cx| on(toggled_app.read(cx)))
     .keep_open(true)
     .on_click(move |_, _, cx| app.update(cx, |state, cx| toggle(state, cx)))
 }

@@ -344,6 +344,25 @@ pub struct CameraMenu {
 }
 
 impl CameraMenu {
+    /// The chosen background's name, in the words the menu uses.
+    pub fn label(&self) -> String {
+        match &self.pick {
+            BackgroundPick::None => tr("calls.chrome.background_none"),
+            BackgroundPick::Blur => tr("calls.chrome.background_blur"),
+            BackgroundPick::Default(id) => self
+                .images
+                .iter()
+                .find(|(known, _, _)| known == id)
+                .map_or_else(
+                    || tr("calls.chrome.background"),
+                    |(_, name, _)| name.clone(),
+                ),
+            BackgroundPick::Custom(path) => path
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+        }
+    }
+
     pub fn of(state: &AppState) -> Self {
         let library = &state.call_backgrounds;
         CameraMenu {
@@ -359,7 +378,13 @@ impl CameraMenu {
                     )
                 })
                 .collect(),
-            customs: library.customs.clone(),
+            // A picture deleted since it was added would be an empty tile.
+            customs: library
+                .customs
+                .iter()
+                .filter(|path| path.exists())
+                .cloned()
+                .collect(),
             quality: state.call_video_quality,
         }
     }

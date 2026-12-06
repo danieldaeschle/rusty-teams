@@ -330,7 +330,11 @@ impl Switcher {
                 );
             let suggestions = match receiver.await {
                 Ok(Ok(suggestions)) => suggestions,
-                _ => return,
+                Ok(Err(error)) => {
+                    app_base::diagnostics::record(format!("search suggestions: {error}"));
+                    return;
+                }
+                Err(_) => return,
             };
             this.update(cx, |switcher, cx| {
                 switcher.apply_server(generation, suggestions, cx)

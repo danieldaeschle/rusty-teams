@@ -125,6 +125,7 @@ pub mod ffi {
             self: &PeerConnectionFactory,
             label: String,
             noise_suppression: bool,
+            auto_gain_control: bool,
         ) -> SharedPtr<AudioTrack>;
 
         fn rtp_sender_capabilities(

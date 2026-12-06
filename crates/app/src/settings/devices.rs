@@ -2,17 +2,20 @@ use std::time::{Duration, Instant};
 
 use calling::camera::{DEFAULT_CAMERA_LABEL, list_cameras};
 use calling::devices::{DeviceLists, list_devices, shared_factory};
-use calling::{
-    CameraEffects, DeviceChoice, DeviceEntry, MicSettings, NoiseSuppression, camera_entries,
-};
+use calling::{CameraEffects, DeviceChoice, DeviceEntry, MicSettings, camera_entries};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::rows::{Choice, caption, control_row, row, select, text_button, toggle_row};
+use super::rows::{
+    Choice, SELECT_WIDTH, caption, control_row, locked_toggle_row, menu_select, row, select,
+    text_button, toggle_row,
+};
 use crate::app_state::AppState;
-use crate::call::{BackgroundPick, CameraPreview, preview_backgrounds};
+use crate::call::{BackgroundPick, CameraPreview};
+use crate::i18n::tr;
 use crate::theme;
+use crate::views::call_extras::{CameraMenu, background_items};
 use crate::views::prejoin_view::demo_devices;
 
 const FPS_TICK: Duration = Duration::from_millis(500);
@@ -22,6 +25,7 @@ const PREVIEW_RADIUS: f32 = 10.;
 const SOFT_FOCUS_LEVELS: [(&str, u8); 3] = [("Low", 25), ("Medium", 50), ("High", 75)];
 const CAMERA_IN_USE: &str = "Camera is in use by the call";
 const DEFAULT_DEVICE_LABEL: &str = "Default device";
+const DISABLED_OPACITY: f32 = 0.4;
 
 struct Effect {
     id: &'static str,
@@ -82,7 +86,10 @@ pub struct DevicesView {
 
 impl DevicesView {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let app_subscription = cx.observe(&app, |view, _, cx| view.sync_preview_block(cx));
+        let app_subscription = cx.observe(&app, |view, _, cx| {
+            view.sync_preview_block(cx);
+            view.sync_background(cx);
+        });
         let release = cx.on_release(|view, cx| view.preview.stop(cx));
         let (preview, mut updates) = CameraPreview::new();
         let state = app.read(cx);
@@ -90,13 +97,6 @@ impl DevicesView {
         let camera = state.call_camera.clone();
         preview.set_effects(state.call_effects);
         let preview_blocked = camera_in_call(state);
-        let background = Some(state.call_background.clone())
-            .filter(|pick| {
-                preview_backgrounds(&state.call_backgrounds)
-                    .iter()
-                    .any(|(known, _)| known == pick)
-            })
-            .unwrap_or_default();
         cx.spawn(async move |this, cx| {
             while updates.recv().await.is_some() {
                 if this.update(cx, |view, cx| view.take_frames(cx)).is_err() {
@@ -128,13 +128,16 @@ impl DevicesView {
                 DeviceLists::default()
             },
             camera,
-            background,
+            background: BackgroundPick::None,
             preview_blocked,
             _app_subscription: app_subscription,
             _release: release,
         };
         view.load_devices(demo, cx);
-        view.apply_background(cx);
+        view.sync_background(cx);
+        // Teams' backgrounds are otherwise fetched only when a call starts.
+        let app = view.app.clone();
+        cx.defer(move |cx| app.update(cx, |state, cx| state.refresh_call_backgrounds(cx)));
         view.start_preview(cx);
         view
     }
@@ -194,18 +197,17 @@ impl DevicesView {
         cx.notify();
     }
 
-    fn select_background(&mut self, pick: BackgroundPick, cx: &mut Context<Self>) {
-        self.background = pick.clone();
-        self.app
-            .update(cx, |state, cx| state.set_call_background(pick, cx));
-        self.apply_background(cx);
-        cx.notify();
-    }
-
-    fn apply_background(&self, cx: &App) {
+    /// The menu sets the app's background, as in a call; the preview follows it.
+    fn sync_background(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        if let Some(choice) = state.call_backgrounds.choice_for(&self.background) {
+        let pick = state.call_background.clone();
+        if pick == self.background {
+            return;
+        }
+        if let Some(choice) = state.call_backgrounds.choice_for(&pick) {
             self.preview.set_background(choice);
+            self.background = pick;
+            cx.notify();
         }
     }
 
@@ -269,23 +271,6 @@ impl DevicesView {
         );
         let speaker_label = label_of(&outputs, &output, DEFAULT_DEVICE_LABEL);
         let microphone_label = label_of(&inputs, &input, DEFAULT_DEVICE_LABEL);
-        let noise_choices = NoiseSuppression::ALL
-            .iter()
-            .map(|level| {
-                let (view, level) = (view.clone(), *level);
-                Choice::new(level.label(), level == mic.noise_suppression, move |cx| {
-                    view.update(cx, |view, cx| {
-                        view.set_mic(
-                            MicSettings {
-                                noise_suppression: level,
-                                ..mic
-                            },
-                            cx,
-                        )
-                    })
-                })
-            })
-            .collect();
         let music_view = view.clone();
         let call_app = self.app.clone();
         vec![
@@ -311,24 +296,11 @@ impl DevicesView {
                 ),
             )
             .into_any_element(),
-            control_row(
-                "Noise suppression",
-                if mic.music_mode {
-                    "Off while music mode is on"
-                } else {
-                    "Echo, hum and background noise"
-                },
-                select(
-                    "noise-suppression-select",
-                    mic.noise_suppression.label(),
-                    mic.music_mode,
-                    noise_choices,
-                ),
-            )
-            .into_any_element(),
+            self.auto_gain_row(mic, cx).into_any_element(),
+            self.noise_suppression_row(mic, cx).into_any_element(),
             toggle_row(
                 "music-mode-row",
-                "Music mode",
+                tr("calls.chrome.music_mode"),
                 "Keeps echo cancellation, turns off the rest",
                 theme::text_muted(),
                 mic.music_mode,
@@ -356,6 +328,64 @@ impl DevicesView {
         ]
     }
 
+    fn auto_gain_row(&self, mic: MicSettings, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.mic_switch_row(
+            (
+                "settings-auto-gain",
+                tr("settings.devices.auto_gain"),
+                String::new(),
+            ),
+            mic,
+            mic.auto_gain,
+            |mic| MicSettings {
+                auto_gain: !mic.auto_gain,
+                ..mic
+            },
+            cx,
+        )
+    }
+
+    fn noise_suppression_row(&self, mic: MicSettings, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.mic_switch_row(
+            (
+                "settings-noise-suppression",
+                tr("settings.devices.noise_suppression"),
+                tr("settings.devices.noise_suppression_detail"),
+            ),
+            mic,
+            mic.noise_suppression,
+            |mic| MicSettings {
+                noise_suppression: !mic.noise_suppression,
+                ..mic
+            },
+            cx,
+        )
+    }
+
+    /// A mic processing switch; music mode turns processing off, so the row is locked then.
+    fn mic_switch_row(
+        &self,
+        (id, title, detail): (&'static str, String, String),
+        mic: MicSettings,
+        on: bool,
+        flip: fn(MicSettings) -> MicSettings,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        if mic.music_mode {
+            return locked_toggle_row(
+                id,
+                title,
+                tr("settings.devices.off_in_music_mode"),
+                theme::text_muted(),
+                false,
+            )
+            .opacity(DISABLED_OPACITY);
+        }
+        let view = cx.entity();
+        toggle_row(id, title, detail, theme::text_muted(), on)
+            .on_click(move |_, _, cx| view.update(cx, |view, cx| view.set_mic(flip(mic), cx)))
+    }
+
     fn camera_block(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.entity();
         let camera_label = label_of(&self.cameras, &self.camera, DEFAULT_CAMERA_LABEL);
@@ -371,21 +401,11 @@ impl DevicesView {
                 )
             })
             .collect();
-        let backgrounds = preview_backgrounds(&self.app.read(cx).call_backgrounds);
-        let background_label = backgrounds
-            .iter()
-            .find(|(pick, _)| *pick == self.background)
-            .map_or("None".to_owned(), |(_, label)| label.clone());
-        let background_choices = backgrounds
-            .into_iter()
-            .map(|(pick, label)| {
-                let view = view.clone();
-                let checked = pick == self.background;
-                Choice::new(label, checked, move |cx| {
-                    view.update(cx, |view, cx| view.select_background(pick.clone(), cx))
-                })
-            })
-            .collect();
+        let state = self.app.read(cx);
+        // The app's choice, not the one the preview shows: a picture still downloading is chosen.
+        let background_menu = CameraMenu::of(state);
+        let background_label = background_menu.label();
+        let background_app = self.app.clone();
         let image = self.preview.image(Instant::now());
         v_flex()
             .w_full()
@@ -417,11 +437,14 @@ impl DevicesView {
                             .child(device_label("Camera"))
                             .child(select("camera-select", camera_label, false, camera_choices))
                             .child(device_label("Background"))
-                            .child(select(
+                            .child(menu_select(
                                 "background-select",
                                 background_label,
+                                SELECT_WIDTH,
                                 false,
-                                background_choices,
+                                move |menu| {
+                                    background_items(menu, &background_app, &background_menu)
+                                },
                             )),
                     ),
             )
