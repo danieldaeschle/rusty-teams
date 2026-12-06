@@ -2,10 +2,13 @@ use app_base::format::clock_format;
 use app_base::format::{WeekdayWidth, weekday_name};
 use chatsvc::CalendarEvent;
 use chrono::{Datelike, FixedOffset, NaiveDate, Weekday};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::calendar_event_dialog::open_calendar_event;
+use super::calendar_view::event_menu;
 use crate::app_state::AppState;
 use crate::call::week_grid::{WeekDay, is_effective_all_day, month_shown};
 use crate::theme;
@@ -36,7 +39,18 @@ fn more_label(hidden: usize) -> String {
     app_base::ui_locale::tr_args("calendar.view.more", &args)
 }
 
-fn event_chip(event: &CalendarEvent, color: Hsla, offset: FixedOffset) -> Div {
+fn event_chip(
+    state: &Entity<AppState>,
+    id: SharedString,
+    event: &CalendarEvent,
+    color: Hsla,
+    offset: FixedOffset,
+    send_response: bool,
+) -> AnyElement {
+    let open_state = state.clone();
+    let open_event = event.clone();
+    let menu_state = state.clone();
+    let menu_event = event.clone();
     let all_day = is_effective_all_day(event, offset);
     let time = (!all_day).then(|| {
         event
@@ -46,6 +60,7 @@ fn event_chip(event: &CalendarEvent, color: Hsla, offset: FixedOffset) -> Div {
             .to_string()
     });
     h_flex()
+        .id(id)
         .h(px(CHIP_HEIGHT))
         .flex_none()
         .w_full()
@@ -54,6 +69,7 @@ fn event_chip(event: &CalendarEvent, color: Hsla, offset: FixedOffset) -> Div {
         .items_center()
         .rounded(px(6.))
         .bg(color.opacity(if all_day { 0.28 } else { 0.14 }))
+        .hover(move |chip| chip.bg(color.opacity(if all_day { 0.4 } else { 0.24 })))
         .text_size(px(11.5))
         .text_color(theme::text())
         .children(time.map(|time| div().flex_none().text_color(theme::text_soft()).child(time)))
@@ -75,8 +91,16 @@ fn event_chip(event: &CalendarEvent, color: Hsla, offset: FixedOffset) -> Div {
                 format!("{} · {names}", event.subject)
             }
         }))
+        // The chip opens its meeting; the rest of the cell opens the day.
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
+        })
+        .context_menu(move |menu, _, _| event_menu(menu, &menu_state, &menu_event, send_response))
+        .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn day_cell(
     state: &Entity<AppState>,
     day: &WeekDay,
@@ -85,6 +109,7 @@ fn day_cell(
     shown_month: NaiveDate,
     today: NaiveDate,
     offset: FixedOffset,
+    send_response: bool,
 ) -> Stateful<Div> {
     let date = day.date;
     let in_month = date.month() == shown_month.month();
@@ -146,8 +171,11 @@ fn day_cell(
             indexes
                 .iter()
                 .take(VISIBLE_EVENTS)
-                .filter_map(|index| Some((events.get(*index)?, *colors.get(*index)?)))
-                .map(|(event, color)| event_chip(event, color, offset)),
+                .filter_map(|index| Some((*index, events.get(*index)?, *colors.get(*index)?)))
+                .map(|(index, event, color)| {
+                    let id = SharedString::from(format!("calendar-month-{date}-event-{index}"));
+                    event_chip(state, id, event, color, offset, send_response)
+                }),
         )
         .when(hidden > 0, |cell| {
             cell.child(
@@ -181,6 +209,7 @@ pub fn month_grid(
     today: NaiveDate,
     offset: FixedOffset,
     weekdays: [Weekday; 7],
+    send_response: bool,
 ) -> Div {
     let shown_month = month_shown(start);
     let mut rows = v_flex().flex_1().min_h_0().w_full();
@@ -198,6 +227,7 @@ pub fn month_grid(
                 shown_month,
                 today,
                 offset,
+                send_response,
             ));
         }
         rows = rows.child(horizontal_line()).child(row);
