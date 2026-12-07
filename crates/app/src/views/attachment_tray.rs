@@ -26,6 +26,8 @@ const TEAMS_SHRINK_TARGET_BYTES: u64 = 12 * 1024 * 1024;
 const TEAMS_MAX_IMAGE_SIDE: u32 = 10_000;
 const TEAMS_JPEG_GENTLE_BELOW: f64 = 0.7;
 const TEAMS_JPEG_KEPT_SHARE: f64 = 0.9;
+/// A larger picture is sent unchanged rather than decoded into gigabytes to shrink it.
+const REDRAW_MAX_DECODED_BYTES: u64 = 1 << 30;
 /// Chromium's default for `canvas.toBlob("image/jpeg")`.
 const CANVAS_JPEG_QUALITY: u8 = 92;
 /// A channel message carries all its images in one Graph request of about 4 MB.
@@ -767,6 +769,9 @@ fn redrawn(bytes: &[u8], format: InlineFormat, scale: f64) -> Option<Vec<u8>> {
     let mut decoder = image::ImageReader::with_format(Cursor::new(bytes), decoder_format)
         .into_decoder()
         .ok()?;
+    if decoder.total_bytes() > REDRAW_MAX_DECODED_BYTES {
+        return None;
+    }
     let orientation = decoder.orientation().ok()?;
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
