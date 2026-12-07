@@ -28,6 +28,24 @@ pub fn render_view(app: &Entity<AppState>, cx: &App) -> Div {
             &prefs,
             app.read(cx).calendar_layout().first_day,
         ))
+        .child(open_expanded_row(app, prefs.open_expanded))
+}
+
+/// Not in Teams, whose card always comes first: for people who always want the full details.
+fn open_expanded_row(app: &Entity<AppState>, on: bool) -> impl IntoElement {
+    let app = app.clone();
+    toggle_row(
+        "settings-calendar-open-expanded",
+        tr("settings.calendar.open_expanded"),
+        tr("settings.calendar.open_expanded_detail"),
+        theme::text_muted(),
+        on,
+    )
+    .on_click(move |_, _, cx| {
+        app.update(cx, |state, cx| {
+            state.update_calendar_behaviour(|prefs| prefs.open_expanded = !prefs.open_expanded, cx)
+        })
+    })
 }
 
 pub fn render_accounts(

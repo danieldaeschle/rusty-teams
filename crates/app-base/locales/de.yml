@@ -178,6 +178,8 @@ settings:
     weekend_detail: "Was Heute in der Arbeitswoche zeigt, wenn heute kein Arbeitstag ist"
     weekend_next: Nächste Woche zeigen
     weekend_this: Diese Woche zeigen
+    open_expanded: Besprechungsdetails in der vollen Ansicht öffnen
+    open_expanded_detail: Ein Klick auf eine Besprechung überspringt die kleine Karte
     work_hours_not_saved: Die Arbeitszeit wurde nicht im Postfach gespeichert.
     connect_in_settings: Google unter Einstellungen › Kalender verbinden
     google_label: Google
