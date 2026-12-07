@@ -802,6 +802,36 @@ impl AppState {
         }
     }
 
+    fn prefetch_images(
+        &mut self,
+        mut images: std::vec::IntoIter<ImageRef>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = &self.engine else { return };
+        let Some(image) = self
+            .directory
+            .next_image_prefetch(&mut images, |image| engine.image_path(image).is_some())
+        else {
+            return;
+        };
+        let done = data::fetch_image(engine, image.clone());
+        cx.spawn(async move |this, cx| {
+            let succeeded = matches!(done.await, Ok(Ok(())));
+            this.update(cx, |state, cx| {
+                if state.directory.finish_image_prefetch(&image.url, succeeded) {
+                    if succeeded {
+                        state.request_images(vec![image], cx);
+                    } else {
+                        state.changed(cx);
+                    }
+                }
+                state.prefetch_images(images, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
             if self.mode.demo {
@@ -823,6 +853,7 @@ impl AppState {
                     changed = true;
                 }
                 None => {
+                    let started = Instant::now();
                     let done = data::fetch_image(&engine, image.clone());
                     cx.spawn(async move |this, cx| {
                         let failure = match done.await {
@@ -830,6 +861,14 @@ impl AppState {
                             Ok(Err(error)) => Some(error),
                             Err(_) => Some("cancelled".to_owned()),
                         };
+                        let elapsed = started.elapsed();
+                        if elapsed.as_secs() >= 5 {
+                            crate::diagnostics::record(format!(
+                                "images: preview fetch took {} ms, success={}",
+                                elapsed.as_millis(),
+                                failure.is_none()
+                            ));
+                        }
                         if let Some(failure) = failure {
                             let host = image
                                 .url
@@ -1350,6 +1389,7 @@ impl AppState {
             BackendEvent::ThreadChanged(conversation_id) => {
                 self.on_thread_changed(&conversation_id, cx)
             }
+            BackendEvent::IncomingImages(images) => self.prefetch_images(images.into_iter(), cx),
             BackendEvent::Engine(engine) => {
                 crate::agent_api::engine_ready(engine.clone(), cx);
                 self.engine = Some(engine);
@@ -1385,7 +1425,8 @@ impl AppState {
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
             }
-            BackendEvent::Core(CoreEvent::ImagesChanged { keys }) => {
+            BackendEvent::Core(CoreEvent::ImagesChanged { mut keys }) => {
+                keys.retain(|key| self.directory.images_requested.contains(key));
                 if let Some(engine) = &self.engine {
                     for key in &keys {
                         let image = ImageRef {
@@ -1400,7 +1441,9 @@ impl AppState {
                         }
                     }
                 }
-                cx.emit(AppEvent::Images(keys));
+                if !keys.is_empty() {
+                    cx.emit(AppEvent::Images(keys));
+                }
             }
             BackendEvent::Core(CoreEvent::PresenceChanged) => {
                 let changed = self.sync_presence();

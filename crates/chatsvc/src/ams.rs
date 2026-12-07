@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use session::{App, Scope, Session};
 
 use crate::error::{Error, Result};
-use crate::links::{LinkImage, decoded_image, trusted_ams_image_url};
+use crate::links::{LinkImage, fetch_image_view, trusted_ams_image_url};
 use crate::messages::ensure_success;
 use crate::pins::transport::{CSA_RESOURCE, CSA_SCOPE, skype_fetch_answer};
 
@@ -92,19 +92,16 @@ impl Ams {
                 "not an AMS image url: {url}"
             )));
         };
-        let answer = self
-            .session
-            .run_with_token(
-                App::Teams,
-                &Scope::new(CSA_RESOURCE, CSA_SCOPE),
-                DOWNLOAD_BODY,
-                &json!({ "url": url.as_str() }),
-                false,
-            )
-            .await?;
-        let answer = skype_fetch_answer(answer);
-        ensure_success(&answer)?;
-        decoded_image(&answer.body)
+        let scope = Scope::new(CSA_RESOURCE, CSA_SCOPE);
+        let args = json!({ "url": url.as_str() });
+        fetch_image_view(url.as_str(), || async {
+            let result = self
+                .session
+                .run_with_token(App::Teams, &scope, DOWNLOAD_BODY, &args, false)
+                .await?;
+            Ok(skype_fetch_answer(result))
+        })
+        .await
     }
 }
 
