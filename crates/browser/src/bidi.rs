@@ -8,7 +8,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::error::BrowserError;
 use crate::targets::{self, Tab};
@@ -84,11 +86,13 @@ impl Bidi {
         }
         *connection = None;
         let url = format!("ws://127.0.0.1:{}/session", self.port);
-        let (stream, _) =
-            tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(&url))
-                .await
-                .map_err(|_| BrowserError::NoBrowser(format!("{url}: connect timed out")))?
-                .map_err(|error| BrowserError::NoBrowser(format!("{url}: {error}")))?;
+        let (stream, _) = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            connect_async_with_config(&url, Some(websocket_config()), false),
+        )
+        .await
+        .map_err(|_| BrowserError::NoBrowser(format!("{url}: connect timed out")))?
+        .map_err(|error| BrowserError::NoBrowser(format!("{url}: {error}")))?;
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events_sender, events) = broadcast::channel(EVENT_BUFFER);
         tokio::spawn(pump(stream, receiver, events_sender));
@@ -159,6 +163,15 @@ impl Bidi {
             .await
             .map(drop)
     }
+}
+
+/// A downloaded picture arrives as one base64 frame, up to the session's 60 MiB download cap.
+const MAX_ANSWER_BYTES: usize = 128 * 1024 * 1024;
+
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_ANSWER_BYTES))
+        .max_frame_size(Some(MAX_ANSWER_BYTES))
 }
 
 async fn send(

@@ -6,8 +6,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
-use tokio_tungstenite::connect_async;
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::error::{Error, Result};
 
@@ -175,12 +176,21 @@ pub(crate) async fn open(
     websocket_url: &str,
     with_events: bool,
 ) -> Result<(TabControl, Option<TabEvents>)> {
-    let (stream, _) = connect_async(websocket_url)
+    let (stream, _) = connect_async_with_config(websocket_url, Some(websocket_config()), false)
         .await
         .map_err(|error| Error::Cdp(format!("websocket connect failed: {error}")))?;
     let channel = TabChannel::new(with_events);
     tokio::spawn(pump(stream, channel.commands, channel.event_sink));
     Ok((channel.control, channel.events))
+}
+
+/// A downloaded picture arrives as one base64 frame, up to the 60 MiB download cap.
+const MAX_ANSWER_BYTES: usize = 128 * 1024 * 1024;
+
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_ANSWER_BYTES))
+        .max_frame_size(Some(MAX_ANSWER_BYTES))
 }
 
 async fn events_closed(events: &Option<mpsc::UnboundedSender<TabEvent>>) {
