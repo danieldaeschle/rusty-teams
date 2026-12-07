@@ -195,6 +195,12 @@ impl Directory {
         );
     }
 
+    fn image_in_cooldown(&self, key: &str) -> bool {
+        self.images_failed
+            .get(key)
+            .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER)
+    }
+
     pub fn next_image_prefetch(
         &mut self,
         images: &mut impl Iterator<Item = teams_core::ImageRef>,
@@ -203,8 +209,11 @@ impl Directory {
         if self.image_prefetch.is_some() {
             return None;
         }
-        let image =
-            images.find(|image| !self.images_requested.contains(&image.url) && !cached(image))?;
+        let image = images.find(|image| {
+            !self.images_requested.contains(&image.url)
+                && !self.image_in_cooldown(&image.url)
+                && !cached(image)
+        })?;
         self.image_prefetch = Some(image.url.clone());
         Some(image)
     }
@@ -222,12 +231,8 @@ impl Directory {
     pub fn images_to_request(&mut self, keys: impl IntoIterator<Item = String>) -> Vec<String> {
         keys.into_iter()
             .filter(|key| {
-                let failed_recently = self
-                    .images_failed
-                    .get(key)
-                    .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER);
                 !self.images.contains_key(key)
-                    && !failed_recently
+                    && !self.image_in_cooldown(key)
                     && self.images_requested.insert(key.clone())
                     && self.image_prefetch.as_ref() != Some(key)
             })
@@ -1147,6 +1152,11 @@ mod tests {
         // The visible request shares this failure and its cooldown.
         assert!(directory.finish_image_prefetch("first", false));
         assert!(directory.image_failed("first"));
+        assert!(
+            directory
+                .next_image_prefetch(&mut [image("first")].into_iter(), |_| false)
+                .is_none()
+        );
         assert!(directory.images_to_request(["first".to_owned()]).is_empty());
         assert_eq!(
             directory
