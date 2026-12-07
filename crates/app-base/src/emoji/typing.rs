@@ -2,11 +2,13 @@ use std::ops::Range;
 
 const MIN_QUERY_CHARS: usize = 2;
 const MAX_CODE_CHARS: usize = 40;
+/// Teams' own shortcuts for these (the emoticon catalog's `shortcuts`): `:D` is
+/// "Grinning face with smiling eyes", not 😀, which Teams has no picture for.
 const SMILEYS: [(&str, &str); 6] = [
     (":-)", "🙂"),
     (":)", "🙂"),
     (":(", "🙁"),
-    (":D", "😀"),
+    (":D", "😄"),
     (";)", "😉"),
     ("<3", "❤️"),
 ];
@@ -136,6 +138,17 @@ mod tests {
         assert_eq!(smiley_before_space("(Hinweis:) ", 11), None);
         assert_eq!(smiley_before_space("a:D ", 4), None);
         assert_eq!(smiley_before_space("Hi :)", 5), None);
+    }
+
+    #[test]
+    fn smileys_become_emoji_teams_draws_as_its_own_pictures() {
+        assert_eq!(smiley_before_space("ciao :D ", 8), Some((5..7, "😄")));
+        for (smiley, glyph) in super::SMILEYS {
+            assert!(
+                crate::emoticons::still_image_url(glyph).is_some(),
+                "{smiley} becomes {glyph}, which has no Teams picture"
+            );
+        }
     }
 
     #[test]

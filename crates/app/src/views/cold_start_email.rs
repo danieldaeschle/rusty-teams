@@ -1,4 +1,4 @@
-//! Cold-start email prompt (ADR 0027).
+//! Cold-start email prompt (ADR 0031).
 //!
 //! Shown instead of the splash when neither a persisted account context nor a migrated Work
 //! Chrome profile exists yet (see [`app_base::account_context::load_or_detect_existing`]). The

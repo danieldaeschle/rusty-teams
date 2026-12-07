@@ -10,6 +10,8 @@ pub const CATALOG_URL: &str = chatsvc::teams_cdn::BACKGROUND_CATALOG_URL;
 pub const CDN_ROOT: &str = chatsvc::teams_cdn::ROOT;
 const FETCH_SCOPE: &str = "User.ReadBasic.All";
 const MAX_SIDE: u32 = 1920;
+const MAX_DECODED_SIDE: u32 = 12_000;
+const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 const CATALOG_FILE: &str = "config.json";
 const THUMBNAIL_DIR: &str = "thumbnails";
 const IMAGE_DIR: &str = "images";
@@ -194,9 +196,21 @@ impl BackgroundPicture {
             .then_some(BackgroundPicture { rgb, width, height })
     }
 
+    /// The format comes from the file's content, not its name: a JPEG saved as `.png` is common.
     pub fn load(path: &Path) -> Result<Self> {
-        let mut picture = image::open(path)
-            .map_err(|error| Error::Webrtc(format!("background image: {error}")))?;
+        let failed =
+            |error: &dyn std::fmt::Display| Error::Webrtc(format!("background image: {error}"));
+        let mut reader = image::ImageReader::open(path)
+            .map_err(|error| failed(&error))?
+            .with_guessed_format()
+            .map_err(|error| failed(&error))?;
+        // A picked file is decoded whole on each pick: keep one decode from taking the memory.
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(MAX_DECODED_SIDE);
+        limits.max_image_height = Some(MAX_DECODED_SIDE);
+        limits.max_alloc = Some(MAX_DECODE_BYTES);
+        reader.limits(limits);
+        let mut picture = reader.decode().map_err(|error| failed(&error))?;
         if picture.width().max(picture.height()) > MAX_SIDE {
             picture = picture.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle);
         }
@@ -374,6 +388,19 @@ mod tests {
         let picture = BackgroundPicture::load(&path).unwrap();
         assert_eq!(picture.size(), (6, 4));
         assert!(BackgroundPicture::load(&directory.join("none.png")).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn a_jpeg_named_png_is_loaded_as_the_jpeg_it_is() {
+        let directory = tempfile_directory("misnamed");
+        let path = directory.join("wall.png");
+        image::RgbImage::from_pixel(8, 5, image::Rgb([200, 100, 50]))
+            .save_with_format(&path, image::ImageFormat::Jpeg)
+            .unwrap();
+        assert_eq!(BackgroundPicture::load(&path).unwrap().size(), (8, 5));
+        std::fs::write(&path, b"not a picture").unwrap();
+        assert!(BackgroundPicture::load(&path).is_err());
         let _ = std::fs::remove_dir_all(directory);
     }
 }

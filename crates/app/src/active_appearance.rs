@@ -99,6 +99,24 @@ pub fn set_app_icon(icon: AppIcon, store: &Store, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The dock and app grid show the `.desktop` icon; it follows the chosen app icon.
+#[cfg(target_os = "linux")]
+pub fn show_app_icon_on_desktop(cx: &App) {
+    static ALTERNATIVES: std::sync::LazyLock<Vec<&'static [u8]>> = std::sync::LazyLock::new(|| {
+        AppIcon::ALL
+            .into_iter()
+            .filter(|icon| *icon != AppIcon::default())
+            .map(AppIcon::png)
+            .collect()
+    });
+    let icon = current(cx).app_icon;
+    app_base::linux_desktop::show_app_icon(
+        icon.png(),
+        icon == AppIcon::default(),
+        ALTERNATIVES.as_slice(),
+    );
+}
+
 pub fn set_zoom(zoom: f32, store: &Store, cx: &mut App) -> bool {
     let current = current(cx);
     if (current.zoom - zoom).abs() < f32::EPSILON {

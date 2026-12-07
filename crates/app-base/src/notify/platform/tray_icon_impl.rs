@@ -99,7 +99,7 @@ impl Tray {
         .ok()?;
         let icon = TrayIconBuilder::new()
             .with_icon(plain.clone())
-            .with_tooltip(crate::APP_NAME)
+            .with_tooltip(crate::app_name())
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()

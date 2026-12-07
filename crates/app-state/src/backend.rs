@@ -40,6 +40,7 @@ const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
 const MAX_ERROR_CHARS: usize = 120;
 const IMAGE_DIRECTORY: &str = "images";
 const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_ARRIVAL_PREVIEWS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -72,6 +73,7 @@ pub enum BackendEvent {
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
     ThreadChanged(String),
+    IncomingImages(Vec<teams_core::ImageRef>),
     Core(CoreEvent),
     Live(LiveState),
     Typing(TypingEvent),
@@ -99,6 +101,7 @@ impl BackendEvent {
             BackendEvent::CalendarNudge(_) => "CalendarNudge".into(),
             BackendEvent::Ring(_) => "Ring".into(),
             BackendEvent::ThreadChanged(_) => "ThreadChanged".into(),
+            BackendEvent::IncomingImages(_) => "IncomingImages".into(),
             BackendEvent::Core(event) => {
                 let debug = format!("{event:?}");
                 let name = debug.split(['{', '(', ' ']).next().unwrap_or_default();
@@ -162,7 +165,7 @@ fn refresh_refused(error: &teams_core::Error) -> bool {
 }
 
 fn image_directory() -> Option<std::path::PathBuf> {
-    directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(IMAGE_DIRECTORY))
 }
 
@@ -536,6 +539,7 @@ async fn realtime_loop(
                             tokio::spawn(handle_message_event(
                                 engine.clone(),
                                 nudge.clone(),
+                                events.clone(),
                                 message,
                             ));
                         }
@@ -656,6 +660,7 @@ pub enum RefreshPlan {
 async fn handle_message_event(
     engine: Arc<Engine>,
     nudge: mpsc::UnboundedSender<()>,
+    events: EventSender,
     event: MessageEvent,
 ) {
     let Some(plan) = refresh_plan(&event) else {
@@ -689,7 +694,33 @@ async fn handle_message_event(
         let _ = engine
             .fetch_until_cached(conversation_id, message_id, &ARRIVAL_RETRY_DELAYS)
             .await;
+        if let Ok(records) = engine
+            .store()
+            .messages_by_id(conversation_id, std::slice::from_ref(message_id))
+            && let Some(record) = records.get(message_id)
+        {
+            let previews = arrival_previews(record);
+            if !previews.is_empty() {
+                let ready_at = Utc::now();
+                if (ready_at - record.created_at).num_seconds() >= 5 {
+                    crate::diagnostics::record(format!(
+                        "images: slow arrival, sent to notification {} ms, notification to preview request {} ms",
+                        (event.received_at - record.created_at).num_milliseconds(),
+                        (ready_at - event.received_at).num_milliseconds(),
+                    ));
+                }
+                let _ = events.send(BackendEvent::IncomingImages(previews));
+            }
+        }
     }
+}
+
+fn arrival_previews(record: &store::MessageRecord) -> Vec<teams_core::ImageRef> {
+    teams_core::images(record)
+        .into_iter()
+        .filter(|image| chatsvc::is_inline_image_preview(&image.url))
+        .take(MAX_ARRIVAL_PREVIEWS)
+        .collect()
 }
 
 async fn calendar_loop(session: Session, store: Arc<Store>, events: EventSender) {
@@ -807,6 +838,26 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn arrival_previews_warm_only_a_bounded_set_of_teams_pictures() {
+        let host = "https://eu-api.asm.skype.com/v1/objects";
+        let mut html = format!(
+            "<img src='https://example.org/tracker'><img src='{host}/1/views/imgpsh_fullsize'>"
+        );
+        for id in 0..=MAX_ARRIVAL_PREVIEWS {
+            html.push_str(&format!("<img src='{host}/{id}/views/imgo'>"));
+        }
+        let record = store::MessageRecord {
+            body_html: html,
+            ..Default::default()
+        };
+        let previews = arrival_previews(&record);
+        assert_eq!(previews.len(), MAX_ARRIVAL_PREVIEWS);
+        for (id, preview) in previews.iter().enumerate() {
+            assert_eq!(preview.url, format!("{host}/{id}/views/imgo"));
+        }
+    }
 
     fn event(kind: EventKind, conversation: Option<&str>, message: Option<&str>) -> MessageEvent {
         MessageEvent {

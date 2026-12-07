@@ -453,6 +453,9 @@ impl AssetSource for AppAssets {
         {
             return Ok(symbol_bytes(material).map(|bytes| Cow::Owned(at_lucide_size(bytes))));
         }
+        if let Some(bytes) = crate::emoji::fluent::picture_bytes(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if let Some((_, bytes)) = SYMBOLS.iter().find(|(name, _)| *name == path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
@@ -474,6 +477,13 @@ impl AssetSource for AppAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_serves_the_fluent_emoji_pictures() {
+        let path = crate::emoji::fluent::picture_path("\u{1f600}").unwrap();
+        let bytes = AppAssets.load(&path).unwrap().unwrap();
+        assert!(bytes.starts_with(b"\x89PNG"));
+    }
 
     #[test]
     fn filled_icons_use_the_fill_variant_and_fall_back_to_the_outline() {

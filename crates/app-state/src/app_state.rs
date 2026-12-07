@@ -121,9 +121,9 @@ pub struct Mode {
     pub demo: bool,
     pub read_only: bool,
     pub demo_sync: Option<std::time::Duration>,
-    /// Active Teams product path (ADR 0027). Default is work.
+    /// Active Teams product path (ADR 0031). Default is work.
     pub context: app_base::account_context::TeamsContext,
-    /// Cold start (ADR 0027): no persisted account context and no existing Work browser
+    /// Cold start (ADR 0031): no persisted account context and no existing Work browser
     /// profile yet. No browser/backend has started; the splash shows an email prompt
     /// instead (`ColdStartEmailPrompt`).
     pub needs_email_prompt: bool,
@@ -138,7 +138,7 @@ impl Mode {
 pub struct AppState {
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
-    /// Personal Teams Free page-fetch session (ADR 0027); set once personal sync connects.
+    /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
     pub sidebar: Sidebar,
     pub favorite_ids: Vec<String>,
@@ -227,7 +227,6 @@ pub struct AppState {
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
-    pub own_tenant: Option<String>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
     pub call_report_enabled: bool,
@@ -421,7 +420,6 @@ impl AppState {
             markdown_mode,
             actions_on_right_click,
             demo_chat_desktop: HashMap::new(),
-            own_tenant: None,
             call_share_motion: false,
             call_share_standout: false,
             call_report_enabled: true,
@@ -819,6 +817,36 @@ impl AppState {
         }
     }
 
+    fn prefetch_images(
+        &mut self,
+        mut images: std::vec::IntoIter<ImageRef>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = &self.engine else { return };
+        let Some(image) = self
+            .directory
+            .next_image_prefetch(&mut images, |image| engine.image_path(image).is_some())
+        else {
+            return;
+        };
+        let done = data::fetch_image(engine, image.clone());
+        cx.spawn(async move |this, cx| {
+            let succeeded = matches!(done.await, Ok(Ok(())));
+            this.update(cx, |state, cx| {
+                if state.directory.finish_image_prefetch(&image.url, succeeded) {
+                    if succeeded {
+                        state.request_images(vec![image], cx);
+                    } else {
+                        state.changed(cx);
+                    }
+                }
+                state.prefetch_images(images, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
             if self.mode.demo {
@@ -840,6 +868,7 @@ impl AppState {
                     changed = true;
                 }
                 None => {
+                    let started = Instant::now();
                     let done = data::fetch_image(&engine, image.clone());
                     cx.spawn(async move |this, cx| {
                         let failure = match done.await {
@@ -847,6 +876,14 @@ impl AppState {
                             Ok(Err(error)) => Some(error),
                             Err(_) => Some("cancelled".to_owned()),
                         };
+                        let elapsed = started.elapsed();
+                        if elapsed.as_secs() >= 5 {
+                            crate::diagnostics::record(format!(
+                                "images: preview fetch took {} ms, success={}",
+                                elapsed.as_millis(),
+                                failure.is_none()
+                            ));
+                        }
                         if let Some(failure) = failure {
                             let host = image
                                 .url
@@ -1375,6 +1412,7 @@ impl AppState {
             BackendEvent::ThreadChanged(conversation_id) => {
                 self.on_thread_changed(&conversation_id, cx)
             }
+            BackendEvent::IncomingImages(images) => self.prefetch_images(images.into_iter(), cx),
             BackendEvent::Engine(engine) => {
                 crate::agent_api::engine_ready(engine.clone(), cx);
                 self.engine = Some(engine);
@@ -1410,7 +1448,8 @@ impl AppState {
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
             }
-            BackendEvent::Core(CoreEvent::ImagesChanged { keys }) => {
+            BackendEvent::Core(CoreEvent::ImagesChanged { mut keys }) => {
+                keys.retain(|key| self.directory.images_requested.contains(key));
                 if let Some(engine) = &self.engine {
                     for key in &keys {
                         let image = ImageRef {
@@ -1425,7 +1464,9 @@ impl AppState {
                         }
                     }
                 }
-                cx.emit(AppEvent::Images(keys));
+                if !keys.is_empty() {
+                    cx.emit(AppEvent::Images(keys));
+                }
             }
             BackendEvent::Core(CoreEvent::PresenceChanged) => {
                 let changed = self.sync_presence();
@@ -1457,6 +1498,7 @@ impl AppState {
                 if !self.take_org_list(list) {
                     return;
                 }
+                self.apply_recording_rights();
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::GuestOrgRefused(tenant_id) => {
@@ -1503,7 +1545,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// Cold-start email prompt (ADR 0027): classifies `email` via
+    /// Cold-start email prompt (ADR 0031): classifies `email` via
     /// `GetUserRealm.srf` and relaunches onto the right path. A lookup failure (offline, DNS)
     /// lands on Work, same as an `Unknown` answer — the web client falls back the same way.
     pub fn submit_cold_start_email(&mut self, email: String, cx: &mut Context<Self>) {
@@ -1546,7 +1588,7 @@ fn relaunch_into_personal(cx: &mut Context<AppState>) {
 }
 
 /// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
-/// the email prompt (ADR 0027), the same cold start a fresh install gets.
+/// the email prompt (ADR 0031), the same cold start a fresh install gets.
 pub fn switch_account(cx: &mut Context<AppState>) {
     app_base::diagnostics::record("connection: switching account, back to the email prompt");
     app_base::account_context::clear();

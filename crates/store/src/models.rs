@@ -40,6 +40,10 @@ pub struct ChatRecord {
     pub last_event_system: bool,
     pub keeps_stored_preview: bool,
     pub without_last_message: bool,
+    /// The group chat's own picture; `None` draws its members' faces.
+    pub picture_url: Option<String>,
+    /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
+    pub picture_known: bool,
 }
 
 impl ChatRecord {
@@ -438,6 +442,7 @@ pub struct AgentProposalRecord {
     pub id: String,
     pub conversation_id: String,
     pub reply_to_message_id: Option<String>,
+    pub subject: Option<String>,
     pub text: String,
     pub mentions: Vec<AgentProposalMention>,
     pub images: Vec<AttachmentImage>,

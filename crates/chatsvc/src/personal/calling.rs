@@ -1,5 +1,5 @@
 //! Personal calling spike gate. WebRTC media may be reused; signalling and TURN must be proven
-//! with two consenting personal accounts before any product code (ADR 0027).
+//! with two consenting personal accounts before any product code (ADR 0031).
 
 use super::protocol::{PersonalOperation, PersonalProtocol, Result};
 

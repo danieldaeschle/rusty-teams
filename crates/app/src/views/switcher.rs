@@ -328,7 +328,11 @@ impl Switcher {
                 });
                 let suggestions = match receiver.await {
                     Ok(Ok(suggestions)) => suggestions,
-                    _ => return,
+                    Ok(Err(error)) => {
+                        app_base::diagnostics::record(format!("search suggestions: {error}"));
+                        return;
+                    }
+                    Err(_) => return,
                 };
                 this.update(cx, |switcher, cx| {
                     switcher.apply_server(generation, suggestions, cx)
@@ -360,7 +364,11 @@ impl Switcher {
                 );
             let people = match receiver.await {
                 Ok(Ok(people)) => people,
-                _ => return,
+                Ok(Err(error)) => {
+                    app_base::diagnostics::record(format!("personal people search: {error}"));
+                    return;
+                }
+                Err(_) => return,
             };
             this.update(cx, |switcher, cx| {
                 switcher.apply_personal_people(generation, people, cx)

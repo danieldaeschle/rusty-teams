@@ -1,4 +1,4 @@
-//! Personal Teams Free sync into the store (ADR 0027 / #169).
+//! Personal Teams Free sync into the store (ADR 0031 / #169).
 //!
 //! Uses page-fetch chatsvc/CSA on `teams.live.com`. No Graph SyncEngine.
 

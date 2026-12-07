@@ -70,7 +70,7 @@ impl SessionConfig {
         }
     }
 
-    /// Personal Teams Free: page-fetch only, `teams.live.com` tab (ADR 0027).
+    /// Personal Teams Free: page-fetch only, `teams.live.com` tab (ADR 0031).
     pub fn for_personal() -> Self {
         SessionConfig {
             native_http: false,
@@ -116,14 +116,7 @@ impl Session {
         config: SessionConfig,
     ) -> Result<Self> {
         transport.check().await?;
-        let tabs = Arc::new(
-            config
-                .apps
-                .iter()
-                .copied()
-                .map(|app| (app, Mutex::new(None)))
-                .collect(),
-        );
+        let tabs = Self::page_connections(config.apps);
         Ok(Session {
             native: native_http(&config),
             tenant: None,
@@ -134,6 +127,25 @@ impl Session {
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
         })
+    }
+
+    /// One command connection slot per app page this session talks to (work or personal).
+    fn page_connections(apps: &[App]) -> Arc<HashMap<App, Mutex<Option<TabControl>>>> {
+        Arc::new(
+            apps.iter()
+                .copied()
+                .map(|app| (app, Mutex::new(None)))
+                .collect(),
+        )
+    }
+
+    /// Opens independent command connections to the same signed-in pages, on first use.
+    /// Clones of the returned session share its queue and still serialize with each other.
+    pub fn with_independent_page_queue(&self) -> Session {
+        Session {
+            tabs: Self::page_connections(self.config.apps),
+            ..self.clone()
+        }
     }
 
     /// The same browser session with tokens for `tenant_id`, e.g. a tenant the account is a guest in.

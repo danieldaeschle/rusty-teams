@@ -1,4 +1,4 @@
-//! Proven personal Teams Free hosts from a sanitised live capture (ADR 0027).
+//! Proven personal Teams Free hosts from a sanitised live capture (ADR 0031).
 //! Thread and account ids are never hard-coded; callers pass conversation ids.
 
 /// Origin of the personal web client.

@@ -205,6 +205,8 @@ integrate() {
   # Icons: per-file compare so an unchanged install costs a handful of cmp calls.
   src_icons="$APPDIR/usr/share/icons/hicolor"
   [ -d "$src_icons" ] || return 0
+  # The user picked another app icon in Settings; the app keeps those icons up to date.
+  [ -e "$data/rusty-teams/chosen-app-icon" ] && return 0
   icons="$data/icons/hicolor"
   (cd "$src_icons" && find . -type f) | while IFS= read -r rel; do
     mkdir -p "$icons/$(dirname "$rel")" 2>/dev/null || continue

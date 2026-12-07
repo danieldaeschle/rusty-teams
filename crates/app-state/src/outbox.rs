@@ -255,7 +255,7 @@ async fn resend_record(engine: &Arc<Engine>, record: OutboxRecord) {
     };
 }
 
-/// Sends through the personal page-fetch session (ADR 0027): a plain chat message, cookie
+/// Sends through the personal page-fetch session (ADR 0031): a plain chat message, cookie
 /// credentials only, no reply/thread/banner — teams.live.com has no channels yet.
 async fn personal_attempt(
     messages: &chatsvc::personal::PersonalMessages,
@@ -454,7 +454,7 @@ impl AppState {
         .detach();
     }
 
-    /// Personal path (ADR 0027): no Engine/SyncEngine, sends through the page-fetch session.
+    /// Personal path (ADR 0031): no Engine/SyncEngine, sends through the page-fetch session.
     fn resend_outbox_via_personal(&mut self, session: session::Session, cx: &mut Context<Self>) {
         let Ok(records) = self.store.sending_outbox() else {
             return;

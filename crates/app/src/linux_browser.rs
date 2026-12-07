@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use app_base::account_context::TeamsContext;
 use tokio::sync::{Notify, mpsc, watch};
 
 use crate::backend::BackendEvent;
@@ -14,6 +15,9 @@ const RELAUNCH_WAIT: Duration = Duration::from_secs(5);
 const POLL_STEP: Duration = Duration::from_millis(100);
 const CHECK_WAIT: Duration = Duration::from_millis(250);
 const HIDE_POLL: Duration = Duration::from_millis(500);
+const META_EMAIL: &str = "me_email";
+#[cfg(target_os = "linux")]
+const META_USER_ID: &str = "me_user_id";
 const HIDE_STABLE_CHECKS: u32 = 4;
 /// A refusal sooner than this after a guest window signed in means the window did not help: leave instead.
 const GUEST_RENEW_GAP: Duration = Duration::from_secs(10 * 60);
@@ -296,7 +300,7 @@ fn login_launch_decision(
     }
 }
 
-/// True when the status has a non-parked tab for either Teams or Personal (ADR 0027): one
+/// True when the status has a non-parked tab for either Teams or Personal (ADR 0031): one
 /// managed browser serves exactly one of the two, so the hide-after-login tracker works the
 /// same for both without caring which.
 fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
@@ -412,51 +416,84 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
     }
 }
 
-pub fn start(endpoint: &str) -> Arc<dyn session::Transport> {
-    start_with_profiles(
-        endpoint,
-        browser::PROFILE_NAME,
-        browser::FIREFOX_PROFILE_NAME,
-    )
+/// The sign-in profile of `context` (ADR 0031), suffixed for a named account.
+fn account_config(
+    config: browser::Config,
+    account: Option<&str>,
+    context: TeamsContext,
+) -> browser::Config {
+    let name = match config.engine {
+        browser::Engine::Chromium => context.chrome_profile_name(),
+        browser::Engine::Firefox => context.firefox_profile_name(),
+    };
+    config.with_profile_name(&store::account::scoped_for(name, account))
 }
 
-/// Work-profile browser with account-/context-specific Chromium and Firefox names.
-pub fn start_with_profiles(
-    endpoint: &str,
-    chrome_profile: &str,
-    firefox_profile: &str,
-) -> Arc<dyn session::Transport> {
-    start_with_profiles_and_surface(endpoint, chrome_profile, firefox_profile, false)
+fn with_own_port(config: browser::Config, candidates: &[u16]) -> browser::Config {
+    let launcher = browser::SystemLauncher::new(config.clone());
+    let port = browser::own_port(&launcher, candidates).unwrap_or(candidates[0]);
+    config.with_port(port)
 }
 
-/// Personal Teams Free: profile isolation plus `teams.live.com` start URLs.
-pub fn start_personal(
-    endpoint: &str,
-    chrome_profile: &str,
-    firefox_profile: &str,
-) -> Arc<dyn session::Transport> {
-    start_with_profiles_and_surface(endpoint, chrome_profile, firefox_profile, true)
+/// This account's sign-in browser for `context`: its own profile and the port it runs on.
+pub(crate) fn account_browser_config(context: TeamsContext) -> Option<browser::Config> {
+    let config = browser::Config::detect().ok()?;
+    let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
+    Some(with_own_port(
+        account_config(config, store::account::current(), context),
+        &candidates,
+    ))
 }
 
-fn start_with_profiles_and_surface(
-    endpoint: &str,
-    chrome_profile: &str,
-    firefox_profile: &str,
-    personal: bool,
-) -> Arc<dyn session::Transport> {
-    let browser = match if personal {
-        browser::Browser::detect_personal(chrome_profile, firefox_profile)
-    } else {
-        browser::Browser::detect_with_profile_names(chrome_profile, firefox_profile)
-    } {
-        Ok(browser) => browser,
+fn endpoint(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
+/// Starts the sign-in browser of `context`: work Teams, or personal Teams Free on
+/// `teams.live.com` in its own profile (ADR 0031).
+pub fn start(store: Arc<store::Store>, context: TeamsContext) -> Arc<dyn session::Transport> {
+    let personal = context == TeamsContext::Personal;
+    let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
+    let browser = match browser::Config::detect() {
+        Ok(config) => {
+            let config = with_own_port(
+                account_config(config, store::account::current(), context),
+                &candidates,
+            );
+            if personal {
+                browser::Browser::with_apps(config, &browser::PERSONAL_APPS)
+            } else {
+                browser::Browser::new(config)
+            }
+        }
         Err(error) => {
             log::warn!("Could not detect Chrome/Chromium on system: {error}");
             publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-            return Arc::new(session::CdpTransport::new(endpoint));
+            return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
         }
     };
+    let endpoint = &endpoint(browser.config().port);
+    let meta = move |key: &str| {
+        store
+            .meta(key)
+            .ok()
+            .flatten()
+            .filter(|value| !value.is_empty())
+    };
+    browser.set_login_hint({
+        let meta = meta.clone();
+        move || meta(META_EMAIL)
+    });
     let _ = LINUX_BROWSER.set(browser.clone());
+    // The identity broker holds work accounts only (ADR 0028): personal signs in on its own.
+    #[cfg(target_os = "linux")]
+    if !personal {
+        app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), move || {
+            meta(META_USER_ID)
+        }));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = meta;
     let (init_done_tx, init_done_rx) = watch::channel(false);
     let headless_notify = Arc::new(Notify::new());
     let supervisor_browser = browser.clone();
@@ -550,7 +587,7 @@ fn start_with_profiles_and_surface(
     let park = ParkClock::new();
     // Parking checks the MSAL cache over CDP, so it runs with a Chromium Work browser only.
     // macOS keeps the clock but never parks: nobody has run it there yet. Personal has no MSAL
-    // cache to check (ADR 0027), so it never parks either.
+    // cache to check (ADR 0031), so it never parks either.
     if cfg!(target_os = "linux") && browser.bidi().is_none() && !personal {
         linux_park::spawn(park.clone(), browser.clone(), endpoint);
     }
@@ -740,6 +777,47 @@ mod tests {
         )]));
         assert!(!has_signed_in_app_tab(&[tab(None, true, false)]));
         assert!(!has_signed_in_app_tab(&[]));
+    }
+
+    #[test]
+    fn an_account_has_its_own_sign_in_profile_for_either_engine() {
+        let to_local = |path: &str| path.to_owned();
+        let inputs = browser::ConfigInputs {
+            windows_variables: Default::default(),
+            linux_data_dir: Some("/data".into()),
+            home_dir: None,
+            to_local: &to_local,
+        };
+        let chromium =
+            browser::Config::resolve(browser::Platform::Linux, browser::DEFAULT_PORT, &inputs)
+                .unwrap();
+        let mut firefox = chromium.clone();
+        firefox.engine = browser::Engine::Firefox;
+        for (config, account, profile) in [
+            (&chromium, None, "/data/rusty-teams-chrome"),
+            (&chromium, Some("work"), "/data/rusty-teams-chrome-work"),
+            (&firefox, None, "/data/rusty-teams-firefox"),
+            (&firefox, Some("work"), "/data/rusty-teams-firefox-work"),
+        ] {
+            let config = account_config(config.clone(), account, TeamsContext::Work);
+            assert_eq!(config.profile, profile);
+            assert_eq!(
+                config.mode_file,
+                std::path::PathBuf::from(format!("{profile}.mode"))
+            );
+        }
+        for (config, account, profile) in [
+            (&chromium, None, "/data/rusty-teams-chrome-personal"),
+            (
+                &chromium,
+                Some("work"),
+                "/data/rusty-teams-chrome-personal-work",
+            ),
+            (&firefox, None, "/data/rusty-teams-firefox-personal"),
+        ] {
+            let config = account_config(config.clone(), account, TeamsContext::Personal);
+            assert_eq!(config.profile, profile);
+        }
     }
 
     #[test]

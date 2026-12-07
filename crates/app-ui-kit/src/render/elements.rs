@@ -1,3 +1,4 @@
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -9,6 +10,7 @@ use super::hooks::jump_to_quoted;
 use super::selectable::{Pill, SelectableRichText};
 use super::syntax::{self, Token};
 use crate::widgets::symbol;
+use app_base::emoji::fluent;
 use app_base::theme;
 
 const LIST_GAP: f32 = 2.;
@@ -29,6 +31,8 @@ static COPIED_BLOCK: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex:
 static COPY_CLICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub const CODE_LINE_TAG: &str = "message/code-line";
 pub const CODE_BLOCK_TAG: &str = "message/code-block";
+pub const CODE_BODY_TAG: &str = "message/code-block-body";
+pub const CODE_LINES_TAG: &str = "message/code-block-lines";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
     render_block_list(blocks, id, own, 0, cx)
@@ -135,9 +139,13 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
         .map(|number| number.to_string())
         .collect::<Vec<_>>()
         .join("\n");
-    // Lines do not wrap, so the numbers stay beside their lines; a long line scrolls.
-    let body = h_flex()
+    // Lines do not wrap, so the numbers stay beside their lines; a long line scrolls sideways
+    // and a tall block scrolls up and down with its numbers.
+    let rows = h_flex()
         .w_full()
+        // The scroll area is a row flex box: without this the rows stretch to its height and
+        // never overflow vertically.
+        .self_start()
         .items_start()
         .py(px(8.))
         .child(
@@ -150,19 +158,23 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
                 .child(numbers),
         )
         .child(
+            // flex_none keeps the text at its natural width so it overflows the scroll area
+            // instead of being squeezed to the block's width.
             div()
-                .id(ElementId::Name(format!("{id}-lines").into()))
-                .flex_1()
-                .min_w_0()
+                .flex_none()
                 .pr(px(10.))
-                .overflow_x_scroll()
                 .whitespace_nowrap()
+                .debug_selector(|| CODE_LINES_TAG.into())
                 .child(SelectableRichText::new(
                     ElementId::Name(id.clone().into()),
                     code.to_owned(),
                     highlights,
                 )),
         );
+    let body = CodeBody {
+        id: ElementId::Name(format!("{id}-body").into()),
+        rows,
+    };
     v_flex()
         .debug_selector(|| CODE_BLOCK_TAG.into())
         .w_full()
@@ -186,6 +198,72 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
         ))
         .child(body)
         .into_any_element()
+}
+
+/// Teams caps a code block at this height; the rest scrolls.
+const CODE_BLOCK_MAX_HEIGHT: f32 = 372.;
+
+/// The scrolling part of a code block. A block taller than its cap keeps the wheel while hovered,
+/// even at its top or bottom; a short block leaves the wheel to the chat.
+#[derive(IntoElement)]
+struct CodeBody {
+    id: ElementId,
+    rows: Div,
+}
+
+impl RenderOnce for CodeBody {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+            .read(cx)
+            .clone();
+        let consumes = std::rc::Rc::new(std::cell::Cell::new(false));
+        let guard = {
+            let handle = handle.clone();
+            canvas(
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |_, hitbox, window, _| {
+                    // Capture decides before the scroll area moves; the bubble pass runs after it
+                    // (this canvas is painted first) and keeps the chat from moving too.
+                    let (decide, stop) = (consumes.clone(), consumes.clone());
+                    let handle = handle.clone();
+                    let hit = hitbox.clone();
+                    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, _| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let delta = event.delta.pixel_delta(window.line_height());
+                        let hovered = hit.should_handle_scroll(window);
+                        let max = handle.max_offset();
+                        decide.set(hovered && !delta.y.is_zero() && max.y > px(0.));
+                    });
+                    window.on_mouse_event(move |_: &ScrollWheelEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Bubble && stop.replace(false) {
+                            cx.stop_propagation();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
+        // The cap sits on this outer box: the scrollable copies its own max height onto its
+        // content too, which would stop the content from overflowing.
+        v_flex()
+            .debug_selector(|| CODE_BODY_TAG.into())
+            .relative()
+            .w_full()
+            .max_h(px(CODE_BLOCK_MAX_HEIGHT))
+            .child(guard)
+            .child(
+                self.rows
+                    .overflow_scrollbar()
+                    .id(self.id)
+                    .track_scroll(&handle),
+            )
+    }
 }
 
 fn render_code_line(code: &str, id: String, own: bool, cx: &App) -> AnyElement {
@@ -476,6 +554,63 @@ fn code_font(cx: &App) -> SharedString {
 const KEYCAP: char = '\u{20e3}';
 const VARIATION_SELECTOR: char = '\u{fe0f}';
 
+/// Every emoji in the text that shows as a picture: keycaps, flags and the rest. The caller
+/// drops those Teams draws with its own picture. The others take the app's color emoji font;
+/// a fallback face such as an installed Segoe UI Emoji (COLR) would draw without color.
+pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let mut ranges = keycap_ranges(text);
+    if !text.is_ascii() {
+        let glyphs: Vec<_> = text
+            .grapheme_indices(true)
+            // A lone digit, # or * is text: the keycaps that start with one are found above.
+            .filter(|(_, grapheme)| !grapheme.starts_with(|first: char| first.is_ascii()))
+            .filter(|(_, grapheme)| {
+                is_flag(grapheme)
+                    || (grapheme
+                        .chars()
+                        .next()
+                        .is_some_and(|first| emoji_starts().contains(&first))
+                        && app_base::emoticons::shows_as_emoji(grapheme))
+            })
+            .map(|(start, grapheme)| start..start + grapheme.len())
+            .collect();
+        ranges.extend(glyphs);
+    }
+    ranges.sort_by_key(|range| range.start);
+    ranges
+}
+
+/// The first code point of every emoji in the picker's index (emojibase). ✓, ★ and other
+/// symbols that are not emoji are left out, so they keep the text font.
+fn emoji_starts() -> &'static std::collections::HashSet<char> {
+    static STARTS: std::sync::LazyLock<std::collections::HashSet<char>> =
+        std::sync::LazyLock::new(|| {
+            include_str!("../../../app/assets/emoji/emoji.tsv")
+                .lines()
+                .filter_map(|line| line.chars().next())
+                .collect()
+        });
+    &STARTS
+}
+
+/// A pair of regional indicators (🇮🇹) or a black flag with tag characters (🏴󠁧󠁢󠁳󠁣󠁴󠁿).
+fn is_flag(grapheme: &str) -> bool {
+    const REGIONAL: std::ops::RangeInclusive<char> = '\u{1f1e6}'..='\u{1f1ff}';
+    const TAGS: std::ops::RangeInclusive<char> = '\u{e0020}'..='\u{e007f}';
+    let mut characters = grapheme.chars();
+    match characters.next() {
+        Some(first) if REGIONAL.contains(&first) => characters
+            .next()
+            .is_some_and(|second| REGIONAL.contains(&second)),
+        Some('\u{1f3f4}') => {
+            let rest: Vec<char> = characters.collect();
+            !rest.is_empty() && rest.iter().all(|character| TAGS.contains(character))
+        }
+        _ => false,
+    }
+}
+
 /// Font fallback maps the keycap base digit to the text font and leaves the combining keycap as a box.
 pub fn keycap_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
@@ -536,15 +671,31 @@ pub fn split_highlights(
 fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement {
     let mono = code_font(cx);
     let emoji_family = SharedString::from(theme::EMOJI_FONT_FAMILY);
+    let keycaps = keycap_ranges(&inline.text);
+    // Emoji drawn as glyphs: not under a Teams picture, and not in inline code, which keeps its
+    // monospace font (keycaps there as before).
+    let glyphs: Vec<_> = emoji_glyph_ranges(&inline.text)
+        .into_iter()
+        .filter(|range| {
+            inline.segments.iter().all(|segment| {
+                let pictured = segment.emoji.is_some() && segment.range == *range;
+                let in_code = segment.style.code
+                    && segment.range.start <= range.start
+                    && range.end <= segment.range.end
+                    && !keycaps.contains(range);
+                !pictured && !in_code
+            })
+        })
+        .collect();
     let mut font_overrides: Vec<_> = inline
         .segments
         .iter()
         .filter(|segment| segment.style.code)
         .map(|segment| (segment.range.clone(), mono.clone()))
         .chain(
-            keycap_ranges(&inline.text)
-                .into_iter()
-                .map(|range| (range, emoji_family.clone())),
+            glyphs
+                .iter()
+                .map(|range| (range.clone(), emoji_family.clone())),
         )
         .chain(
             inline
@@ -555,11 +706,20 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
         )
         .collect();
     font_overrides.sort_by_key(|(range, _)| range.start);
-    let keycaps = keycap_ranges(&inline.text);
+    // Teams' own pictures, then Fluent Emoji 3D for the emoji drawn as glyphs that have one.
     let inline_images: Vec<_> = inline
         .emoji()
         .into_iter()
-        .filter_map(|(range, url)| Some((range, super::hooks::inline_image(&url, cx)?)))
+        .filter_map(|(range, url)| {
+            Some((
+                range,
+                Resource::Path(super::hooks::inline_image(&url, cx)?.into()),
+            ))
+        })
+        .chain(glyphs.iter().filter_map(|range| {
+            let path = fluent::picture_path(&inline.text[range.clone()])?;
+            Some((range.clone(), Resource::Embedded(path.into())))
+        }))
         .collect();
     // A placeholder is hidden under its image; an emoji glyph only once its image is there to
     // cover it, so it still shows while the image loads or when it cannot. One highlight per
@@ -629,14 +789,50 @@ fn render_inline(inline: &Inline, id: String, own: bool, cx: &App) -> AnyElement
             SelectableRichText::new(
                 ElementId::Name(id.into()),
                 inline.text.clone(),
-                split_highlights(highlights, &keycaps, inline.text.len()),
+                hide_ranges(
+                    split_highlights(highlights, &glyphs, inline.text.len()),
+                    &glyphs,
+                    theme::text(),
+                ),
             )
             .links(inline.links())
             .font_overrides(font_overrides)
             .pills(pills)
-            .inline_images(inline_images),
+            .inline_images(inline_images)
+            .emoji_glyphs(glyphs),
         )
         .into_any_element()
+}
+
+/// Makes the text under `ranges` transparent: those emoji are drawn again at picture size.
+/// `highlights` covers the whole text, cut at the ranges' edges, as `split_highlights` gives it.
+/// An underline or strikethrough that took the text color keeps it (`text` when unset).
+fn hide_ranges(
+    highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    ranges: &[std::ops::Range<usize>],
+    text: Hsla,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let hidden = |range: &std::ops::Range<usize>| {
+        ranges
+            .iter()
+            .any(|glyph| glyph.start <= range.start && range.end <= glyph.end)
+    };
+    highlights
+        .into_iter()
+        .map(|(range, mut style)| {
+            if hidden(&range) {
+                let shown = style.color.unwrap_or(text);
+                if let Some(underline) = style.underline.as_mut() {
+                    underline.color.get_or_insert(shown);
+                }
+                if let Some(strikethrough) = style.strikethrough.as_mut() {
+                    strikethrough.color.get_or_insert(shown);
+                }
+                style.color = Some(transparent_black());
+            }
+            (range, style)
+        })
+        .collect()
 }
 
 fn is_placeholder(inline: &Inline, segment: &super::blocks::Segment) -> bool {
@@ -769,9 +965,71 @@ fn luminance(color: Rgba) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Rgba, rgb};
+    use gpui_kit::{Rgba, rgb, transparent_black};
 
-    use super::{MIN_CONTRAST, contrast, keycap_ranges, readable, split_highlights};
+    use super::{
+        MIN_CONTRAST, contrast, emoji_glyph_ranges, hide_ranges, keycap_ranges, readable,
+        split_highlights,
+    };
+
+    #[test]
+    fn digits_beside_emoji_stay_text() {
+        let text = "3D \u{1f600} #1 *2 1\u{fe0f}\u{20e3} #\u{20e3}";
+        let glyphs: Vec<_> = emoji_glyph_ranges(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(glyphs, ["\u{1f600}", "1\u{fe0f}\u{20e3}", "#\u{20e3}"]);
+    }
+
+    #[test]
+    fn emoji_drawn_again_are_hidden_in_the_text_and_nothing_else() {
+        let bold = HighlightStyle {
+            font_weight: Some(FontWeight::BOLD),
+            ..Default::default()
+        };
+        let text = "hi 😀 there";
+        let glyphs = [3..7];
+        let hidden = hide_ranges(
+            split_highlights(vec![(0..text.len(), bold)], &glyphs, text.len()),
+            &glyphs,
+            gpui_kit::white(),
+        );
+        let colors: Vec<_> = hidden
+            .iter()
+            .map(|(range, style)| (range.clone(), style.color, style.font_weight))
+            .collect();
+        assert_eq!(
+            colors,
+            vec![
+                (0..3, None, Some(FontWeight::BOLD)),
+                (3..7, Some(transparent_black()), Some(FontWeight::BOLD)),
+                (7..text.len(), None, Some(FontWeight::BOLD)),
+            ]
+        );
+    }
+
+    #[test]
+    fn emoji_drawn_as_glyphs_get_the_emoji_font_and_text_symbols_do_not() {
+        // ©, ✓, ★, ● and a bare ❤ are text; the rest show as emoji.
+        let text = "ciao \u{1f600} \u{a9} 1\u{fe0f}\u{20e3} \u{1f44d}\u{1f3fd} \u{1f1ee}\u{1f1f9} \
+                    \u{2713} \u{2605} \u{25cf} \u{2764} \u{1f468}\u{200d}\u{1f4bb} ok";
+        let found: Vec<&str> = emoji_glyph_ranges(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "\u{1f600}",
+                "1\u{fe0f}\u{20e3}",
+                "\u{1f44d}\u{1f3fd}",
+                "\u{1f1ee}\u{1f1f9}",
+                "\u{1f468}\u{200d}\u{1f4bb}"
+            ]
+        );
+        assert!(emoji_glyph_ranges("plain text").is_empty());
+    }
     use app_base::theme;
     use gpui_kit::{FontWeight, HighlightStyle};
 

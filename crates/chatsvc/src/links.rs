@@ -1,8 +1,10 @@
+use std::time::Duration;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use session::trusted_url::{HostRule, trusted_https_url};
-use session::{Method, Request};
+use session::{ApiResponse, Method, Request};
 use url::Url;
 
 use crate::error::{Error, Result};
@@ -68,6 +70,25 @@ pub fn hosted_content_image_url(graph_url: &str) -> Option<String> {
 /// An AMS object view (`https://*.asm.skype.com/v1/objects/...`), the inline images of chat service messages.
 pub fn is_ams_image_url(url: &str) -> bool {
     trusted_ams_image_url(url).is_some()
+}
+
+/// An AMS object view on the chat service hosts (`*.asm.skype.com` or `*.asyncgw.teams.microsoft.com`), such as a group chat's picture.
+pub fn is_ams_object_url(url: &str) -> bool {
+    trusted_https_url(url, &AMS_OBJECT_HOSTS)
+        .is_some_and(|parsed| parsed.path().starts_with(OBJECTS_PATH))
+}
+
+/// A preview that can be fetched on arrival without opening the full-size image or an external URL.
+pub fn is_inline_image_preview(source: &str) -> bool {
+    let decoded = source
+        .strip_prefix("https://graph.microsoft.com/")
+        .and_then(hosted_content_image_url);
+    trusted_https_url(decoded.as_deref().unwrap_or(source), &AMS_OBJECT_HOSTS).is_some_and(|url| {
+        url.path()
+            .strip_prefix(OBJECTS_PATH)
+            .and_then(|path| path.strip_suffix("/views/imgo"))
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    })
 }
 
 pub fn trusted_ams_image_url(url: &str) -> Option<Url> {
@@ -182,12 +203,34 @@ impl<T: MessageTransport> Messages<T> {
                 "not a link preview image url: {url}"
             )));
         };
-        let answer = self
-            .transport
-            .send(Request::binary_get(url.as_str()))
-            .await?;
+        fetch_image_view(url.as_str(), || {
+            self.transport.send(Request::binary_get(url.as_str()))
+        })
+        .await
+    }
+}
+
+/// A new message can arrive before its inline view has been published on either media host.
+pub(crate) async fn fetch_image_view<F, Fut>(url: &str, mut fetch: F) -> Result<LinkImage>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<ApiResponse>>,
+{
+    let delays = [Duration::from_millis(500), Duration::from_secs(2)];
+    let mut retries = delays.into_iter();
+    let inline = is_inline_image_preview(url);
+    loop {
+        let answer = fetch().await?;
+        if inline
+            && matches!(answer.status, 404 | 502 | 503 | 504)
+            && answer.retry_after.is_none()
+            && let Some(delay) = retries.next()
+        {
+            tokio::time::sleep(delay).await;
+            continue;
+        }
         ensure_success(&answer)?;
-        decoded_image(&answer.body)
+        return decoded_image(&answer.body);
     }
 }
 
@@ -250,6 +293,24 @@ mod tests {
         assert!(!is_ams_image_url(
             "https://eu-api.asm.skype.com/v1/users/me"
         ));
+    }
+
+    #[test]
+    fn background_previews_accept_only_teams_object_previews() {
+        let preview = "https://eu-api.asm.skype.com/v1/objects/0-example/views/imgo";
+        assert!(is_inline_image_preview(preview));
+        let id = STANDARD.encode(format!("id=x,type=1,url={preview}"));
+        assert!(is_inline_image_preview(&format!(
+            "https://graph.microsoft.com/v1.0/chats/example/messages/1/hostedContents/{id}/$value"
+        )));
+        for url in [
+            "https://example.org/v1/objects/0-example/views/imgo",
+            "https://eu-api.asm.skype.com@other.example/v1/objects/0-example/views/imgo",
+            "https://eu-api.asm.skype.com/v1/objects/0-example/views/imgpsh_fullsize",
+            "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content",
+        ] {
+            assert!(!is_inline_image_preview(url));
+        }
     }
 
     #[test]

@@ -77,8 +77,7 @@ impl Render for SharePopOutView {
         self.last_stage_size = stage_size;
         self.last_maximized = Some(maximized);
         if size_changed || maximized_changed {
-            self.app
-                .update(cx, |state, cx| state.fit_share_stage(cx));
+            self.app.update(cx, |state, cx| state.fit_share_stage(cx));
         }
         let state = self.app.read(cx);
         if let Some((limit, original)) = self.pending_fit {

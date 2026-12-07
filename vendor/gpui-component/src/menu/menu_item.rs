@@ -14,6 +14,8 @@ pub(crate) struct MenuItemElement {
     debug_selector: Option<Box<dyn FnOnce() -> String>>,
     style: StyleRefinement,
     disabled: bool,
+    inactive: bool,
+    toggled: Option<bool>,
     selected: bool,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
@@ -30,6 +32,8 @@ impl MenuItemElement {
             debug_selector: None,
             style: StyleRefinement::default(),
             disabled: false,
+            inactive: false,
+            toggled: None,
             selected: false,
             on_click: None,
             on_hover: None,
@@ -57,6 +61,23 @@ impl MenuItemElement {
     /// Set the disabled state of the MenuItem.
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Show the MenuItem as inactive: no hover highlight and a default
+    /// cursor. Unlike `disabled`, it keeps its click handler and colors; the
+    /// owner decides what a click does and dims the content (the popup menu
+    /// dims the icon and the label together).
+    pub(crate) fn inactive(mut self, inactive: bool) -> Self {
+        self.inactive = inactive;
+        self
+    }
+
+    /// Make the MenuItem a switch row with this on/off state: its node is
+    /// a `menuitemcheckbox` and carries the state. `None` keeps a plain
+    /// `menuitem`.
+    pub(crate) fn toggled(mut self, toggled: Option<bool>) -> Self {
+        self.toggled = toggled;
         self
     }
 
@@ -102,7 +123,18 @@ impl RenderOnce for MenuItemElement {
         h_flex()
             .id(self.id)
             .test_support()
-            .role(Role::MenuItem)
+            .role(if self.toggled.is_some() {
+                Role::MenuItemCheckBox
+            } else {
+                Role::MenuItem
+            })
+            .when_some(self.toggled, |this, toggled| {
+                this.aria_toggled(if toggled {
+                    gpui::accesskit::Toggled::True
+                } else {
+                    gpui::accesskit::Toggled::False
+                })
+            })
             .when_some(self.aria_label, |this, label| this.aria_label(label))
             .when_some(self.debug_selector, |this, selector| {
                 this.debug_selector(selector)
@@ -124,10 +156,13 @@ impl RenderOnce for MenuItemElement {
                 // Not `group_hover` on the item's own group: GPUI styles an
                 // element before registering its group, and that fallback keeps
                 // the pointer's item lit after a key moves the highlight away.
-                this.hover(|this| {
-                    this.bg(highlight)
-                        .text_color(cx.theme().sidebar_accent_foreground)
+                this.when(!self.inactive, |this| {
+                    this.hover(|this| {
+                        this.bg(highlight)
+                            .text_color(cx.theme().sidebar_accent_foreground)
+                    })
                 })
+                .when(self.inactive, |this| this.cursor_default())
                 .when(self.selected, |this| {
                     this.bg(highlight)
                         .text_color(cx.theme().sidebar_accent_foreground)

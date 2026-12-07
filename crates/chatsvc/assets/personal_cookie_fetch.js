@@ -1,4 +1,4 @@
-// Personal Teams Free page-fetch on teams.live.com (ADR 0027).
+// Personal Teams Free page-fetch on teams.live.com (ADR 0031).
 // Acquires a SkypeToken via consumer authz inside the page (never returned to Rust),
 // then calls chatsvc/CSA with X-Skypetoken. Cookies alone are not enough.
 try {

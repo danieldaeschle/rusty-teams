@@ -17,7 +17,7 @@ impl Graph {
         let scope = hosted_content_scope(url).ok_or(Error::ForeignNextLink)?;
         let request = Request::binary_get(url);
         let answer = self
-            .session()
+            .media_session()
             .batch(std::slice::from_ref(&request), &scope)
             .await?
             .remove(0);
@@ -28,7 +28,7 @@ impl Graph {
     pub async fn download_external_image(&self, url: &str) -> Result<Photo> {
         let request = Request::anonymous_binary_get(url, Vec::new());
         let answer = self
-            .session()
+            .media_session()
             .send(request, &Scope::graph(EXTERNAL_IMAGE_SCOPE))
             .await?;
         decode_binary(url, answer)

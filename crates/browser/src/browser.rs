@@ -13,12 +13,12 @@ use crate::config::{Config, Engine};
 use crate::error::BrowserError;
 use crate::http;
 use crate::launch::{LaunchRequest, Launcher, SystemLauncher};
-use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, VersionInfo};
+use crate::targets::{self, APPS, App, LoginState, Mode, Tab, VersionInfo};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
-/// Personal ready check (ADR 0027): a still-valid auth.fl.teams access token in the page
+/// Personal ready check (ADR 0031): a still-valid auth.fl.teams access token in the page
 /// MSAL cache (needed for consumer authz → SkypeToken). Cookie-only probes against /me
 /// return 401 even when the SPA shell is painted.
 const PERSONAL_READY_EXPRESSION: &str = "(async () => { const now = Date.now(); for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); let entry; try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; } if (!entry || entry.credentialType !== 'AccessToken' || (entry.tokenType && entry.tokenType !== 'Bearer') || typeof entry.secret !== 'string' || !entry.secret || Number(entry.expiresOn) * 1000 <= now) continue; if (/auth\\.fl\\.teams\\.microsoft\\.com/i.test(entry.target || '')) return true; } return false; })()";
@@ -92,6 +92,10 @@ struct Inner {
     owner: std::sync::Mutex<Option<bool>>,
     /// Work or personal surface(s) this browser session opens and parks.
     apps: &'static [App],
+    /// Counts the app's launches of the browser, so watchers reconnect at once.
+    launches: tokio::sync::watch::Sender<u64>,
+    /// The user name of the account the app is signed in as, once it knows it.
+    login_hint: std::sync::OnceLock<Box<dyn Fn() -> Option<String> + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -115,6 +119,26 @@ fn remove_mcas_marker(marker: &std::path::Path) -> std::io::Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
+}
+
+/// The Teams start URLs among `urls` with `login_hint` added; the others unchanged.
+fn with_login_hint(urls: Vec<String>, hint: Option<&str>) -> Vec<String> {
+    let Some(hint) = hint.map(str::trim).filter(|hint| hint.contains('@')) else {
+        return urls;
+    };
+    let teams = [App::Teams.start_url(false), App::Teams.start_url(true)];
+    urls.into_iter()
+        .map(|start| {
+            let is_teams = teams.iter().any(|teams| start.starts_with(teams));
+            match url::Url::parse(&start) {
+                Ok(mut url) if is_teams => {
+                    url.query_pairs_mut().append_pair("login_hint", hint);
+                    url.into()
+                }
+                _ => start,
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn start_urls(apps: &[App], mcas: bool) -> Vec<String> {
@@ -170,31 +194,11 @@ impl Browser {
         Ok(Browser::new(Config::detect()?))
     }
 
-    pub fn detect_with_profile_names(
-        chrome_profile: &str,
-        firefox_profile: &str,
-    ) -> Result<Browser, BrowserError> {
-        Ok(Browser::new(Config::detect_with_profile_names(
-            chrome_profile,
-            firefox_profile,
-        )?))
-    }
-
-    /// Like [`detect_with_profile_names`], launching `teams.live.com` for personal context.
-    pub fn detect_personal(
-        chrome_profile: &str,
-        firefox_profile: &str,
-    ) -> Result<Browser, BrowserError> {
-        Ok(Browser::with_apps(
-            Config::detect_with_profile_names(chrome_profile, firefox_profile)?,
-            &PERSONAL_APPS,
-        ))
-    }
-
     pub fn new(config: Config) -> Browser {
         Browser::with_apps(config, &APPS)
     }
 
+    /// A browser that opens `apps`: [`APPS`] for work, [`crate::PERSONAL_APPS`] for Teams Free.
     pub fn with_apps(config: Config, apps: &'static [App]) -> Browser {
         let launcher = Arc::new(SystemLauncher::new(config.clone()));
         Browser::with_launcher_apps(config, launcher, Timeouts::default(), apps)
@@ -228,6 +232,8 @@ impl Browser {
                 other_wait: std::sync::Mutex::new(None),
                 owner: std::sync::Mutex::new(None),
                 apps,
+                launches: tokio::sync::watch::Sender::new(0),
+                login_hint: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -236,9 +242,16 @@ impl Browser {
         &self.inner.config
     }
 
-    /// The app this profile is managing: `Personal` for a `detect_personal` browser, `Teams`
+    /// Where to read the user name of the account the app is signed in as. Teams passes a
+    /// `login_hint` of its start URL on to its sign-in, so a sign-in in a fresh profile already
+    /// names the account. Set once; later calls are ignored.
+    pub fn set_login_hint(&self, hint: impl Fn() -> Option<String> + Send + Sync + 'static) {
+        let _ = self.inner.login_hint.set(Box::new(hint));
+    }
+
+    /// The app this profile is managing: `Personal` for a [`crate::PERSONAL_APPS`] browser, `Teams`
     /// otherwise. `probe_renderer`/`teams_sign_in_ready` use this instead of hardcoding Teams,
-    /// so one browser can serve either surface (ADR 0027).
+    /// so one browser can serve either surface (ADR 0031).
     fn primary_app(&self) -> App {
         self.inner.apps.first().copied().unwrap_or(App::Teams)
     }
@@ -456,7 +469,7 @@ impl Browser {
 
     /// True when the app tab is signed in. For Work: the Teams page holds a still-valid access
     /// token for IC3, plain or decrypted from a sealed cache entry; other fresh tokens count
-    /// only after `IC3_GRACE`. For Personal there is no IC3 token — ADR 0027 checks a fresh
+    /// only after `IC3_GRACE`. For Personal there is no IC3 token — ADR 0031 checks a fresh
     /// auth.fl.teams access token in page storage instead. Key names and expired unsealed
     /// entries do not count.
     pub async fn teams_sign_in_ready(&self) -> bool {
@@ -616,7 +629,7 @@ impl Browser {
     }
 
     /// Personal (`teams.live.com`) ready check: a fresh auth.fl.teams access token in page
-    /// storage (used by consumer authz inside the page). Bearers never leave the page (ADR 0027).
+    /// storage (used by consumer authz inside the page). Bearers never leave the page (ADR 0031).
     async fn personal_sign_in_ready(&self, tab: &Tab) -> bool {
         let expression = PERSONAL_READY_EXPRESSION;
         if let Some(bidi) = &self.inner.bidi {
@@ -645,7 +658,8 @@ impl Browser {
     pub async fn login_window(&self) -> Result<(), BrowserError> {
         // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
         // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
-        self.login_window_at(start_urls(self.inner.apps, false)).await
+        self.login_window_at(start_urls(self.inner.apps, false))
+            .await
     }
 
     /// The visible window, opened on `urls` unless it is already showing.
@@ -693,6 +707,14 @@ impl Browser {
         self.stop_locked(false).await
     }
 
+    /// Like [`Browser::stop`], but kills the listener when it does not close in time.
+    /// `Ok` only when nothing listens on the port any more.
+    pub async fn stop_or_kill(&self) -> Result<(), BrowserError> {
+        let _guard = self.inner.operation.lock().await;
+        self.inner.wanted.store(false, Ordering::SeqCst);
+        self.stop_locked(true).await
+    }
+
     pub(crate) fn is_wanted(&self) -> bool {
         self.inner.wanted.load(Ordering::SeqCst)
     }
@@ -715,6 +737,30 @@ impl Browser {
         .await
         .ok()?;
         targets::parse_version(&response.body).ok()
+    }
+
+    /// The browser-level DevTools socket of this profile's browser while the app wants it, on the
+    /// loopback port the app checked: never an address the port's answer points elsewhere.
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn devtools_url(&self) -> Option<String> {
+        if !self.is_wanted() {
+            return None;
+        }
+        let Some(info) = self.version().await else {
+            self.forget_owner();
+            return None;
+        };
+        if self.port_taken().await {
+            return None;
+        }
+        let path = url::Url::parse(&info.websocket_url).ok()?.path().to_owned();
+        path.starts_with("/devtools/browser/")
+            .then(|| format!("ws://127.0.0.1:{}{path}", self.inner.config.port))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn launches(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.launches.subscribe()
     }
 
     fn mode(&self) -> Mode {
@@ -809,12 +855,14 @@ impl Browser {
             }
             return Err(BrowserError::PortBusy(config.port));
         }
+        let hint = self.inner.login_hint.get().and_then(|hint| hint());
         let request = LaunchRequest {
             headless,
-            start_urls,
+            start_urls: with_login_hint(start_urls, hint.as_deref()),
         };
         self.forget_owner();
         self.inner.launcher.spawn(&request)?;
+        self.inner.launches.send_modify(|launches| *launches += 1);
         let mode = if headless {
             Mode::Headless
         } else {
@@ -1078,6 +1126,35 @@ mod tests {
         assert!(PERSONAL_READY_EXPRESSION.contains("auth\\.fl\\.teams\\.microsoft\\.com"));
         assert!(PERSONAL_READY_EXPRESSION.contains("AccessToken"));
         assert!(PERSONAL_READY_EXPRESSION.contains("expiresOn"));
+    }
+
+    #[test]
+    fn the_known_account_rides_on_the_teams_start_urls() {
+        let hint = Some("Ada+Lovelace@contoso.example");
+        assert_eq!(
+            with_login_hint(start_urls(&APPS, false), hint),
+            ["https://teams.cloud.microsoft/?login_hint=Ada%2BLovelace%40contoso.example"]
+        );
+        assert_eq!(
+            with_login_hint(start_urls_for_tenant(true, "aaaa-01"), hint),
+            [
+                "https://teams.cloud.microsoft.mcas.ms/?tenantId=aaaa-01&login_hint=Ada%2BLovelace%40contoso.example"
+            ]
+        );
+        let other = vec!["https://outlook.cloud.microsoft/mail/".to_owned()];
+        assert_eq!(with_login_hint(other.clone(), hint), other);
+        assert_eq!(
+            with_login_hint(start_urls(&APPS, false), None),
+            start_urls(&APPS, false)
+        );
+        assert_eq!(
+            with_login_hint(start_urls(&APPS, false), Some(" ")),
+            start_urls(&APPS, false)
+        );
+        assert_eq!(
+            with_login_hint(start_urls(&APPS, false), Some("not-a-name")),
+            start_urls(&APPS, false)
+        );
     }
 
     #[test]

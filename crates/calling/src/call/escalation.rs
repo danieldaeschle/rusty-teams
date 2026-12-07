@@ -553,11 +553,18 @@ pub(super) fn attach_share_line(
     peer: &PeerConnection,
     factory: &PeerConnectionFactory,
     local_video: &mut LocalVideo,
+    plan: &OfferPlan,
     camera_mid: Option<&str>,
 ) -> Result<()> {
     let camera = camera_mid.and_then(|mid| peer_transceiver(peer, mid));
     if !local_video.has_lines() && camera.is_none() {
         return Err(Error::Webrtc("no video line negotiated".into()));
+    }
+    let local_camera_mid = local_video.camera_mid();
+    if let Some(share) =
+        reusable_presentation_line(peer, plan, camera_mid, local_camera_mid.as_deref())
+    {
+        return local_video.add_share_line(share, camera);
     }
     let share = add_share_line(peer, factory)?;
     local_video
@@ -565,6 +572,42 @@ pub(super) fn attach_share_line(
         .inspect_err(|_| {
             let _ = share.stop();
         })
+}
+
+fn reusable_presentation_line(
+    peer: &PeerConnection,
+    plan: &OfferPlan,
+    direct_camera_mid: Option<&str>,
+    local_camera_mid: Option<&str>,
+) -> Option<RtpTransceiver> {
+    let [mid] = plan.screen_share_mids.as_slice() else {
+        return None;
+    };
+    if direct_camera_mid == Some(mid.as_str())
+        || local_camera_mid == Some(mid.as_str())
+        || plan
+            .fold_groups
+            .iter()
+            .any(|group| group.iter().any(|folded| folded == mid))
+    {
+        return None;
+    }
+    let remote_description = peer.current_remote_description()?;
+    let remote = crate::sdp::parse(&remote_description.to_string()).ok()?;
+    if !remote.media.iter().any(|media| {
+        media.kind == "video"
+            && media.mid() == Some(mid.as_str())
+            && media.port != "0"
+            && media.direction() == Some("inactive")
+    }) {
+        return None;
+    }
+    let transceiver = peer_transceiver(peer, mid)?;
+    (matches!(
+        transceiver.direction(),
+        RtpTransceiverDirection::Inactive | RtpTransceiverDirection::RecvOnly
+    ) && transceiver.current_direction() == Some(RtpTransceiverDirection::Inactive))
+    .then_some(transceiver)
 }
 
 pub(super) fn start_camera_line(
@@ -664,7 +707,7 @@ pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control:
                 "",
             )));
         }
-        Change::Share(false) => {}
+        Change::Share(false) | Change::IceRestart => {}
         Change::Hold(_) => control.send(CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())),
     }
 }

@@ -4,7 +4,7 @@ date: 2026-11-29
 superseded-by:
 ---
 
-# ADR 0027: Personal Teams path (Teams Free)
+# ADR 0031: Personal Teams path (Teams Free)
 
 ## Context
 
