@@ -196,6 +196,8 @@ settings:
     confirm_quit_in_call: Ask before quitting during a call
     confirm_quit_in_call_detail: Asks before Quit or closing the window ends a running call
     confirm_quit_in_call_detail_macos: "Asks before ⌘Q, Quit in the menu bar or closing the window ends a running call"
+    ask_where_to_save: Always ask where to save files
+    ask_where_to_save_detail: Shows a save dialog for each file you download. Off saves to your Downloads folder
     sign_in_browser: Teams session browser
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
     sign_in_browser_automatic: Automatic
