@@ -738,7 +738,10 @@ fn shrink_like_teams(bytes: Vec<u8>) -> Vec<u8> {
     if scale >= 1. {
         return bytes;
     }
-    redrawn(&bytes, format, scale).unwrap_or(bytes)
+    match redrawn(&bytes, format, scale) {
+        Some(redrawn) if redrawn.len() as u64 <= CHAT_INLINE_IMAGE_MAX_BYTES.max(size) => redrawn,
+        _ => bytes,
+    }
 }
 
 /// Port of `R` in the Teams web client's image util.
