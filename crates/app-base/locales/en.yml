@@ -551,7 +551,6 @@ calendar:
     teams_meeting: Microsoft Teams meeting
     google_meet: Google Meet
     series: Series
-    invited_you: "%{name} invited you."
     accepted: Accepted
     declined: Declined
     tentative: Tentative
@@ -565,6 +564,11 @@ calendar:
     entire_series: Entire series
     join_link: Join link
     tracking: Tracking
+    rsvp: RSVP
+    accepted_of: "%{accepted} of %{total} accepted"
+    you_responded: You responded "%{reply}"
+    more_people: "and %{count} more"
+    attendees: Attendees
     organizer: Organizer
     required: Required
     optional: Optional

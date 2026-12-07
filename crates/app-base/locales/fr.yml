@@ -536,7 +536,6 @@ calendar:
     teams_meeting: Réunion Microsoft Teams
     google_meet: Google Meet
     series: Série
-    invited_you: "%{name} vous a invité."
     accepted: Acceptée
     declined: Refusée
     tentative: Provisoire

@@ -536,7 +536,6 @@ calendar:
     teams_meeting: Microsoft Teams-vergadering
     google_meet: Google Meet
     series: Reeks
-    invited_you: "%{name} heeft je uitgenodigd."
     accepted: Geaccepteerd
     declined: Geweigerd
     tentative: Voorlopig

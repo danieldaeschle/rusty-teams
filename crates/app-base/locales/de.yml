@@ -551,7 +551,6 @@ calendar:
     teams_meeting: Microsoft Teams-Besprechung
     google_meet: Google Meet
     series: Serie
-    invited_you: "%{name} hat dich eingeladen."
     accepted: Angenommen
     declined: Abgelehnt
     tentative: Mit Vorbehalt
@@ -565,6 +564,11 @@ calendar:
     entire_series: Ganze Serie
     join_link: Beitrittslink
     tracking: Nachverfolgung
+    rsvp: Antworten
+    accepted_of: "%{accepted} von %{total} angenommen"
+    you_responded: Du hast „%{reply}“ geantwortet
+    more_people: "und %{count} weitere"
+    attendees: Teilnehmende
     organizer: Organisator
     required: Erforderlich
     optional: Optional

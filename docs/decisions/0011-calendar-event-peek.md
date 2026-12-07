@@ -13,7 +13,7 @@ Options were: keep the labeled dialog, navigate to a dedicated event page, or a 
 
 ## Decision
 
-Opening an event shows a compact peek over the calendar: time, series, location, invite summary, scrollable full agenda (fetched body, not only the truncated preview), and RSVP. Enlarge opens the Tracking layout (details and agenda left, attendees by response right). Google-sourced events may show calendar name, reminders, source link, and Open in Google / Email guests. Outlook/Teams keep Email organizer and optional RSVP comment.
+Opening an event shows a compact peek over the calendar, as Teams' card: calendar, subject, time, location, the organizer with how many accepted, then Join, Chat and one RSVP menu. Enlarge opens the full view: a toolbar (RSVP, more, Join, Chat), a card with the facts (subject, attendees, time, location), a card with the full agenda (fetched body, not only the truncated preview), and Tracking on the right (organizer, your reply, attendees by response). Google-sourced events may show calendar name, reminders, source link, and Open in Google / Email guests in the full view. Outlook/Teams keep Email organizer and the optional RSVP comment in the full view.
 
 Untrusted agenda HTML is sanitized before render (plain Google descriptions are escaped and http(s)-linkified; Graph/Teams HTML drops non-http(s)/mailto hrefs).
 
