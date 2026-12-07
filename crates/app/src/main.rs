@@ -359,11 +359,7 @@ fn main() {
     } else {
         let path = arguments.database.clone().unwrap_or_else(|| {
             let file = match account.context {
-                // Scoped like the work names, so `--account x --personal` never opens the
-                // default account's personal cache.
-                app_base::account_context::TeamsContext::Personal => {
-                    store::account::scoped(&account.database_file_name()).into_owned()
-                }
+                app_base::account_context::TeamsContext::Personal => account.database_file_name(),
                 app_base::account_context::TeamsContext::Work => orgs.database_file(),
             };
             data_path(&file)
