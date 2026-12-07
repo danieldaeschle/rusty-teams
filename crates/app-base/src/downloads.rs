@@ -402,12 +402,14 @@ impl PartFile {
             let candidate = self
                 .target
                 .with_file_name(numbered_name(&file_name, number));
+            // Close the claim file before persist: Windows cannot replace an open file.
             match std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&candidate)
+                .map(drop)
             {
-                Ok(_) => {
+                Ok(()) => {
                     return match self.file.persist(&candidate) {
                         Ok(_) => Ok(candidate),
                         Err(error) => {
