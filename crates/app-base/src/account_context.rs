@@ -18,15 +18,21 @@ const WORK_WEBVIEW_FOLDER: &str = "WebView2";
 /// The WebView2 user data folder of the personal context on Windows, beside the work one.
 pub const PERSONAL_WEBVIEW_FOLDER: &str = "WebView2-personal";
 
-/// The on-disk trace that says "this machine ran the work path before the email prompt existed".
+/// The on-disk traces that say "this machine ran the work path before the email prompt
+/// existed". The WebView2 folder sits in the account's own data folder already.
 #[cfg(windows)]
-fn work_profile_marker(profile_root: &Path) -> PathBuf {
-    profile_root.join(WORK_WEBVIEW_FOLDER)
+fn work_profile_markers(profile_root: &Path, _account: Option<&str>) -> Vec<PathBuf> {
+    vec![profile_root.join(WORK_WEBVIEW_FOLDER)]
 }
 
+/// The managed Chromium and the Firefox profile both mark a Work install, with the suffix of a
+/// named account (`--account`).
 #[cfg(not(windows))]
-fn work_profile_marker(profile_root: &Path) -> PathBuf {
-    profile_root.join(WORK_CHROME_PROFILE)
+fn work_profile_markers(profile_root: &Path, account: Option<&str>) -> Vec<PathBuf> {
+    [WORK_CHROME_PROFILE, WORK_FIREFOX_PROFILE]
+        .into_iter()
+        .map(|name| profile_root.join(&*store::account::scoped_for(name, account)))
+        .collect()
 }
 
 /// Product path the window is running: work Teams or personal Teams Free.
@@ -181,18 +187,27 @@ pub fn load_or_detect_existing() -> Option<AccountContext> {
     let profile_root = crate::support::local_data_dir();
     #[cfg(not(windows))]
     let profile_root = directories::BaseDirs::new().map(|dirs| dirs.data_dir().to_path_buf());
-    load_or_detect_existing_in(&context_path, profile_root.as_deref())
+    load_or_detect_existing_in(
+        &context_path,
+        profile_root.as_deref(),
+        store::account::current(),
+    )
 }
 
 fn load_or_detect_existing_in(
     context_path: &Path,
     profile_root: Option<&Path>,
+    account: Option<&str>,
 ) -> Option<AccountContext> {
     if context_path.is_file() {
         return Some(AccountContext::load(context_path));
     }
     let has_work_profile = profile_root
-        .map(|root| work_profile_marker(root).is_dir())
+        .map(|root| {
+            work_profile_markers(root, account)
+                .iter()
+                .any(|marker| marker.is_dir())
+        })
         .unwrap_or(false);
     if !has_work_profile {
         return None;
@@ -244,7 +259,7 @@ mod tests {
         let context_path = temp.path().join("state").join(CONTEXT_FILE);
         let profile_root = temp.path().join("profiles");
         assert_eq!(
-            load_or_detect_existing_in(&context_path, Some(&profile_root)),
+            load_or_detect_existing_in(&context_path, Some(&profile_root), None),
             None
         );
     }
@@ -259,8 +274,41 @@ mod tests {
         };
         account.save(&context_path).unwrap();
         assert_eq!(
-            load_or_detect_existing_in(&context_path, None),
+            load_or_detect_existing_in(&context_path, None, None),
             Some(account)
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_firefox_or_account_profile_also_counts_as_an_existing_work_install() {
+        for (account, profile) in [
+            (None, WORK_FIREFOX_PROFILE),
+            (Some("work"), "rusty-teams-chrome-work"),
+            (Some("work"), "rusty-teams-firefox-work"),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let context_path = temp.path().join(CONTEXT_FILE);
+            let profile_root = temp.path().join("profiles");
+            std::fs::create_dir_all(profile_root.join(profile)).unwrap();
+            assert_eq!(
+                load_or_detect_existing_in(&context_path, Some(&profile_root), account)
+                    .map(|account| account.context),
+                Some(TeamsContext::Work),
+                "{profile}"
+            );
+        }
+        // The default account's profile is not a named account's install.
+        let temp = tempfile::tempdir().unwrap();
+        let profile_root = temp.path().join("profiles");
+        std::fs::create_dir_all(profile_root.join(WORK_CHROME_PROFILE)).unwrap();
+        assert_eq!(
+            load_or_detect_existing_in(
+                &temp.path().join(CONTEXT_FILE),
+                Some(&profile_root),
+                Some("work")
+            ),
+            None
         );
     }
 
@@ -269,9 +317,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let context_path = temp.path().join("state").join(CONTEXT_FILE);
         let profile_root = temp.path().join("profiles");
-        std::fs::create_dir_all(work_profile_marker(&profile_root)).unwrap();
+        std::fs::create_dir_all(&work_profile_markers(&profile_root, None)[0]).unwrap();
 
-        let detected = load_or_detect_existing_in(&context_path, Some(&profile_root));
+        let detected = load_or_detect_existing_in(&context_path, Some(&profile_root), None);
         assert_eq!(
             detected,
             Some(AccountContext {

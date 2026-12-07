@@ -302,7 +302,8 @@ fn main() {
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
     // Cold start (ADR 0031): if there is neither a persisted account context nor an existing
-    // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
+    // Work browser profile (WebView2 folder on Windows, managed Chromium or Firefox on
+    // Linux/macOS), and no `--endpoint`, ask
     // for an email before opening any browser/backend.
     let mut needs_email_prompt = false;
     let account = if arguments.demo {
@@ -319,6 +320,11 @@ fn main() {
     } else {
         match app_base::account_context::load_or_detect_existing() {
             Some(account) => account,
+            // `--endpoint` drives a browser the user started and signed in to work Teams: there
+            // is no managed profile to look at, so it does not wait on the email prompt.
+            None if arguments.endpoint.is_some() => {
+                app_base::account_context::AccountContext::default()
+            }
             None => {
                 needs_email_prompt = true;
                 app_base::account_context::AccountContext::default()
