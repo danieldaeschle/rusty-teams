@@ -85,6 +85,8 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         last_event_system,
         keeps_stored_preview,
         without_last_message: chat.last_message_preview.is_none(),
+        picture_url: chat.picture_url.clone(),
+        picture_known: chat.picture_known,
     }
 }
 

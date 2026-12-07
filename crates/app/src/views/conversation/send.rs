@@ -278,7 +278,7 @@ impl ConversationView {
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }
 
-        // Personal path (ADR 0029): no Graph Engine — immediate personal write + finish_send.
+        // Personal path (ADR 0031): no Graph Engine — immediate personal write + finish_send.
         let Some(engine) = engine else {
             let session = self
                 .app

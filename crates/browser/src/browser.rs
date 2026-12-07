@@ -18,7 +18,7 @@ use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, Vers
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
-/// Personal ready check (ADR 0029): a still-valid auth.fl.teams access token in the page
+/// Personal ready check (ADR 0031): a still-valid auth.fl.teams access token in the page
 /// MSAL cache (needed for consumer authz → SkypeToken). Cookie-only probes against /me
 /// return 401 even when the SPA shell is painted.
 const PERSONAL_READY_EXPRESSION: &str = "(async () => { const now = Date.now(); for (let i = 0; i < localStorage.length; i++) { const key = localStorage.key(i); let entry; try { entry = JSON.parse(localStorage.getItem(key)); } catch (error) { continue; } if (!entry || entry.credentialType !== 'AccessToken' || (entry.tokenType && entry.tokenType !== 'Bearer') || typeof entry.secret !== 'string' || !entry.secret || Number(entry.expiresOn) * 1000 <= now) continue; if (/auth\\.fl\\.teams\\.microsoft\\.com/i.test(entry.target || '')) return true; } return false; })()";
@@ -276,7 +276,7 @@ impl Browser {
 
     /// The app this profile is managing: `Personal` for a `detect_personal` browser, `Teams`
     /// otherwise. `probe_renderer`/`teams_sign_in_ready` use this instead of hardcoding Teams,
-    /// so one browser can serve either surface (ADR 0029).
+    /// so one browser can serve either surface (ADR 0031).
     fn primary_app(&self) -> App {
         self.inner.apps.first().copied().unwrap_or(App::Teams)
     }
@@ -494,7 +494,7 @@ impl Browser {
 
     /// True when the app tab is signed in. For Work: the Teams page holds a still-valid access
     /// token for IC3, plain or decrypted from a sealed cache entry; other fresh tokens count
-    /// only after `IC3_GRACE`. For Personal there is no IC3 token — ADR 0029 checks a fresh
+    /// only after `IC3_GRACE`. For Personal there is no IC3 token — ADR 0031 checks a fresh
     /// auth.fl.teams access token in page storage instead. Key names and expired unsealed
     /// entries do not count.
     pub async fn teams_sign_in_ready(&self) -> bool {
@@ -654,7 +654,7 @@ impl Browser {
     }
 
     /// Personal (`teams.live.com`) ready check: a fresh auth.fl.teams access token in page
-    /// storage (used by consumer authz inside the page). Bearers never leave the page (ADR 0029).
+    /// storage (used by consumer authz inside the page). Bearers never leave the page (ADR 0031).
     async fn personal_sign_in_ready(&self, tab: &Tab) -> bool {
         let expression = PERSONAL_READY_EXPRESSION;
         if let Some(bidi) = &self.inner.bidi {
@@ -730,6 +730,14 @@ impl Browser {
         let _guard = self.inner.operation.lock().await;
         self.inner.wanted.store(false, Ordering::SeqCst);
         self.stop_locked(false).await
+    }
+
+    /// Like [`Browser::stop`], but kills the listener when it does not close in time.
+    /// `Ok` only when nothing listens on the port any more.
+    pub async fn stop_or_kill(&self) -> Result<(), BrowserError> {
+        let _guard = self.inner.operation.lock().await;
+        self.inner.wanted.store(false, Ordering::SeqCst);
+        self.stop_locked(true).await
     }
 
     pub(crate) fn is_wanted(&self) -> bool {

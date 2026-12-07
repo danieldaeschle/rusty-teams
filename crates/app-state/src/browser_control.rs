@@ -1,4 +1,4 @@
-//! Hook that lets a relaunch stop the managed browser first (ADR 0029).
+//! Hook that lets a relaunch stop the managed browser first (ADR 0031).
 //!
 //! `app-state` cannot depend on the `app` crate's Linux/macOS `linux_browser` module (that
 //! would be a reverse dependency), so `app` registers a stop closure once at startup and

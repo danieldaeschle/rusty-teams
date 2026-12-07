@@ -32,7 +32,7 @@ pub(crate) fn user_realm_url(email: &str) -> String {
 }
 
 /// Asks Microsoft whether `email` is a work/school or a consumer account, before any browser
-/// profile opens (ADR 0029). Network and parse failures both come back as [`RealmKind::Unknown`]
+/// profile opens (ADR 0031). Network and parse failures both come back as [`RealmKind::Unknown`]
 /// so a custom domain still falls back to starting on the Work path.
 pub async fn lookup_realm(email: &str) -> Result<RealmKind, String> {
     crate::ensure_crypto_provider();

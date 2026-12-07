@@ -1,4 +1,4 @@
-//! Active Teams context for one signed-in Microsoft account (ADR 0029).
+//! Active Teams context for one signed-in Microsoft account (ADR 0031).
 //!
 //! Guest org switching remains a work-context detail via [`crate::orgs`].
 
@@ -172,7 +172,7 @@ pub fn adopt_work(account_key: impl Into<String>) -> AccountContext {
 }
 
 /// Deletes the persisted context, so the next cold start asks for an email again
-/// ("switch account", ADR 0029).
+/// ("switch account", ADR 0031).
 pub fn clear() {
     if let Some(path) = AccountContext::path() {
         let _ = std::fs::remove_file(path);
@@ -180,7 +180,7 @@ pub fn clear() {
 }
 
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
-/// from before the email-prompt cold start (ADR 0029) is already on disk — the managed Chromium
+/// from before the email-prompt cold start (ADR 0031) is already on disk — the managed Chromium
 /// or Firefox profile on Linux/macOS, the WebView2 user data folder on Windows — adopts Work
 /// for it silently, so
 /// existing installs keep working without being asked for an email. `None` only when neither is
@@ -194,7 +194,7 @@ pub fn load_or_detect_existing() -> Option<AccountContext> {
     load_or_detect_existing_in(&context_path, profile_root.as_deref())
 }
 
-/// Cold start when the app does not open its own browser (`--endpoint`, ADR 0029).
+/// Cold start when the app does not open its own browser (`--endpoint`, ADR 0031).
 ///
 /// There is no managed profile to migrate from, so a missing `account-context.json` assumes the
 /// work path instead of asking for an email that an upgrade cannot answer. A persisted choice

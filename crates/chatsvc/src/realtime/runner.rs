@@ -83,7 +83,7 @@ impl PageScript {
     }
 
     /// Personal mode primes the SkypeToken inside the page, then hands it to the worker.
-    /// The token is never returned to Rust (ADR 0029).
+    /// The token is never returned to Rust (ADR 0031).
     fn personal_ensure_body(&self) -> String {
         format!(
             "const auth = (async () => {{\n\

@@ -100,7 +100,7 @@ impl PersonalProtocol {
         Self
     }
 
-    /// Page-fetch only (ADR 0029). Native HTTP must not call this path.
+    /// Page-fetch only (ADR 0031). Native HTTP must not call this path.
     pub fn requires_page_fetch(&self) -> bool {
         true
     }

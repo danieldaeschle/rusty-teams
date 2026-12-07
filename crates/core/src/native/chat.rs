@@ -8,6 +8,7 @@ use super::message::graph_message_json;
 pub(super) const ORGID_PREFIX: &str = "8:orgid:";
 const ONE_ON_ONE_SUFFIX: &str = "@unq.gbl.spaces";
 const OWNER_ROLE: &str = "admin";
+const PICTURE_PREFIX: &str = "URL@";
 
 /// A chat member before its name is known.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,8 +100,20 @@ pub fn graph_chat(conversation: &Value, members: Vec<Value>) -> Option<Chat> {
             "lastMessageReadDateTime": read_time(read.consumed_until_ms),
             "isHidden": null,
         },
+        "pictureUrl": group_picture(kind, thread),
+        "pictureKnown": true,
     }))
     .ok()
+}
+
+/// The picture set on a group chat: thread property `picture` is `URL@` and an AMS view of the uploaded image.
+/// Only a trusted chat service image host is kept, since the url is fetched with the user's token.
+fn group_picture(kind: &str, thread: &Value) -> Option<String> {
+    if kind != "group" {
+        return None;
+    }
+    let url = thread["picture"].as_str()?.strip_prefix(PICTURE_PREFIX)?;
+    chatsvc::is_ams_object_url(url).then(|| url.to_owned())
 }
 
 /// One chat from the chat service aggregator (`teams/users/me/chats/{id}`), which also has the meeting link.
@@ -265,6 +278,33 @@ mod tests {
             chat_type(&json!({"id": "19:ann_bob@unq.gbl.spaces"})),
             Some("oneOnOne")
         );
+    }
+
+    #[test]
+    fn a_group_chat_keeps_the_picture_it_set_from_a_chat_service_host() {
+        let picture = "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-abc/views/avatar_fullsize";
+        let mut group = conversation("19:a@thread.v2", "Chat");
+        group["threadProperties"]["picture"] = json!(format!("URL@{picture}"));
+        let record = chat_record(&graph_chat(&group, Vec::new()).unwrap(), "me");
+        assert_eq!(record.picture_url.as_deref(), Some(picture));
+        assert!(record.picture_known);
+
+        group["threadProperties"]["picture"] =
+            json!("URL@https://evil.example/v1/objects/x/views/avatar_fullsize");
+        let record = chat_record(&graph_chat(&group, Vec::new()).unwrap(), "me");
+        assert_eq!(record.picture_url, None);
+        group["threadProperties"]["picture"] =
+            json!("URL@https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=x");
+        let record = chat_record(&graph_chat(&group, Vec::new()).unwrap(), "me");
+        assert_eq!(record.picture_url, None);
+
+        let mut meeting = conversation("19:m@thread.v2", "Meeting");
+        meeting["threadProperties"]["picture"] = json!(format!("URL@{picture}"));
+        assert_eq!(graph_chat(&meeting, Vec::new()).unwrap().picture_url, None);
+
+        let plain = graph_chat(&conversation("19:b@thread.v2", "Chat"), Vec::new()).unwrap();
+        assert_eq!(plain.picture_url, None);
+        assert!(plain.picture_known);
     }
 
     #[test]

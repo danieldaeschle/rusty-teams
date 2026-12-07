@@ -317,6 +317,14 @@ app_menu:
   help: "%{app} Help"
   collect_support_files: Collect Support Files
   check_for_updates: Check for Updates…
+sign_out:
+  title: "Sign out?"
+  body: "%{app} restarts and removes this account from this device: the sign-in, cached chats, drafts and app settings. Your chats stay in Teams."
+  in_call: "You are still in a call. Signing out hangs up."
+  demo: "Signing out is not available in demo mode."
+  custom_session: "Signing out is not available when the app runs with --database or --endpoint."
+  incomplete: "Signing out did not finish. Restart the app to try again."
+  given_up: "Signing out did not finish. Sign out again to remove what is left."
 quit:
   title: "Quit %{app}?"
   body: You are still in a call. Quitting hangs up.
@@ -692,6 +700,7 @@ shell:
 status_menu:
   guest_org: "%{name} (Guest)"
   view_account: View account
+  sign_out: "Sign out"
   set_status_message: Set status message
   resume_notifications: Resume notifications
   chat_list: Chat list

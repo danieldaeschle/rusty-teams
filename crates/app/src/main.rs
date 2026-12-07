@@ -27,6 +27,7 @@ mod main_window;
 pub mod notify;
 mod quit;
 mod settings;
+mod sign_out;
 mod views;
 mod window_placement;
 
@@ -36,7 +37,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use directories::ProjectDirs;
 use gpui_kit::*;
 use store::Store;
 
@@ -64,10 +64,11 @@ const DEMO_WEBVIEW_FOLDER: &str = "rusty-teams-demo-WebView2";
 #[derive(Default)]
 struct Arguments {
     demo: bool,
-    /// Demo fixtures without work-only Teams/channel chrome (ADR 0029).
+    /// Demo fixtures without work-only Teams/channel chrome (ADR 0031).
     demo_personal: bool,
     /// Live personal Teams Free path (`teams.live.com`).
     personal: bool,
+    account: Option<String>,
     read_only: bool,
     database: Option<PathBuf>,
     endpoint: Option<String>,
@@ -82,10 +83,17 @@ struct Arguments {
     refused_org: Option<String>,
 }
 
-fn parse_arguments() -> Arguments {
+fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
     let mut arguments = Arguments::default();
-    let mut input = std::env::args().skip(1);
+    let mut input = input.into_iter();
     while let Some(flag) = input.next() {
+        if let Some(name) = flag
+            .strip_prefix(store::account::ACCOUNT_FLAG)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            arguments.account = Some(name.to_owned());
+            continue;
+        }
         match flag.as_str() {
             "--demo" => arguments.demo = true,
             "--demo-personal" => {
@@ -93,6 +101,10 @@ fn parse_arguments() -> Arguments {
                 arguments.demo_personal = true;
             }
             "--personal" => arguments.personal = true,
+            store::account::ACCOUNT_FLAG => {
+                arguments.account = Some(input.next().unwrap_or_default())
+            }
+            diagnostics::DEBUG_LOG_FLAG => {}
             "--read-only" => arguments.read_only = true,
             "--switcher" => {
                 arguments.switcher_query.get_or_insert_with(String::new);
@@ -134,16 +146,16 @@ fn parse_arguments() -> Arguments {
                     .and_then(|value| value.parse().ok())
                     .map(OpenTarget::Channel)
             }
-            _ => {}
+            _ => return Err(format!("unknown argument {flag:?}")),
         }
     }
-    arguments
+    Ok(arguments)
 }
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 fn data_path(name: &str) -> PathBuf {
-    ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
@@ -182,20 +194,7 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return match account.context {
-            app_base::account_context::TeamsContext::Personal => linux_browser::start_personal(
-                session::DEFAULT_ENDPOINT,
-                store.clone(),
-                account.chrome_profile_name(),
-                account.firefox_profile_name(),
-            ),
-            app_base::account_context::TeamsContext::Work => linux_browser::start_with_profiles(
-                session::DEFAULT_ENDPOINT,
-                store.clone(),
-                account.chrome_profile_name(),
-                account.firefox_profile_name(),
-            ),
-        };
+        return linux_browser::start(store.clone(), account.context);
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
@@ -213,9 +212,9 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
         cx,
     );
     options.window_min_size = Some(min_size);
-    options.app_id = Some(LINUX_APP_ID.to_owned());
+    options.app_id = Some(::store::account::scoped(LINUX_APP_ID).into_owned());
     if let Some(titlebar) = options.titlebar.as_mut() {
-        titlebar.title = Some(APP_NAME.into());
+        titlebar.title = Some(app_base::app_name().into());
     }
     options
 }
@@ -234,6 +233,19 @@ fn open_store(path: &std::path::Path) -> Store {
 }
 
 fn main() {
+    let arguments = match parse_arguments(std::env::args().skip(1)) {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(account) = &arguments.account
+        && let Err(error) = store::account::select(account)
+    {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())
@@ -259,7 +271,7 @@ fn main() {
     store::report_slow_locks_to(|message| diagnostics::record(message));
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
-    let arguments = parse_arguments();
+    let mut sign_out_notice = None;
     if !arguments.demo && arguments.database.is_none() {
         let relaunch_value = std::env::var(updater::RELAUNCH_ENV).ok();
         if let Some(value) = &relaunch_value {
@@ -271,15 +283,19 @@ fn main() {
             .as_ref()
             .map(RemoteCommand::encode)
             .unwrap_or_default();
-        if single_instance::claim(SINGLE_INSTANCE_NAME, relaunched, &command)
-            == single_instance::Claim::Forwarded
+        if single_instance::claim(
+            &store::account::scoped(SINGLE_INSTANCE_NAME),
+            relaunched,
+            &command,
+        ) == single_instance::Claim::Forwarded
         {
             return;
         }
+        sign_out_notice = sign_out::finish_pending();
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
-    // Cold start (ADR 0029): if there is neither a persisted account context nor an existing
+    // Cold start (ADR 0031): if there is neither a persisted account context nor an existing
     // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
     // for an email before opening any browser/backend.
     let mut needs_email_prompt = false;
@@ -297,7 +313,7 @@ fn main() {
     } else if arguments.endpoint.is_some() {
         // `--endpoint` drives a browser the app does not manage, so there is no profile of
         // ours to migrate from: assume work rather than ask for an email an upgrade cannot
-        // answer (ADR 0029).
+        // answer (ADR 0031).
         app_base::account_context::load_or_assume_work_for_external_endpoint()
     } else {
         match app_base::account_context::load_or_detect_existing() {
@@ -317,7 +333,9 @@ fn main() {
     };
     #[cfg(windows)]
     if arguments.demo {
-        inline_video::configure(std::env::temp_dir().join(DEMO_WEBVIEW_FOLDER));
+        inline_video::configure(
+            std::env::temp_dir().join(&*store::account::scoped(DEMO_WEBVIEW_FOLDER)),
+        );
     }
     let orgs = if arguments.demo
         || matches!(
@@ -341,7 +359,11 @@ fn main() {
     } else {
         let path = arguments.database.clone().unwrap_or_else(|| {
             let file = match account.context {
-                app_base::account_context::TeamsContext::Personal => account.database_file_name(),
+                // Scoped like the work names, so `--account x --personal` never opens the
+                // default account's personal cache.
+                app_base::account_context::TeamsContext::Personal => {
+                    store::account::scoped(&account.database_file_name()).into_owned()
+                }
                 app_base::account_context::TeamsContext::Work => orgs.database_file(),
             };
             data_path(&file)
@@ -366,12 +388,12 @@ fn main() {
     #[cfg(windows)]
     let sign_in_title = format!(
         "{} - {}",
-        app_base::APP_NAME,
+        app_base::app_name(),
         app_base::ui_locale::tr("auth.sign_in")
     );
     let user_input = user_activity::UserInput::new();
     // No browser/backend while the cold-start email prompt is up: nothing is known yet about
-    // which path (work/personal) to even try (ADR 0029).
+    // which path (work/personal) to even try (ADR 0031).
     let receiver = (!arguments.demo && !needs_email_prompt).then(|| {
         let (ui_events, ui_receiver) = tokio::sync::mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -388,7 +410,7 @@ fn main() {
         {
             linux_browser::attach_ui_events(ui_events.clone());
             // Lets app-state's relaunch (switch to personal, switch account) stop Chrome/Firefox
-            // first, without app-state depending on this platform-only module (ADR 0029).
+            // first, without app-state depending on this platform-only module (ADR 0031).
             state::browser_control::set_stop_hook(linux_browser::stop);
         }
         #[cfg(windows)]
@@ -477,6 +499,11 @@ fn main() {
                 state.refused_org = arguments.refused_org.clone();
                 state
             });
+            if let Some(key) = sign_out_notice {
+                state.update(cx, |state, cx| {
+                    state.raise_notice(app_base::ui_locale::tr(key), None, cx)
+                });
+            }
             views::shell::install_globals(&state, user_input, cx);
             #[cfg(target_os = "macos")]
             mac_terminate::attach(&state, cx);
@@ -577,4 +604,88 @@ fn main() {
     linux_browser::stop();
     #[cfg(windows)]
     updater::exit_now();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ADMIT_ALL_FLAG, Arguments, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
+        autostart, diagnostics, parse_arguments,
+    };
+
+    fn parse(input: &[&str]) -> Result<Arguments, String> {
+        parse_arguments(input.iter().map(|argument| argument.to_string()))
+    }
+
+    #[test]
+    fn the_account_is_read_with_a_space_or_an_equals_sign() {
+        for input in [["--account", "work"].as_slice(), &["--account=work"]] {
+            let arguments = parse(input).expect("parsed");
+            assert_eq!(arguments.account.as_deref(), Some("work"), "{input:?}");
+        }
+        assert_eq!(
+            parse(&["--account"]).expect("parsed").account.as_deref(),
+            Some("")
+        );
+    }
+
+    #[test]
+    fn unknown_arguments_are_rejected() {
+        for (input, rejected) in [
+            (["--acount", "work"].as_slice(), "--acount"),
+            (&["--demo --account work"], "--demo --account work"),
+            (&["--demo", "work"], "work"),
+            (&["-d"], "-d"),
+            (&["--account-work"], "--account-work"),
+            (&["msteams:/l/chat/0/0"], "msteams:/l/chat/0/0"),
+        ] {
+            assert_eq!(
+                parse(input).err(),
+                Some(format!("unknown argument {rejected:?}")),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_flag_the_app_passes_itself_is_accepted() {
+        let input = [
+            "--demo",
+            "--account",
+            "work",
+            "--read-only",
+            "--switcher",
+            "--query",
+            "text",
+            "--type",
+            "text",
+            "--reply-last",
+            "--channels-tab",
+            autostart::AUTOSTART_FLAG,
+            diagnostics::DEBUG_LOG_FLAG,
+            "--demo-sync",
+            "2.5",
+            JOIN_FLAG,
+            "https://teams.microsoft.com/l/meetup-join/x",
+            HANG_UP_FLAG,
+            ADMIT_ALL_FLAG,
+            UNMUTE_FLAG,
+            CALL_FLAG,
+            "echo",
+            "--database",
+            "/tmp/cache.db",
+            "--endpoint",
+            "http://127.0.0.1:9222",
+            "--open",
+            "1",
+            app_base::orgs::OPEN_CONVERSATION_FLAG,
+            "19:x@thread.v2",
+            "--open-channel",
+            "1",
+        ];
+        let arguments = parse(&input).expect("parsed");
+        assert!(arguments.demo && arguments.read_only && arguments.autostart);
+        assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
+        assert!(parse(&[]).is_ok());
+    }
 }

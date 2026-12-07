@@ -1,5 +1,5 @@
 //! Personal calendar and files: prefer supported Graph consumer scopes; Teams Free meeting
-//! join metadata needs a separate web trace (ADR 0029).
+//! join metadata needs a separate web trace (ADR 0031).
 
 use super::protocol::{PersonalOperation, PersonalProtocol, Result};
 

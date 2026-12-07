@@ -1,7 +1,7 @@
 //! Personal Teams Free read horizon (#169), proven by a live probe on `48:notes` (2026-12-04).
 //!
 //! The consumer web client never wrote the horizon in the capture: every chat opened was
-//! already read, so chatsvc only served `GET` requests. ADR 0029 still asks for a proven host,
+//! already read, so chatsvc only served `GET` requests. ADR 0031 still asks for a proven host,
 //! method and body, so the route was probed from the signed-in page instead: `PUT`
 //! `…/users/ME/conversations/{id}/properties?name=consumptionhorizon` with
 //! `{"consumptionhorizon":"{arrival};{now};{messageId}"}` answered `200`, `GET` on the same

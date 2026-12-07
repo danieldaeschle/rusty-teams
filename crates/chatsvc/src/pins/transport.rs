@@ -68,7 +68,10 @@ pub fn skype_fetch_args(request: &Request) -> Value {
             .keys()
             .any(|name| name.eq_ignore_ascii_case("Content-Type"))
     {
-        headers.insert("Content-Type".into(), Value::String("application/json".into()));
+        headers.insert(
+            "Content-Type".into(),
+            Value::String("application/json".into()),
+        );
     }
     json!({
         "method": request.method.as_str(),

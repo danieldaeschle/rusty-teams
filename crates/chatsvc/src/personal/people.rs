@@ -1,4 +1,4 @@
-//! Personal New-chat people search (ADR 0029 capture: `POST …/mt/beta/users/searchUsers`).
+//! Personal New-chat people search (ADR 0031 capture: `POST …/mt/beta/users/searchUsers`).
 
 use serde_json::{Value, json};
 use session::{Method, Request, Session};

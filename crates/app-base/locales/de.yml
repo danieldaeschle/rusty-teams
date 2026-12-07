@@ -317,6 +317,14 @@ app_menu:
   help: "%{app}-Hilfe"
   collect_support_files: Supportdateien sammeln
   check_for_updates: Nach Updates suchen…
+sign_out:
+  title: "Abmelden?"
+  body: "%{app} startet neu und entfernt dieses Konto von diesem Gerät: die Anmeldung, zwischengespeicherte Chats, Entwürfe und App-Einstellungen. Deine Chats bleiben in Teams."
+  in_call: "Du bist noch in einem Anruf. Beim Abmelden legst du auf."
+  demo: "Abmelden ist im Demomodus nicht verfügbar."
+  custom_session: "Abmelden ist nicht verfügbar, wenn die App mit --database oder --endpoint läuft."
+  incomplete: "Die Abmeldung wurde nicht abgeschlossen. Starte die App neu, um es erneut zu versuchen."
+  given_up: "Die Abmeldung wurde nicht abgeschlossen. Melde dich erneut ab, um den Rest zu entfernen."
 quit:
   title: "%{app} beenden?"
   body: Du bist noch in einem Anruf. Beim Beenden legst du auf.
@@ -692,6 +700,7 @@ shell:
 status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Konto anzeigen
+  sign_out: "Abmelden"
   set_status_message: Statusmeldung festlegen
   resume_notifications: Benachrichtigungen fortsetzen
   chat_list: Chatliste

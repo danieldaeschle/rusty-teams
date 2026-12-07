@@ -3,7 +3,7 @@
 //! Runs inside the Personal tab via [`session::Session::run_page_script`] (no Graph acquire
 //! gate). The page script calls consumer authz with an in-page MSAL bearer, then attaches
 //! `X-Skypetoken` for chatsvc/CSA. SkypeToken and bearers stay in the page; Rust only sees
-//! status and JSON bodies (ADR 0029).
+//! status and JSON bodies (ADR 0031).
 
 use session::{ApiResponse, App, Request, Session};
 

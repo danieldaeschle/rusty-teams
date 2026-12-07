@@ -122,9 +122,9 @@ pub struct Mode {
     pub demo: bool,
     pub read_only: bool,
     pub demo_sync: Option<std::time::Duration>,
-    /// Active Teams product path (ADR 0029). Default is work.
+    /// Active Teams product path (ADR 0031). Default is work.
     pub context: app_base::account_context::TeamsContext,
-    /// Cold start (ADR 0029): no persisted account context and no existing Work browser
+    /// Cold start (ADR 0031): no persisted account context and no existing Work browser
     /// profile yet. No browser/backend has started; the splash shows an email prompt
     /// instead (`ColdStartEmailPrompt`).
     pub needs_email_prompt: bool,
@@ -139,7 +139,7 @@ impl Mode {
 pub struct AppState {
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
-    /// Personal Teams Free page-fetch session (ADR 0029); set once personal sync connects.
+    /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
     /// The personal realtime client is started once, on the first successful PersonalSession event.
     personal_realtime_started: bool,
@@ -1717,7 +1717,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// Cold-start email prompt (ADR 0029): classifies `email` via
+    /// Cold-start email prompt (ADR 0031): classifies `email` via
     /// `GetUserRealm.srf` and relaunches onto the right path. A lookup failure (offline, DNS)
     /// lands on Work, same as an `Unknown` answer — the web client falls back the same way.
     pub fn submit_cold_start_email(&mut self, email: String, cx: &mut Context<Self>) {
@@ -1773,7 +1773,7 @@ fn relaunch_into_personal(cx: &mut Context<AppState>) {
 }
 
 /// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
-/// the email prompt (ADR 0029), the same cold start a fresh install gets.
+/// the email prompt (ADR 0031), the same cold start a fresh install gets.
 pub fn switch_account(cx: &mut Context<AppState>) {
     app_base::diagnostics::record("connection: switching account, back to the email prompt");
     app_base::account_context::clear();
