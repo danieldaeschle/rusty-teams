@@ -1,14 +1,43 @@
 use std::fmt;
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use libwebrtc::peer_connection_factory::IceServer;
 use serde::Deserialize;
 use session::{IC3, Request, Scope, Session};
+use tokio::net::{TcpStream, lookup_host};
+use tokio::task::JoinSet;
 
 use crate::error::{Error, Result};
 
 pub const TOKENS_URL: &str = "https://teams.microsoft.com/trap/tokens";
-pub const DEFAULT_RELAY_HOST: &str = "gateway-eu.az.relay.teams.cloud.microsoft";
+/// Global Traffic Manager endpoint so DNS routes to the nearest Teams media relay pool by default.
+pub const DEFAULT_RELAY_HOST: &str = "gateway-world.az.relay.teams.cloud.microsoft";
+pub const RELAY_HOST_ENV: &str = "TEAMS_RELAY_HOST";
+pub const RELAY_CANDIDATES: &[&str] = &[
+    DEFAULT_RELAY_HOST,
+    "worldaz.tr.teams.microsoft.com",
+    "gateway-in.az.relay.teams.cloud.microsoft",
+    "gateway-eu.az.relay.teams.cloud.microsoft",
+    "gateway-us.az.relay.teams.cloud.microsoft",
+];
+const RELAY_PROBE_PORT: u16 = 443;
+const RELAY_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
+const RELAY_PROBE_GRACE: Duration = Duration::from_millis(80);
+const RELAY_HOST_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+
+/// Returns `TEAMS_RELAY_HOST` when non-empty, otherwise [`DEFAULT_RELAY_HOST`].
+pub fn default_relay_host() -> String {
+    default_relay_host_from(std::env::var(RELAY_HOST_ENV).ok().as_deref())
+}
+
+fn default_relay_host_from(env_value: Option<&str>) -> String {
+    env_value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(DEFAULT_RELAY_HOST)
+        .to_owned()
+}
 
 pub fn ic3_scope() -> Scope {
     Scope::new(IC3, "Teams.AccessAsUser.All")
@@ -81,10 +110,49 @@ pub async fn fetch_relay_grant(session: &Session) -> Result<RelayGrant> {
 
 const MAX_REFRESH_MARGIN: Duration = Duration::from_secs(3600);
 
-/// One relay grant per engine, fetched once and reused while it stays valid.
+/// How [`RelayCache::resolve_host`] chose the relay host for a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelaySource {
+    Environment,
+    Configured,
+    Cached,
+    AutoDetected,
+    Fallback,
+}
+
+/// Relay host selected for a call together with its measured TCP connect latency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelaySelection {
+    pub host: String,
+    pub rtt_ms: Option<u64>,
+    pub source: RelaySource,
+}
+
+impl RelaySelection {
+    /// Formats the selection for the call timeline.
+    pub fn describe(&self) -> String {
+        match (self.source, self.rtt_ms) {
+            (RelaySource::AutoDetected, Some(rtt)) => format!("{} ({rtt} ms, auto)", self.host),
+            (RelaySource::AutoDetected, None) => format!("{} (auto)", self.host),
+            (RelaySource::Cached, Some(rtt)) => format!("{} ({rtt} ms, cached)", self.host),
+            (RelaySource::Cached, None) => format!("{} (cached)", self.host),
+            (RelaySource::Environment, Some(rtt)) => {
+                format!("{} ({rtt} ms, env {RELAY_HOST_ENV})", self.host)
+            }
+            (RelaySource::Environment, None) => format!("{} (env {RELAY_HOST_ENV})", self.host),
+            (RelaySource::Configured, Some(rtt)) => format!("{} ({rtt} ms, configured)", self.host),
+            (RelaySource::Configured, None) => format!("{} (configured)", self.host),
+            (RelaySource::Fallback, Some(rtt)) => format!("{} ({rtt} ms, fallback)", self.host),
+            (RelaySource::Fallback, None) => format!("{} (fallback)", self.host),
+        }
+    }
+}
+
+/// One relay grant and auto-detected lowest-latency relay host per engine.
 #[derive(Default)]
 pub struct RelayCache {
     cached: tokio::sync::Mutex<Option<(RelayGrant, Instant)>>,
+    selected_host: tokio::sync::Mutex<Option<(String, Option<u64>, Instant)>>,
 }
 
 impl RelayCache {
@@ -99,6 +167,155 @@ impl RelayCache {
         *cached = Some((grant.clone(), Instant::now()));
         Ok(grant)
     }
+
+    /// Resolves the relay host: respects a non-default `configured` host or `TEAMS_RELAY_HOST`,
+    /// otherwise probes [`RELAY_CANDIDATES`] in parallel and caches the lowest-latency host.
+    pub async fn resolve_host(&self, configured: &str) -> RelaySelection {
+        let env_value = std::env::var(RELAY_HOST_ENV).ok();
+        self.resolve_host_with(
+            configured,
+            env_value.as_deref(),
+            RELAY_CANDIDATES,
+            RELAY_PROBE_PORT,
+            RELAY_PROBE_TIMEOUT,
+            RELAY_PROBE_GRACE,
+            RELAY_HOST_CACHE_TTL,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_host_with(
+        &self,
+        configured: &str,
+        env_value: Option<&str>,
+        candidates: &[&str],
+        port: u16,
+        limit: Duration,
+        grace: Duration,
+        ttl: Duration,
+    ) -> RelaySelection {
+        if let Some(selection) = override_selection(configured, env_value) {
+            return selection;
+        }
+        let mut cached = self.selected_host.lock().await;
+        if let Some((host, rtt_ms, probed_at)) = cached.as_ref()
+            && probed_at.elapsed() < ttl
+        {
+            return RelaySelection {
+                host: host.clone(),
+                rtt_ms: *rtt_ms,
+                source: RelaySource::Cached,
+            };
+        }
+        let selection = probe_candidates(candidates, port, limit, grace).await;
+        if selection.source == RelaySource::AutoDetected {
+            *cached = Some((selection.host.clone(), selection.rtt_ms, Instant::now()));
+        }
+        selection
+    }
+}
+
+fn override_selection(configured: &str, env_value: Option<&str>) -> Option<RelaySelection> {
+    let trimmed = configured.trim();
+    if !trimmed.is_empty() && trimmed != DEFAULT_RELAY_HOST {
+        return Some(RelaySelection {
+            host: trimmed.to_owned(),
+            rtt_ms: None,
+            source: RelaySource::Configured,
+        });
+    }
+    if let Some(env_host) = env_value.map(str::trim).filter(|value| !value.is_empty()) {
+        return Some(RelaySelection {
+            host: env_host.to_owned(),
+            rtt_ms: None,
+            source: RelaySource::Environment,
+        });
+    }
+    None
+}
+
+async fn probe_candidates(
+    candidates: &[&str],
+    port: u16,
+    limit: Duration,
+    grace: Duration,
+) -> RelaySelection {
+    let mut probes = JoinSet::new();
+    for (index, &host) in candidates.iter().enumerate() {
+        let host = host.to_owned();
+        probes.spawn(async move {
+            let rtt = measure_tcp_rtt(&host, port, limit).await;
+            (index, host, rtt)
+        });
+    }
+    let mut results = Vec::with_capacity(candidates.len());
+    let mut settle_deadline: Option<tokio::time::Instant> = None;
+    loop {
+        let next = match settle_deadline {
+            Some(deadline) => match tokio::time::timeout_at(deadline, probes.join_next()).await {
+                Ok(joined) => joined,
+                Err(_) => break,
+            },
+            None => probes.join_next().await,
+        };
+        let Some(joined) = next else {
+            break;
+        };
+        if let Ok(entry) = joined {
+            if entry.2.is_some() && settle_deadline.is_none() {
+                settle_deadline = Some(tokio::time::Instant::now() + grace);
+            }
+            results.push(entry);
+        }
+    }
+    select_fastest(&results).unwrap_or_else(|| RelaySelection {
+        host: DEFAULT_RELAY_HOST.to_owned(),
+        rtt_ms: None,
+        source: RelaySource::Fallback,
+    })
+}
+
+async fn measure_tcp_rtt(host: &str, port: u16, limit: Duration) -> Option<Duration> {
+    let addrs: Vec<SocketAddr> = tokio::time::timeout(limit, lookup_host((host, port)))
+        .await
+        .ok()?
+        .ok()?
+        .collect();
+    if addrs.is_empty() {
+        return None;
+    }
+    // Race resolved IPv4/IPv6 addresses after DNS finishes so blackholed IPv6 never starves IPv4,
+    // and only TCP connect latency is timed.
+    let mut connects = JoinSet::new();
+    for addr in addrs {
+        connects.spawn(async move {
+            let started = Instant::now();
+            tokio::time::timeout(limit, TcpStream::connect(addr))
+                .await
+                .ok()?
+                .ok()?;
+            Some(started.elapsed())
+        });
+    }
+    while let Some(joined) = connects.join_next().await {
+        if let Ok(Some(elapsed)) = joined {
+            return Some(elapsed);
+        }
+    }
+    None
+}
+
+fn select_fastest(results: &[(usize, String, Option<Duration>)]) -> Option<RelaySelection> {
+    results
+        .iter()
+        .filter_map(|(index, host, rtt)| rtt.map(|elapsed| (elapsed, *index, host)))
+        .min_by_key(|(elapsed, index, _)| (*elapsed, *index))
+        .map(|(elapsed, _, host)| RelaySelection {
+            host: host.clone(),
+            rtt_ms: Some(elapsed.as_millis() as u64),
+            source: RelaySource::AutoDetected,
+        })
 }
 
 fn still_fresh(expires_in_seconds: u64, age: Duration) -> bool {
@@ -145,5 +362,150 @@ mod tests {
         let server = grant.ice_server(DEFAULT_RELAY_HOST);
         assert_eq!(server.urls.len(), 3);
         assert!(server.urls[2].starts_with("turns:"));
+    }
+
+    #[test]
+    fn default_relay_host_prefers_non_empty_env_override() {
+        assert_eq!(default_relay_host_from(None), DEFAULT_RELAY_HOST);
+        assert_eq!(default_relay_host_from(Some("   ")), DEFAULT_RELAY_HOST);
+        assert_eq!(
+            default_relay_host_from(Some("  worldaz.tr.teams.microsoft.com  ")),
+            "worldaz.tr.teams.microsoft.com"
+        );
+    }
+
+    #[test]
+    fn override_selection_respects_env_and_explicit_host() {
+        assert_eq!(override_selection(DEFAULT_RELAY_HOST, None), None);
+        assert_eq!(override_selection("", Some("   ")), None);
+        assert_eq!(override_selection("   ", None), None);
+
+        let from_env =
+            override_selection(DEFAULT_RELAY_HOST, Some("  custom.relay.example  ")).unwrap();
+        assert_eq!(from_env.host, "custom.relay.example");
+        assert_eq!(from_env.source, RelaySource::Environment);
+
+        let configured =
+            override_selection("  explicit.relay.example  ", Some("custom.relay.example")).unwrap();
+        assert_eq!(configured.host, "explicit.relay.example");
+        assert_eq!(configured.source, RelaySource::Configured);
+    }
+
+    #[test]
+    fn describe_formats_every_source_without_mislabeling() {
+        let cases = [
+            (RelaySource::AutoDetected, Some(24), "h (24 ms, auto)"),
+            (RelaySource::AutoDetected, None, "h (auto)"),
+            (RelaySource::Cached, Some(18), "h (18 ms, cached)"),
+            (RelaySource::Cached, None, "h (cached)"),
+            (RelaySource::Environment, None, "h (env TEAMS_RELAY_HOST)"),
+            (RelaySource::Configured, None, "h (configured)"),
+            (RelaySource::Fallback, Some(99), "h (99 ms, fallback)"),
+            (RelaySource::Fallback, None, "h (fallback)"),
+        ];
+        for (source, rtt_ms, expected) in cases {
+            let selection = RelaySelection {
+                host: "h".into(),
+                rtt_ms,
+                source,
+            };
+            assert_eq!(selection.describe(), expected);
+        }
+    }
+
+    #[test]
+    fn select_fastest_picks_lowest_rtt_and_preserves_order_on_ties() {
+        let results = vec![
+            (
+                0,
+                "gateway-world".to_owned(),
+                Some(Duration::from_millis(25)),
+            ),
+            (1, "worldaz".to_owned(), Some(Duration::from_millis(25))),
+            (2, "gateway-eu".to_owned(), Some(Duration::from_millis(190))),
+            (3, "gateway-us".to_owned(), None),
+        ];
+        let picked = select_fastest(&results).unwrap();
+        assert_eq!(picked.host, "gateway-world");
+        assert_eq!(picked.rtt_ms, Some(25));
+        assert_eq!(picked.source, RelaySource::AutoDetected);
+
+        let asia_faster = vec![
+            (
+                0,
+                "gateway-world".to_owned(),
+                Some(Duration::from_millis(60)),
+            ),
+            (1, "worldaz".to_owned(), Some(Duration::from_millis(22))),
+        ];
+        assert_eq!(select_fastest(&asia_faster).unwrap().host, "worldaz");
+        assert_eq!(select_fastest(&[(0, "down".to_owned(), None)]), None);
+    }
+
+    #[tokio::test]
+    async fn probe_candidates_picks_reachable_local_listener() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let picked = probe_candidates(
+            &["127.0.0.1"],
+            port,
+            Duration::from_millis(500),
+            Duration::from_millis(50),
+        )
+        .await;
+        assert_eq!(picked.host, "127.0.0.1");
+        assert_eq!(picked.source, RelaySource::AutoDetected);
+        assert!(picked.rtt_ms.is_some());
+    }
+
+    #[tokio::test]
+    async fn resolve_host_with_caches_expires_and_falls_back() {
+        let cache = RelayCache::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let first = cache
+            .resolve_host_with(
+                DEFAULT_RELAY_HOST,
+                None,
+                &["127.0.0.1"],
+                port,
+                Duration::from_millis(400),
+                Duration::from_millis(40),
+                Duration::from_secs(60),
+            )
+            .await;
+        assert_eq!(first.source, RelaySource::AutoDetected);
+        assert_eq!(first.host, "127.0.0.1");
+
+        let second = cache
+            .resolve_host_with(
+                DEFAULT_RELAY_HOST,
+                None,
+                &[],
+                port,
+                Duration::from_millis(400),
+                Duration::from_millis(40),
+                Duration::from_secs(60),
+            )
+            .await;
+        assert_eq!(second.source, RelaySource::Cached);
+        assert_eq!(second.host, "127.0.0.1");
+
+        // Zero TTL forces re-probing; an empty candidate list falls back without poisoning cache.
+        let fallback = cache
+            .resolve_host_with(
+                DEFAULT_RELAY_HOST,
+                None,
+                &[],
+                port,
+                Duration::from_millis(50),
+                Duration::from_millis(10),
+                Duration::ZERO,
+            )
+            .await;
+        assert_eq!(fallback.source, RelaySource::Fallback);
+        assert_eq!(fallback.host, DEFAULT_RELAY_HOST);
+        assert_eq!(fallback.rtt_ms, None);
     }
 }

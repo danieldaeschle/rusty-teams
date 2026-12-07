@@ -116,7 +116,7 @@ pub(super) struct DriveState {
 #[allow(clippy::too_many_arguments, unused_mut)]
 pub(super) async fn prepare(
     inner: &Inner,
-    options: &CallOptions,
+    options: &mut CallOptions,
     timeline: &Timeline,
     plan: Plan,
     live: &mut Live,
@@ -169,9 +169,17 @@ pub(super) async fn prepare(
     } else {
         None
     };
-    let grant = control
-        .until_hangup(inner.relay.grant(&inner.session))
-        .await??;
+    let (grant, selection) = control
+        .until_hangup(async {
+            tokio::join!(
+                inner.relay.grant(&inner.session),
+                inner.relay.resolve_host(&options.relay_host),
+            )
+        })
+        .await?;
+    let grant = grant?;
+    options.relay_host = selection.host.clone();
+    timeline.record("relay host", selection.describe());
     timeline.record(
         "GET trap/tokens",
         format!("relay grant, expires in {} s", grant.expires_in_seconds),
