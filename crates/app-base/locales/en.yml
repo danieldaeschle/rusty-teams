@@ -489,6 +489,7 @@ calls:
     camera_on_first: Turn your camera on first
     noise_suppression: Noise suppression
     music_mode: Music mode
+    mic_level: Microphone level
     push_to_talk: Unmuted - release Ctrl+Space to mute
     hand_raised: Hand raised
     hand_position: "Hand %{position}"

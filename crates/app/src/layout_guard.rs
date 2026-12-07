@@ -4014,6 +4014,23 @@ mod frames {
         );
     }
 
+    /// The level row has no text, so it carries its own accessible name.
+    #[gpui_kit::test]
+    fn mic_menu_level_row_has_an_accessible_name(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, _app) = open_mic_menu(cx);
+        collect(&mut call_window, Some(MIC_LEVEL_TAG));
+        let level = menu_item(&mut call_window, "Microphone level")
+            .expect("the mic level row has no accessible name");
+        let meter = call_window
+            .debug_bounds(MIC_LEVEL_TAG)
+            .expect("mic level row rendered");
+        assert!(
+            contains(level.bounds(), meter),
+            "the accessible name sits on another row"
+        );
+    }
+
     /// The View menu sits in the More menu as a submenu.
     #[gpui_kit::test]
     fn view_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {

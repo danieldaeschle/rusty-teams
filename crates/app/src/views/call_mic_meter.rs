@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::widgets::icon;
 use crate::app_state::AppState;
+use crate::i18n::tr;
 use crate::theme;
 
 pub const MIC_LEVEL_TAG: &str = "call-mic-level";
@@ -79,7 +80,10 @@ fn level_row(lit: u8, cx: &App) -> impl IntoElement {
 
 /// The menu row. Disabled, so arrow keys and Enter pass over it and a click
 /// does nothing; its pills set their own colours, so the dimmed text colour
-/// of a disabled row does not show.
+/// of a disabled row does not show. The row has no text, so it carries its
+/// accessible name itself.
 pub fn mic_level_item(meter: Entity<MicLevelMeter>) -> PopupMenuItem {
-    PopupMenuItem::element(move |_, _| meter.clone()).disabled(true)
+    PopupMenuItem::element(move |_, _| meter.clone())
+        .aria_label(tr("calls.chrome.mic_level"))
+        .disabled(true)
 }

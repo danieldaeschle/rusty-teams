@@ -489,6 +489,7 @@ calls:
     camera_on_first: Kamera zuerst einschalten
     noise_suppression: Rauschunterdrückung
     music_mode: Musikmodus
+    mic_level: Mikrofonpegel
     push_to_talk: Entstummt – Strg+Leertaste loslassen zum Stummschalten
     hand_raised: Hand gehoben
     hand_position: "Hand %{position}"
