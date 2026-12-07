@@ -92,6 +92,8 @@ impl EventPeek {
         let message = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("calendar.peek.message_placeholder"))
         });
+        // Settings › Calendar may open the full details first; collapse still shows the card.
+        let expanded = state.read(cx).calendar_prefs.open_expanded;
         let watched = state.clone();
         // observe (not subscribe): detail enrichment only notifies AppState, it does not emit.
         let observation = cx.observe(&watched, |this, _, cx| {
@@ -102,7 +104,7 @@ impl EventPeek {
         let mut peek = EventPeek {
             state,
             event,
-            expanded: false,
+            expanded,
             agenda: None,
             collapsed: Vec::new(),
             message,

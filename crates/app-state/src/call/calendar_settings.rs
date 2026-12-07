@@ -23,6 +23,18 @@ impl AppState {
         self.changed(cx);
     }
 
+    /// Change a preference that only affects how the calendar opens things, not what it shows:
+    /// saved without reloading the visible range.
+    pub fn update_calendar_behaviour(
+        &mut self,
+        change: impl FnOnce(&mut CalendarPrefs),
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.calendar_prefs);
+        save_calendar_prefs(&self.store, &self.calendar_prefs);
+        self.changed(cx);
+    }
+
     /// Week start or work days may have moved: show the range that holds the same date.
     pub(crate) fn reanchor_calendar(&mut self, cx: &mut Context<Self>) {
         if let Some(anchor) = self.calendar_week.start {
