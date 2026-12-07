@@ -6,6 +6,7 @@ pub mod assets;
 pub mod autostart;
 pub mod avatar_image;
 pub mod channel_files;
+pub mod clipboard_html;
 pub mod crash_log;
 pub mod demo_cards;
 pub mod demo_chart_cards;

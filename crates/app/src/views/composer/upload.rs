@@ -272,6 +272,15 @@ impl Composer {
         if self.draft.in_code(self.selection(cx).start) {
             return false;
         }
+        // A copy from Azure DevOps, Outlook or a browser keeps its links only in the HTML
+        // flavour (issue #296). Insert the markdown it gives and let `on_change` turn it into a
+        // draft, exactly like a pasted markdown link.
+        if let Some(markdown) = app_base::clipboard_html::markdown_for_clipboard(&text) {
+            self.pasted_markdown = Some(markdown.clone());
+            self.input
+                .update(cx, |state, cx| state.replace(markdown, window, cx));
+            return true;
+        }
         if let Some(lines) = self.copied_lines(item, &text) {
             let cursor = self.draft.insert_lines(self.selection(cx), &lines);
             self.commit(Some(cursor), window, cx);
