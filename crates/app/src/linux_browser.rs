@@ -483,10 +483,13 @@ pub fn start(store: Arc<store::Store>, context: TeamsContext) -> Arc<dyn session
         move || meta(META_EMAIL)
     });
     let _ = LINUX_BROWSER.set(browser.clone());
+    // The identity broker holds work accounts only (ADR 0028).
     #[cfg(target_os = "linux")]
-    app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), move || {
-        meta(META_USER_ID)
-    }));
+    if !personal {
+        app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), move || {
+            meta(META_USER_ID)
+        }));
+    }
     #[cfg(not(target_os = "linux"))]
     let _ = meta;
     let (init_done_tx, init_done_rx) = watch::channel(false);
