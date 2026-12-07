@@ -1860,6 +1860,28 @@ pub(crate) mod tests {
         assert_eq!(dark, None);
     }
 
+    #[test]
+    fn a_wide_picture_that_would_grow_past_the_inline_limit_is_kept_as_pasted() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let pixels = image::RgbImage::from_fn(10_001, 1_500, |_, _| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let [r, g, b, ..] = state.to_le_bytes();
+            image::Rgb([r, g, b])
+        });
+        let mut bytes = Vec::new();
+        pixels
+            .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut bytes, 30,
+            ))
+            .unwrap();
+        assert!(bytes.len() as u64 <= CHAT_INLINE_IMAGE_MAX_BYTES);
+        let pasted = Image::from_bytes(ImageFormat::Jpeg, bytes.clone());
+        let loaded = prepare_pasted_image(pasted, Destination::Chat).unwrap();
+        assert_eq!(loaded.bytes, bytes);
+    }
+
     fn incompressible_png(side: u32) -> Vec<u8> {
         let mut state = 0x9E37_79B9_7F4A_7C15u64;
         let pixels = image::RgbImage::from_fn(side, side, |_, _| {
