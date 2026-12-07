@@ -2110,4 +2110,29 @@ two https://c.d"
             assert!(!composer.files_allowed());
         });
     }
+
+    #[gpui_kit::test]
+    fn a_large_pasted_screenshot_in_a_chat_stays_inline_like_teams(cx: &mut TestAppContext) {
+        use gpui_kit::{Image, ImageFormat};
+
+        use crate::views::attachment_tray::ItemKind;
+
+        let (handle, composer) = demo_composer(cx);
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        bytes.resize(3 * 1024 * 1024, 0);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                let pasted = Image::from_bytes(ImageFormat::Png, bytes);
+                composer.add_pasted_image(pasted, window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let items = composer.read(cx).tray.items();
+            assert_eq!(items.len(), 1);
+            assert!(matches!(items[0].kind, ItemKind::Image { .. }));
+        });
+    }
 }
