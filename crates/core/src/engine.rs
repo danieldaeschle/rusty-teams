@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chatsvc::{ChatApp, ConversationState, TrouterEndpoint};
@@ -118,6 +118,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     my_tenant_id: OnceCell<String>,
     pub(crate) chat_list_settings_lock: tokio::sync::Mutex<()>,
     pub(crate) folder_source: Option<Arc<dyn FolderSource>>,
+    /// Counts every write to the user's sections, so a folder read that started before one of
+    /// them answers with older sections and must not overwrite them (issue #290).
+    pub(crate) folder_writes: AtomicU64,
     pub(crate) presences: Mutex<HashMap<String, Presence>>,
     pub(crate) watched_presence: Mutex<HashSet<String>>,
     pub(crate) presence_endpoint: Mutex<Option<TrouterEndpoint>>,
@@ -160,6 +163,7 @@ impl<R: Remote> SyncEngine<R> {
             my_user_id: OnceCell::new(),
             my_tenant_id: OnceCell::new(),
             folder_source: None,
+            folder_writes: AtomicU64::new(0),
             chat_list_settings_lock: tokio::sync::Mutex::new(()),
             presences: Mutex::new(HashMap::new()),
             watched_presence: Mutex::new(HashSet::new()),

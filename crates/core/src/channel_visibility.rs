@@ -9,6 +9,7 @@ use crate::remote::Remote;
 
 impl<R: Remote> SyncEngine<R> {
     pub async fn set_channel_pinned(&self, channel_id: &str, pinned: bool) -> Result<()> {
+        self.note_folder_write();
         let channel_ids = self
             .folder_source()?
             .set_channel_pinned(channel_id, pinned)

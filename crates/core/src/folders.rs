@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use chatsvc::settings::{
@@ -622,8 +623,17 @@ impl<R: Remote> SyncEngine<R> {
 
     pub async fn refresh_folders(&self) -> Result<()> {
         let source = self.folder_source()?;
+        // The reads below can wait a long time for a token. A section created while they are in
+        // flight is newer than their answer, which would drop it from the list (issue #290).
+        let writes = self.folder_writes.load(Ordering::SeqCst);
         let folders = match tokio::try_join!(source.folders(), source.pinned_channels()) {
-            Ok((folders, channels)) => self.store_folders(&folders, &channels),
+            Ok((folders, channels)) => {
+                if self.folder_writes.load(Ordering::SeqCst) == writes {
+                    self.store_folders(&folders, &channels)
+                } else {
+                    Ok(())
+                }
+            }
             Err(error) => Err(error),
         };
         self.refresh_section_settings(source).await;
@@ -730,6 +740,7 @@ impl<R: Remote> SyncEngine<R> {
         target_folder_id: &str,
         index: Option<usize>,
     ) -> Result<()> {
+        self.note_folder_write();
         let folders = self
             .folder_source()?
             .move_to_folder(conversation_id, target_folder_id, index)
@@ -738,6 +749,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn remove_from_folder(&self, conversation_id: &str, folder_id: &str) -> Result<()> {
+        self.note_folder_write();
         let folders = self
             .folder_source()?
             .remove_from_folder(conversation_id, folder_id)
@@ -746,8 +758,15 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn change_folders(&self, change: FolderChange) -> Result<()> {
+        self.note_folder_write();
         let folders = self.folder_source()?.change_folders(change).await?;
         self.store_folders(&folders, &self.store.pinned_channel_ids()?)
+    }
+
+    /// A write of the user's sections or pinned channels. A folder read that started before one
+    /// of these answers with the state from before it.
+    pub(crate) fn note_folder_write(&self) {
+        self.folder_writes.fetch_add(1, Ordering::SeqCst);
     }
 
     pub(crate) fn folder_source(&self) -> Result<&Arc<dyn FolderSource>> {
