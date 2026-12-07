@@ -938,7 +938,7 @@ impl AppShell {
         };
         self.switcher = None;
         let app = self.state.clone();
-        let viewer = cx.new(|cx| ImageViewer::new(app, request, window, cx));
+        let viewer = cx.new(|cx| ImageViewer::new(app, request, true, window, cx));
         cx.subscribe_in(
             &viewer,
             window,

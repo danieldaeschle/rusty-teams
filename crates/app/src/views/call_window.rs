@@ -82,7 +82,8 @@ impl CallWindowView {
         window.focus(&focus, cx);
         let viewer_app = app.clone();
         let viewer_focus = Some(focus.clone());
-        let image_viewer = cx.new(|cx| ImageViewerHost::new(viewer_app, viewer_focus, window, cx));
+        let image_viewer =
+            cx.new(|cx| ImageViewerHost::new(viewer_app, viewer_focus, true, window, cx));
         CallWindowView {
             app,
             focus,

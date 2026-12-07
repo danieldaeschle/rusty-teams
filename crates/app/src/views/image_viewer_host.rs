@@ -10,6 +10,8 @@ use crate::app_state::{AppEvent, AppState};
 pub struct ImageViewerHost {
     app: Entity<AppState>,
     viewer: Option<Entity<ImageViewer>>,
+    /// The window has a transparent title bar with the macOS traffic lights over its content.
+    under_traffic_lights: bool,
     restore_focus: Option<FocusHandle>,
     focus_before: Option<FocusHandle>,
     _app_subscription: Subscription,
@@ -19,6 +21,7 @@ impl ImageViewerHost {
     pub fn new(
         app: Entity<AppState>,
         restore_focus: Option<FocusHandle>,
+        under_traffic_lights: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -30,6 +33,7 @@ impl ImageViewerHost {
         ImageViewerHost {
             app,
             viewer: None,
+            under_traffic_lights,
             restore_focus,
             focus_before: None,
             _app_subscription: app_subscription,
@@ -50,7 +54,8 @@ impl ImageViewerHost {
             self.focus_before = window.focused(cx);
         }
         let app = self.app.clone();
-        let viewer = cx.new(|cx| ImageViewer::new(app, request, window, cx));
+        let under_traffic_lights = self.under_traffic_lights;
+        let viewer = cx.new(|cx| ImageViewer::new(app, request, under_traffic_lights, window, cx));
         cx.subscribe_in(
             &viewer,
             window,
