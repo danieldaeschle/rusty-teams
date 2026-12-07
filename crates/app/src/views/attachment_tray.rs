@@ -1798,6 +1798,26 @@ pub(crate) mod tests {
         assert_eq!(loaded.dimensions, Some((25, 10_000)));
     }
 
+    #[test]
+    fn a_shrunk_picture_on_a_transparent_background_gets_no_dark_edge() {
+        let picture = image::RgbaImage::from_fn(20_001, 1, |x, _| {
+            if x < 10_000 {
+                image::Rgba([0, 0, 0, 0])
+            } else {
+                image::Rgba([255, 255, 255, 255])
+            }
+        });
+        let mut bytes = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        let loaded = prepare_pasted_image(Image::from_bytes(ImageFormat::Png, bytes)).unwrap();
+        let shrunk = image::load_from_memory(&loaded.bytes).unwrap().to_rgba8();
+        assert_eq!(shrunk.dimensions(), (10_000, 1));
+        let dark = shrunk.pixels().find(|pixel| pixel[3] > 0 && pixel[0] < 255);
+        assert_eq!(dark, None);
+    }
+
     fn incompressible_png(side: u32) -> Vec<u8> {
         let mut state = 0x9E37_79B9_7F4A_7C15u64;
         let pixels = image::RgbImage::from_fn(side, side, |_, _| {
