@@ -4,13 +4,15 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Matches the window's app id, so KDE pairs the window with the entry.
 pub const DESKTOP_ID: &str = "rusty-teams";
 /// Name the `.desktop` entry, the tray and `hicolor` use for the icon.
 pub const ICON_NAME: &str = "rusty-teams";
 pub const BINARY_FILE_NAME: &str = "teams";
-pub const ICON_SIZES: [u32; 5] = [256, 128, 64, 48, 32];
+pub const ICON_SIZES: [u32; 7] = [256, 128, 64, 48, 32, 24, 16];
 const INSTALL_FOLDER: &str = "rusty-teams";
 const DONT_ASK_META_KEY: &str = "linux.install.dont_ask";
 
@@ -68,6 +70,12 @@ impl Layout {
             .join(format!("{ICON_NAME}.png"))
     }
 
+    /// Present while the user's `hicolor` holds an app icon they chose over the default;
+    /// the AppImage's AppRun then leaves those icons alone.
+    pub fn chosen_icon_marker(&self) -> PathBuf {
+        self.install_dir().join("chosen-app-icon")
+    }
+
     pub fn largest_icon(&self) -> PathBuf {
         self.icon_file(ICON_SIZES[0])
     }
@@ -111,10 +119,7 @@ pub fn ask_again(store: &store::Store) {
 /// Removes the menu entry and the installed binary (with a staged update). Sign-in
 /// and cache stay. A running installed copy keeps running.
 pub fn uninstall(layout: &Layout) -> io::Result<()> {
-    let remove = |path: PathBuf| match fs::remove_file(&path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    };
+    remove(layout.chosen_icon_marker())?;
     remove(layout.desktop_file())?;
     let install_dir = layout.install_dir();
     remove(layout.installed_binary())?;
@@ -129,6 +134,14 @@ pub fn uninstall(layout: &Layout) -> io::Result<()> {
     let _ = fs::remove_dir(&install_dir);
     refresh_desktop_caches(layout);
     Ok(())
+}
+
+/// Deletes a file; one that is already gone is fine.
+fn remove(path: PathBuf) -> io::Result<()> {
+    match fs::remove_file(&path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Puts the binary into the install folder (copied when it is build output, moved
@@ -243,15 +256,98 @@ pub fn refresh_desktop_caches(layout: &Layout) {
     });
 }
 
+/// GNOME and KDE draw the dock and app grid from the `.desktop` entry's icon, which a
+/// Wayland window cannot replace, so the chosen app icon goes into the user's `hicolor`.
+/// Writes run one at a time and only the latest choice is applied.
+/// `alternatives` are the icons other than the default.
+pub fn show_app_icon(
+    bytes: &'static [u8],
+    is_default: bool,
+    alternatives: &'static [&'static [u8]],
+) {
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    static WRITING: Mutex<()> = Mutex::new(());
+    // A Flatpak's data folder and icon name are its own; nothing reads a copy written there.
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return;
+    }
+    let Some(layout) = Layout::current() else {
+        return;
+    };
+    let request = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let _writing = WRITING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if LATEST.load(Ordering::SeqCst) != request {
+            return;
+        }
+        let changed = match icon_plan(&layout, bytes, is_default, alternatives) {
+            IconPlan::Keep => false,
+            IconPlan::Write => install_icon(&layout, bytes).is_ok(),
+            IconPlan::Remove => ICON_SIZES
+                .iter()
+                .all(|size| remove(layout.icon_file(*size)).is_ok()),
+        };
+        let marker = layout.chosen_icon_marker();
+        if is_default {
+            let _ = remove(marker);
+        } else if fs::create_dir_all(layout.install_dir()).is_ok() {
+            let _ = fs::write(marker, b"");
+        }
+        if changed {
+            refresh_desktop_caches(&layout);
+        }
+    });
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum IconPlan {
+    Keep,
+    Write,
+    Remove,
+}
+
+/// A chosen icon is written when the user's copy differs. For the default icon only a copy
+/// this app wrote (one of the `alternatives`) is replaced: the installers (AppRun, self-install) put
+/// their own default there, and a package (deb, rpm) ships it system-wide, where a user
+/// copy would hide its updates, so then the copy is removed instead.
+fn icon_plan(layout: &Layout, bytes: &[u8], is_default: bool, alternatives: &[&[u8]]) -> IconPlan {
+    let current = fs::read(layout.largest_icon()).ok();
+    let rendered = |icon: &[u8]| resized_png(icon, ICON_SIZES[0]);
+    if !is_default {
+        return match (current, rendered(bytes)) {
+            (Some(current), Some(wanted)) if current == wanted => IconPlan::Keep,
+            _ => IconPlan::Write,
+        };
+    }
+    let ours = current.is_some_and(|current| {
+        alternatives
+            .iter()
+            .any(|other| rendered(other).is_some_and(|other| other == current))
+    });
+    match ours {
+        false => IconPlan::Keep,
+        true if layout.desktop_file().exists() => IconPlan::Write,
+        true => IconPlan::Remove,
+    }
+}
+
+fn resized_png(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    let resized = decoded.resize_exact(size, size, image::imageops::FilterType::Lanczos3);
+    let mut png = Vec::new();
+    resized
+        .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
+}
+
 /// Writes the menu icon into `hicolor` in every size of [`ICON_SIZES`].
 pub fn install_icon(layout: &Layout, bytes: &[u8]) -> Result<(), String> {
-    let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    image::load_from_memory(bytes).map_err(|error| error.to_string())?;
     for size in ICON_SIZES {
-        let resized = decoded.resize_exact(size, size, image::imageops::FilterType::Lanczos3);
-        let mut png = Vec::new();
-        resized
-            .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .map_err(|error| error.to_string())?;
+        let png = resized_png(bytes, size).ok_or("the icon could not be resized")?;
         let path = layout.icon_file(size);
         if let Some(directory) = path.parent() {
             fs::create_dir_all(directory).map_err(|error| error.to_string())?;
@@ -398,6 +494,42 @@ mod tests {
         fs::write(layout.install_dir().join("notes.txt"), b"mine").unwrap();
         uninstall(&layout).unwrap();
         assert!(layout.install_dir().join("notes.txt").exists());
+    }
+
+    #[test]
+    fn a_chosen_icon_is_written_only_when_it_differs() {
+        let folder = tempfile::tempdir().unwrap();
+        let layout = Layout::new(folder.path());
+        let red = colored_png([200, 60, 40, 255]);
+        assert_eq!(icon_plan(&layout, &red, false, &[&red]), IconPlan::Write);
+        install_icon(&layout, &red).unwrap();
+        assert_eq!(icon_plan(&layout, &red, false, &[&red]), IconPlan::Keep);
+    }
+
+    #[test]
+    fn the_default_icon_replaces_only_a_copy_this_app_wrote() {
+        let folder = tempfile::tempdir().unwrap();
+        let layout = Layout::new(folder.path());
+        let (blue, red) = (png(300), colored_png([200, 60, 40, 255]));
+        // Nothing there, or the installer's own default: left alone.
+        assert_eq!(icon_plan(&layout, &blue, true, &[&red]), IconPlan::Keep);
+        install_icon(&layout, &colored_png([10, 200, 10, 255])).unwrap();
+        assert_eq!(icon_plan(&layout, &blue, true, &[&red]), IconPlan::Keep);
+        // A chosen icon from before: removed for a package, restored for a self-install.
+        install_icon(&layout, &red).unwrap();
+        assert_eq!(icon_plan(&layout, &blue, true, &[&red]), IconPlan::Remove);
+        fs::create_dir_all(layout.applications_dir()).unwrap();
+        fs::write(layout.desktop_file(), "[Desktop Entry]\n").unwrap();
+        assert_eq!(icon_plan(&layout, &blue, true, &[&red]), IconPlan::Write);
+    }
+
+    fn colored_png(rgba: [u8; 4]) -> Vec<u8> {
+        let image = image::RgbaImage::from_pixel(300, 300, image::Rgba(rgba));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        bytes
     }
 
     #[test]
