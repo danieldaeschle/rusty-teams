@@ -19,8 +19,19 @@ use crate::app_state::AppState;
 
 /// Left in the data folder by a sign-out; the next start removes the account and then this file.
 const MARKER_FILE: &str = "sign-out-pending";
-/// Account files and folders in the data folder, besides the cache databases.
-const ACCOUNT_ENTRIES: [&str; 3] = [app_base::orgs::ORGS_FILE, "images", "banners"];
+/// Account files and folders in the data folder, besides the cache databases. Both contexts are
+/// covered: a personal sign-in keeps its images and its `account-context.json` too.
+const ACCOUNT_ENTRIES: [&str; 5] = [
+    app_base::orgs::ORGS_FILE,
+    app_base::account_context::CONTEXT_FILE,
+    "images",
+    "images-personal",
+    "banners",
+];
+/// The WebView2 profiles of both contexts, in the data folder (Windows has no managed
+/// Chromium profile). Must match `WEBVIEW_FOLDER` in `crates/app/src/main.rs`.
+#[cfg(windows)]
+const WEBVIEW_FOLDERS: [&str; 2] = ["WebView2", "WebView2-personal"];
 /// Every org's cache: `cache.sqlite3`, `cache-<tenant id>.sqlite3` and their `-wal`/`-shm`.
 const CACHE_PREFIX: &str = "cache";
 const CACHE_EXTENSION: &str = ".sqlite3";
@@ -154,17 +165,17 @@ fn marker_path() -> Option<PathBuf> {
 }
 
 /// Runs at start, before the store, the orgs and the sign-in browser open: after a sign-out,
-/// removes the session and the account's files. `webview_folder` is the WebView2 profile on
-/// Windows; Linux and macOS find their sign-in browser profiles themselves.
+/// removes the session and the account's files of both contexts. Linux and macOS find their
+/// sign-in browser profiles themselves, Windows the WebView2 folders.
 ///
 /// When something cannot be removed the marker stays, so the next start tries again (up to
 /// [`MAX_ATTEMPTS`] starts). Returns the text key of the notice the window shows then.
-pub fn finish_pending(webview_folder: Option<&Path>) -> Option<&'static str> {
+pub fn finish_pending() -> Option<&'static str> {
     let marker = marker_path().filter(|marker| marker.exists())?;
     let data_dir = marker.parent()?;
     let attempt = attempts(&std::fs::read_to_string(&marker).unwrap_or_default()) + 1;
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
-    let failed = remove_account(data_dir, webview_folder);
+    let failed = remove_account(data_dir);
     if failed.is_empty() {
         let _ = std::fs::remove_file(&marker);
         app_base::diagnostics::record("sign-out: account removed from this device");
@@ -184,20 +195,28 @@ fn attempts(marker_text: &str) -> u32 {
     marker_text.trim().parse().unwrap_or(0)
 }
 
-/// Removes the session and the account's files. Returns what could not be removed.
-fn remove_account(data_dir: &Path, webview_folder: Option<&Path>) -> Vec<String> {
+/// Removes the session and the account's files of both contexts. Returns what could not be
+/// removed.
+fn remove_account(data_dir: &Path) -> Vec<String> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if let Err(error) = stop_sign_in_browser() {
-        // A running browser keeps the old session and signs the app back in, so removing the
-        // caches now would only lose them again: leave everything for the next start.
-        return vec![format!("sign-in browser still running: {error}")];
+    {
+        let running = stop_sign_in_browsers();
+        if !running.is_empty() {
+            // A running browser keeps the old session and signs the app back in, so removing
+            // the caches now would only lose them again: leave everything for the next start.
+            return running
+                .into_iter()
+                .map(|error| format!("sign-in browser still running: {error}"))
+                .collect();
+        }
     }
     remove_caldav_passwords(&account_paths(data_dir));
     // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     targets.extend(browser_profiles());
-    targets.extend(webview_folder.map(Path::to_path_buf));
+    #[cfg(windows)]
+    targets.extend(WEBVIEW_FOLDERS.map(|name| data_dir.join(name)));
     remove_all(&targets, Instant::now() + REMOVE_WAIT)
         .into_iter()
         .map(|(path, error)| format!("{}: {error}", path.display()))
@@ -266,11 +285,13 @@ fn remove_caldav_passwords(targets: &[PathBuf]) {
     }
 }
 
-/// The managed sign-in browser profiles (Chromium and Firefox), their mode files and the MCAS
-/// marker of the old tenant.
+/// The managed sign-in browser profiles of both contexts (Chromium and Firefox), their mode
+/// files and the MCAS marker of the old tenant.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles() -> Vec<PathBuf> {
-    let Some(config) = crate::linux_browser::account_browser_config() else {
+    let Some(config) =
+        crate::linux_browser::account_browser_config(app_base::account_context::TeamsContext::Work)
+    else {
         return Vec::new();
     };
     let Some(parent) = config.mode_file.parent() else {
@@ -281,39 +302,53 @@ fn browser_profiles() -> Vec<PathBuf> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn profile_paths(parent: &Path) -> Vec<PathBuf> {
-    [browser::PROFILE_NAME, browser::FIREFOX_PROFILE_NAME]
-        .into_iter()
-        .map(|name| store::account::scoped(name).into_owned())
-        .flat_map(|name| {
-            [
-                parent.join(&name),
-                parent.join(format!("{name}.mode")),
-                parent.join(format!("{name}.mcas")),
-            ]
-        })
-        .collect()
+    use app_base::account_context::TeamsContext;
+    [
+        TeamsContext::Work.chrome_profile_name(),
+        TeamsContext::Work.firefox_profile_name(),
+        TeamsContext::Personal.chrome_profile_name(),
+        TeamsContext::Personal.firefox_profile_name(),
+    ]
+    .into_iter()
+    .map(|name| store::account::scoped(name).into_owned())
+    .flat_map(|name| {
+        [
+            parent.join(&name),
+            parent.join(format!("{name}.mode")),
+            parent.join(format!("{name}.mcas")),
+        ]
+    })
+    .collect()
 }
 
 /// The previous process stops its browser when it quits. A browser still running on the
 /// profile would keep the old session in memory and write it back, so it is stopped first,
 /// and killed when it does not close.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn stop_sign_in_browser() -> Result<(), String> {
-    let Some(config) = crate::linux_browser::account_browser_config() else {
-        return Ok(());
-    };
-    let launcher = std::sync::Arc::new(browser::SystemLauncher::new(config.clone()));
-    let timeouts = browser::Timeouts {
-        stop: BROWSER_CLOSE_WAIT,
-        ..browser::Timeouts::default()
-    };
-    let browser = browser::Browser::with_launcher(config, launcher, timeouts);
-    app_base::runtime::handle().block_on(async move {
-        match tokio::time::timeout(BROWSER_STOP_WAIT, browser.stop_or_kill()).await {
-            Ok(result) => result.map_err(|error| error.to_string()),
-            Err(_) => Err("timed out".to_owned()),
+fn stop_sign_in_browsers() -> Vec<String> {
+    use app_base::account_context::TeamsContext;
+    let mut errors = Vec::new();
+    for context in [TeamsContext::Work, TeamsContext::Personal] {
+        let Some(config) = crate::linux_browser::account_browser_config(context) else {
+            continue;
+        };
+        let launcher = std::sync::Arc::new(browser::SystemLauncher::new(config.clone()));
+        let timeouts = browser::Timeouts {
+            stop: BROWSER_CLOSE_WAIT,
+            ..browser::Timeouts::default()
+        };
+        let browser = browser::Browser::with_launcher(config, launcher, timeouts);
+        let result = app_base::runtime::handle().block_on(async move {
+            match tokio::time::timeout(BROWSER_STOP_WAIT, browser.stop_or_kill()).await {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(_) => Err("timed out".to_owned()),
+            }
+        });
+        if let Err(error) = result {
+            errors.push(error);
         }
-    })
+    }
+    errors
 }
 
 /// Removes every path, retrying the ones that fail until `deadline`. Returns what is left.
@@ -365,8 +400,13 @@ mod tests {
             "cache.sqlite3-shm",
             "cache-aaaa-01.sqlite3",
             "cache-aaaa-01.sqlite3-wal",
+            "cache-personal.sqlite3",
+            "cache-personal.sqlite3-shm",
+            "cache-personal-work.sqlite3",
             "orgs.json",
+            "account-context.json",
             "images",
+            "images-personal",
             "banners",
         ] {
             assert!(is_account_entry(name), "{name}");
@@ -420,22 +460,25 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    fn both_browser_profiles_go_with_their_mode_and_tenant_files() {
+    fn both_contexts_go_with_their_browser_profiles_and_mode_and_tenant_files() {
         let names: Vec<String> = super::profile_paths(std::path::Path::new("/data"))
             .iter()
             .map(|path| path.display().to_string())
             .collect();
-        assert_eq!(
-            names,
-            [
-                "/data/rusty-teams-chrome",
-                "/data/rusty-teams-chrome.mode",
-                "/data/rusty-teams-chrome.mcas",
-                "/data/rusty-teams-firefox",
-                "/data/rusty-teams-firefox.mode",
-                "/data/rusty-teams-firefox.mcas",
-            ]
-        );
+        let mut expected = Vec::new();
+        for name in [
+            "rusty-teams-chrome",
+            "rusty-teams-firefox",
+            "rusty-teams-chrome-personal",
+            "rusty-teams-firefox-personal",
+        ] {
+            expected.extend([
+                format!("/data/{name}"),
+                format!("/data/{name}.mode"),
+                format!("/data/{name}.mcas"),
+            ]);
+        }
+        assert_eq!(names, expected);
     }
 
     #[test]

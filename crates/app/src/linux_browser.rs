@@ -1,5 +1,7 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+
+use app_base::account_context::TeamsContext;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -97,6 +99,8 @@ fn sign_in_after_browser_ready(visible_login: bool) -> BrowserSignInState {
     }
 }
 
+static CONSUMER_REFUSED: AtomicBool = AtomicBool::new(false);
+
 pub fn note_backend_event(event: &BackendEvent) {
     if let BackendEvent::LiveRetry(retry) = event
         && let Ok(mut slot) = live_retry_slot().lock()
@@ -109,11 +113,20 @@ pub fn note_backend_event(event: &BackendEvent) {
             publish_sign_in(BrowserSignInState::Idle);
         }
         BackendEvent::Connection(crate::backend::ConnectionState::UnsupportedAccount) => {
+            CONSUMER_REFUSED.store(true, Ordering::SeqCst);
             // Clear stale AwaitingSignIn / Opening so splash and banner show the stop.
             LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
             publish_sign_in(BrowserSignInState::Idle);
+            if let Some(browser) = LINUX_BROWSER.get().cloned() {
+                app_base::runtime::handle().spawn(async move {
+                    let _ = browser.headless().await;
+                });
+            }
         }
         BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired) => {
+            if CONSUMER_REFUSED.load(Ordering::SeqCst) {
+                return;
+            }
             request_login_window(false);
         }
         _ => {}
@@ -288,6 +301,18 @@ fn login_launch_decision(
     }
 }
 
+/// True when the status has a non-parked tab for either Teams or Personal (ADR 0031): one
+/// managed browser serves exactly one of the two, so the hide-after-login tracker works the
+/// same for both without caring which.
+fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
+    tabs.iter().any(|tab| {
+        matches!(
+            tab.app,
+            Some(browser::App::Teams) | Some(browser::App::Personal)
+        ) && !tab.parked
+    })
+}
+
 fn trigger_live_retry() {
     if let Ok(slot) = live_retry_slot().lock()
         && let Some(retry) = slot.as_ref()
@@ -316,10 +341,7 @@ impl HideAfterLogin {
             return false;
         }
         let teams_loaded = status.login_state == browser::LoginState::NotRequired
-            && status
-                .tabs
-                .iter()
-                .any(|tab| tab.app == Some(browser::App::Teams) && !tab.parked);
+            && has_signed_in_app_tab(&status.tabs);
         if !teams_loaded || !session_ready {
             self.stable = 0;
             return false;
@@ -356,10 +378,7 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
             status.running
                 && status.mode == browser::Mode::Visible
                 && status.login_state == browser::LoginState::NotRequired
-                && status
-                    .tabs
-                    .iter()
-                    .any(|tab| tab.app == Some(browser::App::Teams) && !tab.parked)
+                && has_signed_in_app_tab(&status.tabs)
         });
         // Home sign-in waits for an IC3 token. A guest sign-in counts a token of that tenant
         // only when it grants the refused Graph scope, or was cached after the window opened.
@@ -398,10 +417,14 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
     }
 }
 
-fn account_config(config: browser::Config, account: Option<&str>) -> browser::Config {
+fn account_config(
+    config: browser::Config,
+    account: Option<&str>,
+    context: TeamsContext,
+) -> browser::Config {
     let name = match config.engine {
-        browser::Engine::Chromium => browser::PROFILE_NAME,
-        browser::Engine::Firefox => browser::FIREFOX_PROFILE_NAME,
+        browser::Engine::Chromium => context.chrome_profile_name(),
+        browser::Engine::Firefox => context.firefox_profile_name(),
     };
     config.with_profile_name(&store::account::scoped_for(name, account))
 }
@@ -412,12 +435,12 @@ fn with_own_port(config: browser::Config, candidates: &[u16]) -> browser::Config
     config.with_port(port)
 }
 
-/// This account's sign-in browser: its own profile and the port it runs on.
-pub(crate) fn account_browser_config() -> Option<browser::Config> {
+/// This account's sign-in browser for `context`: its own profile and the port it runs on.
+pub(crate) fn account_browser_config(context: TeamsContext) -> Option<browser::Config> {
     let config = browser::Config::detect().ok()?;
     let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
     Some(with_own_port(
-        account_config(config, store::account::current()),
+        account_config(config, store::account::current(), context),
         &candidates,
     ))
 }
@@ -426,12 +449,20 @@ fn endpoint(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-pub fn start(store: Arc<store::Store>) -> Arc<dyn session::Transport> {
+/// The work or personal Teams Free browser, with account- and context-scoped profile names.
+/// Personal opens `teams.live.com` and never parks: it has no MSAL cache to check (ADR 0031).
+pub fn start(store: Arc<store::Store>, context: TeamsContext) -> Arc<dyn session::Transport> {
+    let personal = context == TeamsContext::Personal;
     let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
     let browser = match browser::Config::detect() {
         Ok(config) => {
-            let config = account_config(config, store::account::current());
-            browser::Browser::new(with_own_port(config, &candidates))
+            let config = account_config(config, store::account::current(), context);
+            let config = with_own_port(config, &candidates);
+            if personal {
+                browser::Browser::with_apps(config, &browser::PERSONAL_APPS)
+            } else {
+                browser::Browser::new(config)
+            }
         }
         Err(error) => {
             log::warn!("Could not detect Chrome/Chromium on system: {error}");
@@ -452,10 +483,13 @@ pub fn start(store: Arc<store::Store>) -> Arc<dyn session::Transport> {
         move || meta(META_EMAIL)
     });
     let _ = LINUX_BROWSER.set(browser.clone());
+    // The identity broker holds work accounts only (ADR 0028).
     #[cfg(target_os = "linux")]
-    app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), move || {
-        meta(META_USER_ID)
-    }));
+    if !personal {
+        app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), move || {
+            meta(META_USER_ID)
+        }));
+    }
     #[cfg(not(target_os = "linux"))]
     let _ = meta;
     let (init_done_tx, init_done_rx) = watch::channel(false);
@@ -495,6 +529,9 @@ pub fn start(store: Arc<store::Store>) -> Arc<dyn session::Transport> {
         while let Some(event) = watchdog.events.recv().await {
             match event {
                 browser::BrowserEvent::LoginRequired => {
+                    if CONSUMER_REFUSED.load(Ordering::SeqCst) {
+                        continue;
+                    }
                     if supervisor_browser.is_visible_managed() {
                         publish_sign_in(BrowserSignInState::AwaitingSignIn);
                         continue;
@@ -546,9 +583,10 @@ pub fn start(store: Arc<store::Store>) -> Arc<dyn session::Transport> {
         }
     });
     let park = ParkClock::new();
-    // Parking checks the MSAL cache over CDP, so it runs with a Chromium browser only.
-    // macOS keeps the clock but never parks: nobody has run it there yet.
-    if cfg!(target_os = "linux") && browser.bidi().is_none() {
+    // Parking checks the MSAL cache over CDP, so it runs with a Chromium Work browser only.
+    // macOS keeps the clock but never parks: nobody has run it there yet. Personal has no MSAL
+    // cache to check (ADR 0031), so it never parks either.
+    if cfg!(target_os = "linux") && browser.bidi().is_none() && !personal {
         linux_park::spawn(park.clone(), browser.clone(), endpoint);
     }
     Arc::new(LinuxTransport::new(
@@ -719,7 +757,28 @@ mod tests {
     }
 
     #[test]
-    fn an_account_has_its_own_sign_in_profile_for_either_engine() {
+    fn has_signed_in_app_tab_accepts_teams_or_personal_but_not_parked_or_login_tabs() {
+        assert!(has_signed_in_app_tab(&[tab(
+            Some(browser::App::Teams),
+            false,
+            false
+        )]));
+        assert!(has_signed_in_app_tab(&[tab(
+            Some(browser::App::Personal),
+            false,
+            false
+        )]));
+        assert!(!has_signed_in_app_tab(&[tab(
+            Some(browser::App::Teams),
+            false,
+            true
+        )]));
+        assert!(!has_signed_in_app_tab(&[tab(None, true, false)]));
+        assert!(!has_signed_in_app_tab(&[]));
+    }
+
+    #[test]
+    fn an_account_has_its_own_sign_in_profile_for_either_engine_and_context() {
         let to_local = |path: &str| path.to_owned();
         let inputs = browser::ConfigInputs {
             windows_variables: Default::default(),
@@ -732,13 +791,57 @@ mod tests {
                 .unwrap();
         let mut firefox = chromium.clone();
         firefox.engine = browser::Engine::Firefox;
-        for (config, account, profile) in [
-            (&chromium, None, "/data/rusty-teams-chrome"),
-            (&chromium, Some("work"), "/data/rusty-teams-chrome-work"),
-            (&firefox, None, "/data/rusty-teams-firefox"),
-            (&firefox, Some("work"), "/data/rusty-teams-firefox-work"),
+        for (config, account, context, profile) in [
+            (
+                &chromium,
+                None,
+                TeamsContext::Work,
+                "/data/rusty-teams-chrome",
+            ),
+            (
+                &chromium,
+                Some("work"),
+                TeamsContext::Work,
+                "/data/rusty-teams-chrome-work",
+            ),
+            (
+                &firefox,
+                None,
+                TeamsContext::Work,
+                "/data/rusty-teams-firefox",
+            ),
+            (
+                &firefox,
+                Some("work"),
+                TeamsContext::Work,
+                "/data/rusty-teams-firefox-work",
+            ),
+            (
+                &chromium,
+                None,
+                TeamsContext::Personal,
+                "/data/rusty-teams-chrome-personal",
+            ),
+            (
+                &chromium,
+                Some("work"),
+                TeamsContext::Personal,
+                "/data/rusty-teams-chrome-personal-work",
+            ),
+            (
+                &firefox,
+                None,
+                TeamsContext::Personal,
+                "/data/rusty-teams-firefox-personal",
+            ),
+            (
+                &firefox,
+                Some("work"),
+                TeamsContext::Personal,
+                "/data/rusty-teams-firefox-personal-work",
+            ),
         ] {
-            let config = account_config(config.clone(), account);
+            let config = account_config(config.clone(), account, context);
             assert_eq!(config.profile, profile);
             assert_eq!(
                 config.mode_file,

@@ -231,6 +231,7 @@ mod tests {
             demo: false,
             read_only: false,
             demo_sync: None,
+            ..Default::default()
         };
         let app = cx.new(|_| AppState::new(store, mode));
         let runs = cx.new(|cx| AgentRuns::new(app, cx));

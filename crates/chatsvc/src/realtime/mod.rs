@@ -10,7 +10,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::Stream;
-use session::Session;
+use session::{App, Session};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -19,7 +19,7 @@ pub use event::{
     EventKind, MessageEvent, PresenceUpdate, RealtimeEvent, StatusEvent, StatusKind,
     TrouterEndpoint, TypingEvent, decode_payload,
 };
-pub use host::{DEFAULT_TROUTER_HOST, is_trouter_host};
+pub use host::{DEFAULT_TROUTER_HOST, PERSONAL_TROUTER_HOST, is_trouter_host};
 
 use crate::error::Result;
 use native::NativeTrouter;
@@ -29,6 +29,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
 pub struct RealtimeConfig {
+    pub app: App,
     pub host: Option<String>,
     pub default_host: String,
     pub discover_host: bool,
@@ -65,6 +66,7 @@ impl Default for InstanceNames {
 impl Default for RealtimeConfig {
     fn default() -> Self {
         RealtimeConfig {
+            app: App::Teams,
             host: None,
             default_host: DEFAULT_TROUTER_HOST.to_owned(),
             discover_host: true,
@@ -92,6 +94,25 @@ pub struct Realtime {
     task: JoinHandle<()>,
 }
 
+impl RealtimeConfig {
+    /// Teams Free realtime: page-fetch only, in-page SkypeToken, no work auth or host discovery.
+    pub fn personal() -> Self {
+        RealtimeConfig {
+            app: App::Personal,
+            default_host: PERSONAL_TROUTER_HOST.to_owned(),
+            discover_host: false,
+            native: false,
+            initially_active: true,
+            instance: InstanceNames {
+                global: "__chatsvcPersonalTrouter".to_owned(),
+                binding: "__chatsvcPersonalRealtime".to_owned(),
+                endpoint_storage_key: "__chatsvcPersonalEpid".to_owned(),
+            },
+            ..RealtimeConfig::default()
+        }
+    }
+}
+
 impl Realtime {
     /// Works on a parked tab (same origin, localStorage readable); the CDP attachment keeps it from being parked.
     pub async fn start(session: &Session) -> Result<Realtime> {
@@ -111,7 +132,9 @@ impl Realtime {
             output: callback_output,
             replies,
         };
-        let task = if config.native {
+        // Personal must never touch the work IC3 token, even when TEAMS_PAGE_TROUTER is unset.
+        let native = config.native && config.app != App::Personal;
+        let task = if native {
             let mut trouter = NativeTrouter::new(
                 session,
                 config,
@@ -125,7 +148,7 @@ impl Realtime {
             tokio::spawn(trouter.run(stop_receiver))
         } else {
             let script = runner::PageScript::new(&config);
-            let attached = attach(&session, &script).await?;
+            let attached = attach(&session, &script, config.app).await?;
             let mut runner = Runner::new(
                 session,
                 config,

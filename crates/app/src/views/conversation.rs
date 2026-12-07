@@ -2398,6 +2398,7 @@ mod tests {
             demo: true,
             read_only: false,
             demo_sync: None,
+            ..Default::default()
         };
         let (handle, app, _view) = cx.update(|cx| {
             let app = cx.new(|_| {
@@ -2454,6 +2455,7 @@ mod tests {
             demo: true,
             read_only: false,
             demo_sync: None,
+            ..Default::default()
         };
         let (handle, app) = cx.update(|cx| {
             let app = cx.new(|_| {

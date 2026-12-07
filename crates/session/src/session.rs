@@ -38,6 +38,8 @@ pub struct SessionConfig {
     pub default_retry_wait: Duration,
     pub unauthorized_reload_wait: Duration,
     pub native_http: bool,
+    /// Which Teams surfaces this session attaches to.
+    pub apps: &'static [App],
 }
 
 impl Default for SessionConfig {
@@ -53,15 +55,26 @@ impl Default for SessionConfig {
             default_retry_wait: Duration::from_secs(2),
             unauthorized_reload_wait: Duration::from_secs(5),
             native_http: false,
+            apps: &App::ALL,
         }
     }
 }
 
 impl SessionConfig {
-    /// The app's settings: requests go out from Rust unless TEAMS_PAGE_FETCH is set.
+    /// Work path: requests go out from Rust unless TEAMS_PAGE_FETCH is set.
     pub fn for_app() -> Self {
         SessionConfig {
             native_http: std::env::var_os("TEAMS_PAGE_FETCH").is_none(),
+            apps: &App::ALL,
+            ..SessionConfig::default()
+        }
+    }
+
+    /// Personal Teams Free: page-fetch only, `teams.live.com` tab (ADR 0031).
+    pub fn for_personal() -> Self {
+        SessionConfig {
+            native_http: false,
+            apps: &App::PERSONAL,
             ..SessionConfig::default()
         }
     }
@@ -103,12 +116,21 @@ impl Session {
         config: SessionConfig,
     ) -> Result<Self> {
         transport.check().await?;
+        let tabs = Arc::new(
+            config
+                .apps
+                .iter()
+                .copied()
+                .map(|app| (app, Mutex::new(None)))
+                .collect(),
+        );
         Ok(Session {
             native: native_http(&config),
             tenant: None,
             transport,
             config,
-            tabs: Self::page_connections(),
+            // The personal path runs a narrower app set, so the queue follows the config.
+            tabs,
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
@@ -344,10 +366,19 @@ impl Session {
         if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await? {
             return Ok((results, Path::Page));
         }
-        if search.ungranted.len() == App::ALL.len() {
+        if search.ungranted.len() == self.config.apps.len() {
             return Err(Error::LoginRequired(format!(
                 "the Teams web app is not granted {scope}"
             )));
+        }
+        // A consumer account refusal is permanent. Reloading the tab would spin the sign-in page.
+        if let Some(reason) = &search.refresh_error
+            && crate::is_consumer_token_refused(reason)
+        {
+            return Err(Error::NoFreshToken {
+                scope: scope.to_string(),
+                detail: format!(" (token refresh failed in {reason})"),
+            });
         }
         // A guest tenant's refusal does not heal by waiting, and a reload would reload the home org's tabs.
         let refused_guest = self.tenant().is_some()
@@ -437,7 +468,7 @@ impl Session {
         let payload = self.payload(requests, scope);
         let expression = format!("({})({payload})", FETCH_SCRIPT.as_str());
         let has_write = requests.iter().any(|request| request.method != Method::Get);
-        for app in App::ALL {
+        for app in self.config.apps.iter().copied() {
             let outcome = match self.evaluate_in(app, &expression).await {
                 Ok(Some(value)) => value,
                 Ok(None) => continue,
@@ -564,13 +595,13 @@ impl Session {
     }
 
     async fn drop_all(&self) {
-        for app in App::ALL {
+        for app in self.config.apps.iter().copied() {
             self.drop_connection(app).await;
         }
     }
 
     async fn reload_all(&self) {
-        for app in App::ALL {
+        for app in self.config.apps.iter().copied() {
             let _ = self.transport.wake(app).await;
         }
     }
