@@ -200,6 +200,75 @@ fn render_code(language: Option<&str>, code: &str, id: String, own: bool, cx: &A
         .into_any_element()
 }
 
+/// Colours for a whole file in `language`; empty when the language has no grammar. Skips the
+/// highlight cache: it is thread-local and sized for message code blocks, not files.
+pub fn highlight_styles(
+    code: &str,
+    language: &str,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    syntax::highlight_uncached(code, language)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(range, token)| (range, token_style(token)))
+        .collect()
+}
+
+/// Code row text size and line height, the same as the chat's code blocks.
+const CODE_ROW_TEXT: f32 = 12.5;
+const CODE_ROW_LINE: f32 = 1.5;
+/// The height of one unwrapped code row.
+pub const CODE_ROW_HEIGHT: f32 = CODE_ROW_TEXT * CODE_ROW_LINE;
+
+/// One line of a file for a virtualized list: its number, then the text, which wraps; a
+/// wrapped row has no number of its own. `last_number` sizes the number column, so every row
+/// gets the same width.
+pub fn render_code_row(
+    id: String,
+    number: usize,
+    last_number: usize,
+    text: &str,
+    highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    cx: &App,
+) -> AnyElement {
+    let text_system = cx.text_system();
+    let digit = text_system
+        .advance(
+            text_system.resolve_font(&font(code_font(cx))),
+            px(CODE_ROW_TEXT),
+            '0',
+        )
+        .map_or(8., |advance| f32::from(advance.width));
+    let digits = last_number.max(1).ilog10() as f32 + 1.;
+    h_flex()
+        .w_full()
+        .items_start()
+        .font_family(code_font(cx))
+        .text_size(px(CODE_ROW_TEXT))
+        .line_height(relative(CODE_ROW_LINE))
+        .text_color(theme::text_strong())
+        .child(
+            div()
+                .flex_none()
+                .w(px((digits * digit.ceil() + 12.).max(56.)))
+                .pr(px(12.))
+                .text_right()
+                .text_color(theme::text_muted())
+                .child(number.to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(CODE_ROW_HEIGHT))
+                .child(SelectableRichText::new(
+                    ElementId::Name(id.into()),
+                    text.to_owned(),
+                    highlights,
+                )),
+        )
+        .into_any_element()
+}
+
 /// Teams caps a code block at this height; the rest scrolls.
 const CODE_BLOCK_MAX_HEIGHT: f32 = 372.;
 

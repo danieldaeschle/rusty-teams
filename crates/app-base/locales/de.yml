@@ -815,3 +815,9 @@ regional:
     pl: Polen
     se: Schweden
     us: Vereinigte Staaten
+text_viewer:
+  too_large: "Diese Datei ist zu gross für die Vorschau (über %{size})."
+  download: Herunterladen
+  open_in_browser: Im Browser öffnen
+  cant_preview: Für diese Datei gibt es keine Vorschau.
+  failed: "Die Datei konnte nicht geladen werden: %{detail}"

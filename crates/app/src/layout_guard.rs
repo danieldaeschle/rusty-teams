@@ -174,6 +174,7 @@ mod frames {
 
     use crate::app_state::{AppHandle, AppState, Mode, Selection};
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
+    use crate::channel_files::DownloadSource;
     use crate::demo;
     use crate::render::{CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG};
     use crate::settings::select_selector;
@@ -234,6 +235,11 @@ mod frames {
     };
     use crate::views::sidebar::chat_row_selector;
     use crate::views::status_menu::{OWN_AVATAR_DISC, TITLE_AVATAR_SIZE};
+    use crate::views::text_viewer::{
+        TEXT_VIEWER_BODY_TAG, TEXT_VIEWER_CLOSE_TAG, TEXT_VIEWER_DOWNLOAD_TAG,
+        TEXT_VIEWER_HEADER_TAG, TEXT_VIEWER_NAME_TAG, TEXT_VIEWER_OPEN_TAG, open_text_viewer,
+        open_with_text_for_test,
+    };
     use crate::views::widgets::{
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
@@ -247,6 +253,8 @@ mod frames {
         ITEMS_SELECTOR, icon_selector, item_selector as menu_item_selector,
         label_selector as menu_label_selector,
     };
+    use std::rc::Rc;
+    use teams_core::{FileCard, FileKind};
 
     fn runway_margin(width: f32) -> f32 {
         ((width - COMFY_RUNWAY_WIDTH) / 2.).max(0.)
@@ -2489,6 +2497,84 @@ mod frames {
                 .map(|record| record.message_id.clone())
                 .collect()
         })
+    }
+
+    const TEXT_VIEWER_TAGS: [&str; 6] = [
+        TEXT_VIEWER_HEADER_TAG,
+        TEXT_VIEWER_NAME_TAG,
+        TEXT_VIEWER_CLOSE_TAG,
+        TEXT_VIEWER_BODY_TAG,
+        TEXT_VIEWER_OPEN_TAG,
+        TEXT_VIEWER_DOWNLOAD_TAG,
+    ];
+
+    #[gpui_kit::test]
+    fn text_viewer_long_name_and_refusal_buttons_stay_apart(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let card = FileCard {
+            name: format!("{}.exe", "long-file-name-".repeat(14)),
+            kind: FileKind::Other,
+            content_type: None,
+            size: Some(5 * 1024 * 1024),
+            open_url: "https://example.invalid/file.exe".to_owned(),
+        };
+        visual.update(|window, cx| {
+            open_text_viewer(
+                state,
+                card,
+                DownloadSource::Share,
+                Rc::new(|_, _| {}),
+                window,
+                cx,
+            )
+        });
+        for (width, height) in SIZES {
+            visual.simulate_resize(size(px(width), px(height)));
+            let window = Bounds {
+                origin: point(px(0.), px(0.)),
+                size: size(px(width), px(height)),
+            };
+            collect(&mut visual, Some(TEXT_VIEWER_DOWNLOAD_TAG));
+            let tags: Vec<Tag> = TEXT_VIEWER_TAGS
+                .iter()
+                .filter_map(|path| visual.debug_bounds(path).map(|bounds| (*path, bounds)))
+                .collect();
+            let found: Vec<String> = violations(&tags, window, &TEXT_VIEWER_TAGS)
+                .into_iter()
+                .map(|(key, message)| format!("text-viewer@{width}x{height}:{key}: {message}"))
+                .collect();
+            assert!(found.is_empty(), "{}", found.join("\n"));
+        }
+    }
+
+    /// GPUI's list forgets row heights on a width change; the viewer re-estimates them so the
+    /// scrollbar thumb does not shrink as rows get drawn.
+    #[gpui_kit::test]
+    fn text_viewer_scrollbar_counts_rows_not_yet_drawn(cx: &mut TestAppContext) {
+        let (handle, _state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let list = visual.update(|window, cx| {
+            open_with_text_for_test("x\n".repeat(1000).into_bytes(), window, cx)
+        });
+        let expected = 1000. * app_ui_kit::render::CODE_ROW_HEIGHT;
+        let mut widths = Vec::new();
+        for (width, height) in [(1280., 800.), (900., 700.)] {
+            visual.simulate_resize(size(px(width), px(height)));
+            for _ in 0..3 {
+                visual.run_until_parked();
+                visual.update(|window, _| window.refresh());
+            }
+            let total =
+                f32::from(list.max_offset_for_scrollbar().y + list.viewport_bounds().size.height);
+            assert!(
+                (total - expected).abs() < 40.,
+                "{width}x{height}: scrollbar content {total}, expected about {expected}"
+            );
+            widths.push(list.viewport_bounds().size.width);
+        }
+        // The second size must narrow the list, or the width-change wipe goes untested.
+        assert_ne!(widths[0], widths[1], "the resize kept the list width");
     }
 
     #[gpui_kit::test]
