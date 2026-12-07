@@ -96,6 +96,9 @@ pub struct Target {
     pub url: String,
     #[serde(default, rename = "webSocketDebuggerUrl")]
     pub websocket_url: Option<String>,
+    /// Present in `Target.getTargets` (approval mode); absent from `/json/list`.
+    #[serde(default, rename = "targetId")]
+    pub target_id: Option<String>,
 }
 
 pub fn find_app_tab(targets: &[Target], app: App) -> Option<&Target> {
@@ -235,6 +238,7 @@ mod tests {
             kind: "page".into(),
             url: "https://login.microsoftonline.com/common/oauth2".into(),
             websocket_url: None,
+            target_id: None,
         });
         assert!(has_login_tab(&targets));
     }
