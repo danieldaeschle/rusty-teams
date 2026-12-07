@@ -269,6 +269,32 @@ fn answer_of(frame: &Value) -> Result<Value> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn an_answer_larger_than_sixteen_megabytes_arrives() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let picture = "A".repeat(27 * 1024 * 1024);
+        let expected = picture.clone();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = stream.next().await {
+                let id = serde_json::from_str::<Value>(&text).unwrap()["id"].clone();
+                let answer = json!({"id": id, "result": {"base64": picture}});
+                stream
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let (control, _) = open(&format!("ws://{address}"), false).await.unwrap();
+        let answer = control.call("Runtime.evaluate", json!({})).await.unwrap();
+        assert_eq!(
+            answer["base64"].as_str().map(str::len),
+            Some(expected.len())
+        );
+    }
+
     #[test]
     fn binding_payload_matches_name_only() {
         let event = TabEvent {

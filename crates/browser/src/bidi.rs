@@ -303,6 +303,36 @@ pub fn remote_value_to_json(remote: &Value) -> Value {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn an_answer_larger_than_sixteen_megabytes_arrives() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let picture = "A".repeat(27 * 1024 * 1024);
+        let expected = picture.clone();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = stream.next().await {
+                let call = serde_json::from_str::<Value>(&text).unwrap();
+                let result = match call["method"].as_str() {
+                    Some("script.evaluate") => json!({"base64": picture}),
+                    _ => json!({}),
+                };
+                let answer = json!({"id": call["id"], "type": "success", "result": result});
+                stream
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let bidi = Bidi::new(port);
+        let answer = bidi.call("script.evaluate", json!({})).await.unwrap();
+        assert_eq!(
+            answer["base64"].as_str().map(str::len),
+            Some(expected.len())
+        );
+    }
+
     #[test]
     fn remote_values_become_plain_json() {
         let remote = json!({"type": "object", "value": [
