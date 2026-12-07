@@ -776,11 +776,17 @@ fn redrawn(bytes: &[u8], format: InlineFormat, scale: f64) -> Option<Vec<u8>> {
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
     let side = |length: u32| ((f64::from(length) * scale) as u32).max(1);
-    let picture = picture.resize_exact(
-        side(picture.width()),
-        side(picture.height()),
-        image::imageops::FilterType::Triangle,
-    );
+    let (width, height) = (side(picture.width()), side(picture.height()));
+    let filter = image::imageops::FilterType::Triangle;
+    let picture = if picture.color().has_alpha() {
+        let mut pixels = picture.into_rgba8();
+        pixels.pixels_mut().for_each(premultiply);
+        let mut pixels = image::imageops::resize(&pixels, width, height, filter);
+        pixels.pixels_mut().for_each(unpremultiply);
+        image::DynamicImage::ImageRgba8(pixels)
+    } else {
+        picture.resize_exact(width, height, filter)
+    };
     let mut out = Vec::new();
     match format {
         InlineFormat::Jpeg => picture
@@ -799,6 +805,24 @@ fn redrawn(bytes: &[u8], format: InlineFormat, scale: f64) -> Option<Vec<u8>> {
             .ok()?,
     }
     Some(out)
+}
+
+/// A canvas blends premultiplied pixels, so a transparent pixel adds no colour of its own.
+fn premultiply(pixel: &mut image::Rgba<u8>) {
+    let alpha = u32::from(pixel[3]);
+    for channel in &mut pixel.0[..3] {
+        *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
+    }
+}
+
+fn unpremultiply(pixel: &mut image::Rgba<u8>) {
+    let alpha = u32::from(pixel[3]);
+    for channel in &mut pixel.0[..3] {
+        *channel = match alpha {
+            0 => 0,
+            _ => ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8,
+        };
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
