@@ -623,7 +623,7 @@ fn camera_menu(
     let camera_app = app.clone();
     let cameras = super::call_view::device_items(
         calling::camera_entries(&model.cameras),
-        &model.camera,
+        &model.camera_in_use(),
         move |choice, cx| {
             camera_app.update(cx, |state, cx| state.select_call_camera(choice, cx));
         },

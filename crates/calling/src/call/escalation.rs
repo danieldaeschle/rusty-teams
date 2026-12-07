@@ -692,6 +692,96 @@ pub(super) fn drop_camera_preview(local_video: &mut LocalVideo, control: &CallCo
     }
 }
 
+/// How long a camera pick waits for the camera list before it restarts
+/// the capture. The call loop waits that long at most.
+pub(super) const CAMERA_PICK_LIST_LIMIT: Duration = Duration::from_secs(1);
+
+/// The camera list from `list`, run off the call loop's thread. `None` if
+/// it takes longer than `limit`, as with a driver that hangs, or fails.
+pub(super) async fn cameras_within(
+    list: impl FnOnce() -> Vec<CameraDevice> + Send + 'static,
+    limit: Duration,
+) -> Option<Vec<CameraDevice>> {
+    timeout(limit, tokio::task::spawn_blocking(list))
+        .await
+        .ok()?
+        .ok()
+}
+
+/// Whether a pick of `choice` keeps the running camera. Without a camera
+/// list in time it does not: the capture restarts, which lists the cameras
+/// on its own thread.
+pub(super) async fn camera_kept_for(
+    local_video: &LocalVideo,
+    choice: &DeviceChoice,
+    list: impl FnOnce() -> Vec<CameraDevice> + Send + 'static,
+    limit: Duration,
+) -> bool {
+    let cameras = if local_video.camera_list_needed_for(choice) {
+        match cameras_within(list, limit).await {
+            Some(cameras) => cameras,
+            None => return false,
+        }
+    } else {
+        Vec::new()
+    };
+    local_video.keeps_camera_for(choice, cameras)
+}
+
+/// Switch a running camera or preview to `choice`. If that fails at once,
+/// the camera goes off like an undone change, with the reason in the report.
+pub(super) async fn select_camera(
+    local_video: &mut LocalVideo,
+    choice: &DeviceChoice,
+    control: &CallControl,
+) {
+    if camera_kept_for(local_video, choice, list_cameras, CAMERA_PICK_LIST_LIMIT).await {
+        return;
+    }
+    let was_sending = local_video.camera_on();
+    let switched = if local_video.camera_previewing() {
+        local_video.preview_camera(choice)
+    } else if local_video.camera_on() {
+        local_video.start_camera(choice)
+    } else {
+        return;
+    };
+    let Err(error) = switched else {
+        return;
+    };
+    if local_video.camera_on() || local_video.camera_previewing() {
+        // Nothing was replaced, e.g. while a peer escalation holds no video
+        // lines: the running camera stays, as before.
+        control.send(CallUpdate::Notice(notice_with_detail(
+            CAMERA_START_NOTICE,
+            error,
+        )));
+    } else {
+        camera_switch_failed(local_video, control, &error.to_string(), was_sending);
+    }
+}
+
+/// Stop the camera at once and show it off. A camera that was being sent
+/// (`was_sending`) also takes the normal off path through the call loop, so
+/// the server or the peer learns that the camera line is off, as when a
+/// capture fails later.
+pub(super) fn camera_switch_failed(
+    local_video: &mut LocalVideo,
+    control: &CallControl,
+    reason: &str,
+    was_sending: bool,
+) {
+    local_video.camera_failed(reason);
+    control.send(CallUpdate::Notice(notice_with_detail(
+        CAMERA_START_NOTICE,
+        reason,
+    )));
+    control.send(CallUpdate::Camera(false));
+    if was_sending {
+        let _ = control.command_sender().send(CallCommand::SetCamera(false));
+    }
+}
+
 pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control: &CallControl) {
     match change {
         Change::Camera(true) => {

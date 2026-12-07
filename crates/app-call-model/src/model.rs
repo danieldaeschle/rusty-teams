@@ -1211,6 +1211,12 @@ impl CallModel {
         !self.cameras.is_empty()
     }
 
+    /// The camera choice the camera menu ticks: a saved camera that is not
+    /// in the list runs as the default camera, so the default is ticked.
+    pub fn camera_in_use(&self) -> DeviceChoice {
+        calling::camera::camera_present_or_default(&self.cameras, &self.camera)
+    }
+
     pub fn can_share(&self) -> bool {
         self.is_live() && (self.uses_portal_picker() || !self.share_sources.is_empty())
     }
@@ -1282,6 +1288,19 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_menu_ticks_the_default_camera_when_the_saved_one_is_gone() {
+        let mut model = CallModel::test();
+        model.camera = DeviceChoice::Device("0x1100000046d0892".into());
+        model.apply(CallUpdate::Cameras(vec![CameraDevice {
+            key: "0x8020000005ac8514".into(),
+            name: "Camera".into(),
+        }]));
+        assert_eq!(model.camera_in_use(), DeviceChoice::SystemDefault);
+        model.camera = DeviceChoice::Device("0x8020000005ac8514".into());
+        assert_eq!(model.camera_in_use(), model.camera);
+    }
 
     fn audio(index: u16, guid: &str, name: &str) -> calling::AudioDevice {
         calling::AudioDevice {

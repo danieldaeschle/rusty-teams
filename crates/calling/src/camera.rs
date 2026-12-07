@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use libwebrtc::native::yuv_helper::{abgr_to_i420, nv12_to_i420, yuy2_to_i420};
@@ -18,7 +18,7 @@ use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
 use crate::blur::BlurSettings;
-use crate::capture::Capture;
+use crate::capture::{Capture, StopSlot};
 use crate::devices::{DeviceChoice, DeviceEntry};
 use crate::effects::EffectsThread;
 use crate::error::{Error, Result};
@@ -58,6 +58,18 @@ impl CameraCaptureStats {
         }
         if let Ok(mut started) = self.started.lock() {
             *started = Some(Instant::now());
+        }
+        self.frames.store(0, Ordering::Relaxed);
+        self.decode_ns.store(0, Ordering::Relaxed);
+    }
+
+    /// A failed open must not leave the previous camera's format in the report.
+    pub fn reset(&self) {
+        if let Ok(mut slot) = self.format.lock() {
+            slot.clear();
+        }
+        if let Ok(mut started) = self.started.lock() {
+            *started = None;
         }
         self.frames.store(0, Ordering::Relaxed);
         self.decode_ns.store(0, Ordering::Relaxed);
@@ -125,12 +137,150 @@ fn camera_device(info: nokhwa::utils::CameraInfo) -> CameraDevice {
             misc
         }
     };
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let key = stable_key(&info.misc()).unwrap_or(fallback_key);
+    #[cfg(not(any(windows, target_os = "macos")))]
     let key = fallback_key;
     CameraDevice {
         key,
         name: info.human_name(),
     }
+}
+
+/// The AVFoundation `uniqueID` stays the same when cameras come and go; the
+/// list index does not.
+#[cfg(any(target_os = "macos", test))]
+fn stable_key(unique_id: &str) -> Option<String> {
+    let unique_id = unique_id.trim();
+    (!unique_id.is_empty()).then(|| unique_id.to_owned())
+}
+
+/// A list index as older saves hold it ("0", "1"), and as Linux keys are.
+/// A longer number is a device id, never an index.
+fn legacy_index(key: &str) -> Option<u32> {
+    if key.is_empty() || key.len() > 3 || !key.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    key.parse().ok()
+}
+
+/// A saved key names a listed camera by its stable key. Older saves hold the
+/// list index ("0", "1"), which still opens by index.
+#[cfg(any(not(windows), test))]
+fn index_for_key(key: &str, stable_keys: &[String]) -> CameraIndex {
+    if stable_keys.iter().any(|known| known == key) {
+        return CameraIndex::String(key.to_owned());
+    }
+    legacy_index(key).map_or_else(|| CameraIndex::String(key.to_owned()), CameraIndex::Index)
+}
+
+/// A saved list index becomes the stable key of the camera at that index,
+/// so the pickers find it and a new camera cannot shift it. Lists whose keys
+/// are indices themselves (Linux) are left alone.
+pub fn migrated_camera_choice(
+    choice: &DeviceChoice,
+    cameras: &[CameraDevice],
+) -> Option<DeviceChoice> {
+    let DeviceChoice::Device(key) = choice else {
+        return None;
+    };
+    if cameras.iter().any(|camera| &camera.key == key) {
+        return None;
+    }
+    let camera = cameras.get(legacy_index(key)? as usize)?;
+    (legacy_index(&camera.key).is_none()).then(|| DeviceChoice::Device(camera.key.clone()))
+}
+
+/// The call report line for a saved camera that is not present. It names
+/// no device.
+pub const MISSING_CAMERA_DETAIL: &str = "saved camera not present, using the default camera";
+
+fn camera_listed(cameras: &[CameraDevice], key: &str) -> bool {
+    let named = |camera: &CameraDevice| {
+        if cfg!(windows) {
+            camera.key.eq_ignore_ascii_case(key) || camera.name.eq_ignore_ascii_case(key)
+        } else {
+            camera.key == key
+        }
+    };
+    if cameras.iter().any(named) {
+        return true;
+    }
+    // An old save holds the list position; it counts where the keys are not
+    // positions themselves (Linux keys are node numbers).
+    legacy_index(key)
+        .and_then(|position| cameras.get(position as usize))
+        .is_some_and(|camera| legacy_index(&camera.key).is_none())
+}
+
+/// The camera to open for a saved choice. A saved camera that is not listed
+/// is the default camera, without a message, as for microphones. The saved
+/// key itself stays, so the camera is used again once it is back. An empty
+/// list means the cameras could not be listed, so the choice is kept.
+pub fn camera_present_or_default(cameras: &[CameraDevice], choice: &DeviceChoice) -> DeviceChoice {
+    match choice {
+        DeviceChoice::Device(key) if !cameras.is_empty() && !camera_listed(cameras, key) => {
+            DeviceChoice::SystemDefault
+        }
+        _ => choice.clone(),
+    }
+}
+
+/// Whether the call report gets the missing camera line: once per change.
+/// `reported` holds the choice last named as missing; a camera that is
+/// present again, or another choice, clears it.
+pub fn missing_camera_changed(
+    reported: &mut Option<DeviceChoice>,
+    choice: &DeviceChoice,
+    missing: bool,
+) -> bool {
+    if !missing {
+        *reported = None;
+        return false;
+    }
+    if reported.as_ref() == Some(choice) {
+        return false;
+    }
+    *reported = Some(choice.clone());
+    true
+}
+
+/// Whether picking `wanted` needs a restart of the capture that opened
+/// `running`: the camera it resolved to, `None` while it is still listing.
+/// Resolving to the same camera keeps it, so a missing camera while the
+/// default camera runs does not restart the default camera, as for
+/// microphones (`input_switch`).
+pub fn camera_restart_needed(
+    cameras: &[CameraDevice],
+    running: Option<&DeviceChoice>,
+    wanted: &DeviceChoice,
+) -> bool {
+    running != Some(&camera_present_or_default(cameras, wanted))
+}
+
+/// What the capture thread found before opening: whether the saved camera
+/// was missing so the default camera opens, and the camera list it saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraCheck {
+    pub saved_missing: bool,
+    pub cameras: Vec<CameraDevice>,
+}
+
+/// How long an open camera may deliver nothing before the capture fails.
+const STALL_LIMIT: Duration = Duration::from_secs(5);
+
+/// How long a camera may take for its first frame after it opened. Some
+/// warm up slowly, such as Continuity Camera or a virtual camera.
+const FIRST_FRAME_LIMIT: Duration = Duration::from_secs(10);
+
+/// `since_last_frame` counts from the open until the first frame arrives.
+fn capture_stalled(since_last_frame: Duration, had_frame: bool) -> bool {
+    let limit = if had_frame {
+        STALL_LIMIT
+    } else {
+        FIRST_FRAME_LIMIT
+    };
+    since_last_frame >= limit
 }
 
 fn query_camera_infos() -> Vec<nokhwa::utils::CameraInfo> {
@@ -212,20 +362,47 @@ struct V4l2Capability {
     reserved: [u32; 3],
 }
 
-/// The camera "Default camera" opens: the one macOS prefers, matched by its
-/// unique id (`misc` on macOS), else the first listed camera.
-#[cfg(not(windows))]
-fn default_camera_index(infos: Vec<nokhwa::utils::CameraInfo>) -> CameraIndex {
-    let ids: Vec<String> = infos.iter().map(nokhwa::utils::CameraInfo::misc).collect();
-    crate::camera_default::default_position(&ids, &crate::camera_default::preferred_ids())
-        .and_then(|position| infos.get(position))
-        .map_or(CameraIndex::Index(0), |info| info.index().clone())
+/// The camera an open uses, the Windows tuning target, the ids an open
+/// error may carry, and what the check before the open found.
+struct ResolvedCamera {
+    index: CameraIndex,
+    windows_target: String,
+    masked: Vec<String>,
+    check: CameraCheck,
 }
 
-fn resolve_camera(choice: &DeviceChoice) -> (CameraIndex, String) {
+#[cfg(test)]
+fn resolve_camera(choice: &DeviceChoice) -> ResolvedCamera {
+    resolve_from(choice, query_camera_infos())
+}
+
+/// Resolves `choice` against one camera list. It is queried once, on the
+/// capture thread: listing opens every node on Linux, and a driver that
+/// hangs there must not hang the caller.
+fn resolve_from(choice: &DeviceChoice, infos: Vec<nokhwa::utils::CameraInfo>) -> ResolvedCamera {
+    let cameras: Vec<CameraDevice> = infos.iter().cloned().map(camera_device).collect();
+    let target = camera_present_or_default(&cameras, choice);
+    let known: Vec<String> = infos.iter().map(nokhwa::utils::CameraInfo::misc).collect();
+    let (index, windows_target) = index_for_choice(&target, infos);
+    let masked = ids_to_mask(&index, || known);
+    ResolvedCamera {
+        index,
+        windows_target,
+        masked,
+        check: CameraCheck {
+            saved_missing: target != *choice,
+            cameras,
+        },
+    }
+}
+
+fn index_for_choice(
+    choice: &DeviceChoice,
+    infos: Vec<nokhwa::utils::CameraInfo>,
+) -> (CameraIndex, String) {
     #[cfg(windows)]
     {
-        let queried = query(ApiBackend::Auto).unwrap_or_default();
+        let queried = infos;
         match choice {
             DeviceChoice::SystemDefault => {
                 let tune_target = queried
@@ -278,13 +455,36 @@ fn resolve_camera(choice: &DeviceChoice) -> (CameraIndex, String) {
             }
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let keys: Vec<String> = infos
+            .into_iter()
+            .filter_map(|info| stable_key(&info.misc()))
+            .collect();
+        let index = match choice {
+            DeviceChoice::SystemDefault => {
+                // The camera macOS prefers, else the first listed one.
+                crate::camera_default::default_position(
+                    &keys,
+                    &crate::camera_default::preferred_ids(),
+                )
+                .and_then(|position| keys.get(position))
+                .map_or(CameraIndex::Index(0), |key| {
+                    CameraIndex::String(key.clone())
+                })
+            }
+            DeviceChoice::Device(key) => index_for_key(key, &keys),
+        };
+        (index, String::new())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let index = match choice {
-            DeviceChoice::SystemDefault => default_camera_index(query_camera_infos()),
-            DeviceChoice::Device(key) => key
-                .parse()
-                .map_or_else(|_| CameraIndex::String(key.clone()), CameraIndex::Index),
+            DeviceChoice::SystemDefault => infos
+                .first()
+                .map(|info| info.index().clone())
+                .unwrap_or(CameraIndex::Index(0)),
+            DeviceChoice::Device(key) => index_for_key(key, &[]),
         };
         (index, String::new())
     }
@@ -723,12 +923,91 @@ pub fn start_camera(
     on_opened: impl FnOnce(String) + Send + 'static,
     deliver: impl FnMut(I420Buffer) + Send + 'static,
     failed: impl FnOnce(String) + Send + 'static,
+    checked: impl FnOnce(CameraCheck) + Send + 'static,
 ) -> Result<Capture> {
-    let (index, windows_target) = resolve_camera(choice);
+    start_camera_with(
+        choice,
+        quality,
+        blur,
+        stats,
+        on_opened,
+        deliver,
+        failed,
+        checked,
+        query_camera_infos,
+        open_camera,
+    )
+}
+
+/// Hands the check to `checked` unless the capture was stopped. The stop
+/// flag is read while the slot is held, so a check that has not started
+/// when the capture stops never runs: a stale capture thread sends no
+/// camera list and writes no report line.
+fn report_check(
+    checked: &StopSlot<Option<impl FnOnce(CameraCheck)>>,
+    stop: &AtomicBool,
+    check: CameraCheck,
+) {
+    checked.with(|slot| {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(checked) = slot.take() {
+            checked(check);
+        }
+    });
+}
+
+/// `start_camera` with the camera list query and the open passed in. The
+/// query runs on the capture thread, so the caller (the UI thread for a
+/// preview) never waits for a driver.
+#[allow(clippy::too_many_arguments)]
+fn start_camera_with(
+    choice: &DeviceChoice,
+    quality: VideoQuality,
+    blur: Arc<BlurSettings>,
+    stats: Arc<CameraCaptureStats>,
+    on_opened: impl FnOnce(String) + Send + 'static,
+    deliver: impl FnMut(I420Buffer) + Send + 'static,
+    failed: impl FnOnce(String) + Send + 'static,
+    checked: impl FnOnce(CameraCheck) + Send + 'static,
+    query_infos: impl FnOnce() -> Vec<nokhwa::utils::CameraInfo> + Send + 'static,
+    open: impl FnOnce(
+        CameraIndex,
+        VideoQuality,
+    ) -> std::result::Result<(Camera, String), nokhwa::NokhwaError>
+    + Send
+    + 'static,
+) -> Result<Capture> {
+    let choice = choice.clone();
+    // A thread that hangs in the driver must not keep the sink (and its
+    // hub) or the failure report (and the update channel) alive.
+    let deliver = StopSlot::new(deliver);
+    let failed = StopSlot::new(failed);
+    let checked = StopSlot::new(Some(checked));
+    let (thread_deliver, thread_failed) = (deliver.clone(), failed.clone());
+    let thread_checked = checked.clone();
+    let fail = move |reason: String| {
+        if let Some(failed) = thread_failed.take() {
+            failed(reason);
+        }
+    };
     Capture::spawn_thread("camera", move |stop| {
-        let (mut camera, label) = match open_camera(index.clone(), quality) {
+        // Queried before the open: a camera that vanished is gone afterwards.
+        let ResolvedCamera {
+            index,
+            windows_target,
+            masked,
+            check,
+        } = resolve_from(&choice, query_infos());
+        report_check(&thread_checked, &stop, check);
+        if stop.load(Ordering::SeqCst) {
+            // Replaced or stopped while listing: the camera stays closed.
+            return;
+        }
+        let (mut camera, label) = match open(index.clone(), quality) {
             Ok(opened) => opened,
-            Err(error) => return failed(error.to_string()),
+            Err(error) => return fail(failure_detail(&error.to_string(), &masked)),
         };
         let tuning = tune_uvc_controls(&index, &windows_target);
         stats.set_format(&label);
@@ -736,17 +1015,28 @@ pub fn start_camera(
             Some(tuning) => format!("{label}; tuning: {tuning}"),
             None => label,
         });
-        let effects = match EffectsThread::spawn(blur, deliver) {
+        let effects = match EffectsThread::spawn(blur, move |buffer| {
+            let _ = thread_deliver.with(|deliver| deliver(buffer));
+        }) {
             Ok(effects) => effects,
-            Err(error) => return failed(format!("effects thread: {error}")),
+            Err(error) => return fail(format!("effects thread: {error}")),
         };
         let mut warned_undecodable = false;
         let mut rgba_scratch = Vec::new();
+        let mut last_frame = Instant::now();
+        let mut had_frame = false;
         while !stop.load(Ordering::SeqCst) {
             let Ok(frame) = camera.frame() else {
+                let waited = last_frame.elapsed();
+                if capture_stalled(waited, had_frame) {
+                    let _ = camera.stop_stream();
+                    return fail(format!("no frames for {} s", waited.as_secs()));
+                }
                 std::thread::sleep(RETRY_PAUSE);
                 continue;
             };
+            last_frame = Instant::now();
+            had_frame = true;
             let resolution = frame.resolution();
             let (width, height) = (resolution.width(), resolution.height());
             if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
@@ -779,10 +1069,37 @@ pub fn start_camera(
         }
         let _ = camera.stop_stream();
     })
+    .map(|capture| {
+        capture.on_stop(move || {
+            deliver.release();
+            failed.release();
+            checked.release();
+        })
+    })
     .map_err(|error| Error::Webrtc(format!("camera thread: {error}")))
 }
 
 pub const DEFAULT_CAMERA_LABEL: &str = "Default camera";
+
+/// Error text for the notice and the call report. Errors can carry the
+/// device id; reports name a camera only by its format, so every id in
+/// `ids` is masked.
+pub fn failure_detail(reason: &str, ids: &[String]) -> String {
+    ids.iter()
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty())
+        .fold(reason.to_owned(), |text, id| text.replace(id, "<camera>"))
+}
+
+/// The ids an open error of `index` may carry. A camera opened by list
+/// index is looked up by the backend (on macOS by its `uniqueID`), so any
+/// known id can show up; `known` lists them.
+fn ids_to_mask(index: &CameraIndex, known: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    match index {
+        CameraIndex::String(id) => vec![id.clone()],
+        CameraIndex::Index(_) => known(),
+    }
+}
 
 pub fn camera_entries(cameras: &[CameraDevice]) -> Vec<DeviceEntry> {
     let default_entry = DeviceEntry {
@@ -850,13 +1167,363 @@ mod tests {
     }
 
     #[test]
+    fn a_listed_stable_key_opens_by_id_and_an_old_index_key_still_opens_by_index() {
+        let keys = vec!["0x1420000046d0825".to_owned(), "1234".to_owned()];
+        assert_eq!(
+            index_for_key("0x1420000046d0825", &keys),
+            CameraIndex::String("0x1420000046d0825".into())
+        );
+        assert_eq!(
+            index_for_key("1234", &keys),
+            CameraIndex::String("1234".into()),
+            "a numeric unique id is not a list index"
+        );
+        assert_eq!(index_for_key("1", &keys), CameraIndex::Index(1));
+        assert_eq!(
+            index_for_key("gone-camera", &keys),
+            CameraIndex::String("gone-camera".into())
+        );
+    }
+
+    fn device(key: &str) -> CameraDevice {
+        CameraDevice {
+            key: key.to_owned(),
+            name: format!("Camera {key}"),
+        }
+    }
+
+    fn saved(key: &str) -> DeviceChoice {
+        DeviceChoice::Device(key.to_owned())
+    }
+
+    #[test]
+    fn a_saved_camera_that_is_gone_opens_the_default_camera() {
+        let cameras = [device("0x1420000046d0825"), device("0x8020000005ac8514")];
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("0x8020000005ac8514")),
+            saved("0x8020000005ac8514")
+        );
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("0x1100000046d0892")),
+            DeviceChoice::SystemDefault
+        );
+        assert_eq!(
+            camera_present_or_default(&cameras, &DeviceChoice::SystemDefault),
+            DeviceChoice::SystemDefault
+        );
+    }
+
+    #[test]
+    fn a_saved_camera_is_kept_when_the_cameras_cannot_be_listed() {
+        assert_eq!(
+            camera_present_or_default(&[], &saved("0x1420000046d0825")),
+            saved("0x1420000046d0825")
+        );
+    }
+
+    #[test]
+    fn an_old_index_key_is_present_only_when_that_list_position_exists() {
+        let cameras = [device("0x1420000046d0825"), device("0x8020000005ac8514")];
+        assert_eq!(camera_present_or_default(&cameras, &saved("1")), saved("1"));
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("2")),
+            DeviceChoice::SystemDefault
+        );
+    }
+
+    #[test]
+    fn an_index_key_that_is_no_longer_listed_opens_the_default_camera() {
+        // Linux keys are the node numbers; node 1 is a filtered metadata node.
+        let cameras = [device("0"), device("2")];
+        assert_eq!(camera_present_or_default(&cameras, &saved("2")), saved("2"));
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("1")),
+            DeviceChoice::SystemDefault
+        );
+        assert_eq!(
+            camera_present_or_default(&cameras, &saved("4")),
+            DeviceChoice::SystemDefault
+        );
+    }
+
+    #[test]
+    fn a_missing_camera_is_reported_once_per_change() {
+        let mut reported = None;
+        assert!(missing_camera_changed(&mut reported, &saved("a"), true));
+        assert!(!missing_camera_changed(&mut reported, &saved("a"), true));
+        assert!(missing_camera_changed(&mut reported, &saved("b"), true));
+        assert!(!missing_camera_changed(&mut reported, &saved("b"), true));
+        // Camera b is back: the next time it is gone is a new change.
+        assert!(!missing_camera_changed(&mut reported, &saved("b"), false));
+        assert!(missing_camera_changed(&mut reported, &saved("b"), true));
+        // Another choice in between resets it too.
+        assert!(!missing_camera_changed(
+            &mut reported,
+            &DeviceChoice::SystemDefault,
+            false
+        ));
+        assert!(missing_camera_changed(&mut reported, &saved("b"), true));
+    }
+
+    #[test]
+    fn a_missing_camera_while_the_default_runs_needs_no_restart() {
+        let cameras = [device("0x1420000046d0825"), device("0x8020000005ac8514")];
+        let default = DeviceChoice::SystemDefault;
+        let present = saved("0x8020000005ac8514");
+        let gone = saved("0x1100000046d0892");
+        assert!(!camera_restart_needed(&cameras, Some(&default), &gone));
+        assert!(!camera_restart_needed(&cameras, Some(&default), &default));
+        assert!(!camera_restart_needed(&cameras, Some(&present), &present));
+        assert!(camera_restart_needed(&cameras, Some(&default), &present));
+        assert!(camera_restart_needed(&cameras, Some(&present), &gone));
+        assert!(camera_restart_needed(&cameras, Some(&present), &default));
+        // A capture that has not resolved yet is restarted.
+        assert!(camera_restart_needed(&cameras, None, &gone));
+        // Without a list nothing is known to be missing.
+        assert!(camera_restart_needed(&[], Some(&default), &gone));
+    }
+
+    /// Starts a capture whose list query waits for `release` and whose open
+    /// only reports to `opened`: no real camera is touched.
+    fn capture_with_fake_camera(
+        queried_on: std::sync::mpsc::Sender<std::thread::ThreadId>,
+        released: std::sync::mpsc::Receiver<()>,
+        checked: std::sync::mpsc::Sender<CameraCheck>,
+        opened: std::sync::mpsc::Sender<()>,
+    ) -> Capture {
+        start_camera_with(
+            &saved("0x1100000046d0892"),
+            VideoQuality::default(),
+            Arc::new(BlurSettings::default()),
+            CameraCaptureStats::new(),
+            |_| {},
+            |_| {},
+            |_| {},
+            move |check| {
+                let _ = checked.send(check);
+            },
+            move || {
+                let _ = queried_on.send(std::thread::current().id());
+                // Stands for a driver that hangs; the caller must not wait.
+                let _ = released.recv_timeout(Duration::from_secs(5));
+                Vec::new()
+            },
+            move |_, _| {
+                let _ = opened.send(());
+                Err(nokhwa::NokhwaError::GeneralError("fake camera".into()))
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_camera_list_is_queried_on_the_capture_thread_not_by_the_caller() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let caller = std::thread::current().id();
+        let (queried_on, queried) = channel();
+        let (release, released) = channel::<()>();
+        let (checked_tx, checked) = channel();
+        let (opened_tx, opened) = channel();
+        let started = Instant::now();
+        let capture = capture_with_fake_camera(queried_on, released, checked_tx, opened_tx);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let thread = queried.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_ne!(thread, caller);
+        // Stopped while listing: the thread ends without a check and
+        // without an open. Each sender drops with the thread, so a closed
+        // channel without a message proves it.
+        drop(capture);
+        let _ = release.send(());
+        assert_eq!(
+            opened.recv_timeout(Duration::from_secs(5)),
+            Err(RecvTimeoutError::Disconnected),
+            "a stopped capture must not open the camera"
+        );
+        assert_eq!(
+            checked.recv_timeout(Duration::from_secs(5)),
+            Err(RecvTimeoutError::Disconnected),
+            "a stopped capture must not report its check"
+        );
+    }
+
+    #[test]
+    fn a_running_capture_reports_its_check_and_opens_the_camera() {
+        // The counterpart of the test above: the same fake camera does
+        // report an open, so a closed channel there means no open.
+        use std::sync::mpsc::channel;
+        let (queried_on, _queried) = channel();
+        let (release, released) = channel::<()>();
+        let (checked_tx, checked) = channel();
+        let (opened_tx, opened) = channel();
+        let _capture = capture_with_fake_camera(queried_on, released, checked_tx, opened_tx);
+        let _ = release.send(());
+        assert!(checked.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert_eq!(opened.recv_timeout(Duration::from_secs(5)), Ok(()));
+    }
+
+    #[test]
+    fn a_stopped_capture_does_not_report_its_check() {
+        use std::sync::atomic::AtomicUsize;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let check = || CameraCheck {
+            saved_missing: true,
+            cameras: vec![device("0x8020000005ac8514")],
+        };
+        let counting = |calls: &Arc<AtomicUsize>| {
+            let calls = calls.clone();
+            StopSlot::new(Some(move |_: CameraCheck| {
+                calls.fetch_add(1, Ordering::SeqCst);
+            }))
+        };
+        // Stopped, but the slot is not released yet: the race between the
+        // stop flag and the release.
+        let stopped = AtomicBool::new(true);
+        report_check(&counting(&calls), &stopped, check());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // Released: nothing runs either.
+        let released = counting(&calls);
+        released.release();
+        report_check(&released, &AtomicBool::new(false), check());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        // Running: the check runs once.
+        let running = counting(&calls);
+        let not_stopped = AtomicBool::new(false);
+        report_check(&running, &not_stopped, check());
+        report_check(&running, &not_stopped, check());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn an_old_index_key_moves_to_the_stable_key_of_that_camera() {
+        let cameras = [
+            CameraDevice {
+                key: "0x1420000046d0825".into(),
+                name: "Webcam".into(),
+            },
+            CameraDevice {
+                key: "OBS-VIRTUAL-CAM-UID".into(),
+                name: "OBS Virtual Camera".into(),
+            },
+        ];
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::Device("1".into()), &cameras),
+            Some(DeviceChoice::Device("OBS-VIRTUAL-CAM-UID".into()))
+        );
+        assert_eq!(
+            migrated_camera_choice(
+                &DeviceChoice::Device("OBS-VIRTUAL-CAM-UID".into()),
+                &cameras
+            ),
+            None,
+            "a stable key stays"
+        );
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::Device("5".into()), &cameras),
+            None
+        );
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::SystemDefault, &cameras),
+            None
+        );
+    }
+
+    #[test]
+    fn index_keys_are_never_migrated_to_other_index_keys() {
+        // Linux keys are node numbers; a gone node must not move to another one.
+        let cameras = [
+            CameraDevice {
+                key: "0".into(),
+                name: "A".into(),
+            },
+            CameraDevice {
+                key: "2".into(),
+                name: "B".into(),
+            },
+        ];
+        assert_eq!(
+            migrated_camera_choice(&DeviceChoice::Device("1".into()), &cameras),
+            None
+        );
+    }
+
+    #[test]
+    fn a_long_numeric_unique_id_is_not_opened_as_a_list_index() {
+        assert_eq!(
+            index_for_key("123456789", &[]),
+            CameraIndex::String("123456789".into())
+        );
+        assert_eq!(index_for_key("12", &[]), CameraIndex::Index(12));
+    }
+
+    #[test]
+    fn a_camera_without_frames_for_five_seconds_counts_as_stalled() {
+        assert!(!capture_stalled(Duration::from_millis(4_900), true));
+        assert!(capture_stalled(Duration::from_secs(5), true));
+    }
+
+    #[test]
+    fn a_camera_gets_ten_seconds_for_its_first_frame() {
+        assert!(!capture_stalled(Duration::from_secs(5), false));
+        assert!(!capture_stalled(Duration::from_millis(9_900), false));
+        assert!(capture_stalled(Duration::from_secs(10), false));
+    }
+
+    #[test]
+    fn the_unique_id_is_the_key_unless_it_is_empty() {
+        assert_eq!(stable_key(" ABC-123 "), Some("ABC-123".to_owned()));
+        assert_eq!(stable_key("  "), None);
+    }
+
+    #[test]
+    fn a_failure_clears_the_capture_stats() {
+        let stats = CameraCaptureStats::new();
+        stats.set_format("YUYV 1280x720 @30");
+        assert!(stats.summary().is_some());
+        stats.reset();
+        assert_eq!(stats.summary(), None);
+        assert_eq!(stats.format_label(), "");
+    }
+
+    #[test]
+    fn a_failure_detail_hides_the_camera_key() {
+        assert_eq!(
+            failure_detail(
+                "Could not open device 0x14200: Not Found",
+                &["0x14200".to_owned()]
+            ),
+            "Could not open device <camera>: Not Found"
+        );
+        assert_eq!(failure_detail("busy", &[]), "busy");
+        assert_eq!(
+            failure_detail("index 1 busy", &[String::new()]),
+            "index 1 busy"
+        );
+    }
+
+    #[test]
+    fn a_camera_opened_by_list_index_masks_every_known_id() {
+        let known = || vec!["0x14200".to_owned(), " ".to_owned(), "0x99".to_owned()];
+        let ids = ids_to_mask(&CameraIndex::Index(1), known);
+        assert_eq!(
+            failure_detail("Could not open device 0x99: Device is null", &ids),
+            "Could not open device <camera>: Device is null"
+        );
+        assert_eq!(
+            ids_to_mask(&CameraIndex::String("0x14200".into()), || panic!(
+                "no query"
+            )),
+            vec!["0x14200".to_owned()]
+        );
+    }
+
+    #[test]
     fn system_default_uses_the_first_remaining_capture_node() {
         assert_eq!(first_listed_index(&[(0, Some(false)), (1, Some(true))]), 1);
         // macOS opens the camera macOS prefers instead (camera_default).
         if cfg!(target_os = "macos") {
             return;
         }
-        let (index, _) = resolve_camera(&DeviceChoice::SystemDefault);
+        let index = resolve_camera(&DeviceChoice::SystemDefault).index;
         let expected = list_cameras()
             .first()
             .map(|camera| {
@@ -1065,18 +1732,23 @@ mod tests {
 
     #[test]
     fn camera_choices_map_to_indices_or_names() {
+        // macOS opens the default camera by its unique id.
+        #[cfg(not(target_os = "macos"))]
         assert!(matches!(
-            resolve_camera(&DeviceChoice::SystemDefault).0,
+            resolve_camera(&DeviceChoice::SystemDefault).index,
             CameraIndex::Index(_)
         ));
-        assert!(matches!(
-            resolve_camera(&DeviceChoice::Device("2".into())).0,
-            CameraIndex::Index(2)
-        ));
-        assert!(matches!(
-            resolve_camera(&DeviceChoice::Device("video0".into())).0,
-            CameraIndex::String(_)
-        ));
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                index_for_choice(&DeviceChoice::Device("2".into()), Vec::new()).0,
+                CameraIndex::Index(2)
+            );
+            assert!(matches!(
+                index_for_choice(&DeviceChoice::Device("video0".into()), Vec::new()).0,
+                CameraIndex::String(_)
+            ));
+        }
     }
 
     #[test]

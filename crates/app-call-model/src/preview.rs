@@ -73,6 +73,7 @@ impl CameraPreview {
                 }
             },
             move |reason| *failure.lock().expect("preview failure lock") = Some(reason),
+            |_| {},
         );
         match started {
             Ok(capture) => self.capture = Some(capture),
