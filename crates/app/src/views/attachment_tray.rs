@@ -1698,4 +1698,43 @@ pub(crate) mod tests {
         assert_eq!(loaded.bytes, png(2, 2));
         assert_eq!(loaded.file_name.as_deref(), Some("pasted-image.png"));
     }
+
+    #[test]
+    fn a_pasted_image_longer_than_ten_thousand_pixels_shrinks_like_teams() {
+        let pasted = Image::from_bytes(ImageFormat::Png, png(30, 12_000));
+        let loaded = prepare_pasted_image(pasted).unwrap();
+        assert_eq!(sniff_inline_format(&loaded.bytes), Some(InlineFormat::Png));
+        assert_eq!(loaded.dimensions, Some((25, 10_000)));
+    }
+
+    /// Random pixels do not compress, so the PNG is as large as its raw pixels.
+    fn noise_png(side: u32) -> Vec<u8> {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let pixels = image::RgbImage::from_fn(side, side, |_, _| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let [r, g, b, ..] = state.to_le_bytes();
+            image::Rgb([r, g, b])
+        });
+        let mut bytes = Vec::new();
+        pixels
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_pasted_screenshot_over_twenty_megabytes_shrinks_like_teams_and_stays_inline() {
+        let bytes = noise_png(2_700);
+        let size = bytes.len() as f64;
+        assert!(size > CHAT_INLINE_IMAGE_MAX_BYTES as f64);
+        let side = (2_700. * (12. * 1024. * 1024. / size).sqrt()) as u32;
+        let loaded = prepare_pasted_image(Image::from_bytes(ImageFormat::Png, bytes)).unwrap();
+        assert_eq!(loaded.dimensions, Some((side, side)));
+        assert_eq!(
+            classify("pasted-image.png", &loaded.bytes, 0, Destination::Chat),
+            Classification::Inline(InlineFormat::Png)
+        );
+    }
 }
