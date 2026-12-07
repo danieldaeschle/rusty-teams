@@ -24,6 +24,8 @@ pub const CHAT_INLINE_IMAGE_MAX_BYTES: u64 = 20 * 1024 * 1024;
 const TEAMS_SHRINK_ABOVE_BYTES: u64 = 20 * 1024 * 1024;
 const TEAMS_SHRINK_TARGET_BYTES: u64 = 12 * 1024 * 1024;
 const TEAMS_MAX_IMAGE_SIDE: u32 = 10_000;
+const TEAMS_JPEG_GENTLE_BELOW: f64 = 0.7;
+const TEAMS_JPEG_KEPT_SHARE: f64 = 0.9;
 /// Chromium's default for `canvas.toBlob("image/jpeg")`.
 const CANVAS_JPEG_QUALITY: u8 = 92;
 /// A channel message carries all its images in one Graph request of about 4 MB.
@@ -51,10 +53,8 @@ pub enum Classification {
     File { sent_as_file: bool },
 }
 
-/// Where the message goes decides whether files are allowed and how large an inline image may be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Destination {
-    /// A chat that does not exist yet: files wait until it does.
     NewChat,
     /// Each image uploads to AMS on its own.
     Chat,
@@ -716,9 +716,7 @@ pub fn prepare_pasted_image(pasted: Image) -> Result<LoadedFile, String> {
     })
 }
 
-/// Teams scales an inline image down before it uploads it (`R` and `_` in the web client's
-/// image util) and redraws it on a canvas in its own format, a GIF as PNG. Any failure keeps
-/// the original, as in Teams.
+/// Like Teams on the web, a shrunk GIF is redrawn as a PNG.
 fn shrink_like_teams(bytes: Vec<u8>) -> Vec<u8> {
     let Some(format) = sniff_inline_format(&bytes) else {
         return bytes;
@@ -737,16 +735,15 @@ fn shrink_like_teams(bytes: Vec<u8>) -> Vec<u8> {
     redrawn(&bytes, format, scale).unwrap_or(bytes)
 }
 
-/// Over 20 MiB a picture shrinks to about 12 MiB, a JPEG only a little since re-encoding
-/// already makes it smaller; no side stays over 10,000 px.
+/// Port of `R` in the Teams web client's image util.
 fn teams_scale(width: u32, height: u32, size: u64, format: InlineFormat) -> f64 {
     let mut scale = 1.;
     if size > TEAMS_SHRINK_ABOVE_BYTES {
         let size = size as f64;
         scale = if format == InlineFormat::Jpeg {
             let ratio = TEAMS_SHRINK_ABOVE_BYTES as f64 / size;
-            if ratio < 0.7 {
-                ratio + (1. - ratio) * 0.9
+            if ratio < TEAMS_JPEG_GENTLE_BELOW {
+                ratio + (1. - ratio) * TEAMS_JPEG_KEPT_SHARE
             } else {
                 ratio
             }
@@ -1796,8 +1793,7 @@ pub(crate) mod tests {
         assert_eq!(loaded.dimensions, Some((25, 10_000)));
     }
 
-    /// Random pixels do not compress, so the PNG is as large as its raw pixels.
-    fn noise_png(side: u32) -> Vec<u8> {
+    fn incompressible_png(side: u32) -> Vec<u8> {
         let mut state = 0x9E37_79B9_7F4A_7C15u64;
         let pixels = image::RgbImage::from_fn(side, side, |_, _| {
             state ^= state << 13;
@@ -1815,7 +1811,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_pasted_screenshot_over_twenty_megabytes_shrinks_like_teams_and_stays_inline() {
-        let bytes = noise_png(2_700);
+        let bytes = incompressible_png(2_700);
         let size = bytes.len() as f64;
         assert!(size > CHAT_INLINE_IMAGE_MAX_BYTES as f64);
         let side = (2_700. * (12. * 1024. * 1024. / size).sqrt()) as u32;
