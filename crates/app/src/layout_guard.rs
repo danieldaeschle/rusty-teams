@@ -156,7 +156,7 @@ mod frames {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ROW_PADDING};
+    use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP, ROW_PADDING};
     use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
     use gpui_kit::{
         AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
@@ -173,6 +173,7 @@ mod frames {
     use gpui_kit::Entity;
 
     use crate::app_state::{AppHandle, AppState, Mode, Selection};
+    use crate::call::side_panel::{SIDE_PANEL_WIDTH, SIDE_PANELS_MAX_SHARE};
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::channel_files::DownloadSource;
     use crate::demo;
@@ -184,7 +185,7 @@ mod frames {
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_transcript::TranscriptPanel;
-    use crate::views::call_view::CHAT_PANEL_TAG;
+    use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
     use crate::views::composer::delivery::{
         COMPOSER_IMPORTANCE_LABEL_TAG, COMPOSER_URGENT_BANNER_TAG, DELIVERY_MENU_TAG,
@@ -309,9 +310,10 @@ mod frames {
     ];
     const PREJOIN_LINK: &str = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_guard%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
     const CONSULT_GUARDED: &[&str] = &[
-        "shell/islands/main/call-header/call-consult",
-        "shell/islands/main/call-header/call-consult/transfer",
-        "shell/islands/main/call-header/call-consult/resume",
+        "shell/islands/main/call-banners",
+        "shell/islands/main/call-banners/call-consult",
+        "shell/islands/main/call-banners/call-consult/transfer",
+        "shell/islands/main/call-banners/call-consult/resume",
     ];
     const CALL_TRANSCRIPT: &str = "shell/islands/main/call-transcript";
     const PEOPLE_PANEL: &str = "shell/islands/main/call-people";
@@ -321,8 +323,10 @@ mod frames {
         "shell/islands/main/call-stage/share-strip",
     ];
     const OVERLAY_PANELS: &[&str] = &[CALL_TRANSCRIPT, PEOPLE_PANEL];
+    /// A side panel too wide for the row floats over the stage and its
+    /// banners, never over the toolbar above them.
     const OVERLAY_CHROME: &[&str] = &[
-        "shell/islands/main/call-header",
+        "shell/islands/main/call-banners",
         "shell/islands/main/call-stage",
     ];
     const MENU: &str = "popup-menu";
@@ -1340,6 +1344,503 @@ mod frames {
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// Opens the meeting chat in a call with the side panels at `width` and
+    /// returns the call window.
+    fn call_with_chat_panel(
+        visual: &mut VisualTestContext,
+        app: &Entity<AppState>,
+        width: u32,
+        size_px: (f32, f32),
+        people: bool,
+    ) -> VisualTestContext {
+        visual.simulate_resize(size(px(size_px.0), px(size_px.1)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = gallery_call();
+                call.conversation_id = Some(RECAP_MEETING_CHAT.to_owned());
+                call.chat_open = true;
+                call.people_open = people;
+                state.call_view.side_panel_width = width;
+                state.call = Some(call);
+                cx.notify();
+            })
+        });
+        let mut call_visual = call_window_context(visual);
+        call_visual.simulate_resize(size(px(size_px.0), px(size_px.1)));
+        collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+        call_visual
+    }
+
+    const CALL_HEADER: &str = "shell/islands/main/call-header";
+    const CALL_CONTROLS: &str = "shell/islands/main/call-header/controls";
+    const CALL_LEAVE: &str = "shell/islands/main/call-header/leave";
+    const CALL_RETURN_MAIN: &str = "shell/islands/main/call-header/return-main";
+    const CALL_STAGE: &str = "shell/islands/main/call-stage";
+
+    /// What goes wrong in a call with side panels: the toolbar must span
+    /// the whole call above the stage and the panels, keep its controls and
+    /// Leave inside and apart, and keep "Return to main meeting" clear of
+    /// the controls. Stage and panels sit below the toolbar, the panels
+    /// beside the stage or over it, never over the toolbar.
+    fn call_layout_overlaps(call_visual: &mut VisualTestContext, at: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let (Some(main), Some(header), Some(controls), Some(mic), Some(leave), Some(stage)) = (
+            call_visual.debug_bounds(MAIN),
+            call_visual.debug_bounds(CALL_HEADER),
+            call_visual.debug_bounds(CALL_CONTROLS),
+            call_visual.debug_bounds("shell/islands/main/call-header/controls/mic"),
+            call_visual.debug_bounds(CALL_LEAVE),
+            call_visual.debug_bounds(CALL_STAGE),
+        ) else {
+            return vec![format!("{at}: a call part was not rendered")];
+        };
+        eprintln!(
+            "call layout {at}: main {} header {} controls {} leave {} stage {}",
+            describe(main),
+            describe(header),
+            describe(controls),
+            describe(leave),
+            describe(stage)
+        );
+        if (f32::from(header.left() - main.left())).abs() > TOLERANCE
+            || (f32::from(main.right() - header.right())).abs() > TOLERANCE
+            || (f32::from(header.top() - main.top())).abs() > TOLERANCE
+        {
+            found.push(format!(
+                "{at}: toolbar {} does not span the top of the call {}",
+                describe(header),
+                describe(main)
+            ));
+        }
+        for (name, part) in [("controls", controls), ("mic", mic), ("leave", leave)] {
+            if !contains(header, part) {
+                found.push(format!(
+                    "{at}: {name} {} leaves the toolbar {}",
+                    describe(part),
+                    describe(header)
+                ));
+            }
+        }
+        if overlaps(controls, leave) {
+            found.push(format!(
+                "{at}: controls {} overlap leave {}",
+                describe(controls),
+                describe(leave)
+            ));
+        }
+        if let Some(return_main) = call_visual.debug_bounds(CALL_RETURN_MAIN)
+            && (overlaps(controls, return_main) || !contains(header, return_main))
+        {
+            found.push(format!(
+                "{at}: return {} crosses the controls {} or leaves the toolbar {}",
+                describe(return_main),
+                describe(controls),
+                describe(header)
+            ));
+        }
+        if stage.top() < header.bottom() {
+            found.push(format!(
+                "{at}: stage {} starts above the toolbar's bottom {}",
+                describe(stage),
+                describe(header)
+            ));
+        }
+        for panel_tag in [CHAT_PANEL_TAG, PEOPLE_PANEL, CALL_TRANSCRIPT] {
+            let Some(panel) = call_visual.debug_bounds(panel_tag) else {
+                continue;
+            };
+            if panel.top() < header.bottom() || overlaps(panel, header) {
+                found.push(format!(
+                    "{at}: {panel_tag} {} reaches into the toolbar {}",
+                    describe(panel),
+                    describe(header)
+                ));
+            }
+            if !contains(main, panel) {
+                found.push(format!(
+                    "{at}: {panel_tag} {} leaves the call {}",
+                    describe(panel),
+                    describe(main)
+                ));
+            }
+        }
+        if f32::from(stage.size.width) < 100. || f32::from(stage.size.height) < 100. {
+            found.push(format!("{at}: stage {} is too small", describe(stage)));
+        }
+        found
+    }
+
+    fn end_guard_call(visual: &mut VisualTestContext, app: &Entity<AppState>) {
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.call = None;
+                cx.notify();
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_call_toolbar_spans_the_call_above_stage_and_side_panel(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for (width, height) in [(640., 480.), (1280., 800.), (1920., 1080.), (2560., 1440.)] {
+            for panel_width in [320, 5000] {
+                let at = format!("@{width}x{height} panel {panel_width}");
+                let mut call_visual =
+                    call_with_chat_panel(&mut visual, &app, panel_width, (width, height), false);
+                found.extend(call_layout_overlaps(&mut call_visual, &at));
+                let main = call_visual.debug_bounds(MAIN).expect("call rendered");
+                let window = call_visual
+                    .debug_bounds(CALL_WINDOW_TAG)
+                    .expect("call window rendered");
+                // The call fills the window but its ISLAND_GAP inset.
+                if (f32::from(main.size.width) - (width - 2. * ISLAND_GAP)).abs() > TOLERANCE
+                    || !contains(window, main)
+                {
+                    found.push(format!(
+                        "{at}: call {} does not fill the window {}",
+                        describe(main),
+                        describe(window)
+                    ));
+                }
+                let (Some(header), Some(stage), Some(panel)) = (
+                    call_visual.debug_bounds(CALL_HEADER),
+                    call_visual.debug_bounds(CALL_STAGE),
+                    call_visual.debug_bounds(CHAT_PANEL_TAG),
+                ) else {
+                    found.push(format!("{at}: toolbar, stage or chat missing"));
+                    end_guard_call(&mut visual, &app);
+                    continue;
+                };
+                let inline = !overlaps(panel, stage);
+                if inline {
+                    // Stage and panel share the row below the toolbar.
+                    let gap = f32::from(panel.top() - header.bottom());
+                    if (gap - ISLAND_GAP).abs() > TOLERANCE {
+                        found.push(format!(
+                            "{at}: panel {} sits {gap:.1} below the toolbar {}, not {ISLAND_GAP}",
+                            describe(panel),
+                            describe(header)
+                        ));
+                    }
+                    let row = f32::from(main.size.width);
+                    let taken = f32::from(main.right() - panel.left()) + ISLAND_GAP;
+                    if taken > row * SIDE_PANELS_MAX_SHARE + 1. {
+                        found.push(format!(
+                            "{at}: panels take {taken:.1} of {row:.1}, more than 80 %"
+                        ));
+                    }
+                    let stage_width = f32::from(panel.left() - main.left()) - ISLAND_GAP;
+                    if stage_width < row * (1. - SIDE_PANELS_MAX_SHARE) - 1. {
+                        found.push(format!(
+                            "{at}: stage {stage_width:.1} is narrower than a fifth of {row:.1}"
+                        ));
+                    }
+                } else if width >= 1280. {
+                    found.push(format!(
+                        "{at}: panel {} floats over the stage {}",
+                        describe(panel),
+                        describe(stage)
+                    ));
+                } else if (f32::from(main.right() - panel.right())).abs() > TOLERANCE {
+                    // A floating panel sits flush with the call's right edge.
+                    found.push(format!(
+                        "{at}: floating panel {} is off the call's right edge {}",
+                        describe(panel),
+                        describe(main)
+                    ));
+                }
+                end_guard_call(&mut visual, &app);
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn dragging_the_side_panel_keeps_the_toolbar_as_it_is(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut call_visual = call_with_chat_panel(&mut visual, &app, 320, (1280., 800.), false);
+        let toolbar = |call_visual: &mut VisualTestContext| {
+            [CALL_HEADER, CALL_CONTROLS, CALL_LEAVE].map(|tag| {
+                call_visual
+                    .debug_bounds(tag)
+                    .expect("toolbar part rendered")
+            })
+        };
+        let before = toolbar(&mut call_visual);
+        let panel_before = call_visual
+            .debug_bounds(CHAT_PANEL_TAG)
+            .expect("chat panel rendered");
+        let grip = call_visual
+            .debug_bounds(SIDE_PANEL_HANDLE_TAG)
+            .expect("side panel handle rendered")
+            .center();
+        let target = point(px(100.), grip.y);
+        call_visual.simulate_mouse_down(grip, MouseButton::Left, Default::default());
+        call_visual.simulate_mouse_move(
+            point(grip.x - px(20.), grip.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        call_visual.simulate_mouse_move(target, MouseButton::Left, Default::default());
+        call_visual.simulate_mouse_up(target, MouseButton::Left, Default::default());
+        collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+        let panel_after = call_visual
+            .debug_bounds(CHAT_PANEL_TAG)
+            .expect("chat panel rendered");
+        assert!(
+            panel_after.size.width > panel_before.size.width + px(300.),
+            "panel {} did not widen from {}",
+            describe(panel_after),
+            describe(panel_before)
+        );
+        let after = toolbar(&mut call_visual);
+        assert_eq!(
+            before.map(describe),
+            after.map(describe),
+            "toolbar, controls and Leave moved while the panel was dragged"
+        );
+        let found = call_layout_overlaps(&mut call_visual, "dragged @1280x800");
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        end_guard_call(&mut visual, &app);
+    }
+
+    #[gpui_kit::test]
+    fn a_wide_call_side_panel_takes_at_most_four_fifths_of_the_call(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for (width, height, people) in [
+            (1280., 800., false),
+            (1920., 1080., false),
+            (2560., 1440., false),
+            (2560., 1440., true),
+            (3840., 2160., false),
+        ] {
+            let mut call_visual =
+                call_with_chat_panel(&mut visual, &app, 5000, (width, height), people);
+            let count = if people { 2. } else { 1. };
+            let island = call_visual
+                .debug_bounds(MAIN)
+                .expect("call island rendered");
+            let panel = call_visual
+                .debug_bounds(CHAT_PANEL_TAG)
+                .expect("chat panel rendered");
+            let handle = call_visual
+                .debug_bounds(SIDE_PANEL_HANDLE_TAG)
+                .expect("side panel handle rendered");
+            let stage = f32::from(panel.left() - island.left()) - ISLAND_GAP;
+            let panel_width = f32::from(panel.size.width);
+            eprintln!(
+                "side panel @{width}x{height}: island {} panel {} handle {} stage {stage:.1}",
+                describe(island),
+                describe(panel),
+                describe(handle)
+            );
+            if panel_width <= SIDE_PANEL_WIDTH {
+                found.push(format!(
+                    "@{width}x{height}: panel {panel_width:.1} did not widen"
+                ));
+            }
+            let island_width = f32::from(island.size.width);
+            let panels_taken = f32::from(island.right() - panel.left()) + ISLAND_GAP;
+            let allowed = island_width * SIDE_PANELS_MAX_SHARE;
+            if (panels_taken - allowed).abs() > 1. {
+                found.push(format!(
+                    "@{width}x{height}: panels take {panels_taken:.1} of {island_width:.1}, not {allowed:.1}"
+                ));
+            }
+            if stage < island_width * (1. - SIDE_PANELS_MAX_SHARE) - 1. {
+                found.push(format!(
+                    "@{width}x{height}: stage {stage:.1} is narrower than a fifth of {island_width:.1}"
+                ));
+            }
+            found.extend(call_layout_overlaps(
+                &mut call_visual,
+                &format!("@{width}x{height}"),
+            ));
+            if people {
+                let people_panel = call_visual
+                    .debug_bounds(PEOPLE_PANEL)
+                    .expect("people panel rendered");
+                if (f32::from(people_panel.size.width) - panel_width).abs() > 1. {
+                    found.push(format!(
+                        "@{width}x{height}: people {} and chat {} differ in width",
+                        describe(people_panel),
+                        describe(panel)
+                    ));
+                }
+            }
+            let panels_room = f32::from(island.right() - panel.left());
+            if (panels_room - count * panel_width - (count - 1.) * ISLAND_GAP).abs() > 1. {
+                found.push(format!(
+                    "@{width}x{height}: {count} panels do not fill {panels_room:.1} beside the stage"
+                ));
+            }
+            if !contains(island, handle) {
+                found.push(format!(
+                    "@{width}x{height}: handle {} leaves the island",
+                    describe(handle)
+                ));
+            }
+            for neighbour in [CHAT_PANEL_TAG, PEOPLE_PANEL]
+                .into_iter()
+                .chain(CALL_GUARDED.iter().copied())
+            {
+                if let Some(bounds) = call_visual.debug_bounds(neighbour)
+                    && overlaps(handle, bounds)
+                {
+                    found.push(format!(
+                        "@{width}x{height}: handle {} overlaps {neighbour} {}",
+                        describe(handle),
+                        describe(bounds)
+                    ));
+                }
+            }
+            end_guard_call(&mut visual, &app);
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn a_wide_side_panel_leaves_a_breakout_room_its_return_button(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for (width, height) in [
+            (640., 480.),
+            (1000., 700.),
+            (1280., 800.),
+            (1920., 1080.),
+            (2560., 1440.),
+        ] {
+            visual.simulate_resize(size(px(width), px(height)));
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    let mut call = gallery_call();
+                    call.conversation_id = Some(RECAP_MEETING_CHAT.to_owned());
+                    call.chat_open = true;
+                    call.model.breakout = Some(crate::call::model::BreakoutState {
+                        room_name: "Room 1".into(),
+                        main: Some(calling::MeetingTarget {
+                            thread_id: "19:meeting_guard@thread.v2".into(),
+                            tenant_id: "tenant".into(),
+                            organizer_id: "organizer".into(),
+                            meeting_data: None,
+                        }),
+                        main_title: "Standup".into(),
+                    });
+                    state.call_view.side_panel_width = 5000;
+                    state.call = Some(call);
+                    cx.notify();
+                })
+            });
+            let mut call_visual = call_window_context(&mut visual);
+            call_visual.simulate_resize(size(px(width), px(height)));
+            collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+            // Too narrow, the button moves into "..."; from 1280 px on it
+            // stays in the toolbar.
+            if width >= 1280. && call_visual.debug_bounds(CALL_RETURN_MAIN).is_none() {
+                found.push(format!("@{width}x{height}: no return button"));
+            }
+            found.extend(call_layout_overlaps(
+                &mut call_visual,
+                &format!("breakout @{width}x{height}"),
+            ));
+            end_guard_call(&mut visual, &app);
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn a_narrow_call_window_keeps_the_side_panel_at_its_default(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut call_visual = call_with_chat_panel(&mut visual, &app, 5000, (1000., 700.), false);
+        let panel = call_visual
+            .debug_bounds(CHAT_PANEL_TAG)
+            .expect("chat panel rendered");
+        assert_eq!(f32::from(panel.size.width), SIDE_PANEL_WIDTH);
+        assert!(call_visual.debug_bounds(SIDE_PANEL_HANDLE_TAG).is_none());
+        let found = call_layout_overlaps(&mut call_visual, "@1000x700");
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        end_guard_call(&mut visual, &app);
+    }
+
+    #[gpui_kit::test]
+    fn dragging_the_side_panel_edge_widens_it_and_stores_the_width(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut call_visual = call_with_chat_panel(&mut visual, &app, 320, (1920., 1080.), false);
+        let grip = call_visual
+            .debug_bounds(SIDE_PANEL_HANDLE_TAG)
+            .expect("side panel handle rendered")
+            .center();
+        let target = point(grip.x - px(200.), grip.y);
+        call_visual.simulate_mouse_down(grip, MouseButton::Left, Default::default());
+        call_visual.simulate_mouse_move(
+            point(grip.x - px(20.), grip.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        call_visual.simulate_mouse_move(target, MouseButton::Left, Default::default());
+        call_visual.simulate_mouse_up(target, MouseButton::Left, Default::default());
+        collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+        let panel = call_visual
+            .debug_bounds(CHAT_PANEL_TAG)
+            .expect("chat panel rendered");
+        let (live, stored) = visual.update(|_, cx| {
+            let state = app.read(cx);
+            (
+                state.call_view.side_panel_width,
+                crate::call::ViewSettings::load(&state.store).side_panel_width,
+            )
+        });
+        assert_eq!(live, 520, "panel {}", describe(panel));
+        assert!(
+            (f32::from(panel.size.width) - 520.).abs() <= 1.,
+            "{}",
+            describe(panel)
+        );
+        assert_eq!(stored, 520);
+
+        // Released in the window padding, outside the call row, the drag
+        // still stores the width: the widest the call allows.
+        let grip = call_visual
+            .debug_bounds(SIDE_PANEL_HANDLE_TAG)
+            .expect("side panel handle rendered")
+            .center();
+        let outside = point(px(2.), grip.y);
+        call_visual.simulate_mouse_down(grip, MouseButton::Left, Default::default());
+        call_visual.simulate_mouse_move(
+            point(grip.x - px(20.), grip.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        call_visual.simulate_mouse_move(outside, MouseButton::Left, Default::default());
+        call_visual.simulate_mouse_up(outside, MouseButton::Left, Default::default());
+        collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+        let island = f32::from(
+            call_visual
+                .debug_bounds(MAIN)
+                .expect("call island rendered")
+                .size
+                .width,
+        );
+        let widest = (island * SIDE_PANELS_MAX_SHARE - ISLAND_GAP).round() as u32;
+        let (live, stored) = visual.update(|_, cx| {
+            let state = app.read(cx);
+            (
+                state.call_view.side_panel_width,
+                crate::call::ViewSettings::load(&state.store).side_panel_width,
+            )
+        });
+        assert_eq!((live, stored), (widest, widest));
+        end_guard_call(&mut visual, &app);
     }
 
     #[gpui_kit::test]
