@@ -855,6 +855,33 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_rich_copy_keeps_the_link_its_plain_text_lacks(cx: &mut TestAppContext) {
+        use teams_core::{Mark, MarkKind};
+
+        const LINK: &str = "https://dev.azure.com/org/project/_git/repo/pullrequest/2469";
+        let mut typist = typist(cx);
+        let item = gpui_kit::ClipboardItem::new_string("Pull Request 2469: Fix regex".to_owned());
+        let html = format!(
+            "<html><body><!--StartFragment--><a href=\"{LINK}\">Pull Request 2469</a>: Fix regex\
+             <!--EndFragment--></body></html>"
+        );
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.paste_with(&item, Some(&html), window, cx)
+            });
+        });
+        assert_eq!(typist.value(), "Pull Request 2469: Fix regex");
+        assert_eq!(
+            typist.draft().marks(),
+            [Mark {
+                range: 0..17,
+                kind: MarkKind::Link(LINK.into())
+            }]
+        );
+    }
+
+    #[gpui_kit::test]
     fn the_link_editor_changes_and_removes_an_autolink(cx: &mut TestAppContext) {
         use teams_core::{Mark, MarkKind};
 

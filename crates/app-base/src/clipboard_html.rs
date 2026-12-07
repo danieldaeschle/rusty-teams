@@ -6,17 +6,17 @@
 //! line breaks. Nothing is converted when the HTML says different words than the plain text the
 //! clipboard offers next to it, so a paste never silently changes what the user copied.
 
-/// Markdown for the clipboard's HTML when it says the same words as `plain`, the text flavour
-/// the clipboard offers beside it. `None` when the platform has no HTML flavour for this copy,
-/// the HTML carries no link, or the two disagree.
-pub fn markdown_for_clipboard(plain: &str) -> Option<String> {
-    let html = read_html()?;
-    markdown_if_same_words(&html, plain)
+/// The HTML the clipboard holds right now, if this platform hands it out. Read once per paste,
+/// next to the text flavour the caller already has.
+pub fn clipboard_html() -> Option<String> {
+    read_html()
 }
 
-/// `None` unless the HTML has a link and reads as `plain` once its tags are gone.
+/// Markdown for `html` when it carries a link and reads as `plain` once its tags are gone, the
+/// plain text of the very same copy. `None` when there is no link or the words differ, so the
+/// paste stays exactly what it was.
 pub fn markdown_if_same_words(html: &str, plain: &str) -> Option<String> {
-    let converted = convert(html);
+    let converted = convert(html)?;
     if converted.links == 0 || !same_words(&converted.text, plain) {
         return None;
     }
@@ -69,6 +69,11 @@ mod windows_html {
             return None;
         }
         let bytes = unsafe { std::slice::from_raw_parts(pointer.cast::<u8>(), GlobalSize(global)) };
+        // Some copies pad the block with zeroes past the closing tag.
+        let bytes = &bytes[..bytes
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(bytes.len())];
         let raw = String::from_utf8_lossy(bytes);
         let fragment = super::fragment(&raw).to_owned();
         let _ = unsafe { GlobalUnlock(global) };
@@ -76,12 +81,16 @@ mod windows_html {
     }
 }
 
-/// The HTML body of a `HTML Format` payload, whose header lists byte offsets into itself.
+/// The HTML body of a `HTML Format` payload, whose header lists byte offsets into itself. Copies
+/// that only mark the whole document (`StartHTML`/`EndHTML`) are taken whole.
 pub fn fragment(raw: &str) -> &str {
-    let Some(start) = header_offset(raw, "StartFragment") else {
+    let start = header_offset(raw, "StartFragment").or_else(|| header_offset(raw, "StartHTML"));
+    let Some(start) = start else {
         return raw;
     };
-    let end = header_offset(raw, "EndFragment").unwrap_or(raw.len());
+    let end = header_offset(raw, "EndFragment")
+        .or_else(|| header_offset(raw, "EndHTML"))
+        .unwrap_or(raw.len());
     if start >= end || end > raw.len() || !raw.is_char_boundary(start) || !raw.is_char_boundary(end)
     {
         return raw;
@@ -105,14 +114,20 @@ struct Converted {
     links: usize,
 }
 
-fn convert(html: &str) -> Converted {
+fn convert(html: &str) -> Option<Converted> {
+    let fragment = fragment(html);
+    // A table reads as tabs in its plain text and as cells in its HTML, so the words cannot match
+    // and the markdown would only reflow the paste. Tables keep the plain flavour.
+    if fragment.to_ascii_lowercase().contains("<table") {
+        return None;
+    }
     let mut converter = Converter::default();
-    converter.walk(fragment(html));
-    Converted {
+    converter.walk(fragment);
+    Some(Converted {
         markdown: tidy(&converter.markdown),
         text: tidy(&converter.text),
         links: converter.links,
-    }
+    })
 }
 
 #[derive(Default)]
@@ -241,23 +256,15 @@ impl Converter {
 fn is_block(name: &str) -> bool {
     matches!(
         name,
-        "p" | "div"
-            | "tr"
-            | "td"
-            | "th"
-            | "table"
-            | "ul"
-            | "ol"
-            | "li"
-            | "blockquote"
-            | "pre"
-            | "hr"
-            | "h1"
-            | "h2"
-            | "h3"
-            | "h4"
-            | "h5"
-            | "h6"
+        "p" | "div" | "ul" | "ol" | "li" | "blockquote" | "pre"
+    ) || is_heading(name)
+}
+
+fn is_heading(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    matches!(
+        (bytes.next(), bytes.next(), bytes.next()),
+        (Some(b'h'), Some(b'1'..=b'6'), None)
     )
 }
 
@@ -500,5 +507,128 @@ mod tests {
     #[test]
     fn html_without_a_header_is_its_own_fragment() {
         assert_eq!(fragment("<b>x</b>"), "<b>x</b>");
+    }
+
+    #[test]
+    fn a_table_keeps_the_plain_flavour() {
+        let html = "<table><tr><td><a href=\"https://a.b\">one</a></td><td>two</td></tr></table>";
+        assert_eq!(markdown_if_same_words(html, "one\ttwo"), None);
+    }
+}
+
+/// The reader itself, against the real Windows clipboard. Ignored by default because it replaces
+/// whatever the machine has on its clipboard; run it with `-- --ignored` on Windows.
+#[cfg(all(windows, test))]
+mod windows_clipboard_tests {
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
+        SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+    };
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
+    use windows::core::w;
+
+    const PLAIN: &str = "Pull Request 2469: Fix regex";
+    const LINK: &str = "https://dev.azure.com/org/project/_git/repo/pullrequest/2469";
+
+    #[test]
+    #[ignore = "replaces the clipboard of this machine"]
+    fn a_rich_copy_keeps_its_link() {
+        let previous = clipboard_text();
+        put_clipboard(&cf_html(), PLAIN);
+
+        let html = super::read_html().expect("the HTML flavour of the clipboard");
+        assert!(html.contains(LINK), "fragment was {html:?}");
+        assert_eq!(
+            super::markdown_if_same_words(&html, PLAIN).as_deref(),
+            Some(format!("[Pull Request 2469]({LINK}): Fix regex").as_str())
+        );
+
+        put_clipboard(&[], &previous.unwrap_or_default());
+    }
+
+    /// A CF_HTML block whose `StartFragment`/`EndFragment` point at the body only.
+    fn cf_html() -> Vec<u8> {
+        let body = format!("<a href=\"{LINK}\">Pull Request 2469</a>: Fix regex");
+        let html =
+            format!("<html><body><!--StartFragment-->{body}<!--EndFragment--></body></html>");
+        let header = |start_html: usize, end_html: usize, start: usize, end: usize| {
+            format!(
+                "Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\n\
+                 StartFragment:{start:010}\r\nEndFragment:{end:010}\r\n"
+            )
+        };
+        let start_html = header(0, 0, 0, 0).len();
+        let start =
+            start_html + html.find("<!--StartFragment-->").unwrap() + "<!--StartFragment-->".len();
+        let mut payload = header(
+            start_html,
+            start_html + html.len(),
+            start,
+            start + body.len(),
+        );
+        payload.push_str(&html);
+        payload.into_bytes()
+    }
+
+    fn clipboard_text() -> Option<String> {
+        unsafe {
+            OpenClipboard(None).ok()?;
+            let found = read_text();
+            CloseClipboard().ok();
+            found
+        }
+    }
+
+    unsafe fn read_text() -> Option<String> {
+        let format = u32::from(CF_UNICODETEXT.0);
+        let global = HGLOBAL(unsafe { GetClipboardData(format) }.ok()?.0);
+        let pointer = unsafe { GlobalLock(global) };
+        if pointer.is_null() {
+            return None;
+        }
+        let size = unsafe { GlobalSize(global) } / 2;
+        let units = unsafe { std::slice::from_raw_parts(pointer.cast::<u16>(), size) };
+        let end = units
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(units.len());
+        let text = String::from_utf16_lossy(&units[..end]);
+        let _ = unsafe { GlobalUnlock(global) };
+        Some(text)
+    }
+
+    fn put_clipboard(html: &[u8], plain: &str) {
+        unsafe {
+            OpenClipboard(None).expect("clipboard to be free");
+            EmptyClipboard().expect("empty clipboard");
+            if !html.is_empty() {
+                let mut block = html.to_vec();
+                block.push(0);
+                let format = RegisterClipboardFormatW(w!("HTML Format"));
+                let block = moved(&block);
+                SetClipboardData(format, Some(HANDLE(block.0)))
+                    .expect("HTML Format on the clipboard");
+            }
+            let units: Vec<u16> = plain.encode_utf16().chain(std::iter::once(0)).collect();
+            let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+            let text_block = moved(&bytes);
+            let format = u32::from(CF_UNICODETEXT.0);
+            SetClipboardData(format, Some(HANDLE(text_block.0))).expect("text on the clipboard");
+            CloseClipboard().expect("close clipboard");
+        }
+    }
+
+    /// Copies `bytes` into a moveable global block the clipboard then owns.
+    unsafe fn moved(bytes: &[u8]) -> HGLOBAL {
+        let block = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }.expect("global block");
+        let pointer = unsafe { GlobalLock(block) };
+        assert!(!pointer.is_null(), "lock global block");
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer.cast::<u8>(), bytes.len()) };
+        let _ = unsafe { GlobalUnlock(block) };
+        block
     }
 }

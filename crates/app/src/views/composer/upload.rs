@@ -247,6 +247,18 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let html = app_base::clipboard_html::clipboard_html();
+        self.paste_with(item, html.as_deref(), window, cx)
+    }
+    /// `html` is the HTML flavour that came with `item`'s text, `None` on a platform or a copy
+    /// that has none. Apart from `paste` so a test can paste a rich copy without the clipboard.
+    pub(super) fn paste_with(
+        &mut self,
+        item: &ClipboardItem,
+        html: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.editing.is_none() {
             match paste_action(item) {
                 PasteAction::Text => {}
@@ -275,7 +287,9 @@ impl Composer {
         // A copy from Azure DevOps, Outlook or a browser keeps its links only in the HTML
         // flavour (issue #296). Insert the markdown it gives and let `on_change` turn it into a
         // draft, exactly like a pasted markdown link.
-        if let Some(markdown) = app_base::clipboard_html::markdown_for_clipboard(&text) {
+        let markdown =
+            html.and_then(|html| app_base::clipboard_html::markdown_if_same_words(html, &text));
+        if let Some(markdown) = markdown {
             self.pasted_markdown = Some(markdown.clone());
             self.input
                 .update(cx, |state, cx| state.replace(markdown, window, cx));
