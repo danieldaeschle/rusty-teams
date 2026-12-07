@@ -1,12 +1,10 @@
-use std::time::Duration;
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use session::{App, Scope, Session};
 
 use crate::error::{Error, Result};
-use crate::links::{LinkImage, decoded_image, trusted_ams_image_url};
+use crate::links::{LinkImage, fetch_image_view, trusted_ams_image_url};
 use crate::messages::ensure_success;
 use crate::pins::transport::{CSA_RESOURCE, CSA_SCOPE, skype_fetch_answer};
 
@@ -20,7 +18,6 @@ const DOWNLOAD_BODY: &str = concat!(
     include_str!("../assets/ams_download.js")
 );
 const FULL_SIZE_VIEW: &str = "/views/imgpsh_fullsize";
-const IMAGE_RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmsImage {
@@ -97,24 +94,14 @@ impl Ams {
         };
         let scope = Scope::new(CSA_RESOURCE, CSA_SCOPE);
         let args = json!({ "url": url.as_str() });
-        let mut delays = IMAGE_RETRY_DELAYS.into_iter();
-        loop {
+        fetch_image_view(url.as_str(), || async {
             let result = self
                 .session
                 .run_with_token(App::Teams, &scope, DOWNLOAD_BODY, &args, false)
                 .await?;
-            let answer = skype_fetch_answer(result);
-            // A new message can arrive before AMS has published its image view.
-            if matches!(answer.status, 404 | 502 | 503 | 504)
-                && answer.retry_after.is_none()
-                && let Some(delay) = delays.next()
-            {
-                tokio::time::sleep(delay).await;
-                continue;
-            }
-            ensure_success(&answer)?;
-            return decoded_image(&answer.body);
-        }
+            Ok(skype_fetch_answer(result))
+        })
+        .await
     }
 }
 

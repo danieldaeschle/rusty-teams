@@ -11,6 +11,8 @@ use session::{
 use teams_core::Remote;
 
 const IMAGE: &str = "https://eu-api.asm.skype.com/v1/objects/0-test/views/imgo";
+const PROXY_IMAGE: &str =
+    "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-test/views/imgo";
 const HOLD: &str = "return 'held chat sync';";
 
 struct Pages {
@@ -33,7 +35,7 @@ impl Transport for Pages {
                     if expression.contains(HOLD) {
                         std::future::pending::<()>().await;
                     }
-                    assert!(expression.contains(IMAGE));
+                    assert!(expression.contains(IMAGE) || expression.contains(PROXY_IMAGE));
                     let reply = replies
                         .lock()
                         .unwrap()
@@ -90,6 +92,23 @@ async fn a_new_image_loads_while_chat_sync_is_stalled() {
     assert_eq!(photo.content_type, "image/png");
     assert!(replies.lock().unwrap().is_empty());
     assert!(sync.as_mut().now_or_never().is_none());
+}
+
+#[tokio::test]
+async fn graph_wrapped_proxy_images_retry_publication_on_the_proxy_route() {
+    use base64::Engine as _;
+    let encoded =
+        base64::engine::general_purpose::STANDARD.encode(format!("id=x,type=1,url={PROXY_IMAGE}"));
+    let url = format!(
+        "https://graph.microsoft.com/v1.0/chats/example/messages/1/hostedContents/{encoded}/$value"
+    );
+    let (graph, replies) = graph_with(vec![
+        json!({"results":[{"status":404, "body":""}]}),
+        json!({"results":[{"status":200, "body":{"base64":"AQID","contentType":"image/png"}}]}),
+    ])
+    .await;
+    assert_eq!(graph.hosted_content(&url).await.unwrap().bytes, [1, 2, 3]);
+    assert!(replies.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

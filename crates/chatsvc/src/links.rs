@@ -1,8 +1,10 @@
+use std::time::Duration;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use session::trusted_url::{HostRule, trusted_https_url};
-use session::{Method, Request};
+use session::{ApiResponse, Method, Request};
 use url::Url;
 
 use crate::error::{Error, Result};
@@ -201,12 +203,34 @@ impl<T: MessageTransport> Messages<T> {
                 "not a link preview image url: {url}"
             )));
         };
-        let answer = self
-            .transport
-            .send(Request::binary_get(url.as_str()))
-            .await?;
+        fetch_image_view(url.as_str(), || {
+            self.transport.send(Request::binary_get(url.as_str()))
+        })
+        .await
+    }
+}
+
+/// A new message can arrive before its inline view has been published on either media host.
+pub(crate) async fn fetch_image_view<F, Fut>(url: &str, mut fetch: F) -> Result<LinkImage>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<ApiResponse>>,
+{
+    let delays = [Duration::from_millis(500), Duration::from_secs(2)];
+    let mut retries = delays.into_iter();
+    let inline = is_inline_image_preview(url);
+    loop {
+        let answer = fetch().await?;
+        if inline
+            && matches!(answer.status, 404 | 502 | 503 | 504)
+            && answer.retry_after.is_none()
+            && let Some(delay) = retries.next()
+        {
+            tokio::time::sleep(delay).await;
+            continue;
+        }
         ensure_success(&answer)?;
-        decoded_image(&answer.body)
+        return decoded_image(&answer.body);
     }
 }
 

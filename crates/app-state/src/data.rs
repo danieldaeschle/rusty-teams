@@ -140,6 +140,7 @@ pub struct Directory {
     pub presence_pending: HashSet<String>,
     pub images: HashMap<String, ImageEntry>,
     pub images_requested: HashSet<String>,
+    pub(crate) image_prefetch: Option<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
     /// People of other organizations, with their organization's name when known.
@@ -194,6 +195,26 @@ impl Directory {
         );
     }
 
+    pub fn next_image_prefetch(
+        &mut self,
+        images: &mut impl Iterator<Item = teams_core::ImageRef>,
+        cached: impl Fn(&teams_core::ImageRef) -> bool,
+    ) -> Option<teams_core::ImageRef> {
+        if self.image_prefetch.is_some() {
+            return None;
+        }
+        let image =
+            images.find(|image| !self.images_requested.contains(&image.url) && !cached(image))?;
+        self.image_prefetch = Some(image.url.clone());
+        Some(image)
+    }
+
+    /// A view that asked while the background fetch ran should check the cache and retry on a miss.
+    pub fn finish_image_prefetch(&mut self, key: &str) -> bool {
+        self.image_prefetch = None;
+        !self.images.contains_key(key) && self.images_requested.remove(key)
+    }
+
     pub fn images_to_request(&mut self, keys: impl IntoIterator<Item = String>) -> Vec<String> {
         keys.into_iter()
             .filter(|key| {
@@ -204,6 +225,7 @@ impl Directory {
                 !self.images.contains_key(key)
                     && !failed_recently
                     && self.images_requested.insert(key.clone())
+                    && self.image_prefetch.as_ref() != Some(key)
             })
             .collect()
     }
@@ -1089,6 +1111,52 @@ mod tests {
         assert!(directory.image_failed("a"));
         directory.set_image("a", Path::new("a.png"));
         assert!(!directory.image_failed("a"));
+    }
+
+    #[test]
+    fn arrival_previews_reserve_one_background_slot_and_honor_foreground_demand() {
+        let mut directory = Directory::default();
+        let image = |key: &str| teams_core::ImageRef {
+            id: key.into(),
+            url: key.into(),
+            height: None,
+            width: None,
+            alt: None,
+        };
+        let mut arrivals = [image("cached"), image("first"), image("second")].into_iter();
+        assert_eq!(
+            directory
+                .next_image_prefetch(&mut arrivals, |i| i.url == "cached")
+                .unwrap()
+                .url,
+            "first"
+        );
+        assert!(
+            directory
+                .next_image_prefetch(&mut [image("burst")].into_iter(), |_| false)
+                .is_none()
+        );
+        assert_eq!(
+            directory.images_to_request(["first", "visible"].map(String::from)),
+            ["visible"]
+        );
+        // A failed speculative fetch releases the visible request immediately.
+        assert!(directory.finish_image_prefetch("first"));
+        assert_eq!(directory.images_to_request(["first".to_owned()]), ["first"]);
+        assert_eq!(
+            directory
+                .next_image_prefetch(&mut arrivals, |_| false)
+                .unwrap()
+                .url,
+            "second"
+        );
+        // An unopened preview stays disk-only. After eviction its first visible request can fetch it again.
+        assert!(!directory.finish_image_prefetch("second"));
+        assert!(!directory.images_requested.contains("second"));
+        assert_eq!(
+            directory.images_to_request(["second".to_owned()]),
+            ["second"]
+        );
     }
 
     #[test]

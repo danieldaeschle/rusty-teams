@@ -243,7 +243,7 @@ pub struct AppState {
     pub calendar_expanded_groups: Vec<String>,
     /// Mailbox time zone name, written back unchanged with the work hours.
     pub mailbox_time_zone: Option<String>,
-    /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
+    /// Bumped when the hour grid should align to local Ãƒâ€šÃ‚Â«nowÃƒâ€šÃ‚Â» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
     pub transfer_picker: Option<AnyView>,
@@ -301,7 +301,7 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
 impl AppState {
     /// Emit [`AppEvent::Refresh`] and notify observers.
     ///
-    /// Use for state changes that filtered views (chat, list, shell, …) must see.
+    /// Use for state changes that filtered views (chat, list, shell, ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦) must see.
     /// Keep plain `cx.notify()` for presence, typing, and call timers/chrome.
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppEvent::Refresh);
@@ -800,6 +800,32 @@ impl AppState {
             cx.emit(AppEvent::Directory);
             cx.notify();
         }
+    }
+
+    fn prefetch_images(
+        &mut self,
+        mut images: std::vec::IntoIter<ImageRef>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = &self.engine else { return };
+        let Some(image) = self
+            .directory
+            .next_image_prefetch(&mut images, |image| engine.image_path(image).is_some())
+        else {
+            return;
+        };
+        let done = data::fetch_image(engine, image.clone());
+        cx.spawn(async move |this, cx| {
+            let _ = done.await;
+            this.update(cx, |state, cx| {
+                if state.directory.finish_image_prefetch(&image.url) {
+                    state.request_images(vec![image], cx);
+                }
+                state.prefetch_images(images, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
@@ -1359,7 +1385,7 @@ impl AppState {
             BackendEvent::ThreadChanged(conversation_id) => {
                 self.on_thread_changed(&conversation_id, cx)
             }
-            BackendEvent::IncomingImages(images) => self.request_images(images, cx),
+            BackendEvent::IncomingImages(images) => self.prefetch_images(images.into_iter(), cx),
             BackendEvent::Engine(engine) => {
                 crate::agent_api::engine_ready(engine.clone(), cx);
                 self.engine = Some(engine);
@@ -1398,6 +1424,9 @@ impl AppState {
             BackendEvent::Core(CoreEvent::ImagesChanged { keys }) => {
                 if let Some(engine) = &self.engine {
                     for key in &keys {
+                        if !self.directory.images_requested.contains(key) {
+                            continue;
+                        }
                         let image = ImageRef {
                             id: String::new(),
                             url: key.clone(),
