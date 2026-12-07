@@ -89,7 +89,20 @@ pub fn set_enabled(name: &str, enabled: bool) -> io::Result<()> {
     if let Some(directory) = path.parent() {
         std::fs::create_dir_all(directory)?;
     }
-    std::fs::write(&path, desktop_entry(name, &std::env::current_exe()?))
+    std::fs::write(
+        &path,
+        desktop_entry(name, &stable_executable(std::env::current_exe()?)),
+    )
+}
+
+/// A Nix store path changes with every update, so a Nix install starts by name from `PATH`,
+/// where the user's profile links the current version.
+#[cfg(any(not(windows), test))]
+fn stable_executable(executable: std::path::PathBuf) -> std::path::PathBuf {
+    match executable.file_name() {
+        Some(name) if executable.starts_with("/nix/store") => name.into(),
+        _ => executable,
+    }
 }
 
 #[cfg(windows)]
@@ -162,7 +175,7 @@ mod tests {
 
     use super::{
         AUTOSTART_FLAG, StartupSettings, command_with, desktop_entry, entry_file_name,
-        launch_command, launched_by_autostart,
+        launch_command, launched_by_autostart, stable_executable,
     };
 
     #[test]
@@ -209,6 +222,22 @@ mod tests {
         );
         assert_eq!(entry_file_name(None), "rusty-teams.desktop");
         assert_eq!(entry_file_name(Some("work")), "rusty-teams-work.desktop");
+    }
+
+    #[test]
+    fn a_nix_install_starts_by_name_so_an_update_keeps_the_entry_working() {
+        let store_path =
+            Path::new("/nix/store/0c9yrd3m1s3jvw0fsgnmj4bz4ga7bykq-rusty-teams-0.7.0/bin/teams");
+        let entry = desktop_entry("Rusty Teams", &stable_executable(store_path.to_path_buf()));
+        assert!(entry.contains(&format!("Exec=\"teams\" {AUTOSTART_FLAG}\n")));
+        assert_eq!(
+            stable_executable("/usr/bin/teams".into()),
+            Path::new("/usr/bin/teams")
+        );
+        assert_eq!(
+            stable_executable("/home/a/.local/share/rusty-teams/teams".into()),
+            Path::new("/home/a/.local/share/rusty-teams/teams")
+        );
     }
 
     #[test]
