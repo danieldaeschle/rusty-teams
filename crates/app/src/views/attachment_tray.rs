@@ -19,8 +19,13 @@ use crate::remote_image::{RemoteImage, image_source};
 use crate::theme;
 
 pub const MAX_ATTACHMENTS: usize = 10;
-/// Teams on the web keeps a pasted image inline in a chat up to 20 MiB; larger GIFs go to the file well.
+/// Teams on the web sends a GIF over 20 MiB as a file and shrinks a larger pasted picture first.
 pub const CHAT_INLINE_IMAGE_MAX_BYTES: u64 = 20 * 1024 * 1024;
+const TEAMS_SHRINK_ABOVE_BYTES: u64 = 20 * 1024 * 1024;
+const TEAMS_SHRINK_TARGET_BYTES: u64 = 12 * 1024 * 1024;
+const TEAMS_MAX_IMAGE_SIDE: u32 = 10_000;
+/// Chromium's default for `canvas.toBlob("image/jpeg")`.
+const CANVAS_JPEG_QUALITY: u8 = 92;
 /// A channel message carries all its images in one Graph request of about 4 MB.
 pub const CHANNEL_INLINE_IMAGE_MAX_BYTES: u64 = 1024 * 1024;
 pub const CHANNEL_INLINE_TOTAL_MAX_BYTES: u64 = 5 * 512 * 1024;
@@ -684,11 +689,8 @@ pub fn pasted_image_name() -> String {
 /// Formats the app cannot send inline (bitmaps from the Windows clipboard) become PNG.
 pub fn prepare_pasted_image(pasted: Image) -> Result<LoadedFile, String> {
     let unreadable = || format!("Could not read {}.", pasted_image_name());
-    let extension = match pasted.format {
-        ImageFormat::Png => "png",
-        ImageFormat::Jpeg => "jpg",
-        ImageFormat::Gif => "gif",
-        ImageFormat::Webp => "webp",
+    let bytes = match pasted.format {
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::Webp => pasted.bytes,
         ImageFormat::Bmp => {
             let decoded =
                 image::load_from_memory_with_format(&pasted.bytes, image::ImageFormat::Bmp)
@@ -697,17 +699,104 @@ pub fn prepare_pasted_image(pasted: Image) -> Result<LoadedFile, String> {
             decoded
                 .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
                 .map_err(|_| unreadable())?;
-            return Ok(LoadedFile {
-                file_name: Some(pasted_image_name()),
-                ..LoadedFile::new(png)
-            });
+            png
         }
         _ => return Err(unreadable()),
     };
+    let bytes = shrink_like_teams(bytes);
+    let extension = match sniff_inline_format(&bytes) {
+        Some(InlineFormat::Jpeg) => "jpg",
+        Some(InlineFormat::Gif) => "gif",
+        Some(InlineFormat::Webp) => "webp",
+        Some(InlineFormat::Png) | None => "png",
+    };
     Ok(LoadedFile {
         file_name: Some(format!("{PASTED_IMAGE_STEM}.{extension}")),
-        ..LoadedFile::new(pasted.bytes)
+        ..LoadedFile::new(bytes)
     })
+}
+
+/// Teams scales an inline image down before it uploads it (`R` and `_` in the web client's
+/// image util) and redraws it on a canvas in its own format, a GIF as PNG. Any failure keeps
+/// the original, as in Teams.
+fn shrink_like_teams(bytes: Vec<u8>) -> Vec<u8> {
+    let Some(format) = sniff_inline_format(&bytes) else {
+        return bytes;
+    };
+    let size = bytes.len() as u64;
+    if format == InlineFormat::Gif && size > CHAT_INLINE_IMAGE_MAX_BYTES {
+        return bytes;
+    }
+    let Some((width, height)) = image_dimensions(format, &bytes) else {
+        return bytes;
+    };
+    let scale = teams_scale(width, height, size, format);
+    if scale >= 1. {
+        return bytes;
+    }
+    redrawn(&bytes, format, scale).unwrap_or(bytes)
+}
+
+/// Over 20 MiB a picture shrinks to about 12 MiB, a JPEG only a little since re-encoding
+/// already makes it smaller; no side stays over 10,000 px.
+fn teams_scale(width: u32, height: u32, size: u64, format: InlineFormat) -> f64 {
+    let mut scale = 1.;
+    if size > TEAMS_SHRINK_ABOVE_BYTES {
+        let size = size as f64;
+        scale = if format == InlineFormat::Jpeg {
+            let ratio = TEAMS_SHRINK_ABOVE_BYTES as f64 / size;
+            if ratio < 0.7 {
+                ratio + (1. - ratio) * 0.9
+            } else {
+                ratio
+            }
+        } else {
+            (TEAMS_SHRINK_TARGET_BYTES as f64 / size).sqrt()
+        };
+    }
+    let longest = width.max(height);
+    if longest > TEAMS_MAX_IMAGE_SIDE {
+        scale = scale.min(f64::from(TEAMS_MAX_IMAGE_SIDE) / f64::from(longest));
+    }
+    if longest > 0 {
+        scale = scale.max(1. / f64::from(longest));
+    }
+    scale
+}
+
+fn redrawn(bytes: &[u8], format: InlineFormat, scale: f64) -> Option<Vec<u8>> {
+    use image::ImageDecoder as _;
+    let decoder_format = format.decoder_format().unwrap_or(image::ImageFormat::Gif);
+    let mut decoder = image::ImageReader::with_format(Cursor::new(bytes), decoder_format)
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(orientation);
+    let side = |length: u32| ((f64::from(length) * scale) as u32).max(1);
+    let picture = picture.resize_exact(
+        side(picture.width()),
+        side(picture.height()),
+        image::imageops::FilterType::Triangle,
+    );
+    let mut out = Vec::new();
+    match format {
+        InlineFormat::Jpeg => picture
+            .to_rgb8()
+            .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut out,
+                CANVAS_JPEG_QUALITY,
+            ))
+            .ok()?,
+        InlineFormat::Webp => picture
+            .to_rgba8()
+            .write_with_encoder(image::codecs::webp::WebPEncoder::new_lossless(&mut out))
+            .ok()?,
+        InlineFormat::Png | InlineFormat::Gif => picture
+            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+            .ok()?,
+    }
+    Some(out)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1030,7 +1119,7 @@ pub(crate) mod tests {
         InlineFormat, ItemKind, LoadedFile, MAX_ATTACHMENTS, NOT_SHARED_NOTICE, OutgoingImage,
         PasteAction, PreviewImage, RemoteImage, ShareEnd, Tone, UploadResult, chip_state, classify,
         limit_notice, paste_action, pasted_image_name, prepare_pasted_image, preview_size,
-        read_attachment, result_of_share, sniff_inline_format,
+        read_attachment, result_of_share, sniff_inline_format, teams_scale,
     };
     use crate::remote_image::RemoteKind;
 
@@ -1736,5 +1825,15 @@ pub(crate) mod tests {
             classify("pasted-image.png", &loaded.bytes, 0, Destination::Chat),
             Classification::Inline(InlineFormat::Png)
         );
+    }
+
+    #[test]
+    fn a_large_jpeg_shrinks_only_a_little_like_teams() {
+        const MIB: u64 = 1024 * 1024;
+        let jpeg = |size| teams_scale(4_000, 3_000, size, InlineFormat::Jpeg);
+        assert_eq!(jpeg(20 * MIB), 1.);
+        assert_eq!(jpeg(25 * MIB), 0.8);
+        assert!((jpeg(40 * MIB) - 0.95).abs() < 1e-12);
+        assert_eq!(teams_scale(1, 20_000, 0, InlineFormat::Png), 0.5);
     }
 }
