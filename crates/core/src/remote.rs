@@ -156,6 +156,10 @@ pub trait Remote {
     async fn set_chat_topic(&self, _chat_id: &str, _topic: &str) -> Result<()> {
         Err(Error::Unsupported("renaming a chat"))
     }
+    /// Uploads a group chat's picture (a square JPEG) and sets it; answers the picture url.
+    async fn set_chat_picture(&self, _chat_id: &str, _jpeg: &[u8]) -> Result<String> {
+        Err(Error::Unsupported("changing a chat picture"))
+    }
     async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()>;
     async fn set_read_horizon(&self, conversation_id: &str, horizon: &str) -> Result<()>;
     async fn set_read_bookmark(&self, _conversation_id: &str, _bookmark: &str) -> Result<()> {
@@ -887,6 +891,16 @@ impl Remote for Graph {
         Ok(ThreadMembers::new(self.session())
             .set_topic(chat_id, topic)
             .await?)
+    }
+
+    async fn set_chat_picture(&self, chat_id: &str, jpeg: &[u8]) -> Result<String> {
+        let picture = chatsvc::ams::Ams::new(self.session())
+            .upload_group_picture(chat_id, jpeg)
+            .await?;
+        ThreadMembers::new(self.session())
+            .set_picture(chat_id, &picture.url)
+            .await?;
+        Ok(picture.url)
     }
 
     async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {

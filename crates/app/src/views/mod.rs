@@ -59,6 +59,7 @@ pub mod format_toolbar;
 pub mod forward_dialog;
 pub mod fun_picker;
 pub mod group_name;
+pub mod group_picture;
 pub mod image_memory;
 pub mod image_menu;
 pub mod image_viewer;

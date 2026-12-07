@@ -4,6 +4,7 @@ use chatsvc::HistoryShare;
 use chrono::{DateTime, Duration, Utc};
 use gpui_kit::*;
 use store::{ChannelNotifications, ChatRecord, MemberRecord};
+use teams_core::GroupPicture;
 use teams_core::roster_event::{RosterChange, RosterEvent, SharedHistory, merge_members};
 
 use crate::app_state::{AppState, Selection, chat_title};
@@ -14,6 +15,8 @@ use crate::sidebar_model::{
 };
 
 pub const TITLE_LIMIT: usize = 40;
+const GROUP_CHAT_KIND: &str = "group";
+const PICTURE_IN_FLIGHT: &str = "The group picture is still being changed. Try again in a moment.";
 
 impl AppState {
     pub fn keeps_unread(&self, chat_id: &str) -> bool {
@@ -387,6 +390,64 @@ impl AppState {
         );
     }
 
+    /// Teams' "Change picture" on a group chat, with the picture from `teams_core::prepare_group_picture`.
+    /// The chat shows the new picture once it is set; there is no roster line for it here.
+    pub fn set_chat_picture(
+        &mut self,
+        chat_id: &str,
+        picture: GroupPicture,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut chat) = self.chat_record(chat_id) else {
+            return;
+        };
+        if chat.kind != GROUP_CHAT_KIND {
+            return;
+        }
+        if self.pictures_in_flight.contains(chat_id) {
+            self.raise_notice(PICTURE_IN_FLIGHT.to_owned(), None, cx);
+            return;
+        }
+        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let Some(engine) = engine_or_demo else {
+            // Demo mode keeps the picture in memory under a made-up chat service url.
+            let url = crate::demo::new_group_picture_url();
+            self.directory.set_avatar(
+                &teams_core::chat_picture_key(&url),
+                crate::data::avatar_state_from("image/jpeg", picture.jpeg, false),
+            );
+            chat.picture_url = Some(url);
+            chat.picture_known = true;
+            let _ = self.store.upsert_chats(std::slice::from_ref(&chat));
+            self.reload_sidebar(cx);
+            cx.emit(crate::app_state::AppEvent::Directory);
+            cx.notify();
+            return;
+        };
+        self.pictures_in_flight.insert(chat_id.to_owned());
+        let owned_id = chat_id.to_owned();
+        let (failed_id, done_id) = (owned_id.clone(), owned_id.clone());
+        self.run_chat_action(
+            "Change group picture",
+            async move {
+                let outcome = engine.set_chat_picture(&owned_id, picture).await;
+                if let Err(error) = &outcome {
+                    crate::diagnostics::record(format!("group picture: not set: {error}"));
+                }
+                outcome
+            },
+            move |state, _| {
+                state.pictures_in_flight.remove(&failed_id);
+            },
+            move |state, _| {
+                state.pictures_in_flight.remove(&done_id);
+            },
+            cx,
+        );
+    }
+
     /// Teams turns adding people to a 1:1 into a new group chat draft with everyone.
     pub fn start_group_chat_with(&mut self, people: Vec<MemberRecord>, cx: &mut Context<Self>) {
         self.new_chat_people = people;
@@ -505,5 +566,71 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext, TestAppContext};
+    use store::{ChatRecord, Store};
+
+    use crate::app_state::{AppState, Mode};
+    use crate::data::AvatarState;
+
+    fn chat(id: &str, kind: &str) -> ChatRecord {
+        ChatRecord {
+            id: id.into(),
+            kind: kind.into(),
+            title: id.into(),
+            ..Default::default()
+        }
+    }
+
+    fn picture() -> teams_core::GroupPicture {
+        let mut bytes = Vec::new();
+        image::RgbImage::new(300, 200)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        teams_core::prepare_group_picture(&bytes).unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_demo_group_chat_shows_the_picture_chosen_for_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_chats(&[chat("group", "group"), chat("direct", "oneOnOne")])
+            .unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), mode)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.reload_sidebar(cx);
+                state.set_chat_picture("group", picture(), cx);
+                state.set_chat_picture("direct", picture(), cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let state = app.read(cx);
+            let url = state
+                .chat_record("group")
+                .and_then(|chat| chat.picture_url)
+                .expect("the group has its picture");
+            assert!(chatsvc::is_ams_object_url(&url));
+            assert!(matches!(
+                state.directory.avatar(&teams_core::chat_picture_key(&url)),
+                Some(AvatarState::Ready(_))
+            ));
+            assert_eq!(state.chat_record("direct").unwrap().picture_url, None);
+        });
     }
 }

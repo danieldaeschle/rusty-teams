@@ -133,6 +133,8 @@ pub struct AppState {
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
     pub new_chat_people: Vec<store::MemberRecord>,
+    /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
+    pub(crate) pictures_in_flight: HashSet<String>,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub live: LiveState,
@@ -331,6 +333,7 @@ impl AppState {
             acked_urgent: Default::default(),
             new_chat: false,
             new_chat_people: Vec::new(),
+            pictures_in_flight: HashSet::new(),
             connection: if mode.demo {
                 ConnectionState::Online
             } else {

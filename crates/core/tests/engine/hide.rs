@@ -182,6 +182,78 @@ async fn leave_removes_the_chat() {
     assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
 }
 #[tokio::test]
+async fn a_new_group_picture_is_uploaded_set_and_shown_without_a_download() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut events = engine.subscribe();
+    let mut chosen = Vec::new();
+    image::RgbaImage::new(800, 500)
+        .write_to(
+            &mut std::io::Cursor::new(&mut chosen),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+
+    let prepared = teams_core::prepare_group_picture(&chosen).unwrap();
+    engine.set_chat_picture(CHAT, prepared).await.unwrap();
+    assert_eq!(
+        fake.calls().last().unwrap(),
+        &format!("chat picture {CHAT}")
+    );
+    let (chat_id, jpeg) = fake.chat_pictures.lock().unwrap()[0].clone();
+    assert_eq!(chat_id, CHAT);
+    assert_eq!(
+        image::guess_format(&jpeg).unwrap(),
+        image::ImageFormat::Jpeg
+    );
+    let sent = image::load_from_memory(&jpeg).unwrap();
+    assert_eq!((sent.width(), sent.height()), (400, 400));
+
+    let picture =
+        "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-picture/views/avatar_fullsize";
+    let chats = engine.sidebar().unwrap().chats;
+    assert_eq!(chats[0].picture_url.as_deref(), Some(picture));
+    let key = teams_core::chat_picture_key(picture);
+    assert!(engine.avatar(&key).unwrap().bytes.starts_with(b"\x89PNG"));
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::AvatarsChanged {
+            user_ids: vec![key.clone()]
+        }
+    );
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
+    engine.fetch_avatars(&[key]).await.unwrap();
+    assert!(fake.hosted_requests.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn a_listing_from_before_the_change_keeps_the_picture_just_set() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let old = "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-old/views/avatar_fullsize";
+    for chat in fake.chats.lock().unwrap().iter_mut() {
+        chat.picture_url = Some(old.to_owned());
+        chat.picture_known = true;
+    }
+    let mut chosen = Vec::new();
+    image::RgbImage::new(40, 40)
+        .write_to(
+            &mut std::io::Cursor::new(&mut chosen),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    let prepared = teams_core::prepare_group_picture(&chosen).unwrap();
+    engine.set_chat_picture(CHAT, prepared).await.unwrap();
+    engine.refresh_sidebar().await.unwrap();
+    let chats = engine.sidebar().unwrap().chats;
+    let chat = chats.iter().find(|chat| chat.id == CHAT).unwrap();
+    assert_eq!(
+        chat.picture_url.as_deref(),
+        Some(
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-picture/views/avatar_fullsize"
+        )
+    );
+}
+#[tokio::test]
 async fn removing_a_member_drops_them_from_the_cached_chat() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
