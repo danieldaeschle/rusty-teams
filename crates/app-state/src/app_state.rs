@@ -243,7 +243,7 @@ pub struct AppState {
     pub calendar_expanded_groups: Vec<String>,
     /// Mailbox time zone name, written back unchanged with the work hours.
     pub mailbox_time_zone: Option<String>,
-    /// Bumped when the hour grid should align to local Ãƒâ€šÃ‚Â«nowÃƒâ€šÃ‚Â» (open / Today / day-week span).
+    /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
     pub transfer_picker: Option<AnyView>,
@@ -301,7 +301,7 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
 impl AppState {
     /// Emit [`AppEvent::Refresh`] and notify observers.
     ///
-    /// Use for state changes that filtered views (chat, list, shell, ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦) must see.
+    /// Use for state changes that filtered views (chat, list, shell, …) must see.
     /// Keep plain `cx.notify()` for presence, typing, and call timers/chrome.
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppEvent::Refresh);
@@ -816,10 +816,14 @@ impl AppState {
         };
         let done = data::fetch_image(engine, image.clone());
         cx.spawn(async move |this, cx| {
-            let _ = done.await;
+            let succeeded = matches!(done.await, Ok(Ok(())));
             this.update(cx, |state, cx| {
-                if state.directory.finish_image_prefetch(&image.url) {
-                    state.request_images(vec![image], cx);
+                if state.directory.finish_image_prefetch(&image.url, succeeded) {
+                    if succeeded {
+                        state.request_images(vec![image], cx);
+                    } else {
+                        state.changed(cx);
+                    }
                 }
                 state.prefetch_images(images, cx);
             })
@@ -1421,12 +1425,10 @@ impl AppState {
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
             }
-            BackendEvent::Core(CoreEvent::ImagesChanged { keys }) => {
+            BackendEvent::Core(CoreEvent::ImagesChanged { mut keys }) => {
+                keys.retain(|key| self.directory.images_requested.contains(key));
                 if let Some(engine) = &self.engine {
                     for key in &keys {
-                        if !self.directory.images_requested.contains(key) {
-                            continue;
-                        }
                         let image = ImageRef {
                             id: String::new(),
                             url: key.clone(),
@@ -1439,7 +1441,9 @@ impl AppState {
                         }
                     }
                 }
-                cx.emit(AppEvent::Images(keys));
+                if !keys.is_empty() {
+                    cx.emit(AppEvent::Images(keys));
+                }
             }
             BackendEvent::Core(CoreEvent::PresenceChanged) => {
                 let changed = self.sync_presence();
