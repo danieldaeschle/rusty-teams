@@ -462,9 +462,17 @@ fn index_for_choice(
             .filter_map(|info| stable_key(&info.misc()))
             .collect();
         let index = match choice {
-            DeviceChoice::SystemDefault => keys.first().map_or(CameraIndex::Index(0), |key| {
-                CameraIndex::String(key.clone())
-            }),
+            DeviceChoice::SystemDefault => {
+                // The camera macOS prefers, else the first listed one.
+                crate::camera_default::default_position(
+                    &keys,
+                    &crate::camera_default::preferred_ids(),
+                )
+                .and_then(|position| keys.get(position))
+                .map_or(CameraIndex::Index(0), |key| {
+                    CameraIndex::String(key.clone())
+                })
+            }
             DeviceChoice::Device(key) => index_for_key(key, &keys),
         };
         (index, String::new())
@@ -1511,6 +1519,10 @@ mod tests {
     #[test]
     fn system_default_uses_the_first_remaining_capture_node() {
         assert_eq!(first_listed_index(&[(0, Some(false)), (1, Some(true))]), 1);
+        // macOS opens the camera macOS prefers instead (camera_default).
+        if cfg!(target_os = "macos") {
+            return;
+        }
         let index = resolve_camera(&DeviceChoice::SystemDefault).index;
         let expected = list_cameras()
             .first()

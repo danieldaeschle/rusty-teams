@@ -123,6 +123,10 @@ pub struct NotificationCenter {
     #[cfg(target_os = "linux")]
     desktop_published: HashSet<String>,
     #[cfg(target_os = "linux")]
+    desktop_history: super::desktop_history::DesktopHistory,
+    #[cfg(target_os = "linux")]
+    desktop_withdraw: Vec<String>,
+    #[cfg(target_os = "linux")]
     desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
     last_tray_presence: Option<TrayPresence>,
     app_icon: AppIcon,
@@ -217,6 +221,10 @@ impl NotificationCenter {
             desktop_close: Vec::new(),
             #[cfg(target_os = "linux")]
             desktop_published: HashSet::new(),
+            #[cfg(target_os = "linux")]
+            desktop_history: Default::default(),
+            #[cfg(target_os = "linux")]
+            desktop_withdraw: Vec::new(),
             #[cfg(target_os = "linux")]
             desktop_avatar_cache: HashMap::new(),
             last_tray_presence,
@@ -328,7 +336,7 @@ impl NotificationCenter {
 
     pub fn set_auto_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if !self.demo_mode
-            && let Err(error) = autostart::set_enabled(crate::APP_NAME, enabled)
+            && let Err(error) = autostart::set_enabled(&crate::app_name(), enabled)
         {
             self.app.update(cx, |state, cx| {
                 state.raise_notice(
@@ -1238,8 +1246,10 @@ impl NotificationCenter {
             || self.app.read(cx).rings.is_ringing()
             || !self.app.read(cx).meeting_toasts.is_empty();
         #[cfg(target_os = "linux")]
-        let needs_sync =
-            needs_sync || !self.desktop_close.is_empty() || !self.desktop_published.is_empty();
+        let needs_sync = needs_sync
+            || !self.desktop_close.is_empty()
+            || !self.desktop_withdraw.is_empty()
+            || !self.desktop_published.is_empty();
         #[cfg(target_os = "linux")]
         if self
             .desktop
@@ -1248,6 +1258,8 @@ impl NotificationCenter {
         {
             self.desktop = None;
             self.desktop_published.clear();
+            self.desktop_withdraw.clear();
+            self.desktop_history = Default::default();
         }
         // Poll desktop actions before sync so dismiss/reply land in the same tick.
         #[cfg(target_os = "linux")]
@@ -1427,6 +1439,26 @@ impl NotificationCenter {
                 .collect();
             (rings, meetings)
         };
+        if !message_toasts.is_empty() || !self.desktop_history.is_empty() {
+            let state = self.app.read(cx);
+            let unread = unread_conversation_ids(&state.sidebar);
+            let chat_messages = message_toasts.iter().filter(|toast| {
+                toast.agent.is_none() && !toast.status_change && !toast.conversation_id.is_empty()
+            });
+            for toast in chat_messages {
+                self.desktop_history.published(
+                    &toast.conversation_id,
+                    unread.contains(toast.conversation_id.as_str()),
+                );
+            }
+            // A conversation read while its toast was on screen is withdrawn once the toast goes.
+            let showing: HashSet<&str> = message_toasts
+                .iter()
+                .map(|toast| toast.conversation_id.as_str())
+                .collect();
+            let withdraw = self.desktop_history.read_since(&unread, &showing);
+            self.desktop_withdraw.extend(withdraw);
+        }
         for toast in &message_toasts {
             if let Some(user_id) = toast.sender_id.as_deref() {
                 used_avatars.insert(user_id.to_owned());
@@ -1462,8 +1494,9 @@ impl NotificationCenter {
         }
         close.sort();
         close.dedup();
+        let withdraw = std::mem::take(&mut self.desktop_withdraw);
         if let Some(desktop) = &self.desktop {
-            desktop.sync(visible, close);
+            desktop.sync(visible, close, withdraw);
         }
         self.desktop_published = visible_logical;
     }
@@ -1698,6 +1731,17 @@ impl NotificationCenter {
         let still_unread = unread_conversation_ids(&state.sidebar);
         self.unread_mentions
             .retain(|conversation_id| still_unread.contains(conversation_id.as_str()));
+        #[cfg(target_os = "linux")]
+        if self.desktop.is_some() {
+            let showing: HashSet<&str> = self
+                .stack
+                .visible()
+                .iter()
+                .map(|toast| toast.conversation_id.as_str())
+                .collect();
+            let withdraw = self.desktop_history.read_since(&still_unread, &showing);
+            self.desktop_withdraw.extend(withdraw);
+        }
         let badge = badge_for(count);
         let mention_dot = !self.unread_mentions.is_empty();
         if badge == self.shown_badge && mention_dot == self.shown_mention_dot {

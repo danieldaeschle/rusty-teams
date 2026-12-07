@@ -56,6 +56,8 @@ pub(super) struct DriveState {
     pub(super) speaker_sources_seen: bool,
     pub(super) hard_deadline: Option<Instant>,
     pub(super) leave_at: Option<Instant>,
+    pub(super) restart_requested: bool,
+    pub(super) restart_attempted: bool,
     pub(super) reconnect_deadline: Option<Instant>,
     pub(super) next: Option<NextPeer>,
     pub(super) roster: Roster,
@@ -67,6 +69,8 @@ pub(super) struct DriveState {
     pub(super) host_cpu: std::collections::HashMap<u64, u64>,
     pub(super) segmentation_model: Option<&'static str>,
     pub(super) health_sampler: HealthSampler,
+    pub(super) out_level: StreamLevels,
+    pub(super) in_level: StreamLevels,
     pub(super) quality_tracker: QualityTracker,
     pub(super) second: u32,
     pub(super) echo_thread: Option<String>,
@@ -542,6 +546,8 @@ pub(super) async fn prepare(
     let mut host_cpu = std::collections::HashMap::new();
     let mut segmentation_model: Option<&'static str> = None;
     let mut health_sampler = HealthSampler::default();
+    let out_level = StreamLevels::default();
+    let in_level = StreamLevels::default();
     let mut quality_tracker = QualityTracker::default();
     let mut second = 0u32;
     let echo_thread = thread_id;
@@ -671,6 +677,8 @@ pub(super) async fn prepare(
         speaker_sources_seen,
         hard_deadline,
         leave_at,
+        restart_requested: false,
+        restart_attempted: false,
         reconnect_deadline,
         next,
         roster,
@@ -682,6 +690,8 @@ pub(super) async fn prepare(
         host_cpu,
         segmentation_model,
         health_sampler,
+        out_level,
+        in_level,
         quality_tracker,
         second,
         echo_thread,

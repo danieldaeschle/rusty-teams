@@ -13,6 +13,8 @@ const MAX_PREVIEW_CHARS: usize = 200;
 
 pub const IMAGE_PREVIEW: &str = "Sent an image";
 pub const GIF_PREVIEW: &str = "\u{1F4F7} GIF";
+const QUOTED_IMAGE_PREVIEW: &str = "\u{1F4F7}";
+const QUOTED_FILE_PREVIEW: &str = "\u{1F4C4}";
 pub const VIDEO_PREVIEW: &str = "\u{1F3A5} Video";
 pub const FILE_PREVIEW: &str = "Sent a file";
 pub const CARD_PREVIEW: &str = "Sent a card";
@@ -53,6 +55,26 @@ pub fn preview_text(html: &str) -> Option<String> {
     let mut parts = BodyParts::default();
     collect(&html_to_spans(html), &mut parts);
     collapse(&parts.text)
+}
+
+/// The preview line Teams writes into a reply quote: the text, a camera for images, a page for a file, else nothing.
+/// A video clip parses as its thumbnail image, so it is checked first.
+pub fn quote_preview(html: &str, attachments: &[AttachmentInfo]) -> String {
+    if html.contains("<video") {
+        return String::new();
+    }
+    let mut parts = BodyParts::default();
+    collect(&html_to_spans(html), &mut parts);
+    if let Some(text) = collapse(&parts.text) {
+        return text;
+    }
+    if parts.images > 0 || parts.gifs > 0 {
+        return QUOTED_IMAGE_PREVIEW.to_owned();
+    }
+    if fixed_label(attachments) == Some(FILE_PREVIEW) {
+        return QUOTED_FILE_PREVIEW.to_owned();
+    }
+    String::new()
 }
 
 pub fn is_event_preview(text: &str) -> bool {
@@ -384,6 +406,24 @@ mod tests {
     fn image_only_message_says_sent_an_image() {
         let html = r#"<p><img src="https://graph.microsoft.com/v1.0/chats/19:x/messages/1/hostedContents/aWQ9/$value" alt="image" width="447" height="250" itemid="0-nde-d3-x"></p>"#;
         assert_eq!(message_preview(html, &[]).as_deref(), Some(IMAGE_PREVIEW));
+    }
+
+    #[test]
+    fn quote_previews_follow_teams_labels() {
+        let image = r#"<p><img src="https://graph.microsoft.com/v1.0/chats/19:x/messages/1/hostedContents/aWQ9/$value" alt="image"></p>"#;
+        assert_eq!(quote_preview(image, &[]), "\u{1F4F7}");
+        assert_eq!(quote_preview("<p>see</p><img src=\"x\">", &[]), "see");
+        let body = r#"<attachment id="a1"></attachment>"#;
+        assert_eq!(
+            quote_preview(body, &[attachment(FILE_CONTENT_TYPE)]),
+            "\u{1F4C4}"
+        );
+        assert_eq!(
+            quote_preview(body, &[attachment(FORWARDED_CONTENT_TYPE)]),
+            ""
+        );
+        let clip = r#"<p><video src="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-x/views/video"></video></p>"#;
+        assert_eq!(quote_preview(clip, &[]), "");
     }
 
     #[test]

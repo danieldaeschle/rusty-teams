@@ -50,6 +50,7 @@ const DEFAULT_WAIT_SECONDS: u64 = 25;
 const MAX_WAIT_SECONDS: u64 = 50;
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 const MAX_PROPOSAL_CHARACTERS: usize = 20_000;
+const MAX_POST_SUBJECT_CHARACTERS: usize = 255;
 const MAX_ARGUMENT_CHARACTERS: usize = 2_000;
 const MAX_PROPOSAL_MENTIONS: usize = 20;
 const MAX_PROPOSAL_IMAGES: usize = 4;
@@ -141,6 +142,8 @@ pub struct WriteMessageParams {
     pub text: String,
     /// Id of the message this one answers (threads in channels).
     pub reply_to_message_id: Option<String>,
+    /// Subject of a new channel post. Only for a channel without reply_to_message_id.
+    pub subject: Option<String>,
     /// Your session id, so the user can tell messages of different sessions apart.
     pub session_id: Option<String>,
     /// Your name, shown to the user next to the message.
@@ -703,7 +706,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Write a message in a conversation. When the user wants to review (rusty-teams Settings > MCP > Review before sending, on by default) it becomes a draft card: the user can send, edit or discard it, and the result has state \"pending\". Otherwise rusty-teams sends it right away and the result has state \"sending\". To mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id and mentions), with each name written as @Name in text and in text order; a full @Display Name that matches exactly one conversation member is mentioned automatically, anything else stays plain text and is listed in not_mentioned. Optional images (up to 4, png, jpeg, gif or webp, 4 MB each). Only one message per conversation is pending, a new one replaces the old one. To keep following the conversation and answer on your own, pass ask_free_writing {minutes, reason}: the user can allow a time window, and until then write_message and add_reaction in this conversation go out without review (result free_until). Returns proposal_id and state. Use wait_for_event (proposal_resolved) to learn what happened; outcome sent means it is queued for delivery, edited also means images too large to send inline were moved into the composer to upload as files."
+        description = "Write a message in a conversation. When the user wants to review (rusty-teams Settings > MCP > Review before sending, on by default) it becomes a draft card: the user can send, edit or discard it, and the result has state \"pending\". Otherwise rusty-teams sends it right away and the result has state \"sending\". To mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id and mentions), with each name written as @Name in text and in text order; a full @Display Name that matches exactly one conversation member is mentioned automatically, anything else stays plain text and is listed in not_mentioned. Optional images (up to 4, png, jpeg, gif or webp, 4 MB each). A new post in a channel (no reply_to_message_id) takes an optional subject, its title. Only one message per conversation is pending, a new one replaces the old one. To keep following the conversation and answer on your own, pass ask_free_writing {minutes, reason}: the user can allow a time window, and until then write_message and add_reaction in this conversation go out without review (result free_until). Returns proposal_id and state. Use wait_for_event (proposal_resolved) to learn what happened; outcome sent means it is queued for delivery, edited also means images too large to send inline were moved into the composer to upload as files."
     )]
     async fn write_message(
         &self,
@@ -722,10 +725,15 @@ impl TeamsTools {
             ("agent", params.agent.as_deref().unwrap_or_default()),
         ])?;
         let store = self.store()?;
-        self.readable_kind(&store, &params.conversation_id)?;
+        let kind = self.readable_kind(&store, &params.conversation_id)?;
         if !self.hub.policy().write {
             return Err(WRITE_DISABLED.to_owned());
         }
+        let subject = post_subject(
+            params.subject.as_deref(),
+            kind,
+            params.reply_to_message_id.is_some(),
+        )?;
         if let Some(message_id) = &params.reply_to_message_id {
             let found = store
                 .messages_by_id(&params.conversation_id, std::slice::from_ref(message_id))
@@ -796,6 +804,7 @@ impl TeamsTools {
                     conversation_id,
                     text,
                     reply_to_message_id,
+                    subject,
                     mentions,
                     images,
                     free_writing_ask,
@@ -1147,6 +1156,25 @@ impl TeamsTools {
             _ => Err(NOT_ALLOWED.to_owned()),
         }
     }
+}
+
+fn post_subject(
+    subject: Option<&str>,
+    kind: ConversationKind,
+    is_reply: bool,
+) -> Result<Option<String>, String> {
+    let Some(subject) = subject.map(str::trim).filter(|subject| !subject.is_empty()) else {
+        return Ok(None);
+    };
+    if kind != ConversationKind::Channel || is_reply {
+        return Err("subject is only for a new post in a channel".to_owned());
+    }
+    if subject.chars().count() > MAX_POST_SUBJECT_CHARACTERS {
+        return Err(format!(
+            "subject is longer than {MAX_POST_SUBJECT_CHARACTERS} characters"
+        ));
+    }
+    Ok(Some(subject.to_owned()))
 }
 
 #[tool_handler(
@@ -1615,7 +1643,23 @@ fn chat_kind(chat: &store::ChatRecord) -> ConversationKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{name_matches, text_occurrences};
+    use super::{name_matches, post_subject, text_occurrences};
+    use crate::policy::ConversationKind;
+
+    #[test]
+    fn a_subject_is_only_for_a_new_channel_post() {
+        assert_eq!(
+            post_subject(Some(" Release plan "), ConversationKind::Channel, false).unwrap(),
+            Some("Release plan".to_owned())
+        );
+        assert_eq!(
+            post_subject(Some("  "), ConversationKind::Chat, false).unwrap(),
+            None
+        );
+        assert!(post_subject(Some("x"), ConversationKind::Chat, false).is_err());
+        assert!(post_subject(Some("x"), ConversationKind::Channel, true).is_err());
+        assert!(post_subject(Some(&"x".repeat(256)), ConversationKind::Channel, false).is_err());
+    }
 
     #[test]
     fn names_match_whole_words_of_the_display_name() {

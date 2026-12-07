@@ -134,17 +134,23 @@ impl PeerConnectionFactory {
     }
 
     /// Create an audio track that uses the Platform ADM for capture with explicit
-    /// WebRTC noise suppression control (e.g. off when an external ML post-processor replaces it).
+    /// WebRTC noise suppression control (e.g. off when an external ML post-processor replaces it)
+    /// and explicit WebRTC automatic gain control.
     pub fn create_device_audio_track_with_options(
         &self,
         label: &str,
         noise_suppression: bool,
+        auto_gain_control: bool,
     ) -> RtcAudioTrack {
         RtcAudioTrack {
             handle: imp_at::RtcAudioTrack {
                 sys_handle: self
                     .sys_handle
-                    .create_device_audio_track_with_options(label.to_string(), noise_suppression),
+                    .create_device_audio_track_with_options(
+                        label.to_string(),
+                        noise_suppression,
+                        auto_gain_control,
+                    ),
             },
         }
     }

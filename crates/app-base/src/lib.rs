@@ -1,5 +1,6 @@
 pub mod agent_api;
 pub mod agents;
+pub mod app_quit;
 pub mod appearance;
 pub mod assets;
 pub mod autostart;
@@ -56,5 +57,13 @@ pub mod version;
 pub mod zoom;
 
 pub const APP_NAME: &str = "Rusty Teams";
+
+/// The name the desktop shows for this instance: windows, tray, toasts, autostart.
+pub fn app_name() -> std::borrow::Cow<'static, str> {
+    match store::account::current() {
+        Some(account) => format!("{APP_NAME} ({account})").into(),
+        None => APP_NAME.into(),
+    }
+}
 
 rust_i18n::i18n!("locales", fallback = "en");

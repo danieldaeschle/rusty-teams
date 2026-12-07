@@ -293,6 +293,7 @@ dependencies = [
  "image",
  "log",
  "mcp",
+ "objc2 0.6.5",
  "regex",
  "serde",
  "serde_json",
@@ -360,7 +361,6 @@ dependencies = [
  "calling",
  "chatsvc",
  "chrono",
- "directories",
  "gpui-kit",
  "graph",
  "image",
@@ -388,7 +388,6 @@ dependencies = [
  "calling",
  "chatsvc",
  "chrono",
- "directories",
  "gpui-kit",
  "graph",
  "image",
@@ -417,6 +416,7 @@ dependencies = [
  "gpui-kit",
  "store",
  "teams-core",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -1107,6 +1107,7 @@ dependencies = [
 name = "browser"
 version = "0.7.0"
 dependencies = [
+ "base64 0.22.1",
  "directories",
  "futures-util",
  "log",
@@ -1118,6 +1119,8 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "url",
+ "uuid",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -1246,6 +1249,7 @@ dependencies = [
  "webview",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "zbus 5.19.0",
  "zune-core 0.5.3",
  "zune-jpeg 0.5.15",
 ]
@@ -8745,6 +8749,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
+ "tower-layer",
+ "tower-service",
  "url",
 ]
 
@@ -9460,6 +9466,8 @@ dependencies = [
  "futures-util",
  "graph",
  "iana-time-zone",
+ "image",
+ "log",
  "percent-encoding",
  "regex",
  "scraper",

@@ -139,8 +139,9 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::SetMicSettings(settings)) if !s.audio_disabled => {
-            let device_ns_changed =
-                s.mic_settings.ml_noise_suppression() != settings.ml_noise_suppression();
+            let device_track_changed = s.mic_settings.ml_noise_suppression()
+                != settings.ml_noise_suppression()
+                || s.mic_settings.device_track_options() != settings.device_track_options();
             s.mic_settings = settings;
             if let Some(audio) = live.audio.as_ref() {
                 s.track = audio.device_track(s.mic_settings).clone();
@@ -159,7 +160,7 @@ pub(super) async fn on_command(
                     &s.local_video,
                     live.audio.as_ref(),
                 ),
-                device_ns_changed,
+                device_track_changed,
                 &mut s.software_audio,
                 s.mic_settings,
                 control,
@@ -419,6 +420,7 @@ pub(super) async fn on_command(
                     &s.current.peer,
                     &s.factory,
                     &mut s.local_video,
+                    &s.layout_plan,
                     s.direct_video_mid.as_deref(),
                 )
             {
@@ -549,6 +551,7 @@ pub(super) async fn on_command(
                     &s.current.peer,
                     &s.factory,
                     &mut s.local_video,
+                    &s.layout_plan,
                     s.direct_video_mid.as_deref(),
                 )
             {

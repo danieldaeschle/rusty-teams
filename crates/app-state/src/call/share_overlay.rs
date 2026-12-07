@@ -178,16 +178,11 @@ fn prioritized(model: &CallModel, tile: &Tile) -> bool {
 
 pub fn gallery_candidates(model: &CallModel) -> Vec<&Tile> {
     let mut tiles: Vec<&Tile> = model
-        .layout_tiles()
+        .layout_members()
         .into_iter()
         .filter(|tile| tile.state == TileState::Present)
         .collect();
-    tiles.sort_by_key(|tile| {
-        (
-            !prioritized(model, tile),
-            !(model.tile_speaking(tile) || model.is_recent_speaker(&tile.mri)),
-        )
-    });
+    tiles.sort_by_key(|tile| !prioritized(model, tile));
     tiles
 }
 
@@ -435,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn candidates_put_pinned_then_speakers_first() {
+    fn candidates_keep_pinned_first_and_ignore_speaking_order() {
         let mut model = CallModel::test();
         model.tiles = vec![
             present("8:a", "Ada"),
@@ -449,6 +444,6 @@ mod tests {
             .iter()
             .map(|tile| tile.name.as_str())
             .collect();
-        assert_eq!(names, ["Bo", "Cy", "Ada"]);
+        assert_eq!(names, ["Bo", "Ada", "Cy"]);
     }
 }

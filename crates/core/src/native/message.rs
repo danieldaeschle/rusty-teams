@@ -160,9 +160,9 @@ fn mentions(properties: &Value, texts: &std::collections::HashMap<String, String
                 let name = mention["displayName"].as_str().map(str::to_owned);
                 let identity = json!({"id": user_id(mri), "displayName": name});
                 let mentioned = match mention["mentionType"].as_str().unwrap_or("person") {
+                    kind @ ("channel" | "team") => json!({"conversation": {"id": mri, "displayName": name, "conversationIdentityType": kind}}),
                     _ if mri.starts_with("19:") => json!({"conversation": {"id": mri, "displayName": name, "conversationIdentityType": "chat"}}),
                     "tag" => json!({"tag": identity}),
-                    "channel" | "team" => json!({"conversation": identity}),
                     _ if mri.starts_with(BOT_PREFIX) => json!({"application": {"id": &mri[BOT_PREFIX.len()..], "displayName": name}}),
                     _ => json!({"user": identity}),
                 };
@@ -378,6 +378,30 @@ mod tests {
         assert!(record.edited_at.is_some());
         assert!(record.mentions_json.contains("\"user_id\":\"bob\""));
         assert_eq!(record.importance, store::MessageImportance::High);
+    }
+
+    #[test]
+    fn team_and_channel_mentions_keep_their_kind() {
+        let message = native(
+            "RichText/Html",
+            r#"<p><span itemtype="http://schema.skype.com/Mention" itemscope="" itemid="0">Team</span> <span itemtype="http://schema.skype.com/Mention" itemscope="" itemid="1">General</span></p>"#,
+            json!({
+                "mentions": r#"[{"itemid":0,"mri":"19:team@thread.tacv2","mentionType":"team","displayName":"Team"},{"itemid":1,"mri":"19:team@thread.tacv2","mentionType":"channel","displayName":"General"}]"#,
+            }),
+        );
+        let graph = graph_message(CHAT, &message).unwrap();
+        let record = message_record(CHAT, &graph).unwrap();
+        let kinds: Vec<_> = crate::stored::mentions(&record)
+            .iter()
+            .map(|mention| mention.group_kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                Some(crate::stored::GroupMentionKind::Team),
+                Some(crate::stored::GroupMentionKind::Channel)
+            ]
+        );
     }
 
     #[test]

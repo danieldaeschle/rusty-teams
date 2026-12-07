@@ -22,11 +22,19 @@ pub struct SdpSummary {
     pub lines: Vec<SdpLine>,
 }
 
+/// Seconds between two [`StatsSample`]s. The interval levels cover this span, and the
+/// call report names it.
+pub const STATS_SAMPLE_SECONDS: u32 = 2;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StatsSample {
     pub audio_in_packets: u64,
     pub audio_out_packets: u64,
+    /// RMS receive level (0..1) over the interval since the previous sample, of the
+    /// loudest inbound audio stream; the momentary level when the counters are missing.
     pub audio_in_level: f64,
+    /// RMS send level (0..1) over the interval since the previous sample, of the
+    /// loudest local audio source; the momentary level when the counters are missing.
     pub audio_out_level: f64,
     pub video: VideoReport,
     pub share_in_packets: u64,

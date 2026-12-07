@@ -52,6 +52,7 @@ struct Placed {
     handle: AnyWindowHandle,
     native: Option<NativeHandle>,
     rect: Option<ScreenRect>,
+    retry: Option<ScreenRect>,
     anchor: Option<NativeHandle>,
     visible: bool,
 }
@@ -61,7 +62,6 @@ impl Placed {
         if self.rect == Some(rect) {
             return;
         }
-        self.rect = Some(rect);
         let Some(native) = self.native else {
             return;
         };
@@ -70,6 +70,24 @@ impl Placed {
                 platform::place_rect(native, rect.left, rect.top, rect.width(), rect.height())
             }
             None => platform::place(native, rect.left, rect.top, rect.width(), rect.height()),
+        }
+        // A mixed-DPI monitor transition can resize the native window during SetWindowPos.
+        // Allow one correction per target, even if Windows permanently rounds its bounds.
+        #[cfg(windows)]
+        {
+            if self.retry != Some(rect)
+                && platform::window_rect(native).is_some_and(|actual| actual != rect)
+            {
+                self.retry = Some(rect);
+                self.rect = None;
+            } else {
+                self.retry = None;
+                self.rect = Some(rect);
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            self.rect = Some(rect);
         }
         // WM_SIZE arrives while the app is borrowed, so GPUI drops its own resize report.
         self.handle
@@ -449,24 +467,6 @@ impl CallWindows {
         }
     }
 
-    fn local_share(&self, cx: &App) -> Option<Option<ShareSource>> {
-        let model = &self.app.read(cx).call.as_ref()?.model;
-        let label = model.local_share.as_ref()?;
-        if let Some(source) = model
-            .share_sources
-            .iter()
-            .find(|source| &source.label() == label)
-            .cloned()
-        {
-            return Some(Some(source));
-        }
-        Some(model.share_kind.map(|kind| ShareSource {
-            id: 0,
-            kind,
-            title: label.clone(),
-        }))
-    }
-
     fn portal_picker(&self, cx: &App) -> bool {
         self.app
             .read(cx)
@@ -476,7 +476,13 @@ impl CallWindows {
     }
 
     fn sync_share(&mut self, refresh_geometry: bool, cx: &mut Context<Self>) {
-        let Some(source) = self.local_share(cx) else {
+        let Some(source) = self
+            .app
+            .read(cx)
+            .call
+            .as_ref()
+            .and_then(|call| call.model.local_share_source.clone())
+        else {
             self.end_share(cx);
             return;
         };
@@ -494,7 +500,8 @@ impl CallWindows {
         let Some(session) = self.share.as_mut() else {
             return;
         };
-        session.source = source;
+        refresh_geometry |= session.source.as_ref() != Some(&source);
+        session.source = Some(source);
         let shared_window = session
             .source
             .as_ref()
@@ -634,10 +641,35 @@ impl CallWindows {
         self.pop_out_opening = true;
         let controller = cx.entity();
         let app = self.app.clone();
+        let source_size = app
+            .read(cx)
+            .call
+            .as_ref()
+            .and_then(|call| {
+                call.pictures
+                    .live(&calling::VideoKey::Screen, Instant::now())
+            })
+            .map(|image| {
+                let pixels = image.size(0);
+                (pixels.width.0 as f32, pixels.height.0 as f32)
+            });
+        let limit = display_work_area(cx)
+            .map(|work| {
+                (
+                    POP_OUT_SIZE
+                        .0
+                        .min((work.right - work.left) as f32 / work.scale * 0.9),
+                    POP_OUT_SIZE
+                        .1
+                        .min((work.bottom - work.top) as f32 / work.scale * 0.9),
+                )
+            })
+            .unwrap_or(POP_OUT_SIZE);
+        let (width, height) = crate::call::contain_size(limit, source_size.unwrap_or((16., 9.)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(POP_OUT_SIZE.0), px(POP_OUT_SIZE.1)),
+                size(px(width), px(height)),
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
@@ -649,7 +681,9 @@ impl CallWindows {
         // open_window draws right away, and the view reads the app entity while rendering.
         cx.defer(move |cx| {
             let opened = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| SharePopOutView::new(app, window, cx))
+                cx.new(|cx| {
+                    SharePopOutView::new(app, source_size.is_none().then_some(limit), window, cx)
+                })
             });
             controller.update(cx, |this, _| {
                 this.pop_out_opening = false;
@@ -826,6 +860,7 @@ impl CallWindows {
                     handle,
                     native,
                     rect: None,
+                    retry: None,
                     anchor: None,
                     visible: true,
                 }

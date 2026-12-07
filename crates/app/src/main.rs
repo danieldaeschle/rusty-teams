@@ -21,11 +21,15 @@ mod linux_install;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
 mod linux_update;
+#[cfg(any(target_os = "macos", test))]
+mod mac_terminate;
 mod main_window;
 pub mod notify;
 mod quit;
 mod settings;
+mod sign_out;
 mod views;
+mod window_placement;
 
 pub use state::*;
 
@@ -33,7 +37,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use directories::ProjectDirs;
 use gpui_kit::*;
 use store::Store;
 
@@ -60,6 +63,7 @@ const DEMO_WEBVIEW_FOLDER: &str = "rusty-teams-demo-WebView2";
 #[derive(Default)]
 struct Arguments {
     demo: bool,
+    account: Option<String>,
     read_only: bool,
     database: Option<PathBuf>,
     endpoint: Option<String>,
@@ -74,12 +78,23 @@ struct Arguments {
     refused_org: Option<String>,
 }
 
-fn parse_arguments() -> Arguments {
+fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments, String> {
     let mut arguments = Arguments::default();
-    let mut input = std::env::args().skip(1);
+    let mut input = input.into_iter();
     while let Some(flag) = input.next() {
+        if let Some(name) = flag
+            .strip_prefix(store::account::ACCOUNT_FLAG)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            arguments.account = Some(name.to_owned());
+            continue;
+        }
         match flag.as_str() {
             "--demo" => arguments.demo = true,
+            store::account::ACCOUNT_FLAG => {
+                arguments.account = Some(input.next().unwrap_or_default())
+            }
+            diagnostics::DEBUG_LOG_FLAG => {}
             "--read-only" => arguments.read_only = true,
             "--switcher" => {
                 arguments.switcher_query.get_or_insert_with(String::new);
@@ -121,16 +136,16 @@ fn parse_arguments() -> Arguments {
                     .and_then(|value| value.parse().ok())
                     .map(OpenTarget::Channel)
             }
-            _ => {}
+            _ => return Err(format!("unknown argument {flag:?}")),
         }
     }
-    arguments
+    Ok(arguments)
 }
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 fn data_path(name: &str) -> PathBuf {
-    ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
@@ -139,6 +154,7 @@ fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
     #[cfg(windows)] sign_in_title: String,
+    #[cfg(not(windows))] store: &Arc<Store>,
 ) -> Arc<dyn session::Transport> {
     #[cfg(windows)]
     if endpoint.is_none() {
@@ -159,21 +175,27 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return linux_browser::start(session::DEFAULT_ENDPOINT);
+        return linux_browser::start(store.clone());
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
     ))
 }
 
-fn main_window_options(cx: &App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
+fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
+    let min_size = size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT));
     let mut options = views::title_bar::window_options();
-    options.window_bounds = Some(WindowBounds::Windowed(bounds));
-    options.window_min_size = Some(size(px(WINDOW_MIN_WIDTH), px(WINDOW_MIN_HEIGHT)));
-    options.app_id = Some(LINUX_APP_ID.to_owned());
+    window_placement::apply_main_window_placement(
+        &mut options,
+        store,
+        size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
+        min_size,
+        cx,
+    );
+    options.window_min_size = Some(min_size);
+    options.app_id = Some(::store::account::scoped(LINUX_APP_ID).into_owned());
     if let Some(titlebar) = options.titlebar.as_mut() {
-        titlebar.title = Some(APP_NAME.into());
+        titlebar.title = Some(app_base::app_name().into());
     }
     options
 }
@@ -192,6 +214,19 @@ fn open_store(path: &std::path::Path) -> Store {
 }
 
 fn main() {
+    let arguments = match parse_arguments(std::env::args().skip(1)) {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(account) = &arguments.account
+        && let Err(error) = store::account::select(account)
+    {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())
@@ -217,7 +252,7 @@ fn main() {
     store::report_slow_locks_to(|message| diagnostics::record(message));
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
-    let arguments = parse_arguments();
+    let mut sign_out_notice = None;
     if !arguments.demo && arguments.database.is_none() {
         let relaunch_value = std::env::var(updater::RELAUNCH_ENV).ok();
         if let Some(value) = &relaunch_value {
@@ -229,11 +264,19 @@ fn main() {
             .as_ref()
             .map(RemoteCommand::encode)
             .unwrap_or_default();
-        if single_instance::claim(SINGLE_INSTANCE_NAME, relaunched, &command)
-            == single_instance::Claim::Forwarded
+        if single_instance::claim(
+            &store::account::scoped(SINGLE_INSTANCE_NAME),
+            relaunched,
+            &command,
+        ) == single_instance::Claim::Forwarded
         {
             return;
         }
+        #[cfg(windows)]
+        let webview_folder = Some(data_path(WEBVIEW_FOLDER));
+        #[cfg(not(windows))]
+        let webview_folder: Option<PathBuf> = None;
+        sign_out_notice = sign_out::finish_pending(webview_folder.as_deref());
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
@@ -244,7 +287,9 @@ fn main() {
     };
     #[cfg(windows)]
     if arguments.demo {
-        inline_video::configure(std::env::temp_dir().join(DEMO_WEBVIEW_FOLDER));
+        inline_video::configure(
+            std::env::temp_dir().join(&*store::account::scoped(DEMO_WEBVIEW_FOLDER)),
+        );
     }
     let orgs = if arguments.demo {
         app_base::orgs::Orgs::default()
@@ -282,7 +327,7 @@ fn main() {
     #[cfg(windows)]
     let sign_in_title = format!(
         "{} - {}",
-        app_base::APP_NAME,
+        app_base::app_name(),
         app_base::ui_locale::tr("auth.sign_in")
     );
     let user_input = user_activity::UserInput::new();
@@ -307,7 +352,11 @@ fn main() {
             sign_in_title.clone(),
         );
         #[cfg(not(windows))]
-        let transport = transport(arguments.endpoint.as_deref(), arguments.database.as_deref());
+        let transport = transport(
+            arguments.endpoint.as_deref(),
+            arguments.database.as_deref(),
+            &store,
+        );
         let activity = user_activity::track(user_input.clone());
         let guest_tenant = orgs.active_guest().map(|org| org.id.clone());
         let mut backend_events = backend::start(
@@ -342,11 +391,21 @@ fn main() {
         cx.spawn(async |cx| cx.update(main_window::show)).detach();
     });
 
+    // The Dock menu's Quit, a `quit` Apple Event and log out ask or hang up like Cmd+Q.
+    #[cfg(target_os = "macos")]
+    mac_terminate::install();
+
     application
         .with_assets(app_base::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            cx.on_app_quit(|_| {
+            cx.on_app_quit(|cx| {
+                // The process ends after this: a call report still waiting for its
+                // diagnostics or for the writer task is written now, or it is lost.
+                if let Some(state) = cx.try_global::<crate::app_state::AppHandle>() {
+                    let state = state.0.clone();
+                    state.update(cx, |state, _| state.write_call_reports_on_quit());
+                }
                 // On macOS `run` never returns (NSApp terminates the process), so the
                 // cleanup after it never runs. Stop the managed Chrome here instead.
                 #[cfg(target_os = "macos")]
@@ -369,7 +428,14 @@ fn main() {
                 state.refused_org = arguments.refused_org.clone();
                 state
             });
+            if let Some(key) = sign_out_notice {
+                state.update(cx, |state, cx| {
+                    state.raise_notice(app_base::ui_locale::tr(key), None, cx)
+                });
+            }
             views::shell::install_globals(&state, user_input, cx);
+            #[cfg(target_os = "macos")]
+            mac_terminate::attach(&state, cx);
             #[cfg(target_os = "macos")]
             app_menu::install(state.clone(), cx);
             agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
@@ -417,10 +483,14 @@ fn main() {
                 move |cx| {
                     let (open_target, startup) = first_open.take().unwrap_or_default();
                     let state = state.clone();
-                    let opened =
-                        gpui_kit::open_window(main_window_options(cx), cx, move |window, cx| {
-                            cx.new(|cx| AppShell::new(state, open_target, startup, window, cx))
-                        });
+                    let store = state.read(cx).store.clone();
+                    let options = main_window_options(&store, cx);
+                    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+                        cx.new(|cx| {
+                            window_placement::track_main_window(store, window, cx);
+                            AppShell::new(state, open_target, startup, window, cx)
+                        })
+                    });
                     match opened {
                         Ok((handle, _)) => Some(handle.into()),
                         Err(error) => {
@@ -461,4 +531,88 @@ fn main() {
     linux_browser::stop();
     #[cfg(windows)]
     updater::exit_now();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ADMIT_ALL_FLAG, Arguments, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
+        autostart, diagnostics, parse_arguments,
+    };
+
+    fn parse(input: &[&str]) -> Result<Arguments, String> {
+        parse_arguments(input.iter().map(|argument| argument.to_string()))
+    }
+
+    #[test]
+    fn the_account_is_read_with_a_space_or_an_equals_sign() {
+        for input in [["--account", "work"].as_slice(), &["--account=work"]] {
+            let arguments = parse(input).expect("parsed");
+            assert_eq!(arguments.account.as_deref(), Some("work"), "{input:?}");
+        }
+        assert_eq!(
+            parse(&["--account"]).expect("parsed").account.as_deref(),
+            Some("")
+        );
+    }
+
+    #[test]
+    fn unknown_arguments_are_rejected() {
+        for (input, rejected) in [
+            (["--acount", "work"].as_slice(), "--acount"),
+            (&["--demo --account work"], "--demo --account work"),
+            (&["--demo", "work"], "work"),
+            (&["-d"], "-d"),
+            (&["--account-work"], "--account-work"),
+            (&["msteams:/l/chat/0/0"], "msteams:/l/chat/0/0"),
+        ] {
+            assert_eq!(
+                parse(input).err(),
+                Some(format!("unknown argument {rejected:?}")),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_flag_the_app_passes_itself_is_accepted() {
+        let input = [
+            "--demo",
+            "--account",
+            "work",
+            "--read-only",
+            "--switcher",
+            "--query",
+            "text",
+            "--type",
+            "text",
+            "--reply-last",
+            "--channels-tab",
+            autostart::AUTOSTART_FLAG,
+            diagnostics::DEBUG_LOG_FLAG,
+            "--demo-sync",
+            "2.5",
+            JOIN_FLAG,
+            "https://teams.microsoft.com/l/meetup-join/x",
+            HANG_UP_FLAG,
+            ADMIT_ALL_FLAG,
+            UNMUTE_FLAG,
+            CALL_FLAG,
+            "echo",
+            "--database",
+            "/tmp/cache.db",
+            "--endpoint",
+            "http://127.0.0.1:9222",
+            "--open",
+            "1",
+            app_base::orgs::OPEN_CONVERSATION_FLAG,
+            "19:x@thread.v2",
+            "--open-channel",
+            "1",
+        ];
+        let arguments = parse(&input).expect("parsed");
+        assert!(arguments.demo && arguments.read_only && arguments.autostart);
+        assert_eq!(arguments.remote_command, Some(RemoteCommand::EchoCall));
+        assert!(parse(&[]).is_ok());
+    }
 }

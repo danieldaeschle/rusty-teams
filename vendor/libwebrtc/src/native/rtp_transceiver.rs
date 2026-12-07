@@ -71,7 +71,8 @@ impl RtpTransceiver {
     }
 
     pub fn current_direction(&self) -> Option<RtpTransceiverDirection> {
-        self.sys_handle.current_direction().ok().map(Into::into)
+        let direction = self.sys_handle.current_direction();
+        direction.has_value.then(|| direction.value.into())
     }
 
     pub fn direction(&self) -> RtpTransceiverDirection {

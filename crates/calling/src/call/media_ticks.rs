@@ -5,6 +5,10 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+const LOCAL_PUBLISH_STOP_TIMEOUT: Duration = Duration::from_secs(1);
+// Direct calls may spend five seconds gathering ICE candidates before the signaling POST.
+const ICE_RESTART_OFFER_LIMIT: Duration = Duration::from_secs(7);
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_stats(
     s: &mut DriveState,
@@ -134,8 +138,12 @@ pub(super) async fn on_stats(
         control.send(CallUpdate::Sample(StatsSample {
             audio_in_packets: snapshot.inbound_packets,
             audio_out_packets: snapshot.outbound_packets,
-            audio_in_level: snapshot.audio_level,
-            audio_out_level: snapshot.local_level,
+            audio_in_level: s
+                .in_level
+                .level(&snapshot.inbound_energy, snapshot.audio_level),
+            audio_out_level: s
+                .out_level
+                .level(&snapshot.local_energy, snapshot.local_level),
             video: VideoReport {
                 frames_received: live.video_counters.received.load(Ordering::Relaxed),
                 frames_published: live.video_counters.published.load(Ordering::Relaxed),
@@ -474,6 +482,16 @@ pub(super) async fn on_glare(
     report: &mut CallReport,
 ) -> Result<DriveStep> {
     let resend = s.glare_resend.take();
+    if resend
+        .as_ref()
+        .is_some_and(|offer| offer.change == Change::IceRestart)
+    {
+        // Only retry glare on the failed leg, within its original recovery window.
+        if s.restart_attempted && s.reconnect_deadline.is_some() {
+            s.restart_requested = true;
+        }
+        return Ok(DriveStep::Stay);
+    }
     if let Some(resend) = resend
         .as_ref()
         .filter(|_| s.same_peer.is_some() || s.next.is_some())
@@ -483,7 +501,7 @@ pub(super) async fn on_glare(
     } else if let Some(resend) = resend.as_ref().filter(|resend| {
         s.layout == Layout::OneToOne
             && s.negotiator.path() == MediaPath::Mixer
-            && !matches!(resend.change, Change::Hold(_))
+            && matches!(resend.change, Change::Camera(_) | Change::Share(_))
     }) {
         if s.negotiator.begin_conference_upgrade() {
             let pending = escalate(
@@ -651,4 +669,126 @@ pub(super) async fn on_keep_alive(
     });
 
     Ok(DriveStep::Stay)
+}
+
+pub(super) async fn restart_ice(
+    s: &mut DriveState,
+    state: &mut CallState,
+    control: &mut CallControl,
+    timeline: &Timeline,
+) -> DriveStep {
+    s.restart_requested = false;
+    s.restart_attempted = true;
+    s.current.gathered.restart(&s.current.peer);
+    timeline.record(
+        "ICE restart",
+        "requesting a new transport on the current media leg",
+    );
+    let restart = offer_same_peer(
+        &s.current.peer,
+        &s.current.gathered,
+        s.local_video.share_mid(),
+        &s.layout_plan,
+        s.layout,
+        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+        s.local_hold,
+        s.local_video.camera_on(),
+        s.local_video.sharing(),
+        &s.remote,
+        &s.links,
+        &s.media_leg_id,
+        &s.media_links,
+        &mut s.negotiator,
+    );
+    let deadline = s
+        .reconnect_deadline
+        .expect("reconnecting call has a deadline");
+    let offer_deadline = deadline.min(Instant::now() + ICE_RESTART_OFFER_LIMIT);
+    match control
+        .until_hangup(tokio::time::timeout_at(offer_deadline, restart))
+        .await
+    {
+        Err(_) => {
+            timeline.record("ICE restart", "cancelled by hangup");
+            advance(state, CallSignal::LocalLeave, control);
+            if tokio::time::timeout(
+                LOCAL_PUBLISH_STOP_TIMEOUT,
+                stop_local_publish(
+                    &mut s.local_video,
+                    &s.remote,
+                    &s.media_links,
+                    &mut s.media_description_request,
+                    control,
+                    timeline,
+                ),
+            )
+            .await
+            .is_err()
+            {
+                timeline.record(
+                    "updateMediaDescriptions",
+                    "publish-off timed out; leaving anyway",
+                );
+            }
+            return DriveStep::Stop;
+        }
+        Ok(Err(_)) if Instant::now() >= deadline => {
+            advance(state, CallSignal::ReconnectTimedOut, control);
+            return DriveStep::Stop;
+        }
+        Ok(Err(_)) => {
+            discard_restart_offer(&s.current.peer, &mut s.negotiator).await;
+            timeline.record(
+                "ICE restart offer timed out",
+                "waiting for transport recovery",
+            );
+        }
+        Ok(Ok(Ok((browser_offer, signaled, reply_tags)))) => {
+            s.same_peer = Some(SamePeerOffer {
+                browser_offer,
+                signaled,
+                change: Change::IceRestart,
+                reply_tags,
+            });
+            s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
+            s.same_peer_grace_until = None;
+        }
+        Ok(Ok(Err(error))) => timeline.record("ICE restart offer failed", error.to_string()),
+    }
+    DriveStep::Stay
+}
+
+async fn discard_restart_offer(peer: &PeerConnection, negotiator: &mut MediaNegotiator) {
+    negotiator.same_peer_offer_failed();
+    if peer.signaling_state() == SignalingState::HaveLocalOffer {
+        rollback_offer(peer).await;
+    }
+}
+
+#[cfg(test)]
+mod restart_timeout_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_timed_out_restart_releases_the_peer_for_another_offer() {
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let mut negotiator = MediaNegotiator::default();
+        assert!(negotiator.begin_same_peer_offer());
+        let _channel = peer
+            .create_data_channel("synthetic", DataChannelInit::default())
+            .unwrap();
+        let offer = peer.create_offer(OfferOptions::default()).await.unwrap();
+        peer.set_local_description(offer).await.unwrap();
+        assert_eq!(peer.signaling_state(), SignalingState::HaveLocalOffer);
+
+        discard_restart_offer(&peer, &mut negotiator).await;
+
+        assert_eq!(peer.signaling_state(), SignalingState::Stable);
+        assert_eq!(negotiator.on_media_answer(), MediaAction::Ignore);
+        assert!(negotiator.begin_same_peer_offer());
+        peer.close();
+    }
 }

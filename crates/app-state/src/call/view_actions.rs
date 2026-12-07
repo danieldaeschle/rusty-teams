@@ -274,7 +274,7 @@ impl AppState {
         let Some(call) = self.call.as_ref() else {
             return;
         };
-        if call.model.local_share.is_some() {
+        if call.model.local_share_source.is_some() {
             self.stop_call_share(cx);
             return;
         }

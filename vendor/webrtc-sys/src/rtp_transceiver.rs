@@ -24,6 +24,12 @@ pub mod ffi {
         pub send_encodings: Vec<RtpEncodingParameters>,
     }
 
+    #[derive(Debug)]
+    pub struct OptionalRtpTransceiverDirection {
+        pub has_value: bool,
+        pub value: RtpTransceiverDirection,
+    }
+
     extern "C++" {
         include!("livekit/webrtc.h");
         include!("livekit/rtp_parameters.h");
@@ -54,8 +60,8 @@ pub mod ffi {
         fn stopping(self: &RtpTransceiver) -> bool;
         fn direction(self: &RtpTransceiver) -> RtpTransceiverDirection;
         fn set_direction(self: &RtpTransceiver, direction: RtpTransceiverDirection) -> Result<()>;
-        fn current_direction(self: &RtpTransceiver) -> Result<RtpTransceiverDirection>;
-        fn fired_direction(self: &RtpTransceiver) -> Result<RtpTransceiverDirection>;
+        fn current_direction(self: &RtpTransceiver) -> OptionalRtpTransceiverDirection;
+        fn fired_direction(self: &RtpTransceiver) -> OptionalRtpTransceiverDirection;
         fn stop_standard(self: &RtpTransceiver) -> Result<()>;
         fn set_codec_preferences(
             self: &RtpTransceiver,

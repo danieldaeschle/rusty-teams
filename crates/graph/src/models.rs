@@ -50,6 +50,8 @@ impl Member {
 pub struct Identity {
     pub id: Option<String>,
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub conversation_identity_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Default)]
@@ -77,6 +79,16 @@ impl Sender {
 
     pub fn is_group(&self) -> bool {
         self.tag.is_some() || self.conversation.is_some()
+    }
+
+    /// "tag", or the conversation type of a group mention: "channel", "team" or "chat".
+    pub fn group_kind(&self) -> Option<&str> {
+        if self.tag.is_some() {
+            return Some("tag");
+        }
+        self.conversation
+            .as_ref()
+            .and_then(|conversation| conversation.conversation_identity_type.as_deref())
     }
 
     pub fn user_id(&self) -> Option<&str> {
@@ -177,6 +189,12 @@ pub struct Chat {
     pub viewpoint: Option<ChatViewpoint>,
     #[serde(default)]
     pub online_meeting_info: Option<OnlineMeetingInfo>,
+    /// The group chat's own picture (an AMS view), from the chat service; Graph has no chat photos.
+    #[serde(default)]
+    pub picture_url: Option<String>,
+    /// Whether the source says if the chat has a picture: `false` keeps the one stored before.
+    #[serde(default)]
+    pub picture_known: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

@@ -498,6 +498,60 @@ async fn channel_posts_and_replies_can_be_reacted_edited_and_deleted() {
     assert!(engine.set_reaction("unknown", "m1", "like").await.is_err());
 }
 #[tokio::test]
+async fn editing_a_post_keeps_or_replaces_its_subject() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let mut root = engine
+        .open_conversation(CHANNEL)
+        .unwrap()
+        .into_iter()
+        .find(|record| record.message_id == "m0030")
+        .unwrap();
+    root.subject = Some("Release plan".to_owned());
+    engine.store().upsert_messages(&[root.clone()]).unwrap();
+
+    engine.edit_message(CHANNEL, "m0030", "body").await.unwrap();
+    engine.store().upsert_messages(&[root.clone()]).unwrap();
+    engine
+        .edit_post_html(CHANNEL, "m0030", "<p>body</p>", &[], Some(" New plan "))
+        .await
+        .unwrap();
+    engine.store().upsert_messages(&[root.clone()]).unwrap();
+    engine
+        .edit_post_html(CHANNEL, "m0030", "<p>body</p>", &[], Some(""))
+        .await
+        .unwrap();
+    let cleared = engine
+        .store()
+        .messages_by_id(CHANNEL, &["m0030".to_owned()])
+        .unwrap()
+        .remove("m0030")
+        .unwrap();
+    assert_eq!(cleared.subject, None);
+    let reply_id = engine
+        .open_conversation(CHANNEL)
+        .unwrap()
+        .into_iter()
+        .find(|record| record.reply_to_id.is_some())
+        .unwrap()
+        .message_id;
+    engine
+        .edit_post_html(CHANNEL, &reply_id, "<p>body</p>", &[], Some(""))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        *fake.subjects_sent.lock().unwrap(),
+        [
+            Some("Release plan".to_owned()),
+            Some("New plan".to_owned()),
+            Some(String::new()),
+            None,
+        ]
+    );
+}
+#[tokio::test]
 async fn channel_messages_of_mine_are_editable_and_deletable() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
@@ -1331,7 +1385,7 @@ async fn marking_an_own_note_unread_sets_the_chatsvc_bookmark_and_reading_clears
     );
 }
 #[tokio::test]
-async fn marking_the_notes_chat_read_takes_the_tenant_from_another_chat() {
+async fn marking_the_notes_chat_read_writes_its_read_horizon() {
     let fake = Arc::new(Fake::default());
     *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
     list_notes_chat(&fake, 20);
@@ -1347,12 +1401,6 @@ async fn marking_the_notes_chat_read_takes_the_tenant_from_another_chat() {
             .iter()
             .any(|call| call.starts_with(&format!("read horizon {NOTES_CHAT_ID} "))),
         "{calls:?}"
-    );
-    let member_requests = fake.member_requests.lock().unwrap();
-    assert!(
-        !member_requests
-            .iter()
-            .any(|chat_id| chat_id == NOTES_CHAT_ID)
     );
 }
 #[tokio::test]
@@ -1419,6 +1467,27 @@ async fn a_quoted_chat_reply_is_written_through_chatsvc_in_the_teams_shape() {
             .iter()
             .any(|call| call.starts_with("quote_reply"))
     );
+}
+#[tokio::test]
+async fn a_reply_to_an_image_only_message_keeps_its_quote() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(vec![message(
+        1,
+        1,
+        r#"<p><img src="https://graph.microsoft.com/v1.0/chats/x/messages/1/hostedContents/aWQ9/$value" alt="image"></p>"#,
+    )]);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .reply_to_with_extras(CHAT, "m0001", "<p>^</p>", &[], &MessageExtras::default())
+        .await
+        .unwrap();
+    let (_, html, _, properties) = fake.chatsvc_posts.lock().unwrap().last().cloned().unwrap();
+    assert!(
+        html.contains("<p itemprop=\"preview\">\u{1F4F7}</p></blockquote><p>^</p>"),
+        "{html}"
+    );
+    assert!(properties["qtdMsgs"].as_str().unwrap().contains("m0001"));
 }
 #[tokio::test]
 async fn a_quoted_chat_reply_with_an_image_goes_through_chatsvc() {

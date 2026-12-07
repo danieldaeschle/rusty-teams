@@ -10,7 +10,7 @@ use tokio::time::interval;
 
 use crate::audio::{ClipGenerator, FRAME_SAMPLES, SAMPLE_RATE, SineGenerator};
 use crate::devices::{self, DeviceChoice};
-use crate::mic_processing::{MicSettings, NoiseSuppression};
+use crate::mic_processing::{DeviceTrackOptions, MicSettings};
 
 const TONE_AMPLITUDE: f32 = 0.3;
 const SOURCE_QUEUE_MS: u32 = 100;
@@ -45,7 +45,9 @@ impl AudioMode {
 pub struct AudioSetup {
     factory: PeerConnectionFactory,
     pub track: RtcAudioTrack,
-    pub track_with_ns: Option<RtcAudioTrack>,
+    /// One platform device track per distinct set of WebRTC options; the call swaps between
+    /// them when the mic switches change.
+    device_tracks: Vec<(DeviceTrackOptions, RtcAudioTrack)>,
     pub listen_only: bool,
     platform_acquired: bool,
     pub adm_state: String,
@@ -94,17 +96,38 @@ impl AudioSetup {
             }
         }
         if has_input {
-            // Windows Auto disables built-in WebRTC NS so DeepFilterNet runs alone on 48 kHz mics
-            // (with single-stage WebRTC NS fallback inside the capture hook for 16 kHz / warm-up).
-            // Linux and macOS keep WebRTC NS on that track, then DeepFilterNet, as before.
-            // Low mode switches to `track_with_ns` with built-in WebRTC NS enabled and hook off.
-            let track =
-                factory.create_device_audio_track_with_options("microphone", !cfg!(windows));
-            let track_with_ns = Some(factory.create_device_audio_track("microphone-ns"));
+            // One device track per distinct WebRTC option set from `device_track_option_sets`:
+            // four on Linux and macOS, two on Windows. The track for the default settings starts
+            // outgoing. WebRTC AGC follows the auto gain switch on every OS. With noise suppression
+            // on, Linux and macOS keep WebRTC NS on the track and add the DeepFilterNet capture hook;
+            // Windows leaves WebRTC NS off so DeepFilterNet runs alone on 48 kHz mics (with WebRTC NS
+            // fallback inside the capture hook for 16 kHz input, warm-up and overload).
+            let device_tracks: Vec<(DeviceTrackOptions, RtcAudioTrack)> =
+                device_track_option_sets()
+                    .into_iter()
+                    .map(|options| {
+                        let label = format!(
+                            "microphone-ns{}-agc{}",
+                            u8::from(options.noise_suppression),
+                            u8::from(options.auto_gain_control)
+                        );
+                        let track = factory.create_device_audio_track_with_options(
+                            &label,
+                            options.noise_suppression,
+                            options.auto_gain_control,
+                        );
+                        (options, track)
+                    })
+                    .collect();
+            let track = device_tracks
+                .iter()
+                .find(|(options, _)| *options == MicSettings::default().device_track_options())
+                .map(|(_, track)| track.clone())
+                .expect("the default options are in the set");
             return AudioSetup {
                 factory: factory.clone(),
                 track,
-                track_with_ns,
+                device_tracks,
                 listen_only: false,
                 platform_acquired,
                 adm_state,
@@ -136,7 +159,7 @@ impl AudioSetup {
         AudioSetup {
             factory: factory.clone(),
             track,
-            track_with_ns: None,
+            device_tracks: Vec::new(),
             listen_only: mode == AudioMode::Platform,
             platform_acquired,
             adm_state,
@@ -145,17 +168,16 @@ impl AudioSetup {
     }
 
     pub fn device_track(&self, settings: MicSettings) -> &RtcAudioTrack {
-        if classical_noise_track(settings)
-            && let Some(track) = &self.track_with_ns
-        {
-            return track;
-        }
-        &self.track
+        let wanted = settings.device_track_options();
+        self.device_tracks
+            .iter()
+            .find(|(options, _)| *options == wanted)
+            .map_or(&self.track, |(_, track)| track)
     }
 
     pub fn set_device_tracks_enabled(&self, enabled: bool) {
         self.track.set_enabled(enabled);
-        if let Some(track) = &self.track_with_ns {
+        for (_, track) in &self.device_tracks {
             track.set_enabled(enabled);
         }
     }
@@ -177,13 +199,28 @@ impl AudioSetup {
     }
 }
 
+/// Every option set the mic switches can ask for, without duplicates (Windows has two).
+pub(crate) fn device_track_option_sets() -> Vec<DeviceTrackOptions> {
+    let mut sets = Vec::new();
+    for noise_suppression in [true, false] {
+        for auto_gain in [true, false] {
+            let options = MicSettings {
+                noise_suppression,
+                auto_gain,
+                ..MicSettings::default()
+            }
+            .device_track_options();
+            if !sets.contains(&options) {
+                sets.push(options);
+            }
+        }
+    }
+    sets
+}
+
 enum FrameGenerator {
     Sine(SineGenerator),
     Clip(ClipGenerator),
-}
-
-pub(crate) fn classical_noise_track(settings: MicSettings) -> bool {
-    settings.noise_suppression == NoiseSuppression::Low && !settings.music_mode
 }
 
 impl FrameGenerator {
@@ -229,16 +266,19 @@ mod tests {
     }
 
     #[test]
-    fn only_low_uses_the_classical_noise_track() {
-        use crate::mic_processing::{MicSettings, NoiseSuppression};
-        let mut settings = MicSettings::default();
-        assert!(!classical_noise_track(settings));
-        settings.noise_suppression = NoiseSuppression::Low;
-        assert!(classical_noise_track(settings));
-        settings.noise_suppression = NoiseSuppression::Off;
-        assert!(!classical_noise_track(settings));
-        settings.noise_suppression = NoiseSuppression::Low;
-        settings.music_mode = true;
-        assert!(!classical_noise_track(settings));
+    fn one_device_track_exists_per_distinct_option_set() {
+        let options = device_track_option_sets();
+        let expected = if cfg!(windows) { 2 } else { 4 };
+        assert_eq!(options.len(), expected);
+        for auto_gain in [false, true] {
+            for noise_suppression in [false, true] {
+                let settings = MicSettings {
+                    auto_gain,
+                    noise_suppression,
+                    ..MicSettings::default()
+                };
+                assert!(options.contains(&settings.device_track_options()));
+            }
+        }
     }
 }

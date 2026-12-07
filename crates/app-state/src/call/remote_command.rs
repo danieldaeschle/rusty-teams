@@ -165,7 +165,7 @@ impl AppState {
             "input": format!("{:?}", model.input),
             "hold": format!("{:?}", model.hold),
             "cameraOn": model.camera_on,
-            "localShare": model.local_share,
+            "localShare": model.local_share_source.as_ref().map(|source| source.label()),
             "screenSharer": model.screen_sharer,
             "shareSources": model.share_sources.len(),
             "tiles": model.tiles.len(),

@@ -160,10 +160,10 @@ fn timezone_name() -> String {
         .unwrap_or_else(|| format!("{}", chrono::Local::now().offset()))
 }
 
-/// OS local application data root for `ms-teams-linux` (legacy product directory name).
+/// OS local application data root for `ms-teams-linux` (legacy product directory name),
+/// or `ms-teams-linux-<account>` for a named account.
 pub fn local_data_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)
-        .map(|directories| directories.data_local_dir().to_path_buf())
+    store::account::project_dirs().map(|directories| directories.data_local_dir().to_path_buf())
 }
 
 pub fn diagnostics_log_path() -> Option<PathBuf> {
