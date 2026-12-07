@@ -628,7 +628,7 @@ mod keys {
         entry: &crate::agent_api::ProposalEntry,
     ) -> Vec<(String, Vec<u8>)> {
         let composer = typist.composer.clone();
-        let mentions = crate::views::proposal_card::outgoing_for(entry, None).mentions;
+        let mentions = crate::views::proposal_card::mentions(entry);
         let pictures = crate::views::proposal_card::picture_files(entry);
         let loaded = pictures.clone();
         let text = entry.proposal.text.clone();
@@ -718,13 +718,17 @@ mod keys {
     }
 
     #[gpui_kit::test]
-    fn proposal_images_join_the_tray_and_big_ones_become_uploads(cx: &mut TestAppContext) {
+    fn proposal_images_join_the_tray_and_big_ones_become_uploads_in_a_channel(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::attachment_tray::tests::add_channel;
         use crate::views::proposal_card::{sample_entry, sample_png};
 
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
         typist.act(|_, cx| {
-            composer.update(cx, |composer, _| {
+            composer.update(cx, |composer, cx| {
+                add_channel(&composer.app.read(cx).store, "c1");
                 composer.conversation_id = Some("c1".to_owned());
                 composer.tray.add_pending(&["kept.pdf".to_owned()]);
             });
@@ -2107,7 +2111,10 @@ two https://c.d"
             let composer = composer.read(cx);
             assert_eq!(composer.tray.items().len(), 1);
             assert_eq!(composer.tray.items()[0].name, "dot.png");
-            assert!(!composer.files_allowed());
+            assert_eq!(
+                composer.destination(cx),
+                crate::views::attachment_tray::Destination::NewChat
+            );
         });
     }
 

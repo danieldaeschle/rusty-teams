@@ -7,6 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use store::Store;
 use teams_core::{FileKind, FileReference, UploadedFile};
 
 use super::attachments::{file_badge, kind_description};
@@ -18,8 +19,11 @@ use crate::remote_image::{RemoteImage, image_source};
 use crate::theme;
 
 pub const MAX_ATTACHMENTS: usize = 10;
-pub const INLINE_IMAGE_MAX_BYTES: u64 = 1024 * 1024;
-pub const INLINE_TOTAL_MAX_BYTES: u64 = 5 * 512 * 1024;
+/// Teams on the web keeps a pasted image inline in a chat up to 20 MiB; larger GIFs go to the file well.
+pub const CHAT_INLINE_IMAGE_MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// A channel message carries all its images in one Graph request of about 4 MB.
+pub const CHANNEL_INLINE_IMAGE_MAX_BYTES: u64 = 1024 * 1024;
+pub const CHANNEL_INLINE_TOTAL_MAX_BYTES: u64 = 5 * 512 * 1024;
 pub const MAX_FILE_BYTES: u64 = 250 * 1024 * 1024;
 pub const FILES_LATER_NOTICE: &str = "Files can be added once the chat exists.";
 pub const NOT_SHARED_NOTICE: &str =
@@ -42,13 +46,46 @@ pub enum Classification {
     File { sent_as_file: bool },
 }
 
+/// Where the message goes decides whether files are allowed and how large an inline image may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    /// A chat that does not exist yet: files wait until it does.
+    NewChat,
+    /// Each image uploads to AMS on its own.
+    Chat,
+    Channel,
+}
+
+impl Destination {
+    pub fn of(conversation_id: Option<&str>, store: &Store) -> Self {
+        match conversation_id.filter(|id| !id.is_empty()) {
+            None => Self::NewChat,
+            Some(id) if store.channel(id).ok().flatten().is_some() => Self::Channel,
+            Some(_) => Self::Chat,
+        }
+    }
+
+    fn fits_inline(self, size: u64, inline_used: u64) -> bool {
+        match self {
+            Self::NewChat | Self::Chat => size <= CHAT_INLINE_IMAGE_MAX_BYTES,
+            Self::Channel => {
+                size <= CHANNEL_INLINE_IMAGE_MAX_BYTES
+                    && inline_used + size <= CHANNEL_INLINE_TOTAL_MAX_BYTES
+            }
+        }
+    }
+}
+
 /// `inline_used` is the raw bytes of the images already inline in the tray.
-pub fn classify(name: &str, bytes: &[u8], inline_used: u64) -> Classification {
+pub fn classify(
+    name: &str,
+    bytes: &[u8],
+    inline_used: u64,
+    destination: Destination,
+) -> Classification {
     let size = bytes.len() as u64;
     match sniff_inline_format(bytes) {
-        Some(format)
-            if size <= INLINE_IMAGE_MAX_BYTES && inline_used + size <= INLINE_TOTAL_MAX_BYTES =>
-        {
+        Some(format) if destination.fits_inline(size, inline_used) => {
             Classification::Inline(format)
         }
         Some(_) => Classification::File { sent_as_file: true },
@@ -343,7 +380,7 @@ impl AttachmentTray {
         &mut self,
         id: u64,
         loaded: LoadedFile,
-        files_allowed: bool,
+        destination: Destination,
     ) -> Option<UploadJob> {
         let position = self
             .items
@@ -354,7 +391,7 @@ impl AttachmentTray {
             .clone()
             .unwrap_or_else(|| self.items[position].name.clone());
         let size = loaded.bytes.len() as u64;
-        match classify(&name, &loaded.bytes, self.inline_bytes()) {
+        match classify(&name, &loaded.bytes, self.inline_bytes(), destination) {
             Classification::Inline(format) => {
                 let item = &mut self.items[position];
                 item.name = name;
@@ -365,7 +402,7 @@ impl AttachmentTray {
                 };
                 None
             }
-            Classification::File { .. } if !files_allowed => {
+            Classification::File { .. } if destination == Destination::NewChat => {
                 self.items.remove(position);
                 self.notice = Some(FILES_LATER_NOTICE.to_owned());
                 None
@@ -979,7 +1016,7 @@ pub fn render_tray<T: 'static>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Cursor;
     use std::path::PathBuf;
 
@@ -988,11 +1025,12 @@ mod tests {
     use teams_core::{FileKind, FileReference, UploadedFile};
 
     use super::{
-        AttachmentTray, Classification, DoneFile, FILES_LATER_NOTICE, INLINE_IMAGE_MAX_BYTES,
-        INLINE_TOTAL_MAX_BYTES, InlineFormat, ItemKind, LoadedFile, MAX_ATTACHMENTS,
-        NOT_SHARED_NOTICE, OutgoingImage, PasteAction, PreviewImage, RemoteImage, ShareEnd, Tone,
-        UploadResult, chip_state, classify, limit_notice, paste_action, pasted_image_name,
-        prepare_pasted_image, preview_size, read_attachment, result_of_share, sniff_inline_format,
+        AttachmentTray, CHANNEL_INLINE_IMAGE_MAX_BYTES, CHANNEL_INLINE_TOTAL_MAX_BYTES,
+        CHAT_INLINE_IMAGE_MAX_BYTES, Classification, Destination, DoneFile, FILES_LATER_NOTICE,
+        InlineFormat, ItemKind, LoadedFile, MAX_ATTACHMENTS, NOT_SHARED_NOTICE, OutgoingImage,
+        PasteAction, PreviewImage, RemoteImage, ShareEnd, Tone, UploadResult, chip_state, classify,
+        limit_notice, paste_action, pasted_image_name, prepare_pasted_image, preview_size,
+        read_attachment, result_of_share, sniff_inline_format,
     };
     use crate::remote_image::RemoteKind;
 
@@ -1054,7 +1092,7 @@ mod tests {
     fn tray_with_file() -> (AttachmentTray, u64) {
         let mut tray = AttachmentTray::default();
         let id = tray.add_pending(&["plan.pdf".to_owned()])[0];
-        tray.finish_reading(id, LoadedFile::new(b"%PDF-1.7".to_vec()), true);
+        tray.finish_reading(id, LoadedFile::new(b"%PDF-1.7".to_vec()), Destination::Chat);
         (tray, id)
     }
 
@@ -1077,56 +1115,103 @@ mod tests {
 
     #[test]
     fn small_supported_images_are_inline() {
+        for destination in [Destination::Chat, Destination::Channel] {
+            assert_eq!(
+                classify("shot.png", &png(2, 2), 0, destination),
+                Classification::Inline(InlineFormat::Png)
+            );
+        }
+    }
+
+    #[test]
+    fn a_chat_keeps_images_inline_up_to_twenty_megabytes_like_teams() {
+        let at_limit = padded(PNG_HEADER.to_vec(), CHAT_INLINE_IMAGE_MAX_BYTES);
+        let over_limit = padded(PNG_HEADER.to_vec(), CHAT_INLINE_IMAGE_MAX_BYTES + 1);
+        for destination in [Destination::Chat, Destination::NewChat] {
+            assert_eq!(
+                classify(
+                    "a.png",
+                    &at_limit,
+                    10 * CHAT_INLINE_IMAGE_MAX_BYTES,
+                    destination
+                ),
+                Classification::Inline(InlineFormat::Png)
+            );
+            assert_eq!(
+                classify("a.png", &over_limit, 0, destination),
+                Classification::File { sent_as_file: true }
+            );
+        }
+    }
+
+    pub(crate) fn add_channel(store: &store::Store, channel_id: &str) {
+        let team = store::TeamRecord {
+            id: "team-1".into(),
+            name: "Team".into(),
+        };
+        store.upsert_teams(&[team]).unwrap();
+        store
+            .upsert_channels(&[store::ChannelRecord {
+                id: channel_id.into(),
+                team_id: "team-1".into(),
+                name: "General".into(),
+                membership_type: None,
+                last_message_at: None,
+                unread: false,
+            }])
+            .unwrap();
+    }
+
+    #[test]
+    fn the_destination_comes_from_the_conversation() {
+        let store = store::Store::open_in_memory().unwrap();
+        add_channel(&store, "channel-1");
+        assert_eq!(Destination::of(None, &store), Destination::NewChat);
+        assert_eq!(Destination::of(Some(""), &store), Destination::NewChat);
+        assert_eq!(Destination::of(Some("chat-1"), &store), Destination::Chat);
         assert_eq!(
-            classify("shot.png", &png(2, 2), 0),
-            Classification::Inline(InlineFormat::Png)
+            Destination::of(Some("channel-1"), &store),
+            Destination::Channel
         );
     }
 
     #[test]
-    fn images_over_one_megabyte_become_files() {
-        let at_limit = padded(PNG_HEADER.to_vec(), INLINE_IMAGE_MAX_BYTES);
-        let over_limit = padded(PNG_HEADER.to_vec(), INLINE_IMAGE_MAX_BYTES + 1);
+    fn channel_images_over_one_megabyte_become_files() {
+        let at_limit = padded(PNG_HEADER.to_vec(), CHANNEL_INLINE_IMAGE_MAX_BYTES);
+        let over_limit = padded(PNG_HEADER.to_vec(), CHANNEL_INLINE_IMAGE_MAX_BYTES + 1);
         assert_eq!(
-            classify("a.png", &at_limit, 0),
+            classify("a.png", &at_limit, 0, Destination::Channel),
             Classification::Inline(InlineFormat::Png)
         );
         assert_eq!(
-            classify("a.png", &over_limit, 0),
+            classify("a.png", &over_limit, 0, Destination::Channel),
             Classification::File { sent_as_file: true }
         );
     }
 
     #[test]
-    fn the_inline_total_is_capped_and_later_images_become_files() {
-        let image = padded(PNG_HEADER.to_vec(), INLINE_IMAGE_MAX_BYTES);
+    fn the_channel_inline_total_is_capped_and_later_images_become_files() {
+        let image = padded(PNG_HEADER.to_vec(), CHANNEL_INLINE_IMAGE_MAX_BYTES);
+        let room = CHANNEL_INLINE_TOTAL_MAX_BYTES - CHANNEL_INLINE_IMAGE_MAX_BYTES;
         assert_eq!(
-            classify(
-                "a.png",
-                &image,
-                INLINE_TOTAL_MAX_BYTES - INLINE_IMAGE_MAX_BYTES
-            ),
+            classify("a.png", &image, room, Destination::Channel),
             Classification::Inline(InlineFormat::Png)
         );
         assert_eq!(
-            classify(
-                "a.png",
-                &image,
-                INLINE_TOTAL_MAX_BYTES - INLINE_IMAGE_MAX_BYTES + 1
-            ),
+            classify("a.png", &image, room + 1, Destination::Channel),
             Classification::File { sent_as_file: true }
         );
     }
 
     #[test]
     fn removing_an_inline_image_does_not_reclassify_the_others() {
-        let big = || LoadedFile::new(padded(PNG_HEADER.to_vec(), INLINE_IMAGE_MAX_BYTES));
+        let big = || LoadedFile::new(padded(PNG_HEADER.to_vec(), CHANNEL_INLINE_IMAGE_MAX_BYTES));
         let mut tray = AttachmentTray::default();
         let ids = tray.add_pending(&names(4));
         for id in &ids[..3] {
-            tray.finish_reading(*id, big(), true);
+            tray.finish_reading(*id, big(), Destination::Channel);
         }
-        let job = tray.finish_reading(ids[3], big(), true);
+        let job = tray.finish_reading(ids[3], big(), Destination::Channel);
         assert!(
             job.is_some(),
             "the fourth 1 MiB image exceeds 2.5 MiB inline"
@@ -1229,15 +1314,15 @@ mod tests {
     #[test]
     fn other_image_formats_become_files_with_the_note() {
         assert_eq!(
-            classify("scan.bmp", b"BM......", 0),
+            classify("scan.bmp", b"BM......", 0, Destination::Chat),
             Classification::File { sent_as_file: true }
         );
         assert_eq!(
-            classify("photo.HEIC", b"....ftypheic", 0),
+            classify("photo.HEIC", b"....ftypheic", 0, Destination::Chat),
             Classification::File { sent_as_file: true }
         );
         assert_eq!(
-            classify("plan.pdf", b"%PDF-1.7", 0),
+            classify("plan.pdf", b"%PDF-1.7", 0, Destination::Chat),
             Classification::File {
                 sent_as_file: false
             }
@@ -1291,10 +1376,10 @@ mod tests {
     fn a_file_starts_uploading_and_an_image_does_not() {
         let mut tray = AttachmentTray::default();
         let ids = tray.add_pending(&["a.pdf".to_owned(), "b.png".to_owned()]);
-        let job = tray.finish_reading(ids[0], LoadedFile::new(b"%PDF".to_vec()), true);
+        let job = tray.finish_reading(ids[0], LoadedFile::new(b"%PDF".to_vec()), Destination::Chat);
         assert_eq!(job.as_ref().map(|job| job.name.as_str()), Some("a.pdf"));
         assert!(
-            tray.finish_reading(ids[1], LoadedFile::new(png(2, 2)), true)
+            tray.finish_reading(ids[1], LoadedFile::new(png(2, 2)), Destination::Chat)
                 .is_none()
         );
         assert!(matches!(tray.items()[1].kind, ItemKind::Image { .. }));
@@ -1309,7 +1394,7 @@ mod tests {
             file_name: Some("pasted-image.jpg".into()),
             ..LoadedFile::new(vec![0xFF, 0xD8, 0xFF, 0xE0])
         };
-        tray.finish_reading(id, loaded, true);
+        tray.finish_reading(id, loaded, Destination::Chat);
         assert_eq!(tray.items()[0].name, "pasted-image.jpg");
     }
 
@@ -1318,10 +1403,10 @@ mod tests {
         let mut tray = AttachmentTray::default();
         let ids = tray.add_pending(&["a.pdf".to_owned(), "b.png".to_owned()]);
         assert!(
-            tray.finish_reading(ids[0], loaded_file("a.pdf"), false)
+            tray.finish_reading(ids[0], loaded_file("a.pdf"), Destination::NewChat)
                 .is_none()
         );
-        tray.finish_reading(ids[1], LoadedFile::new(png(2, 2)), false);
+        tray.finish_reading(ids[1], LoadedFile::new(png(2, 2)), Destination::NewChat);
         assert_eq!(tray.items().len(), 1);
         assert_eq!(tray.notice(), Some(FILES_LATER_NOTICE));
         assert!(!tray.blocks_send());
@@ -1415,7 +1500,7 @@ mod tests {
     fn done_chips_show_the_size_and_the_file_note() {
         let mut tray = AttachmentTray::default();
         let id = tray.add_pending(&["scan.bmp".to_owned()])[0];
-        tray.finish_reading(id, LoadedFile::new(b"BM....".to_vec()), true);
+        tray.finish_reading(id, LoadedFile::new(b"BM....".to_vec()), Destination::Chat);
         tray.finish_upload(id, done("scan.bmp"));
         assert_eq!(chip_state(&tray.items()[0]).subtitle, "6 B, sent as file");
         let (mut other, other_id) = tray_with_file();
@@ -1427,8 +1512,8 @@ mod tests {
     fn restore_brings_back_images_and_uploaded_files() {
         let mut source = AttachmentTray::default();
         let ids = source.add_pending(&["a.png".to_owned(), "b.pdf".to_owned()]);
-        source.finish_reading(ids[0], LoadedFile::new(png(4, 2)), true);
-        source.finish_reading(ids[1], LoadedFile::new(b"%PDF".to_vec()), true);
+        source.finish_reading(ids[0], LoadedFile::new(png(4, 2)), Destination::Chat);
+        source.finish_reading(ids[1], LoadedFile::new(b"%PDF".to_vec()), Destination::Chat);
         source.finish_upload(ids[1], done("b.pdf"));
         let (images, files) = (source.images_in(&ids[..1]), source.outgoing_files());
 
@@ -1480,8 +1565,8 @@ mod tests {
     fn images_come_back_in_the_order_asked_for_and_only_when_known() {
         let mut tray = AttachmentTray::default();
         let ids = tray.add_pending(&["a.png".to_owned(), "b.png".to_owned()]);
-        tray.finish_reading(ids[0], LoadedFile::new(png(2, 2)), true);
-        tray.finish_reading(ids[1], LoadedFile::new(png(4, 4)), true);
+        tray.finish_reading(ids[0], LoadedFile::new(png(2, 2)), Destination::Chat);
+        tray.finish_reading(ids[1], LoadedFile::new(png(4, 4)), Destination::Chat);
         let images = tray.images_in(&[ids[1], 99, ids[0]]);
         assert_eq!(images.len(), 2);
         let dimensions: Vec<_> = images
@@ -1512,8 +1597,8 @@ mod tests {
     fn switching_chats_for_a_draft_keeps_only_images() {
         let mut tray = AttachmentTray::default();
         let ids = tray.add_pending(&["a.png".to_owned(), "b.pdf".to_owned()]);
-        tray.finish_reading(ids[0], LoadedFile::new(png(2, 2)), true);
-        tray.finish_reading(ids[1], LoadedFile::new(b"%PDF".to_vec()), true);
+        tray.finish_reading(ids[0], LoadedFile::new(png(2, 2)), Destination::Chat);
+        tray.finish_reading(ids[1], LoadedFile::new(b"%PDF".to_vec()), Destination::Chat);
         tray.keep_images_only();
         assert_eq!(tray.items().len(), 1);
         assert!(matches!(tray.items()[0].kind, ItemKind::Image { .. }));
