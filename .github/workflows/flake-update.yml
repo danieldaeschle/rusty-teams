@@ -1,0 +1,35 @@
+# Weekly pull request that moves nixpkgs in flake.lock forward. The libwebrtc inputs follow
+# vendor/webrtc-sys instead (flake.yml).
+name: Flake update
+
+on:
+  schedule:
+    - cron: "41 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: flake-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          diagnostic-endpoint: ""
+
+      - uses: DeterminateSystems/update-flake-lock@v29
+        with:
+          inputs: nixpkgs
+          branch: chore/flake-update
+          commit-msg: "build(nix): update nixpkgs in flake.lock"
+          pr-title: "build(nix): update nixpkgs in flake.lock"
+          pr-labels: ""
