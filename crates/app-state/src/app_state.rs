@@ -823,6 +823,7 @@ impl AppState {
                     changed = true;
                 }
                 None => {
+                    let started = Instant::now();
                     let done = data::fetch_image(&engine, image.clone());
                     cx.spawn(async move |this, cx| {
                         let failure = match done.await {
@@ -830,6 +831,14 @@ impl AppState {
                             Ok(Err(error)) => Some(error),
                             Err(_) => Some("cancelled".to_owned()),
                         };
+                        let elapsed = started.elapsed();
+                        if elapsed.as_secs() >= 5 {
+                            crate::diagnostics::record(format!(
+                                "images: preview fetch took {} ms, success={}",
+                                elapsed.as_millis(),
+                                failure.is_none()
+                            ));
+                        }
                         if let Some(failure) = failure {
                             let host = image
                                 .url
@@ -1350,6 +1359,7 @@ impl AppState {
             BackendEvent::ThreadChanged(conversation_id) => {
                 self.on_thread_changed(&conversation_id, cx)
             }
+            BackendEvent::IncomingImages(images) => self.request_images(images, cx),
             BackendEvent::Engine(engine) => {
                 crate::agent_api::engine_ready(engine.clone(), cx);
                 self.engine = Some(engine);

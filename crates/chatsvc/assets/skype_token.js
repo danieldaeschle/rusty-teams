@@ -1,4 +1,7 @@
-const skypeCache = (window.__rustyTeamsSkype = window.__rustyTeamsSkype || {});
+const skypeAccounts = (window.__rustyTeamsSkypeAccounts ||= new Map());
+const skypeAccount = JSON.stringify([activeHome, tenant]);
+const skypeCache = skypeAccounts.get(skypeAccount) || {};
+skypeAccounts.set(skypeAccount, skypeCache);
 if (!skypeCache.token || skypeCache.expires <= Date.now() + 60000) {
   const spaces = await acquire('https://api.spaces.skype.com', 'authorization.readwrite');
   if (!spaces.token) return {status: 0, body: 'no token for authsvc'};

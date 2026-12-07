@@ -76,6 +76,19 @@ pub fn is_ams_object_url(url: &str) -> bool {
         .is_some_and(|parsed| parsed.path().starts_with(OBJECTS_PATH))
 }
 
+/// A preview that can be fetched on arrival without opening the full-size image or an external URL.
+pub fn is_inline_image_preview(source: &str) -> bool {
+    let decoded = source
+        .strip_prefix("https://graph.microsoft.com/")
+        .and_then(hosted_content_image_url);
+    trusted_https_url(decoded.as_deref().unwrap_or(source), &AMS_OBJECT_HOSTS).is_some_and(|url| {
+        url.path()
+            .strip_prefix(OBJECTS_PATH)
+            .and_then(|path| path.strip_suffix("/views/imgo"))
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    })
+}
+
 pub fn trusted_ams_image_url(url: &str) -> Option<Url> {
     trusted_https_url(url, &AMS_HOSTS).filter(|parsed| parsed.path().starts_with(OBJECTS_PATH))
 }
@@ -256,6 +269,24 @@ mod tests {
         assert!(!is_ams_image_url(
             "https://eu-api.asm.skype.com/v1/users/me"
         ));
+    }
+
+    #[test]
+    fn background_previews_accept_only_teams_object_previews() {
+        let preview = "https://eu-api.asm.skype.com/v1/objects/0-example/views/imgo";
+        assert!(is_inline_image_preview(preview));
+        let id = STANDARD.encode(format!("id=x,type=1,url={preview}"));
+        assert!(is_inline_image_preview(&format!(
+            "https://graph.microsoft.com/v1.0/chats/example/messages/1/hostedContents/{id}/$value"
+        )));
+        for url in [
+            "https://example.org/v1/objects/0-example/views/imgo",
+            "https://eu-api.asm.skype.com@other.example/v1/objects/0-example/views/imgo",
+            "https://eu-api.asm.skype.com/v1/objects/0-example/views/imgpsh_fullsize",
+            "https://de-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content",
+        ] {
+            assert!(!is_inline_image_preview(url));
+        }
     }
 
     #[test]

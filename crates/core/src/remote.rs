@@ -1240,11 +1240,11 @@ impl Remote for Graph {
         let ams_url = chatsvc::hosted_content_image_url(url);
         let url = ams_url.as_deref().unwrap_or(url);
         let image = if chatsvc::is_ams_image_url(url) {
-            chatsvc::ams::Ams::new(self.session())
+            chatsvc::ams::Ams::new(self.media_session())
                 .download_image(url)
                 .await?
         } else if chatsvc::is_link_image_url(url) {
-            Messages::new(self.session()).link_image(url).await?
+            Messages::new(self.media_session()).link_image(url).await?
         } else {
             return Ok(Graph::download_hosted_content(self, url).await?);
         };
