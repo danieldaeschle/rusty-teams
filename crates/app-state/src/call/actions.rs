@@ -591,6 +591,13 @@ impl AppState {
         CallUpdate::Roster(entries)
     }
 
+    /// The signal the mic level row observes, made on first use.
+    pub fn call_mic_level_signal(&mut self, cx: &mut Context<Self>) -> Entity<CallMedia> {
+        self.call_mic_level
+            .get_or_insert_with(|| cx.new(|_| CallMedia))
+            .clone()
+    }
+
     pub(super) fn apply_call_update(
         &mut self,
         call_id: u64,
@@ -606,6 +613,7 @@ impl AppState {
             return;
         }
         let media = self.call_media.clone();
+        let mic_level = self.call_mic_level.clone();
         let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
             return;
         };
@@ -622,10 +630,15 @@ impl AppState {
             }
             CallUpdate::Stats { .. } => return,
             CallUpdate::Levels { local, remote } => {
-                let before = (call.model.local_speaking, call.model.remote_speaking);
+                let rings = |model: &CallModel| (model.local_speaking, model.remote_speaking);
+                let (rings_before, level_before) = (rings(&call.model), call.model.mic_level);
                 call.model.apply(CallUpdate::Levels { local, remote });
-                if before != (call.model.local_speaking, call.model.remote_speaking) {
+                if rings_before != rings(&call.model) {
                     CallMedia::changed(&media, cx);
+                }
+                // The mic level row redraws only when a segment lights or goes dark.
+                if level_before != call.model.mic_level {
+                    CallMedia::changed(&mic_level, cx);
                 }
                 return;
             }

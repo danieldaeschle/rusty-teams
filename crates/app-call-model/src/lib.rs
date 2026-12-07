@@ -12,6 +12,7 @@ pub mod fullscreen;
 pub mod health;
 pub mod media;
 pub mod mic;
+pub mod mic_meter;
 pub mod model;
 pub mod options_dialog;
 pub mod people;

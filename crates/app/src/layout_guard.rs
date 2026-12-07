@@ -181,6 +181,7 @@ mod frames {
     use crate::settings_section::SettingsSection;
     use crate::user_activity::UserInput;
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
+    use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::CHAT_PANEL_TAG;
     use crate::views::call_window::CALL_WINDOW_TAG;
@@ -1534,6 +1535,99 @@ mod frames {
             &mut call_visual,
             (1080, 1920),
             "wide viewport with portrait source",
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_mic_level_row_sits_in_the_mic_menu_and_keys_pass_over_it(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = gallery_call();
+                let device = |index: u16, name: &str| calling::AudioDevice {
+                    index,
+                    guid: format!("guard-{index}"),
+                    name: name.to_owned(),
+                };
+                call.model.apply(CallUpdate::Devices(calling::DeviceLists {
+                    inputs: vec![device(0, "Headset Microphone"), device(1, "USB Microphone")],
+                    outputs: vec![device(0, "Headset")],
+                }));
+                call.model.apply(CallUpdate::Levels {
+                    local: 0.1,
+                    remote: 0.0,
+                });
+                state.call = Some(call);
+                state.call_mic = calling::MicSettings::default();
+                cx.notify();
+            })
+        });
+        let lit = visual.update(|_, cx| app.read(cx).call.as_ref().unwrap().model.mic_level);
+        assert!(lit > 0, "the level lights segments");
+        let mut call_visual = call_window_context(&mut visual);
+        call_visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut call_visual, Some(MIC_CONTROLS));
+        let mic = call_visual
+            .debug_bounds(MIC_CONTROLS)
+            .expect("mic controls rendered");
+        let chevron = point(mic.right() - px(6.), mic.center().y);
+        call_visual.simulate_click(chevron, Default::default());
+        collect(&mut call_visual, Some(MIC_LEVEL_TAG));
+        let menu = call_visual.debug_bounds(MENU).expect("mic menu open");
+        let meter = call_visual
+            .debug_bounds(MIC_LEVEL_TAG)
+            .expect("mic level row rendered");
+        let mut found = Vec::new();
+        if !contains(menu, meter) {
+            found.push(format!(
+                "level row {} leaves the menu {}",
+                describe(meter),
+                describe(menu)
+            ));
+        }
+        let rows = menu_rows(&mut call_visual);
+        let own = rows
+            .iter()
+            .find(|row| contains(row.item, meter))
+            .map(|row| row.index);
+        assert!(own.is_some(), "the level row sits in a menu row");
+        for row in rows.iter().filter(|row| Some(row.index) != own) {
+            if overlaps(row.item, meter) {
+                found.push(format!(
+                    "level row {} overlaps menu row {} {}",
+                    describe(meter),
+                    row.index,
+                    describe(row.item)
+                ));
+            }
+        }
+        let above = rows
+            .iter()
+            .filter(|row| row.item.bottom() <= meter.top())
+            .count();
+        assert!(above >= 4, "the level row sits under the microphones");
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        // First key: the label. Then Default device, the two microphones,
+        // and past the level row the automatic sensitivity switch.
+        for _ in 0..5 {
+            call_visual.simulate_keystrokes("down");
+        }
+        // The pointer resting on the level row does not take the pick away.
+        call_visual.simulate_mouse_move(meter.center(), None, Default::default());
+        call_visual.simulate_keystrokes("enter");
+        call_visual.run_until_parked();
+        let picked = visual.update(|_, cx| app.read(cx).call_mic.auto_gain);
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.call = None;
+                cx.notify();
+            })
+        });
+        assert!(
+            !picked,
+            "arrow keys and the pointer must pass over the level row"
         );
     }
 
@@ -3917,6 +4011,23 @@ mod frames {
         assert_switch_rows_named(
             &mut call_window,
             &[gain_label(), noise_label(), "Music mode".into()],
+        );
+    }
+
+    /// The level row has no text, so it carries its own accessible name.
+    #[gpui_kit::test]
+    fn mic_menu_level_row_has_an_accessible_name(cx: &mut TestAppContext) {
+        let _english = english_ui();
+        let (mut call_window, _app) = open_mic_menu(cx);
+        collect(&mut call_window, Some(MIC_LEVEL_TAG));
+        let level = menu_item(&mut call_window, "Microphone level")
+            .expect("the mic level row has no accessible name");
+        let meter = call_window
+            .debug_bounds(MIC_LEVEL_TAG)
+            .expect("mic level row rendered");
+        assert!(
+            contains(level.bounds(), meter),
+            "the accessible name sits on another row"
         );
     }
 
