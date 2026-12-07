@@ -20,10 +20,11 @@ use crate::image_clipboard::ClipboardImage;
 use crate::image_view_gallery::{GalleryItem, ViewerRequest};
 use crate::image_view_math::{
     MAX_ZOOM, Pair, View, clamp_pan, clamp_scale, counter_label, display_size, fit_scale,
-    image_origin, next_rotation, percent_label, rotated_size, step_index, step_scale,
+    image_origin, next_rotation, percent_label, pinch_scale, rotated_size, step_index, step_scale,
     thumbnail_window, toggle_target, wheel_scale, zoom_at,
 };
 use crate::theme;
+use crate::views::title_bar::TRAFFIC_LIGHTS_INSET;
 
 const HEADER_HEIGHT: f32 = 52.;
 const FOOTER_HEIGHT: f32 = 120.;
@@ -89,6 +90,8 @@ pub struct ImageViewer {
     rotated: Option<RotatedImage>,
     shown: Option<Shown>,
     entered_fullscreen: bool,
+    /// The window draws its content under the macOS traffic lights (a transparent title bar).
+    under_traffic_lights: bool,
     drag_from: Option<Point<Pixels>>,
     notice: Option<String>,
     notice_serial: u64,
@@ -173,6 +176,15 @@ pub(super) fn write_image(source: &Path, target: &Path, quarter_turns: u8) -> st
     std::fs::write(target, bytes)
 }
 
+/// Left padding of the header: on macOS it clears the traffic lights, which go away in full screen.
+fn header_left_padding(under_traffic_lights: bool, fullscreen: bool) -> f32 {
+    if under_traffic_lights && !fullscreen {
+        TRAFFIC_LIGHTS_INSET
+    } else {
+        SIDE_PADDING
+    }
+}
+
 fn control_button(
     id: &'static str,
     glyph: &'static str,
@@ -206,9 +218,12 @@ fn control_button(
 }
 
 impl ImageViewer {
+    /// `under_traffic_lights`: the window has a transparent title bar, so on macOS its
+    /// traffic lights sit on top of the viewer's top left corner.
     pub fn new(
         app: Entity<AppState>,
         request: ViewerRequest,
+        under_traffic_lights: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -232,6 +247,7 @@ impl ImageViewer {
             rotated: None,
             shown: None,
             entered_fullscreen: false,
+            under_traffic_lights: cfg!(target_os = "macos") && under_traffic_lights,
             drag_from: None,
             notice: None,
             notice_serial: 0,
@@ -454,6 +470,18 @@ impl ImageViewer {
         let anchor = Self::anchor_of(event.position, window);
         self.zoom_to(wheel_scale(layout.scale, delta), anchor, window, cx);
         cx.stop_propagation();
+    }
+
+    fn on_pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if event.delta == 0. {
+            return;
+        }
+        let Some(layout) = self.layout(window, cx) else {
+            return;
+        };
+        let anchor = Self::anchor_of(event.position, window);
+        self.zoom_to(pinch_scale(layout.scale, event.delta), anchor, window, cx);
     }
 
     fn on_mouse_move(
@@ -709,7 +737,12 @@ impl ImageViewer {
         cx.stop_propagation();
     }
 
-    fn header(&self, layout: Option<Layout>, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn header(
+        &self,
+        layout: Option<Layout>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let item = self.current();
         let author = item.map(|item| item.author.clone()).unwrap_or_default();
         let subtitle = item
@@ -729,7 +762,11 @@ impl ImageViewer {
             .left_0()
             .w_full()
             .h(px(HEADER_HEIGHT))
-            .px(px(SIDE_PADDING))
+            .pl(px(header_left_padding(
+                self.under_traffic_lights,
+                window.is_fullscreen(),
+            )))
+            .pr(px(SIDE_PADDING))
             .gap(px(12.))
             .items_center()
             .child(
@@ -1053,7 +1090,7 @@ impl Render for ImageViewer {
             None if self.current_failed(cx) => status_placeholder("Image unavailable"),
             None => loading_placeholder(),
         };
-        let header = self.header(layout, cx);
+        let header = self.header(layout, window, cx);
         let footer = self.footer(window, cx);
         div()
             .id("image-viewer")
@@ -1088,6 +1125,7 @@ impl Render for ImageViewer {
                     .w(px(stage.0))
                     .h(px(stage.1))
                     .overflow_hidden()
+                    .on_pinch(cx.listener(Self::on_pinch))
                     .child(picture)
                     .when(has_previous, |stage_element| {
                         stage_element.child(self.nav_button(
@@ -1112,5 +1150,17 @@ impl Render for ImageViewer {
             )
             .child(header)
             .child(footer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SIDE_PADDING, TRAFFIC_LIGHTS_INSET, header_left_padding};
+
+    #[test]
+    fn header_clears_the_traffic_lights_only_where_they_are() {
+        assert_eq!(header_left_padding(true, false), TRAFFIC_LIGHTS_INSET);
+        assert_eq!(header_left_padding(true, true), SIDE_PADDING);
+        assert_eq!(header_left_padding(false, false), SIDE_PADDING);
     }
 }

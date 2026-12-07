@@ -25,6 +25,9 @@ const APP_ICON_SIZE: f32 = 18.;
 /// Frame of one macOS traffic light button (14 x 14 since macOS 26).
 const TRAFFIC_LIGHT_SIZE: f32 = 14.;
 const TRAFFIC_LIGHT_LEFT: f32 = 9.;
+/// Left inset that clears the macOS traffic lights in a window opened with [`window_options`].
+/// The same 80 px the title bar keeps free on macOS (`TITLE_BAR_LEFT_PADDING` in gpui-component).
+pub const TRAFFIC_LIGHTS_INSET: f32 = 80.;
 
 /// Base options for a window that renders a [`TitleBar`] of [`TITLE_BAR_HEIGHT`], with the macOS traffic lights centered in it.
 pub fn window_options() -> WindowOptions {

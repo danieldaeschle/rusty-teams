@@ -47,7 +47,8 @@ impl ChatPopOutView {
         // after the viewer closes, focus comes back here so keys keep working
         let focus = cx.focus_handle();
         let viewer_focus = Some(focus.clone());
-        let image_viewer = cx.new(|cx| ImageViewerHost::new(viewer_app, viewer_focus, window, cx));
+        let image_viewer =
+            cx.new(|cx| ImageViewerHost::new(viewer_app, viewer_focus, false, window, cx));
         ChatPopOutView {
             conversation,
             image_viewer,

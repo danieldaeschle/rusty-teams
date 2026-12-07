@@ -6,6 +6,7 @@ pub const MAX_ZOOM: f32 = 4.;
 pub const ZOOM_STEP: f32 = 1.25;
 const WHEEL_SENSITIVITY: f32 = 0.01;
 const SCALE_EPSILON: f32 = 0.001;
+const MIN_PINCH_FACTOR: f32 = 0.5;
 
 pub fn rotated_size(size: Pair, quarter_turns: u8) -> Pair {
     if quarter_turns % 2 == 0 {
@@ -72,6 +73,15 @@ pub fn zoom_at(view: View, wanted: f32, anchor: Pair, image: Pair, stage: Pair) 
 
 pub fn wheel_scale(scale: f32, delta_y: f32) -> f32 {
     scale * (delta_y * WHEEL_SENSITIVITY).exp()
+}
+
+/// A trackpad pinch. `delta` is the change of the gesture's magnification: 0.1 grows the
+/// picture by 10 %, -0.1 shrinks it by 10 %. One event never more than halves the scale.
+pub fn pinch_scale(scale: f32, delta: f32) -> f32 {
+    if !delta.is_finite() {
+        return scale;
+    }
+    scale * (1. + delta).max(MIN_PINCH_FACTOR)
 }
 
 pub fn step_scale(scale: f32, direction: i32) -> f32 {
@@ -206,6 +216,21 @@ mod tests {
         assert!(wheel_scale(1., -20.) < 1.);
         assert!((wheel_scale(wheel_scale(1., 20.), -20.) - 1.).abs() < 1e-5);
         assert_eq!(wheel_scale(1., 0.), 1.);
+    }
+
+    #[test]
+    fn pinch_grows_the_scale_by_the_gesture_delta() {
+        assert!((pinch_scale(1., 0.1) - 1.1).abs() < 1e-6);
+        assert!((pinch_scale(2., -0.1) - 1.8).abs() < 1e-6);
+        assert_eq!(pinch_scale(1.5, 0.), 1.5);
+    }
+
+    #[test]
+    fn pinch_never_flips_or_breaks_the_scale() {
+        assert!(pinch_scale(1., -1.) > 0.);
+        assert!(pinch_scale(1., -7.) > 0.);
+        assert_eq!(pinch_scale(1., f32::NAN), 1.);
+        assert_eq!(pinch_scale(1., f32::INFINITY), 1.);
     }
 
     #[test]
