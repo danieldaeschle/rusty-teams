@@ -539,7 +539,9 @@ async fn drive(
     state: &mut CallState,
     report: &mut CallReport,
 ) -> Result<()> {
-    let mut session = setup::prepare(inner, options, timeline, plan, live, control).await?;
+    let mut resolved = options.clone();
+    let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
+    let options = &resolved;
     loop {
         match signaling_loop::promote_escalation(
             &mut session,

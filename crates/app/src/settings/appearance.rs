@@ -82,6 +82,10 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .on_click(move |_, _, cx| {
             let store = app.read(cx).store.clone();
             active_appearance::set_app_icon(icon, &store, cx);
+            #[cfg(target_os = "linux")]
+            if !app.read(cx).mode.demo {
+                active_appearance::show_app_icon_on_desktop(cx);
+            }
         })
     });
     let theme_choices = ThemeChoice::ALL

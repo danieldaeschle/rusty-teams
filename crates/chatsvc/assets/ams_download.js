@@ -2,7 +2,11 @@ try {
   const response = await fetch(args.url, {
     headers: {Authorization: 'skype_token ' + skypeCache.token, 'x-ms-client-version': '1415/1.0.0.2018090100'},
   });
-  if (!response.ok) return {status: response.status, body: (await response.text()).slice(0, 300)};
+  if (!response.ok) return {
+    status: response.status,
+    retryAfter: response.headers.get('Retry-After'),
+    body: (await response.text()).slice(0, 300),
+  };
   const blob = await response.blob();
   const base64 = await new Promise((resolve, reject) => {
     const reader = new FileReader();

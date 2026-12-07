@@ -140,6 +140,7 @@ pub struct Directory {
     pub presence_pending: HashSet<String>,
     pub images: HashMap<String, ImageEntry>,
     pub images_requested: HashSet<String>,
+    pub(crate) image_prefetch: Option<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
     /// People of other organizations, with their organization's name when known.
@@ -194,16 +195,46 @@ impl Directory {
         );
     }
 
+    fn image_in_cooldown(&self, key: &str) -> bool {
+        self.images_failed
+            .get(key)
+            .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER)
+    }
+
+    pub fn next_image_prefetch(
+        &mut self,
+        images: &mut impl Iterator<Item = teams_core::ImageRef>,
+        cached: impl Fn(&teams_core::ImageRef) -> bool,
+    ) -> Option<teams_core::ImageRef> {
+        if self.image_prefetch.is_some() {
+            return None;
+        }
+        let image = images.find(|image| {
+            !self.images_requested.contains(&image.url)
+                && !self.image_in_cooldown(&image.url)
+                && !cached(image)
+        })?;
+        self.image_prefetch = Some(image.url.clone());
+        Some(image)
+    }
+
+    /// Only a view that joined this fetch should see a failure or load the cached result.
+    pub fn finish_image_prefetch(&mut self, key: &str, succeeded: bool) -> bool {
+        self.image_prefetch = None;
+        let wanted = !self.images.contains_key(key) && self.images_requested.remove(key);
+        if wanted && !succeeded {
+            self.mark_image_failed(key);
+        }
+        wanted
+    }
+
     pub fn images_to_request(&mut self, keys: impl IntoIterator<Item = String>) -> Vec<String> {
         keys.into_iter()
             .filter(|key| {
-                let failed_recently = self
-                    .images_failed
-                    .get(key)
-                    .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER);
                 !self.images.contains_key(key)
-                    && !failed_recently
+                    && !self.image_in_cooldown(key)
                     && self.images_requested.insert(key.clone())
+                    && self.image_prefetch.as_ref() != Some(key)
             })
             .collect()
     }
@@ -1089,6 +1120,67 @@ mod tests {
         assert!(directory.image_failed("a"));
         directory.set_image("a", Path::new("a.png"));
         assert!(!directory.image_failed("a"));
+    }
+
+    #[test]
+    fn arrival_previews_reserve_one_background_slot_and_honor_foreground_demand() {
+        let mut directory = Directory::default();
+        let image = |key: &str| teams_core::ImageRef {
+            id: key.into(),
+            url: key.into(),
+            height: None,
+            width: None,
+            alt: None,
+        };
+        let mut arrivals = [image("cached"), image("first"), image("second")].into_iter();
+        assert_eq!(
+            directory
+                .next_image_prefetch(&mut arrivals, |i| i.url == "cached")
+                .unwrap()
+                .url,
+            "first"
+        );
+        assert!(
+            directory
+                .next_image_prefetch(&mut [image("burst")].into_iter(), |_| false)
+                .is_none()
+        );
+        assert_eq!(
+            directory.images_to_request(["first", "visible"].map(String::from)),
+            ["visible"]
+        );
+        // The visible request shares this failure and its cooldown.
+        assert!(directory.finish_image_prefetch("first", false));
+        assert!(directory.image_failed("first"));
+        assert!(
+            directory
+                .next_image_prefetch(&mut [image("first")].into_iter(), |_| false)
+                .is_none()
+        );
+        assert!(directory.images_to_request(["first".to_owned()]).is_empty());
+        assert_eq!(
+            directory
+                .next_image_prefetch(&mut arrivals, |_| false)
+                .unwrap()
+                .url,
+            "second"
+        );
+        // An unopened preview stays disk-only. After eviction its first visible request can fetch it again.
+        assert!(!directory.finish_image_prefetch("second", true));
+        assert!(!directory.images_requested.contains("second"));
+        assert_eq!(
+            directory.images_to_request(["second".to_owned()]),
+            ["second"]
+        );
+        // A hidden failure never puts a later foreground request on cooldown.
+        directory
+            .next_image_prefetch(&mut [image("hidden")].into_iter(), |_| false)
+            .unwrap();
+        assert!(!directory.finish_image_prefetch("hidden", false));
+        assert_eq!(
+            directory.images_to_request(["hidden".to_owned()]),
+            ["hidden"]
+        );
     }
 
     #[test]

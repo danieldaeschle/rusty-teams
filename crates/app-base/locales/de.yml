@@ -199,6 +199,8 @@ settings:
     confirm_quit_in_call: Vor dem Beenden im Anruf fragen
     confirm_quit_in_call_detail: "Fragt nach, bevor «Beenden» oder das Schliessen des Fensters einen laufenden Anruf beendet"
     confirm_quit_in_call_detail_macos: "Fragt nach, bevor ⌘Q, «Beenden» in der Menüleiste oder das Schliessen des Fensters einen laufenden Anruf beendet"
+    ask_where_to_save: Immer nachfragen, wo Dateien gespeichert werden
+    ask_where_to_save_detail: Zeigt für jede heruntergeladene Datei einen Speichern-Dialog. Aus speichert im Ordner Downloads
     sign_in_browser: Browser der Teams-Sitzung
     sign_in_browser_detail: "Teams läuft in einem eigenen Profil dieses Browsers, nach der Anmeldung verborgen. Automatisch nimmt Ihren Standardbrowser, wenn er auf Chromium oder Firefox basiert. Eine Änderung startet die App neu."
     sign_in_browser_automatic: Automatisch

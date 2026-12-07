@@ -129,11 +129,30 @@ impl Session {
             tenant: None,
             transport,
             config,
+            // The personal path runs a narrower app set, so the queue follows the config.
             tabs,
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
         })
+    }
+
+    fn page_connections() -> Arc<HashMap<App, Mutex<Option<TabControl>>>> {
+        Arc::new(
+            App::ALL
+                .into_iter()
+                .map(|app| (app, Mutex::new(None)))
+                .collect(),
+        )
+    }
+
+    /// Opens independent command connections to the same signed-in pages, on first use.
+    /// Clones of the returned session share its queue and still serialize with each other.
+    pub fn with_independent_page_queue(&self) -> Session {
+        Session {
+            tabs: Self::page_connections(),
+            ..self.clone()
+        }
     }
 
     /// The same browser session with tokens for `tenant_id`, e.g. a tenant the account is a guest in.

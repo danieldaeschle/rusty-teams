@@ -45,6 +45,8 @@ copy_docs() {
   for f in README.md LICENSE; do
     if [[ -f "$ROOT/$f" ]]; then cp "$ROOT/$f" "$dest/"; fi
   done
+  # The Fluent Emoji pictures built into the binary are MIT; their notice ships with it.
+  cp "$ROOT/crates/app/assets/fluent-emoji/LICENSE" "$dest/LICENSE-fluent-emoji"
 }
 
 # Portable SHA-256 of a file (prints just the hash).
