@@ -191,15 +191,7 @@ impl<R: Remote> SyncEngine<R> {
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
             .remove(message_id)
             .ok_or(Error::Unsupported("a link to an uncached message"))?;
-        let any_chat_id = self
-            .store
-            .sidebar()?
-            .chats
-            .into_iter()
-            .next()
-            .map(|chat| chat.id)
-            .ok_or(Error::Unsupported("a channel link without a known chat"))?;
-        let tenant_id = self.my_tenant_id(&any_chat_id).await?;
+        let tenant_id = self.my_tenant_id().await?;
         Ok(channel_message_link(&ChannelLinkInput {
             tenant_id,
             group_id: team_id,

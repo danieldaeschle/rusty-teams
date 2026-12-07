@@ -73,7 +73,7 @@ impl<R: Remote> SyncEngine<R> {
     async fn search_identity(&self) -> Result<SearchIdentity> {
         Ok(SearchIdentity {
             user_id: self.my_user_id().await?,
-            tenant_id: self.my_tenant_id_from_any_chat().await?,
+            tenant_id: self.my_tenant_id().await?,
         })
     }
 }

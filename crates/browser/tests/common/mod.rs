@@ -281,6 +281,7 @@ pub struct FakeLauncher {
     pub fail: Mutex<bool>,
     pub foreign: Mutex<Option<Vec<&'static str>>>,
     pub kills: Mutex<usize>,
+    pub own_profile: Mutex<Option<bool>>,
 }
 
 impl Launcher for FakeLauncher {
@@ -305,6 +306,10 @@ impl Launcher for FakeLauncher {
         *self.kills.lock().unwrap() += 1;
         self.mock.kill_now();
         Ok(())
+    }
+
+    fn runs_own_profile(&self, _port: u16) -> Option<bool> {
+        *self.own_profile.lock().unwrap()
     }
 }
 
@@ -334,6 +339,7 @@ pub async fn harness() -> Harness {
         fail: Mutex::new(false),
         foreign: Mutex::default(),
         kills: Mutex::default(),
+        own_profile: Mutex::default(),
     });
     let timeouts = Timeouts {
         start: Duration::from_secs(5),

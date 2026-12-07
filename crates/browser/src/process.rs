@@ -1,6 +1,7 @@
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::config::Platform;
+use crate::config::{Engine, Platform};
 use crate::error::BrowserError;
 
 pub(crate) fn parse_ss_pid(output: &str) -> Option<u32> {
@@ -52,6 +53,93 @@ fn listener_pid(platform: Platform, port: u16) -> Result<u32, BrowserError> {
         Platform::Wsl => parse_netstat_pid(&run("netstat.exe", &["-ano", "-p", "TCP"])?, port),
     };
     pid.ok_or_else(|| BrowserError::Cdp(format!("no process listens on port {port}")))
+}
+
+#[derive(Debug, PartialEq)]
+enum Listener {
+    Nobody,
+    /// `ss` and `lsof` show no PID for a socket of another user.
+    Hidden,
+    Pid(u32),
+}
+
+/// The `ss -ltnpH` row that takes the app's connections to `127.0.0.1:<port>`.
+fn parse_ss_listener(output: &str, port: u16) -> Listener {
+    let suffix = format!(":{port}");
+    let accepts_loopback = |local: &str| {
+        local
+            .strip_suffix(suffix.as_str())
+            .is_some_and(|host| matches!(host, "127.0.0.1" | "0.0.0.0" | "*" | "[::]"))
+    };
+    output
+        .lines()
+        .find(|line| line.split_whitespace().nth(3).is_some_and(accepts_loopback))
+        .map_or(Listener::Nobody, |line| {
+            parse_ss_pid(line).map_or(Listener::Hidden, Listener::Pid)
+        })
+}
+
+/// `lsof` lists only the sockets it may see, so on macOS another user's listener reads as
+/// nobody.
+fn parse_lsof_listener(output: &str) -> Listener {
+    parse_lsof_pid(output).map_or(Listener::Nobody, Listener::Pid)
+}
+
+/// Like [`run`], but a failed command is an error: inside the Flatpak `flatpak-spawn` starts
+/// even when the host has no such program. `nothing_found` is the exit code that only means
+/// no match.
+fn run_listing(
+    program: &str,
+    arguments: &[&str],
+    nothing_found: Option<i32>,
+) -> Result<String, BrowserError> {
+    let output = crate::host::command(program).args(arguments).output()?;
+    match output.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
+        code if code.is_some() && code == nothing_found => Ok(String::new()),
+        _ => Err(BrowserError::Cdp(format!("{program} failed"))),
+    }
+}
+
+fn localhost_listener(platform: Platform, port: u16) -> Result<Listener, BrowserError> {
+    match platform {
+        Platform::Linux => {
+            let output = run_listing("ss", &["-ltnpH", &format!("sport = :{port}")], None)?;
+            Ok(parse_ss_listener(&output, port))
+        }
+        Platform::Macos => {
+            let address = format!("-iTCP@127.0.0.1:{port}");
+            let output = run_listing("lsof", &["-nP", &address, "-sTCP:LISTEN"], Some(1))?;
+            Ok(parse_lsof_listener(&output))
+        }
+        Platform::Windows | Platform::Wsl => Err(BrowserError::Cdp(
+            "the owner of a port is not read here".into(),
+        )),
+    }
+}
+
+/// PID of the Chromium that holds `profile`: its `SingletonLock` links to `<host>-<pid>`.
+fn profile_lock_pid(profile: &str) -> Option<u32> {
+    let target = std::fs::read_link(Path::new(profile).join("SingletonLock")).ok()?;
+    target.to_str()?.rsplit('-').next()?.parse().ok()
+}
+
+/// Whether the browser listening on `port` is the Chromium that holds `profile`. `None` when
+/// nothing listens or that cannot be told: Firefox, Windows, WSL, or `ss`/`lsof` failed.
+pub(crate) fn listener_runs_profile(
+    platform: Platform,
+    port: u16,
+    engine: Engine,
+    profile: &str,
+) -> Option<bool> {
+    if engine != Engine::Chromium {
+        return None;
+    }
+    match localhost_listener(platform, port).ok()? {
+        Listener::Nobody => None,
+        Listener::Hidden => Some(false),
+        Listener::Pid(pid) => Some(profile_lock_pid(profile) == Some(pid)),
+    }
 }
 
 /// Lowercased basename: macOS `ps -o comm=` may return a full path.
@@ -210,6 +298,41 @@ mod tests {
         assert!(is_firefox_image("librewolf"));
         assert!(!is_firefox_image("/usr/bin/chromium"));
         assert!(!is_firefox_image(""));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_the_pid_from_a_profile_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().to_str().unwrap();
+        assert_eq!(profile_lock_pid(profile), None);
+        std::os::unix::fs::symlink(
+            "my-host-name-363277",
+            directory.path().join("SingletonLock"),
+        )
+        .unwrap();
+        assert_eq!(profile_lock_pid(profile), Some(363277));
+    }
+
+    #[test]
+    fn reads_the_loopback_listener_from_ss() {
+        let own = r#"LISTEN 0 10 127.0.0.1:9555 0.0.0.0:* users:(("helium",pid=363277,fd=84))"#;
+        assert_eq!(parse_ss_listener(own, 9555), Listener::Pid(363277));
+        let other_user = "LISTEN 0 128 0.0.0.0:9555 0.0.0.0:*";
+        assert_eq!(parse_ss_listener(other_user, 9555), Listener::Hidden);
+        assert_eq!(parse_ss_listener("", 9555), Listener::Nobody);
+        assert_eq!(parse_ss_listener(own, 95), Listener::Nobody);
+        let ipv6_only = r#"LISTEN 0 10 [::1]:9555 [::]:* users:(("chrome",pid=7,fd=3))"#;
+        assert_eq!(parse_ss_listener(ipv6_only, 9555), Listener::Nobody);
+        let both = format!("{ipv6_only}\n{own}");
+        assert_eq!(parse_ss_listener(&both, 9555), Listener::Pid(363277));
+    }
+
+    #[test]
+    fn reads_the_listener_from_lsof() {
+        let table = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nHelium 4242 joe 45u IPv4 0xabc 0t0 TCP 127.0.0.1:9222 (LISTEN)\n";
+        assert_eq!(parse_lsof_listener(table), Listener::Pid(4242));
+        assert_eq!(parse_lsof_listener(""), Listener::Nobody);
     }
 
     #[test]

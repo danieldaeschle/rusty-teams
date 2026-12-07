@@ -385,4 +385,55 @@ mod tests {
         assert_eq!(total_requests, 1);
         assert_eq!(screen_requests, 1);
     }
+
+    #[tokio::test]
+    async fn a_rejoining_presenter_resubscribes_on_the_existing_screen_slot() {
+        let router = VideoRouter::default();
+        let mut video = VideoReceive::new("viewer".into(), router.clone());
+        let (queue, mut requests) = mpsc::unbounded_channel();
+        video.negotiated(
+            SlotTable {
+                people: vec![],
+                screen: Some(ReceiveSlot {
+                    mid: "11".into(),
+                    stream_id: 7,
+                }),
+            },
+            Some(SourceRequester {
+                queue,
+                task: tokio::spawn(async {}),
+            }),
+        );
+        let presenting = |source| {
+            json!({"state": "active", "endpoints": {"ep": {"call": {
+                "mediaStreams": [{"type": "video", "label": "applicationsharing-video",
+                                  "direction": "sendonly", "sourceId": source}]
+            }}}})
+        };
+        let mut roster = Roster::default();
+        for (sequence, person, expected) in [
+            (1, presenting(12), Some(12)),
+            (2, serde_json::Value::Null, None),
+            (3, presenting(22), Some(22)),
+        ] {
+            roster
+                .apply(&json!({"sequenceNumber": sequence, "participants": {"presenter": person}}));
+            let change = video.reselect(&roster);
+            assert_eq!(
+                change.screen_sharer,
+                Some(expected.map(|_| "presenter".into()))
+            );
+            let request = requests.try_recv().unwrap().request;
+            assert!(request.screen);
+            assert_eq!(request.mid, "11");
+            assert_eq!(request.stream_id, 7);
+            assert_eq!(request.source, expected);
+            assert_eq!(router.key_for("11"), expected.map(|_| VideoKey::Screen));
+            assert_eq!(video.reselect(&roster), ReceiveChange::default());
+            assert!(matches!(
+                requests.try_recv(),
+                Err(mpsc::error::TryRecvError::Empty)
+            ));
+        }
+    }
 }

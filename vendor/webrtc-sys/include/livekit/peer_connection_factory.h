@@ -71,7 +71,8 @@ class PeerConnectionFactory {
 
   std::shared_ptr<AudioTrack> create_device_audio_track_with_options(
       rust::String label,
-      bool noise_suppression) const;
+      bool noise_suppression,
+      bool auto_gain_control) const;
 
   RtpCapabilities rtp_sender_capabilities(MediaType type) const;
 

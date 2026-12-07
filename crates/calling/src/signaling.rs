@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
 use session::trusted_url::{HostRule, trusted_https_url};
-use session::{ApiResponse, App, GRAPH, Method, Request, SPACES, Scope, Session};
+use session::{ApiResponse, App, GRAPH, Method, Request, RequestTrace, SPACES, Scope, Session};
 use url::{Position, Url};
 
 use crate::captions::{self, BotAction};
@@ -195,6 +195,21 @@ pub fn routed_url(url: &str) -> Result<String> {
 
 const FAILURE_BODY_CHARS: usize = 240;
 
+/// Writes a request's timing lines to the call report under `label`.
+fn setup_trace(timeline: &Timeline, label: &str) -> RequestTrace {
+    let timeline = timeline.clone();
+    RequestTrace::new(
+        label,
+        std::sync::Arc::new(move |label: &str, detail: String| timeline.record(label, detail)),
+    )
+}
+
+/// The report line for a successful answer. A traced request already wrote
+/// "attempt N HTTP 201 in … ms" for it, so it gets none.
+fn success_line(status: u16, traced: bool) -> Option<String> {
+    (!traced).then(|| format!("HTTP {status}"))
+}
+
 /// Status plus a short body excerpt for the timeline and `Error::Signaling`.
 pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
     let reason: String = body.chars().take(FAILURE_BODY_CHARS).collect();
@@ -308,13 +323,29 @@ impl Signaling {
         &self,
         session: &Session,
         label: &str,
+        request: Request,
+    ) -> Result<ApiResponse> {
+        self.exchange_with(session, label, request, None).await
+    }
+
+    async fn exchange_with(
+        &self,
+        session: &Session,
+        label: &str,
         mut request: Request,
+        trace: Option<&RequestTrace>,
     ) -> Result<ApiResponse> {
         request.url = routed_url(&request.url)?;
-        let response = session.batch(&[request], &ic3_scope()).await?.remove(0);
+        let requests = [request];
+        let response = match trace {
+            Some(trace) => session.batch_traced(&requests, &ic3_scope(), trace).await?,
+            None => session.batch(&requests, &ic3_scope()).await?,
+        }
+        .remove(0);
         if response.is_success() {
-            self.timeline
-                .record(label, format!("HTTP {}", response.status));
+            if let Some(line) = success_line(response.status, trace.is_some()) {
+                self.timeline.record(label, line);
+            }
             return Ok(response);
         }
         let detail = signaling_failure_detail(response.status, &response.body.to_string());
@@ -331,6 +362,25 @@ impl Signaling {
     ) -> Result<ApiResponse> {
         self.exchange(&self.session, label, self.request(method, url, body))
             .await
+    }
+
+    /// A call-setup request whose attempts, waits and connections go to the call report:
+    /// the first call after a pause waited about 7 s before Teams answered it.
+    async fn send_traced(
+        &self,
+        label: &str,
+        method: Method,
+        url: &str,
+        body: Value,
+    ) -> Result<ApiResponse> {
+        let trace = setup_trace(&self.timeline, label);
+        self.exchange_with(
+            &self.session,
+            label,
+            self.request(method, url, Some(body)),
+            Some(&trace),
+        )
+        .await
     }
 
     pub async fn post_json(&self, label: &str, url: &str, body: Value) -> Result<()> {
@@ -351,11 +401,11 @@ impl Signaling {
 
     pub async fn create_conversation(&self, invitation: &Invitation<'_>) -> Result<Conversation> {
         let response = self
-            .send(
+            .send_traced(
                 "POST epconv",
                 Method::Post,
                 EPCONV_URL,
-                Some(epconv_body(invitation)),
+                epconv_body(invitation),
             )
             .await?;
         conversation_from(&response.body)
@@ -369,12 +419,7 @@ impl Signaling {
     ) -> Result<Conversation> {
         let body = subscribe_body(from, callbacks, meeting);
         let response = self
-            .send(
-                "POST epconv subscribe",
-                Method::Post,
-                EPCONV_URL,
-                Some(body),
-            )
+            .send_traced("POST epconv subscribe", Method::Post, EPCONV_URL, body)
             .await?;
         conversation_from(&response.body)
     }
@@ -388,7 +433,7 @@ impl Signaling {
     ) -> Result<(MeetingTarget, Conversation)> {
         let body = crate::join::resolve_body(from, callbacks, meeting_data);
         let response = self
-            .send("POST epconv resolve", Method::Post, EPCONV_URL, Some(body))
+            .send_traced("POST epconv resolve", Method::Post, EPCONV_URL, body)
             .await?;
         let target = crate::join::target_from_answer(&response.body, meeting_data)?;
         Ok((target, conversation_from(&response.body)?))
@@ -401,11 +446,11 @@ impl Signaling {
         invitation: &Invitation<'_>,
     ) -> Result<Conversation> {
         let response = self
-            .send(
+            .send_traced(
                 "POST join",
                 Method::Post,
                 &subscribed.controller,
-                Some(epconv_body(invitation)),
+                epconv_body(invitation),
             )
             .await?;
         Ok(joined_conversation(subscribed, &response.body))
@@ -1561,6 +1606,26 @@ pub async fn ensure_echo_bot_thread(session: &Session, self_object_id: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_untraced_success_writes_a_plain_status_line() {
+        assert_eq!(success_line(201, false).as_deref(), Some("HTTP 201"));
+        assert_eq!(success_line(201, true), None);
+    }
+
+    #[test]
+    fn a_setup_request_trace_writes_to_the_call_report_under_its_label() {
+        let timeline = Timeline::new(false);
+        let trace = setup_trace(&timeline, "POST epconv");
+        trace.record("attempt 1 pending 2000 ms, connecting, token cached");
+        let entries = timeline.entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].label, "POST epconv");
+        assert_eq!(
+            entries[0].detail,
+            "attempt 1 pending 2000 ms, connecting, token cached"
+        );
+    }
 
     #[test]
     fn raising_publishes_a_raise_hands_state_and_lowering_names_the_state() {

@@ -564,13 +564,18 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let pasted = pasted.replace("\r\n", "\n");
-        let Some(start) = cursor
-            .checked_sub(pasted.len())
-            .filter(|start| self.draft.text().get(*start..cursor) == Some(pasted.as_str()))
+        let normalized = pasted.replace("\r\n", "\n");
+        let Some(start) = [pasted, normalized.as_str()]
+            .into_iter()
+            .find_map(|inserted| {
+                cursor
+                    .checked_sub(inserted.len())
+                    .filter(|start| self.draft.text().get(*start..cursor) == Some(inserted))
+            })
         else {
             return false;
         };
+        let pasted = normalized;
         let lines = Draft::from_markdown(&pasted).slice(0..usize::MAX);
         let cursor = self.draft.insert_lines(start..cursor, &lines);
         let changed_text = self.draft.text().get(start..cursor) != Some(pasted.as_str());
@@ -1006,6 +1011,9 @@ impl Composer {
             self.draft_before_edit = Some((self.compose(cx), image_ids));
         }
         self.restore(&draft, window, cx);
+        if draft.edit.as_ref().is_some_and(|edit| edit.post) {
+            self.begin_post_edit(draft.subject.as_deref(), window, cx);
+        }
         self.focus(window, cx);
     }
 
@@ -1021,9 +1029,13 @@ impl Composer {
                     .into_iter()
                     .filter(|id| self.tray.image(*id).is_some())
                     .collect();
+                self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
                 self.restore_content(&outgoing, image_ids, window, cx);
             }
-            None => self.set_text("", window, cx),
+            None => {
+                self.set_post_subject("", window, cx);
+                self.set_text("", window, cx);
+            }
         }
     }
 
@@ -1122,6 +1134,10 @@ impl Composer {
 
     pub fn is_editing(&self) -> bool {
         self.editing.is_some()
+    }
+
+    pub fn is_editing_post(&self) -> bool {
+        self.editing.as_ref().is_some_and(|edit| edit.post)
     }
 
     /// Images that no longer sit in the text give way to new attachments.

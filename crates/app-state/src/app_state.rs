@@ -188,7 +188,8 @@ pub struct AppState {
     pub post_follows: crate::post_follow::PostFollows,
     pub forward_request: Option<ForwardSource>,
     pub forward_selection: Option<ForwardSelection>,
-    pub image_viewer_request: Option<ViewerRequest>,
+    // the window that asked, so the viewer opens there and not behind a call window
+    pub image_viewer_request: Option<(WindowId, ViewerRequest)>,
     pub own_status: PresenceStatus,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub own_email: String,
@@ -215,7 +216,6 @@ pub struct AppState {
     pub markdown_mode: bool,
     pub actions_on_right_click: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
-    pub own_tenant: Option<String>,
     pub call_share_motion: bool,
     pub call_share_standout: bool,
     pub call_report_enabled: bool,
@@ -409,7 +409,6 @@ impl AppState {
             markdown_mode,
             actions_on_right_click,
             demo_chat_desktop: HashMap::new(),
-            own_tenant: None,
             call_share_motion: false,
             call_share_standout: false,
             call_report_enabled: true,
@@ -665,7 +664,7 @@ impl AppState {
         cx.notify();
     }
 
-    fn reload_directory_without_unread(&mut self) {
+    fn reload_directory_without_unread(&mut self) -> bool {
         self.directory.me = data::me(&self.store);
         self.own_email = self
             .store
@@ -699,7 +698,9 @@ impl AppState {
                 .collect();
         }
         self.resolve_pending_avatars(&[]);
-        self.sync_presence();
+        let changed = self.sync_presence();
+        self.directory.save_presence(&self.store, &changed);
+        !changed.is_empty()
     }
 
     pub fn reload_directory(&mut self) {
@@ -707,6 +708,70 @@ impl AppState {
         let unread = crate::sidebar_load::unread_of(self.engine.as_deref(), &self.sidebar.chats);
         self.directory.unread_counts = unread.counts;
         self.directory.unread_importance = unread.importance;
+    }
+
+    /// Photos for people known only by email address, such as a calendar event's organizer and
+    /// attendees: looks each address up in the directory, then asks for the photos found. Large
+    /// meetings are looked up a few addresses at a time, each group shown as soon as it is back.
+    pub fn request_address_avatars(&mut self, addresses: Vec<String>, cx: &mut Context<Self>) {
+        let wanted = self.directory.addresses_to_resolve(addresses);
+        if wanted.is_empty() {
+            return;
+        }
+        if self.mode.demo {
+            let found = wanted
+                .into_iter()
+                .map(|address| {
+                    let user_id = crate::demo::user_id_for_address(&address).map(str::to_owned);
+                    (address, user_id)
+                })
+                .collect();
+            self.apply_address_ids(found, cx);
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            // Not signed in yet: asked for again once the card is shown with an engine.
+            for address in &wanted {
+                self.directory.address_ids.remove(address);
+            }
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            for group in wanted.chunks(ADDRESS_LOOKUP_GROUP) {
+                let group = group.to_vec();
+                let lookup =
+                    app_base::runtime::spawn(lookup_addresses(engine.clone(), group.clone()));
+                // A dropped task counts as a failed lookup of its whole group.
+                let found = lookup
+                    .await
+                    .unwrap_or_else(|_| group.into_iter().map(|address| (address, None)).collect());
+                let applied = this.update(cx, |state, cx| state.apply_address_ids(found, cx));
+                if applied.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Stores what the lookups found; an address with no user id is asked for again later.
+    fn apply_address_ids(&mut self, found: Vec<(String, Option<String>)>, cx: &mut Context<Self>) {
+        let mut user_ids = Vec::new();
+        for (address, user_id) in found {
+            let lookup = match user_id {
+                Some(user_id) => {
+                    user_ids.push(user_id.clone());
+                    data::AddressLookup::Found(user_id)
+                }
+                None => data::AddressLookup::Missing(std::time::Instant::now()),
+            };
+            self.directory.address_ids.insert(address, lookup);
+        }
+        if !user_ids.is_empty() {
+            self.request_avatars(user_ids, cx);
+            cx.emit(AppEvent::Directory);
+            cx.notify();
+        }
     }
 
     pub fn request_avatars(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
@@ -743,6 +808,9 @@ impl AppState {
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
         let Some(engine) = self.engine.clone() else {
+            if self.mode.demo {
+                self.request_demo_emoticons(images, cx);
+            }
             return;
         };
         let wanted = self
@@ -788,6 +856,33 @@ impl AppState {
         if changed {
             cx.emit(AppEvent::Images(wanted));
             cx.notify();
+        }
+    }
+
+    /// The demo has no account to fetch images with; Teams emoticon images are public, so the demo
+    /// downloads those itself, as the jumbo emoji do, and shows emoji in text as Teams does.
+    fn request_demo_emoticons(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        let wanted = self.directory.images_to_request(
+            images
+                .into_iter()
+                .map(|image| image.url)
+                .filter(|url| url.starts_with(chatsvc::teams_cdn::EMOTICON_BASE_URL)),
+        );
+        for url in wanted {
+            let download = app_base::runtime::spawn(data::download_demo_emoticon(url.clone()));
+            cx.spawn(async move |this, cx| {
+                let path = download.await.ok().flatten();
+                this.update(cx, |state, cx| {
+                    match path {
+                        Some(path) => state.directory.set_image(&url, &path),
+                        None => state.directory.mark_image_failed(&url),
+                    }
+                    cx.emit(AppEvent::Images(vec![url]));
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
         }
     }
 
@@ -868,8 +963,8 @@ impl AppState {
                 let changed = state.sync_presence();
                 state.announce_followed_changes(cx);
                 state.directory.save_presence(&state.store, &changed);
-                state.directory.settle_presence(&wanted);
-                if !changed.is_empty() {
+                let loading_cleared = state.directory.settle_presence(&wanted);
+                if loading_cleared || !changed.is_empty() {
                     cx.emit(AppEvent::Directory);
                     cx.notify();
                 }
@@ -1201,13 +1296,17 @@ impl AppState {
         self.sidebar = loaded.sidebar;
         self.apply_bot_titles();
         self.calls_list.invalidate();
+        let mut presence_changed = false;
         if !self.mode.demo {
-            self.reload_directory_without_unread();
+            presence_changed = self.reload_directory_without_unread();
             self.directory.unread_counts = loaded.unread.counts;
             self.directory.unread_importance = loaded.unread.importance;
             self.load_own_time_zone(cx);
         }
         cx.emit(AppEvent::Sidebar);
+        if presence_changed {
+            cx.emit(AppEvent::Directory);
+        }
         cx.notify();
     }
 
@@ -1337,6 +1436,7 @@ impl AppState {
                 if !self.take_org_list(list) {
                     return;
                 }
+                self.apply_recording_rights();
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::GuestOrgRefused(tenant_id) => {
@@ -1386,7 +1486,10 @@ mod tests {
     };
     use teams_core::CoreEvent;
 
-    use super::{AppState, Mode, Selection, chat_title, selection_for, selection_title};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use super::{AppEvent, AppState, Mode, Selection, chat_title, selection_for, selection_title};
     use crate::backend::BackendEvent;
     use crate::data::Person;
     use store::Sidebar;
@@ -1467,6 +1570,88 @@ mod tests {
             active,
             received_at: Utc::now(),
         })
+    }
+
+    struct NoBrowser;
+
+    impl session::Transport for NoBrowser {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn sidebar_reload_that_picks_up_presence_repaints_the_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(session::Session::with_transport(
+                Arc::new(NoBrowser),
+                session::SessionConfig::default(),
+            ))
+            .unwrap();
+        let engine = Arc::new(teams_core::SyncEngine::new(
+            graph::Graph::new(session),
+            store.clone(),
+        ));
+        engine.apply_presence(&[chatsvc::PresenceUpdate {
+            user_id: "alice".into(),
+            availability: "Available".into(),
+            activity: None,
+        }]);
+        let app = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.engine = Some(engine);
+                state
+                    .directory
+                    .mark_presence_requested(&["alice".to_owned()], Instant::now());
+                state
+            })
+        });
+        let directory_events = Arc::new(AtomicUsize::new(0));
+        let counter = directory_events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                if matches!(event, AppEvent::Directory) {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+            .detach();
+            app.update(cx, |state, cx| {
+                state.adopt_loaded_sidebar(
+                    crate::sidebar_load::LoadedSidebar {
+                        sidebar: Sidebar::default(),
+                        unread: Default::default(),
+                    },
+                    cx,
+                )
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(directory_events.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            store.presences().unwrap(),
+            vec![("alice".to_owned(), "Available".to_owned())]
+        );
     }
 
     #[gpui_kit::test]
@@ -1569,4 +1754,45 @@ mod tests {
             vec!["Ada Lovelace".to_owned()]
         );
     }
+}
+
+/// How many addresses of one event are looked up at once.
+const ADDRESS_LOOKUP_GROUP: usize = 8;
+
+/// The user id of whoever has each address in the directory; `None` when nobody has it or the
+/// lookup failed. Only a person whose mail or sign-in name is the address counts.
+async fn lookup_addresses(
+    engine: Arc<Engine>,
+    addresses: Vec<String>,
+) -> Vec<(String, Option<String>)> {
+    let mut lookups = tokio::task::JoinSet::new();
+    for address in addresses.clone() {
+        let engine = engine.clone();
+        lookups.spawn(async move {
+            let users = engine.search_people(&address).await.unwrap_or_default();
+            let user_id = users
+                .into_iter()
+                .find(|user| {
+                    !user.id.is_empty()
+                        && teams_core::native::user_has_address(
+                            user.mail.as_deref(),
+                            user.user_principal_name.as_deref(),
+                            &address,
+                        )
+                })
+                .map(|user| user.id);
+            (address, user_id)
+        });
+    }
+    let mut found = Vec::new();
+    while let Some(result) = lookups.join_next().await {
+        found.extend(result.ok());
+    }
+    // A lookup that panicked counts as failed, so it is not left pending.
+    for address in addresses {
+        if !found.iter().any(|(done, _)| *done == address) {
+            found.push((address, None));
+        }
+    }
+    found
 }

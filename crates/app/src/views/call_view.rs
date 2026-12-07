@@ -1,14 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{DeviceEntry, MicSettings, NoiseSuppression, Reaction, ShareKind, VideoKey};
+use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     popover::Popover,
-    switch::Switch,
     tooltip::Tooltip,
     v_flex,
 };
@@ -44,6 +43,7 @@ use crate::call::TileSize;
 use crate::call::measured_stage;
 use crate::call::{ActiveCall, CallKind, CallModel, Tile, TileState};
 use crate::emoticons::emoji_presentation;
+use crate::i18n::tr;
 use crate::rows::reaction_glyph as chat_reaction_glyph;
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
@@ -88,8 +88,6 @@ const SHARE_SOUND_LABEL: &str = "Include computer sound";
 const SHARE_MOTION_LABEL: &str = "Optimize for motion";
 const SHARE_STANDOUT_LABEL: &str = "Show me over my content";
 const SHARE_STANDOUT_NEEDS_CAMERA: &str = "Turn your camera on first";
-const NOISE_SUPPRESSION_LABEL: &str = "Noise suppression";
-const MUSIC_MODE_LABEL: &str = "Music mode";
 const PUSH_TO_TALK_HINT: &str = "Unmuted - release Ctrl+Space to mute";
 const PUSH_TO_TALK_TOP: f32 = 12.;
 
@@ -537,22 +535,23 @@ fn camera_on(state: &AppState) -> bool {
 }
 
 /// The "Show me over my content" row. It needs the camera, so it carries a
-/// hint and stays disabled while the camera is off.
+/// hint and stays inactive while the camera is off.
 ///
-/// The menu is built once, so `camera_on` only sets whether the row starts
-/// disabled. The row reads the camera live, and a click does nothing while
-/// the camera is off.
-fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> PopupMenuItem {
+/// The menu is built once, so the row reads the camera live: while it is
+/// off, the menu dims the row and gives it no hover highlight, and a click
+/// or Enter does nothing and leaves the menu open. Once the camera comes
+/// on, the row toggles again without reopening the menu.
+fn standout_switch_item(app: &Entity<AppState>) -> PopupMenuItem {
     let render_app = app.clone();
+    let inactive_app = app.clone();
+    let toggled_app = app.clone();
     let app = app.clone();
     PopupMenuItem::element(move |_, cx| {
         let state = render_app.read(cx);
-        let standout = state.call_share_standout;
         let camera_on = camera_on(state);
         v_flex()
             .id("call-share-standout-row")
             .w_full()
-            .when(!camera_on, |row| row.opacity(DISABLED_OPACITY))
             .child(
                 h_flex()
                     .w_full()
@@ -560,7 +559,7 @@ fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> Popu
                     .items_center()
                     .justify_between()
                     .child(SHARE_STANDOUT_LABEL)
-                    .child(menu_switch("call-share-standout", standout && camera_on)),
+                    .child(menu_switch("call-share-standout", standout_on(state))),
             )
             .when(!camera_on, |row| {
                 row.child(
@@ -571,10 +570,14 @@ fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> Popu
                 )
             })
     })
-    .disabled(!camera_on_at_open)
+    .aria_label(SHARE_STANDOUT_LABEL)
+    .toggled_when(move |cx| standout_on(toggled_app.read(cx)))
+    .inactive_when(move |cx| !camera_on(inactive_app.read(cx)))
     .keep_open(true)
     .on_click(move |_, _, cx| {
         app.update(cx, |state, cx| {
+            // The menu already ignores a click while the row is inactive;
+            // this keeps the camera rule even if that check is bypassed.
             if camera_on(state) {
                 state.set_call_share_standout(!state.call_share_standout, cx)
             }
@@ -582,9 +585,14 @@ fn standout_switch_item(app: &Entity<AppState>, camera_on_at_open: bool) -> Popu
     })
 }
 
+/// Whether the standout switch shows on: it needs the camera.
+fn standout_on(state: &AppState) -> bool {
+    state.call_share_standout && camera_on(state)
+}
+
 /// The switch rows at the top of the share menu. They toggle in place and
 /// keep the menu open; only picking what to share closes it.
-fn share_switch_items(app: &Entity<AppState>, camera_on: bool) -> [PopupMenuItem; 3] {
+fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 3] {
     [
         switch_item(
             "call-share-sound",
@@ -600,31 +608,69 @@ fn share_switch_items(app: &Entity<AppState>, camera_on: bool) -> [PopupMenuItem
             |state| state.call_share_motion,
             |state, cx| state.set_call_share_motion(!state.call_share_motion, cx),
         ),
-        standout_switch_item(app, camera_on),
+        standout_switch_item(app),
     ]
 }
 
-fn music_mode_item(app: &Entity<AppState>, mic: MicSettings) -> PopupMenuItem {
-    let app = app.clone();
-    PopupMenuItem::element(move |_, _| {
-        h_flex()
-            .id("call-music-mode-row")
-            .w_full()
-            .gap(px(16.))
-            .items_center()
-            .justify_between()
-            .child(MUSIC_MODE_LABEL)
-            .child(Switch::new("call-music-mode").checked(mic.music_mode))
-    })
-    .on_click(move |_, _, cx| {
-        app.update(cx, |state, cx| {
+/// The Music mode row of the microphone menu. It toggles in place and
+/// keeps the menu open, like the share menu's switches.
+fn music_mode_item(app: &Entity<AppState>) -> PopupMenuItem {
+    switch_item(
+        "call-music-mode",
+        tr("calls.chrome.music_mode"),
+        app,
+        |state| state.call_mic.music_mode,
+        |state, cx| {
             let settings = MicSettings {
-                music_mode: !mic.music_mode,
+                music_mode: !state.call_mic.music_mode,
                 ..state.call_mic
             };
             state.set_call_mic(settings, cx)
-        })
-    })
+        },
+    )
+}
+
+/// Teams Settings > Devices: gain and noise suppression are separate switches. Teams lists
+/// noise suppression options under the switch; Rusty has only "Background noise only", so the
+/// switch alone stands for it.
+///
+/// Music mode turns both off. The menu is built once and Music mode toggles
+/// in place, so the rows read it live: while it is on, they show off, the
+/// menu dims them, and a click or Enter does nothing and leaves the menu
+/// open.
+fn mic_processing_items(app: &Entity<AppState>) -> [PopupMenuItem; 2] {
+    let gain_app = app.clone();
+    let noise_app = app.clone();
+    [
+        switch_item(
+            "call-auto-gain",
+            tr("settings.devices.auto_gain"),
+            app,
+            |state| state.call_mic.auto_gain && !state.call_mic.music_mode,
+            |state, cx| {
+                let settings = MicSettings {
+                    auto_gain: !state.call_mic.auto_gain,
+                    ..state.call_mic
+                };
+                state.set_call_mic(settings, cx)
+            },
+        )
+        .inactive_when(move |cx| gain_app.read(cx).call_mic.music_mode),
+        switch_item(
+            "call-noise-suppression",
+            tr("settings.devices.noise_suppression"),
+            app,
+            |state| state.call_mic.noise_suppression && !state.call_mic.music_mode,
+            |state, cx| {
+                let settings = MicSettings {
+                    noise_suppression: !state.call_mic.noise_suppression,
+                    ..state.call_mic
+                };
+                state.set_call_mic(settings, cx)
+            },
+        )
+        .inactive_when(move |cx| noise_app.read(cx).call_mic.music_mode),
+    ]
 }
 
 fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
@@ -654,7 +700,7 @@ fn push_to_talk_chip(call: &ActiveCall) -> Option<AnyElement> {
 
 fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
     let mut popup = popup.min_w(px(SHARE_MENU_WIDTH));
-    for item in share_switch_items(app, model.camera_on) {
+    for item in share_switch_items(app) {
         popup = popup.item(item);
     }
     popup = popup
@@ -1065,7 +1111,6 @@ fn devices_menu(
     popup: PopupMenu,
     app: &Entity<AppState>,
     model: &CallModel,
-    mic: MicSettings,
     meter: Entity<MicLevelMeter>,
 ) -> PopupMenu {
     if model.audio_off {
@@ -1098,28 +1143,12 @@ fn devices_menu(
         }
         popup = popup.item(mic_level_item(meter));
     }
-    popup = popup
-        .separator()
-        .item(PopupMenuItem::label(NOISE_SUPPRESSION_LABEL));
-    for level in NoiseSuppression::ALL {
-        let level_app = app.clone();
-        popup = popup.item(
-            PopupMenuItem::new(level.label())
-                .checked(level == mic.noise_suppression)
-                .disabled(mic.music_mode)
-                .on_click(move |_, _, cx| {
-                    level_app.update(cx, |state, cx| {
-                        let settings = MicSettings {
-                            noise_suppression: level,
-                            ..state.call_mic
-                        };
-                        state.set_call_mic(settings, cx)
-                    })
-                }),
-        );
+    popup = popup.separator();
+    for item in mic_processing_items(app) {
+        popup = popup.item(item);
     }
     popup = popup
-        .item(music_mode_item(app, mic))
+        .item(music_mode_item(app))
         .separator()
         .item(PopupMenuItem::label("Speaker"));
     for item in outputs {
@@ -1128,18 +1157,14 @@ fn devices_menu(
     popup
 }
 
-fn mic_menu_button(
-    app: &Entity<AppState>,
-    model: &CallModel,
-    mic: MicSettings,
-) -> impl IntoElement {
+fn mic_menu_button(app: &Entity<AppState>, model: &CallModel) -> impl IntoElement {
     let app = app.clone();
     let model = model.clone();
     split_chevron("call-mic-menu", "call-mic-menu-face").dropdown_menu_with_anchor(
         Anchor::TopRight,
         move |popup, _, cx| {
             let meter = cx.new(|cx| MicLevelMeter::new(app.clone(), cx));
-            devices_menu(popup, &app, &model, mic, meter)
+            devices_menu(popup, &app, &model, meter)
         },
     )
 }
@@ -1431,7 +1456,7 @@ pub fn render_call_view(
                 .debug_selector(|| "shell/islands/main/call-header/controls/mic".into())
                 .items_center()
                 .child(toolbar_mic(app, model))
-                .child(mic_menu_button(app, model, state.call_mic)),
+                .child(mic_menu_button(app, model)),
         )
         .child(
             h_flex()
@@ -1622,7 +1647,9 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
     use store::Store;
 
-    use super::{TileSize, name_plate_metrics, share_switch_items};
+    use super::{
+        TileSize, mic_processing_items, music_mode_item, name_plate_metrics, share_switch_items,
+    };
     use crate::app_state::{AppState, Mode};
 
     /// The share menu's switches toggle in place: the menu stays open so the
@@ -1631,9 +1658,53 @@ mod tests {
     fn share_switches_keep_the_menu_open(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        for camera_on in [true, false] {
-            let items = cx.update(|_| share_switch_items(&app, camera_on));
-            assert!(items.iter().all(PopupMenuItem::keeps_open));
+        let items = cx.update(|_| share_switch_items(&app));
+        assert!(items.iter().all(PopupMenuItem::keeps_open));
+    }
+
+    /// Without a camera, the standout row is inactive; the other share
+    /// switches never are.
+    #[gpui_kit::test]
+    fn share_standout_is_inactive_without_a_camera(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let [sound, motion, standout] = cx.update(|_| share_switch_items(&app));
+        assert!(!cx.update(|cx| sound.is_inactive(cx)));
+        assert!(!cx.update(|cx| motion.is_inactive(cx)));
+        assert!(cx.update(|cx| standout.is_inactive(cx)));
+    }
+
+    /// Music mode in the microphone menu toggles in place like the share
+    /// menu's switches.
+    #[gpui_kit::test]
+    fn music_mode_switch_keeps_the_menu_open(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let item = cx.update(|_| music_mode_item(&app));
+        assert!(item.keeps_open());
+    }
+
+    /// The gain and noise suppression switches toggle in place and are
+    /// inactive exactly while Music mode is on, read live from the state.
+    #[gpui_kit::test]
+    fn mic_processing_switches_are_inactive_while_music_mode_is_on(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let items = cx.update(|_| mic_processing_items(&app));
+        assert!(items.iter().all(PopupMenuItem::keeps_open));
+        for music_mode in [true, false] {
+            cx.update(|cx| {
+                app.update(cx, |state, cx| {
+                    let settings = calling::MicSettings {
+                        music_mode,
+                        ..state.call_mic
+                    };
+                    state.set_call_mic(settings, cx)
+                })
+            });
+            for item in &items {
+                assert_eq!(cx.update(|cx| item.is_inactive(cx)), music_mode);
+            }
         }
     }
 

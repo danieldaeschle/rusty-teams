@@ -59,6 +59,14 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
+    pub fn clear_message_subject(&self, conversation_id: &str, message_id: &str) -> Result<()> {
+        self.lock()?.execute(
+            "UPDATE messages SET subject = NULL WHERE conversation_id = ?1 AND message_id = ?2",
+            params![conversation_id, message_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_message_links(
         &self,
         conversation_id: &str,

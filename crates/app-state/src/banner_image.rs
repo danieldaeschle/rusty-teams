@@ -23,9 +23,18 @@ pub fn crop_box(width: u32, height: u32) -> (u32, u32, u32, u32) {
     }
 }
 
+/// The format comes from the file's content, not its name: a JPEG saved as `.png` is common.
+fn open_picture(source: &Path) -> Result<image::DynamicImage, String> {
+    image::ImageReader::open(source)
+        .and_then(|reader| reader.with_guessed_format())
+        .map_err(|error| error.to_string())?
+        .decode()
+        .map_err(|error| error.to_string())
+}
+
 /// Crops and scales `source` to the banner size and saves it as a PNG under the app data folder.
 pub fn prepare_banner_image(source: &Path) -> Result<PathBuf, String> {
-    let picked = image::open(source).map_err(|error| error.to_string())?;
+    let picked = open_picture(source)?;
     let (x, y, width, height) = crop_box(picked.width(), picked.height());
     let banner = picked.crop_imm(x, y, width, height).resize_exact(
         BANNER_IMAGE_WIDTH,
@@ -44,7 +53,7 @@ pub fn prepare_banner_image(source: &Path) -> Result<PathBuf, String> {
 }
 
 fn banner_directory() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(BANNER_DIRECTORY))
 }
 
@@ -77,7 +86,7 @@ fn remove_abandoned(directory: &Path, now: SystemTime) {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{ABANDONED_AFTER, crop_box, remove_abandoned};
+    use super::{ABANDONED_AFTER, crop_box, open_picture, remove_abandoned};
 
     #[test]
     fn only_banners_older_than_a_month_are_removed() {
@@ -91,6 +100,18 @@ mod tests {
             SystemTime::now() + ABANDONED_AFTER + Duration::from_secs(60),
         );
         assert!(!banner.exists());
+    }
+
+    #[test]
+    fn a_jpeg_named_png_is_read_as_the_jpeg_it_is() {
+        let directory = tempfile::tempdir().unwrap();
+        let picked = directory.path().join("banner.png");
+        image::RgbImage::from_pixel(40, 20, image::Rgb([200, 100, 50]))
+            .save_with_format(&picked, image::ImageFormat::Jpeg)
+            .unwrap();
+        assert_eq!(open_picture(&picked).unwrap().width(), 40);
+        std::fs::write(&picked, b"not a picture").unwrap();
+        assert!(open_picture(&picked).is_err());
     }
 
     #[test]

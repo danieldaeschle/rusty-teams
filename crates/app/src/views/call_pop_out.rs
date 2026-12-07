@@ -1,7 +1,7 @@
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use super::call_stage::{StageMode, render_stage};
+use super::call_stage::{StageMode, render_stage, share_stage_size_changed};
 use super::shortcuts::{ZoomShareIn, ZoomShareOut, ZoomShareReset};
 use crate::app_state::AppState;
 use crate::call::ZoomStep;
@@ -14,12 +14,20 @@ const KEY_CONTEXT: &str = "SharePopOut";
 pub struct SharePopOutView {
     app: Entity<AppState>,
     focus: FocusHandle,
+    pending_fit: Option<((f32, f32), Size<Pixels>)>,
+    last_stage_size: Option<(f32, f32)>,
+    last_maximized: Option<bool>,
     _app_subscription: Subscription,
     _media_subscription: Option<Subscription>,
 }
 
 impl SharePopOutView {
-    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app: Entity<AppState>,
+        fit_limit: Option<(f32, f32)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let app_subscription = cx.observe(&app, |_, _, cx| cx.notify());
         let media_subscription = app
             .read(cx)
@@ -36,6 +44,9 @@ impl SharePopOutView {
         SharePopOutView {
             app,
             focus,
+            pending_fit: fit_limit.map(|limit| (limit, window.viewport_size())),
+            last_stage_size: None,
+            last_maximized: None,
             _app_subscription: app_subscription,
             _media_subscription: media_subscription,
         }
@@ -51,8 +62,40 @@ pub fn zoom_listener<A: Action>(
 }
 
 impl Render for SharePopOutView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let stage_size = self
+            .app
+            .read(cx)
+            .call
+            .as_ref()
+            .filter(|call| call.model.screen_sharer.is_some() && call.share_stage.popped)
+            .map(|call| call.share_stage.size())
+            .filter(|(width, height)| *width > 1. && *height > 1.);
+        let maximized = window.is_maximized();
+        let size_changed = share_stage_size_changed(self.last_stage_size, stage_size);
+        let maximized_changed = self.last_maximized.is_none_or(|last| last != maximized);
+        self.last_stage_size = stage_size;
+        self.last_maximized = Some(maximized);
+        if size_changed || maximized_changed {
+            self.app.update(cx, |state, cx| state.fit_share_stage(cx));
+        }
         let state = self.app.read(cx);
+        if let Some((limit, original)) = self.pending_fit {
+            if window.viewport_size() != original {
+                self.pending_fit = None;
+            } else if let Some(frame) = state.call.as_ref().and_then(|call| {
+                call.pictures
+                    .live(&calling::VideoKey::Screen, std::time::Instant::now())
+            }) {
+                self.pending_fit = None;
+                let pixels = frame.size(0);
+                let (w, h) = crate::call::contain_size(
+                    limit,
+                    (pixels.width.0 as f32, pixels.height.0 as f32),
+                );
+                window.resize(size(px(w), px(h)));
+            }
+        }
         v_flex()
             .id("share-pop-out")
             .key_context(KEY_CONTEXT)

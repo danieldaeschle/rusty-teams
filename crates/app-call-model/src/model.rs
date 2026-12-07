@@ -912,11 +912,11 @@ impl CallModel {
             }
             match (tile.invited, tile.state) {
                 (true, TileState::Invited) => true,
-                (true, _) => {
+                (true, _) if self.kind == CallKind::Direct => {
                     tile.state = TileState::Left;
                     true
                 }
-                (false, _) => false,
+                _ => false,
             }
         });
     }
@@ -944,16 +944,7 @@ impl CallModel {
     }
 
     pub fn strip_tiles(&self) -> Vec<&Tile> {
-        let mut tiles = self.visible_tiles();
-        tiles.sort_by_key(|tile| {
-            (
-                !self.is_pinned(&tile.mri),
-                tile.hand.is_none(),
-                tile.hand.unwrap_or(0),
-                !self.tile_speaking(tile),
-            )
-        });
-        tiles
+        self.layout_members()
     }
 
     pub fn has_content(&self) -> bool {
@@ -971,7 +962,7 @@ impl CallModel {
         }
     }
 
-    fn is_prioritized(&self, tile: &Tile) -> bool {
+    pub(crate) fn is_prioritized(&self, tile: &Tile) -> bool {
         self.is_pinned(&tile.mri) || tile.spotlight.is_some() || tile.hand.is_some()
     }
 
@@ -992,7 +983,7 @@ impl CallModel {
             .count()
     }
 
-    fn layout_members(&self) -> Vec<&Tile> {
+    pub fn layout_members(&self) -> Vec<&Tile> {
         let mut tiles: Vec<&Tile> = self
             .visible_tiles()
             .into_iter()
@@ -1697,6 +1688,30 @@ mod tests {
     }
 
     #[test]
+    fn a_group_callee_leaves_the_gallery_and_can_rejoin_once() {
+        let ana = ("8:orgid:a".to_owned(), "Ana".to_owned());
+        let bo = ("8:orgid:b".to_owned(), "Bo".to_owned());
+        let mut model = CallModel::people("Group", &[ana.clone(), bo.clone()]);
+        let joined = entry(&ana.0, &ana.1, false, false);
+        model.apply(CallUpdate::Roster(vec![joined.clone()]));
+        model.apply(CallUpdate::Roster(Vec::new()));
+
+        assert!(model.strip_tiles().iter().all(|tile| tile.mri != ana.0));
+        assert!(model.layout_tiles().iter().all(|tile| tile.mri != ana.0));
+        assert_eq!(model.tiles.len(), 1);
+        assert_eq!(model.tiles[0].mri, bo.0);
+        assert_eq!(model.tiles[0].state, TileState::Invited);
+
+        model.apply(CallUpdate::Roster(vec![joined.clone()]));
+        model.apply(CallUpdate::Roster(vec![joined]));
+        assert_eq!(model.present_others(), 1);
+        assert_eq!(
+            model.tiles.iter().filter(|tile| tile.mri == ana.0).count(),
+            1
+        );
+    }
+
+    #[test]
     fn lobby_guests_get_no_tile() {
         let mut model = meeting_with_me();
         model.apply(CallUpdate::Roster(vec![
@@ -1860,7 +1875,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_label_names_the_sharer_and_the_strip_puts_the_speaker_first() {
+    fn the_stage_label_names_the_sharer_and_speaking_keeps_strip_positions() {
         let mut model = meeting_with_me();
         model.apply(CallUpdate::Roster(vec![
             entry("8:orgid:a", "Ana", false, false),
@@ -1878,7 +1893,7 @@ mod tests {
             .iter()
             .map(|tile| tile.name.as_str())
             .collect();
-        assert_eq!(names, vec!["Bo", "Ana"]);
+        assert_eq!(names, vec!["Ana", "Bo"]);
         model.apply(CallUpdate::ScreenShare(None));
         assert_eq!(model.sharing_label(), None);
     }

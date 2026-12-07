@@ -58,7 +58,7 @@ pub use model::{
 pub use options_dialog::OptionsDialog;
 pub use people::{PeopleSections, PersonRow, people_sections};
 pub use prejoin::{AudioChoice, JoinOptions, PendingJoin, load_join_options};
-pub use preview::{CameraPreview, preview_backgrounds};
+pub use preview::CameraPreview;
 pub use record_rights::{RecordBlock, RecordFeature};
 pub use recording_menu::{RecordAction, RecordingChip, record_actions, recording_chip};
 pub use reminder::{MeetingToasts, ReminderPhase, subtitle as meeting_subtitle};

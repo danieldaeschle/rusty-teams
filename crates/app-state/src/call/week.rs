@@ -231,6 +231,7 @@ impl AppState {
             let anchor = dates.get(6).or(dates.last()).copied().unwrap_or(start);
             events.extend(demo_week(week_start(anchor, Weekday::Mon), offset));
             events.extend(self.demo_meetings.iter().cloned());
+            crate::demo::add_organizer_addresses(&mut events);
             events.retain(|event| event.end > from && event.start < to);
             events.sort_by_key(|event| (event.start, event.end));
             self.calendar_week.events = events;
