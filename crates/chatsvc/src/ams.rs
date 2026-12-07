@@ -97,8 +97,10 @@ impl Ams {
             "filename": filename,
             "base64": STANDARD.encode(bytes),
         });
+        // A large upload can take minutes; on the shared queue it would hold up sync and token refreshes.
         let answer = self
             .session
+            .with_independent_page_queue()
             .run_with_token_allowing(
                 App::Teams,
                 &Scope::new(CSA_RESOURCE, CSA_SCOPE),
