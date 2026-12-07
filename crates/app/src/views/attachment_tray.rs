@@ -689,7 +689,8 @@ pub fn pasted_image_name() -> String {
 }
 
 /// Formats the app cannot send inline (bitmaps from the Windows clipboard) become PNG.
-pub fn prepare_pasted_image(pasted: Image) -> Result<LoadedFile, String> {
+/// A channel keeps the picture as pasted: over the Graph limits it goes as the original file.
+pub fn prepare_pasted_image(pasted: Image, destination: Destination) -> Result<LoadedFile, String> {
     let unreadable = || format!("Could not read {}.", pasted_image_name());
     let bytes = match pasted.format {
         ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::Webp => pasted.bytes,
@@ -705,7 +706,10 @@ pub fn prepare_pasted_image(pasted: Image) -> Result<LoadedFile, String> {
         }
         _ => return Err(unreadable()),
     };
-    let bytes = shrink_like_teams(bytes);
+    let bytes = match destination {
+        Destination::Channel => bytes,
+        Destination::NewChat | Destination::Chat => shrink_like_teams(bytes),
+    };
     let extension = match sniff_inline_format(&bytes) {
         Some(InlineFormat::Jpeg) => "jpg",
         Some(InlineFormat::Gif) => "gif",
@@ -1801,7 +1805,9 @@ pub(crate) mod tests {
         image::RgbaImage::new(3, 2)
             .write_to(&mut Cursor::new(&mut bmp), image::ImageFormat::Bmp)
             .unwrap();
-        let loaded = prepare_pasted_image(Image::from_bytes(ImageFormat::Bmp, bmp)).unwrap();
+        let loaded =
+            prepare_pasted_image(Image::from_bytes(ImageFormat::Bmp, bmp), Destination::Chat)
+                .unwrap();
         assert_eq!(sniff_inline_format(&loaded.bytes), Some(InlineFormat::Png));
         assert_eq!(loaded.dimensions, Some((3, 2)));
         assert_eq!(loaded.file_name.as_deref(), Some("pasted-image.png"));
@@ -1809,7 +1815,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_pasted_png_keeps_its_bytes() {
-        let loaded = prepare_pasted_image(pasted_png()).unwrap();
+        let loaded = prepare_pasted_image(pasted_png(), Destination::Chat).unwrap();
         assert_eq!(loaded.bytes, png(2, 2));
         assert_eq!(loaded.file_name.as_deref(), Some("pasted-image.png"));
     }
@@ -1817,9 +1823,17 @@ pub(crate) mod tests {
     #[test]
     fn a_pasted_image_longer_than_ten_thousand_pixels_shrinks_like_teams() {
         let pasted = Image::from_bytes(ImageFormat::Png, png(30, 12_000));
-        let loaded = prepare_pasted_image(pasted).unwrap();
+        let loaded = prepare_pasted_image(pasted, Destination::Chat).unwrap();
         assert_eq!(sniff_inline_format(&loaded.bytes), Some(InlineFormat::Png));
         assert_eq!(loaded.dimensions, Some((25, 10_000)));
+    }
+
+    #[test]
+    fn a_picture_pasted_in_a_channel_stays_as_pasted() {
+        let bytes = png(30, 12_000);
+        let pasted = Image::from_bytes(ImageFormat::Png, bytes.clone());
+        let loaded = prepare_pasted_image(pasted, Destination::Channel).unwrap();
+        assert_eq!(loaded.bytes, bytes);
     }
 
     #[test]
@@ -1835,7 +1849,11 @@ pub(crate) mod tests {
         picture
             .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
             .unwrap();
-        let loaded = prepare_pasted_image(Image::from_bytes(ImageFormat::Png, bytes)).unwrap();
+        let loaded = prepare_pasted_image(
+            Image::from_bytes(ImageFormat::Png, bytes),
+            Destination::Chat,
+        )
+        .unwrap();
         let shrunk = image::load_from_memory(&loaded.bytes).unwrap().to_rgba8();
         assert_eq!(shrunk.dimensions(), (10_000, 1));
         let dark = shrunk.pixels().find(|pixel| pixel[3] > 0 && pixel[0] < 255);
@@ -1864,7 +1882,11 @@ pub(crate) mod tests {
         let size = bytes.len() as f64;
         assert!(size > CHAT_INLINE_IMAGE_MAX_BYTES as f64);
         let side = (2_700. * (12. * 1024. * 1024. / size).sqrt()) as u32;
-        let loaded = prepare_pasted_image(Image::from_bytes(ImageFormat::Png, bytes)).unwrap();
+        let loaded = prepare_pasted_image(
+            Image::from_bytes(ImageFormat::Png, bytes),
+            Destination::Chat,
+        )
+        .unwrap();
         assert_eq!(loaded.dimensions, Some((side, side)));
         assert_eq!(
             classify("pasted-image.png", &loaded.bytes, 0, Destination::Chat),

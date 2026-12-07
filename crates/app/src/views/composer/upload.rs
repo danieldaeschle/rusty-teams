@@ -214,10 +214,11 @@ impl Composer {
         let Some(&id) = ids.first() else {
             return;
         };
+        let destination = self.destination(cx);
         cx.spawn_in(window, async move |this, cx| {
             let loaded = cx
                 .background_executor()
-                .spawn(async move { prepare_pasted_image(pasted) })
+                .spawn(async move { prepare_pasted_image(pasted, destination) })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.finish_reading(id, loaded, window, cx)
