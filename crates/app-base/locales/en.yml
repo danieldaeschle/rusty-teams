@@ -897,6 +897,8 @@ conversation:
     fallback: Pinned message
     unpin_for_everyone: Unpin for everyone
     position: "%{position} of %{total}"
+  deleted_tombstone: This message has been deleted.
+  undo_delete: Undo
 proposal:
   send_and_allow: Send and allow for
   free_writing: "%{agent} writes here without review until %{time}"
@@ -913,7 +915,12 @@ proposal:
   discard: Discard
 composer:
   placeholder: Type a message
+  message_to: "Message %{name}"
+  reply_in_thread: Reply in thread
 typing:
   one_on_one: typing...
   named: "%{name} is typing..."
   many: "%{count} people are typing..."
+  tooltip_one: "%{name} is typing"
+  tooltip_two: "%{first} and %{second} are typing"
+  tooltip_many: Typing

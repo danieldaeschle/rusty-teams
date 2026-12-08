@@ -508,9 +508,11 @@ mod tests {
 
     #[test]
     fn an_uncached_post_keeps_its_place_with_a_fallback() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
         let item = pinned_post_item("9", None);
         assert_eq!(item.message_id, "9");
-        assert_eq!(item.title, tr("conversation.details.pinned_post"));
+        assert_eq!(item.title, "Pinned post");
         assert!(item.byline.is_empty());
     }
 

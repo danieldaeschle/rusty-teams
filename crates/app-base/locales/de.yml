@@ -864,7 +864,7 @@ translation:
   working: Wird übersetzt...
   failed: Übersetzung fehlgeschlagen.
   showing_original: Original wird angezeigt
-  translated_from: "Übersetzt aus: %{language}"
+  translated_from: "Übersetzt aus %{language}"
   translated: Übersetzt
   see_translation: Übersetzung anzeigen
   see_original: Original anzeigen
@@ -897,23 +897,30 @@ conversation:
     fallback: Angeheftete Nachricht
     unpin_for_everyone: Für alle lösen
     position: "%{position} von %{total}"
+  deleted_tombstone: Diese Nachricht wurde gelöscht.
+  undo_delete: Rückgängig
 proposal:
   send_and_allow: Senden und erlauben für
   free_writing: "%{agent} schreibt hier bis %{time} ohne Prüfung"
   just_now: gerade eben
   minutes_ago: "vor %{count} Min."
   hours_ago: "vor %{count} Std."
-  days_ago: "vor %{count} T."
+  days_ago: "vor %{count} Tg."
   proposes_post: "%{agent} schlägt einen Beitrag vor"
   proposes_reply: "%{agent} schlägt eine Antwort vor"
-  outdated: "Die Antwort von %{agent} ist veraltet - du hast um %{time} geantwortet"
+  outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"
   mentions: "Erwähnungen: %{names}"
   edit: Bearbeiten
   discard: Verwerfen
 composer:
   placeholder: Nachricht eingeben
+  message_to: "Nachricht an %{name}"
+  reply_in_thread: Im Thread antworten
 typing:
   one_on_one: schreibt...
   named: "%{name} schreibt..."
   many: "%{count} Personen schreiben..."
+  tooltip_one: "%{name} schreibt"
+  tooltip_two: "%{first} und %{second} schreiben"
+  tooltip_many: Schreiben gerade

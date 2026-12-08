@@ -130,9 +130,12 @@ impl TypingState {
 pub fn typing_tooltip(names: &[String]) -> String {
     match names {
         [] => String::new(),
-        [only] => format!("{only} is typing"),
-        [first, second] => format!("{first} and {second} are typing"),
-        _ => format!("Typing\n{}", names.join("\n")),
+        [only] => tr_with("typing.tooltip_one", &[("name", only.as_str())]),
+        [first, second] => tr_with(
+            "typing.tooltip_two",
+            &[("first", first.as_str()), ("second", second.as_str())],
+        ),
+        _ => format!("{}\n{}", tr("typing.tooltip_many"), names.join("\n")),
     }
 }
 
