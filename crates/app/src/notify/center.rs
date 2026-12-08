@@ -125,6 +125,8 @@ pub struct NotificationCenter {
     #[cfg(target_os = "linux")]
     desktop_history: super::desktop_history::DesktopHistory,
     #[cfg(target_os = "linux")]
+    desktop_targets: super::desktop_targets::DesktopTargets,
+    #[cfg(target_os = "linux")]
     desktop_withdraw: Vec<String>,
     #[cfg(target_os = "linux")]
     desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
@@ -223,6 +225,8 @@ impl NotificationCenter {
             desktop_published: HashSet::new(),
             #[cfg(target_os = "linux")]
             desktop_history: Default::default(),
+            #[cfg(target_os = "linux")]
+            desktop_targets: Default::default(),
             #[cfg(target_os = "linux")]
             desktop_withdraw: Vec::new(),
             #[cfg(target_os = "linux")]
@@ -1260,6 +1264,7 @@ impl NotificationCenter {
             self.desktop_published.clear();
             self.desktop_withdraw.clear();
             self.desktop_history = Default::default();
+            self.desktop_targets = Default::default();
         }
         // Poll desktop actions before sync so dismiss/reply land in the same tick.
         #[cfg(target_os = "linux")]
@@ -1460,6 +1465,17 @@ impl NotificationCenter {
             self.desktop_withdraw.extend(withdraw);
         }
         for toast in &message_toasts {
+            if !toast.conversation_id.is_empty() && toast.agent.is_none() {
+                self.desktop_targets.remember(
+                    toast.id,
+                    super::desktop_targets::DesktopTarget {
+                        conversation_id: toast.conversation_id.clone(),
+                        message_id: toast.message_id.clone(),
+                        org: toast.org.clone(),
+                        is_channel: matches!(toast.kind, ChatKind::Channel { .. }),
+                    },
+                );
+            }
             if let Some(user_id) = toast.sender_id.as_deref() {
                 used_avatars.insert(user_id.to_owned());
             }
@@ -1515,7 +1531,11 @@ impl NotificationCenter {
                 } => self.handle_desktop_action(&logical_key, &action_id, cx),
                 NotificationEvent::Reply { logical_key, text } => {
                     if let Some(DesktopKey::Message(id)) = parse_logical_key(&logical_key) {
-                        self.submit_reply(id, text, cx);
+                        if self.is_dismissed(id) {
+                            self.reply_to_target(id, text, cx);
+                        } else {
+                            self.submit_reply(id, text, cx);
+                        }
                     }
                 }
                 NotificationEvent::Closed {
@@ -1544,6 +1564,9 @@ impl NotificationCenter {
             return;
         };
         match key {
+            DesktopKey::Message(id) if self.is_dismissed(id) => {
+                self.handle_expired_action(id, action_id, cx);
+            }
             DesktopKey::Message(id)
                 if action_id == action::DEFAULT
                     || action_id == action::REPLY
@@ -1910,8 +1933,17 @@ impl NotificationCenter {
         if let Some(proposal_id) = proposal_id {
             agent_api::mark_proposal_seen(&proposal_id, cx);
         }
+        self.open_conversation(&conversation_id, message_id, cx);
+    }
+
+    fn open_conversation(
+        &mut self,
+        conversation_id: &str,
+        message_id: String,
+        cx: &mut Context<Self>,
+    ) {
         self.raise_main_window(cx);
-        let selection = selection_for(&self.app.read(cx).sidebar, &conversation_id);
+        let selection = selection_for(&self.app.read(cx).sidebar, conversation_id);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
                 if message_id.is_empty() {
@@ -1921,6 +1953,76 @@ impl NotificationCenter {
                 }
             });
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn handle_expired_action(&mut self, id: u64, action_id: &str, cx: &mut Context<Self>) {
+        let Some(target) = self.desktop_targets.get(id).cloned() else {
+            return;
+        };
+        if action_id == action::MARK_READ {
+            self.mark_conversation_read(&target.conversation_id, cx);
+            return;
+        }
+        if action_id != action::DEFAULT && action_id != action::REPLY && action_id != "reply-open" {
+            return;
+        }
+        self.open_target(target, cx);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_target(
+        &mut self,
+        target: super::desktop_targets::DesktopTarget,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(org) = target.org {
+            self.app.update(cx, |state, cx| {
+                state.switch_org(&org, Some(&target.conversation_id), cx)
+            });
+            return;
+        }
+        self.open_conversation(&target.conversation_id, target.message_id, cx);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn reply_to_target(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
+        let Some(target) = self.desktop_targets.get(id).cloned() else {
+            return;
+        };
+        let state = self.app.read(cx);
+        let (mode, engine) = (state.mode, state.engine.clone());
+        if mode.demo {
+            self.mark_conversation_read(&target.conversation_id, cx);
+            return;
+        }
+        let Some(engine) = engine.filter(|_| !mode.read_only && target.org.is_none()) else {
+            self.open_target(target, cx);
+            return;
+        };
+        let (conversation_id, message_id) =
+            (target.conversation_id.clone(), target.message_id.clone());
+        let is_channel = target.is_channel;
+        let receiver = runtime::spawn(async move {
+            if is_channel {
+                engine.reply_to(&conversation_id, &message_id, &text).await
+            } else {
+                engine.send_message(&conversation_id, &text, None).await
+            }
+            .map(|_| ())
+        });
+        cx.spawn(async move |this, cx| {
+            let sent = matches!(receiver.await, Ok(Ok(())));
+            this.update(cx, |center, cx| {
+                if sent {
+                    center.mark_conversation_read(&target.conversation_id, cx);
+                } else {
+                    center.open_target(target, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn send_test_notification(&mut self, cx: &mut Context<Self>) {
