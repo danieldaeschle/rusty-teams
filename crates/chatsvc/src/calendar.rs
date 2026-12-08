@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use session::{ApiResponse, Method, Request, Session};
 
@@ -23,7 +24,7 @@ pub use schedule::{
 const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
 const NAIVE_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.f";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ResponseType {
     Organizer,
     Accepted,
@@ -33,7 +34,7 @@ pub enum ResponseType {
     NotResponded,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ShowAs {
     Free,
     Tentative,
@@ -43,7 +44,7 @@ pub enum ShowAs {
     WorkingElsewhere,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CalendarSource {
     #[default]
     Outlook,
@@ -68,7 +69,7 @@ impl CalendarSource {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AttendeeResponseCounts {
     pub accepted: u32,
     pub declined: u32,
@@ -82,7 +83,7 @@ impl AttendeeResponseCounts {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventAttendee {
     pub name: String,
     pub address: Option<String>,
@@ -90,7 +91,7 @@ pub struct EventAttendee {
     pub required: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarEvent {
     pub object_id: String,
     pub subject: String,
@@ -184,7 +185,7 @@ impl Default for CalendarEvent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DialIn {
     pub toll_number: String,
     pub conference_id: String,

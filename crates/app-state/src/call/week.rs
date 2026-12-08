@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
-use chrono::{Duration, FixedOffset, Local, NaiveDate, Offset, Weekday};
+use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDate, Offset, Utc, Weekday};
 use gpui_kit::Context;
 
 use super::agenda::demo_events;
@@ -13,6 +13,7 @@ use super::week_grid::{
 use crate::app_state::AppState;
 
 pub const CALENDAR_LOAD_FAILURE: &str = "We couldn't load your calendar.";
+const CACHE_KEEP_DAYS: i64 = 90;
 
 /// One calendar source that did not load for the visible range.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +37,7 @@ pub struct CalendarWeek {
     /// A load was asked for before the session existed; run it once it does.
     pending: bool,
     request: u64,
+    range: Option<(DateTime<Utc>, DateTime<Utc>)>,
 }
 
 impl CalendarWeek {
@@ -238,6 +240,11 @@ impl AppState {
             self.calendar_changed(cx);
             return;
         }
+        if self.calendar_week.range != Some((from, to)) {
+            self.calendar_week.range = Some((from, to));
+            self.calendar_week.events = cached_events(&self.store, from, to);
+            self.calendar_changed(cx);
+        }
         // Grid load needs only the signed-in session, never the calling engine.
         let Some(engine) = self.engine.clone() else {
             self.calendar_week.pending = true;
@@ -353,7 +360,9 @@ impl AppState {
                 &failures,
             ));
             let home = home_calendar(&accounts);
-            (chatsvc::merge_calendar_events(combined, home), failures)
+            let events = chatsvc::merge_calendar_events(combined, home);
+            save_cached_events(&store, from, to, &events, &failures);
+            (events, failures)
         });
         cx.spawn(async move |this, cx| {
             let loaded = receiver.await.unwrap_or_else(|_| {
@@ -384,6 +393,54 @@ impl AppState {
         })
         .detach();
     }
+}
+
+fn cached_events(
+    store: &store::Store,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Vec<CalendarEvent> {
+    let payloads = store.cached_calendar_events(from, to).unwrap_or_default();
+    payloads
+        .iter()
+        .filter_map(|payload| serde_json::from_str(payload).ok())
+        .collect()
+}
+
+fn save_cached_events(
+    store: &store::Store,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    events: &[CalendarEvent],
+    failures: &[CalendarLoadFailure],
+) {
+    let previous = cached_events(store, from, to);
+    let kept = keep_failed_sources(&previous, events.to_vec(), failures);
+    let rows: Vec<store::CachedCalendarEvent> = kept
+        .iter()
+        .filter_map(|event| {
+            Some(store::CachedCalendarEvent {
+                key: cache_key(event),
+                start: event.start,
+                end: event.end,
+                payload: serde_json::to_string(event).ok()?,
+            })
+        })
+        .collect();
+    let keep_from = Utc::now() - Duration::days(CACHE_KEEP_DAYS);
+    if let Err(error) = store.replace_calendar_events(from, to, &rows, keep_from) {
+        log::warn!("calendar cache not saved: {error}");
+    }
+}
+
+fn cache_key(event: &CalendarEvent) -> String {
+    format!(
+        "{}:{}:{}@{}",
+        event.source.label(),
+        event.account_id.as_deref().unwrap_or_default(),
+        event.object_id,
+        event.start.timestamp()
+    )
 }
 
 /// A source that failed keeps its previous events on screen instead of blanking the week.
@@ -643,7 +700,10 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
     use store::Store;
 
-    use super::{CalendarLoadFailure, keep_failed_sources, load_summary};
+    use super::{
+        CalendarLoadFailure, cached_events, dates_range, keep_failed_sources, load_summary,
+        save_cached_events,
+    };
     use crate::app_state::{AppState, Mode};
 
     fn event(id: &str, source: CalendarSource, hour: u32) -> CalendarEvent {
@@ -671,6 +731,42 @@ mod tests {
                 assert!(!state.calendar_week.take_pending());
             })
         });
+    }
+
+    #[gpui_kit::test]
+    fn the_calendar_opens_with_the_cached_week_before_the_session(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let offset = chrono::Local::now().offset().fix();
+                let (from, to) = dates_range(&state.calendar_dates(), offset);
+                let mut cached = event("standup", CalendarSource::Outlook, 9);
+                cached.start = from + chrono::Duration::hours(9);
+                cached.end = cached.start + chrono::Duration::minutes(15);
+                save_cached_events(&store, from, to, std::slice::from_ref(&cached), &[]);
+                state.open_calendar(cx);
+                assert_eq!(state.calendar_week.events, vec![cached]);
+            })
+        });
+    }
+
+    #[test]
+    fn a_failed_source_keeps_its_cached_events() {
+        let store = Store::open_in_memory().unwrap();
+        let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
+        let to = from + chrono::Duration::days(7);
+        let outlook = event("outlook", CalendarSource::Outlook, 9);
+        let google = event("google", CalendarSource::Google, 10);
+        save_cached_events(&store, from, to, &[outlook.clone(), google.clone()], &[]);
+        let failure = CalendarLoadFailure {
+            source: CalendarSource::Google,
+            message: "offline".into(),
+            sign_in: false,
+        };
+        save_cached_events(&store, from, to, &[], &[failure]);
+        assert_eq!(cached_events(&store, from, to), vec![google]);
     }
 
     #[gpui_kit::test]
