@@ -12,6 +12,8 @@ use teams_core::{ChatSettingChange, TranslationBehavior};
 use super::account::{UP_ARROW, account_select};
 use super::rows::{Choice, caption, control_row, select, toggle_row};
 use crate::app_state::AppState;
+use app_base::ui_locale::tr_with;
+
 use crate::i18n::tr;
 use crate::notify::NotificationCenter;
 use crate::notify::rules::Settings;
@@ -101,8 +103,127 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             app.read(cx).account_chat_settings().up_arrow,
             ChatSettingChange::UpArrow,
         ))
+        .child(caption(tr("settings.caption.spellcheck")))
+        .children(spellcheck_rows(app, cx))
         .child(caption(tr("settings.caption.translation")))
         .children(translation_rows(app, cx))
+}
+
+fn spellcheck_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
+    let spellcheck = &app.read(cx).spellcheck;
+    let enabled = spellcheck.enabled;
+    let toggle_app = app.clone();
+    let toggle = toggle_row(
+        "settings-spellcheck",
+        tr("settings.general.spellcheck"),
+        tr("settings.general.spellcheck_detail"),
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, _, cx| {
+        toggle_app.update(cx, |state, cx| state.set_spellcheck_enabled(!enabled, cx))
+    })
+    .into_any_element();
+    if !enabled {
+        return vec![toggle];
+    }
+    let failed: Vec<String> = spellcheck
+        .failed
+        .iter()
+        .map(|code| crate::spellcheck::native_name(code).to_owned())
+        .collect();
+    let detail = if failed.is_empty() {
+        tr("settings.general.spellcheck_languages_detail")
+    } else {
+        tr_with(
+            "settings.general.spellcheck_download_failed",
+            &[("languages", &failed.join(", "))],
+        )
+    };
+    vec![
+        toggle,
+        control_row(
+            tr("settings.general.spellcheck_languages"),
+            detail,
+            spellcheck_chips(app, cx),
+        )
+        .into_any_element(),
+    ]
+}
+
+fn language_chip(label: String, remove: Option<(String, Entity<AppState>)>) -> Div {
+    h_flex()
+        .h(px(CHIP_HEIGHT))
+        .pl(px(8.))
+        .when(remove.is_none(), |chip| chip.pr(px(8.)))
+        .gap(px(4.))
+        .items_center()
+        .rounded(px(6.))
+        .bg(theme::surface_raised())
+        .text_size(px(12.))
+        .text_color(theme::text_strong())
+        .child(label)
+        .children(remove.map(|(code, app)| {
+            div()
+                .id(SharedString::from(format!(
+                    "settings-spellcheck-remove-{code}"
+                )))
+                .w(px(16.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(icon(IconName::X, 10., theme::text_faint()))
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |state, cx| state.remove_spellcheck_language(&code, cx))
+                })
+        }))
+}
+
+fn spellcheck_chips(app: &Entity<AppState>, cx: &App) -> Div {
+    let spellcheck = &app.read(cx).spellcheck;
+    let chips = spellcheck.languages.iter().map(|code| {
+        language_chip(
+            crate::spellcheck::native_name(code).to_owned(),
+            Some((code.clone(), app.clone())),
+        )
+    });
+    let mut downloading: Vec<&String> = spellcheck.downloading.iter().collect();
+    downloading.sort();
+    let pending = downloading.into_iter().map(|code| {
+        language_chip(
+            tr_with(
+                "settings.general.spellcheck_downloading",
+                &[("language", crate::spellcheck::native_name(code))],
+            ),
+            None,
+        )
+    });
+    let addable = crate::spellcheck::LANGUAGES
+        .iter()
+        .filter(|language| {
+            !spellcheck
+                .languages
+                .iter()
+                .chain(spellcheck.downloading.iter())
+                .any(|code| code == language.code)
+        })
+        .map(|language| {
+            let (app, code) = (app.clone(), language.code);
+            Choice::new(language.name.to_owned(), false, move |cx| {
+                app.update(cx, |state, cx| state.add_spellcheck_language(code, cx))
+            })
+        })
+        .collect();
+    h_flex()
+        .flex_wrap()
+        .justify_end()
+        .gap(px(6.))
+        .items_center()
+        .children(chips)
+        .children(pending)
+        .child(add_language_button("settings-spellcheck-add", addable))
 }
 
 fn settings_toggle(
@@ -535,11 +656,11 @@ fn never_chips(app: &Entity<AppState>, target: &str, cx: &App) -> Div {
         .gap(px(6.))
         .items_center()
         .children(chips)
-        .child(add_language_button(addable))
+        .child(add_language_button("settings-never-add", addable))
 }
 
-fn add_language_button(choices: Vec<Choice>) -> impl IntoElement {
-    Button::new("settings-never-add")
+fn add_language_button(id: &'static str, choices: Vec<Choice>) -> impl IntoElement {
+    Button::new(id)
         .outline()
         .h(px(CHIP_HEIGHT))
         .px(px(8.))

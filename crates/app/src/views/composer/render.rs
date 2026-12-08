@@ -414,10 +414,15 @@ impl Render for Composer {
         let post_header = self.render_post_header(cx);
         let composer = cx.weak_entity();
         let tokens_composer = composer.clone();
+        let menu_composer = composer.clone();
         let input = Textarea::new(&self.input)
             .line_box_height(px(COMPOSER_BUTTON_SIZE))
             .appearance(false)
             .bordered(false)
+            .context_menu(move |menu, _, cx| match menu_composer.upgrade() {
+                Some(composer) => composer.read(cx).spelling_menu(menu),
+                None => menu,
+            })
             .on_paste(move |item, window, cx| {
                 composer
                     .update(cx, |this, cx| this.paste(item, window, cx))
@@ -569,6 +574,16 @@ impl Render for Composer {
             }))
             .on_action(
                 cx.listener(|this, _: &PastePlainText, window, cx| this.paste_plain(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, action: &spelling::ReplaceMisspelled, window, cx| {
+                    this.replace_misspelled(action, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, action: &spelling::AddToDictionary, _, cx| {
+                    this.add_to_dictionary(action, cx)
+                }),
             )
             .on_action(cx.listener(|this, _: &InsertTableRowAbove, window, cx| {
                 this.edit_table(TableEdit::InsertRowAbove, window, cx)
