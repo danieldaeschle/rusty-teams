@@ -1,7 +1,7 @@
 # Nightly check of the Nix flake: `nix build` per architecture and a --demo start under Xvfb, which
 # also catches a runtime library missing from the binary's runpath. The tag job keeps the libwebrtc
 # inputs on the tag vendor/webrtc-sys expects (.github/scripts/flake_webrtc.py) and opens a pull
-# request when they differ. A failure here does not block a release.
+# request as the flake-bot GitHub App when they differ. A failure here does not block a release.
 name: Flake
 
 on:
@@ -68,28 +68,51 @@ jobs:
     name: libwebrtc tag
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: write
-      pull-requests: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Compare with vendor/webrtc-sys
         id: tag
         run: python3 -I .github/scripts/flake_webrtc.py
 
+  webrtc-pr:
+    name: libwebrtc pull request
+    needs: webrtc-tag
+    if: needs.webrtc-tag.outputs.tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: flake-bot
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Move the inputs
+        id: tag
+        run: python3 -I .github/scripts/flake_webrtc.py
+
       - uses: DeterminateSystems/nix-installer-action@v23
-        if: steps.tag.outputs.tag
         with:
           diagnostic-endpoint: ""
 
       - name: Lock the new inputs
-        if: steps.tag.outputs.tag
         run: nix flake lock
 
-      - uses: peter-evans/create-pull-request@v8
-        if: steps.tag.outputs.tag
+      - uses: actions/create-github-app-token@v3
+        id: app
         with:
+          client-id: ${{ vars.FLAKE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.FLAKE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ steps.app.outputs.token }}
           branch: chore/flake-libwebrtc
           commit-message: "build(nix): move libwebrtc to ${{ steps.tag.outputs.tag }}"
           title: "build(nix): move libwebrtc to ${{ steps.tag.outputs.tag }}"
