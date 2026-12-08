@@ -1,3 +1,4 @@
+use app_base::ui_locale::tr_with;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::Button,
@@ -12,8 +13,6 @@ use teams_core::{ChatSettingChange, TranslationBehavior};
 use super::account::{UP_ARROW, account_select};
 use super::rows::{Choice, caption, control_row, select, toggle_row};
 use crate::app_state::AppState;
-use app_base::ui_locale::tr_with;
-
 use crate::i18n::tr;
 use crate::notify::NotificationCenter;
 use crate::notify::rules::Settings;
@@ -183,12 +182,16 @@ fn language_chip(label: String, remove: Option<(String, Entity<AppState>)>) -> D
 
 fn spellcheck_chips(app: &Entity<AppState>, cx: &App) -> Div {
     let spellcheck = &app.read(cx).spellcheck;
-    let chips = spellcheck.languages.iter().map(|code| {
-        language_chip(
-            crate::spellcheck::native_name(code).to_owned(),
-            Some((code.clone(), app.clone())),
-        )
-    });
+    let chips = spellcheck
+        .languages
+        .iter()
+        .filter(|code| !spellcheck.downloading.contains(*code))
+        .map(|code| {
+            language_chip(
+                crate::spellcheck::native_name(code).to_owned(),
+                Some((code.clone(), app.clone())),
+            )
+        });
     let mut downloading: Vec<&String> = spellcheck.downloading.iter().collect();
     downloading.sort();
     let pending = downloading.into_iter().map(|code| {

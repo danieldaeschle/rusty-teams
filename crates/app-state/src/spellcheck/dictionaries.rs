@@ -1,9 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::catalog::Language;
 
 const REMOTE_ROOT: &str = "https://raw.githubusercontent.com/wooorm/dictionaries/8cfea406b505e4d7df52d5a19bce525df98c54ab/dictionaries";
 const OWN_DIRECTORY: &str = "dictionaries";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DictionaryFiles {
@@ -113,6 +116,8 @@ pub fn load(files: &DictionaryFiles) -> Result<spellbook::Dictionary, String> {
 pub async fn download(language: &'static Language) -> Result<DictionaryFiles, String> {
     let directory = own_directory().ok_or_else(|| "no data directory".to_owned())?;
     let client = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(DOWNLOAD_TIMEOUT)
         .build()
         .map_err(|error| error.to_string())?;
     let fetch = |extension: &'static str| {
@@ -142,8 +147,14 @@ pub async fn download(language: &'static Language) -> Result<DictionaryFiles, St
 }
 
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let partial = path.with_extension("part");
-    std::fs::write(&partial, bytes).map_err(|error| error.to_string())?;
+    use std::io::Write as _;
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".part");
+    let partial = PathBuf::from(partial);
+    let mut file = std::fs::File::create(&partial).map_err(|error| error.to_string())?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| error.to_string())?;
     std::fs::rename(&partial, path).map_err(|error| error.to_string())
 }
 

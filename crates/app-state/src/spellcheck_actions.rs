@@ -25,6 +25,23 @@ impl AppState {
     }
 
     fn reload_speller(&mut self, cx: &mut Context<Self>) {
+        if !self.mode.demo {
+            let missing: Vec<String> = self
+                .spellcheck
+                .languages
+                .iter()
+                .filter(|code| {
+                    !self.spellcheck.downloading.contains(*code)
+                        && !self.spellcheck.failed.contains(*code)
+                        && spellcheck::find(code)
+                            .is_some_and(|language| spellcheck::locate(language).is_none())
+                })
+                .cloned()
+                .collect();
+            for code in missing {
+                self.download_spellcheck_language(code, cx);
+            }
+        }
         self.spellcheck.loading = true;
         self.spellcheck.generation += 1;
         let generation = self.spellcheck.generation;
@@ -85,10 +102,16 @@ impl AppState {
             cx.notify();
             return;
         }
-        self.spellcheck.downloading.insert(code.to_owned());
+        self.download_spellcheck_language(code.to_owned(), cx);
+    }
+
+    fn download_spellcheck_language(&mut self, code: String, cx: &mut Context<Self>) {
+        let Some(language) = spellcheck::find(&code) else {
+            return;
+        };
+        self.spellcheck.downloading.insert(code.clone());
         cx.notify();
         let receiver = runtime::spawn(spellcheck::download(language));
-        let code = code.to_owned();
         cx.spawn(async move |this, cx| {
             let outcome = receiver
                 .await
@@ -117,13 +140,14 @@ impl AppState {
 
     pub fn remove_spellcheck_language(&mut self, code: &str, cx: &mut Context<Self>) {
         self.spellcheck.languages.retain(|known| known != code);
+        self.spellcheck.failed.remove(code);
         spellcheck::save_languages(&self.store, &self.spellcheck.languages);
         self.reload_speller(cx);
         cx.notify();
     }
 
     pub fn add_spellcheck_word(&mut self, word: &str, cx: &mut Context<Self>) {
-        if word.is_empty() || !self.spellcheck.own_words.insert(word.to_owned()) {
+        if word.is_empty() || !self.spellcheck.own_words.insert(word.to_lowercase()) {
             return;
         }
         spellcheck::save_own_words(&self.store, &self.spellcheck.own_words);

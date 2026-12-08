@@ -314,7 +314,7 @@ impl Composer {
         });
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let observer = cx.observe_in(&input, window, |this, input, window, cx| {
-            this.spelling.cursor = input.read(cx).cursor();
+            this.track_spelling_input(cx);
             this.redirect_caret_from_table(window, cx);
             cx.notify();
         });
