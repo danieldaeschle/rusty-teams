@@ -108,8 +108,9 @@ pub fn move_legacy_folders() -> Result<bool, String> {
 
 fn base_name(account: Option<&str>) -> &'static str {
     let exists = |name| {
-        named_dirs(name, account)
-            .is_some_and(|dirs| dirs.data_local_dir().is_dir() || dirs.data_dir().is_dir())
+        named_dirs(name, account).is_some_and(|directories| {
+            directories.data_local_dir().is_dir() || directories.data_dir().is_dir()
+        })
     };
     if exists(LEGACY_DATA_DIR_NAME) && !exists(DATA_DIR_NAME) {
         LEGACY_DATA_DIR_NAME
@@ -162,9 +163,11 @@ fn move_folders(pairs: &[(PathBuf, PathBuf)]) -> Result<bool, String> {
             continue;
         }
         if new.exists() {
+            let left = format!("{} left behind: {} exists", old.display(), new.display());
             if index == 0 {
-                return Ok(false);
+                return Err(left);
             }
+            failures.push(left);
             continue;
         }
         match std::fs::rename(old, new) {
@@ -304,7 +307,7 @@ mod tests {
         let (old, new) = (root.path().join("old"), root.path().join("new"));
         std::fs::create_dir_all(&old).unwrap();
         std::fs::create_dir_all(&new).unwrap();
-        assert_eq!(move_folders(&[(old.clone(), new)]), Ok(false));
+        assert!(move_folders(&[(old.clone(), new)]).is_err());
         assert!(old.is_dir());
     }
 

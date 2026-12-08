@@ -71,8 +71,8 @@ mod platform {
     use std::time::Duration;
 
     use windows::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_PIPE_BUSY,
-        ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+        ERROR_SEM_TIMEOUT, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_INBOUND,
@@ -96,7 +96,7 @@ mod platform {
             .chain(std::iter::once(0))
             .collect();
         unsafe { WaitNamedPipeW(PCWSTR(wide_path.as_ptr()), 1) }.as_bool()
-            || unsafe { GetLastError() } != ERROR_FILE_NOT_FOUND
+            || unsafe { GetLastError() } == ERROR_SEM_TIMEOUT
     }
 
     fn pipe_path(name: &str) -> String {
