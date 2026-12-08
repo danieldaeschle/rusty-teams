@@ -1839,10 +1839,12 @@ fn relaunch_process(cx: &mut Context<AppState>, reason: &'static str) {
     };
     crate::browser_control::stop_browser();
     let mut command = std::process::Command::new(executable);
-    command.env(
-        app_base::updater::RELAUNCH_ENV,
-        std::process::id().to_string(),
-    );
+    command
+        .args(app_base::start_flags::current_restart_arguments(None))
+        .env(
+            app_base::updater::RELAUNCH_ENV,
+            std::process::id().to_string(),
+        );
     match command.spawn() {
         Ok(_) => cx.quit(),
         Err(error) => {
