@@ -14,6 +14,7 @@ use crate::app_state::AppState;
 
 pub const CALENDAR_LOAD_FAILURE: &str = "We couldn't load your calendar.";
 const CACHE_KEEP_DAYS: i64 = 90;
+const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
 
 /// One calendar source that did not load for the visible range.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub struct CalendarWeek {
     pending: bool,
     request: u64,
     range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    pub(crate) from_cache: bool,
 }
 
 impl CalendarWeek {
@@ -243,6 +245,8 @@ impl AppState {
         if self.calendar_week.range != Some((from, to)) {
             self.calendar_week.range = Some((from, to));
             self.calendar_week.events = cached_events(&self.store, from, to);
+            self.calendar_week.from_cache = true;
+            self.calendar_week.failures.clear();
             self.calendar_changed(cx);
         }
         // Grid load needs only the signed-in session, never the calling engine.
@@ -360,9 +364,7 @@ impl AppState {
                 &failures,
             ));
             let home = home_calendar(&accounts);
-            let events = chatsvc::merge_calendar_events(combined, home);
-            save_cached_events(&store, from, to, &events, &failures);
-            (events, failures)
+            (chatsvc::merge_calendar_events(combined, home), failures)
         });
         cx.spawn(async move |this, cx| {
             let loaded = receiver.await.unwrap_or_else(|_| {
@@ -386,6 +388,8 @@ impl AppState {
                 retain_peek_details(&previous, &mut events);
                 state.calendar_week.events = events;
                 state.calendar_week.failures = failures;
+                state.calendar_week.from_cache = false;
+                state.save_calendar_cache();
                 // The header date changes even when the events do not.
                 state.calendar_changed(cx);
             })
@@ -400,11 +404,47 @@ fn cached_events(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Vec<CalendarEvent> {
-    let payloads = store.cached_calendar_events(from, to).unwrap_or_default();
-    payloads
+    let payloads = match store.cached_calendar_events(from, to) {
+        Ok(payloads) => payloads,
+        Err(error) => {
+            log::warn!("calendar cache not read: {error}");
+            return Vec::new();
+        }
+    };
+    let events: Vec<CalendarEvent> = payloads
         .iter()
         .filter_map(|payload| serde_json::from_str(payload).ok())
-        .collect()
+        .collect();
+    if events.len() < payloads.len() {
+        log::warn!(
+            "calendar cache: {} of {} events unreadable",
+            payloads.len() - events.len(),
+            payloads.len()
+        );
+    }
+    events
+}
+
+impl AppState {
+    pub(crate) fn save_calendar_cache(&self) {
+        let Some((from, to)) = self.calendar_week.range else {
+            return;
+        };
+        if self.mode.demo {
+            return;
+        }
+        let store = self.store.clone();
+        let events = self.calendar_week.events.clone();
+        drop(crate::runtime::spawn(async move {
+            save_cached_events(&store, from, to, &events);
+        }));
+    }
+
+    pub(crate) fn forget_calendar_cache(&mut self) {
+        if let Err(error) = self.store.clear_calendar_events() {
+            log::warn!("calendar cache not cleared: {error}");
+        }
+    }
 }
 
 fn save_cached_events(
@@ -412,11 +452,8 @@ fn save_cached_events(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
     events: &[CalendarEvent],
-    failures: &[CalendarLoadFailure],
 ) {
-    let previous = cached_events(store, from, to);
-    let kept = keep_failed_sources(&previous, events.to_vec(), failures);
-    let rows: Vec<store::CachedCalendarEvent> = kept
+    let rows: Vec<store::CachedCalendarEvent> = events
         .iter()
         .filter_map(|event| {
             Some(store::CachedCalendarEvent {
@@ -427,8 +464,12 @@ fn save_cached_events(
             })
         })
         .collect();
-    let keep_from = Utc::now() - Duration::days(CACHE_KEEP_DAYS);
-    if let Err(error) = store.replace_calendar_events(from, to, &rows, keep_from) {
+    let now = Utc::now();
+    let keep = (
+        now - Duration::days(CACHE_KEEP_DAYS),
+        now + Duration::days(CACHE_KEEP_AHEAD_DAYS),
+    );
+    if let Err(error) = store.replace_calendar_events(from, to, &rows, keep) {
         log::warn!("calendar cache not saved: {error}");
     }
 }
@@ -745,27 +786,23 @@ mod tests {
                 let mut cached = event("standup", CalendarSource::Outlook, 9);
                 cached.start = from + chrono::Duration::hours(9);
                 cached.end = cached.start + chrono::Duration::minutes(15);
-                save_cached_events(&store, from, to, std::slice::from_ref(&cached), &[]);
+                save_cached_events(&store, from, to, std::slice::from_ref(&cached));
                 state.open_calendar(cx);
                 assert_eq!(state.calendar_week.events, vec![cached]);
+                assert!(state.calendar_week.from_cache);
             })
         });
     }
 
     #[test]
-    fn a_failed_source_keeps_its_cached_events() {
+    fn a_saved_range_replaces_what_was_cached_for_it() {
         let store = Store::open_in_memory().unwrap();
         let from = Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap();
         let to = from + chrono::Duration::days(7);
         let outlook = event("outlook", CalendarSource::Outlook, 9);
         let google = event("google", CalendarSource::Google, 10);
-        save_cached_events(&store, from, to, &[outlook.clone(), google.clone()], &[]);
-        let failure = CalendarLoadFailure {
-            source: CalendarSource::Google,
-            message: "offline".into(),
-            sign_in: false,
-        };
-        save_cached_events(&store, from, to, &[], &[failure]);
+        save_cached_events(&store, from, to, &[outlook, google.clone()]);
+        save_cached_events(&store, from, to, std::slice::from_ref(&google));
         assert_eq!(cached_events(&store, from, to), vec![google]);
     }
 

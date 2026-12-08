@@ -35,13 +35,19 @@ impl Store {
         from: DateTime<Utc>,
         to: DateTime<Utc>,
         events: &[CachedCalendarEvent],
-        keep_from: DateTime<Utc>,
+        keep: (DateTime<Utc>, DateTime<Utc>),
     ) -> Result<()> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
         transaction.execute(
-            "DELETE FROM calendar_events WHERE (start_at < ?1 AND end_at > ?2) OR end_at < ?3",
-            params![to_millis(to), to_millis(from), to_millis(keep_from)],
+            "DELETE FROM calendar_events \
+             WHERE (start_at < ?1 AND end_at > ?2) OR end_at < ?3 OR start_at > ?4",
+            params![
+                to_millis(to),
+                to_millis(from),
+                to_millis(keep.0),
+                to_millis(keep.1)
+            ],
         )?;
         {
             let mut insert = transaction.prepare_cached(
@@ -58,6 +64,12 @@ impl Store {
             }
         }
         transaction.commit()?;
+        Ok(())
+    }
+
+    pub fn clear_calendar_events(&self) -> Result<()> {
+        let connection = self.lock()?;
+        connection.execute("DELETE FROM calendar_events", [])?;
         Ok(())
     }
 }
@@ -84,13 +96,13 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let from = Utc.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).unwrap();
         let to = from + Duration::days(7);
-        let keep_from = from - Duration::days(90);
+        let keep = (from - Duration::days(90), to + Duration::days(365));
         store
             .replace_calendar_events(
                 from,
                 to,
                 &[event("b", 9, "second"), event("a", 8, "first")],
-                keep_from,
+                keep,
             )
             .unwrap();
         assert_eq!(
@@ -111,25 +123,20 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let from = Utc.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).unwrap();
         let to = from + Duration::days(7);
-        let keep_from = from - Duration::days(90);
+        let keep = (from - Duration::days(90), to + Duration::days(365));
         store
             .replace_calendar_events(
                 from,
                 to,
                 &[event("a", 8, "first"), event("b", 9, "second")],
-                keep_from,
+                keep,
             )
             .unwrap();
         store
-            .replace_calendar_events(
-                to,
-                to + Duration::days(7),
-                &[event("c", 15, "later")],
-                keep_from,
-            )
+            .replace_calendar_events(to, to + Duration::days(7), &[event("c", 15, "later")], keep)
             .unwrap();
         store
-            .replace_calendar_events(from, to, &[event("b", 9, "moved")], keep_from)
+            .replace_calendar_events(from, to, &[event("b", 9, "moved")], keep)
             .unwrap();
         assert_eq!(
             store.cached_calendar_events(from, to).unwrap(),
@@ -148,11 +155,33 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let from = Utc.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).unwrap();
         let to = from + Duration::days(7);
-        store
-            .replace_calendar_events(from, to, &[event("a", 8, "old")], from)
-            .unwrap();
         let later = to + Duration::days(7);
-        store.replace_calendar_events(to, later, &[], to).unwrap();
+        store
+            .replace_calendar_events(from, to, &[event("a", 8, "old")], (from, later))
+            .unwrap();
+        store
+            .replace_calendar_events(to, later, &[], (to, later))
+            .unwrap();
+        assert!(store.cached_calendar_events(from, to).unwrap().is_empty());
+    }
+
+    #[test]
+    fn events_too_far_ahead_are_dropped_and_clear_empties_the_cache() {
+        let store = Store::open_in_memory().unwrap();
+        let from = Utc.with_ymd_and_hms(2026, 12, 7, 0, 0, 0).unwrap();
+        let to = from + Duration::days(7);
+        let wide = (from - Duration::days(1), to + Duration::days(1));
+        store
+            .replace_calendar_events(from, to, &[event("a", 8, "kept")], wide)
+            .unwrap();
+        store
+            .replace_calendar_events(from, from, &[], (from, from))
+            .unwrap();
+        assert!(store.cached_calendar_events(from, to).unwrap().is_empty());
+        store
+            .replace_calendar_events(from, to, &[event("a", 8, "kept")], wide)
+            .unwrap();
+        store.clear_calendar_events().unwrap();
         assert!(store.cached_calendar_events(from, to).unwrap().is_empty());
     }
 }

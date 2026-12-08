@@ -29,6 +29,7 @@ impl AppState {
         accounts.disconnect_google(account_id);
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
+        self.forget_calendar_cache();
         self.load_calendar_week(cx);
         self.changed(cx);
     }
@@ -53,6 +54,7 @@ impl AppState {
                 this.update(cx, |state, cx| {
                     state.raise_notice(tr("settings.calendar.caldav_connected"), None, cx);
                     state.refresh_calendar(cx);
+                    state.forget_calendar_cache();
                     state.load_calendar_week(cx);
                     state.changed(cx);
                 })
@@ -86,6 +88,7 @@ impl AppState {
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
+        self.forget_calendar_cache();
         self.load_calendar_week(cx);
         self.changed(cx);
     }
@@ -107,6 +110,7 @@ impl AppState {
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
+        self.forget_calendar_cache();
         self.load_calendar_week(cx);
         self.changed(cx);
     }
@@ -129,6 +133,7 @@ impl AppState {
                 this.update(cx, |state, cx| {
                     state.raise_notice(tr("settings.calendar.ics_connected"), None, cx);
                     state.refresh_calendar(cx);
+                    state.forget_calendar_cache();
                     state.load_calendar_week(cx);
                     state.changed(cx);
                 })
@@ -153,6 +158,7 @@ impl AppState {
         accounts.disconnect_ics(subscription_id);
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
+        self.forget_calendar_cache();
         self.load_calendar_week(cx);
         self.changed(cx);
     }
@@ -172,6 +178,7 @@ impl AppState {
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
+        self.forget_calendar_cache();
         self.load_calendar_week(cx);
         self.changed(cx);
     }
@@ -215,6 +222,7 @@ impl AppState {
         }
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
+        self.forget_calendar_cache();
         self.load_calendar_week(cx);
         self.changed(cx);
     }
@@ -242,6 +250,7 @@ impl AppState {
         accounts.outlook_selected = !accounts.outlook_selected;
         let _ = save_calendar_accounts(&self.store, &accounts);
         self.refresh_calendar(cx);
+        self.forget_calendar_cache();
         self.load_calendar_week(cx);
         self.changed(cx);
     }

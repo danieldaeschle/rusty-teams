@@ -92,6 +92,7 @@ pub struct EventAttendee {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CalendarEvent {
     pub object_id: String,
     pub subject: String,
