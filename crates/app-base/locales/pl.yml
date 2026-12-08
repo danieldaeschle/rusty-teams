@@ -350,6 +350,16 @@ notify:
   video: Wideo
   join: Dołącz
   snooze: Drzemka
+  reply_placeholder: Odpowiedz ...
+  mention: Wzmianka
+  new_count: "Nowe: %{count}"
+  hint_send: wyślij
+  hint_new_line: nowy wiersz
+  hint_close: zamknij
+  sent_to: "Wysłano do: %{name}"
+  could_not_send: Nie udało się wysłać
+  hide_all: Ukryj wszystkie
+  more_waiting: "Oczekujące: %{count}"
 install:
   title: Zainstalować Rusty Teams?
   body: "Umieścić Rusty Teams w %{folder} i dodać do menu aplikacji?"
@@ -680,6 +690,13 @@ agents:
     new_action: Nowa akcja
     custom_agent: Własny agent
     unknown_agent: Nieznany agent
+  run:
+    open_session: Otwórz sesję
+    log: Dziennik
+    failed: Niepowodzenie
+    stopped: Zatrzymano
+    no_output: Brak danych wyjściowych
+    no_steps: Brak kroków
 auth:
   sign_in: Zaloguj się
   splash:
@@ -705,8 +722,17 @@ auth:
     personal_account_unsupported: Osobiste konta Microsoft nie są jeszcze obsługiwane. Zaloguj się kontem służbowym lub szkolnym. Aplikacja sprawdza ponownie co minutę.
     live_unavailable: Aktualizacje na żywo są niedostępne
     last_synced: "Ostatnia synchronizacja: %{time}"
+  email_prompt:
+    title: Zaloguj się do Teams
+    hint: Podaj adres e-mail, aby aplikacja odróżniła konto służbowe lub szkolne od osobistego.
+    placeholder: Adres e-mail
+    continue: Dalej
+    checking: Sprawdzanie…
 shell:
   settings_and_more: Ustawienia i nie tylko
+  search_hint: Szukaj czatów, osób i kanałów
+  restart_to_update: Uruchom ponownie, aby zaktualizować
+  restarting: Ponowne uruchamianie...
 status_menu:
   guest_org: "%{name} (gość)"
   view_account: Wyświetl konto
@@ -724,6 +750,7 @@ status_menu:
   office: Biuro
   remote: Zdalnie
   clear_work_location: Wyczyść miejsce pracy
+  switch_account: Przełącz konto
 sidebar:
   pinned: Przypięte
   quick_views: Szybkie widoki
@@ -782,6 +809,11 @@ sidebar:
     mentions_empty: "Brak wzmianek. Gdy ktoś wspomni o Tobie (@), pojawi się to tutaj."
     drafts_empty: Brak wersji roboczych. Tutaj pojawiają się rozpoczęte i niewysłane wiadomości.
     saved_empty: Brak zapisanych wiadomości. Użyj Zapisz wiadomość w menu ... wiadomości.
+  favorites: Ulubione
+  other_chats: Inne czaty
+  empty_folder: Pusto. Przeciągnij tu czaty.
+  message_deleted: Wiadomość usunięta
+  chat_message_deleted: Ta wiadomość została usunięta
 shortcuts:
   title: Skróty klawiaturowe
   group:
@@ -826,3 +858,69 @@ text_viewer:
   open_in_browser: Otwórz w przeglądarce
   cant_preview: Nie można wyświetlić podglądu tego pliku.
   failed: "Nie udało się wczytać pliku: %{detail}"
+translation:
+  translate: Przetłumacz
+  never: "Nie tłumacz nigdy: %{language}"
+  working: Tłumaczenie...
+  failed: Nie udało się przetłumaczyć.
+  showing_original: Wyświetlany jest oryginał
+  translated_from: "Przetłumaczono z: %{language}"
+  translated: Przetłumaczono
+  see_translation: Pokaż tłumaczenie
+  see_original: Pokaż oryginał
+conversation:
+  tab:
+    posts: Wpisy
+    shared: Udostępnione
+    chat: Czat
+    recap: Podsumowanie
+  details:
+    open_channel: Otwórz szczegóły kanału
+    close_channel: Zamknij szczegóły kanału
+    open_chat: Otwórz szczegóły czatu
+    close_chat: Zamknij szczegóły czatu
+    in_this_chat: W tym czacie
+    pinned: Przypięte
+    see_all: Zobacz wszystko
+    see_all_pinned: Zobacz wszystkie przypięte wpisy
+    see_all_shared: Zobacz wszystkie udostępnione pliki
+    back: Wstecz
+    pinned_post: Przypięty wpis
+  header:
+    back_to_channel: Wróć do kanału
+    conversation: Konwersacja
+    not_up_to_date: Nieaktualne
+    loading_message: Ładowanie wiadomości ...
+    taking_longer: Trwa to dłużej niż zwykle ...
+    loading_messages: Ładowanie wiadomości ...
+  pin:
+    fallback: Przypięta wiadomość
+    unpin_for_everyone: Odepnij dla wszystkich
+    position: "%{position} z %{total}"
+  deleted_tombstone: Ta wiadomość została usunięta.
+  undo_delete: Cofnij
+proposal:
+  send_and_allow: Wyślij i zezwól na
+  free_writing: "%{agent} pisze tu bez sprawdzania do %{time}"
+  just_now: przed chwilą
+  minutes_ago: "%{count} min temu"
+  hours_ago: "%{count} godz. temu"
+  days_ago: "%{count} d temu"
+  proposes_post: "%{agent} proponuje wpis"
+  proposes_reply: "%{agent} proponuje odpowiedź"
+  outdated: "Odpowiedź od %{agent} jest nieaktualna - odpowiedź wysłano o %{time}"
+  could_not_send: "Nie udało się wysłać - %{reason}"
+  mentions: "Wzmianki: %{names}"
+  edit: Edytuj
+  discard: Odrzuć
+composer:
+  placeholder: Wpisz wiadomość
+  message_to: "Wiadomość do: %{name}"
+  reply_in_thread: Odpowiedz w wątku
+typing:
+  one_on_one: pisze...
+  named: "%{name} pisze..."
+  tooltip_one: "%{name} pisze"
+  tooltip_two: "%{first} i %{second} piszą"
+  tooltip_many: Piszą
+  many: "Liczba piszących osób: %{count}..."
