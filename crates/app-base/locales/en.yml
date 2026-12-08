@@ -705,12 +705,19 @@ auth:
     personal_account_unsupported: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
     live_unavailable: Live updates unavailable
     last_synced: "Last synced %{time}"
+  email_prompt:
+    title: Sign in to Teams
+    hint: Enter your email so the app can tell a work or school account from a personal one.
+    placeholder: Email address
+    continue: Continue
+    checking: Checking…
 shell:
   settings_and_more: Settings and more
 status_menu:
   guest_org: "%{name} (Guest)"
   view_account: View account
   sign_out: "Sign out"
+  switch_account: Switch account
   set_status_message: Set status message
   resume_notifications: Resume notifications
   chat_list: Chat list

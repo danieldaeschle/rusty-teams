@@ -376,6 +376,72 @@ mod tests {
         rust_i18n::set_locale("en");
     }
 
+    fn rust_sources(directory: &std::path::Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(directory).expect("source dir") {
+            let entry = entry.expect("source entry");
+            let path = entry.path();
+            if entry.file_type().expect("source file type").is_dir() {
+                if path.file_name().is_some_and(|name| name != "target") {
+                    rust_sources(&path, out);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    fn literal_tr_keys(source: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        for call in ["tr(", "tr_with(", "tr_args("] {
+            for (start, _) in source.match_indices(call) {
+                let preceded_by_identifier = source[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|previous| previous.is_alphanumeric() || previous == '_');
+                if preceded_by_identifier {
+                    continue;
+                }
+                let Some(literal) = source[start + call.len()..].trim_start().strip_prefix('"')
+                else {
+                    continue;
+                };
+                let Some(key) = literal.split('"').next() else {
+                    continue;
+                };
+                let is_key = key.contains('.')
+                    && key.chars().all(|c| {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.'
+                    });
+                if is_key {
+                    keys.push(key.to_owned());
+                }
+            }
+        }
+        keys
+    }
+
+    #[test]
+    fn every_literal_key_in_code_exists_in_english() {
+        const DELIBERATELY_MISSING: [&str; 1] = ["catalog.does_not_exist_yet"];
+        let english = &catalogs()["en"];
+        let crates = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut sources = Vec::new();
+        rust_sources(&crates, &mut sources);
+        let mut missing = Vec::new();
+        for path in sources {
+            let source = std::fs::read_to_string(&path).expect("read source");
+            for key in literal_tr_keys(&source) {
+                if !english.contains_key(&key) && !DELIBERATELY_MISSING.contains(&key.as_str()) {
+                    let relative = path.strip_prefix(&crates).unwrap_or(&path);
+                    missing.push(format!("{key} ({})", relative.display()));
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "keys missing from en.yml: {missing:#?}");
+    }
+
     #[test]
     fn locale_files_share_placeholders_and_german_is_complete() {
         let catalogs = catalogs();
