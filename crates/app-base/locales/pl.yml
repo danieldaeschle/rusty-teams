@@ -25,7 +25,7 @@ common:
   create: Utwórz
   attach: Dołącz plik
   chat: Czat
-  call: Połącz
+  call: Zadzwoń
   settings: Ustawienia
   open: Otwórz
   quit: Zakończ
@@ -60,9 +60,9 @@ settings:
   help:
     caption_client: KLIENT
     caption_paths: ŚCIEŻKI
-    caption_packages: PAKIETY POMOCY
-    caption_actions: POMOC
-    packages_empty: Brak pakietów pomocy
+    caption_packages: PAKIETY DIAGNOSTYCZNE
+    caption_actions: POMOC TECHNICZNA
+    packages_empty: Brak pakietów diagnostycznych
     copy_path_tooltip: Kopiuj ścieżkę
     preview_truncated: Pokazano pierwsze 256 KB
     preview_binary: Ten plik nie jest zwykłym tekstem i nie można go tu wyświetlić.
@@ -80,9 +80,9 @@ settings:
     clear_logs_detail: "Usuwa diagnostykę, logi awarii i zrzuty połączeń z tego komputera"
     clear_logs_button: Wyczyść
     logs_path: Folder logów
-    bundles_path: Pakiety pomocy
-    detail: "Utwórz lokalny pakiet pomocy, a potem otwórz zgłoszenie na GitHubie projektu i dołącz pliki. Nic nie jest wysyłane automatycznie."
-    create_bundle: Pakiet pomocy
+    bundles_path: Pakiety diagnostyczne
+    detail: "Utwórz lokalny pakiet diagnostyczny, a potem otwórz zgłoszenie na GitHubie projektu i dołącz pliki. Nic nie jest wysyłane automatycznie."
+    create_bundle: Pakiet diagnostyczny
     create_bundle_detail: Oczyszczona diagnostyka i ostatnie raporty połączeń na tym komputerze
     create_bundle_button: Utwórz
     open_issue: Zgłoszenie na GitHubie
@@ -160,7 +160,7 @@ settings:
     disconnect: Rozłącz
     primary: Kalendarz główny
     show_in_grid: Pokaż w siatce kalendarza
-    also_write_to: "Zapisuj też nowe spotkania w %{name}"
+    also_write_to: "Zapisuj też nowe spotkania w: %{name}"
     outlook_mailbox: Outlook (skrzynka Microsoft)
     dual_write_when_google_home: Zapisuj też, gdy kalendarzem głównym nie jest Outlook
     outlook_home_detail: Domyślny, gdy nie wybrano innego kalendarza głównego
@@ -179,7 +179,7 @@ settings:
     time_scale_detail: Wysokość wiersza siatki
     minutes: "%{count} min"
     weekend: Tydzień roboczy w dzień wolny
-    weekend_detail: Co pokazuje Dzisiaj w widoku Tydzień roboczy, gdy dziś nie jest dzień roboczy
+    weekend_detail: Co pokazuje Dzisiaj w widoku Tydzień roboczy, gdy dziś nie jest dniem roboczym
     weekend_next: Pokaż następny tydzień
     weekend_this: Pokaż ten tydzień
     open_expanded: Otwieraj szczegóły spotkania w pełnym widoku
@@ -207,7 +207,7 @@ settings:
     sign_in_browser: Przeglądarka sesji Teams
     sign_in_browser_detail: "Teams działa we własnym profilu tej przeglądarki, ukrytym po zalogowaniu. Automatycznie wybiera domyślną przeglądarkę, jeśli opiera się na Chromium lub Firefoksie. Zmiana uruchamia aplikację ponownie."
     sign_in_browser_automatic: Automatycznie
-    external_browser: Otwieraj linki i logowanie Google w
+    external_browser: Przeglądarka dla linków i logowania Google
     external_browser_detail: Nie zmienia przeglądarki sesji Teams.
     external_browser_system: Domyślna systemowa
     up_arrow: Działanie strzałki w górę w polu tworzenia wiadomości
@@ -226,7 +226,7 @@ settings:
     play_sounds: Odtwarzaj dźwięki z powiadomieniami
     urgent_sounds: Odtwarzaj dźwięki z pilnymi powiadomieniami i powiadomieniami od kontaktów priorytetowych
     call_sounds: "Odtwarzaj dźwięki przy połączeniach przychodzących, prośbach o dołączenie i powiadomieniach o rozpoczęciu spotkania"
-    busy_sounds: "Odtwarzaj dźwięki, gdy jestem zajęty lub na spotkaniu"
+    busy_sounds: "Odtwarzaj dźwięki, gdy mam status Zajęty lub jestem na spotkaniu"
     hide_in_calls: Ukrywaj powiadomienia podczas połączeń i spotkań
     hide_in_calls_detail: Bez powiadomień o wiadomościach w trakcie połączenia
     position: Położenie na ekranie
@@ -276,7 +276,7 @@ settings:
     read_receipts: Potwierdzenia przeczytania
     message_actions: Pokazuj akcje wiadomości po kliknięciu prawym przyciskiem
     muted_section: Pokazuj wyciszone elementy we własnej sekcji
-    enter_to: "Podczas pisania wiadomości naciśnięcie Enter"
+    enter_to: "Podczas pisania wiadomości naciśnij Enter, aby"
     markdown: Formatuj wiadomości za pomocą Markdown
     markdown_detail: "Używaj języka Markdown do określania struktury i wyglądu wiadomości. Formatowanie zostanie zastosowane po wysłaniu wiadomości. Gdy ta opcja jest włączona, menu opcji formatowania nie jest widoczne."
   calls:
@@ -292,8 +292,8 @@ rail:
   shortcut_chats: Pokaż czaty
   shortcut_channels: Pokaż kanały
   shortcut_calendar: Otwórz Kalendarz
-  shortcut_calls: Pokaż Połączenia
-  shortcut_agents: Otwórz Agentów
+  shortcut_calls: Pokaż połączenia
+  shortcut_agents: Otwórz agentów
 app_menu:
   about: "%{app} - informacje"
   settings: Ustawienia…
@@ -310,7 +310,7 @@ app_menu:
   paste: Wklej
   select_all: Zaznacz wszystko
   minimize: Minimalizuj
-  zoom: Powiększ
+  zoom: Zmień rozmiar
   paste_and_match_style: Wklej i dopasuj styl
   delete: Usuń
   actual_size: Rzeczywisty rozmiar
@@ -320,7 +320,7 @@ app_menu:
   close: Zamknij
   bring_all_to_front: Przenieś wszystko na wierzch
   help: "%{app} - pomoc"
-  collect_support_files: Zbierz pliki pomocy
+  collect_support_files: Zbierz pliki diagnostyczne
   check_for_updates: Sprawdź aktualizacje…
 sign_out:
   title: "Wylogować się?"
@@ -560,7 +560,7 @@ calendar:
     series: Seria
     accepted: Zaakceptowano
     declined: Odrzucono
-    tentative: Wstępnie
+    tentative: Wstępnie zaakceptowano
     no_response: "Brak odpowiedzi"
     email_organizer: Wyślij e-mail do organizatora
     message_placeholder: Dodaj wiadomość (opcjonalnie)
@@ -573,12 +573,12 @@ calendar:
     tracking: Śledzenie
     rsvp: Odpowiedź
     accepted_of: "Zaakceptowano: %{accepted} z %{total}"
-    you_responded: "Twoja odpowiedź: „%{reply}”"
-    more_people: "i %{count} innych"
+    you_responded: "Wybrano odpowiedź „%{reply}”"
+    more_people: "i jeszcze %{count}"
     attendees: Uczestnicy
     organizer: Organizator
-    required: Wymagany
-    optional: Opcjonalny
+    required: Obecność wymagana
+    optional: Opcjonalnie
     attendees_unknown: Lista uczestników jest niedostępna.
     when_starts: W chwili rozpoczęcia
     minute_before: "%{count} min przed"
@@ -674,9 +674,9 @@ agents:
     no_cli_found: "Żadne CLI Claude, Copilot, Codex, Cursor ani Antigravity nie czeka na dodanie."
     agents_header: AGENCI
     actions_header: AKCJE - W TEJ KOLEJNOŚCI W MENU
-    write_with: Pisz z
+    write_with: Pisz za pomocą
     rewrite_hint: Przepisuje w polu tworzenia wiadomości i na wyspie asystenta czatu. Microsoft Copilot wymaga licencji.
-    answer_with: "Odpowiedz z %{name}"
+    answer_with: "Odpowiedz za pomocą: %{name}"
     new_action: Nowa akcja
     custom_agent: Własny agent
     unknown_agent: Nieznany agent
@@ -733,7 +733,7 @@ sidebar:
   mark_all_read: Oznacz wszystkie jako przeczytane
   collapse_all: Zwiń wszystkie sekcje
   hidden_teams: Ukryte zespoły
-  see_all_channels: Zobacz wszystkie kanały
+  see_all_channels: Pokaż wszystkie kanały
   see_fewer_channels: Pokaż mniej kanałów
   loading_older: Wczytywanie starszych czatów
   new_chat: Nowy czat
@@ -779,7 +779,7 @@ sidebar:
     mentions: Wzmianki
     drafts: Wersje robocze
     saved: Zapisane
-    mentions_empty: "Brak wzmianek. Gdy ktoś Cię @wspomni, pojawi się to tutaj."
+    mentions_empty: "Brak wzmianek. Gdy ktoś wspomni o Tobie (@), pojawi się to tutaj."
     drafts_empty: Brak wersji roboczych. Tutaj pojawiają się rozpoczęte i niewysłane wiadomości.
     saved_empty: Brak zapisanych wiadomości. Użyj Zapisz wiadomość w menu ... wiadomości.
 shortcuts:
