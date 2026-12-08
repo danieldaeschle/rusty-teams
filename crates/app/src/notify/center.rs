@@ -1459,7 +1459,7 @@ impl NotificationCenter {
             let withdraw = self.desktop_history.read_since(&unread, &showing);
             self.desktop_withdraw.extend(withdraw);
         }
-        for toast in desktop_payload::newest_per_conversation(&message_toasts) {
+        for toast in desktop_payload::one_per_replace_key(&message_toasts) {
             if let Some(user_id) = toast.sender_id.as_deref() {
                 used_avatars.insert(user_id.to_owned());
             }

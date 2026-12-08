@@ -212,6 +212,14 @@ impl ToastModel {
     pub fn is_leaving(&self) -> bool {
         self.fade.is_leaving()
     }
+
+    pub fn takes_new_messages(&self) -> bool {
+        self.agent.is_none()
+            && !self.status_change
+            && self.org.is_none()
+            && !self.dismissed
+            && !self.is_leaving()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,12 +244,7 @@ pub struct ToastStack {
 impl ToastStack {
     pub fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
         if let Some(existing) = self.toasts.iter_mut().find(|toast| {
-            toast.agent.is_none()
-                && !toast.status_change
-                && toast.org.is_none()
-                && !toast.dismissed
-                && !toast.is_leaving()
-                && toast.conversation_id == incoming.conversation_id
+            toast.takes_new_messages() && toast.conversation_id == incoming.conversation_id
         }) {
             let became_mention = incoming.mentions_me && !existing.mentions_me;
             existing.count += 1;
