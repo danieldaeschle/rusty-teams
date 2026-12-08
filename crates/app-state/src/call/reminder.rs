@@ -275,6 +275,9 @@ impl MeetingToasts {
 
 fn reminder_source_events(state: &AppState) -> Vec<CalendarEvent> {
     let mut events = state.calendar_events.clone();
+    if state.calendar_week.from_cache {
+        return events;
+    }
     for event in &state.calendar_week.events {
         if !events
             .iter()
