@@ -1,0 +1,120 @@
+# Nightly check of the Nix flake: `nix build` per architecture and a --demo start under Xvfb, which
+# also catches a runtime library missing from the binary's runpath. The tag job keeps the libwebrtc
+# inputs on the tag vendor/webrtc-sys expects (.github/scripts/flake_webrtc.py) and opens a pull
+# request as the flake-bot GitHub App when they differ. A failure here does not block a release.
+name: Flake
+
+on:
+  schedule:
+    - cron: "53 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flake
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runs-on: ubuntu-latest
+          - system: aarch64-linux
+            runs-on: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          diagnostic-endpoint: ""
+
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          diagnostic-endpoint: ""
+          use-flakehub: false
+
+      - name: Build
+        run: nix build -L .#packages.${{ matrix.system }}.default
+
+      # The binary only finds Nix libraries, so the software Vulkan driver comes from the same
+      # nixpkgs as the build, not from the runner.
+      - name: Start with --demo
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y xvfb xdotool imagemagick
+          mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa)"
+          VK_ICD_FILENAMES="$(echo "$mesa"/share/vulkan/icd.d/lvp_icd.*.json)" \
+            scripts/headless-shot.sh "$RUNNER_TEMP/demo.png" --bin result/bin/teams --wait 20
+          spread="$(convert "$RUNNER_TEMP/demo.png" -format '%[fx:standard_deviation]' info:)"
+          echo "pixel spread $spread"
+          awk -v spread="$spread" 'BEGIN { exit !(spread > 0.01) }'
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: flake-demo-${{ matrix.system }}
+          path: ${{ runner.temp }}/demo.png
+          if-no-files-found: ignore
+
+  webrtc-tag:
+    name: libwebrtc tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Compare with vendor/webrtc-sys
+        id: tag
+        run: python3 -I .github/scripts/flake_webrtc.py
+
+  webrtc-pr:
+    name: libwebrtc pull request
+    needs: webrtc-tag
+    if: needs.webrtc-tag.outputs.tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: flake-bot
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Move the inputs
+        id: tag
+        run: python3 -I .github/scripts/flake_webrtc.py
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          diagnostic-endpoint: ""
+
+      - name: Lock the new inputs
+        run: nix flake lock
+
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.FLAKE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.FLAKE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ steps.app.outputs.token }}
+          branch: chore/flake-libwebrtc
+          commit-message: "build(nix): move libwebrtc to ${{ steps.tag.outputs.tag }}"
+          title: "build(nix): move libwebrtc to ${{ steps.tag.outputs.tag }}"
+          body: |
+            vendor/webrtc-sys now downloads libwebrtc `${{ steps.tag.outputs.tag }}` (WEBRTC_TAG of the webrtc-sys-build version in Cargo.lock). This moves the flake's libwebrtc inputs to the same release and relocks them.

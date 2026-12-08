@@ -37,7 +37,7 @@ sleep 1
 
 export DISPLAY=":$display_number"
 unset WAYLAND_DISPLAY
-export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+export VK_ICD_FILENAMES=${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/lvp_icd.json}
 "$binary" --demo >/dev/null 2>&1 &
 app_pid=$!
 sleep "$wait_seconds"

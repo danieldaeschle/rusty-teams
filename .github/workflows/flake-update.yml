@@ -1,0 +1,46 @@
+# Weekly pull request that moves nixpkgs in flake.lock forward. The libwebrtc inputs follow
+# vendor/webrtc-sys instead (flake.yml). Opened as the flake-bot GitHub App, like flake.yml.
+name: Flake update
+
+on:
+  schedule:
+    - cron: "41 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flake-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: flake-bot
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: DeterminateSystems/nix-installer-action@v23
+        with:
+          diagnostic-endpoint: ""
+
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.FLAKE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.FLAKE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: DeterminateSystems/update-flake-lock@v29
+        with:
+          token: ${{ steps.app.outputs.token }}
+          inputs: nixpkgs
+          branch: chore/flake-update
+          commit-msg: "build(nix): update nixpkgs in flake.lock"
+          pr-title: "build(nix): update nixpkgs in flake.lock"
+          pr-labels: ""
