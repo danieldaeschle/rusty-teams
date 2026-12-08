@@ -1832,14 +1832,14 @@ pub fn switch_account(cx: &mut Context<AppState>) {
 
 /// Stops the managed browser, then re-execs this binary. The next process reads whatever
 /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the caller
-/// before this runs) — keeps argv clean instead of threading the target context through it.
+/// before this runs). Argv keeps only the account flag instead of threading the target context through it.
 fn relaunch_process(cx: &mut Context<AppState>, reason: &'static str) {
     let Ok(executable) = std::env::current_exe() else {
         return;
     };
     crate::browser_control::stop_browser();
     let mut command = std::process::Command::new(executable);
-    command.env(
+    command.args(store::account::arguments()).env(
         app_base::updater::RELAUNCH_ENV,
         std::process::id().to_string(),
     );
