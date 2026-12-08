@@ -246,14 +246,11 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(2);
     }
-    if !arguments.demo
+    let folder_move = (!arguments.demo
         && arguments.database.is_none()
         && std::env::var_os(updater::RELAUNCH_ENV).is_none()
-        && !single_instance::is_running(&store::account::scoped(SINGLE_INSTANCE_NAME))
-        && let Err(error) = store::account::move_legacy_folders()
-    {
-        eprintln!("data folder: {error}");
-    }
+        && !single_instance::is_running(&store::account::scoped(SINGLE_INSTANCE_NAME)))
+    .then(store::account::move_legacy_folders);
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())
@@ -276,6 +273,9 @@ fn main() {
             .unwrap_or_else(|| data_path(diagnostics::DIAGNOSTICS_FILE)),
     );
     let _ = diagnostics::enable_from_override();
+    if let Some(Err(error)) = folder_move {
+        diagnostics::record(format!("data folder: {error}"));
+    }
     store::report_slow_locks_to(|message| diagnostics::record(message));
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();

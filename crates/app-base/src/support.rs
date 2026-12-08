@@ -160,7 +160,7 @@ fn timezone_name() -> String {
         .unwrap_or_else(|| format!("{}", chrono::Local::now().offset()))
 }
 
-/// OS local application data root for `rusty-teams`, or `rusty-teams-<account>` for a named
+/// OS local application data root for `RustyTeams`, or `RustyTeams-<account>` for a named
 /// account (`ms-teams-linux` until its folder could move, see `store::account`).
 pub fn local_data_dir() -> Option<PathBuf> {
     store::account::project_dirs().map(|directories| directories.data_local_dir().to_path_buf())

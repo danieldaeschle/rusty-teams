@@ -91,7 +91,7 @@ pub fn project_dirs() -> Option<ProjectDirs> {
     named_dirs(base, account)
 }
 
-/// Moves this account's folders from the old product name (`ms-teams-linux`) to `rusty-teams`.
+/// Moves this account's folders from the old product name (`ms-teams-linux`) to `RustyTeams`.
 /// Runs before anything resolves a path, and only while no other instance of the account runs.
 /// A folder that cannot move (another process holds a file in it) keeps the old name for this
 /// run; the next start tries again.
@@ -107,8 +107,10 @@ pub fn move_legacy_folders() -> Result<bool, String> {
 }
 
 fn base_name(account: Option<&str>) -> &'static str {
-    let exists =
-        |name| named_dirs(name, account).is_some_and(|dirs| dirs.data_local_dir().is_dir());
+    let exists = |name| {
+        named_dirs(name, account)
+            .is_some_and(|dirs| dirs.data_local_dir().is_dir() || dirs.data_dir().is_dir())
+    };
     if exists(LEGACY_DATA_DIR_NAME) && !exists(DATA_DIR_NAME) {
         LEGACY_DATA_DIR_NAME
     } else {
@@ -147,13 +149,14 @@ fn product_folder(path: &Path, name: &str) -> Option<PathBuf> {
         .find(|folder| {
             folder
                 .file_name()
-                .is_some_and(|file_name| file_name == name)
+                .is_some_and(|file_name| file_name.to_string_lossy().eq_ignore_ascii_case(name))
         })
         .map(Path::to_path_buf)
 }
 
 fn move_folders(pairs: &[(PathBuf, PathBuf)]) -> Result<bool, String> {
     let mut moved = false;
+    let mut failures = Vec::new();
     for (index, (old, new)) in pairs.iter().enumerate() {
         if !old.is_dir() {
             continue;
@@ -169,10 +172,14 @@ fn move_folders(pairs: &[(PathBuf, PathBuf)]) -> Result<bool, String> {
             Err(error) if index == 0 => {
                 return Err(format!("{} not moved: {error}", old.display()));
             }
-            Err(_) => {}
+            Err(error) => failures.push(format!("{} not moved: {error}", old.display())),
         }
     }
-    Ok(moved)
+    if failures.is_empty() {
+        Ok(moved)
+    } else {
+        Err(failures.join("; "))
+    }
 }
 
 fn arguments_for(account: Option<&str>) -> Vec<String> {
@@ -309,7 +316,13 @@ mod tests {
         assert!(!pairs.is_empty() && pairs.len() <= 3);
         for (old, current) in &pairs {
             assert_eq!(old.file_name().unwrap(), "ms-teams-linux-work");
-            assert_eq!(current.file_name().unwrap(), "rusty-teams-work");
+            assert!(
+                current
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("RustyTeams-work")
+            );
             assert_eq!(old.parent(), current.parent());
         }
         assert!(legacy.data_local_dir().starts_with(&pairs[0].0));
@@ -338,7 +351,8 @@ mod tests {
         let work = named_dirs(DATA_DIR_NAME, Some("work")).expect("home directory");
         let as_default = |path: &std::path::Path| {
             path.to_string_lossy()
-                .replace("rusty-teams-work", "rusty-teams")
+                .replace("RustyTeams-work", "RustyTeams")
+                .replace("rustyteams-work", "rustyteams")
         };
         for (work, default) in [
             (work.data_dir(), default.data_dir()),
