@@ -1706,8 +1706,53 @@ mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
+    /// Opens a breakout room call with the meeting chat and a wide side
+    /// panel at `size_px` and returns the call window.
+    fn breakout_call_with_chat(
+        visual: &mut VisualTestContext,
+        app: &Entity<AppState>,
+        size_px: (f32, f32),
+    ) -> VisualTestContext {
+        visual.simulate_resize(size(px(size_px.0), px(size_px.1)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = gallery_call();
+                call.conversation_id = Some(RECAP_MEETING_CHAT.to_owned());
+                call.chat_open = true;
+                call.model.breakout = Some(crate::call::model::BreakoutState {
+                    room_name: "Room 1".into(),
+                    main: Some(calling::MeetingTarget {
+                        thread_id: "19:meeting_guard@thread.v2".into(),
+                        tenant_id: "tenant".into(),
+                        organizer_id: "organizer".into(),
+                        meeting_data: None,
+                    }),
+                    main_title: "Standup".into(),
+                });
+                state.call_view.side_panel_width = 5000;
+                state.call = Some(call);
+                cx.notify();
+            })
+        });
+        let mut call_visual = call_window_context(visual);
+        call_visual.simulate_resize(size(px(size_px.0), px(size_px.1)));
+        collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+        call_visual
+    }
+
+    /// Whether "..." offers "Return to main meeting". Closes the menu again.
+    fn more_menu_offers_return_main(call_visual: &mut VisualTestContext) -> bool {
+        click_control(call_visual, "call-more");
+        let label = crate::i18n::tr("calls.chrome.return_main");
+        let found = menu_item(call_visual, &label).is_some();
+        call_visual.simulate_keystrokes("escape");
+        collect(call_visual, None);
+        found
+    }
+
     #[gpui_kit::test]
     fn a_wide_side_panel_leaves_a_breakout_room_its_return_button(cx: &mut TestAppContext) {
+        let _english = english_ui();
         let (handle, app) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         let mut found = Vec::new();
@@ -1718,42 +1763,205 @@ mod frames {
             (1920., 1080.),
             (2560., 1440.),
         ] {
-            visual.simulate_resize(size(px(width), px(height)));
-            visual.update(|_, cx| {
-                app.update(cx, |state, cx| {
-                    let mut call = gallery_call();
-                    call.conversation_id = Some(RECAP_MEETING_CHAT.to_owned());
-                    call.chat_open = true;
-                    call.model.breakout = Some(crate::call::model::BreakoutState {
-                        room_name: "Room 1".into(),
-                        main: Some(calling::MeetingTarget {
-                            thread_id: "19:meeting_guard@thread.v2".into(),
-                            tenant_id: "tenant".into(),
-                            organizer_id: "organizer".into(),
-                            meeting_data: None,
-                        }),
-                        main_title: "Standup".into(),
-                    });
-                    state.call_view.side_panel_width = 5000;
-                    state.call = Some(call);
-                    cx.notify();
-                })
-            });
-            let mut call_visual = call_window_context(&mut visual);
-            call_visual.simulate_resize(size(px(width), px(height)));
-            collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+            let mut call_visual = breakout_call_with_chat(&mut visual, &app, (width, height));
             // Too narrow, the button moves into "..."; from 1280 px on it
             // stays in the toolbar.
-            if width >= 1280. && call_visual.debug_bounds(CALL_RETURN_MAIN).is_none() {
+            let in_toolbar = call_visual.debug_bounds(CALL_RETURN_MAIN).is_some();
+            if width >= 1280. && !in_toolbar {
                 found.push(format!("@{width}x{height}: no return button"));
             }
             found.extend(call_layout_overlaps(
                 &mut call_visual,
                 &format!("breakout @{width}x{height}"),
             ));
+            // Out of the toolbar, the button is in "..." instead; never in
+            // both, never in neither.
+            let in_menu = more_menu_offers_return_main(&mut call_visual);
+            if in_menu == in_toolbar {
+                found.push(format!(
+                    "@{width}x{height}: return in toolbar {in_toolbar}, in \"...\" {in_menu}"
+                ));
+            }
             end_guard_call(&mut visual, &app);
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// Restores English when a test that switched the UI language ends,
+    /// also when it fails.
+    struct LocaleReset;
+
+    impl Drop for LocaleReset {
+        fn drop(&mut self) {
+            app_base::ui_locale::apply_locale("en");
+        }
+    }
+
+    /// "Return to main meeting" is longer in other languages ("Revenir à la
+    /// réunion principale"): in every shipped language it keeps clear of the
+    /// controls, in the toolbar or in "...".
+    #[gpui_kit::test]
+    fn the_breakout_return_button_fits_in_every_language(cx: &mut TestAppContext) {
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            for (width, height) in (1000..1330)
+                .step_by(30)
+                .map(|width| (width as f32, 800.))
+                .chain([(1920., 1080.)])
+            {
+                let mut call_visual = breakout_call_with_chat(&mut visual, &app, (width, height));
+                let at = format!("{locale} breakout @{width}x{height}");
+                // The fold keeps room for the button by its label; the
+                // button must not be wider than that room.
+                if let Some(return_main) = call_visual.debug_bounds(CALL_RETURN_MAIN) {
+                    let reserve = crate::views::call_view::return_main_reserve();
+                    if f32::from(return_main.size.width) > reserve {
+                        found.push(format!(
+                            "{at}: return {} is wider than its reserve {reserve:.1}",
+                            describe(return_main)
+                        ));
+                    }
+                }
+                found.extend(call_layout_overlaps(&mut call_visual, &at));
+                end_guard_call(&mut visual, &app);
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// Two side panels in a call too narrow to keep them beside the stage
+    /// float over the stage, below the toolbar, flush with the call's right
+    /// edge and side by side.
+    #[gpui_kit::test]
+    fn two_side_panels_float_over_a_narrow_stage(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for (width, height) in [(640., 480.), (900., 600.), (1000., 700.), (1280., 800.)] {
+            let at = format!("two panels @{width}x{height}");
+            let mut call_visual =
+                call_with_chat_panel(&mut visual, &app, 5000, (width, height), true);
+            collect(&mut call_visual, Some(PEOPLE_PANEL));
+            found.extend(call_layout_overlaps(&mut call_visual, &at));
+            let (Some(main), Some(stage), Some(chat), Some(people)) = (
+                call_visual.debug_bounds(MAIN),
+                call_visual.debug_bounds(CALL_STAGE),
+                call_visual.debug_bounds(CHAT_PANEL_TAG),
+                call_visual.debug_bounds(PEOPLE_PANEL),
+            ) else {
+                found.push(format!("{at}: stage, chat or people missing"));
+                end_guard_call(&mut visual, &app);
+                continue;
+            };
+            eprintln!(
+                "{at}: stage {} chat {} people {}",
+                describe(stage),
+                describe(chat),
+                describe(people)
+            );
+            if overlaps(chat, people) {
+                found.push(format!(
+                    "{at}: chat {} and people {} overlap",
+                    describe(chat),
+                    describe(people)
+                ));
+            }
+            if !overlaps(chat, stage) || !overlaps(people, stage) {
+                found.push(format!(
+                    "{at}: panels {} {} sit beside the stage {}, not over it",
+                    describe(chat),
+                    describe(people),
+                    describe(stage)
+                ));
+            }
+            let rightmost = if chat.right() > people.right() {
+                chat
+            } else {
+                people
+            };
+            if (f32::from(main.right() - rightmost.right())).abs() > TOLERANCE {
+                found.push(format!(
+                    "{at}: panels end at {} off the call's right edge {}",
+                    describe(rightmost),
+                    describe(main)
+                ));
+            }
+            if call_visual.debug_bounds(SIDE_PANEL_HANDLE_TAG).is_some() {
+                found.push(format!("{at}: floating panels show a resize handle"));
+            }
+            end_guard_call(&mut visual, &app);
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// Opens the meeting chat in a full-screen call whose controls were last
+    /// touched `idle` ago, with or without the chat, and returns the call
+    /// window.
+    fn fullscreen_call(
+        visual: &mut VisualTestContext,
+        app: &Entity<AppState>,
+        chat: bool,
+        idle: Duration,
+    ) -> VisualTestContext {
+        visual.simulate_resize(size(px(1920.), px(1080.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                let mut call = gallery_call();
+                call.conversation_id = Some(RECAP_MEETING_CHAT.to_owned());
+                call.chat_open = chat;
+                call.fullscreen = Some(crate::call::fullscreen::FullscreenState::new(
+                    Instant::now() - idle,
+                ));
+                state.call = Some(call);
+                cx.notify();
+            })
+        });
+        let mut call_visual = call_window_context(visual);
+        call_visual.simulate_resize(size(px(1920.), px(1080.)));
+        collect(&mut call_visual, chat.then_some(CHAT_PANEL_TAG));
+        call_visual
+    }
+
+    /// In full screen the toolbar hides after a while. With a side panel
+    /// open it stays: the panel sits below it, and hiding it would move the
+    /// chat's messages and composer. Without a panel it still hides.
+    #[gpui_kit::test]
+    fn a_full_screen_side_panel_keeps_the_toolbar_and_stays_put(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut call_visual = fullscreen_call(&mut visual, &app, true, Duration::ZERO);
+        let header = call_visual.debug_bounds(CALL_HEADER);
+        let panel = call_visual
+            .debug_bounds(CHAT_PANEL_TAG)
+            .expect("chat panel rendered");
+        assert!(header.is_some(), "no toolbar right after full screen");
+        end_guard_call(&mut visual, &app);
+
+        let idle = crate::call::fullscreen::CHROME_IDLE + Duration::from_secs(5);
+        let mut call_visual = fullscreen_call(&mut visual, &app, true, idle);
+        let idle_header = call_visual.debug_bounds(CALL_HEADER);
+        let idle_panel = call_visual
+            .debug_bounds(CHAT_PANEL_TAG)
+            .expect("chat panel rendered");
+        assert!(idle_header.is_some(), "the toolbar hid with the chat open");
+        assert_eq!(
+            describe(panel),
+            describe(idle_panel),
+            "the chat moved when the toolbar timed out"
+        );
+        end_guard_call(&mut visual, &app);
+
+        let mut call_visual = fullscreen_call(&mut visual, &app, false, idle);
+        assert!(
+            call_visual.debug_bounds(CALL_HEADER).is_none(),
+            "the toolbar stayed over an idle stage without side panels"
+        );
+        end_guard_call(&mut visual, &app);
     }
 
     #[gpui_kit::test]
@@ -1840,6 +2048,53 @@ mod frames {
             )
         });
         assert_eq!((live, stored), (widest, widest));
+        end_guard_call(&mut visual, &app);
+    }
+
+    /// The width is stored however the drag ends: also when the button
+    /// comes up over the chat, whose rows handle mouse-up themselves.
+    #[gpui_kit::test]
+    fn a_side_panel_drag_released_over_the_chat_stores_the_width(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut call_visual = call_with_chat_panel(&mut visual, &app, 600, (1920., 1080.), false);
+        visual.update(|_, cx| {
+            let state = app.read(cx);
+            state.call_view.save(&state.store);
+        });
+        let grip = call_visual
+            .debug_bounds(SIDE_PANEL_HANDLE_TAG)
+            .expect("side panel handle rendered")
+            .center();
+        // Dragged past the narrowest width, the panel stops at 320 px and
+        // the button comes up over the chat.
+        let release = point(grip.x + px(400.), grip.y);
+        call_visual.simulate_mouse_down(grip, MouseButton::Left, Default::default());
+        call_visual.simulate_mouse_move(
+            point(grip.x + px(20.), grip.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        call_visual.simulate_mouse_move(release, MouseButton::Left, Default::default());
+        collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+        let panel = call_visual
+            .debug_bounds(CHAT_PANEL_TAG)
+            .expect("chat panel rendered");
+        assert!(
+            panel.contains(&release),
+            "release point {release:?} is not over the chat {}",
+            describe(panel)
+        );
+        call_visual.simulate_mouse_up(release, MouseButton::Left, Default::default());
+        collect(&mut call_visual, Some(CHAT_PANEL_TAG));
+        let (live, stored) = visual.update(|_, cx| {
+            let state = app.read(cx);
+            (
+                state.call_view.side_panel_width,
+                crate::call::ViewSettings::load(&state.store).side_panel_width,
+            )
+        });
+        assert_eq!((live, stored), (320, 320));
         end_guard_call(&mut visual, &app);
     }
 

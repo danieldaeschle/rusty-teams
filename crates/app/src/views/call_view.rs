@@ -83,9 +83,11 @@ pub const SIDE_PANEL_HANDLE_TAG: &str = "shell/islands/main/call-side-panel-hand
 const HEADER_END_PADDING: f32 = 8.;
 const HEADER_START_PADDING: f32 = 20.;
 const HEADER_GAP: f32 = 12.;
-/// Room kept for "Return to main meeting" in a breakout room: its longest
-/// translation with the button padding.
-const RETURN_MAIN_RESERVE: f32 = 240.;
+/// Width per character of the "Return to main meeting" label, rounded up
+/// from the widest shipped translation (French, about 7.3 px at 14 px).
+const RETURN_MAIN_CHAR_WIDTH: f32 = 8.;
+/// The button's padding and border around its label.
+const RETURN_MAIN_PADDING: f32 = 24.;
 const LEAVE_RADIUS: f32 = 6.;
 const CHAT_HEADER_HEIGHT: f32 = 48.;
 const REACTION_RISE: f32 = 24.;
@@ -1342,6 +1344,13 @@ fn own_tile_body(
     .into_any_element()
 }
 
+/// Room kept for "Return to main meeting" in a breakout room, from the
+/// length of its label in the current language.
+pub(crate) fn return_main_reserve() -> f32 {
+    tr("calls.chrome.return_main").chars().count() as f32 * RETURN_MAIN_CHAR_WIDTH
+        + RETURN_MAIN_PADDING
+}
+
 fn has_return_main(model: &CallModel) -> bool {
     model
         .breakout
@@ -1355,7 +1364,7 @@ fn has_return_main(model: &CallModel) -> bool {
 /// as wide as the side with the title: both get that room. The title side
 /// is already part of [`TITLE_RESERVE`] and Leave of the fixed controls.
 fn return_main_room(leave_menu: bool) -> f32 {
-    let side = leave_width(leave_menu) + GROUP_GAP + RETURN_MAIN_RESERVE;
+    let side = leave_width(leave_menu) + GROUP_GAP + return_main_reserve();
     let padding = HEADER_START_PADDING + HEADER_END_PADDING + 2. * HEADER_GAP;
     (2. * side + padding - TITLE_RESERVE - leave_width(leave_menu)).max(0.)
 }
@@ -1548,15 +1557,15 @@ pub fn render_call_view(
         (Some(banners), None)
     };
 
-    let chrome_visible = call
-        .fullscreen
-        .is_none_or(|fullscreen| fullscreen.chrome_visible(now));
     // The toolbar is an island of its own across the whole call, as in
     // Teams: the side panels never take width from it.
     let toolbar = header
         .debug_selector(|| "shell/islands/main/call-header".into())
         .bg(theme::surface())
         .when(!fullscreen, |toolbar| toolbar.rounded(px(10.)));
+    // In full screen, moving over the stage brings the hidden toolbar back,
+    // as before the toolbar moved above the side panels.
+    let move_app = app.clone();
     let stage_column = v_flex()
         .relative()
         .flex_1()
@@ -1565,6 +1574,11 @@ pub fn render_call_view(
         .overflow_hidden()
         .bg(theme::surface())
         .when(!fullscreen, |column| column.rounded(px(10.)))
+        .when(fullscreen, |column| {
+            column.on_mouse_move(move |_, _, cx| {
+                move_app.update(cx, |state, cx| state.touch_call_chrome(cx))
+            })
+        })
         .children(stage_banners)
         .child(region)
         .children(captions_overlay(model, now))
@@ -1596,6 +1610,13 @@ pub fn render_call_view(
     let drag_app = app.clone();
     let up_app = app.clone();
     let up_out_app = app.clone();
+    // In full screen the toolbar hides when idle. The side panels sit
+    // below it, so hiding it would move their messages and composer:
+    // with a panel open it stays.
+    let chrome_visible = !panels.is_empty()
+        || call
+            .fullscreen
+            .is_none_or(|fullscreen| fullscreen.chrome_visible(now));
     let row = h_flex()
         .id("call-stage-row")
         .relative()
@@ -1623,14 +1644,16 @@ pub fn render_call_view(
             drag_app.update(cx, |state, cx| state.set_call_side_panel_width(width, cx));
         })
         // The drag ends wherever the button comes up: over the row, its
-        // padding or the title bar.
-        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-            up_app.update(cx, |state, _| state.save_call_side_panel_width());
+        // padding or the title bar. Both listeners run in the capture
+        // phase, before any child can stop the event.
+        .capture_any_mouse_up(move |event, _, cx| {
+            if event.button == MouseButton::Left {
+                up_app.update(cx, |state, _| state.save_call_side_panel_width());
+            }
         })
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
             up_out_app.update(cx, |state, _| state.save_call_side_panel_width());
         });
-    let move_app = app.clone();
     let call_view = v_flex()
         .relative()
         .when(!fullscreen, |call_view| {
@@ -1640,11 +1663,6 @@ pub fn render_call_view(
         .min_w_0()
         .h_full()
         .when(!fullscreen, |call_view| call_view.gap(px(ISLAND_GAP)))
-        .when(fullscreen, |call_view| {
-            call_view.on_mouse_move(move |_, _, cx| {
-                move_app.update(cx, |state, cx| state.touch_call_chrome(cx))
-            })
-        })
         .map(|call_view| {
             if !fullscreen {
                 call_view.child(toolbar)
