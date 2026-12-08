@@ -22,6 +22,12 @@ pub struct StoredImage {
     pub height: Option<u32>,
 }
 
+/// An image only the signed-in account can load: the Teams link image proxy or an AMS object.
+/// A plain web request gets 401 for these, so they go through [`SyncEngine::fetch_image`] instead.
+pub fn is_account_image_url(url: &str) -> bool {
+    chatsvc::is_link_image_url(url) || chatsvc::is_ams_image_url(url)
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// Keeps downloaded images as files in `directory` (least recently used evicted above `max_total_bytes`) instead of the database.
     pub fn with_image_dir(mut self, directory: &Path, max_total_bytes: u64) -> Result<Self> {

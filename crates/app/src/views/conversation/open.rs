@@ -20,7 +20,7 @@ use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use store::MessageRecord;
-use teams_core::{JumpPlan, LinkPreview, WindowDirection, is_notes_chat};
+use teams_core::{AdaptiveCard, JumpPlan, LinkPreview, WindowDirection, is_notes_chat};
 
 impl ConversationView {
     pub(super) fn open(
@@ -246,6 +246,11 @@ impl ConversationView {
                         || app_ui_kit::render::blocks::emoji_urls(&message.blocks)
                             .iter()
                             .any(|url| keys.contains(url))
+                        || message
+                            .adaptive_cards
+                            .iter()
+                            .flat_map(AdaptiveCard::image_urls)
+                            .any(|url| keys.iter().any(|key| key == url))
                 })
             })
             .map(|(index, _)| index)

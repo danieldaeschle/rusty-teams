@@ -10,7 +10,7 @@ use teams_core::{
     AdaptiveCard, CardAction, CardActionKind, CardColumn, CardElement, CardFact, CardImage,
     CardInput, CardItem, CardSpacing, CardText, ColumnWidth, ContainerLayout, ContainerStyle,
     HorizontalAlignment, ImageSize, TextColor, TextSize, VerticalAlignment, WidthClass,
-    split_overflow,
+    is_account_image_url, split_overflow,
 };
 
 use super::card_carousel::carousel_view;
@@ -56,6 +56,10 @@ const IMAGE_SET_GAP: f32 = 6.;
 const SMALL_IMAGE: f32 = 40.;
 const MEDIUM_IMAGE: f32 = 80.;
 const LARGE_IMAGE: f32 = 160.;
+/// Height of an image whose own size is not known yet: a thin neutral strip, so the card barely moves once the picture arrives.
+const IMAGE_PENDING_HEIGHT: f32 = 16.;
+/// Tallest an image without a fixed height may grow, so a very tall picture from a bot cannot stretch the row.
+const IMAGE_MAX_AUTO_HEIGHT: f32 = CARD_FULL_WIDTH;
 const EXTERNAL_IMAGE_SCHEMES: [&str; 2] = ["https://", "http://"];
 const ACTION_OVERFLOW_LABEL: &str = "...";
 const ACTION_OVERFLOW_TOOLTIP: &str = "More actions";
@@ -620,7 +624,7 @@ fn aligned_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEleme
 
 fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
     selectable(
-        image_view(image, id),
+        image_view(image, id, context),
         image.select_action.as_ref(),
         id,
         true,
@@ -670,7 +674,7 @@ pub(super) fn selectable(
         .into_any_element()
 }
 
-fn image_view(image: &CardImage, id: &str) -> AnyElement {
+fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
     let width = match (image.width, image.height, named_image_width(image.size)) {
         (Some(width), _, _) => width,
         (None, Some(height), _) => height,
@@ -678,46 +682,147 @@ fn image_view(image: &CardImage, id: &str) -> AnyElement {
         (None, None, None) => MEDIUM_IMAGE,
     }
     .min(CARD_FULL_WIDTH - 2. * CARD_PADDING);
-    let height = image.height.unwrap_or(width);
+    let height = fixed_image_height(image.height, image.person, width);
     let radius = px(if image.person {
-        width.min(height) / 2.
+        width.min(height.unwrap_or(width)) / 2.
     } else {
         IMAGE_RADIUS
     });
-    let frame = div()
-        .id(ElementId::Name(id.to_owned().into()))
-        .w(px(width))
-        .h(px(height))
-        .max_w(relative(1.))
-        .flex_none()
-        .overflow_hidden()
-        .rounded(radius);
+    let pending = |width: f32| {
+        image_frame(width, Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)), false)
+            .id(ElementId::Name(id.to_owned().into()))
+            .rounded(radius)
+            .child(image_placeholder(radius))
+            .into_any_element()
+    };
     if !EXTERNAL_IMAGE_SCHEMES
         .iter()
         .any(|scheme| image.url.starts_with(scheme))
     {
-        return frame.bg(theme::surface_raised()).into_any_element();
+        return pending(width);
     }
+    // The Teams URL proxy and AMS answer only with the account's token: such images come from the engine's cache.
+    // A failed download keeps the grey strip, as a failed public image does; message images have no failed look either.
+    let (source, natural) = if is_account_image_url(&image.url) {
+        let cached = context
+            .cx
+            .global::<AppHandle>()
+            .0
+            .read(context.cx)
+            .directory
+            .image(&image.url)
+            .cloned();
+        match cached {
+            Some(entry) => (bounded(entry.path), entry.size),
+            None => return pending(width),
+        }
+    } else {
+        (bounded(image.url.clone()), None)
+    };
+    let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
-    frame
+    let picture = img(source)
+        .rounded(radius)
+        .with_loading(move || image_placeholder(radius))
+        .with_fallback(move || image_placeholder(radius));
+    image_frame(fit.width(), height, fit.unknown_size())
+        .id(ElementId::Name(id.to_owned().into()))
+        .rounded(radius)
         .when_some(image.background_color, |frame, color| frame.bg(rgba(color)))
         .when_some(alt_text, |frame, alt_text| {
             frame.tooltip(move |window, cx| Tooltip::new(alt_text.clone()).build(window, cx))
         })
-        .child(
-            img(bounded(image.url.clone()))
-                .size_full()
-                .rounded(radius)
-                .object_fit(ObjectFit::Cover)
-                .with_loading(move || image_placeholder(radius))
-                .with_fallback(move || image_placeholder(radius)),
-        )
+        .child(fit.apply(picture))
         .into_any_element()
+}
+
+/// How a card picture fills its box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PictureFit {
+    /// The card fixes the height: the picture covers the box.
+    Fixed(f32),
+    /// Own aspect ratio (width / height) at this width, already narrowed so the height stays within
+    /// [`IMAGE_MAX_AUTO_HEIGHT`]. The box holds that height before the file is decoded.
+    Known { width: f32, ratio: f32 },
+    /// Own aspect ratio, size known only once loaded: the height cap scales the picture down inside its box.
+    /// Two limits of the layout engine remain: a capped tall picture is centred in a box of the full width,
+    /// and in a column narrower than the width the box keeps the height of the full width (a few pixels for a bar).
+    Unknown(f32),
+}
+
+impl PictureFit {
+    fn new(width: f32, height: Option<f32>, natural: Option<(u32, u32)>) -> PictureFit {
+        if height.is_some() {
+            return PictureFit::Fixed(width);
+        }
+        match natural
+            .filter(|(natural_width, natural_height)| *natural_width > 0 && *natural_height > 0)
+        {
+            Some((natural_width, natural_height)) => {
+                let ratio = natural_width as f32 / natural_height as f32;
+                PictureFit::Known {
+                    width: width.min(IMAGE_MAX_AUTO_HEIGHT * ratio),
+                    ratio,
+                }
+            }
+            None => PictureFit::Unknown(width),
+        }
+    }
+
+    fn width(self) -> f32 {
+        match self {
+            PictureFit::Fixed(width)
+            | PictureFit::Known { width, .. }
+            | PictureFit::Unknown(width) => width,
+        }
+    }
+
+    fn unknown_size(self) -> bool {
+        matches!(self, PictureFit::Unknown(_))
+    }
+
+    /// Without a fixed height the picture takes its width, narrowed to the column, and its own aspect ratio.
+    /// A cap on the picture's height would stop the height from following a narrowed width, so a known size
+    /// caps through the width and only a picture of unknown size carries the height cap itself.
+    fn apply(self, picture: Img) -> Img {
+        match self {
+            PictureFit::Fixed(_) => picture.size_full().object_fit(ObjectFit::Cover),
+            PictureFit::Known { width, ratio } => picture
+                .w(px(width))
+                .max_w(relative(1.))
+                .aspect_ratio(ratio)
+                .object_fit(ObjectFit::Contain),
+            PictureFit::Unknown(width) => picture
+                .w(px(width))
+                .max_w(relative(1.))
+                .max_h(px(IMAGE_MAX_AUTO_HEIGHT))
+                .object_fit(ObjectFit::Contain),
+        }
+    }
+}
+
+/// The box around a card image. A picture of unknown size sits in a flex box so its height cap holds.
+fn image_frame(width: f32, height: Option<f32>, unknown_size: bool) -> Div {
+    div()
+        .w(px(width))
+        .max_w(relative(1.))
+        .when_some(height, |frame, height| frame.h(px(height)))
+        .when(unknown_size, |frame| frame.flex().items_start())
+        .flex_none()
+        .overflow_hidden()
+}
+
+/// The height the card fixes: its own, or the width for a person picture so it stays a circle.
+/// `None` lets the picture keep its own aspect ratio, never a square: a wide percentage bar stays a thin bar.
+fn fixed_image_height(declared: Option<f32>, person: bool, width: f32) -> Option<f32> {
+    declared.or(person.then_some(width))
 }
 
 fn image_placeholder(radius: Pixels) -> AnyElement {
     div()
-        .size_full()
+        .w_full()
+        .h_full()
+        .min_h(px(IMAGE_PENDING_HEIGHT))
         .rounded(radius)
         .bg(theme::surface_raised())
         .into_any_element()
@@ -989,5 +1094,155 @@ fn titled(action: &CardAction, text: String) -> AnyElement {
             .child(text)
             .into_any_element(),
         None => text.into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod image_size_tests {
+    use super::fixed_image_height;
+
+    #[test]
+    fn a_declared_height_wins() {
+        assert_eq!(fixed_image_height(Some(8.), false, 456.), Some(8.));
+        assert_eq!(fixed_image_height(Some(32.), true, 40.), Some(32.));
+    }
+
+    #[test]
+    fn a_person_picture_without_a_height_stays_square() {
+        assert_eq!(fixed_image_height(None, true, 40.), Some(40.));
+    }
+
+    #[test]
+    fn other_pictures_keep_their_own_aspect_ratio() {
+        assert_eq!(fixed_image_height(None, false, 456.), None);
+    }
+}
+
+#[cfg(test)]
+mod picture_layout_tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{
+        Context, ImageSource, InteractiveElement as _, IntoElement,
+        ParentElement as _, Render, RenderImage, Size, Styled as _, TestAppContext,
+        VisualTestContext, Window, div, img, px,
+    };
+
+    use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, image_frame};
+
+    const PICTURE: &str = "card-picture";
+    const FRAME: &str = "card-picture-frame";
+
+    struct Column {
+        width: f32,
+        picture: (u32, u32),
+        known: bool,
+        loaded: bool,
+    }
+
+    impl Render for Column {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (width, height) = self.picture;
+            let frame = image::Frame::new(image::RgbaImage::new(width, height));
+            let source: ImageSource = if self.loaded {
+                Arc::new(RenderImage::new(vec![frame])).into()
+            } else {
+                // A file that is still being decoded.
+                ImageSource::Custom(Arc::new(|_, _| None))
+            };
+            let picture = img(source).debug_selector(|| PICTURE.into());
+            let fit = PictureFit::new(456., None, self.known.then_some(self.picture));
+            div().w(px(self.width)).flex().flex_col().child(
+                div().w_full().flex().flex_row().child(
+                    image_frame(fit.width(), None, fit.unknown_size())
+                        .debug_selector(|| FRAME.into())
+                        .child(fit.apply(picture)),
+                ),
+            )
+        }
+    }
+
+    struct Laid {
+        picture: Size<gpui_kit::Pixels>,
+        frame: Size<gpui_kit::Pixels>,
+    }
+
+    fn laid_out(cx: &mut TestAppContext, width: f32, picture: (u32, u32), known: bool) -> Laid {
+        laid_out_when(cx, width, picture, known, true)
+    }
+
+    fn laid_out_when(
+        cx: &mut TestAppContext,
+        width: f32,
+        picture: (u32, u32),
+        known: bool,
+        loaded: bool,
+    ) -> Laid {
+        let window = cx.add_window(|_, _| Column {
+            width,
+            picture,
+            known,
+            loaded,
+        });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        Laid {
+            picture: visual.debug_bounds(PICTURE).expect("picture").size,
+            frame: visual.debug_bounds(FRAME).expect("frame").size,
+        }
+    }
+
+    fn pixels(size: Size<gpui_kit::Pixels>) -> (f32, f32) {
+        (f32::from(size.width), f32::from(size.height))
+    }
+
+    #[gpui_kit::test]
+    fn a_bar_keeps_its_aspect_ratio_in_a_wide_card(cx: &mut TestAppContext) {
+        for known in [true, false] {
+            let laid = laid_out(cx, 600., (912, 16), known);
+            assert_eq!(pixels(laid.picture), (456., 8.), "known {known}");
+            assert_eq!(pixels(laid.frame), (456., 8.), "known {known}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_known_bar_narrows_with_its_column_instead_of_being_cropped(cx: &mut TestAppContext) {
+        let laid = laid_out(cx, 200., (912, 16), true);
+        let (width, height) = pixels(laid.picture);
+        assert_eq!(width, 200.);
+        // Layout rounds to device pixels.
+        assert!((height - 200. * 16. / 912.).abs() <= 0.5, "{height}");
+        assert_eq!(pixels(laid.frame), pixels(laid.picture));
+    }
+
+    #[gpui_kit::test]
+    fn a_tall_known_picture_is_scaled_down_whole(cx: &mut TestAppContext) {
+        let laid = laid_out(cx, 600., (300, 800), true);
+        assert_eq!(pixels(laid.picture), (270., IMAGE_MAX_AUTO_HEIGHT));
+        assert_eq!(pixels(laid.frame), pixels(laid.picture));
+    }
+
+    #[gpui_kit::test]
+    fn a_tall_picture_of_unknown_size_is_capped_on_the_picture(cx: &mut TestAppContext) {
+        let laid = laid_out(cx, 600., (300, 800), false);
+        // The picture box itself is capped, so the contained picture is scaled, not cut off by the frame.
+        assert_eq!(pixels(laid.picture), (456., IMAGE_MAX_AUTO_HEIGHT));
+        assert_eq!(pixels(laid.frame), pixels(laid.picture));
+    }
+
+    #[gpui_kit::test]
+    fn a_known_picture_holds_its_height_before_it_is_decoded(cx: &mut TestAppContext) {
+        let laid = laid_out_when(cx, 600., (912, 16), true, false);
+        assert_eq!(pixels(laid.frame), (456., 8.));
+    }
+
+    #[gpui_kit::test]
+    fn a_bar_of_unknown_size_in_a_narrow_column_stays_thin(cx: &mut TestAppContext) {
+        let laid = laid_out(cx, 200., (912, 16), false);
+        let (width, height) = pixels(laid.picture);
+        assert_eq!(width, 200.);
+        // The box keeps at most the bar's height at the full width; the picture is contained in it.
+        assert!(height <= 456. * 16. / 912., "{height}");
+        assert_eq!(pixels(laid.frame), pixels(laid.picture));
     }
 }

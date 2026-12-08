@@ -563,6 +563,36 @@ impl AdaptiveCard {
         collect_lines(&self.items, &mut lines);
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
+
+    /// The URL of every image the card can show, nested containers and cards behind a show-card button included.
+    pub fn image_urls(&self) -> Vec<&str> {
+        let mut urls = Vec::new();
+        collect_image_urls(&self.items, &self.actions, &mut urls);
+        urls
+    }
+}
+
+fn collect_image_urls<'card>(
+    items: &'card [CardItem],
+    actions: &'card [CardAction],
+    urls: &mut Vec<&'card str>,
+) {
+    for item in items {
+        match &item.element {
+            CardElement::Image(image) => urls.push(&image.url),
+            CardElement::ImageSet(images) => urls.extend(images.iter().map(|image| &*image.url)),
+            CardElement::Actions(set) => collect_image_urls(&[], set, urls),
+            _ => {}
+        }
+        for nested in item.element.nested_items() {
+            collect_image_urls(nested, &[], urls);
+        }
+    }
+    for action in actions {
+        if let CardActionKind::ShowCard(card) = &action.kind {
+            collect_image_urls(&card.items, &card.actions, urls);
+        }
+    }
 }
 
 fn collect_visibility(
@@ -938,8 +968,9 @@ fn parse_image(value: &Value) -> Option<CardImage> {
     Some(CardImage {
         url: url.to_owned(),
         size: parse_image_size(string_field(value, "size")),
-        width: pixel_field(value, "width"),
-        height: pixel_field(value, "height"),
+        width: pixel_field(value, "width").or_else(|| pixel_field(value, "pixelWidth")),
+        // "auto" and "stretch" are no pixel height: the image keeps its own aspect ratio.
+        height: pixel_field(value, "height").or_else(|| pixel_field(value, "pixelHeight")),
         person: string_field(value, "style")
             .is_some_and(|style| style.eq_ignore_ascii_case("person")),
         alt_text: string_field(value, "altText")
