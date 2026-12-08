@@ -281,7 +281,8 @@ settings:
     markdown_detail: "Use a linguagem Markdown para definir a estrutura e a aparência das mensagens. Sua formatação será aplicada quando você enviar a mensagem. Quando isso estiver ativado, o menu de opções de formatação não ficará visível."
   calls:
     ringtones: Toques
-activity: Atividade
+rail:
+  activity: Atividade
   chat: Chat
   teams: Equipes
   calendar: Calendário
@@ -552,7 +553,7 @@ calls:
     details_placeholder: Adicionar detalhes
     teams_link_added: O link de reunião do Teams foi adicionado
 calendar:
-peek:
+  peek:
     all_day: Dia inteiro
     teams_meeting: Reunião do Microsoft Teams
     google_meet: Google Meet
@@ -724,7 +725,7 @@ status_menu:
   remote: Remoto
   clear_work_location: Limpar local de trabalho
 sidebar:
-pinned: Fixado
+  pinned: Fixado
   quick_views: Acesso rápido
   teams: Equipes
   proposal_from: "Proposta de %{agent}"
