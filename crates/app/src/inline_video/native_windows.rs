@@ -91,6 +91,10 @@ impl Native {
         }
     }
 
+    pub fn navigate(&self, url: &str) {
+        self.embed.navigate(url.to_owned());
+    }
+
     pub fn close(&self) {
         self.embed.close();
     }

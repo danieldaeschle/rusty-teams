@@ -115,6 +115,8 @@ pub enum AppEvent {
     /// Prefer [`AppState::changed`]. Plain `notify` stays for presence, typing,
     /// and call timers/chrome (call windows still observe those).
     Refresh,
+    /// Mail button, inbox list, preview or full Outlook changed (`mail_*` fields).
+    Mail,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -217,6 +219,8 @@ pub struct AppState {
     pub own_time_zone: Option<String>,
     pub own_time_zone_requested: bool,
     pub status_menu_open: bool,
+    /// The "..." menu of the title bar is open (the embedded Outlook hides under it).
+    pub more_menu_open: bool,
     pub status_message_request: bool,
     pub profiles: ProfileCache,
     pub profile_request: Option<ProfileRequest>,
@@ -235,6 +239,27 @@ pub struct AppState {
     pub account_sounds: Option<chatsvc::sound_settings::SoundSettings>,
     pub chat_settings: teams_core::ChatSettingsDocument,
     pub markdown_mode: bool,
+    pub mail_in_rail: bool,
+    pub mail_open_in_app: bool,
+    /// Debug view: the Mail tab lists and previews the inbox natively instead of opening Outlook.
+    pub mail_native_view: bool,
+    pub mail_unread: Option<u32>,
+    /// Newest first; filled while the Mail tab is open.
+    pub mail_messages: Vec<graph::InboxMail>,
+    pub mail_messages_loaded: bool,
+    /// The last list request failed; the list keeps what it had.
+    pub mail_messages_failed: bool,
+    pub(crate) mail_list_open: bool,
+    /// Full Outlook mode of the Mail tab and the link it shows; `None` is the native list,
+    /// where no web view exists.
+    pub mail_outlook: Option<String>,
+    /// Native preview of the message clicked in the list.
+    pub mail_preview: Option<crate::mail_preview::MailPreview>,
+    pub(crate) mail_unread_failed: bool,
+    /// Bumped by each request and by a local mark-read, so an older answer is dropped.
+    pub(crate) mail_count_generation: u64,
+    pub(crate) mail_list_generation: u64,
+    pub(crate) mail_polling: bool,
     pub actions_on_right_click: bool,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
@@ -338,6 +363,9 @@ impl AppState {
         let notifications_paused_until = crate::notify::pause::load(&store);
         let chat_settings = teams_core::stored_chat_settings(&store);
         let markdown_mode = crate::chat_settings_actions::stored_markdown_mode(&store);
+        let mail_in_rail = crate::mail_unread::stored_mail_in_rail(&store);
+        let mail_open_in_app = crate::mail_unread::stored_mail_open_in_app(&store);
+        let mail_native_view = crate::mail_unread::stored_mail_native_view(&store);
         let actions_on_right_click =
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let calendar_prefs = crate::call::calendar_prefs::load_calendar_prefs(&store);
@@ -416,6 +444,7 @@ impl AppState {
             own_time_zone: None,
             own_time_zone_requested: false,
             status_menu_open: false,
+            more_menu_open: false,
             status_message_request: false,
             profiles: ProfileCache::new(),
             profile_request: None,
@@ -432,6 +461,20 @@ impl AppState {
             account_sounds: None,
             chat_settings,
             markdown_mode,
+            mail_in_rail,
+            mail_open_in_app,
+            mail_native_view,
+            mail_unread: crate::mail_unread::initial_mail_unread(mode.demo),
+            mail_messages: crate::mail_unread::initial_mail_messages(mode.demo),
+            mail_messages_loaded: mode.demo,
+            mail_messages_failed: false,
+            mail_list_open: false,
+            mail_outlook: None,
+            mail_preview: None,
+            mail_unread_failed: false,
+            mail_count_generation: 0,
+            mail_list_generation: 0,
+            mail_polling: false,
             actions_on_right_click,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
@@ -1638,6 +1681,7 @@ impl AppState {
                 self.engine = Some(engine);
                 self.run_pending_calendar_load(cx);
                 self.load_work_hours(cx);
+                self.start_mail_poll(cx);
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
                 self.refresh_translation_settings(cx);

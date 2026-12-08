@@ -335,6 +335,7 @@ fn pause_item(
 
 pub fn settings_more_button(app: &Entity<AppState>) -> AnyElement {
     let app = app.clone();
+    let toggle = app.clone();
     div()
         .debug_selector(|| SETTINGS_MORE_TAG.into())
         .flex_none()
@@ -345,6 +346,10 @@ pub fn settings_more_button(app: &Entity<AppState>) -> AnyElement {
                 .tooltip(tr("shell.settings_and_more"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
                     settings_more_menu(popup, window, cx, &app)
+                })
+                .on_open_change(move |open, _, cx| {
+                    let open = *open;
+                    toggle.update(cx, |state, cx| state.set_more_menu_open(open, cx));
                 }),
         )
         .into_any_element()

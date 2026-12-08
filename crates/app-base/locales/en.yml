@@ -93,6 +93,9 @@ settings:
     copy_button: Copy
     open_logs: Logs folder
     open_logs_detail: diagnostics.log and call dumps
+    mail_native_view: Debug Mail view
+    mail_native_view_on_detail: The Mail tab lists and previews the inbox natively - experimental
+    mail_native_view_off_detail: Off by default - the Mail button opens Outlook on the web
   caption:
     system: SYSTEM
     browser: BROWSER
@@ -220,6 +223,11 @@ settings:
     behavior_auto: Auto-translate all messages
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
+    mail_in_rail: Show Mail in the app bar
+    mail_in_rail_detail_embedded: Unread count of Outlook. A click opens Outlook on the web in the app
+    mail_in_rail_detail_browser: Unread count of Outlook. A click opens Outlook on the web in your browser
+    mail_open_in_app: Open Mail in the app
+    mail_open_in_app_detail: Off opens Outlook in your browser and never loads it in the app
   notifications:
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
@@ -281,6 +289,21 @@ settings:
     markdown_detail: "Use mark-down language to define the structure and appearance of messages. Your formatting will take effect once you send your message. When this is on, the formatting options menu won't be visible."
   calls:
     ringtones: Ringtones
+mail:
+  refresh: Refresh
+  open_outlook: Open Outlook
+  loading: Loading the inbox…
+  no_mail: No mail in the inbox
+  no_subject: (No subject)
+  pick_message: Pick a message to read it here
+  loading_message: Loading the message…
+  preview_failed: This message could not be loaded
+  preview_truncated: This message is long; open it in Outlook to see the rest
+  list_failed: The inbox could not be loaded
+  open_in_outlook: Open in Outlook
+  to: "To:"
+  cc: "Cc:"
+  attachments_in_outlook: Attachments, open in Outlook to see them
 rail:
   activity: Activity
   chat: Chat
@@ -294,6 +317,7 @@ rail:
   shortcut_calendar: Open Calendar
   shortcut_calls: Show Calls
   shortcut_agents: Open Agents
+  mail: Mail
 app_menu:
   about: "About %{app}"
   settings: Settings…

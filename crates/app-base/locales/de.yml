@@ -93,6 +93,9 @@ settings:
     copy_button: Kopieren
     open_logs: Log-Ordner
     open_logs_detail: diagnostics.log und Anruf-Dumps
+    mail_native_view: Debug-Mailansicht
+    mail_native_view_on_detail: Der E-Mail-Tab listet den Posteingang nativ auf und zeigt Vorschauen - experimentell
+    mail_native_view_off_detail: Standardmässig aus - die E-Mail-Schaltfläche öffnet Outlook im Web
   caption:
     system: SYSTEM
     browser: BROWSER
@@ -220,6 +223,11 @@ settings:
     behavior_auto: Alle Nachrichten automatisch übersetzen
     behavior_never: Nie übersetzen
     never_translate: Nachrichten in diesen Sprachen nie übersetzen
+    mail_in_rail: E-Mail in der App-Leiste anzeigen
+    mail_in_rail_detail_embedded: Ungelesene von Outlook. Ein Klick öffnet Outlook im Web in der App
+    mail_in_rail_detail_browser: Ungelesene von Outlook. Ein Klick öffnet Outlook im Web im Browser
+    mail_open_in_app: E-Mail in der App öffnen
+    mail_open_in_app_detail: Aus öffnet Outlook im Browser und lädt es nie in der App
   notifications:
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
@@ -281,6 +289,21 @@ settings:
     markdown_detail: "Verwenden Sie Mark-down, um Struktur und Darstellung von Nachrichten festzulegen. Die Formatierung gilt nach dem Senden. Ist diese Option aktiv, ist das Formatierungsmenü ausgeblendet."
   calls:
     ringtones: Klingeltöne
+mail:
+  refresh: Aktualisieren
+  open_outlook: Outlook öffnen
+  loading: Posteingang wird geladen…
+  no_mail: Keine E-Mails im Posteingang
+  no_subject: (Kein Betreff)
+  pick_message: Wähle eine Nachricht, um sie hier zu lesen
+  loading_message: Nachricht wird geladen…
+  preview_failed: Diese Nachricht konnte nicht geladen werden
+  preview_truncated: Diese Nachricht ist lang; in Outlook öffnen, um den Rest zu sehen
+  list_failed: Der Posteingang konnte nicht geladen werden
+  open_in_outlook: In Outlook öffnen
+  to: "An:"
+  cc: "Cc:"
+  attachments_in_outlook: Anhänge, in Outlook öffnen, um sie zu sehen
 rail:
   activity: Aktivität
   chat: Chat
@@ -294,6 +317,7 @@ rail:
   shortcut_calendar: Kalender öffnen
   shortcut_calls: Anrufe anzeigen
   shortcut_agents: Agents öffnen
+  mail: E-Mail
 app_menu:
   about: "Über %{app}"
   settings: Einstellungen…

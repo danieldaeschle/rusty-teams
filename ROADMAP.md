@@ -218,6 +218,14 @@ Feature parity with the Microsoft Teams desktop client.
 | Hide my name in captions | Missing | Setting not found in the captures |
 | End-to-end encrypted 1:1 calls | Missing | Key exchange lives in the native desktop media stack, not in the web bundle; tenant policy is Disabled, so not testable here. The call health popover shows the transport encryption instead |
 
+## Own extras
+
+Not in Teams, additive. Not counted in the parity score.
+
+| Feature | State | Note |
+|---|---|---|
+| Mail button in the app bar | Partial | Unread count of the Outlook inbox from Graph `mailFolders/inbox` (`unreadItemCount`, polled every 60 s). A click opens Outlook on the web: embedded in the Mail tab on Windows (kept while another tab is open), in the browser on Linux and macOS or when "Open Mail in the app" is off. Settings > General switches, both default on, local. A native inbox list and preview (Graph `messages`, Teams message renderer, remote images not fetched) stays behind Settings > Help > "Debug Mail view", off by default (ADR 0032). Demo and unit tested; live check against a real account still open |
+
 ## Agents
 
 After parity. Not counted in the parity score.
