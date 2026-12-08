@@ -797,8 +797,9 @@ fn open_picked_format(
 const LIST_BEFORE_OPEN: bool = cfg!(any(windows, target_os = "macos"));
 
 /// macOS lists the same formats in every probe as before the open, so a
-/// pick from a probe's list repeats the pick that already failed. The probe
-/// camera itself is used instead of a second capture session.
+/// pick from a probe's list repeats the pick that already failed. macOS
+/// skips that probe loop and goes straight to the plain probes, so each
+/// probe opens once.
 const PICK_AGAIN_IN_PROBES: bool = !cfg!(target_os = "macos");
 
 fn open_camera(
@@ -809,18 +810,22 @@ fn open_camera(
         return Ok(opened);
     }
     // Probe the device list without committing to a slow Closest(NV12) open.
-    for probe in preferred_candidates(quality) {
-        let Ok(mut camera) = try_exact_or_closest(index.clone(), probe) else {
-            continue;
-        };
-        if PICK_AGAIN_IN_PROBES && let Ok(formats) = camera.compatible_camera_formats() {
-            let _ = camera.stop_stream();
-            drop(camera);
-            if let Some(opened) = open_from_list(index.clone(), quality, &formats) {
+    // Without a new pick this loop would open the same probes as the one
+    // below, so it runs only where a probe's list can pick again.
+    if PICK_AGAIN_IN_PROBES {
+        for probe in preferred_candidates(quality) {
+            let Ok(mut camera) = try_exact_or_closest(index.clone(), probe) else {
+                continue;
+            };
+            if let Ok(formats) = camera.compatible_camera_formats() {
+                let _ = camera.stop_stream();
+                drop(camera);
+                if let Some(opened) = open_from_list(index.clone(), quality, &formats) {
+                    return Ok(opened);
+                }
+            } else if let Some(opened) = accept_opened(camera) {
                 return Ok(opened);
             }
-        } else if let Some(opened) = accept_opened(camera) {
-            return Ok(opened);
         }
     }
 
