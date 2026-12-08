@@ -10,7 +10,6 @@ use crate::error::{Error, Result};
 use crate::migrations;
 
 pub const DATA_DIR_NAME: &str = "rusty-teams";
-/// The folder name before the product was renamed; `account::move_legacy_folders` moves it.
 pub const LEGACY_DATA_DIR_NAME: &str = "ms-teams-linux";
 const DATABASE_FILE: &str = "cache.sqlite3";
 const SLOW_WAIT: Duration = Duration::from_millis(50);

@@ -106,7 +106,6 @@ pub fn move_legacy_folders() -> Result<bool, String> {
     move_folders(&folder_pairs(&legacy, &new, account))
 }
 
-/// The old name only while the old folder exists and the new one does not.
 fn base_name(account: Option<&str>) -> &'static str {
     let exists =
         |name| named_dirs(name, account).is_some_and(|dirs| dirs.data_local_dir().is_dir());
@@ -117,8 +116,6 @@ fn base_name(account: Option<&str>) -> &'static str {
     }
 }
 
-/// The product folders to move, data first: on Windows data and cache share one folder, on
-/// Linux and macOS they are separate.
 fn folder_pairs(
     legacy: &ProjectDirs,
     new: &ProjectDirs,
@@ -131,6 +128,7 @@ fn folder_pairs(
     let mut pairs = Vec::new();
     for (old, current) in [
         (legacy.data_local_dir(), new.data_local_dir()),
+        (legacy.data_dir(), new.data_dir()),
         (legacy.cache_dir(), new.cache_dir()),
     ] {
         if let (Some(old), Some(current)) = (
@@ -154,12 +152,13 @@ fn product_folder(path: &Path, name: &str) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The data folder moves first; when it cannot, nothing moves. A cache folder that cannot move
-/// stays behind and is built again.
 fn move_folders(pairs: &[(PathBuf, PathBuf)]) -> Result<bool, String> {
     let mut moved = false;
     for (index, (old, new)) in pairs.iter().enumerate() {
-        if !old.is_dir() || new.exists() {
+        if !old.is_dir() {
+            continue;
+        }
+        if new.exists() {
             if index == 0 {
                 return Ok(false);
             }
@@ -279,6 +278,20 @@ mod tests {
     }
 
     #[test]
+    fn a_cache_folder_left_behind_moves_on_a_later_start() {
+        let root = tempfile::tempdir().unwrap();
+        let (old_cache, new_cache) = (root.path().join("old-cache"), root.path().join("new-cache"));
+        std::fs::create_dir_all(&old_cache).unwrap();
+        let pairs = [
+            (root.path().join("old-data"), root.path().join("new-data")),
+            (old_cache, new_cache.clone()),
+        ];
+        std::fs::create_dir_all(&pairs[0].1).unwrap();
+        assert_eq!(move_folders(&pairs), Ok(true));
+        assert!(new_cache.is_dir());
+    }
+
+    #[test]
     fn an_existing_new_folder_is_never_overwritten() {
         let root = tempfile::tempdir().unwrap();
         let (old, new) = (root.path().join("old"), root.path().join("new"));
@@ -293,7 +306,7 @@ mod tests {
         let legacy = named_dirs(LEGACY_DATA_DIR_NAME, Some("work")).expect("home directory");
         let new = named_dirs(DATA_DIR_NAME, Some("work")).expect("home directory");
         let pairs = folder_pairs(&legacy, &new, Some("work"));
-        assert!(!pairs.is_empty() && pairs.len() <= 2);
+        assert!(!pairs.is_empty() && pairs.len() <= 3);
         for (old, current) in &pairs {
             assert_eq!(old.file_name().unwrap(), "ms-teams-linux-work");
             assert_eq!(current.file_name().unwrap(), "rusty-teams-work");

@@ -52,8 +52,6 @@ pub fn claim(name: &str, wait_for_previous: bool, command: &str) -> Claim {
     }
 }
 
-/// Whether an instance named `name` already runs. Windows always answers false: there a running
-/// instance holds its files open, so moving its folder fails on its own.
 pub fn is_running(name: &str) -> bool {
     platform::is_running(name)
 }
@@ -73,15 +71,15 @@ mod platform {
     use std::time::Duration;
 
     use windows::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError,
-        HANDLE, INVALID_HANDLE_VALUE,
+        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_PIPE_BUSY,
+        ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows::Win32::Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_INBOUND,
     };
     use windows::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_WAIT,
+        PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
     use windows::core::PCWSTR;
@@ -91,8 +89,14 @@ mod platform {
     const CONNECT_ATTEMPTS: u32 = 20;
     const CONNECT_INTERVAL: Duration = Duration::from_millis(100);
 
-    pub fn is_running(_name: &str) -> bool {
-        false
+    /// Waits for a free pipe instance without connecting, so the running instance is not activated.
+    pub fn is_running(name: &str) -> bool {
+        let wide_path: Vec<u16> = pipe_path(name)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe { WaitNamedPipeW(PCWSTR(wide_path.as_ptr()), 1) }.as_bool()
+            || unsafe { GetLastError() } != ERROR_FILE_NOT_FOUND
     }
 
     fn pipe_path(name: &str) -> String {
@@ -212,7 +216,6 @@ mod platform {
         true
     }
 
-    /// The probe reaches the running instance as an empty activation, as the claim after it does.
     pub fn is_running(name: &str) -> bool {
         UnixStream::connect(socket_path(name)).is_ok()
     }
