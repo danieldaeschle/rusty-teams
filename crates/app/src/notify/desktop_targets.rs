@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use app_base::orgs::Org;
 
-const CAPACITY: usize = 64;
+const CAPACITY: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DesktopTarget {
@@ -10,6 +10,7 @@ pub struct DesktopTarget {
     pub message_id: String,
     pub org: Option<Org>,
     pub is_channel: bool,
+    pub proposal_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -47,6 +48,7 @@ mod tests {
             message_id: "m".to_owned(),
             org: None,
             is_channel: false,
+            proposal_id: None,
         }
     }
 

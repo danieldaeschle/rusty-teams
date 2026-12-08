@@ -1465,7 +1465,7 @@ impl NotificationCenter {
             self.desktop_withdraw.extend(withdraw);
         }
         for toast in &message_toasts {
-            if !toast.conversation_id.is_empty() && toast.agent.is_none() {
+            if !toast.conversation_id.is_empty() {
                 self.desktop_targets.remember(
                     toast.id,
                     super::desktop_targets::DesktopTarget {
@@ -1473,6 +1473,10 @@ impl NotificationCenter {
                         message_id: toast.message_id.clone(),
                         org: toast.org.clone(),
                         is_channel: matches!(toast.kind, ChatKind::Channel { .. }),
+                        proposal_id: toast
+                            .agent
+                            .as_ref()
+                            .and_then(|agent| agent.proposal_id().map(str::to_owned)),
                     },
                 );
             }
@@ -1976,6 +1980,9 @@ impl NotificationCenter {
         target: super::desktop_targets::DesktopTarget,
         cx: &mut Context<Self>,
     ) {
+        if let Some(proposal_id) = &target.proposal_id {
+            agent_api::mark_proposal_seen(proposal_id, cx);
+        }
         if let Some(org) = target.org {
             self.app.update(cx, |state, cx| {
                 state.switch_org(&org, Some(&target.conversation_id), cx)
