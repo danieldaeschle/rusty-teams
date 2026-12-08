@@ -438,6 +438,137 @@ mod internal {
         }
     }
 
+    /// rusty-teams patch: a reported frame rate as a whole number, rounded
+    /// to the nearest. Upstream cut the fraction, so a 29.97 fps camera was
+    /// listed at 29 and missed a 30 fps request. `set_all` matches the
+    /// device's ranges with a tolerance below one fps, so 30 (29.97) and
+    /// 60 (59.94) still find their range.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub(crate) fn rounded_rate(fps: f64) -> u32 {
+        if fps.is_finite() && fps > 0.0 {
+            fps.round() as u32
+        } else {
+            0
+        }
+    }
+
+    /// rusty-teams patch: the frame rate of a frame duration, `None` for an
+    /// invalid, infinite, indefinite or empty duration. `flags` are the
+    /// `CMTime` flags: only a numeric time (`CMTIME_IS_NUMERIC`) counts, the
+    /// value and timescale of an invalid time mean nothing.
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn rate_of_duration(value: i64, timescale: i32, flags: u32) -> Option<f64> {
+        use core_media_sys::{kCMTimeFlags_ImpliedValueFlagsMask, kCMTimeFlags_Valid};
+        let numeric = flags & (kCMTimeFlags_Valid | kCMTimeFlags_ImpliedValueFlagsMask)
+            == kCMTimeFlags_Valid;
+        (numeric && value > 0 && timescale > 0).then(|| f64::from(timescale) / value as f64)
+    }
+
+    /// rusty-teams patch: how `set_all` reaches a requested frame rate in a
+    /// device frame rate range.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(crate) enum RateInRange {
+        /// The range's top rate: its own `minFrameDuration` (exact, 29.97 too).
+        Max,
+        /// The range's bottom rate: its own `maxFrameDuration`.
+        Min,
+        /// A rate strictly inside the range: a duration of `1 / fps`.
+        Between,
+    }
+
+    /// rusty-teams patch: the tolerance of a rate match. Older Apple cameras
+    /// report 29.97000002997 and are asked for 30.
+    const RATE_TOLERANCE: f64 = 0.999;
+
+    /// rusty-teams patch: whether and how `requested` fps lies in the range
+    /// `min..=max`. Upstream matched only the top rate, so a 30..60 range
+    /// (listed as 30 and 60) rejected a 30 fps request.
+    pub(crate) fn rate_in_range(requested: u32, min: f64, max: f64) -> Option<RateInRange> {
+        let requested = f64::from(requested);
+        if (requested - max).abs() < RATE_TOLERANCE {
+            Some(RateInRange::Max)
+        } else if (requested - min).abs() < RATE_TOLERANCE {
+            Some(RateInRange::Min)
+        } else if requested > min && requested < max {
+            Some(RateInRange::Between)
+        } else {
+            None
+        }
+    }
+
+    /// rusty-teams patch: the frame rate a call asks for. A range that runs
+    /// it strictly inside lists it, so it can be picked.
+    const CALL_RATE: u32 = 30;
+
+    /// rusty-teams patch: the frame rates a device frame rate range lists.
+    /// As upstream: both bounds, only the top for a range from 0 or 1 fps.
+    /// New: 30 fps too when it lies inside the range, which `set_all` sets
+    /// as `RateInRange::Between`. Upstream listed a 1..60 range as 60 only,
+    /// so a 30 fps request could not pick it.
+    #[allow(clippy::float_cmp)]
+    pub(crate) fn listed_rates(min: f64, max: f64) -> Vec<f64> {
+        let mut rates = Vec::with_capacity(3);
+        if min != 0_f64 && min != 1_f64 {
+            rates.push(min);
+        }
+        if rate_in_range(CALL_RATE, min, max) == Some(RateInRange::Between) {
+            rates.push(f64::from(CALL_RATE));
+        }
+        rates.push(max);
+        rates.dedup();
+        rates
+    }
+
+    /// rusty-teams patch: the range `set_all` takes among the matches of
+    /// every format of the size, in device order. A top match wins over a
+    /// bottom match, and a bottom match over a rate inside a range; among
+    /// equal matches the first wins. Taking the first top or bottom match
+    /// let a bottom match of an earlier format pick another device format
+    /// than a top match of a later one.
+    pub(crate) fn best_rate_match<T>(
+        matches: impl IntoIterator<Item = (T, RateInRange)>,
+    ) -> Option<(T, RateInRange)> {
+        fn rank(how: RateInRange) -> u8 {
+            match how {
+                RateInRange::Max => 2,
+                RateInRange::Min => 1,
+                RateInRange::Between => 0,
+            }
+        }
+        matches.into_iter().fold(None, |best, (item, how)| match best {
+            Some((_, kept)) if rank(kept) >= rank(how) => best,
+            _ => Some((item, how)),
+        })
+    }
+
+    /// rusty-teams patch: whether the new frame duration `new` is longer than
+    /// the device's current maximum duration, so the maximum must be set
+    /// first (min duration <= max duration at every step).
+    pub(crate) fn longer_than(new: (i64, i32), current_max: (i64, i32)) -> bool {
+        let (new_value, new_scale) = new;
+        let (max_value, max_scale) = current_max;
+        if new_scale <= 0 || max_scale <= 0 || max_value <= 0 {
+            return false;
+        }
+        i128::from(new_value) * i128::from(max_scale) > i128::from(max_value) * i128::from(new_scale)
+    }
+
+    /// rusty-teams patch: the frame rate an active format runs at. The
+    /// configured frame duration wins; without one, the top rate of the
+    /// format (upstream always reported the top rate, so a 720p format
+    /// with 30 and 60 fps read as 60 although 30 was set).
+    pub(crate) fn active_rate(fps_list: &[f64], configured: Option<f64>) -> u32 {
+        match configured.map(rounded_rate) {
+            Some(rate) if rate > 0 => rate,
+            _ => fps_list
+                .iter()
+                .copied()
+                .map(rounded_rate)
+                .max()
+                .unwrap_or(0),
+        }
+    }
+
     /// rusty-teams patch: turn one delivered pixel buffer into tight YUYV
     /// rows (`width * 2` bytes each). Covers `yuvs` (what we ask for) and,
     /// should AVFoundation ignore the request, `2vuy` and `BGRA`. Returns
@@ -960,13 +1091,9 @@ mod internal {
                 msg_send![value, videoSupportedFrameRateRanges]
             })
             .into_iter()
-            .flat_map(|v| {
-                if v.min() != 0_f64 && v.min() != 1_f64 {
-                    vec![v.min(), v.max()]
-                } else {
-                    vec![v.max()] // this gets deduped!
-                }
-            })
+            // rusty-teams patch: a range lists 30 fps too when it runs it
+            // inside (`listed_rates`).
+            .flat_map(|v| listed_rates(v.min(), v.max()))
             .collect::<Vec<f64>>();
             fps_list.sort_by(|n, m| n.partial_cmp(m).unwrap_or(Ordering::Equal));
             fps_list.dedup();
@@ -1112,7 +1239,8 @@ mod internal {
                 .flat_map(|av_fmt| {
                     let resolution = av_fmt.resolution;
                     av_fmt.fps_list.iter().map(move |fps_f64| {
-                        let fps = *fps_f64 as u32;
+                        // rusty-teams patch: round, 29.97 is 30 (upstream cut it to 29).
+                        let fps = rounded_rate(*fps_f64);
 
                         let resolution =
                             Resolution::new(resolution.width as u32, resolution.height as u32); // FIXME: what the fuck?
@@ -1180,14 +1308,17 @@ mod internal {
             let format_list = known_device_formats(unsafe { msg_send![self.inner, formats] });
             let format_description_sel = sel!(formatDescription);
 
-            let mut selected_format: *mut Object = std::ptr::null_mut();
-            let mut selected_range: *mut Object = std::ptr::null_mut();
-
             // rusty-teams patch: take the frame rate range from the format
             // that is set. Upstream could pair a range of one format with
             // another format of the same size, which AVFoundation rejects
             // with an exception.
-            'formats: for format in format_list {
+            // rusty-teams patch: a rate matches the top or the bottom of a
+            // range, or lies inside it. Upstream matched only the top, so a
+            // 30..60 range rejected 30. Every format of the size is looked
+            // at: a top match of any format wins over a bottom match, a
+            // bottom match over an inside match (`best_rate_match`).
+            let mut matches: Vec<((*mut Object, *mut Object), RateInRange)> = Vec::new();
+            for format in format_list {
                 let format_desc_ref: CMFormatDescriptionRef =
                     unsafe { msg_send![format.internal, performSelector: format_description_sel] };
                 let dimensions = unsafe { CMVideoFormatDescriptionGetDimensions(format_desc_ref) };
@@ -1198,38 +1329,48 @@ mod internal {
                     for range in ns_arr_to_vec::<AVFrameRateRange>(unsafe {
                         msg_send![format.internal, videoSupportedFrameRateRanges]
                     }) {
-                        let max_fps: f64 = unsafe { msg_send![range.inner, maxFrameRate] };
-                        // Older Apple cameras (i.e. iMac 2013) return 29.97000002997 as FPS.
-                        if (f64::from(descriptor.frame_rate()) - max_fps).abs() < 0.999 {
-                            selected_format = format.internal;
-                            selected_range = range.inner;
-                            break 'formats;
+                        if let Some(how) =
+                            rate_in_range(descriptor.frame_rate(), range.min(), range.max())
+                        {
+                            matches.push(((format.internal, range.inner), how));
                         }
                     }
                 }
             }
-            if selected_range.is_null() || selected_format.is_null() {
+            let Some(((selected_format, selected_range), how)) = best_rate_match(matches) else {
                 return Err(NokhwaError::SetPropertyError {
                     property: "CameraFormat".to_string(),
                     value: descriptor.to_string(),
                     error: "Not Found/Rejected/Unsupported".to_string(),
                 });
-            }
+            };
 
             let activefmtkey = str_to_nsstr("activeFormat");
-            let min_frame_duration = str_to_nsstr("minFrameDuration");
-            let active_video_min_frame_duration = str_to_nsstr("activeVideoMinFrameDuration");
-            let active_video_max_frame_duration = str_to_nsstr("activeVideoMaxFrameDuration");
             let _: () =
                 unsafe { msg_send![self.inner, setValue:selected_format forKey:activefmtkey] };
-            let min_frame_duration: *mut Object =
-                unsafe { msg_send![selected_range, valueForKey: min_frame_duration] };
-            let _: () = unsafe {
-                msg_send![self.inner, setValue:min_frame_duration forKey:active_video_min_frame_duration]
+            // rusty-teams patch: one fixed frame duration for the asked rate.
+            // The range's own durations keep odd rates such as 29.97 exact.
+            let duration: CMTime = match how {
+                RateInRange::Max => unsafe { msg_send![selected_range, minFrameDuration] },
+                RateInRange::Min => unsafe { msg_send![selected_range, maxFrameDuration] },
+                RateInRange::Between => unsafe {
+                    crate::core_media::CMTimeMake(1, descriptor.frame_rate() as i32)
+                },
             };
-            let _: () = unsafe {
-                msg_send![self.inner, setValue:min_frame_duration forKey:active_video_max_frame_duration]
-            };
+            // Keep min duration <= max duration at every step: a longer
+            // duration than the current maximum sets the maximum first.
+            let current_max: CMTime =
+                unsafe { msg_send![self.inner, activeVideoMaxFrameDuration] };
+            if longer_than(
+                (duration.value, duration.timescale),
+                (current_max.value, current_max.timescale),
+            ) {
+                let _: () = unsafe { msg_send![self.inner, setActiveVideoMaxFrameDuration: duration] };
+                let _: () = unsafe { msg_send![self.inner, setActiveVideoMinFrameDuration: duration] };
+            } else {
+                let _: () = unsafe { msg_send![self.inner, setActiveVideoMinFrameDuration: duration] };
+                let _: () = unsafe { msg_send![self.inner, setActiveVideoMaxFrameDuration: duration] };
+            }
             self.unlock();
             Ok(())
         }
@@ -2417,27 +2558,23 @@ mod internal {
             let avf_format = AVCaptureDeviceFormat::try_from(af)?;
             let resolution = avf_format.resolution;
             let fourcc = avf_format.fourcc;
-            let mut a = avf_format
-                .fps_list
-                .into_iter()
-                .map(move |fps_f64| {
-                    let fps = fps_f64 as u32;
-
-                    let resolution =
-                        Resolution::new(resolution.width as u32, resolution.height as u32); // FIXME: what the fuck?
-                    CameraFormat::new(resolution, fourcc, fps)
-                })
-                .collect::<Vec<_>>();
-            a.sort_by(|a, b| a.frame_rate().cmp(&b.frame_rate()));
-
-            if a.len() != 0 {
-                Ok(a[a.len() - 1])
-            } else {
-                Err(NokhwaError::GetPropertyError {
+            // rusty-teams patch: report the configured frame rate, not the
+            // top rate of the format. `open_stream` reads this back, so a
+            // 30 fps pick in a 30 and 60 fps format no longer reads as 60.
+            let duration: CMTime =
+                unsafe { msg_send![self.inner, activeVideoMinFrameDuration] };
+            let fps = active_rate(
+                &avf_format.fps_list,
+                rate_of_duration(duration.value, duration.timescale, duration.flags),
+            );
+            if fps == 0 {
+                return Err(NokhwaError::GetPropertyError {
                     property: "activeFormat".to_string(),
                     error: "None??".to_string(),
-                })
+                });
             }
+            let resolution = Resolution::new(resolution.width as u32, resolution.height as u32);
+            Ok(CameraFormat::new(resolution, fourcc, fps))
         }
     }
 
@@ -2620,8 +2757,144 @@ pub use crate::internal::*;
 // rusty-teams patch: tests for the format mapping and the YUYV packing.
 #[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
 mod tests {
-    use crate::internal::{locked_bytes, pack_yuyv, raw_fcc_to_frameformat};
+    use crate::internal::{
+        active_rate, best_rate_match, listed_rates, locked_bytes, longer_than, pack_yuyv, rate_in_range, rate_of_duration,
+        raw_fcc_to_frameformat, rounded_rate, RateInRange,
+    };
     use nokhwa_core::types::FrameFormat;
+
+    const VALID: u32 = 1;
+    const HAS_BEEN_ROUNDED: u32 = 1 << 1;
+    const POSITIVE_INFINITY: u32 = 1 << 2;
+    const INDEFINITE: u32 = 1 << 4;
+
+    #[test]
+    fn frame_rates_round_to_the_nearest_whole_number() {
+        assert_eq!(rounded_rate(29.970_000_029_97), 30);
+        assert_eq!(rounded_rate(30_000.0 / 1001.0), 30);
+        assert_eq!(rounded_rate(60_000.0 / 1001.0), 60);
+        assert_eq!(rounded_rate(7.5), 8);
+        assert_eq!(rounded_rate(15.0), 15);
+        assert_eq!(rounded_rate(0.0), 0);
+        assert_eq!(rounded_rate(f64::NAN), 0);
+    }
+
+    #[test]
+    fn ntsc_ranges_are_listed_and_set_at_30_and_60() {
+        // The path of a 29.97 or 59.94 fps camera: the range is listed,
+        // rounded for the format list, the pick is matched back to the range
+        // and read back after the open.
+        let listed = |min: f64, max: f64| -> Vec<u32> {
+            listed_rates(min, max).into_iter().map(rounded_rate).collect()
+        };
+        let ntsc = 30_000.0 / 1001.0;
+        assert_eq!(listed(ntsc, ntsc), vec![30]);
+        assert_eq!(listed(1.0, ntsc), vec![30]);
+        assert_eq!(rate_in_range(30, ntsc, ntsc), Some(RateInRange::Max));
+        assert_eq!(rate_in_range(30, 1.0, ntsc), Some(RateInRange::Max));
+        assert_eq!(
+            active_rate(&[ntsc], rate_of_duration(1001, 30_000, VALID)),
+            30
+        );
+        let ntsc60 = 60_000.0 / 1001.0;
+        assert_eq!(listed(ntsc60, ntsc60), vec![60]);
+        assert_eq!(rate_in_range(60, ntsc60, ntsc60), Some(RateInRange::Max));
+        assert_eq!(
+            active_rate(&[ntsc60], rate_of_duration(1001, 60_000, VALID)),
+            60
+        );
+    }
+
+    #[test]
+    fn every_rate_of_a_30_to_60_range_can_be_set() {
+        // Listed as 30 and 60; upstream matched only 60.
+        assert_eq!(rate_in_range(30, 30.0, 60.0), Some(RateInRange::Min));
+        assert_eq!(rate_in_range(60, 30.0, 60.0), Some(RateInRange::Max));
+        assert_eq!(rate_in_range(45, 30.0, 60.0), Some(RateInRange::Between));
+        assert_eq!(rate_in_range(25, 30.0, 60.0), None);
+        assert_eq!(rate_in_range(61, 30.0, 60.0), None);
+        // A range from 1 fps lists 30 inside it (`listed_rates`), set as an inside rate.
+        assert_eq!(rate_in_range(30, 1.0, 60.0), Some(RateInRange::Between));
+    }
+
+    #[test]
+    fn the_active_format_reports_the_set_rate_not_the_top_rate() {
+        // A 720p format with 30 and 60 fps, set to 30: 1000/30000 s per frame.
+        let configured = rate_of_duration(1000, 30_000, VALID);
+        assert_eq!(active_rate(&[30.0, 60.0], configured), 30);
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 60, VALID)), 60);
+        // 29.97 fps (1001/30000 s) reads as 30.
+        assert_eq!(
+            active_rate(&[29.97], rate_of_duration(1001, 30_000, VALID)),
+            30
+        );
+        // No valid duration: the top rate, as upstream.
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(0, 30_000, VALID)), 60);
+        assert_eq!(active_rate(&[30.0, 60.0], rate_of_duration(1, 0, VALID)), 60);
+        assert_eq!(active_rate(&[], None), 0);
+    }
+
+    #[test]
+    fn a_duration_without_the_valid_flag_has_no_rate() {
+        // kCMTimeInvalid can carry leftover numbers; only the flag counts.
+        assert_eq!(rate_of_duration(1, 30, 0), None);
+        // Valid but indefinite or infinite is no frame duration either.
+        assert_eq!(rate_of_duration(1, 30, VALID | INDEFINITE), None);
+        assert_eq!(rate_of_duration(1, 30, VALID | POSITIVE_INFINITY), None);
+        // Rounded is still a number.
+        assert_eq!(rate_of_duration(1, 30, VALID | HAS_BEEN_ROUNDED), Some(30.0));
+    }
+
+    #[test]
+    fn a_range_that_covers_30_fps_lists_30() {
+        // A range from 1 fps listed only its top, so 30 could not be picked.
+        assert_eq!(listed_rates(1.0, 60.0), vec![30.0, 60.0]);
+        assert_eq!(listed_rates(0.0, 60.0), vec![30.0, 60.0]);
+        assert_eq!(listed_rates(15.0, 60.0), vec![15.0, 30.0, 60.0]);
+        // 30 lies inside the range, so `set_all` sets it.
+        assert_eq!(rate_in_range(30, 1.0, 60.0), Some(RateInRange::Between));
+    }
+
+    #[test]
+    fn a_range_without_30_fps_inside_lists_its_bounds_as_upstream() {
+        assert_eq!(listed_rates(1.0, 30.0), vec![30.0]);
+        assert_eq!(listed_rates(30.0, 60.0), vec![30.0, 60.0]);
+        assert_eq!(listed_rates(1.0, 15.0), vec![15.0]);
+        let ntsc = 30_000.0 / 1001.0;
+        assert_eq!(listed_rates(1.0, ntsc), vec![ntsc]);
+        assert_eq!(listed_rates(ntsc, ntsc), vec![ntsc]);
+    }
+
+    #[test]
+    fn a_top_match_of_a_later_format_wins_over_a_bottom_match() {
+        // Format 0 has 30..60 (bottom match), format 1 has 15..30 (top match).
+        let matches = [(0, RateInRange::Min), (1, RateInRange::Max)];
+        assert_eq!(best_rate_match(matches), Some((1, RateInRange::Max)));
+    }
+
+    #[test]
+    fn a_bottom_match_wins_over_a_rate_inside_a_range() {
+        let matches = [(0, RateInRange::Between), (1, RateInRange::Min)];
+        assert_eq!(best_rate_match(matches), Some((1, RateInRange::Min)));
+        let matches = [(0, RateInRange::Between), (1, RateInRange::Between)];
+        assert_eq!(best_rate_match(matches), Some((0, RateInRange::Between)));
+    }
+
+    #[test]
+    fn the_first_of_equal_matches_wins() {
+        let matches = [(0, RateInRange::Max), (1, RateInRange::Max), (2, RateInRange::Min)];
+        assert_eq!(best_rate_match(matches), Some((0, RateInRange::Max)));
+        assert_eq!(best_rate_match(std::iter::empty::<(u8, RateInRange)>()), None);
+    }
+
+    #[test]
+    fn a_longer_duration_than_the_current_maximum_sets_the_maximum_first() {
+        // From 60 fps to 30 fps: 1/30 s is longer than 1/60 s.
+        assert!(longer_than((1, 30), (1, 60)));
+        assert!(!longer_than((1, 60), (1, 30)));
+        assert!(!longer_than((1, 30), (1000, 30_000)));
+        assert!(!longer_than((1, 30), (0, 0)));
+    }
 
     fn fcc(code: &[u8; 4]) -> u32 {
         u32::from_be_bytes(*code)

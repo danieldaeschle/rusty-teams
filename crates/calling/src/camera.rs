@@ -571,6 +571,8 @@ fn pick_format(formats: &[CameraFormat], quality: VideoQuality) -> Option<Camera
                 std::cmp::Reverse(format.height().abs_diff(capture_height)),
                 format_rank(format.format()),
                 std::cmp::Reverse(format.frame_rate()),
+                // Ties (lists come from a HashMap) go to the wider format.
+                format.width(),
             )
         })
 }
@@ -728,9 +730,16 @@ fn tune_uvc_controls(index: &CameraIndex, windows_target: &str) -> Option<String
     }
 }
 
+/// Whether an opened camera runs fast enough for a call. Every open path
+/// checks this, the format list pick too: a camera can run at another rate
+/// than the one it was asked for.
+fn runs_at_capture_rate(format: &CameraFormat) -> bool {
+    format.frame_rate() >= CAPTURE_FPS
+}
+
 fn accept_opened(mut camera: Camera) -> Option<(Camera, String)> {
     let got = camera.camera_format();
-    if got.frame_rate() < CAPTURE_FPS {
+    if !runs_at_capture_rate(&got) {
         let _ = camera.stop_stream();
         return None;
     }
@@ -776,31 +785,47 @@ fn open_picked_format(
         RequestedFormatType::Exact(format),
     ))?;
     camera.open_stream()?;
-    Ok((camera, format_label(&format)))
+    // The camera can run at another rate than the pick (macOS reads it back
+    // after the start). Below 30 fps the probes below take over.
+    accept_opened(camera)
+        .ok_or_else(|| nokhwa::NokhwaError::GeneralError("camera opened below 30 fps".to_owned()))
 }
+
+/// Windows and macOS list a device's formats without a running stream, so
+/// the format is picked first and the camera opens once. The probes below
+/// stay as the fallback.
+const LIST_BEFORE_OPEN: bool = cfg!(any(windows, target_os = "macos"));
+
+/// macOS lists the same formats in every probe as before the open, so a
+/// pick from a probe's list repeats the pick that already failed. macOS
+/// skips that probe loop and goes straight to the plain probes, so each
+/// probe opens once.
+const PICK_AGAIN_IN_PROBES: bool = !cfg!(target_os = "macos");
 
 fn open_camera(
     index: CameraIndex,
     quality: VideoQuality,
 ) -> std::result::Result<(Camera, String), nokhwa::NokhwaError> {
-    if cfg!(windows)
-        && let Ok(opened) = open_picked_format(index.clone(), quality)
-    {
+    if LIST_BEFORE_OPEN && let Ok(opened) = open_picked_format(index.clone(), quality) {
         return Ok(opened);
     }
     // Probe the device list without committing to a slow Closest(NV12) open.
-    for probe in preferred_candidates(quality) {
-        let Ok(mut camera) = try_exact_or_closest(index.clone(), probe) else {
-            continue;
-        };
-        if let Ok(formats) = camera.compatible_camera_formats() {
-            let _ = camera.stop_stream();
-            drop(camera);
-            if let Some(opened) = open_from_list(index.clone(), quality, &formats) {
+    // Without a new pick this loop would open the same probes as the one
+    // below, so it runs only where a probe's list can pick again.
+    if PICK_AGAIN_IN_PROBES {
+        for probe in preferred_candidates(quality) {
+            let Ok(mut camera) = try_exact_or_closest(index.clone(), probe) else {
+                continue;
+            };
+            if let Ok(formats) = camera.compatible_camera_formats() {
+                let _ = camera.stop_stream();
+                drop(camera);
+                if let Some(opened) = open_from_list(index.clone(), quality, &formats) {
+                    return Ok(opened);
+                }
+            } else if let Some(opened) = accept_opened(camera) {
                 return Ok(opened);
             }
-        } else if let Some(opened) = accept_opened(camera) {
-            return Ok(opened);
         }
     }
 
@@ -958,6 +983,22 @@ fn report_check(
     });
 }
 
+/// Runs one step of the capture loop in its own autorelease pool. The camera
+/// thread is a plain Rust thread without a pool, so an Objective-C object
+/// that AVFoundation autoreleases during a step would otherwise live until
+/// the thread ends. The open stays outside: the bindings keep an
+/// autoreleased device object without retaining it, so a pool around the
+/// open would free the device under the running camera.
+#[cfg(target_os = "macos")]
+fn in_autorelease_pool<T>(step: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| step())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn in_autorelease_pool<T>(step: impl FnOnce() -> T) -> T {
+    step()
+}
+
 /// `start_camera` with the camera list query and the open passed in. The
 /// query runs on the capture thread, so the caller (the UI thread for a
 /// preview) never waits for a driver.
@@ -1026,46 +1067,53 @@ fn start_camera_with(
         let mut last_frame = Instant::now();
         let mut had_frame = false;
         while !stop.load(Ordering::SeqCst) {
-            let Ok(frame) = camera.frame() else {
-                let waited = last_frame.elapsed();
-                if capture_stalled(waited, had_frame) {
-                    let _ = camera.stop_stream();
-                    return fail(format!("no frames for {} s", waited.as_secs()));
+            // `Some(reason)` ends the capture with a failure.
+            let stalled = in_autorelease_pool(|| {
+                let Ok(frame) = camera.frame() else {
+                    let waited = last_frame.elapsed();
+                    if capture_stalled(waited, had_frame) {
+                        let _ = camera.stop_stream();
+                        return Some(format!("no frames for {} s", waited.as_secs()));
+                    }
+                    std::thread::sleep(RETRY_PAUSE);
+                    return None;
+                };
+                last_frame = Instant::now();
+                had_frame = true;
+                let resolution = frame.resolution();
+                let (width, height) = (resolution.width(), resolution.height());
+                if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
+                    return None;
                 }
-                std::thread::sleep(RETRY_PAUSE);
-                continue;
-            };
-            last_frame = Instant::now();
-            had_frame = true;
-            let resolution = frame.resolution();
-            let (width, height) = (resolution.width(), resolution.height());
-            if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
-                continue;
+                let started = Instant::now();
+                let buffer = match direct_i420(
+                    frame.source_frame_format(),
+                    frame.buffer(),
+                    width,
+                    height,
+                    &mut rgba_scratch,
+                ) {
+                    Some(buffer) => buffer,
+                    None => {
+                        let Ok(decoded) = frame.decode_image::<RgbAFormat>() else {
+                            if !std::mem::replace(&mut warned_undecodable, true) {
+                                eprintln!(
+                                    "calls: camera delivers {} and no decoder is available",
+                                    frame.source_frame_format()
+                                );
+                            }
+                            return None;
+                        };
+                        i420_from_rgba(&decoded.into_raw(), width, height)
+                    }
+                };
+                stats.note_frame(started.elapsed());
+                effects.submit(fit_widescreen(buffer, quality));
+                None
+            });
+            if let Some(reason) = stalled {
+                return fail(reason);
             }
-            let started = Instant::now();
-            let buffer = match direct_i420(
-                frame.source_frame_format(),
-                frame.buffer(),
-                width,
-                height,
-                &mut rgba_scratch,
-            ) {
-                Some(buffer) => buffer,
-                None => {
-                    let Ok(decoded) = frame.decode_image::<RgbAFormat>() else {
-                        if !std::mem::replace(&mut warned_undecodable, true) {
-                            eprintln!(
-                                "calls: camera delivers {} and no decoder is available",
-                                frame.source_frame_format()
-                            );
-                        }
-                        continue;
-                    };
-                    i420_from_rgba(&decoded.into_raw(), width, height)
-                }
-            };
-            stats.note_frame(started.elapsed());
-            effects.submit(fit_widescreen(buffer, quality));
         }
         let _ = camera.stop_stream();
     })
@@ -1585,6 +1633,134 @@ mod tests {
             pick_format(&formats, VideoQuality::P720),
             Some(format(1280, 720, FrameFormat::MJPEG, 30))
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_capture_step_frees_its_autoreleased_objects() {
+        use objc2::rc::{Retained, Weak};
+        use objc2::runtime::NSObject;
+        let object = NSObject::new();
+        let weak = Weak::from_retained(&object);
+        in_autorelease_pool(|| {
+            let _ = Retained::autorelease_ptr(object);
+            assert!(weak.load().is_some(), "freed before the step ended");
+        });
+        assert!(
+            weak.load().is_none(),
+            "the step leaked its autoreleased object"
+        );
+    }
+
+    #[test]
+    fn a_capture_step_returns_its_value() {
+        assert_eq!(in_autorelease_pool(|| 7), 7);
+    }
+
+    #[test]
+    fn a_camera_that_opened_below_30_fps_is_not_accepted() {
+        assert!(!runs_at_capture_rate(&format(
+            1280,
+            720,
+            FrameFormat::YUYV,
+            29
+        )));
+        assert!(!runs_at_capture_rate(&format(
+            1280,
+            720,
+            FrameFormat::YUYV,
+            15
+        )));
+        assert!(runs_at_capture_rate(&format(
+            1280,
+            720,
+            FrameFormat::YUYV,
+            30
+        )));
+        assert!(runs_at_capture_rate(&format(
+            1280,
+            720,
+            FrameFormat::YUYV,
+            60
+        )));
+    }
+
+    #[test]
+    fn a_macos_like_list_picks_720_at_30_fps() {
+        // AVFoundation reports every format as YUYV, a size once per rate.
+        let formats = [
+            format(640, 480, FrameFormat::YUYV, 30),
+            format(1280, 720, FrameFormat::YUYV, 30),
+            format(1280, 720, FrameFormat::YUYV, 60),
+            format(1920, 1080, FrameFormat::YUYV, 30),
+        ];
+        assert_eq!(
+            pick_format(&formats, VideoQuality::Auto),
+            Some(format(1280, 720, FrameFormat::YUYV, 30))
+        );
+        assert_eq!(
+            pick_format(&formats, VideoQuality::P1080),
+            Some(format(1920, 1080, FrameFormat::YUYV, 30))
+        );
+    }
+
+    #[test]
+    fn a_camera_listed_only_at_60_fps_is_picked_at_60() {
+        // A 59.94 fps camera is listed as 60: the bindings round it and set
+        // 60 within one fps (`ntsc_ranges_are_listed_and_set_at_30_and_60`
+        // in vendor/nokhwa-bindings-macos).
+        let formats = [
+            format(1280, 720, FrameFormat::YUYV, 60),
+            format(1920, 1080, FrameFormat::YUYV, 60),
+        ];
+        assert_eq!(
+            pick_format(&formats, VideoQuality::Auto),
+            Some(format(1280, 720, FrameFormat::YUYV, 60))
+        );
+    }
+
+    #[test]
+    fn a_camera_listed_at_30_fps_is_picked_and_one_at_29_is_not() {
+        // A 29.97 fps camera is listed as 30: the bindings round it (they
+        // used to cut it to 29, which this list would reject) and set 30
+        // within one fps (`ntsc_ranges_are_listed_and_set_at_30_and_60` in
+        // vendor/nokhwa-bindings-macos).
+        let formats = [
+            format(1280, 720, FrameFormat::YUYV, 30),
+            format(1920, 1080, FrameFormat::YUYV, 30),
+        ];
+        assert_eq!(
+            pick_format(&formats, VideoQuality::Auto),
+            Some(format(1280, 720, FrameFormat::YUYV, 30))
+        );
+        assert_eq!(
+            pick_format(
+                &[format(1280, 720, FrameFormat::YUYV, 29)],
+                VideoQuality::Auto
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_30_to_60_range_picks_its_bottom_rate() {
+        // A 30..60 fps range is listed as 30 and 60; the bindings set either.
+        let formats = [
+            format(1280, 720, FrameFormat::YUYV, 60),
+            format(1280, 720, FrameFormat::YUYV, 30),
+        ];
+        assert_eq!(
+            pick_format(&formats, VideoQuality::Auto),
+            Some(format(1280, 720, FrameFormat::YUYV, 30))
+        );
+    }
+
+    #[test]
+    fn equal_formats_pick_the_same_one_in_any_list_order() {
+        let narrow = format(640, 480, FrameFormat::YUYV, 30);
+        let wide = format(720, 480, FrameFormat::YUYV, 30);
+        assert_eq!(pick_format(&[narrow, wide], VideoQuality::Auto), Some(wide));
+        assert_eq!(pick_format(&[wide, narrow], VideoQuality::Auto), Some(wide));
     }
 
     #[test]
