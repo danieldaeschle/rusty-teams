@@ -52,6 +52,12 @@ pub fn claim(name: &str, wait_for_previous: bool, command: &str) -> Claim {
     }
 }
 
+/// Whether an instance named `name` already runs. Windows always answers false: there a running
+/// instance holds its files open, so moving its folder fails on its own.
+pub fn is_running(name: &str) -> bool {
+    platform::is_running(name)
+}
+
 fn user_name() -> String {
     std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
@@ -84,6 +90,10 @@ mod platform {
 
     const CONNECT_ATTEMPTS: u32 = 20;
     const CONNECT_INTERVAL: Duration = Duration::from_millis(100);
+
+    pub fn is_running(_name: &str) -> bool {
+        false
+    }
 
     fn pipe_path(name: &str) -> String {
         format!(r"\\.\pipe\{name}-{}", user_name())
@@ -200,6 +210,11 @@ mod platform {
             }
         });
         true
+    }
+
+    /// The probe reaches the running instance as an empty activation, as the claim after it does.
+    pub fn is_running(name: &str) -> bool {
+        UnixStream::connect(socket_path(name)).is_ok()
     }
 
     pub fn notify_primary(name: &str, command: &str) {

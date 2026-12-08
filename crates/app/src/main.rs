@@ -246,6 +246,14 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(2);
     }
+    if !arguments.demo
+        && arguments.database.is_none()
+        && std::env::var_os(updater::RELAUNCH_ENV).is_none()
+        && !single_instance::is_running(&store::account::scoped(SINGLE_INSTANCE_NAME))
+        && let Err(error) = store::account::move_legacy_folders()
+    {
+        eprintln!("data folder: {error}");
+    }
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())

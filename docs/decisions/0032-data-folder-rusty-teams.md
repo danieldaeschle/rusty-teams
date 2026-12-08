@@ -1,0 +1,24 @@
+---
+status: accepted
+date: 2026-12-08
+superseded-by:
+---
+
+# ADR 0032: The data folder is named rusty-teams
+
+## Context
+
+The local data folder still carries the old product name `ms-teams-linux` (`%LOCALAPPDATA%\ms-teams-linux` on Windows, `~/.local/share/ms-teams-linux` and `~/.cache/ms-teams-linux` on Linux, `~/Library/Application Support/ms-teams-linux` on macOS). Help shows these paths, so users see a name the product no longer has. ADR 0013 kept the name so existing installs keep working.
+
+## Decision
+
+- The folder name is `rusty-teams`, `rusty-teams-<account>` for a named account (ADR 0030). This replaces the "no rename" line of ADR 0013; the rest of 0013 stands.
+- At start, before any path is used, `store::account::move_legacy_folders` renames the old folders of the running account to the new name: the data folder first, then the cache folder where it is separate. An existing new folder is never overwritten.
+- The move runs only when no other instance of the account runs and the start is not an update relaunch. A folder that cannot move (a process still holds a file in it, or the new name is on another file system) keeps the old name for that run; the next start tries again. Until then every path resolves to the old folder, so nothing is split between both names.
+- A cache folder that cannot move stays behind and is built again under the new name.
+
+## Consequences
+
+- Existing installs keep their sign-in, cache and settings after the first start of this version.
+- A downgrade to a version before this one finds no `ms-teams-linux` folder and starts signed out.
+- The Linux sign-in browser profiles (`rusty-teams-chrome`, `rusty-teams-firefox`) already had the new name and do not move.
