@@ -145,6 +145,17 @@ pub fn message_payload(
     }
 }
 
+pub fn newest_per_conversation(toasts: &[ToastModel]) -> Vec<&ToastModel> {
+    let mut seen = std::collections::HashSet::new();
+    let mut newest: Vec<&ToastModel> = toasts
+        .iter()
+        .rev()
+        .filter(|toast| seen.insert(toast.conversation_id.as_str()))
+        .collect();
+    newest.reverse();
+    newest
+}
+
 pub fn ring_payload(
     ring_id: u64,
     caller_name: &str,
@@ -215,7 +226,7 @@ mod tests {
 
     use super::*;
     use crate::notify::rules::{ChatKind, Preview};
-    use crate::notify::stack::{Fade, ReplyState, ToastTimer};
+    use crate::notify::stack::{Curve, Fade, ReplyState, ToastTimer};
 
     fn message_labels() -> MessageLabels {
         MessageLabels {
@@ -265,6 +276,29 @@ mod tests {
             urgent,
             org: None,
         }
+    }
+
+    #[test]
+    fn a_fading_toast_and_a_newer_one_for_the_same_chat_publish_only_the_newer() {
+        let mut leaving = toast(false, false, Preview::Text("A2".into()));
+        leaving.fade = Fade::new(
+            1.,
+            0.,
+            Instant::now(),
+            std::time::Duration::from_millis(300),
+            Curve::Linear,
+        );
+        let mut other = toast(false, false, Preview::Text("B1".into()));
+        other.id = 8;
+        other.conversation_id = "chat-b".into();
+        let mut newer = toast(false, false, Preview::Text("A3".into()));
+        newer.id = 9;
+        let toasts = [leaving, other, newer];
+        let ids: Vec<u64> = newest_per_conversation(&toasts)
+            .iter()
+            .map(|toast| toast.id)
+            .collect();
+        assert_eq!(ids, [8, 9]);
     }
 
     #[test]
