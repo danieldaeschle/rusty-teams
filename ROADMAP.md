@@ -221,7 +221,7 @@ Not in Teams, additive. Not counted in the parity score.
 
 | Feature | State | Note |
 |---|---|---|
-| Mail button in the app bar | Partial | Unread count of the Outlook inbox from Graph `mailFolders/inbox` (`unreadItemCount`, polled every 60 s). The Mail tab lists the inbox natively, read and unread, newest first (Graph `messages`, newest 50; unread rows carry an accent bar, a dot and bold text) and previews the clicked one natively: its HTML body goes through the Teams message renderer (`html_to_spans` + `layout_blocks`, one-column layout tables unwrapped, remote images not fetched), then it is marked read. No web view in list or preview. "Open in Outlook" (preview, or the list header for the inbox) switches to full Outlook on the web: embedded on Windows (kept while another tab is open, closed by a second click on Mail), in the browser on Linux and macOS or when "Open Mail in the app" is off. Settings > General switches, both default on, local (ADR 0026). Demo and unit tested; live check against a real account still open |
+| Mail button in the app bar | Partial | Unread count of the Outlook inbox from Graph `mailFolders/inbox` (`unreadItemCount`, polled every 60 s). A click opens Outlook on the web: embedded in the Mail tab on Windows (kept while another tab is open), in the browser on Linux and macOS or when "Open Mail in the app" is off. Settings > General switches, both default on, local. A native inbox list and preview (Graph `messages`, Teams message renderer, remote images not fetched) stays behind Settings > Help > "Debug Mail view", off by default (ADR 0026). Demo and unit tested; live check against a real account still open |
 
 ## Agents
 

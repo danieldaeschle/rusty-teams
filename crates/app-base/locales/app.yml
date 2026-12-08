@@ -185,6 +185,15 @@ settings:
     debug_logging_off_detail:
       en: Off by default - enable before reproducing a bug
       de: Standardmässig aus - vor der Fehlerreproduktion einschalten
+    mail_native_view:
+      en: Debug Mail view
+      de: Debug-Mailansicht
+    mail_native_view_on_detail:
+      en: The Mail tab lists and previews the inbox natively - experimental
+      de: Der E-Mail-Tab listet den Posteingang nativ auf und zeigt Vorschauen - experimentell
+    mail_native_view_off_detail:
+      en: Off by default - the Mail button opens Outlook on the web
+      de: Standardmässig aus - die E-Mail-Schaltfläche öffnet Outlook im Web
     clear_logs:
       en: Clear logs
       de: Logs leeren
@@ -528,17 +537,17 @@ settings:
       en: Show Mail in the app bar
       de: E-Mail in der App-Leiste anzeigen
     mail_in_rail_detail_embedded:
-      en: Unread count and inbox of Outlook. "Open in Outlook" opens it in the app
-      de: Ungelesene und Posteingang von Outlook. „In Outlook öffnen“ öffnet es in der App
+      en: Unread count of Outlook. A click opens Outlook on the web in the app
+      de: Ungelesene von Outlook. Ein Klick öffnet Outlook im Web in der App
     mail_in_rail_detail_browser:
-      en: Unread count and inbox of Outlook. "Open in Outlook" opens your browser
-      de: Ungelesene und Posteingang von Outlook. „In Outlook öffnen“ öffnet den Browser
+      en: Unread count of Outlook. A click opens Outlook on the web in your browser
+      de: Ungelesene von Outlook. Ein Klick öffnet Outlook im Web im Browser
     mail_open_in_app:
       en: Open Mail in the app
       de: E-Mail in der App öffnen
     mail_open_in_app_detail:
-      en: Off opens messages in your browser and never loads Outlook in the app
-      de: Aus öffnet Nachrichten im Browser und lädt Outlook nie in der App
+      en: Off opens Outlook in your browser and never loads it in the app
+      de: Aus öffnet Outlook im Browser und lädt es nie in der App
     auto_start:
       en: Auto-start Teams
       de: Teams automatisch starten

@@ -472,6 +472,25 @@ impl HelpView {
                 }))
             })
             .child({
+                let native = self.app.read(cx).mail_native_view;
+                let toggle_app = self.app.clone();
+                toggle_row(
+                    "settings-help-mail-native-view",
+                    tr("settings.help.mail_native_view"),
+                    if native {
+                        tr("settings.help.mail_native_view_on_detail")
+                    } else {
+                        tr("settings.help.mail_native_view_off_detail")
+                    },
+                    theme::text_muted(),
+                    native,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    toggle_app.update(cx, |state, cx| state.set_mail_native_view(!native, cx));
+                    cx.notify();
+                }))
+            })
+            .child({
                 let clear_app = self.app.clone();
                 control_row(
                     tr("settings.help.clear_logs"),

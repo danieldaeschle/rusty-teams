@@ -216,6 +216,8 @@ pub struct AppState {
     pub markdown_mode: bool,
     pub mail_in_rail: bool,
     pub mail_open_in_app: bool,
+    /// Debug view: the Mail tab lists and previews the inbox natively instead of opening Outlook.
+    pub mail_native_view: bool,
     pub mail_unread: Option<u32>,
     /// Newest first; filled while the Mail tab is open.
     pub mail_messages: Vec<graph::InboxMail>,
@@ -339,6 +341,7 @@ impl AppState {
         let markdown_mode = crate::chat_settings_actions::stored_markdown_mode(&store);
         let mail_in_rail = crate::mail_unread::stored_mail_in_rail(&store);
         let mail_open_in_app = crate::mail_unread::stored_mail_open_in_app(&store);
+        let mail_native_view = crate::mail_unread::stored_mail_native_view(&store);
         let actions_on_right_click =
             crate::chat_settings_actions::stored_actions_on_right_click(&store);
         let calendar_prefs = crate::call::calendar_prefs::load_calendar_prefs(&store);
@@ -431,6 +434,7 @@ impl AppState {
             markdown_mode,
             mail_in_rail,
             mail_open_in_app,
+            mail_native_view,
             mail_unread: crate::mail_unread::initial_mail_unread(mode.demo),
             mail_messages: crate::mail_unread::initial_mail_messages(mode.demo),
             mail_messages_loaded: mode.demo,

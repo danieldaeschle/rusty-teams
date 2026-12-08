@@ -15,6 +15,7 @@ pub const OUTLOOK_MAIL_URL: &str = "https://outlook.office.com/mail/";
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
 const META_MAIL_IN_RAIL: &str = "rail.mail";
 const META_MAIL_OPEN_IN_APP: &str = "rail.mail.open_in_app";
+const META_MAIL_NATIVE_VIEW: &str = "rail.mail.native_view";
 const DEMO_UNREAD: u32 = 4;
 
 /// The rail, the mail list and the Mail pane redraw on `AppEvent::Mail`, not on every
@@ -33,6 +34,12 @@ pub fn stored_mail_in_rail(store: &Store) -> bool {
 /// chose the browser; the page is then never loaded.
 pub fn stored_mail_open_in_app(store: &Store) -> bool {
     store.meta(META_MAIL_OPEN_IN_APP).ok().flatten().as_deref() != Some("false")
+}
+
+/// The native inbox list and preview are a debug view (Settings > Help), off by default:
+/// the Mail button opens Outlook on the web instead.
+pub fn stored_mail_native_view(store: &Store) -> bool {
+    store.meta(META_MAIL_NATIVE_VIEW).ok().flatten().as_deref() == Some("true")
 }
 
 pub fn initial_mail_unread(demo: bool) -> Option<u32> {
@@ -93,7 +100,25 @@ impl AppState {
         mail_changed(cx);
     }
 
-    /// The Mail tab shows the list: load it now and keep it fresh with the poll.
+    /// Turns the native inbox list and preview of the Mail tab on or off.
+    pub fn set_mail_native_view(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.mail_native_view = enabled;
+        let _ = self.store.set_meta(
+            META_MAIL_NATIVE_VIEW,
+            if enabled { "true" } else { "false" },
+        );
+        if enabled {
+            if self.mail_list_open && self.mail_outlook.is_none() {
+                self.refresh_mail_messages(cx);
+            }
+        } else {
+            self.mail_preview = None;
+        }
+        mail_changed(cx);
+    }
+
+    /// The Mail tab is open: with the native view, load the list now and keep it fresh
+    /// with the poll.
     pub fn set_mail_list_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.mail_list_open = open;
         if open {
@@ -113,7 +138,7 @@ impl AppState {
     }
 
     pub fn refresh_mail_messages(&mut self, cx: &mut Context<Self>) {
-        if self.mode.demo || !self.mail_in_rail {
+        if self.mode.demo || !self.mail_in_rail || !self.mail_native_view {
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -235,6 +260,16 @@ mod tests {
         store.set_meta(META_MAIL_OPEN_IN_APP, "false").unwrap();
         assert!(!stored_mail_open_in_app(&store));
         assert!(stored_mail_in_rail(&store));
+    }
+
+    #[test]
+    fn the_native_mail_view_is_off_until_turned_on() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(!stored_mail_native_view(&store));
+        store.set_meta(META_MAIL_NATIVE_VIEW, "true").unwrap();
+        assert!(stored_mail_native_view(&store));
+        store.set_meta(META_MAIL_NATIVE_VIEW, "false").unwrap();
+        assert!(!stored_mail_native_view(&store));
     }
 
     #[test]

@@ -1,9 +1,9 @@
 //! Outlook on the web embedded in the main window of the Mail tab.
 //!
-//! Exists only in full Outlook mode, entered from "Open in Outlook" (a message of the native
-//! inbox preview, or the inbox from the list header). Going back to the list closes it. While another tab is open it is only
-//! hidden, so returning to Mail keeps the open message and draft. Where no embedded web view
-//! exists (Linux, macOS), messages open in the browser instead.
+//! A click on Mail opens it (or, with the native debug view, "Open in Outlook"; going back to
+//! the list closes it). While another tab is open it is only hidden, so returning to Mail keeps
+//! the open message and draft. Where no embedded web view exists (Linux, macOS), Outlook opens
+//! in the browser instead.
 
 use std::cell::Cell;
 use std::rc::Rc;

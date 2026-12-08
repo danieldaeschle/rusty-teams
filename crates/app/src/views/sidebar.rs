@@ -37,6 +37,7 @@ use crate::data::{AvatarState, Directory, is_pending_folder};
 use crate::format;
 use crate::i18n::{tr, tr_args};
 use crate::local_previews::LocalPreview;
+use crate::mail_unread::OUTLOOK_MAIL_URL;
 use crate::notice::truncated;
 use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, DELETED_CHAT_PREVIEW, EMPTY_FOLDER_HINT, MentionBadge,
@@ -443,13 +444,21 @@ impl SidebarView {
                 this.expand_team_of_selection(cx);
             }
             if matches!(event, AppEvent::Mail) {
-                let state = state.read(cx);
-                let (shown, in_app) = (state.mail_in_rail, state.mail_open_in_app);
-                if !shown || !in_app || state.mail_outlook.is_none() {
+                let app = state.read(cx);
+                let (shown, in_app) = (app.mail_in_rail, app.mail_open_in_app);
+                let outlook = app.mail_outlook.is_some();
+                // Without the native view the tab has nothing to show but Outlook.
+                let empty = !app.mail_native_view && !outlook;
+                let embeds = super::mail_list::opens_in_app(app);
+                if !shown || !in_app || !outlook {
                     crate::mail_embed::unload(cx);
                 }
-                if this.tab == SidebarTab::Mail && !shown {
+                if this.tab == SidebarTab::Mail && (!shown || (empty && !embeds)) {
                     this.open_tab(SidebarTab::Chats, cx);
+                } else if this.tab == SidebarTab::Mail && empty {
+                    state.update(cx, |state, cx| {
+                        state.open_outlook(Some(OUTLOOK_MAIL_URL.to_owned()), cx)
+                    });
                 }
             }
             if matches!(
@@ -553,10 +562,26 @@ impl SidebarView {
             .update(cx, |state, cx| state.open_quick_view(view, cx));
     }
 
-    /// The native inbox list. In full Outlook, a second click on Mail goes back to the list
-    /// and closes Outlook.
+    /// Outlook on the web: embedded in the Mail tab where the platform can, else in the
+    /// browser. With the native view (Settings > Help), the inbox list; in full Outlook a
+    /// second click on Mail goes back to the list and closes Outlook.
     pub fn show_mail(&mut self, cx: &mut Context<Self>) {
-        if self.tab == SidebarTab::Mail && self.state.read(cx).mail_outlook.is_some() {
+        let app = self.state.read(cx);
+        if !app.mail_native_view {
+            if !super::mail_list::opens_in_app(app) {
+                app_base::open_link::open_url(cx, OUTLOOK_MAIL_URL);
+                return;
+            }
+            // Coming back keeps the page where the user left it.
+            if app.mail_outlook.is_none() {
+                self.state.update(cx, |state, cx| {
+                    state.open_outlook(Some(OUTLOOK_MAIL_URL.to_owned()), cx)
+                });
+            }
+            self.open_tab(SidebarTab::Mail, cx);
+            return;
+        }
+        if self.tab == SidebarTab::Mail && app.mail_outlook.is_some() {
             self.state
                 .update(cx, |state, cx| state.open_outlook(None, cx));
             return;
