@@ -14,6 +14,8 @@ pub use tray_icon_impl::Tray;
 mod linux_sound;
 #[cfg(target_os = "linux")]
 mod linux_tray;
+#[cfg(target_os = "macos")]
+mod macos_audio_device;
 #[cfg(not(windows))]
 mod stub;
 #[cfg(target_os = "linux")]

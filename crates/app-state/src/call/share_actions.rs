@@ -56,6 +56,21 @@ impl AppState {
         });
     }
 
+    pub fn fit_share_stage(&mut self, cx: &mut Context<Self>) {
+        let Some(call) = self
+            .call
+            .as_mut()
+            .filter(|call| call.model.screen_sharer.is_some())
+        else {
+            return;
+        };
+        if !call.share_stage.fit() {
+            return;
+        }
+        cx.emit(AppEvent::Call);
+        cx.notify();
+    }
+
     pub fn begin_share_pan(&mut self, position: (f32, f32), cx: &mut Context<Self>) {
         self.change_share_stage(cx, |stage| stage.pan_from = Some(position));
     }
@@ -77,7 +92,10 @@ impl AppState {
     }
 
     pub fn pop_out_stage(&mut self, cx: &mut Context<Self>) {
-        self.change_share_stage(cx, |stage| stage.popped = true);
+        self.change_share_stage(cx, |stage| {
+            stage.fit();
+            stage.popped = true;
+        });
     }
 
     pub fn return_stage_from_pop_out(&mut self, cx: &mut Context<Self>) {

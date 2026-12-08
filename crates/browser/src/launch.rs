@@ -1,5 +1,7 @@
+use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::config::{Config, Engine, Platform};
 use crate::error::BrowserError;
@@ -18,6 +20,27 @@ pub trait Launcher: Send + Sync {
     fn terminate_listener(&self, port: u16) -> Result<(), BrowserError> {
         self.kill_listener(port)
     }
+
+    /// Whether the browser on `port` runs this launcher's profile; `None` when that cannot be told.
+    fn runs_own_profile(&self, _port: u16) -> Option<bool> {
+        None
+    }
+}
+
+const LISTEN_PROBE: Duration = Duration::from_millis(200);
+
+/// Of `candidates`, the port where this profile's browser already runs, else the first one
+/// nothing listens on. A port held by a browser of another profile is never chosen; one whose
+/// owner cannot be told is taken as this profile's.
+pub fn own_port(launcher: &dyn Launcher, candidates: &[u16]) -> Option<u16> {
+    let listening = |port: u16| {
+        TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|port| listening(*port) && launcher.runs_own_profile(*port) != Some(false))
+        .or_else(|| candidates.iter().copied().find(|port| !listening(*port)))
 }
 
 pub struct ArgumentSpec<'a> {
@@ -239,6 +262,15 @@ impl Launcher for SystemLauncher {
     fn terminate_listener(&self, port: u16) -> Result<(), BrowserError> {
         crate::process::terminate_listener(self.config.platform, port)
     }
+
+    fn runs_own_profile(&self, port: u16) -> Option<bool> {
+        crate::process::listener_runs_profile(
+            self.config.platform,
+            port,
+            self.config.engine,
+            &self.config.profile,
+        )
+    }
 }
 
 #[cfg(unix)]
@@ -258,6 +290,72 @@ fn detach(command: &mut Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Owners(Vec<(u16, bool)>);
+
+    impl Launcher for Owners {
+        fn spawn(&self, _request: &LaunchRequest) -> Result<(), BrowserError> {
+            Ok(())
+        }
+
+        fn kill_listener(&self, _port: u16) -> Result<(), BrowserError> {
+            Ok(())
+        }
+
+        fn runs_own_profile(&self, port: u16) -> Option<bool> {
+            self.0
+                .iter()
+                .find(|(owned, _)| *owned == port)
+                .map(|(_, own)| *own)
+        }
+    }
+
+    fn listeners(count: usize) -> Vec<std::net::TcpListener> {
+        (0..count)
+            .map(|_| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap())
+            .collect()
+    }
+
+    fn free_port() -> u16 {
+        listeners(1)[0].local_addr().unwrap().port()
+    }
+
+    #[test]
+    fn own_port_skips_a_browser_of_another_profile_for_a_free_port() {
+        let held = listeners(1);
+        let taken = held[0].local_addr().unwrap().port();
+        let free = free_port();
+        let launcher = Owners(vec![(taken, false)]);
+        assert_eq!(own_port(&launcher, &[taken, free]), Some(free));
+    }
+
+    #[test]
+    fn own_port_finds_its_browser_after_a_free_port() {
+        let held = listeners(2);
+        let taken = held[0].local_addr().unwrap().port();
+        let own = held[1].local_addr().unwrap().port();
+        let free = free_port();
+        let launcher = Owners(vec![(taken, false), (own, true)]);
+        assert_eq!(own_port(&launcher, &[taken, free, own]), Some(own));
+    }
+
+    #[test]
+    fn own_port_never_picks_a_port_of_another_profile() {
+        let held = listeners(1);
+        let taken = held[0].local_addr().unwrap().port();
+        assert_eq!(own_port(&Owners(vec![(taken, false)]), &[taken]), None);
+    }
+
+    #[test]
+    fn own_port_keeps_a_browser_whose_owner_cannot_be_told() {
+        let held = listeners(1);
+        let unknown = held[0].local_addr().unwrap().port();
+        let free = free_port();
+        assert_eq!(
+            own_port(&Owners(Vec::new()), &[free, unknown]),
+            Some(unknown)
+        );
+    }
 
     fn spec<'a>(headless: bool, urls: &'a [String]) -> ArgumentSpec<'a> {
         ArgumentSpec {

@@ -530,7 +530,10 @@ impl CallEngine {
 
 fn prefetch_relay(inner: Arc<Inner>) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let _ = inner.relay.grant(&inner.session).await;
+        let (_grant, _selection) = tokio::join!(
+            inner.relay.grant(&inner.session),
+            inner.relay.resolve_host(&inner.config.relay_host),
+        );
     })
 }
 

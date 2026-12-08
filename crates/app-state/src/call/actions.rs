@@ -403,11 +403,7 @@ impl AppState {
         if let Some(call) = self.call.as_mut() {
             call.report.clone_from(&report);
         }
-        let rights_conversation = self
-            .call
-            .as_ref()
-            .and_then(|call| call.conversation_id.clone());
-        self.apply_recording_rights(rights_conversation.as_deref(), cx);
+        self.apply_recording_rights();
         self.follow_call(call_id, updates, report, cx);
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -595,6 +591,13 @@ impl AppState {
         CallUpdate::Roster(entries)
     }
 
+    /// The signal the mic level row observes, made on first use.
+    pub fn call_mic_level_signal(&mut self, cx: &mut Context<Self>) -> Entity<CallMedia> {
+        self.call_mic_level
+            .get_or_insert_with(|| cx.new(|_| CallMedia))
+            .clone()
+    }
+
     pub(super) fn apply_call_update(
         &mut self,
         call_id: u64,
@@ -602,11 +605,15 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let update = self.with_known_names(update);
+        if let CallUpdate::Cameras(cameras) = &update {
+            self.adopt_camera_list(cameras);
+        }
         if self.is_held_call(call_id) {
             self.apply_held_call_update(update, cx);
             return;
         }
         let media = self.call_media.clone();
+        let mic_level = self.call_mic_level.clone();
         let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
             return;
         };
@@ -623,10 +630,15 @@ impl AppState {
             }
             CallUpdate::Stats { .. } => return,
             CallUpdate::Levels { local, remote } => {
-                let before = (call.model.local_speaking, call.model.remote_speaking);
+                let rings = |model: &CallModel| (model.local_speaking, model.remote_speaking);
+                let (rings_before, level_before) = (rings(&call.model), call.model.mic_level);
                 call.model.apply(CallUpdate::Levels { local, remote });
-                if before != (call.model.local_speaking, call.model.remote_speaking) {
+                if rings_before != rings(&call.model) {
                     CallMedia::changed(&media, cx);
+                }
+                // The mic level row redraws only when a segment lights or goes dark.
+                if level_before != call.model.mic_level {
+                    CallMedia::changed(&mic_level, cx);
                 }
                 return;
             }
@@ -854,6 +866,22 @@ impl AppState {
             call.model.camera = choice.clone();
         }
         self.send_call_command(CallCommand::SelectCamera(choice));
+    }
+
+    /// A camera saved as a list index ("1") is saved again as the stable key
+    /// of the camera at that index, so the pickers find it. Runs once: the
+    /// stable key is then in the list.
+    pub fn adopt_camera_list(&mut self, cameras: &[calling::CameraDevice]) -> Option<DeviceChoice> {
+        let migrated = calling::camera::migrated_camera_choice(&self.call_camera, cameras)?;
+        let _ = self.store.set_meta(CAMERA_META_KEY, device_meta(&migrated));
+        self.call_camera = migrated.clone();
+        if let Some(launcher) = &self.call_launcher {
+            launcher.set_default_camera(migrated.clone());
+        }
+        if let Some(call) = self.call.as_mut() {
+            call.model.camera = migrated.clone();
+        }
+        Some(migrated)
     }
 
     pub fn start_call_share(&mut self, source: ShareSource, _cx: &mut Context<Self>) {
@@ -1201,6 +1229,8 @@ impl AppState {
                     state.send_call_command(CallCommand::SetBackground(
                         calling::BackgroundChoice::Image(path),
                     ));
+                    // The camera previews in settings and before joining wait for the picture too.
+                    cx.notify();
                 }
                 Some(_) => {}
                 None => state.raise_notice(
@@ -2144,6 +2174,38 @@ mod tests {
             load_input(&store),
             DeviceChoice::Device("unplugged-mic".into())
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_old_camera_index_is_saved_as_the_stable_key_once_the_list_is_known(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, _control) = app_with_commands(cx, live_meeting(false), None);
+        let store = cx.update(|cx| app.read(cx).store.clone());
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.select_call_camera(DeviceChoice::Device("1".into()), cx)
+            })
+        });
+        let cameras = [
+            calling::CameraDevice {
+                key: "BUILT-IN-UID".into(),
+                name: "Built-in".into(),
+            },
+            calling::CameraDevice {
+                key: "OBS-UID".into(),
+                name: "OBS Virtual Camera".into(),
+            },
+        ];
+        let migrated = cx.update(|cx| app.update(cx, |state, _| state.adopt_camera_list(&cameras)));
+        assert_eq!(migrated, Some(DeviceChoice::Device("OBS-UID".into())));
+        assert_eq!(load_camera(&store), DeviceChoice::Device("OBS-UID".into()));
+        assert_eq!(
+            cx.update(|cx| app.read(cx).call_camera.clone()),
+            DeviceChoice::Device("OBS-UID".into())
+        );
+        let again = cx.update(|cx| app.update(cx, |state, _| state.adopt_camera_list(&cameras)));
+        assert_eq!(again, None, "the migration runs once");
     }
 
     #[gpui_kit::test]

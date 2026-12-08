@@ -178,13 +178,69 @@ fn build_lines(
                 lines.push(std::mem::take(&mut line));
                 width = Pixels::ZERO;
             }
-            line.extend(word);
+            match wrap_width {
+                // A link or a rule wider than the line breaks between characters, as a browser
+                // breaks it with overflow-wrap.
+                Some(limit) if word_width > limit + px(WRAP_TOLERANCE) => {
+                    let mut start = atom.word.start;
+                    while start < atom.word.end {
+                        let rest = start..atom.word.end;
+                        let end = longest_fit(text, rest, limit - width, &mut pieces_of);
+                        let piece = pieces_of(&(start..end));
+                        width += piece.iter().map(|piece| piece.width).sum::<Pixels>();
+                        line.extend(piece);
+                        if end < atom.word.end {
+                            lines.push(std::mem::take(&mut line));
+                            width = Pixels::ZERO;
+                        }
+                        start = end;
+                    }
+                }
+                _ => {
+                    line.extend(word);
+                    width += word_width;
+                }
+            }
             line.extend(space);
-            width += word_width + space_width;
+            width += space_width;
         }
         lines.push(line);
     }
     lines
+}
+
+/// The end of the longest run from `range.start` that fits `room`, at least one grapheme, so an
+/// emoji sequence or a letter with its accent is never split across lines.
+fn longest_fit(
+    text: &str,
+    range: Range<usize>,
+    room: Pixels,
+    pieces_of: &mut impl FnMut(&Range<usize>) -> Vec<Piece>,
+) -> usize {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    let ends: Vec<usize> = text[range.clone()]
+        .grapheme_indices(true)
+        .skip(1)
+        .map(|(offset, _)| range.start + offset)
+        .chain(std::iter::once(range.end))
+        .collect();
+    let fits = |end: usize, pieces_of: &mut dyn FnMut(&Range<usize>) -> Vec<Piece>| {
+        let width: Pixels = pieces_of(&(range.start..end))
+            .iter()
+            .map(|piece| piece.width)
+            .sum();
+        width <= room + px(WRAP_TOLERANCE)
+    };
+    let (mut low, mut high) = (0, ends.len() - 1);
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        if fits(ends[middle], pieces_of) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    ends[low]
 }
 
 fn place(
@@ -926,6 +982,25 @@ mod tests {
         assert_eq!(ranges, vec![0..8, 8..11]);
         assert_eq!(flow.fragments[1].origin.y, px(BASE_HEIGHT));
         assert_eq!(flow.size.height, px(2. * BASE_HEIGHT));
+    }
+
+    #[test]
+    fn a_word_wider_than_the_line_keeps_each_letter_with_its_accent() {
+        // "e" plus a combining acute, three times: 30 px each; a 40 px line could take "e" + accent
+        // + the next "e" if it broke between code points.
+        let text = "e\u{301}e\u{301}e\u{301}";
+        let flow = layout(text, &[segment(0..text.len(), 1., 0.)], Some(40.));
+        let ranges: Vec<_> = flow.fragments.iter().map(|f| f.range.clone()).collect();
+        assert_eq!(ranges, vec![0..3, 3..6, 6..9]);
+    }
+
+    #[test]
+    fn a_word_wider_than_the_line_breaks_between_characters() {
+        let text = "go https://example.com/x";
+        let flow = layout(text, &[segment(0..text.len(), 1., 0.)], Some(100.));
+        let ranges: Vec<_> = flow.fragments.iter().map(|f| f.range.clone()).collect();
+        assert_eq!(ranges, vec![0..3, 3..13, 13..23, 23..24]);
+        assert!(flow.size.width <= px(100.));
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod agents;
 pub mod app_state;
 pub mod backend;
 pub mod banner_image;
+pub mod browser_control;
 pub mod browser_sign_in;
 pub mod caldav_credentials;
 pub mod caldav_sync;
@@ -52,6 +53,7 @@ pub mod outgoing;
 pub mod own_status;
 pub mod pending_rows;
 pub mod people;
+mod personal_sync;
 pub mod post_follow;
 pub mod presence_follow;
 pub mod profile_model;
@@ -79,7 +81,7 @@ pub mod urgent_ack;
 mod warm_chats;
 
 pub use app_base::{
-    APP_NAME, appearance, autostart, avatar_image, channel_files, crash_log, demo_cards,
+    APP_NAME, app_name, appearance, autostart, avatar_image, channel_files, crash_log, demo_cards,
     demo_chart_cards, demo_gifs, demo_input_cards, demo_library, demo_recap, diagnostics,
     downloads, emoticons, format, frame_log, fuzzy, image_clipboard, image_view_math, inline_image,
     presence_link, read_state, recap, regional, remote_image, runtime, schedule_time,

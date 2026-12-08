@@ -91,7 +91,10 @@ pub use announcement::{
     ANNOUNCEMENT_APP_ID, ANNOUNCEMENT_BANNER_TYPE, AnnouncementBanner, BannerBackground,
     TeamsBannerImage, teams_theme,
 };
-pub use avatars::{Avatar, team_avatar_key};
+pub use avatars::{
+    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, chat_picture_key, prepare_group_picture,
+    team_avatar_key,
+};
 pub use call_event::{
     CallEvent, CallPhase, CallType, Recording, call_event, format_duration, parse_duration_seconds,
 };
@@ -197,8 +200,8 @@ pub use stored::{
     PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards, attachments,
     can_delete, can_edit, card_texts, copy_text, files, images, linked_message_spans,
     linked_message_spans_with, mentions, mentions_whole_chat, message_quote, message_spans,
-    quote_html, quotes, reaction_summaries, reactions, readable_text, translated_spans,
-    user_mention_inputs,
+    preview_language, quote_html, quotes, reaction_summaries, reactions, readable_text,
+    translated_spans, user_mention_inputs,
 };
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
 pub use team_admin::{MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH};

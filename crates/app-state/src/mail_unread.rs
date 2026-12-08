@@ -178,7 +178,9 @@ impl AppState {
 
     /// Starts the poll once; each round skips the request while the button is hidden.
     pub(crate) fn start_mail_poll(&mut self, cx: &mut Context<Self>) {
-        if self.mode.demo || self.mail_polling {
+        let work =
+            self.mode.capabilities().context == app_base::account_context::TeamsContext::Work;
+        if self.mode.demo || self.mail_polling || !work {
             return;
         }
         self.mail_polling = true;

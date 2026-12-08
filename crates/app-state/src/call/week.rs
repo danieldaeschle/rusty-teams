@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use chatsvc::{Calendar, CalendarEvent, CalendarSource, ResponseType, ShowAs};
+use chatsvc::{Calendar, CalendarEvent, CalendarSource, EventAttendee, ResponseType, ShowAs};
 use chrono::{Duration, FixedOffset, Local, NaiveDate, Offset, Weekday};
 use gpui_kit::Context;
 
@@ -231,6 +231,7 @@ impl AppState {
             let anchor = dates.get(6).or(dates.last()).copied().unwrap_or(start);
             events.extend(demo_week(week_start(anchor, Weekday::Mon), offset));
             events.extend(self.demo_meetings.iter().cloned());
+            crate::demo::add_organizer_addresses(&mut events);
             events.retain(|event| event.end > from && event.start < to);
             events.sort_by_key(|event| (event.start, event.end));
             self.calendar_week.events = events;
@@ -597,7 +598,40 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
                 ..Default::default()
             }
         })
+        .map(|mut event| {
+            if event.subject == "1:1 Jonas" {
+                with_demo_details(&mut event);
+            }
+            event
+        })
         .collect()
+}
+
+/// One demo meeting with the roster and description a real invite has, for the details view.
+fn with_demo_details(event: &mut CalendarEvent) {
+    let attendee = |name: &str, response: ResponseType, required: bool| EventAttendee {
+        name: name.to_owned(),
+        address: None,
+        response,
+        required,
+    };
+    event.attendees = vec![
+        attendee("Jonas Ortega", ResponseType::Organizer, true),
+        attendee(crate::demo::DEMO_USER_NAME, ResponseType::Accepted, true),
+        attendee("Mara Lindqvist", ResponseType::Accepted, true),
+        attendee("Priya Nair", ResponseType::Accepted, true),
+        attendee("Lea Schneider", ResponseType::NotResponded, true),
+        attendee("Lena Brandt", ResponseType::NotResponded, false),
+    ];
+    event.location = Some("Microsoft Teams meeting".to_owned());
+    event.body_html = Some(
+        "<p>Release 42 follow-up and the hiring plan.</p>\
+         <p>________________________________________________________________________________</p>\
+         <p><b>Microsoft Teams meeting</b></p>\
+         <p><span style=\"font-size:24px\">Join: <a href=\"https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo\">https://teams.microsoft.com/meet/1234567890123?p=demoDemoDemoDemoDemoDemoDemoDemo</a></span></p>\
+         <p>Meeting ID: 123 456 789 0<br>Passcode: demo</p>"
+            .to_owned(),
+    );
 }
 
 #[cfg(test)]

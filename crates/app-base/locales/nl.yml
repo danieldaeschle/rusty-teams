@@ -1,0 +1,794 @@
+_version: 1
+meta:
+  native_name: Nederlands
+common:
+  cancel: Annuleren
+  save: Opslaan
+  close: Sluiten
+  delete: Verwijderen
+  ok: OK
+  add: Toevoegen
+  remove: Verwijderen
+  join: Deelnemen
+  leave: Verlaten
+  retry: Opnieuw proberen
+  invite: Uitnodigen
+  admit: Toelaten
+  deny: Weigeren
+  stop: Stoppen
+  resume: Hervatten
+  done: Gereed
+  send: Verzenden
+  sending: Bezig met verzenden...
+  you: Jij
+  create: Maken
+  attach: Bijvoegen
+  chat: Chat
+  call: Gesprek
+  settings: Instellingen
+  open: Openen
+  quit: Afsluiten
+notice:
+  generic_detail: "Er is iets misgegaan: %{detail}"
+  refused_org_no_sign_in: "%{name} vraagt een aanmelding die Rusty Teams hier nog niet kan tonen, daarom is je thuisorganisatie geopend"
+  refused_org: "Aanmelden bij %{name} is niet afgerond, daarom is je thuisorganisatie geopend. Schakel opnieuw naar %{name} om het nog eens te proberen."
+settings:
+  search:
+    no_results: Geen instellingen gevonden
+  nav:
+    general: Algemeen
+    notifications: Meldingen en activiteit
+    appearance: Uiterlijk en toegankelijkheid
+    chats: Chats en kanalen
+    calls: Gesprekken
+    calendar: Agenda
+    calendar_accounts: Agenda-accounts
+    devices: Apparaten
+    agents: Agents
+    mcp: MCP
+    help: Help
+    about: Info
+  help:
+    caption_client: CLIENT
+    caption_paths: PADEN
+    caption_packages: ONDERSTEUNINGSPAKKETTEN
+    caption_actions: ONDERSTEUNING
+    packages_empty: Nog geen ondersteuningspakketten
+    copy_path_tooltip: Pad kopiëren
+    preview_truncated: De eerste 256 KB worden getoond
+    preview_binary: Dit bestand is geen platte tekst en kan hier niet worden bekeken.
+    preview_error: Dit bestand kon niet worden gelezen.
+    version: Versie
+    platform: Platform
+    locale: Taal en tijdzone
+    signed_in: Aangemeld
+    "yes": Ja
+    "no": Nee
+    debug_logging: Foutopsporingslogboek
+    debug_logging_on_detail: Schrijft uitgebreide logboeken naar diagnostics.log. Zet dit uit als je klaar bent
+    debug_logging_off_detail: Standaard uit. Schakel dit in voordat je een fout reproduceert
+    clear_logs: Logboeken wissen
+    clear_logs_detail: Verwijdert diagnostiek, crashlogboeken en gespreksdumps op deze computer
+    clear_logs_button: Wissen
+    logs_path: Hoofdmap van logboeken
+    bundles_path: Ondersteuningspakketten
+    detail: Maak een lokaal ondersteuningspakket, open daarna een GitHub-issue bij de bronrepository en voeg de bestanden toe. Er wordt niets automatisch geüpload.
+    create_bundle: Ondersteuningspakket
+    create_bundle_detail: Opgeschoonde diagnostiek en recente gespreksrapporten op deze computer
+    create_bundle_button: Maken
+    open_issue: GitHub-issue
+    open_issue_detail: Opent danieldaeschle/rusty-teams met een vooraf ingevuld concept
+    open_issue_button: Openen
+    copy_summary: Clientoverzicht
+    copy_summary_detail: Kopieer hetzelfde Engelse blok dat in de issue wordt gebruikt
+    copy_button: Kopiëren
+    open_logs: Logboekmap
+    open_logs_detail: diagnostics.log en gespreksdumps
+  caption:
+    system: SYSTEEM
+    browser: BROWSER
+    compose_box: OPSTELVAK
+    translation: VERTALING
+    language: TAAL
+    regional_format: REGIONALE NOTATIE
+    theme: THEMA
+    app_icon: APP-PICTOGRAM
+    appearance_and_sound: UITERLIJK EN GELUID
+    sound: GELUID
+  calendar:
+    section_google: GOOGLE
+    section_caldav: CALDAV
+    section_ics: ICS-ABONNEMENTEN
+    section_home: THUISAGENDA
+    section_write: OOK SCHRIJVEN NAAR
+    google_title: Google Agenda
+    google_client_status_title: OAuth-client
+    google_client_status_own: Je eigen client
+    google_client_status_builtin: Ingebouwde client, of TEAMS_GOOGLE_CLIENT_ID indien ingesteld
+    google_client_status_missing: Nog geen client. Sla er hier een op, of gebruik een versie die er een bevat.
+    google_client_id: Client-ID
+    google_client_secret: Clientgeheim
+    google_client_secret_kept: Er is een geheim opgeslagen. Laat dit leeg om het te behouden.
+    google_client_save: Opslaan
+    google_client_reset: Ingebouwde client gebruiken
+    google_client_saved: Opgeslagen. Google verbinden gebruikt deze client.
+    google_client_saved_reconnect: Opgeslagen. Verbind Google opnieuw. Bestaande tokens horen bij de vorige client.
+    google_client_cleared: Gewist. Verbinden gebruikt weer de ingebouwde client.
+    google_client_cleared_reconnect: Gewist. Verbind Google opnieuw. Bestaande tokens horen bij de vorige client.
+    google_client_secret_required: Voer het clientgeheim in. Een opgeslagen geheim mag leeg blijven.
+    google_client_save_failed: De Google-client kon niet worden opgeslagen.
+    google_client_guide_1: "1. Open https://console.cloud.google.com/ en kies een project."
+    google_client_guide_2: "2. Schakel de Google Calendar API in."
+    google_client_guide_3: "3. Google Auth Platform (OAuth-toestemmingsscherm): External. Voeg de scopes calendar en userinfo.email toe. Voeg onder Audience je Google-account toe als testgebruiker, of publiceer de app."
+    google_client_guide_4: "4. Clients en daarna Create client (oudere consoles: Credentials, OAuth client ID), toepassingstype Desktop. Stel geen redirect-URI in. De app gebruikt http://127.0.0.1 op een vrije poort."
+    google_client_guide_5: "5. Plak hier de client-ID en het clientgeheim, sla op en kies Google verbinden."
+    caldav_title: CalDAV-agenda
+    caldav_url: Server-URL
+    caldav_username: Gebruikersnaam
+    caldav_password: App-wachtwoord
+    caldav_connect: CalDAV verbinden
+    caldav_hint: Gebruik een app-wachtwoord. Sjablonen vullen een gebruikelijke URL in voor Nextcloud, Fastmail of iCloud.
+    caldav_template_nextcloud: Nextcloud
+    caldav_template_fastmail: Fastmail
+    caldav_template_icloud: iCloud
+    caldav_connected: CalDAV-account verbonden
+    caldav_connect_failed: Verbinden met CalDAV is mislukt
+    caldav_readonly: Alleen-lezen
+    ics_title: ICS-abonnement
+    ics_url: ICS-URL
+    ics_name: Weergavenaam
+    ics_connect: Abonnement toevoegen
+    ics_hint: Alleen-lezen. Voor feestdagen of gedeelde agendakoppelingen (inclusief Proton-deellinks).
+    ics_connected: ICS-abonnement toegevoegd
+    ics_connect_failed: ICS-abonnement is mislukt
+    connect_button: Google verbinden
+    connect_hint: Opent een browser om aan te melden. Als Google zegt dat de app niet is geverifieerd, kies je Geavanceerd en daarna doorgaan.
+    finish_in_browser: Rond het aanmelden af in je browser.
+    open_browser_again: Browser opnieuw openen
+    copy_link: Koppeling kopiëren
+    connected_detail: Verbonden accounts staan hieronder. Verbinding verbreken verwijdert de tokens van dit apparaat.
+    google_account: Google-account
+    disconnect: Verbinding verbreken
+    primary: Primaire agenda
+    show_in_grid: Tonen in het agendaraster
+    also_write_to: "Nieuwe vergaderingen ook naar %{name} schrijven"
+    outlook_mailbox: Outlook (Microsoft-postvak)
+    dual_write_when_google_home: Ook schrijven als thuis niet Outlook is
+    outlook_home_detail: Standaard als er geen andere thuisagenda is gekozen
+    no_extra_targets: Geen extra schrijfdoelen
+    connect_then_dual_write: Verbind een ander account en schakel daarna dubbel schrijven in bij een agenda hierboven.
+    section_view: WEERGAVE
+    default_view: Standaardweergave
+    default_view_detail: De weergave waarin de agenda opent
+    last_used: Laatst gebruikt
+    work_days: Werkdagen
+    work_hours: Werktijden
+    mailbox_detail: Opgeslagen in je Outlook-postvak, net als in Teams en Outlook
+    work_start: Begin
+    work_end: Einde
+    time_scale: Tijdschaal
+    time_scale_detail: Hoogte van een rasterrij
+    minutes: "%{count} minuten"
+    weekend: Werkweek op een niet-werkdag
+    weekend_detail: Wat Vandaag toont in Werkweek als vandaag geen werkdag is
+    weekend_next: Volgende week tonen
+    weekend_this: Deze week tonen
+    work_hours_not_saved: De werktijden zijn niet in je postvak opgeslagen.
+    connect_in_settings: Verbind Google in Instellingen › Agenda
+    google_label: Google
+    not_in_build: Google Agenda zit niet in deze versie.
+    sign_in_start_failed: Google-aanmelding kon niet worden gestart.
+    sign_in_cancelled: Google-aanmelding is geannuleerd.
+    connected: "Google Agenda verbonden (%{email})."
+    picker_connect_hint: Verbind Google in Instellingen › Agenda
+  general:
+    auto_start: Teams automatisch starten
+    open_in_background: Toepassing op de achtergrond openen
+    show_in_tray: Pictogram in het systeemvak tonen
+    show_in_tray_detail: In de menubalk van macOS of in het systeemvak. Zonder pictogram sluit je de app als je het venster sluit
+    close_to_tray: Bij sluiten de toepassing actief houden
+    close_to_tray_detail: De X in de titelbalk verbergt het venster in het systeemvak
+    confirm_quit_in_call: Vragen voordat je afsluit tijdens een gesprek
+    confirm_quit_in_call_detail: Vraagt voordat Afsluiten of het sluiten van het venster een lopend gesprek beëindigt
+    confirm_quit_in_call_detail_macos: Vraagt voordat ⌘Q, Stop in de menubalk of het sluiten van het venster een lopend gesprek beëindigt
+    sign_in_browser: Browser voor de Teams-sessie
+    sign_in_browser_detail: Teams draait in een eigen profiel van deze browser, verborgen na het aanmelden. Automatisch gebruikt je standaardbrowser als die op Chromium of Firefox is gebaseerd. Wijzigen start de app opnieuw.
+    sign_in_browser_automatic: Automatisch
+    external_browser: Koppelingen en Google-aanmelding openen met
+    external_browser_detail: Wijzigt de browser van de Teams-sessie niet.
+    external_browser_system: Systeemstandaard
+    up_arrow: Gedrag van de pijl-omhoogtoets in het opstelvak
+    up_arrow_detail: Kies wat er gebeurt als je Pijl-omhoog indrukt aan het begin van het opstelvak.
+    translation_not_loaded: Vertaalinstellingen zijn nog niet geladen
+    translation_title: Vertaling
+    translate_into: Berichten naar deze taal vertalen
+    behavior_title: Wat te doen met berichten in andere talen
+    behavior_ask: Vragen voordat er vertaald wordt
+    behavior_auto: Alle berichten automatisch vertalen
+    behavior_never: Nooit vertalen
+    never_translate: Berichten in deze talen nooit vertalen
+  notifications:
+    flash_taskbar: Taakbalk laten knipperen bij meldingen
+    flash_taskbar_detail: Bij nieuwe berichten, tot je het venster opent
+    play_sounds: Geluiden afspelen bij meldingen
+    urgent_sounds: Geluiden afspelen bij urgente meldingen en prioriteitscontacten
+    call_sounds: Geluiden afspelen bij inkomende gesprekken, verzoeken om deel te nemen en meldingen dat een vergadering begint
+    busy_sounds: Geluiden afspelen wanneer ik bezet ben of in een vergadering zit
+    hide_in_calls: Meldingen verbergen tijdens gesprekken en vergaderingen
+    hide_in_calls_detail: Geen berichtmeldingen terwijl een gesprek actief is
+    position: Positie op het scherm
+    position_detail: Hoek van het hoofdscherm
+    test: Testmelding
+    test_detail: Toont een melding met de instellingen hierboven
+    send_test: Testmelding verzenden
+    notification_sound: Meldingsgeluid
+    urgent_sound: Urgent geluid
+    chat_messages: Meldingen voor chatberichten
+    meeting_chats: Meldingen voor vergaderingschat
+    likes_reactions: Vind-ik-leuks en reacties
+    teams_channels: Teams en kanalen
+    show_preview: Berichtvoorbeeld tonen
+  appearance:
+    color_scheme: Kleurenschema
+    color_scheme_detail: De kleuren voor Rusty Teams
+    theme: Thema
+    theme_detail: Het thema voor Teams
+    theme_follow_os: Thema van het besturingssysteem volgen
+    theme_light: Licht
+    theme_dark: Donker
+    theme_high_contrast: Hoog contrast
+    app_icon: App-pictogram
+    app_icon_detail_windows: Zichtbaar in de titelbalk, de taakbalk en het systeemvak. Vastgemaakte snelkoppelingen houden het pictogram van het .exe-bestand
+    app_icon_detail: Zichtbaar in de titelbalk, de taakbalk en het systeemvak
+    language:
+      title: Taal
+      detail: Taal voor Rusty Teams en de besturingselementen
+      follow_system: Systeem volgen
+    region:
+      title: Regio
+      detail: Datum- en getalnotatie, ook als de app-taal anders is
+      follow_system: "Systeem volgen (%{region})"
+    clock:
+      title: Tijdnotatie
+      detail: Tijden in chats, agenda en meldingen
+      auto: "Automatisch (%{example})"
+      hours_24: "24 uur (%{example})"
+      hours_12: "12 uur (%{example})"
+    first_day:
+      title: Eerste dag van de week
+      detail: Kalenderweken, maanden en datumkiezers beginnen op deze dag
+      auto: "Automatisch (%{day})"
+  chats:
+    density: Berichtdichtheid
+    read_receipts: Leesbevestigingen
+    message_actions: Berichtacties tonen bij rechtsklikken
+    muted_section: Gedempte items in een eigen sectie tonen
+    enter_to: Als je een bericht schrijft, druk op Enter om
+    markdown: Berichten opmaken met Markdown
+    markdown_detail: Gebruik Markdown om de structuur en het uiterlijk van berichten te bepalen. De opmaak geldt zodra je het bericht verzendt. Als dit aan staat, is het menu met opmaakopties niet zichtbaar.
+  calls:
+    ringtones: Beltonen
+rail:
+  activity: Activiteit
+  chat: Chat
+  teams: Teams
+  calendar: Agenda
+  calls: Gesprekken
+  agents: Agents
+  shortcut_activity: Activiteit openen
+  shortcut_chats: Chats tonen
+  shortcut_channels: Kanalen tonen
+  shortcut_calendar: Agenda openen
+  shortcut_calls: Gesprekken tonen
+  shortcut_agents: Agents openen
+app_menu:
+  about: "Over %{app}"
+  settings: Instellingen…
+  services: Services
+  hide: "Verberg %{app}"
+  hide_others: Andere verbergen
+  show_main_window: Hoofdvenster tonen
+  show_all: Alles tonen
+  quit: "Stop %{app}"
+  undo: Ongedaan maken
+  redo: Opnieuw
+  cut: Knippen
+  copy: Kopiëren
+  paste: Plakken
+  select_all: Alles selecteren
+  minimize: Minimaliseren
+  zoom: Zoom
+  paste_and_match_style: Plakken en stijl aanpassen
+  delete: Verwijderen
+  actual_size: Werkelijke grootte
+  zoom_in: Inzoomen
+  zoom_out: Uitzoomen
+  full_screen: Schermvullende weergave
+  close: Sluiten
+  bring_all_to_front: Alles naar voren brengen
+  help: "Help voor %{app}"
+  collect_support_files: Ondersteuningsbestanden verzamelen
+  check_for_updates: Controleren op updates…
+quit:
+  title: "%{app} afsluiten?"
+  body: Je zit nog in een gesprek. Afsluiten hangt op.
+  always_ask: Altijd vragen voordat je afsluit
+  hang_up_and_quit: Ophangen en afsluiten
+tray:
+  open: Openen
+  quit: Afsluiten
+  do_not_disturb: Niet storen
+  notifications: Meldingen
+  mute_sound: Geluid dempen
+notify:
+  mark_read: Markeren als gelezen
+  reply: Beantwoorden
+  decline: Weigeren
+  accept: Accepteren
+  audio: Audio
+  video: Video
+  join: Deelnemen
+  snooze: Sluimeren
+install:
+  title: Rusty Teams installeren?
+  body: "Rusty Teams in %{folder} plaatsen en aan het toepassingsmenu toevoegen?"
+  move: Installeren
+  not_now: Niet nu
+  dont_ask: Niet opnieuw vragen
+  failed: "Installeren is mislukt: %{detail}"
+  removed: Verwijderd uit het toepassingsmenu
+  remove_failed: "Verwijderen is mislukt: %{detail}"
+  menu_title: Toepassingsmenu
+  installed_detail: "Geïnstalleerd in %{folder}"
+  other_copy_detail: "Er is een andere versie geïnstalleerd in %{folder}"
+  not_installed_detail: Niet geïnstalleerd. Installeren zet Rusty Teams in het toepassingsmenu
+  replace: Vervangen door deze versie
+  remove: Verwijderen
+  ask_on_start: Vragen om te installeren bij het starten
+  updates_title: Updates
+  updates_detail: "%{version}. Een geïnstalleerde kopie werkt zichzelf bij. Andere kopieën openen de versiepagina"
+  updates_detail_dev: "%{version}. Deze versie zoekt niet naar updates"
+  updates_dev_build: Deze versie zoekt niet naar updates
+  check_now: Nu controleren
+  update_checking: Controleren op updates...
+  auto_updates: Updates
+  auto_updates_detail: Zoekt naar nieuwe versies. Een geïnstalleerde kopie werkt zichzelf bij; andere kopieën openen de versiepagina
+  update_available_title: Update beschikbaar
+  update_available_body: "Rusty Teams %{version} is beschikbaar. Jij hebt %{current}."
+  update_now: Bijwerken
+  update_downloading: "%{version} downloaden... %{percent}%"
+  hide: Verbergen
+  update_ready_title: Update gereed
+  update_ready_body: "%{version} is gedownload. Start Rusty Teams opnieuw om de update te voltooien."
+  later: Later
+  restart_now: Nu opnieuw starten
+  open_release: Versie openen
+  up_to_date: Rusty Teams is bijgewerkt
+  update_failed: "Controleren op updates is mislukt: %{detail}"
+calls:
+  notice:
+    not_connected: Nog niet verbonden met Teams
+    read_only: Gesprekken staan uit in de alleen-lezenmodus
+    not_callable: Dit chatgesprek kan niet worden gebeld
+    meeting_unavailable: Aan deze vergadering kan niet worden deelgenomen
+    answer_failed: Het gesprek kon niet worden beantwoord
+    consult_ended: Het overleg is beëindigd
+    response_failed: Je reactie kon niet worden verzonden
+    delete_failed: De vergadering kon niet worden verwijderd
+    delete_read_only: Vergaderingen kunnen niet worden verwijderd in de alleen-lezenmodus.
+    no_meeting_chat: De chat van deze vergadering is niet beschikbaar
+    invite_failed: Die persoon kon niet worden toegevoegd
+    no_peer: Dit gesprek kan niet worden uitgebreid
+    missed: Gemist gesprek
+    not_found: Die vergadering is niet gevonden
+    meet_now_failed: De vergadering kon niet worden gestart
+    consent_first: Accepteer eerst de opnamekennisgeving
+    on_hold: Hervat eerst het gesprek
+    change_running: Er loopt nog een andere wijziging, probeer het zo opnieuw
+    video_failed: Video kon niet starten, het gesprek blijft alleen audio
+    share_queued: Delen begint zo
+    share_refused: De andere kant heeft het scherm delen niet geaccepteerd
+    portal_unavailable: Scherm delen heeft een bureaubladportaal nodig op dit systeem
+    share_source_gone: De gedeelde bron is niet meer beschikbaar
+    files_later: Bestanden kunnen worden toegevoegd zodra de chat bestaat.
+    calendar_load_failed: Je agenda kon niet worden geladen.
+    no_calls: Nog geen gesprekken
+    video_starts_once_connected: Video start zodra het gesprek is verbonden
+    call_transferred: Gesprek doorverbonden
+    transfer_failed: De doorverbinding is niet gelukt
+    recording_join_failed: De opnameservice kon niet deelnemen
+    echo_test_failed: Het testgesprek kon niet worden gestart
+    captions_join_failed: De ondertitelservice kon niet deelnemen
+    caption_language_failed: De gesproken taal kon niet worden gewijzigd
+    camera_start: "Camera kon niet starten: %{detail}"
+    camera_restart: "Camera kon niet opnieuw starten: %{detail}"
+    sharing_start: "Delen kon niet starten: %{detail}"
+    raise_hand_failed: Je hand kon niet worden opgestoken
+    lower_hand_failed: Je hand kon niet worden neergehaald
+    lower_that_hand_failed: Die hand kon niet worden neergehaald
+    lower_all_hands_failed: Niet alle handen konden worden neergehaald
+    confirm_recording_failed: De opnamekennisgeving kon niet worden bevestigd
+    hold_failed: Het gesprek kon niet in de wacht worden gezet
+    resume_failed: Het gesprek kon niet worden hervat
+    transfer_not_allowed: Dit gesprek kan niet worden doorverbonden
+    transfer_call_failed: Het gesprek kon niet worden doorverbonden
+    transferring: "Doorverbinden naar %{detail}..."
+    whiteboards_meetings_only: Whiteboards horen bij vergaderingen
+    whiteboard_open_failed: Het whiteboard kon niet worden geopend
+    reaction_failed: De reactie kon niet worden verzonden
+    recording_not_started: De opname is niet gestart
+    recording_start_failed: De opname kon niet worden gestart
+    captions_start_failed: Ondertiteling kon niet worden gestart
+    hold_change_failed: De wachtstand is niet doorgekomen
+    recording_stop_failed: De opname kon niet worden gestopt
+    background_image_failed: Die achtergrondafbeelding kon niet worden gebruikt
+    camera_stopped: "Camera gestopt: %{detail}"
+    screen_share_stopped: "Scherm delen gestopt: %{detail}"
+    admit_failed: Die persoon kon niet worden toegelaten
+    admit_all_failed: Niet iedereen kon worden toegelaten
+    deny_failed: Die persoon kon niet worden geweigerd
+    remove_participant_failed: Die persoon kon niet worden verwijderd
+    mute_participant_failed: Die persoon kon niet worden gedempt
+    mute_all_failed: Niet iedereen kon worden gedempt
+    meeting_lock_failed: Het vergrendelen van de vergadering kon niet worden gewijzigd
+    change_role_failed: Die rol kon niet worden gewijzigd
+    mic_setting_failed: Die microfooninstelling kon niet worden gewijzigd
+    camera_setting_failed: Die camera-instelling kon niet worden gewijzigd
+    attendee_settings_failed: De instellingen voor deelnemers konden niet worden gewijzigd
+    invite_person_failed: Die persoon kon niet worden uitgenodigd
+    spotlight_failed: Die persoon kon niet worden uitgelicht
+    stop_spotlight_failed: Uitlichten kon niet worden gestopt
+  page:
+    title: Gesprekken
+    history: Geschiedenis
+    speed_dial: Snelkiezen
+    speed_dial_empty: Voeg personen toe aan snelkiezen voor snelle toegang.
+    speed_dial_add: Toevoegen aan snelkiezen
+    pick_one: Kies één persoon om te bellen
+  chrome:
+    video_call: Videogesprek
+    audio_call: Audiogesprek
+    call_options: Gespreksopties
+    meet_now: Nu vergaderen
+    stop_sharing: Stoppen met delen
+    raise_hand: Hand opsteken
+    lower_hand: Hand neerhalen
+    lower_all_hands: Alle handen neerhalen
+    end_meeting_for_all: Vergadering voor iedereen beëindigen
+    open_chat: Chat openen
+    close_chat: Chat sluiten
+    share_entire_screen: Heel scherm delen
+    share_screen_n: "Scherm %{n} delen"
+    share_window: Een venster delen
+    share_window_ellipsis: Een venster delen...
+    computer_sound_on: Computergeluid aan
+    computer_sound_off: Computergeluid uit
+    sharing_label: "Je deelt: %{label}"
+    no_microphone: Geen microfoon gevonden
+    audio_off_meeting: Audio staat uit voor deze vergadering
+    no_camera: Geen camera gevonden
+    sharing_when_connected: Delen begint zodra het gesprek is verbonden
+    no_windows: Geen vensters gevonden
+    lobby_waiting: Wachten in de lobby...
+    include_computer_sound: Computergeluid opnemen
+    optimize_motion: Optimaliseren voor beweging
+    show_me_over_content: Mij boven mijn inhoud tonen
+    camera_on_first: Zet eerst je camera aan
+    noise_suppression: Ruisonderdrukking
+    music_mode: Muziekmodus
+    push_to_talk: "Niet gedempt: laat Ctrl+Spatie los om te dempen"
+    hand_raised: Hand opgestoken
+    hand_position: "Hand %{position}"
+    reconnecting: Opnieuw verbinden...
+    microphone: Microfoon
+    speaker: Luidspreker
+    return_main: Terug naar de hoofdvergadering
+    breakout_room: Deelsessie
+    on_hold: In de wacht
+    you_on_hold: Je staat in de wacht
+    open_in_browser: Openen in browser
+    recording_notice: Deze vergadering wordt opgenomen
+    recording_accept_hint: Je microfoon en camera blijven uit tot je accepteert.
+    transfer: Doorverbinden
+    resume_person: "%{name} hervatten"
+    video_quality: Videokwaliteit
+    auto: Auto
+    effects: Effecten
+    mirror_video: Mijn video spiegelen
+    auto_framing: Automatisch kadreren
+    adjust_brightness: Helderheid aanpassen
+    soft_focus: Zachte focus
+    background: Achtergrond
+    background_none: Geen
+    background_blur: Vervagen
+    add_image: Afbeelding toevoegen...
+  prejoin:
+    camera_off: Je camera staat uit
+    default_device: Standaardapparaat
+    starting_camera: Camera starten...
+    camera_failed: "Camera kon niet starten: %{detail}"
+    background: Achtergrond
+    camera: Camera
+    microphone: Microfoon
+    speaker: Luidspreker
+    join_now: Nu deelnemen
+    choose_av: Kies je video- en audio-instellingen en neem dan deel
+  join_dialog:
+    title: Deelnemen met een vergadering-id
+    meeting_id: Vergadering-id
+    passcode: Toegangscode
+    passcode_placeholder: Toegangscode (als de uitnodiging er een heeft)
+  meeting:
+    new_title: Nieuwe vergadering
+    title_label: Titel
+    title_placeholder: Een titel toevoegen
+    people: Personen
+    date: Datum
+    start: Begin
+    end: Einde
+    repeat: Herhalen
+    details: Details
+    details_placeholder: Details toevoegen
+    teams_link_added: De koppeling naar de Teams-vergadering is toegevoegd
+calendar:
+  peek:
+    all_day: Hele dag
+    teams_meeting: Microsoft Teams-vergadering
+    google_meet: Google Meet
+    series: Reeks
+    accepted: Geaccepteerd
+    declined: Geweigerd
+    tentative: Voorlopig
+    no_response: Niet gereageerd
+    email_organizer: E-mail naar organisator
+    message_placeholder: Een bericht toevoegen (optioneel)
+    accept: Accepteren
+    decline: Weigeren
+    tentative_action: Voorlopig
+    this_occurrence: Deze gebeurtenis
+    entire_series: Hele reeks
+    join_link: Deelnamekoppeling
+    tracking: Opvolging
+    organizer: Organisator
+    required: Vereist
+    optional: Optioneel
+    attendees_unknown: De deelnemerslijst is niet beschikbaar.
+    when_starts: Wanneer de gebeurtenis begint
+    minute_before: "%{count} minuut van tevoren"
+    minutes_before: "%{count} minuten van tevoren"
+    hour_before: "%{count} uur van tevoren"
+    hours_before: "%{count} uur van tevoren"
+    day_before: "%{count} dag van tevoren"
+    days_before: "%{count} dagen van tevoren"
+    view_source: Bron bekijken
+    open_in_google: Openen in Google Agenda
+    email_guests: E-mail naar genodigden
+    canceled_prefix: "Geannuleerd: "
+    no_title: (Geen titel)
+  view:
+    title: Agenda
+    today: Vandaag
+    span_day: Dag
+    span_work_week: Werkweek
+    span_week: Week
+    span_month: Maand
+    previous_day: Naar de vorige dag
+    previous_week: Naar de vorige week
+    previous_month: Naar de vorige maand
+    next_day: Naar de volgende dag
+    next_week: Naar de volgende week
+    next_month: Naar de volgende maand
+    join_with_id: Deelnemen met een id
+    meet_now: Nu vergaderen
+    new_meeting: Nieuwe vergadering
+    toggle_pane: De agendalijst tonen of verbergen
+    loading: Laden…
+    source_failed: "%{source} kon niet worden geladen."
+    more: "+%{count} meer"
+    copy_join_info: Deelnamegegevens kopiëren
+    chat_with_participants: Chatten met deelnemers
+    previous_month_short: Vorige maand
+    next_month_short: Volgende maand
+    add_calendar: Agenda toevoegen
+    my_calendars: "Mijn agenda's"
+    show_all: Alles tonen
+    show_fewer: Minder tonen
+    series: Reeks
+  weekday:
+    mon: Maandag
+    tue: Dinsdag
+    wed: Woensdag
+    thu: Donderdag
+    fri: Vrijdag
+    sat: Zaterdag
+    sun: Zondag
+  weekday_short:
+    mon: Ma
+    tue: Di
+    wed: Wo
+    thu: Do
+    fri: Vr
+    sat: Za
+    sun: Zo
+  month:
+    m01: Januari
+    m02: Februari
+    m03: Maart
+    m04: April
+    m05: Mei
+    m06: Juni
+    m07: Juli
+    m08: Augustus
+    m09: September
+    m10: Oktober
+    m11: November
+    m12: December
+agents:
+  start:
+    new_session: Nieuwe sessie
+    recent_sessions: Recente sessies
+    other_sessions: Andere sessies
+    recent: Recent
+    browse: Bladeren...
+    session: Sessie
+    working_dir: Werkmap
+    message_to_session: Bericht aan de sessie
+    extra_instructions: Extra instructies (optioneel)
+    show_prompt: Prompt tonen
+    send: Verzenden
+    allow_and_start: Toestaan en starten
+    start: Starten
+    message_placeholder: Typ het bericht dat je wilt verzenden
+    chat_invisible: Agents kunnen deze chat nog niet zien.
+  settings:
+    note: Agents krijgen het bericht, de afzender en maximaal 20 eerdere berichten. Er gaat niets naar Teams zonder jou.
+    on_this_computer: OP DEZE COMPUTER
+    scan_again: Opnieuw zoeken
+    no_cli_found: Er wacht geen Claude-, Copilot-, Codex-, Cursor- of Antigravity-CLI om te worden toegevoegd.
+    agents_header: AGENTS
+    actions_header: ACTIES, IN DEZE VOLGORDE IN HET MENU
+    write_with: Schrijven met
+    rewrite_hint: Herschrijft in het opstelvak en in het chatassistent-eiland. Microsoft Copilot heeft de licentie nodig.
+    answer_with: "Beantwoorden met %{name}"
+    new_action: Nieuwe actie
+    custom_agent: Aangepaste agent
+    unknown_agent: Onbekende agent
+auth:
+  sign_in: Aanmelden
+  splash:
+    starting: Rusty Teams starten
+    signing_in: Bezig met aanmelden
+    opening_browser: Browser openen om aan te melden…
+    awaiting_browser: Meld je aan bij Teams in het browservenster dat is geopend
+    finishing: Aanmelden afronden…
+    browser_failed: Er kon geen browser worden geopend om aan te melden (Chrome, Edge, Brave, Helium, Firefox, Zen)
+    browser_still_loading_hint: Het Teams-logo in de browser betekent dat de aanmeldpagina nog laadt
+    first_start_hint: De eerste start kan eenmalig iets langer duren
+    loading_chats: Je chats laden
+    syncing: Nieuwe berichten synchroniseren
+    opening: "%{title} openen"
+    cannot_reach: Teams is niet bereikbaar, opnieuw proberen
+    personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
+  banner:
+    connecting: Verbinden...
+    reconnecting: Opnieuw verbinden...
+    offline: Er is iets misgegaan bij het verbinden met Teams. Verbind opnieuw om het gesprek voort te zetten.
+    sign_in: Aanmelden is vereist. Meld je aan bij Teams in het browservenster dat is geopend.
+    back_to_org: "Terug naar %{name}"
+    personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
+    live_unavailable: Live-updates niet beschikbaar
+    last_synced: "Laatst gesynchroniseerd %{time}"
+shell:
+  settings_and_more: Instellingen en meer
+status_menu:
+  guest_org: "%{name} (Gast)"
+  view_account: Account bekijken
+  set_status_message: Statusbericht instellen
+  resume_notifications: Meldingen hervatten
+  chat_list: Chatlijst
+  translation: Vertaling
+  notification_settings: Meldingsinstellingen
+  test_call: Een testgesprek voeren
+  simulate_incoming: Inkomend gesprek simuleren
+  duration: Duur
+  reset_status: Status opnieuw instellen
+  work_location_today: Werklocatie voor vandaag instellen
+  office: Kantoor
+  remote: Op afstand
+  clear_work_location: Werklocatie wissen
+sidebar:
+  pinned: Vastgemaakt
+  quick_views: Snelle weergaven
+  teams: Teams
+  proposal_from: "Voorstel van %{agent}"
+  show_message_previews: Berichtvoorbeelden tonen
+  mark_all_read: Alles markeren als gelezen
+  collapse_all: Alle secties samenvouwen
+  hidden_teams: Verborgen teams
+  see_all_channels: Alle kanalen zien
+  see_fewer_channels: Minder kanalen zien
+  loading_older: Oudere chats laden
+  new_chat: Nieuwe chat
+  new_chat_shortcut: Nieuwe chat (Ctrl+N)
+  more_options: Meer opties
+  draft: Concept
+  draft_prefix: "Concept:"
+  not_sent: Niet verzonden
+  see_more: "Meer weergeven (%{count})"
+  see_less: Minder weergeven
+  new_section: Nieuwe sectie
+  rename_section: Sectie hernoemen
+  move_up: Omhoog verplaatsen
+  move_down: Omlaag verplaatsen
+  delete_section: Sectie verwijderen
+  delete_section_title: "Sectie «%{name}» verwijderen?"
+  delete_section_detail: Chats erin gaan terug naar Chats.
+  new_channel: Nieuw kanaal
+  new_message: Nieuw bericht
+  new_items: Nieuwe items
+  notifications: Meldingen
+  notify_banner_activity: Banner en activiteit
+  notify_activity_only: Alleen activiteit
+  notify_off: Uit
+  include_thread_replies: Threadantwoorden opnemen
+  filter:
+    placeholder: Filteren op persoon of chatnaam
+    channel_placeholder: Filteren op kanaalnaam
+    no_matches: We hebben geen overeenkomsten gevonden.
+    clear: Filters wissen
+    clear_text: Filtertekst wissen
+    show_box: Filtertekstvak tonen
+    close_box: Filtertekstvak sluiten
+    show_shortcut: "%{label} (Ctrl+Shift+F)"
+    unread: Ongelezen
+  pill:
+    unread: Ongelezen
+    mentions: "@Vermeldingen"
+    chats: Chats
+    meetings: Vergaderingschats
+    muted: Gedempt
+  quick_view:
+    mentions: Vermeldingen
+    drafts: Concepten
+    saved: Opgeslagen
+    mentions_empty: "Nog geen vermeldingen. Als iemand je @vermeldt, verschijnt dat hier."
+    drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
+    saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
+shortcuts:
+  title: Sneltoetsen
+  group:
+    general: Algemeen
+    navigation: Navigatie
+    composer: Berichten en opstelvak
+    calls: Gesprekken
+regional:
+  today: Vandaag
+  yesterday: Gisteren
+  tomorrow: Morgen
+  today_clock: "vandaag %{clock}"
+  today_at: "vandaag om %{clock}"
+  yesterday_at: "gisteren om %{clock}"
+  date_at: "%{date} om %{clock}"
+  until: "tot %{time}"
+  region:
+    at: Oostenrijk
+    au: Australië
+    br: Brazilië
+    ca: Canada
+    ch: Zwitserland
+    cz: Tsjechië
+    de: Duitsland
+    dk: Denemarken
+    es: Spanje
+    fi: Finland
+    fr: Frankrijk
+    gb: Verenigd Koninkrijk
+    ie: Ierland
+    in: India
+    it: Italië
+    jp: Japan
+    nl: Nederland
+    "no": Noorwegen
+    pl: Polen
+    se: Zweden
+    us: Verenigde Staten

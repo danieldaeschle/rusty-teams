@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use app_base::account_context::TeamsContext;
 use calling::EngineEvent;
 use chatsvc::{
     Calendar, CalendarEvent, EventKind, MessageEvent, Pins, Realtime, RealtimeConfig,
@@ -39,6 +40,7 @@ const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
 const MAX_ERROR_CHARS: usize = 120;
 const IMAGE_DIRECTORY: &str = "images";
 const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_ARRIVAL_PREVIEWS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -71,6 +73,7 @@ pub enum BackendEvent {
     CalendarNudge(mpsc::UnboundedSender<()>),
     Ring(EngineEvent),
     ThreadChanged(String),
+    IncomingImages(Vec<teams_core::ImageRef>),
     Core(CoreEvent),
     Live(LiveState),
     Typing(TypingEvent),
@@ -81,6 +84,10 @@ pub enum BackendEvent {
     /// Microsoft refused the open guest org's tokens while the home org still signs in.
     GuestOrgRefused(String),
     OrgMessage(crate::org_watch::OrgMessage),
+    /// Work path refused a personal MSA; the UI should relaunch into the personal profile.
+    SwitchToPersonal,
+    /// The personal Teams Free session, once connected, so the outbox can send through it.
+    PersonalSession(Session),
 }
 
 impl BackendEvent {
@@ -94,6 +101,7 @@ impl BackendEvent {
             BackendEvent::CalendarNudge(_) => "CalendarNudge".into(),
             BackendEvent::Ring(_) => "Ring".into(),
             BackendEvent::ThreadChanged(_) => "ThreadChanged".into(),
+            BackendEvent::IncomingImages(_) => "IncomingImages".into(),
             BackendEvent::Core(event) => {
                 let debug = format!("{event:?}");
                 let name = debug.split(['{', '(', ' ']).next().unwrap_or_default();
@@ -107,11 +115,13 @@ impl BackendEvent {
             BackendEvent::Orgs(_) => "Orgs".into(),
             BackendEvent::GuestOrgRefused(_) => "GuestOrgRefused".into(),
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
+            BackendEvent::SwitchToPersonal => "SwitchToPersonal".into(),
+            BackendEvent::PersonalSession(_) => "PersonalSession".into(),
         }
     }
 }
 
-type EventSender = mpsc::UnboundedSender<BackendEvent>;
+pub(crate) type EventSender = mpsc::UnboundedSender<BackendEvent>;
 
 pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
@@ -155,7 +165,7 @@ fn refresh_refused(error: &teams_core::Error) -> bool {
 }
 
 fn image_directory() -> Option<std::path::PathBuf> {
-    directories::ProjectDirs::from("", "", store::DATA_DIR_NAME)
+    store::account::project_dirs()
         .map(|directories| directories.data_local_dir().join(IMAGE_DIRECTORY))
 }
 
@@ -188,6 +198,26 @@ pub fn start(
     guest_tenant: Option<String>,
     refused_org: Option<String>,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
+    start_with_context(
+        store,
+        transport,
+        ringable,
+        activity,
+        guest_tenant,
+        refused_org,
+        TeamsContext::Work,
+    )
+}
+
+pub fn start_with_context(
+    store: Arc<Store>,
+    transport: Arc<dyn Transport>,
+    ringable: bool,
+    activity: watch::Receiver<bool>,
+    guest_tenant: Option<String>,
+    refused_org: Option<String>,
+    context: TeamsContext,
+) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
     crate::runtime::handle().spawn(supervise(
         store,
@@ -196,6 +226,7 @@ pub fn start(
         activity,
         guest_tenant,
         refused_org,
+        context,
         sender,
     ));
     receiver
@@ -208,16 +239,28 @@ async fn supervise(
     activity: watch::Receiver<bool>,
     guest_tenant: Option<String>,
     refused_org: Option<String>,
+    context: TeamsContext,
     events: EventSender,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
+    if matches!(context, TeamsContext::Personal) {
+        crate::personal_sync::supervise_personal(store, transport, events).await;
+        return;
+    }
     let home = loop {
         match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
             Ok(session) => break session,
             Err(error) => {
                 let state = classify_session_error(&error);
+                let switch = matches!(state, ConnectionState::UnsupportedAccount);
                 let wait = retry_after(&state);
                 let _ = events.send(BackendEvent::Connection(state));
+                if switch {
+                    // Persist personal context so the next process starts teams.live.com.
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
+                    std::future::pending::<()>().await;
+                }
                 // UnsupportedAccount waits a minute: no sign-in loop, and a work account in the same browser is picked up.
                 tokio::time::sleep(wait).await;
             }
@@ -428,8 +471,14 @@ async fn refresh_loop(
                     continue;
                 }
                 let state = classify_core_error(&error);
+                let switch = matches!(state, ConnectionState::UnsupportedAccount);
                 let wait = retry_after(&state);
                 let _ = events.send(BackendEvent::Connection(state));
+                if switch {
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
+                    std::future::pending::<()>().await;
+                }
                 tokio::time::sleep(wait).await;
             }
         }
@@ -490,6 +539,7 @@ async fn realtime_loop(
                             tokio::spawn(handle_message_event(
                                 engine.clone(),
                                 nudge.clone(),
+                                events.clone(),
                                 message,
                             ));
                         }
@@ -532,6 +582,16 @@ async fn realtime_loop(
             }
             Err(error) => {
                 crate::diagnostics::record(format!("live: start failed: {error}"));
+                if session::is_consumer_token_refused(&error.to_string()) {
+                    let _ = events.send(BackendEvent::Connection(
+                        ConnectionState::UnsupportedAccount,
+                    ));
+                    // Persist personal context so the next process starts teams.live.com.
+                    app_base::account_context::adopt_personal("");
+                    let _ = events.send(BackendEvent::SwitchToPersonal);
+                    // The work path cannot recover while this account stays signed in.
+                    std::future::pending::<()>().await;
+                }
                 let _ = events.send(BackendEvent::Live(LiveState::Failed));
                 let _ = link.send(LinkSignal::Disconnected);
             }
@@ -600,6 +660,7 @@ pub enum RefreshPlan {
 async fn handle_message_event(
     engine: Arc<Engine>,
     nudge: mpsc::UnboundedSender<()>,
+    events: EventSender,
     event: MessageEvent,
 ) {
     let Some(plan) = refresh_plan(&event) else {
@@ -633,7 +694,33 @@ async fn handle_message_event(
         let _ = engine
             .fetch_until_cached(conversation_id, message_id, &ARRIVAL_RETRY_DELAYS)
             .await;
+        if let Ok(records) = engine
+            .store()
+            .messages_by_id(conversation_id, std::slice::from_ref(message_id))
+            && let Some(record) = records.get(message_id)
+        {
+            let previews = arrival_previews(record);
+            if !previews.is_empty() {
+                let ready_at = Utc::now();
+                if (ready_at - record.created_at).num_seconds() >= 5 {
+                    crate::diagnostics::record(format!(
+                        "images: slow arrival, sent to notification {} ms, notification to preview request {} ms",
+                        (event.received_at - record.created_at).num_milliseconds(),
+                        (ready_at - event.received_at).num_milliseconds(),
+                    ));
+                }
+                let _ = events.send(BackendEvent::IncomingImages(previews));
+            }
+        }
     }
+}
+
+fn arrival_previews(record: &store::MessageRecord) -> Vec<teams_core::ImageRef> {
+    teams_core::images(record)
+        .into_iter()
+        .filter(|image| chatsvc::is_inline_image_preview(&image.url))
+        .take(MAX_ARRIVAL_PREVIEWS)
+        .collect()
 }
 
 async fn calendar_loop(session: Session, store: Arc<Store>, events: EventSender) {
@@ -751,6 +838,26 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn arrival_previews_warm_only_a_bounded_set_of_teams_pictures() {
+        let host = "https://eu-api.asm.skype.com/v1/objects";
+        let mut html = format!(
+            "<img src='https://example.org/tracker'><img src='{host}/1/views/imgpsh_fullsize'>"
+        );
+        for id in 0..=MAX_ARRIVAL_PREVIEWS {
+            html.push_str(&format!("<img src='{host}/{id}/views/imgo'>"));
+        }
+        let record = store::MessageRecord {
+            body_html: html,
+            ..Default::default()
+        };
+        let previews = arrival_previews(&record);
+        assert_eq!(previews.len(), MAX_ARRIVAL_PREVIEWS);
+        for (id, preview) in previews.iter().enumerate() {
+            assert_eq!(preview.url, format!("{host}/{id}/views/imgo"));
+        }
+    }
 
     fn event(kind: EventKind, conversation: Option<&str>, message: Option<&str>) -> MessageEvent {
         MessageEvent {

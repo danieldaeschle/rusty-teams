@@ -28,12 +28,13 @@ const ITEM_RADIUS: f32 = 6.;
 const ITEM_ICON: f32 = 16.;
 const NAV_PADDING_X: f32 = 12.;
 
-const CALENDAR_VIEW_TERMS: [&str; 5] = [
+const CALENDAR_VIEW_TERMS: [&str; 6] = [
     "settings.calendar.default_view",
     "settings.calendar.work_days",
     "settings.calendar.work_hours",
     "settings.calendar.time_scale",
     "settings.calendar.weekend",
+    "settings.calendar.open_expanded",
 ];
 
 const CALENDAR_ACCOUNTS_TERMS: [&str; 12] = [
@@ -59,6 +60,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.show_in_tray"),
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
+            tr("settings.general.ask_where_to_save"),
             tr("settings.general.external_browser"),
             tr("settings.general.up_arrow"),
             tr("settings.general.translate_into"),
@@ -102,8 +104,9 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::Devices => vec![
             "Speaker".to_owned(),
             "Microphone".to_owned(),
-            "Noise suppression".to_owned(),
-            "Music mode".to_owned(),
+            tr("settings.devices.auto_gain"),
+            tr("settings.devices.noise_suppression"),
+            tr("calls.chrome.music_mode"),
             "Camera".to_owned(),
             "Background".to_owned(),
             "Soft focus".to_owned(),
@@ -400,6 +403,7 @@ mod tests {
         assert!(matches(SettingsSection::General, "quitting during a call"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
         assert!(matches(SettingsSection::Calls, "calls"));
+        assert!(matches(SettingsSection::Calendar, "full view"));
         assert!(!matches(SettingsSection::Appearance, "receipts"));
         assert!(matches(SettingsSection::Appearance, "  "));
         assert_eq!(first_match("noise", true), Some(SettingsSection::Devices));
@@ -415,6 +419,7 @@ mod tests {
                 "settings.general.show_in_tray",
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",
+                "settings.general.ask_where_to_save",
                 "settings.general.up_arrow",
                 "settings.general.translate_into",
                 "settings.general.behavior_title",
@@ -445,6 +450,11 @@ mod tests {
                 "settings.chats.muted_section",
                 "settings.chats.enter_to",
                 "settings.chats.markdown",
+            ],
+            SettingsSection::Devices => &[
+                "settings.devices.auto_gain",
+                "settings.devices.noise_suppression",
+                "calls.chrome.music_mode",
             ],
             SettingsSection::Calendar => &super::CALENDAR_VIEW_TERMS,
             SettingsSection::CalendarAccounts => &super::CALENDAR_ACCOUNTS_TERMS,
@@ -482,8 +492,17 @@ mod tests {
                     label(section)
                 );
             }
-            if search_term_keys(section).is_empty() {
-                for term in search_terms(section) {
+            let translated: Vec<String> = search_term_keys(section)
+                .iter()
+                .map(|key| crate::i18n::tr(key))
+                .collect();
+            let check_literals =
+                search_term_keys(section).is_empty() || section == SettingsSection::Devices;
+            if check_literals {
+                for term in search_terms(section)
+                    .into_iter()
+                    .filter(|term| !translated.contains(term))
+                {
                     assert!(
                         source.contains(&term),
                         "{term} is not on {}",

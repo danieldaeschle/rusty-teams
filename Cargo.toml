@@ -5,7 +5,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.7.0"
+version = "0.8.0"
 license = "MIT"
 publish = false
 
@@ -52,6 +52,8 @@ gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
+nokhwa = { path = "vendor/nokhwa" }
+nokhwa-bindings-macos = { path = "vendor/nokhwa-bindings-macos" }
 
 [profile.dev]
 debug = "line-tables-only"

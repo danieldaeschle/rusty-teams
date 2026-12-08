@@ -15,7 +15,6 @@ app-base.workspace = true
 calling.workspace = true
 chatsvc.workspace = true
 chrono.workspace = true
-directories.workspace = true
 gpui-kit.workspace = true
 graph.workspace = true
 log = "0.4"

@@ -90,7 +90,8 @@ impl<R: Remote> SyncEngine<R> {
             self.resolve_bot_partners(&page.items, &my_user_id).await;
             refresh.pages += 1;
             refresh.fetched += page.items.len();
-            let (records, hidden) = self.split_page(&page, &my_user_id)?;
+            let (mut records, hidden) = self.split_page(&page, &my_user_id)?;
+            self.keep_set_pictures(&mut records);
             let any_changed = self.any_chat_changed(&records)?;
             self.store.upsert_chats(&records)?;
             self.store_external_people().await?;
@@ -349,7 +350,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     async fn store_external_people(&self) -> Result<()> {
-        let home_tenant = self.my_tenant_id_from_any_chat().await.ok();
+        let home_tenant = self.my_tenant_id().await.ok();
         self.store
             .upsert_external_people(&crate::native::external_people(home_tenant.as_deref()))?;
         Ok(())

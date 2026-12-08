@@ -116,11 +116,11 @@ fn status_submenu(item: &Item) -> MenuItem<Item> {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        DESKTOP_ID.to_owned()
+        store::account::scoped(DESKTOP_ID).into_owned()
     }
 
     fn title(&self) -> String {
-        crate::APP_NAME.to_owned()
+        crate::app_name().into_owned()
     }
 
     fn category(&self) -> Category {
@@ -137,7 +137,7 @@ impl ksni::Tray for Item {
 
     fn tool_tip(&self) -> ToolTip {
         ToolTip {
-            title: crate::APP_NAME.to_owned(),
+            title: crate::app_name().into_owned(),
             ..Default::default()
         }
     }

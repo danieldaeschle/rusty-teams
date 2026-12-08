@@ -6,6 +6,7 @@ use graph::{
 };
 use store::MessageRecord;
 
+use crate::avatars::GroupPicture;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine};
 use crate::error::{Error, Result};
 use crate::external_image::external_image_url;
@@ -672,6 +673,26 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    /// Teams' "Change picture" for a group chat: the picture made by `prepare_group_picture` is set on the
+    /// chat, which then shows it without fetching it back.
+    pub async fn set_chat_picture(&self, chat_id: &str, picture: GroupPicture) -> Result<()> {
+        let picture_url = self.remote.set_chat_picture(chat_id, &picture.jpeg).await?;
+        if let Ok(mut set) = self.set_pictures.lock() {
+            set.insert(
+                chat_id.to_owned(),
+                (picture_url.clone(), std::time::Instant::now()),
+            );
+        }
+        self.cache_chat_picture(&picture_url, picture.jpeg)?;
+        if let Some(mut chat) = self.store.chat(chat_id)? {
+            chat.picture_url = Some(picture_url);
+            chat.picture_known = true;
+            self.store.upsert_chats(std::slice::from_ref(&chat))?;
+        }
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
     pub async fn leave_chat(&self, chat_id: &str) -> Result<()> {
         let user_id = self.my_user_id().await?;
         self.remote.remove_chat_member(chat_id, &user_id).await?;
@@ -789,10 +810,24 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[MentionInput],
     ) -> Result<()> {
+        self.edit_post_html(conversation_id, message_id, html, mentions, None)
+            .await
+    }
+
+    /// `subject` replaces the subject of a channel post, an empty one removes it; `None` keeps it.
+    pub async fn edit_post_html(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        html: &str,
+        mentions: &[MentionInput],
+        subject: Option<&str>,
+    ) -> Result<()> {
         let conversation = self.resolve(conversation_id).await?;
         let (mut html, mentions) = outgoing(&conversation, html, mentions)?;
         let target = self.message_target(conversation_id, message_id)?;
         let mut extras = MessageExtras::default();
+        let mut stored_subject = None;
         if let Some(record) = self
             .store
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
@@ -802,10 +837,16 @@ impl<R: Remote> SyncEngine<R> {
             html.push_str(&preserved.images_html);
             extras.files = preserved.files;
             extras.kept = preserved.kept;
+            stored_subject = record.subject;
         }
+        let subject = edited_subject(subject, stored_subject);
         self.remote
-            .edit_message(&target, &html, &mentions, &extras)
+            .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
+        if subject.as_deref() == Some("") {
+            self.store
+                .clear_message_subject(conversation_id, message_id)?;
+        }
         self.refresh_message(conversation_id, message_id).await?;
         Ok(())
     }
@@ -986,4 +1027,12 @@ pub(crate) fn outgoing(
 
 fn missing_attachment_id() -> Error {
     graph::Error::Upload("the uploaded file has no attachment id".into()).into()
+}
+
+fn edited_subject(new: Option<&str>, stored: Option<String>) -> Option<String> {
+    match new.map(str::trim) {
+        Some("") => stored.map(|_| String::new()),
+        Some(subject) => Some(subject.to_owned()),
+        None => stored,
+    }
 }

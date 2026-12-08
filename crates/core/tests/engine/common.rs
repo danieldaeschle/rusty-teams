@@ -71,6 +71,8 @@ pub(crate) fn translated(messages: &[chatsvc::TranslateRequest]) -> Vec<chatsvc:
         .collect()
 }
 pub(crate) type ScheduledCall = (String, String, DateTime<Utc>, String);
+/// A chat picture as sent: chat id, JPEG.
+pub(crate) type SentPicture = (String, Vec<u8>);
 #[derive(Default)]
 pub(crate) struct Fake {
     pub(crate) chats: Mutex<Vec<Chat>>,
@@ -98,6 +100,7 @@ pub(crate) struct Fake {
     pub(crate) external_requests: Mutex<Vec<String>>,
     pub(crate) mentions_sent: Mutex<Vec<Vec<OutgoingMention>>>,
     pub(crate) extras_sent: Mutex<Vec<MessageExtras>>,
+    pub(crate) subjects_sent: Mutex<Vec<Option<String>>>,
     pub(crate) chatsvc_posts: Mutex<Vec<(String, String, String, serde_json::Value)>>,
     pub(crate) folder_requests: Mutex<usize>,
     pub(crate) directory_users: Mutex<Vec<User>>,
@@ -126,10 +129,10 @@ pub(crate) struct Fake {
     pub(crate) window_answer: Mutex<Option<chatsvc::MessageWindow>>,
     pub(crate) window_requests: Mutex<Vec<(String, chatsvc::WindowDirection)>>,
     pub(crate) search_identities: Mutex<Vec<substrate_search::SearchIdentity>>,
-    pub(crate) member_requests: Mutex<Vec<String>>,
     pub(crate) omit_member_email: Mutex<bool>,
     pub(crate) activity_feed: Mutex<chatsvc::ActivitySnapshot>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
+    pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -255,11 +258,7 @@ impl Remote for Handle {
         })
     }
 
-    async fn chat_members(&self, chat_id: &str) -> Result<Vec<Member>> {
-        self.member_requests
-            .lock()
-            .unwrap()
-            .push(chat_id.to_owned());
+    async fn chat_members(&self, _chat_id: &str) -> Result<Vec<Member>> {
         let ada = if *self.omit_member_email.lock().unwrap() {
             json!({"userId": "user-ada", "tenantId": "tenant-1", "displayName": "Ada Example"})
         } else {
@@ -275,6 +274,10 @@ impl Remote for Handle {
             .unwrap(),
             serde_json::from_value(ada).unwrap(),
         ])
+    }
+
+    async fn my_tenant_id(&self) -> Result<String> {
+        Ok("tenant-1".to_owned())
     }
 
     async fn joined_teams(&self) -> Result<Vec<Team>> {
@@ -564,6 +567,18 @@ impl Remote for Handle {
         Ok(())
     }
 
+    async fn set_chat_picture(&self, chat_id: &str, jpeg: &[u8]) -> Result<String> {
+        self.record(format!("chat picture {chat_id}"));
+        self.chat_pictures
+            .lock()
+            .unwrap()
+            .push((chat_id.to_owned(), jpeg.to_vec()));
+        Ok(
+            "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-picture/views/avatar_fullsize"
+                .to_owned(),
+        )
+    }
+
     async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.record(format!("remove member {chat_id} {user_id}"));
         Ok(())
@@ -699,8 +714,13 @@ impl Remote for Handle {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        subject: Option<&str>,
     ) -> Result<()> {
         self.record(format!("edit {} {html}", describe(target)));
+        self.subjects_sent
+            .lock()
+            .unwrap()
+            .push(subject.map(str::to_owned));
         self.mentions_sent.lock().unwrap().push(mentions.to_vec());
         self.extras_sent.lock().unwrap().push(extras.clone());
         Ok(())
@@ -841,6 +861,19 @@ impl Remote for Handle {
         self.hosted_requests.lock().unwrap().push(url.to_owned());
         if url.contains("broken") {
             return unsupported();
+        }
+        if url.ends_with("/views/avatar_fullsize") {
+            let mut bytes = Vec::new();
+            image::RgbImage::new(4, 4)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
+                .unwrap();
+            return Ok(Photo {
+                bytes,
+                content_type: "image/png".to_owned(),
+            });
         }
         let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
         bytes.extend([

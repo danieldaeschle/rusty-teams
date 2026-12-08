@@ -56,6 +56,8 @@ pub(super) struct DriveState {
     pub(super) speaker_sources_seen: bool,
     pub(super) hard_deadline: Option<Instant>,
     pub(super) leave_at: Option<Instant>,
+    pub(super) restart_requested: bool,
+    pub(super) restart_attempted: bool,
     pub(super) reconnect_deadline: Option<Instant>,
     pub(super) next: Option<NextPeer>,
     pub(super) roster: Roster,
@@ -114,7 +116,7 @@ pub(super) struct DriveState {
 #[allow(clippy::too_many_arguments, unused_mut)]
 pub(super) async fn prepare(
     inner: &Inner,
-    options: &CallOptions,
+    options: &mut CallOptions,
     timeline: &Timeline,
     plan: Plan,
     live: &mut Live,
@@ -167,9 +169,17 @@ pub(super) async fn prepare(
     } else {
         None
     };
-    let grant = control
-        .until_hangup(inner.relay.grant(&inner.session))
-        .await??;
+    let (grant, selection) = control
+        .until_hangup(async {
+            tokio::join!(
+                inner.relay.grant(&inner.session),
+                inner.relay.resolve_host(&options.relay_host),
+            )
+        })
+        .await?;
+    let grant = grant?;
+    options.relay_host = selection.host.clone();
+    timeline.record("relay host", selection.describe());
     timeline.record(
         "GET trap/tokens",
         format!("relay grant, expires in {} s", grant.expires_in_seconds),
@@ -675,6 +685,8 @@ pub(super) async fn prepare(
         speaker_sources_seen,
         hard_deadline,
         leave_at,
+        restart_requested: false,
+        restart_attempted: false,
         reconnect_deadline,
         next,
         roster,

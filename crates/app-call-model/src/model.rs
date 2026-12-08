@@ -289,6 +289,8 @@ pub struct CallModel {
     pub output: DeviceChoice,
     pub devices: DeviceLists,
     pub local_speaking: bool,
+    /// Lit segments of the microphone level row, 0..=`mic_meter::SEGMENTS`.
+    pub mic_level: u8,
     pub remote_speaking: bool,
     pub speaking_mris: Vec<String>,
     pub connected_since: Option<Instant>,
@@ -360,6 +362,7 @@ impl CallModel {
             output: DeviceChoice::SystemDefault,
             devices: DeviceLists::default(),
             local_speaking: false,
+            mic_level: 0,
             remote_speaking: false,
             speaking_mris: Vec::new(),
             connected_since: None,
@@ -475,11 +478,22 @@ impl CallModel {
                 self.muted = muted;
                 if muted {
                     self.local_speaking = false;
+                    self.mic_level = 0;
                     self.local_detector.reset();
                 }
             }
             CallUpdate::Levels { local, remote } => {
                 self.local_speaking = !self.muted && self.local_detector.update(local);
+                // Nobody hears the microphone while muted, on hold or
+                // reconnecting, so the row stays dark although levels come.
+                let sending = !self.muted
+                    && self.hold == HoldState::Active
+                    && matches!(self.state, CallState::Connected { .. });
+                self.mic_level = if sending {
+                    crate::mic_meter::segments(local)
+                } else {
+                    0
+                };
                 self.remote_speaking = self.remote_detector.update(remote);
             }
             CallUpdate::Devices(devices) => self.devices = devices,
@@ -541,7 +555,14 @@ impl CallModel {
             CallUpdate::RecordingPending(pending) => self.record_pending = pending,
             CallUpdate::MeetingTenant(tenant) => self.meeting_tenant = Some(tenant),
             CallUpdate::ConsentRequired(required) => self.consent_required = required,
-            CallUpdate::Hold(hold) => self.hold = hold,
+            CallUpdate::Hold(hold) => {
+                self.hold = hold;
+                // Nobody hears the microphone on hold: the row goes dark at
+                // once, not with the next level tick.
+                if hold != HoldState::Active {
+                    self.mic_level = 0;
+                }
+            }
             CallUpdate::Health(health) => self.health.apply(health),
             CallUpdate::IncomingVideo(enabled) => self.health.incoming_video = enabled,
             CallUpdate::Whiteboard(share) => self.whiteboard = share,
@@ -618,6 +639,7 @@ impl CallModel {
 
     fn silence(&mut self) {
         self.local_speaking = false;
+        self.mic_level = 0;
         self.remote_speaking = false;
         self.speaking_mris.clear();
         self.local_detector.reset();
@@ -890,11 +912,11 @@ impl CallModel {
             }
             match (tile.invited, tile.state) {
                 (true, TileState::Invited) => true,
-                (true, _) => {
+                (true, _) if self.kind == CallKind::Direct => {
                     tile.state = TileState::Left;
                     true
                 }
-                (false, _) => false,
+                _ => false,
             }
         });
     }
@@ -922,16 +944,7 @@ impl CallModel {
     }
 
     pub fn strip_tiles(&self) -> Vec<&Tile> {
-        let mut tiles = self.visible_tiles();
-        tiles.sort_by_key(|tile| {
-            (
-                !self.is_pinned(&tile.mri),
-                tile.hand.is_none(),
-                tile.hand.unwrap_or(0),
-                !self.tile_speaking(tile),
-            )
-        });
-        tiles
+        self.layout_members()
     }
 
     pub fn has_content(&self) -> bool {
@@ -949,7 +962,7 @@ impl CallModel {
         }
     }
 
-    fn is_prioritized(&self, tile: &Tile) -> bool {
+    pub(crate) fn is_prioritized(&self, tile: &Tile) -> bool {
         self.is_pinned(&tile.mri) || tile.spotlight.is_some() || tile.hand.is_some()
     }
 
@@ -970,7 +983,7 @@ impl CallModel {
             .count()
     }
 
-    fn layout_members(&self) -> Vec<&Tile> {
+    pub fn layout_members(&self) -> Vec<&Tile> {
         let mut tiles: Vec<&Tile> = self
             .visible_tiles()
             .into_iter()
@@ -1220,6 +1233,12 @@ impl CallModel {
         !self.cameras.is_empty()
     }
 
+    /// The camera choice the camera menu ticks: a saved camera that is not
+    /// in the list runs as the default camera, so the default is ticked.
+    pub fn camera_in_use(&self) -> DeviceChoice {
+        calling::camera::camera_present_or_default(&self.cameras, &self.camera)
+    }
+
     pub fn can_share(&self) -> bool {
         self.is_live() && (self.uses_portal_picker() || !self.share_sources.is_empty())
     }
@@ -1291,6 +1310,19 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_menu_ticks_the_default_camera_when_the_saved_one_is_gone() {
+        let mut model = CallModel::test();
+        model.camera = DeviceChoice::Device("0x1100000046d0892".into());
+        model.apply(CallUpdate::Cameras(vec![CameraDevice {
+            key: "0x8020000005ac8514".into(),
+            name: "Camera".into(),
+        }]));
+        assert_eq!(model.camera_in_use(), DeviceChoice::SystemDefault);
+        model.camera = DeviceChoice::Device("0x8020000005ac8514".into());
+        assert_eq!(model.camera_in_use(), model.camera);
+    }
 
     fn audio(index: u16, guid: &str, name: &str) -> calling::AudioDevice {
         calling::AudioDevice {
@@ -1419,6 +1451,59 @@ mod tests {
             remote: 0.0,
         });
         assert!(model.local_speaking);
+    }
+
+    #[test]
+    fn the_mic_level_follows_the_local_level_and_drops_on_mute() {
+        let mut model = connected_model();
+        model.apply(CallUpdate::Levels {
+            local: 0.1,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, crate::mic_meter::segments(0.1));
+        assert!(model.mic_level > 0);
+        model.apply(CallUpdate::Muted(true));
+        assert_eq!(model.mic_level, 0);
+        model.apply(CallUpdate::Levels {
+            local: 0.1,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, 0);
+        model.apply(CallUpdate::Muted(false));
+        model.apply(CallUpdate::Levels {
+            local: 1.0,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, crate::mic_meter::SEGMENTS);
+        model.apply(CallUpdate::State(CallState::Reconnecting {
+            since: Instant::now(),
+        }));
+        assert_eq!(model.mic_level, 0);
+        model.apply(CallUpdate::Levels {
+            local: 1.0,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, 0, "no level while reconnecting");
+    }
+
+    #[test]
+    fn the_mic_level_stays_dark_on_hold() {
+        let mut model = connected_model();
+        model.apply(CallUpdate::Levels {
+            local: 1.0,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, crate::mic_meter::SEGMENTS);
+        model.apply(CallUpdate::Hold(HoldState::Local));
+        assert_eq!(
+            model.mic_level, 0,
+            "dark at once when the call goes on hold"
+        );
+        model.apply(CallUpdate::Levels {
+            local: 1.0,
+            remote: 0.0,
+        });
+        assert_eq!(model.mic_level, 0);
     }
 
     #[test]
@@ -1622,6 +1707,30 @@ mod tests {
     }
 
     #[test]
+    fn a_group_callee_leaves_the_gallery_and_can_rejoin_once() {
+        let ana = ("8:orgid:a".to_owned(), "Ana".to_owned());
+        let bo = ("8:orgid:b".to_owned(), "Bo".to_owned());
+        let mut model = CallModel::people("Group", &[ana.clone(), bo.clone()]);
+        let joined = entry(&ana.0, &ana.1, false, false);
+        model.apply(CallUpdate::Roster(vec![joined.clone()]));
+        model.apply(CallUpdate::Roster(Vec::new()));
+
+        assert!(model.strip_tiles().iter().all(|tile| tile.mri != ana.0));
+        assert!(model.layout_tiles().iter().all(|tile| tile.mri != ana.0));
+        assert_eq!(model.tiles.len(), 1);
+        assert_eq!(model.tiles[0].mri, bo.0);
+        assert_eq!(model.tiles[0].state, TileState::Invited);
+
+        model.apply(CallUpdate::Roster(vec![joined.clone()]));
+        model.apply(CallUpdate::Roster(vec![joined]));
+        assert_eq!(model.present_others(), 1);
+        assert_eq!(
+            model.tiles.iter().filter(|tile| tile.mri == ana.0).count(),
+            1
+        );
+    }
+
+    #[test]
     fn lobby_guests_get_no_tile() {
         let mut model = meeting_with_me();
         model.apply(CallUpdate::Roster(vec![
@@ -1785,7 +1894,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_label_names_the_sharer_and_the_strip_puts_the_speaker_first() {
+    fn the_stage_label_names_the_sharer_and_speaking_keeps_strip_positions() {
         let mut model = meeting_with_me();
         model.apply(CallUpdate::Roster(vec![
             entry("8:orgid:a", "Ana", false, false),
@@ -1803,7 +1912,7 @@ mod tests {
             .iter()
             .map(|tile| tile.name.as_str())
             .collect();
-        assert_eq!(names, vec!["Bo", "Ana"]);
+        assert_eq!(names, vec!["Ana", "Bo"]);
         model.apply(CallUpdate::ScreenShare(None));
         assert_eq!(model.sharing_label(), None);
     }

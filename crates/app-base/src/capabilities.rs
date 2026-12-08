@@ -1,0 +1,92 @@
+//! Product surfaces allowed for the active Teams context (ADR 0031 / #169).
+
+use crate::account_context::TeamsContext;
+
+/// Capability gates for UI, MCP and backend loops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capabilities {
+    pub context: TeamsContext,
+    pub teams_and_channels: bool,
+    pub guest_orgs: bool,
+    pub org_chart: bool,
+    pub work_presence: bool,
+    pub personal_chat: bool,
+    pub personal_calendar_graph: bool,
+    pub personal_onedrive_graph: bool,
+    pub personal_calling: bool,
+    pub mcp_agents: bool,
+}
+
+impl Capabilities {
+    pub fn for_context(context: TeamsContext) -> Self {
+        match context {
+            TeamsContext::Work => Self {
+                context,
+                teams_and_channels: true,
+                guest_orgs: true,
+                org_chart: true,
+                work_presence: true,
+                personal_chat: false,
+                personal_calendar_graph: false,
+                personal_onedrive_graph: false,
+                personal_calling: false,
+                mcp_agents: true,
+            },
+            // Personal product path: work-only chrome stays off. Chat list/read/send are
+            // capture-proven; calendar, calling and MCP stay gated.
+            TeamsContext::Personal => Self {
+                context,
+                teams_and_channels: false,
+                guest_orgs: false,
+                org_chart: false,
+                work_presence: false,
+                personal_chat: true,
+                personal_calendar_graph: false,
+                personal_onedrive_graph: false,
+                personal_calling: false,
+                mcp_agents: false,
+            },
+        }
+    }
+
+    pub fn work() -> Self {
+        Self::for_context(TeamsContext::Work)
+    }
+
+    pub fn personal() -> Self {
+        Self::for_context(TeamsContext::Personal)
+    }
+
+    pub fn calendar(self) -> bool {
+        self.context == TeamsContext::Work || self.personal_calendar_graph
+    }
+
+    pub fn calls(self) -> bool {
+        self.context == TeamsContext::Work || self.personal_calling
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn personal_hides_work_only_surfaces() {
+        let caps = Capabilities::personal();
+        assert!(!caps.teams_and_channels);
+        assert!(!caps.guest_orgs);
+        assert!(!caps.mcp_agents);
+        assert!(caps.personal_chat);
+        assert!(!caps.calendar());
+        assert!(!caps.calls());
+    }
+
+    #[test]
+    fn work_keeps_existing_surfaces() {
+        let caps = Capabilities::work();
+        assert!(caps.teams_and_channels);
+        assert!(caps.mcp_agents);
+        assert!(caps.calendar());
+        assert!(caps.calls());
+    }
+}

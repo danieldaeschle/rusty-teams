@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use gpui_kit::assets::IconName;
@@ -24,6 +25,9 @@ const APP_ICON_SIZE: f32 = 18.;
 /// Frame of one macOS traffic light button (14 x 14 since macOS 26).
 const TRAFFIC_LIGHT_SIZE: f32 = 14.;
 const TRAFFIC_LIGHT_LEFT: f32 = 9.;
+/// Left inset that clears the macOS traffic lights in a window opened with [`window_options`].
+/// The same 80 px the title bar keeps free on macOS (`TITLE_BAR_LEFT_PADDING` in gpui-component).
+pub const TRAFFIC_LIGHTS_INSET: f32 = 80.;
 
 /// Base options for a window that renders a [`TitleBar`] of [`TITLE_BAR_HEIGHT`], with the macOS traffic lights centered in it.
 pub fn window_options() -> WindowOptions {
@@ -50,18 +54,26 @@ pub fn app_icon_image(app_icon: AppIcon) -> Arc<Image> {
 }
 
 fn mode_pill(label: &'static str) -> Div {
+    title_pill(label, theme::amber()).debug_selector(|| "shell/title-bar/mode-pill".into())
+}
+
+fn account_pill(account: &'static str) -> Div {
+    title_pill(account, theme::accent_text())
+        .debug_selector(|| "shell/title-bar/account-pill".into())
+}
+
+fn title_pill(label: &'static str, color: Hsla) -> Div {
     div()
-        .debug_selector(|| "shell/title-bar/mode-pill".into())
         .flex_none()
         .px(px(8.))
         .h(px(18.))
         .flex()
         .items_center()
         .rounded_full()
-        .bg(theme::amber().opacity(0.14))
+        .bg(color.opacity(0.14))
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::amber())
+        .text_color(color)
         .child(label)
 }
 
@@ -143,22 +155,31 @@ struct Reserved {
 #[derive(IntoElement)]
 struct TitleBarRow {
     app_icon: AppIcon,
+    account: Option<&'static str>,
     mode_label: Option<&'static str>,
     controls: Vec<AnyElement>,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+    on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 }
 
+/// `on_close` runs for the close button the app draws itself on Linux with client-side
+/// decorations. Every other close (the window manager's button, and on Windows the drawn button,
+/// which is a native caption control) goes through `on_window_should_close`.
 pub fn render_title_bar(
     app_icon: AppIcon,
+    account: Option<&'static str>,
     mode_label: Option<&'static str>,
     controls: impl IntoIterator<Item = AnyElement>,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     TitleBarRow {
         app_icon,
+        account,
         mode_label,
         controls: controls.into_iter().collect(),
         on_search: Box::new(on_search),
+        on_close: Rc::new(on_close),
     }
 }
 
@@ -239,6 +260,7 @@ impl RenderOnce for TitleBarRow {
                     .text_color(theme::text())
                     .child(app_base::APP_NAME),
             )
+            .children(self.account.map(account_pill))
             .children(self.mode_label.map(mode_pill));
         let trailing = h_flex()
             .debug_selector(|| "shell/title-bar/trailing".into())
@@ -276,7 +298,9 @@ impl RenderOnce for TitleBarRow {
                     }
                 });
             });
+        let on_close = self.on_close;
         let bar = TitleBar::new()
+            .on_close_window(move |event, window, cx| on_close(event, window, cx))
             .h(px(TITLE_BAR_HEIGHT))
             .border_b_0()
             .bg(theme::background())
@@ -334,6 +358,7 @@ mod tests {
                 )
                 .child(render_title_bar(
                     AppIcon::ALL[0],
+                    Some("work"),
                     Some("Demo"),
                     [
                         update_button(&UpdateStatus::Ready, move |_, _, _| {
@@ -343,6 +368,7 @@ mod tests {
                     ]
                     .into_iter()
                     .flatten(),
+                    |_, _, _| {},
                     |_, _, _| {},
                 ))
         }
@@ -369,6 +395,7 @@ mod tests {
             ("shell/title-bar/own-status", false),
             ("shell/title-bar/search", false),
             ("shell/title-bar/leading", true),
+            ("shell/title-bar/account-pill", true),
         ] {
             let Some(bounds) = window_cx.debug_bounds(selector) else {
                 found.push(format!("{selector} was not rendered"));

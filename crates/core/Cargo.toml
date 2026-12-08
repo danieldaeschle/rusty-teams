@@ -11,6 +11,7 @@ name = "teams_core"
 [dependencies]
 chatsvc.workspace = true
 chrono.workspace = true
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 iana-time-zone = "0.1"
 base64.workspace = true
 futures-util.workspace = true

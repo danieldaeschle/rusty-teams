@@ -374,6 +374,10 @@ where
             Ok(Err(error)) => error.to_string(),
             Err(join_error) => format!("start task panicked: {join_error}"),
         };
+        if session::is_consumer_token_refused(&failure) {
+            crate::diagnostics::record("calls: engine not started: personal account");
+            std::future::pending::<()>().await;
+        }
         let delay = steps.get(failures).copied().unwrap_or(steady);
         failures += 1;
         if failure != last_failure {

@@ -1,7 +1,7 @@
 use calling::{TileDetail, VideoWant};
 
 use crate::model::{ActiveCall, CallModel, Focus, Tile};
-use crate::stage_layout::{FILMSTRIP_MAX, Filmstrip, filmstrip, gallery_page_range, gallery_pages};
+use crate::stage_layout::{Filmstrip, filmstrip, gallery_page_range, gallery_pages};
 use crate::view_settings::CallLayout;
 
 pub const TILE_GAP: f32 = 20.;
@@ -50,7 +50,7 @@ pub fn speaker_split(model: &CallModel, stage: (f32, f32)) -> SpeakerSplit<'_> {
     let focus = model.speaker_focus();
     let focus_mri = focus.as_ref().map(|focus| focus.mri.as_str());
     let mut others: Vec<&Tile> = model
-        .layout_tiles()
+        .layout_members()
         .into_iter()
         .filter(|tile| Some(tile.mri.as_str()) != focus_mri)
         .collect();
@@ -62,14 +62,34 @@ pub fn speaker_split(model: &CallModel, stage: (f32, f32)) -> SpeakerSplit<'_> {
         TILE_GAP,
         FILMSTRIP_TILE_MAX,
     );
-    if plan.overflow.shown < FILMSTRIP_MAX.min(others.len()) {
-        others.sort_by_key(|tile| !model.is_recent_speaker(&tile.mri));
+    if plan.overflow.hidden > 0 && plan.overflow.shown > 0 {
+        promote_recent_speaker(model, &mut others, plan.overflow.shown);
     }
+
     SpeakerSplit {
         focus,
         others,
         own_cells,
         plan,
+    }
+}
+
+fn promote_recent_speaker(model: &CallModel, others: &mut [&Tile], shown: usize) {
+    let candidate_index = (shown..others.len())
+        .find(|index| model.tile_speaking(others[*index]))
+        .or_else(|| {
+            (shown..others.len()).find(|index| model.is_recent_speaker(&others[*index].mri))
+        });
+    let victim_index = (0..shown).rev().find(|index| {
+        let tile = others[*index];
+        !model.is_prioritized(tile)
+            && !model.tile_speaking(tile)
+            && !model.is_recent_speaker(&tile.mri)
+    });
+
+    if let (Some(candidate_index), Some(victim_index)) = (candidate_index, victim_index) {
+        // Keep visible order stable and priority intact; only replace a stale, unprioritized tile.
+        others.swap(victim_index, candidate_index);
     }
 }
 
@@ -79,11 +99,7 @@ pub struct StripSplit<'a> {
 }
 
 pub fn strip_split(model: &CallModel, stage: (f32, f32)) -> StripSplit<'_> {
-    let others: Vec<&Tile> = model
-        .strip_tiles()
-        .into_iter()
-        .filter(|tile| !model.hidden_for_no_video(tile))
-        .collect();
+    let others = model.strip_tiles();
     let plan = filmstrip(
         others.len(),
         model.own_cells(),
@@ -143,11 +159,14 @@ pub fn video_wants(model: &CallModel, stage: (f32, f32)) -> Vec<VideoWant> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use calling::{CallUpdate, RosterEntry, TileDetail, VideoWant};
 
-    use super::{FILMSTRIP_TILE_MAX, GRID_PADDING, STRIP_GAP, TILE_GAP, video_wants};
+    use super::{
+        FILMSTRIP_TILE_MAX, GRID_PADDING, STRIP_GAP, TILE_GAP, speaker_split, strip_split,
+        video_wants,
+    };
     use crate::model::CallModel;
     use crate::stage_layout::{filmstrip, first_page_size};
     use crate::view_settings::CallLayout;
@@ -183,8 +202,43 @@ mod tests {
         meeting((0..count).map(|index| person(index, true)).collect())
     }
 
+    fn speaker_crowd() -> CallModel {
+        let mut model = crowd(12);
+        model.view.choose(CallLayout::Speaker);
+        model.toggle_pin("8:orgid:p0");
+        model
+    }
+
     fn details(wants: &[VideoWant]) -> Vec<TileDetail> {
         wants.iter().map(|want| want.detail).collect()
+    }
+
+    fn shown_speakers(model: &CallModel) -> Vec<String> {
+        let split = speaker_split(model, STAGE);
+        split.others[..split.plan.overflow.shown]
+            .iter()
+            .map(|tile| tile.mri.clone())
+            .collect()
+    }
+
+    fn raised_person(index: usize, rank: u64) -> RosterEntry {
+        RosterEntry {
+            hand: Some(calling::RaisedHand {
+                state_id: format!("hand-{rank}"),
+                rank,
+            }),
+            ..person(index, true)
+        }
+    }
+
+    fn spotlighted_person(index: usize, rank: u64) -> RosterEntry {
+        RosterEntry {
+            spotlight: Some(calling::Spotlight {
+                state_id: format!("spotlight-{rank}"),
+                rank,
+            }),
+            ..person(index, true)
+        }
     }
 
     #[test]
@@ -272,6 +326,160 @@ mod tests {
         .shown;
         assert!(fitting < 11);
         assert_eq!(wants.len(), 1 + fitting);
+    }
+
+    #[test]
+    fn the_speaker_filmstrip_keeps_visible_order_when_a_shown_person_speaks() {
+        let mut model = speaker_crowd();
+        let start = Instant::now();
+        model.refresh_layout(start);
+        let before = shown_speakers(&model);
+
+        model.apply(CallUpdate::Speakers(vec![
+            "8:orgid:p0".into(),
+            "8:orgid:p2".into(),
+        ]));
+        model.refresh_layout(start + Duration::from_secs(1));
+        model.refresh_layout(start + Duration::from_secs(3));
+
+        let gallery_order: Vec<String> = model
+            .layout_tiles()
+            .iter()
+            .map(|tile| tile.mri.clone())
+            .collect();
+        assert_eq!(gallery_order[1], "8:orgid:p2");
+        assert!(model.is_recent_speaker("8:orgid:p2"));
+        assert_eq!(shown_speakers(&model), before);
+    }
+
+    #[test]
+    fn the_speaker_filmstrip_swaps_in_a_recent_off_strip_speaker() {
+        let mut model = speaker_crowd();
+        let start = Instant::now();
+        model.refresh_layout(start);
+        let before = speaker_split(&model, STAGE);
+        let shown = before.plan.overflow.shown;
+        let before_visible: Vec<String> = before.others[..shown]
+            .iter()
+            .map(|tile| tile.mri.clone())
+            .collect();
+        assert!(shown < before.others.len());
+        assert!(!before_visible.contains(&"8:orgid:p11".to_owned()));
+
+        model.apply(CallUpdate::Speakers(vec![
+            "8:orgid:p0".into(),
+            "8:orgid:p2".into(),
+            "8:orgid:p11".into(),
+        ]));
+        model.refresh_layout(start + Duration::from_secs(1));
+        model.refresh_layout(start + Duration::from_secs(3));
+
+        assert!(model.is_recent_speaker("8:orgid:p11"));
+        assert!(model.is_recent_speaker("8:orgid:p2"));
+        let after = speaker_split(&model, STAGE);
+        let after_visible: Vec<String> = after.others[..shown]
+            .iter()
+            .map(|tile| tile.mri.clone())
+            .collect();
+        assert_eq!(&after_visible[..shown - 1], &before_visible[..shown - 1]);
+        assert_eq!(after_visible[shown - 1], "8:orgid:p11");
+    }
+
+    #[test]
+    fn the_speaker_filmstrip_does_not_evict_priorities_for_a_recent_speaker() {
+        let model_entries = vec![
+            person(0, true),
+            spotlighted_person(1, 1),
+            raised_person(2, 1),
+            spotlighted_person(3, 2),
+            raised_person(4, 2),
+            person(5, true),
+            person(6, true),
+            person(7, true),
+            person(8, true),
+            person(9, true),
+            person(10, true),
+            person(11, true),
+        ];
+        let mut model = meeting(model_entries);
+        model.view.choose(CallLayout::Speaker);
+        model.toggle_pin("8:orgid:p0");
+        let start = Instant::now();
+        model.refresh_layout(start);
+        let before = speaker_split(&model, STAGE);
+        let shown = before.plan.overflow.shown;
+        assert!(shown < before.others.len());
+        let before_visible: Vec<String> = before.others[..shown]
+            .iter()
+            .map(|tile| tile.mri.clone())
+            .collect();
+        assert!(
+            before.others[..shown]
+                .iter()
+                .all(|tile| model.is_prioritized(tile))
+        );
+
+        model.apply(CallUpdate::Speakers(vec![
+            "8:orgid:p0".into(),
+            "8:orgid:p11".into(),
+        ]));
+        model.refresh_layout(start + Duration::from_secs(1));
+        model.refresh_layout(start + Duration::from_secs(3));
+
+        assert!(model.is_recent_speaker("8:orgid:p11"));
+        let after = speaker_split(&model, STAGE);
+        assert!(
+            after.others[shown..]
+                .iter()
+                .any(|tile| tile.mri == "8:orgid:p11")
+        );
+        let after_visible: Vec<String> = after.others[..shown]
+            .iter()
+            .map(|tile| tile.mri.clone())
+            .collect();
+        assert_eq!(after_visible, before_visible);
+    }
+
+    #[test]
+    fn the_sharing_strip_groups_prioritized_members_and_ignores_speech_order() {
+        let model_entries = vec![
+            person(0, true),
+            raised_person(1, 1),
+            spotlighted_person(2, 2),
+            person(3, true),
+            person(4, true),
+        ];
+        let mut model = meeting(model_entries);
+        model.toggle_pin("8:orgid:p3");
+        model.apply(CallUpdate::ScreenShare(Some("8:orgid:p0".into())));
+
+        let before: Vec<String> = strip_split(&model, STAGE)
+            .others
+            .into_iter()
+            .map(|tile| tile.mri.clone())
+            .collect();
+        assert_eq!(
+            before,
+            vec![
+                "8:orgid:p3",
+                "8:orgid:p1",
+                "8:orgid:p2",
+                "8:orgid:p0",
+                "8:orgid:p4",
+            ]
+        );
+
+        model.apply(CallUpdate::Speakers(vec![
+            "8:orgid:p0".into(),
+            "8:orgid:p4".into(),
+        ]));
+        model.refresh_layout(Instant::now());
+        let after: Vec<String> = strip_split(&model, STAGE)
+            .others
+            .into_iter()
+            .map(|tile| tile.mri.clone())
+            .collect();
+        assert_eq!(after, before);
     }
 
     #[test]

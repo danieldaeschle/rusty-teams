@@ -497,11 +497,18 @@ fn attendee_response(label: &str) -> ResponseType {
 }
 
 /// Attendee roster from Graph (`emailAddress{name,address}`) or Teams MT (`name`, `address`).
+/// Rooms and equipment (`type: resource`) are not people and are left out, as in the Google roster.
 pub fn attendees_from_entry(entry: &Value) -> Vec<EventAttendee> {
     let Some(list) = entry.get("attendees").and_then(Value::as_array) else {
         return Vec::new();
     };
     list.iter()
+        .filter(|attendee| {
+            !attendee
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("resource"))
+        })
         .filter_map(|attendee| {
             let address = attendee
                 .pointer("/emailAddress/address")
@@ -761,6 +768,19 @@ mod tests {
     use session::Scope;
 
     use super::*;
+
+    #[test]
+    fn rooms_are_not_attendees() {
+        let entry = serde_json::json!({"attendees": [
+            {"type": "required", "status": {"response": "accepted"},
+             "emailAddress": {"name": "Mara Lindqvist", "address": "mara@example.com"}},
+            {"type": "resource", "status": {"response": "accepted"},
+             "emailAddress": {"name": "Room 4.01", "address": "room401@example.com"}},
+        ]});
+        let attendees = attendees_from_entry(&entry);
+        assert_eq!(attendees.len(), 1);
+        assert_eq!(attendees[0].name, "Mara Lindqvist");
+    }
 
     struct Canned {
         statuses: Vec<u16>,

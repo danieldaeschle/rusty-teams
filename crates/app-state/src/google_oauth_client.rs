@@ -91,8 +91,8 @@ pub async fn save(
 
 async fn load_secret() -> Result<String, GoogleClientSaveError> {
     spawn_blocking(move || {
-        let entry =
-            keyring::Entry::new(SERVICE, ACCOUNT).map_err(|_| GoogleClientSaveError::Failed)?;
+        let entry = keyring::Entry::new(SERVICE, &store::account::scoped(ACCOUNT))
+            .map_err(|_| GoogleClientSaveError::Failed)?;
         entry
             .get_password()
             .map_err(|_| GoogleClientSaveError::Failed)
@@ -103,8 +103,8 @@ async fn load_secret() -> Result<String, GoogleClientSaveError> {
 async fn store_secret(secret: &str) -> Result<(), GoogleClientSaveError> {
     let secret = secret.to_owned();
     spawn_blocking(move || {
-        let entry =
-            keyring::Entry::new(SERVICE, ACCOUNT).map_err(|_| GoogleClientSaveError::Failed)?;
+        let entry = keyring::Entry::new(SERVICE, &store::account::scoped(ACCOUNT))
+            .map_err(|_| GoogleClientSaveError::Failed)?;
         entry
             .set_password(&secret)
             .map_err(|_| GoogleClientSaveError::Failed)
@@ -114,8 +114,8 @@ async fn store_secret(secret: &str) -> Result<(), GoogleClientSaveError> {
 
 async fn delete_secret() -> Result<(), GoogleClientSaveError> {
     spawn_blocking(move || {
-        let entry =
-            keyring::Entry::new(SERVICE, ACCOUNT).map_err(|_| GoogleClientSaveError::Failed)?;
+        let entry = keyring::Entry::new(SERVICE, &store::account::scoped(ACCOUNT))
+            .map_err(|_| GoogleClientSaveError::Failed)?;
         match entry.delete_credential() {
             Ok(()) => Ok(()),
             Err(keyring::Error::NoEntry) => Ok(()),

@@ -6,6 +6,8 @@ use crate::error::{Error, Result};
 
 const MAX_FIELD_LENGTH: usize = 256;
 const ORGID_PREFIX: &str = "8:orgid:";
+const LIVE_PREFIX: &str = "8:live:";
+const GENERAL_MRI_PREFIX: &str = "8:";
 const HTTPS_PREFIX: &str = "https://";
 const NOTES_STREAM_PREFIX: &str = "19:teamsstream_notes_";
 const NOTES_CONVERSATION_ID: &str = "48:notes";
@@ -176,7 +178,11 @@ pub fn decode_payload(payload: &str) -> Result<RealtimeEvent> {
             entries
                 .into_iter()
                 .filter_map(|entry| {
-                    let user_id = entry.mri.strip_prefix(ORGID_PREFIX)?;
+                    let user_id = entry
+                        .mri
+                        .strip_prefix(ORGID_PREFIX)
+                        .or_else(|| entry.mri.strip_prefix(LIVE_PREFIX))
+                        .or_else(|| entry.mri.strip_prefix(GENERAL_MRI_PREFIX))?;
                     Some(PresenceUpdate {
                         user_id: bounded(user_id.to_owned()),
                         availability: bounded(entry.availability),
@@ -438,6 +444,9 @@ mod tests {
             {"mri":"8:orgid:abc","availability":"Busy","activity":"InACall"},
             {"mri":"8:orgid:def","availability":"Away","activity":""},
             {"mri":"8:orgid:ooo","availability":"Offline","activity":"OffWork","outOfOffice":true},
+            {"mri":"8:live:varsoug","availability":"Available"},
+            {"mri":"8:live:.cid.123","availability":"Busy"},
+            {"mri":"8:alias","availability":"Away"},
             {"mri":"4:+4912345","availability":"Offline"}]}"#;
         let RealtimeEvent::Presence(updates) = decode_payload(payload).unwrap() else {
             panic!("expected presence")
@@ -459,6 +468,21 @@ mod tests {
                     user_id: "ooo".into(),
                     availability: "Offline".into(),
                     activity: Some("OutOfOffice".into()),
+                },
+                PresenceUpdate {
+                    user_id: "varsoug".into(),
+                    availability: "Available".into(),
+                    activity: None,
+                },
+                PresenceUpdate {
+                    user_id: ".cid.123".into(),
+                    availability: "Busy".into(),
+                    activity: None,
+                },
+                PresenceUpdate {
+                    user_id: "alias".into(),
+                    availability: "Away".into(),
+                    activity: None,
                 },
             ]
         );

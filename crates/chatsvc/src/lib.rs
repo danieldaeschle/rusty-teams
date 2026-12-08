@@ -30,6 +30,7 @@ mod mask;
 pub mod members;
 pub mod messages;
 pub mod messaging_policy;
+pub mod personal;
 pub mod pins;
 pub mod post_follow;
 pub mod presence;
@@ -104,7 +105,7 @@ pub use language_settings::{
 };
 pub use links::{
     LinkImage, LinkInfo, MessageLinks, ams_full_size_url, hosted_content_image_url,
-    is_ams_image_url, is_link_image_url,
+    is_ams_image_url, is_ams_object_url, is_inline_image_preview, is_link_image_url,
 };
 pub use mask::mask_conversation_id;
 pub use members::{

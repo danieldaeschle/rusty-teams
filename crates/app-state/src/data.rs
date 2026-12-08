@@ -140,13 +140,27 @@ pub struct Directory {
     pub presence_pending: HashSet<String>,
     pub images: HashMap<String, ImageEntry>,
     pub images_requested: HashSet<String>,
+    pub(crate) image_prefetch: Option<String>,
     pub images_failed: HashMap<String, Instant>,
     pub avatars_failed: HashMap<String, Instant>,
     /// People of other organizations, with their organization's name when known.
     pub external: HashMap<String, Option<String>>,
+    /// Directory lookups of email addresses (lowercase), such as a calendar event's people.
+    pub address_ids: HashMap<String, AddressLookup>,
 }
 
 const IMAGE_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// An address nobody had, or whose lookup failed, is asked for again after this long.
+const ADDRESS_RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// Where the directory lookup of one email address stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressLookup {
+    Pending,
+    Found(String),
+    /// Nobody has the address, or the lookup failed, at this time.
+    Missing(Instant),
+}
 
 impl Directory {
     pub fn is_external(&self, user_id: &str) -> bool {
@@ -181,16 +195,46 @@ impl Directory {
         );
     }
 
+    fn image_in_cooldown(&self, key: &str) -> bool {
+        self.images_failed
+            .get(key)
+            .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER)
+    }
+
+    pub fn next_image_prefetch(
+        &mut self,
+        images: &mut impl Iterator<Item = teams_core::ImageRef>,
+        cached: impl Fn(&teams_core::ImageRef) -> bool,
+    ) -> Option<teams_core::ImageRef> {
+        if self.image_prefetch.is_some() {
+            return None;
+        }
+        let image = images.find(|image| {
+            !self.images_requested.contains(&image.url)
+                && !self.image_in_cooldown(&image.url)
+                && !cached(image)
+        })?;
+        self.image_prefetch = Some(image.url.clone());
+        Some(image)
+    }
+
+    /// Only a view that joined this fetch should see a failure or load the cached result.
+    pub fn finish_image_prefetch(&mut self, key: &str, succeeded: bool) -> bool {
+        self.image_prefetch = None;
+        let wanted = !self.images.contains_key(key) && self.images_requested.remove(key);
+        if wanted && !succeeded {
+            self.mark_image_failed(key);
+        }
+        wanted
+    }
+
     pub fn images_to_request(&mut self, keys: impl IntoIterator<Item = String>) -> Vec<String> {
         keys.into_iter()
             .filter(|key| {
-                let failed_recently = self
-                    .images_failed
-                    .get(key)
-                    .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER);
                 !self.images.contains_key(key)
-                    && !failed_recently
+                    && !self.image_in_cooldown(key)
                     && self.images_requested.insert(key.clone())
+                    && self.image_prefetch.as_ref() != Some(key)
             })
             .collect()
     }
@@ -207,6 +251,39 @@ impl Directory {
                 !self.avatars.contains_key(user_id)
                     && !failed_recently
                     && seen.insert(user_id.clone())
+            })
+            .collect()
+    }
+
+    /// The user id found for `address`, if the directory has someone with it.
+    pub fn user_id_for_address(&self, address: &str) -> Option<&str> {
+        match self.address_ids.get(&address.trim().to_lowercase())? {
+            AddressLookup::Found(user_id) => Some(user_id),
+            AddressLookup::Pending | AddressLookup::Missing(_) => None,
+        }
+    }
+
+    /// The addresses to look up now, lowercase and without repeats: never looked up, or missing for
+    /// a while. Marks them as being looked up.
+    pub fn addresses_to_resolve(
+        &mut self,
+        addresses: impl IntoIterator<Item = String>,
+    ) -> Vec<String> {
+        addresses
+            .into_iter()
+            .map(|address| address.trim().to_lowercase())
+            .filter(|address| address.contains('@'))
+            .filter(|address| {
+                let due = match self.address_ids.get(address) {
+                    None => true,
+                    Some(AddressLookup::Missing(at)) => at.elapsed() >= ADDRESS_RETRY_AFTER,
+                    Some(AddressLookup::Pending | AddressLookup::Found(_)) => false,
+                };
+                if due {
+                    self.address_ids
+                        .insert(address.clone(), AddressLookup::Pending);
+                }
+                due
             })
             .collect()
     }
@@ -290,10 +367,14 @@ impl Directory {
         self.presence_pending.extend(user_ids.iter().cloned());
     }
 
-    pub fn settle_presence(&mut self, user_ids: &[String]) {
+    pub fn settle_presence(&mut self, user_ids: &[String]) -> bool {
+        let mut loading_cleared = false;
         for user_id in user_ids {
-            self.presence_pending.remove(user_id);
+            loading_cleared |= self.presence_pending.remove(user_id)
+                && !self.presence.contains_key(user_id)
+                && !self.presence_cached.contains_key(user_id);
         }
+        loading_cleared
     }
 
     pub fn waiting_presence_ids(&self) -> Vec<String> {
@@ -694,6 +775,39 @@ pub fn fetch_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     run(async move { engine.fetch_image(&image).await.map(|_| ()) })
 }
 
+/// A public Teams emoticon image for the demo, saved in the user's cache folder; `None` when it cannot
+/// be fetched (offline).
+pub async fn download_demo_emoticon(url: String) -> Option<std::path::PathBuf> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .ok()?;
+    let bytes = client
+        .get(&url)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .bytes()
+        .await
+        .ok()?;
+    let stem = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    // The user's own cache folder, not the shared temp folder another user could plant files in.
+    let folder = store::account::project_dirs()?
+        .cache_dir()
+        .join("demo-emoticons");
+    std::fs::create_dir_all(&folder).ok()?;
+    let path = folder.join(format!("{stem:016x}.png"));
+    // Written aside and renamed, so a second demo never reads a half-written file.
+    let partial = folder.join(format!("{stem:016x}.{}.part", std::process::id()));
+    std::fs::write(&partial, &bytes).ok()?;
+    std::fs::rename(&partial, &path).ok()?;
+    Some(path)
+}
+
 pub fn fetch_avatars(engine: &Arc<Engine>, user_ids: Vec<String>) -> Done {
     let engine = engine.clone();
     run(async move { engine.fetch_avatars(&user_ids).await })
@@ -743,6 +857,52 @@ pub fn remove_from_folder(engine: &Arc<Engine>, conversation_id: &str, folder_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_looked_up_once_whatever_its_case() {
+        let mut directory = Directory::default();
+        let wanted = directory.addresses_to_resolve([
+            " Mara@Example.com".to_owned(),
+            "mara@example.com".to_owned(),
+            "no address".to_owned(),
+        ]);
+        assert_eq!(wanted, vec!["mara@example.com".to_owned()]);
+        assert!(
+            directory
+                .addresses_to_resolve(["MARA@example.com".to_owned()])
+                .is_empty()
+        );
+        assert_eq!(directory.user_id_for_address("mara@example.com"), None);
+
+        directory.address_ids.insert(
+            "mara@example.com".to_owned(),
+            AddressLookup::Found("8:orgid:mara".to_owned()),
+        );
+        assert_eq!(
+            directory.user_id_for_address("Mara@Example.com "),
+            Some("8:orgid:mara")
+        );
+    }
+
+    #[test]
+    fn a_missing_address_is_asked_for_again_only_after_a_while() {
+        let mut directory = Directory::default();
+        directory.address_ids.insert(
+            "new@example.com".to_owned(),
+            AddressLookup::Missing(Instant::now()),
+        );
+        directory.address_ids.insert(
+            "old@example.com".to_owned(),
+            AddressLookup::Missing(Instant::now() - ADDRESS_RETRY_AFTER),
+        );
+        let wanted = directory
+            .addresses_to_resolve(["new@example.com".to_owned(), "old@example.com".to_owned()]);
+        assert_eq!(wanted, vec!["old@example.com".to_owned()]);
+        assert_eq!(
+            directory.address_ids.get("old@example.com"),
+            Some(&AddressLookup::Pending)
+        );
+    }
 
     #[test]
     fn out_of_office_shows_over_the_availability() {
@@ -963,6 +1123,67 @@ mod tests {
     }
 
     #[test]
+    fn arrival_previews_reserve_one_background_slot_and_honor_foreground_demand() {
+        let mut directory = Directory::default();
+        let image = |key: &str| teams_core::ImageRef {
+            id: key.into(),
+            url: key.into(),
+            height: None,
+            width: None,
+            alt: None,
+        };
+        let mut arrivals = [image("cached"), image("first"), image("second")].into_iter();
+        assert_eq!(
+            directory
+                .next_image_prefetch(&mut arrivals, |i| i.url == "cached")
+                .unwrap()
+                .url,
+            "first"
+        );
+        assert!(
+            directory
+                .next_image_prefetch(&mut [image("burst")].into_iter(), |_| false)
+                .is_none()
+        );
+        assert_eq!(
+            directory.images_to_request(["first", "visible"].map(String::from)),
+            ["visible"]
+        );
+        // The visible request shares this failure and its cooldown.
+        assert!(directory.finish_image_prefetch("first", false));
+        assert!(directory.image_failed("first"));
+        assert!(
+            directory
+                .next_image_prefetch(&mut [image("first")].into_iter(), |_| false)
+                .is_none()
+        );
+        assert!(directory.images_to_request(["first".to_owned()]).is_empty());
+        assert_eq!(
+            directory
+                .next_image_prefetch(&mut arrivals, |_| false)
+                .unwrap()
+                .url,
+            "second"
+        );
+        // An unopened preview stays disk-only. After eviction its first visible request can fetch it again.
+        assert!(!directory.finish_image_prefetch("second", true));
+        assert!(!directory.images_requested.contains("second"));
+        assert_eq!(
+            directory.images_to_request(["second".to_owned()]),
+            ["second"]
+        );
+        // A hidden failure never puts a later foreground request on cooldown.
+        directory
+            .next_image_prefetch(&mut [image("hidden")].into_iter(), |_| false)
+            .unwrap();
+        assert!(!directory.finish_image_prefetch("hidden", false));
+        assert_eq!(
+            directory.images_to_request(["hidden".to_owned()]),
+            ["hidden"]
+        );
+    }
+
+    #[test]
     fn images_are_requested_once() {
         let mut directory = Directory::default();
         let wanted = directory.images_to_request(["a", "a", "b"].map(String::from));
@@ -1021,7 +1242,10 @@ mod tests {
             directory.presence_of("c"),
             Presence::Live(PresenceKind::Busy)
         );
-        directory.settle_presence(&ids);
+        assert!(directory.settle_presence(&ids));
+        assert!(!directory.settle_presence(&ids));
+        directory.mark_presence_pending(&ids[1..]);
+        assert!(!directory.settle_presence(&ids[1..]));
         assert_eq!(
             directory.presence_of("a"),
             Presence::Live(PresenceKind::Unknown)

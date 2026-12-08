@@ -123,6 +123,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) presence_endpoint: Mutex<Option<TrouterEndpoint>>,
     pub(crate) presence_subscribing: tokio::sync::Mutex<()>,
     pub(crate) avatars_in_flight: Mutex<HashSet<String>>,
+    /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
+    /// would otherwise put the old picture back.
+    pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
     pub(crate) image_files: Option<ImageFileCache>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
@@ -163,6 +166,7 @@ impl<R: Remote> SyncEngine<R> {
             presence_endpoint: Mutex::new(None),
             presence_subscribing: tokio::sync::Mutex::new(()),
             avatars_in_flight: Mutex::new(HashSet::new()),
+            set_pictures: Mutex::new(HashMap::new()),
             images_in_flight: Mutex::new(HashSet::new()),
             image_files: None,
             directory_cache: Mutex::new(DirectoryCache::new()),
@@ -350,50 +354,19 @@ impl<R: Remote> SyncEngine<R> {
         Ok(user.id)
     }
 
-    pub(crate) async fn my_tenant_id(&self, chat_id: &str) -> Result<String> {
-        if chat_id == NOTES_CHAT_ID {
-            return self.my_tenant_id_from_any_chat().await;
-        }
-        self.my_tenant_id_from(chat_id).await
-    }
-
-    async fn my_tenant_id_from(&self, chat_id: &str) -> Result<String> {
+    pub(crate) async fn my_tenant_id(&self) -> Result<String> {
         let tenant = self
             .my_tenant_id
             .get_or_try_init(|| async {
                 if let Some(cached) = self.store.meta(META_TENANT_ID)? {
                     return Ok::<_, Error>(cached);
                 }
-                let my_user_id = self.my_user_id().await?;
-                let members = self.remote.chat_members(chat_id).await?;
-                let tenant = members
-                    .iter()
-                    .find(|member| member.user_id.as_deref() == Some(my_user_id.as_str()))
-                    .and_then(|member| member.tenant_id.clone())
-                    .ok_or(Error::Unsupported("a chat without my tenant id"))?;
+                let tenant = self.remote.my_tenant_id().await?;
                 self.store.set_meta(META_TENANT_ID, &tenant)?;
                 Ok(tenant)
             })
             .await?;
         Ok(tenant.clone())
-    }
-
-    pub(crate) async fn my_tenant_id_from_any_chat(&self) -> Result<String> {
-        if let Some(tenant) = self.my_tenant_id.get() {
-            return Ok(tenant.clone());
-        }
-        if let Some(cached) = self.store.meta(META_TENANT_ID)? {
-            return Ok(cached);
-        }
-        let any_chat_id = self
-            .store
-            .sidebar()?
-            .chats
-            .into_iter()
-            .map(|chat| chat.id)
-            .find(|chat_id| chat_id != NOTES_CHAT_ID)
-            .ok_or(Error::Unsupported("a tenant id without a known chat"))?;
-        self.my_tenant_id_from(&any_chat_id).await
     }
 
     pub async fn meeting_join_url(&self, chat_id: &str) -> Result<Option<String>> {

@@ -146,6 +146,9 @@ impl ConversationView {
             self.begin_reply(message_id, window, cx);
         } else if self.in_feed() {
             self.open_new_post(window, cx);
+            if let Some(subject) = entry.proposal.subject.as_deref() {
+                self.restore_subject(Some(subject), window, cx);
+            }
         }
         let composer = match self.reply_composer.clone() {
             Some(reply_composer) if self.in_feed() && reply_to.is_some() => reply_composer,
