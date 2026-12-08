@@ -350,6 +350,16 @@ notify:
   video: Video
   join: Teilnehmen
   snooze: Schlummern
+  reply_placeholder: Antworten ...
+  mention: Erwähnung
+  new_count: "%{count} neu"
+  hint_send: senden
+  hint_new_line: neue Zeile
+  hint_close: schliessen
+  sent_to: "Gesendet an %{name}"
+  could_not_send: Senden fehlgeschlagen
+  hide_all: Alle ausblenden
+  more_waiting: "%{count} weitere warten"
 install:
   title: Rusty Teams installieren?
   body: "Rusty Teams nach %{folder} legen und ins Anwendungsmenü aufnehmen?"
@@ -680,6 +690,13 @@ agents:
     new_action: Neue Aktion
     custom_agent: Eigener Agent
     unknown_agent: Unbekannter Agent
+  run:
+    open_session: Sitzung öffnen
+    log: Protokoll
+    failed: Fehlgeschlagen
+    stopped: Gestoppt
+    no_output: Keine Ausgabe
+    no_steps: Noch keine Schritte
 auth:
   sign_in: Anmelden
   splash:
@@ -713,6 +730,9 @@ auth:
     checking: Wird geprüft…
 shell:
   settings_and_more: Einstellungen und mehr
+  search_hint: Chats, Personen und Kanäle durchsuchen
+  restart_to_update: Zum Aktualisieren neu starten
+  restarting: Wird neu gestartet...
 status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Konto anzeigen
@@ -789,6 +809,11 @@ sidebar:
     mentions_empty: "Noch keine Erwähnungen. Wenn Sie jemand @erwähnt, erscheint es hier."
     drafts_empty: "Keine Entwürfe. Begonnene, aber nicht gesendete Nachrichten erscheinen hier."
     saved_empty: Keine gespeicherten Nachrichten. Nutzen Sie «Nachricht speichern» im …-Menü einer Nachricht.
+  favorites: Favoriten
+  other_chats: Weitere Chats
+  empty_folder: Leer. Chats hierher ziehen.
+  message_deleted: Nachricht gelöscht
+  chat_message_deleted: Diese Nachricht wurde gelöscht
 shortcuts:
   title: Tastenkürzel
   group:
@@ -833,3 +858,62 @@ text_viewer:
   open_in_browser: Im Browser öffnen
   cant_preview: Für diese Datei gibt es keine Vorschau.
   failed: "Die Datei konnte nicht geladen werden: %{detail}"
+translation:
+  translate: Übersetzen
+  never: "%{language} nie übersetzen"
+  working: Wird übersetzt...
+  failed: Übersetzung fehlgeschlagen.
+  showing_original: Original wird angezeigt
+  translated_from: "Übersetzt aus: %{language}"
+  translated: Übersetzt
+  see_translation: Übersetzung anzeigen
+  see_original: Original anzeigen
+conversation:
+  tab:
+    posts: Beiträge
+    shared: Geteilt
+    chat: Chat
+    recap: Zusammenfassung
+  details:
+    open_channel: Kanaldetails öffnen
+    close_channel: Kanaldetails schliessen
+    open_chat: Chatdetails öffnen
+    close_chat: Chatdetails schliessen
+    in_this_chat: In diesem Chat
+    pinned: Angeheftet
+    see_all: Alle anzeigen
+    see_all_pinned: Alle angehefteten Beiträge anzeigen
+    see_all_shared: Alle geteilten Dateien anzeigen
+    back: Zurück
+    pinned_post: Angehefteter Beitrag
+  header:
+    back_to_channel: Zurück zum Kanal
+    conversation: Unterhaltung
+    not_up_to_date: Nicht aktuell
+    loading_message: Nachricht wird geladen ...
+    taking_longer: Dauert länger als üblich ...
+    loading_messages: Nachrichten werden geladen ...
+  pin:
+    fallback: Angeheftete Nachricht
+    unpin_for_everyone: Für alle lösen
+    position: "%{position} von %{total}"
+proposal:
+  send_and_allow: Senden und erlauben für
+  free_writing: "%{agent} schreibt hier bis %{time} ohne Prüfung"
+  just_now: gerade eben
+  minutes_ago: "vor %{count} Min."
+  hours_ago: "vor %{count} Std."
+  days_ago: "vor %{count} T."
+  proposes_post: "%{agent} schlägt einen Beitrag vor"
+  proposes_reply: "%{agent} schlägt eine Antwort vor"
+  outdated: "Die Antwort von %{agent} ist veraltet - du hast um %{time} geantwortet"
+  could_not_send: "Senden fehlgeschlagen - %{reason}"
+  mentions: "Erwähnungen: %{names}"
+  edit: Bearbeiten
+  discard: Verwerfen
+composer:
+  placeholder: Nachricht eingeben
+typing:
+  one_on_one: schreibt...
+  named: "%{name} schreibt..."
+  many: "%{count} Personen schreiben..."

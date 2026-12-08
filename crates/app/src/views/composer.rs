@@ -59,6 +59,7 @@ use super::fun_picker::{FunPicker, FunPickerEvent};
 use super::link_preview::ComposeLink;
 use crate::app_state::AppState;
 use crate::emoji;
+use crate::i18n::tr;
 pub use crate::outgoing::{EditPreview, Outgoing, ReplyPreview};
 use crate::remote_image::RemoteImage;
 use crate::theme;
@@ -80,7 +81,6 @@ const POPUP_PADDING: f32 = 6.;
 const POPUP_GAP: f32 = 6.;
 pub const MENTION_POPUP_TAG: &str = "composer/mention-popup";
 const DEMO_UPLOAD_STEPS: u8 = 10;
-const COMPOSER_PLACEHOLDER: &str = "Type a message";
 const SEND_DIVIDER_HEIGHT: f32 = 20.;
 const COMPOSER_ICON_SIZE: f32 = 20.;
 const COMPOSER_BUTTON_SIZE: f32 = 32.;
@@ -308,7 +308,7 @@ impl Composer {
             TextareaState::new(window, cx)
                 .auto_grow(MIN_ROWS, MAX_ROWS)
                 .submit_on_enter(true)
-                .placeholder("Type a message")
+                .placeholder(tr("composer.placeholder"))
         });
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let observer = cx.observe_in(&input, window, |this, _, window, cx| {
@@ -955,7 +955,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_placeholder(COMPOSER_PLACEHOLDER, window, cx);
+        self.set_placeholder(&tr("composer.placeholder"), window, cx);
         if self.conversation_id.as_deref() != Some(conversation_id) {
             self.save_draft_now(cx);
             self.draft_save = None;

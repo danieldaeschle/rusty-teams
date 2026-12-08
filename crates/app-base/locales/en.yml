@@ -350,6 +350,16 @@ notify:
   video: Video
   join: Join
   snooze: Snooze
+  reply_placeholder: Reply ...
+  mention: Mention
+  new_count: "%{count} new"
+  hint_send: send
+  hint_new_line: new line
+  hint_close: close
+  sent_to: "Sent to %{name}"
+  could_not_send: "Couldn't send"
+  hide_all: Hide all
+  more_waiting: "%{count} more waiting"
 install:
   title: Install Rusty Teams?
   body: "Put Rusty Teams into %{folder} and add it to the application menu?"
@@ -680,6 +690,13 @@ agents:
     new_action: New action
     custom_agent: Custom agent
     unknown_agent: Unknown agent
+  run:
+    open_session: Open session
+    log: Log
+    failed: Failed
+    stopped: Stopped
+    no_output: No output
+    no_steps: No steps yet
 auth:
   sign_in: Sign in
   splash:
@@ -713,6 +730,9 @@ auth:
     checking: Checking…
 shell:
   settings_and_more: Settings and more
+  search_hint: Search chats, people and channels
+  restart_to_update: Restart to update
+  restarting: Restarting...
 status_menu:
   guest_org: "%{name} (Guest)"
   view_account: View account
@@ -789,6 +809,11 @@ sidebar:
     mentions_empty: "No mentions yet. When someone @mentions you, it shows up here."
     drafts_empty: No drafts. Messages you start and do not send show up here.
     saved_empty: No saved messages. Use Save message in the ... menu of a message.
+  favorites: Favorites
+  other_chats: Other chats
+  empty_folder: Empty. Drag chats here.
+  message_deleted: Message deleted
+  chat_message_deleted: This message was deleted
 shortcuts:
   title: Keyboard shortcuts
   group:
@@ -833,3 +858,62 @@ text_viewer:
   open_in_browser: Open in browser
   cant_preview: This file can't be previewed.
   failed: "Could not load the file: %{detail}"
+translation:
+  translate: Translate
+  never: "Never translate %{language}"
+  working: Translating...
+  failed: "Couldn't translate."
+  showing_original: Showing original
+  translated_from: "Translated from %{language}"
+  translated: Translated
+  see_translation: See translation
+  see_original: See original
+conversation:
+  tab:
+    posts: Posts
+    shared: Shared
+    chat: Chat
+    recap: Recap
+  details:
+    open_channel: Open channel details
+    close_channel: Close channel details
+    open_chat: Open chat details
+    close_chat: Close chat details
+    in_this_chat: In this chat
+    pinned: Pinned
+    see_all: See all
+    see_all_pinned: See all pinned posts
+    see_all_shared: See all shared files
+    back: Back
+    pinned_post: Pinned post
+  header:
+    back_to_channel: Back to channel
+    conversation: Conversation
+    not_up_to_date: Not up to date
+    loading_message: Loading message ...
+    taking_longer: Taking longer than usual ...
+    loading_messages: Loading messages ...
+  pin:
+    fallback: Pinned message
+    unpin_for_everyone: Unpin for everyone
+    position: "%{position} of %{total}"
+proposal:
+  send_and_allow: Send and allow for
+  free_writing: "%{agent} writes here without review until %{time}"
+  just_now: just now
+  minutes_ago: "%{count} min ago"
+  hours_ago: "%{count} h ago"
+  days_ago: "%{count} d ago"
+  proposes_post: "%{agent} proposes a post"
+  proposes_reply: "%{agent} proposes a reply"
+  outdated: "%{agent}'s reply is outdated - you answered at %{time}"
+  could_not_send: "Could not send - %{reason}"
+  mentions: "Mentions: %{names}"
+  edit: Edit
+  discard: Discard
+composer:
+  placeholder: Type a message
+typing:
+  one_on_one: typing...
+  named: "%{name} is typing..."
+  many: "%{count} people are typing..."

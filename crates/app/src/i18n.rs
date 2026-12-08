@@ -1,4 +1,4 @@
-pub use app_base::ui_locale::{tr, tr_args};
+pub use app_base::ui_locale::{tr, tr_args, tr_with};
 
 /// Serialises tests that set the global UI language (`rust_i18n` keeps one locale per process).
 #[cfg(test)]

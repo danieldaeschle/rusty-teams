@@ -30,7 +30,7 @@ use crate::restorable_deletes::{DELETED_TOMBSTONE, UNDO_DELETE_LABEL};
 use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Skeleton, bubble_corners,
 };
-use crate::sidebar_model::DELETED_PREVIEW;
+use crate::sidebar_model::deleted_preview;
 use crate::theme;
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ROW_PADDING};
 
@@ -205,9 +205,9 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
             .text_size(px(13.))
             .child(div().italic().text_color(theme::text_muted()).child(
                 if undo_delete.is_some() {
-                    DELETED_TOMBSTONE
+                    DELETED_TOMBSTONE.to_owned()
                 } else {
-                    DELETED_PREVIEW
+                    deleted_preview()
                 },
             ));
     match undo_delete {
