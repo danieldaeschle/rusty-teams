@@ -309,6 +309,14 @@ app_menu:
   help: "Ayuda de %{app}"
   collect_support_files: Recopilar archivos de soporte
   check_for_updates: Buscar actualizaciones…
+sign_out:
+  title: "¿Cerrar sesión?"
+  body: "%{app} se reinicia y elimina esta cuenta de este dispositivo: el inicio de sesión, los chats en caché, los borradores y la configuración de la aplicación. Tus chats permanecen en Teams."
+  in_call: "Sigues en una llamada. Al cerrar sesión se colgará."
+  demo: "No se puede cerrar sesión en el modo de demostración."
+  custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database o --endpoint."
+  incomplete: "No se pudo cerrar sesión. Reinicia la aplicación para volver a intentarlo."
+  given_up: "No se pudo cerrar sesión. Vuelve a cerrar sesión para eliminar lo que queda."
 quit:
   title: "¿Salir de %{app}?"
   body: Sigues en una llamada. Salir cuelga.
@@ -683,6 +691,8 @@ shell:
 status_menu:
   guest_org: "%{name} (Invitado)"
   view_account: Ver cuenta
+  sign_out: "Cerrar sesión"
+  switch_account: "Cambiar de cuenta"
   set_status_message: Establecer mensaje de estado
   resume_notifications: Reanudar notificaciones
   chat_list: Lista de chats
