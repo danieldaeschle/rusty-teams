@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "agents"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "reqwest 0.13.5",
  "serde",
@@ -274,7 +274,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "app"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "agents",
  "app-base",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "app-base"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "agents",
  "base64 0.22.1",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "app-call-model"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "agents",
  "app-base",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "app-state"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "agents",
  "app-base",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "app-ui-kit"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "app-base",
  "gpui-kit",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "browser"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "directories",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "calling"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "chatsvc",
@@ -1392,7 +1392,7 @@ dependencies = [
 
 [[package]]
 name = "chatsvc"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1503,7 +1503,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "clap",
@@ -4221,7 +4221,7 @@ dependencies = [
 
 [[package]]
 name = "graph"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5654,7 +5654,7 @@ dependencies = [
 
 [[package]]
 name = "mcp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -8738,7 +8738,7 @@ dependencies = [
 
 [[package]]
 name = "session"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -9010,7 +9010,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "store"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "directories",
@@ -9458,7 +9458,7 @@ dependencies = [
 
 [[package]]
 name = "teams-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "chatsvc",
@@ -10868,7 +10868,7 @@ dependencies = [
 
 [[package]]
 name = "webview"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "app-base",
  "serde_json",
