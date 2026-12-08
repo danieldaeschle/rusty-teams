@@ -53,6 +53,17 @@ const BOT_ID: &str = "00000000-0000-0000-0000-00000000b07a";
 const CARD_ANSWER_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 const CARD_PERSON_URL: &str = "https://avatars.githubusercontent.com/u/9919?s=64";
 const CARD_PAGE_URL: &str = "https://avatars.githubusercontent.com/u/9919?s=64";
+/// The share of votes each option of the demo poll got, with its bar image behind the Teams URL proxy
+/// (served from a generated file, never fetched), as a Forms poll result card carries them.
+const POLL_RESULTS: [(&str, u32, u32); 4] = [
+    ("Tuesday", 6, 60),
+    ("Wednesday", 3, 30),
+    ("Thursday", 1, 10),
+    ("Friday", 0, 0),
+];
+const POLL_BAR_SIZE: (usize, usize) = (400, 8);
+const POLL_BAR_FILL: [u8; 3] = [0x5B, 0x5F, 0xC7];
+const POLL_BAR_TRACK: [u8; 3] = [0xE1, 0xE1, 0xE1];
 const NEW_CHAT_PREFIX: &str = "demo-chat-new-";
 const PEOPLE_DIRECTORY: [(&str, &str, &str, &str); 5] = [
     (
@@ -1131,6 +1142,15 @@ pub fn seed_directory(state: &mut AppState) {
             state.directory.set_image(LINK_IMAGE_KEY, &path);
             state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, &path);
         }
+        for (_, _, percent) in POLL_RESULTS {
+            let path = directory_path.join(format!("poll-bar-{percent}.png"));
+            let png = encode_rgb(POLL_BAR_SIZE.0, POLL_BAR_SIZE.1, |column, _| {
+                poll_bar_pixel(column, percent)
+            });
+            if std::fs::write(&path, png).is_ok() {
+                state.directory.set_image(&poll_bar_url(percent), &path);
+            }
+        }
         let _ = SEARCHABLE_GIFS.set(demo_gifs::generate(&directory_path));
         state.directory.set_image(
             demo_gifs::RECEIVED_GIF_KEY,
@@ -1474,6 +1494,7 @@ fn bot_messages() -> Vec<MessageRecord> {
             bot_card_message(&format!("c{minute}"), at(0, 15, minute), chart_card)
         },
     ));
+    messages.push(bot_card_message("p1", at(0, 15, 50), &poll_result_card()));
     let mut webhook = bot_card_message("w1", at(0, 16, 0), &connector_card());
     webhook.attachments_json = webhook.attachments_json.replace(
         "application/vnd.microsoft.card.adaptive",
@@ -1481,6 +1502,48 @@ fn bot_messages() -> Vec<MessageRecord> {
     );
     messages.push(webhook);
     messages
+}
+
+/// A Forms-style poll result: per option its name, the votes and a stretched percentage bar image without a height.
+fn poll_result_card() -> serde_json::Value {
+    let options: Vec<serde_json::Value> = POLL_RESULTS
+        .iter()
+        .map(|(option, votes, percent)| {
+            serde_json::json!({"type": "Container", "spacing": "medium", "items": [
+                {"type": "ColumnSet", "columns": [
+                    {"type": "Column", "width": "stretch", "items": [
+                        {"type": "TextBlock", "wrap": true, "text": option}
+                    ]},
+                    {"type": "Column", "width": "auto", "items": [
+                        {"type": "TextBlock", "isSubtle": true, "text": format!("{votes} ({percent}%)")}
+                    ]}
+                ]},
+                {"type": "Image", "url": poll_bar_url(*percent), "size": "stretch", "spacing": "small", "altText": format!("{percent}%")}
+            ]})
+        })
+        .collect();
+    serde_json::json!({
+        "type": "AdaptiveCard",
+        "body": [
+            {"type": "TextBlock", "size": "medium", "weight": "bolder", "wrap": true, "text": "Which day suits the team offsite?"},
+            {"type": "TextBlock", "isSubtle": true, "spacing": "none", "text": "10 responses \u{b7} Results are visible to everyone"},
+            {"type": "Container", "items": options}
+        ]
+    })
+}
+
+fn poll_bar_url(percent: u32) -> String {
+    format!(
+        "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fimages%2Fpercentagebar{percent}.png&v=1"
+    )
+}
+
+fn poll_bar_pixel(column: usize, percent: u32) -> [u8; 3] {
+    if column * 100 < POLL_BAR_SIZE.0 * percent as usize {
+        POLL_BAR_FILL
+    } else {
+        POLL_BAR_TRACK
+    }
 }
 
 fn connector_card() -> serde_json::Value {
@@ -2699,6 +2762,21 @@ pub fn team_members() -> Vec<crate::manage_team::TeamMember> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_poll_result_card_draws_thin_bars_from_the_url_proxy() {
+        let card = teams_core::AdaptiveCard::parse(&poll_result_card().to_string()).unwrap();
+        let bars = card.image_urls();
+        assert_eq!(bars.len(), POLL_RESULTS.len());
+        assert!(bars.iter().all(|url| teams_core::is_account_image_url(url)));
+        let png = encode_rgb(POLL_BAR_SIZE.0, POLL_BAR_SIZE.1, |column, _| {
+            poll_bar_pixel(column, 60)
+        });
+        let bar = image::load_from_memory(&png).unwrap().to_rgb8();
+        assert_eq!(bar.dimensions(), (400, 8));
+        assert_eq!(bar.get_pixel(239, 4).0, POLL_BAR_FILL);
+        assert_eq!(bar.get_pixel(240, 4).0, POLL_BAR_TRACK);
+    }
 
     #[test]
     fn the_demo_has_one_important_and_one_urgent_message() {
