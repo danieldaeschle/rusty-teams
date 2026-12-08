@@ -26,7 +26,7 @@ Upstream: crates.io `nokhwa-bindings-macos 0.2.4`. Wired in via `[patch.crates-i
 
 `lock()` never sets `locked` (it takes `&self`), so `unlock()` never calls `unlockForConfiguration` and the device stays locked for configuration while it is open.
 
-The frame rate patches depend on this bug. `set_all` sets `activeFormat` and the frame durations inside `beginConfiguration`, before `commitConfiguration` and `startRunning`. AVFoundation may reset the active format and the frame durations to the session preset's defaults on commit or start, unless the device is still locked for configuration. The device stays locked only because of the bug, so the picked rate (30 in a 30..60 format) survives the start. `open_stream` reads the format back after the start (`format_after_open`), so a reset would show as a wrong label, not stay hidden.
+The frame rate patches depend on this bug. `set_all` sets `activeFormat` and the frame durations inside `beginConfiguration`, before `commitConfiguration` and `startRunning`. AVFoundation may reset the active format and the frame durations to the session preset's defaults on commit or start, unless the device is still locked for configuration. The device stays locked only because of the bug, so the picked rate (30 in a 30..60 format) survives the start. `open_stream` in `vendor/nokhwa` reads the active format back once after the start, so a reset would show as a wrong label, not stay hidden.
 
 Fixing the lock bug alone would unlock the device at the end of `set_all` and can bring back 60 fps for a 30 fps pick. A fix needs one of:
 
@@ -34,3 +34,5 @@ Fixing the lock bug alone would unlock the device at the end of `set_all` and ca
 - keep the device locked until after `startRunning` and unlock it then (Apple's documented pattern for a custom format).
 
 Either needs a test with a real camera.
+
+`set_all` also returns early without `unlock()` when no format of the size matches the asked rate. That is harmless today, because `unlock()` does nothing while `locked` is never set. A fix of the lock bug must unlock on this path too, or the device stays locked for configuration after a failed pick.
