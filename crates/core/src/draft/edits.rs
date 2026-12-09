@@ -189,6 +189,31 @@ impl Draft {
         }
         self.repair(cursor)
     }
+    /// An edit of an inline draft (`Draft::inline`): the formats follow the text like typing in
+    /// the composer, with no line rules on top.
+    pub fn apply_inline_edit(
+        &mut self,
+        new_text: &str,
+        cursor: usize,
+        typing: Option<&TypingStyle>,
+    ) {
+        self.journal = Journal::default();
+        if new_text == self.text {
+            return;
+        }
+        let (start, old_end, new_end) = edit_span(&self.text, new_text, cursor);
+        let replacement = new_text[start..new_end].to_owned();
+        let mut kinds = self.style_for_insertion(start, old_end);
+        if let Some(typing) = typing.filter(|typing| typing.at == start) {
+            kinds = typing.apply(kinds);
+        }
+        let auto_urls = self.auto_link_urls(&(start..old_end));
+        self.splice(start..old_end, &replacement, &kinds);
+        self.retarget_links(&auto_urls, &(start..start + replacement.len()));
+        self.lines = vec![LineKind::Text; self.text.matches('\n').count() + 1];
+        self.journal = Journal::default();
+    }
+
     pub(super) fn splice(&mut self, range: Range<usize>, replacement: &str, kinds: &[MarkKind]) {
         let (start, old_end) = (range.start, range.end);
         let first_line = self.line_at(start);

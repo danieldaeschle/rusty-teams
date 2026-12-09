@@ -542,7 +542,7 @@ fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> V
                     });
                 }
             }
-            Span::Table { header, rows } => {
+            Span::Table { header_rows, rows } => {
                 flush(&mut current, &mut blocks, frame_code);
                 let rows: Vec<Vec<TableCell>> = rows
                     .iter()
@@ -550,7 +550,7 @@ fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> V
                     .collect();
                 if !rows.is_empty() {
                     blocks.push(Block::Table {
-                        header: *header,
+                        header: *header_rows > 0,
                         rows,
                     });
                 }
@@ -1210,7 +1210,7 @@ mod tests {
             hosted_content_url: "https://img/1".into(),
         };
         let blocks = layout_blocks(&[Span::Table {
-            header: false,
+            header_rows: 0,
             rows: vec![vec![vec![image], vec![text("words")]]],
         }]);
         let [Block::Table { rows, .. }] = blocks.as_slice() else {
@@ -1231,7 +1231,7 @@ mod tests {
             },
             Span::Rule,
             Span::Table {
-                header: true,
+                header_rows: 1,
                 rows: vec![vec![vec![text("a")], vec![text("b")]]],
             },
         ]);

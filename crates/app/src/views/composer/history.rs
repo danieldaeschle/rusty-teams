@@ -157,6 +157,7 @@ impl Composer {
         });
         self.undone_value = Some(self.input.read(cx).value().to_string());
         self.pending_style = None;
+        self.cell_style = None;
         self.conversion = None;
         self.paste_hint = None;
         self.refresh_style(cx);
@@ -177,6 +178,7 @@ impl Composer {
         let cursor = map_offset(&conversion.restore, conversion.cursor);
         self.draft = conversion.before;
         self.pending_style = None;
+        self.cell_style = None;
         self.apply_to_input(conversion.restore, cursor..cursor, window, cx);
         self.record(StepKind::Other, cx);
         self.undone_value = Some(self.input.read(cx).value().to_string());

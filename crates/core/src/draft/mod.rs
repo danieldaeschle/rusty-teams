@@ -130,7 +130,7 @@ impl MarkKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Mark {
     pub range: Range<usize>,
     pub kind: MarkKind,
@@ -363,6 +363,14 @@ impl Draft {
             lines: vec![LineKind::Text; text.matches('\n').count() + 1],
             journal: Journal::default(),
         }
+    }
+
+    /// Text with inline formats only, as a table cell holds it.
+    pub fn inline(text: &str, marks: &[Mark]) -> Draft {
+        let mut draft = Draft::plain(text);
+        draft.marks = marks.to_vec();
+        draft.normalize_marks();
+        draft
     }
 
     pub fn from_lines(lines: &[DraftLine]) -> Draft {

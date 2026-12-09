@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui_kit::component::input::{RangeDecoration, RangeDecorationStyle, TextDecoration};
 use gpui_kit::*;
-use teams_core::{Draft, FontSize, LineKind, MarkKind, SizeStep};
+use teams_core::{Draft, FontSize, LineKind, Mark, MarkKind, SizeStep};
 
 use crate::render::blocks::{Script, StyleFlags};
 use crate::render::elements::{highlight_fill, readable_on, token_style};
@@ -143,18 +143,14 @@ fn code_pieces(
     pieces.into_iter()
 }
 
-pub fn draft_style(draft: &Draft, mono: SharedString) -> DraftStyle {
+/// The text styles and fills of inline formats alone, as a table cell shows them.
+pub fn marks_style(
+    marks: &[Mark],
+    mono: SharedString,
+) -> (Vec<TextDecoration>, Vec<RangeDecoration>) {
     let mut text = Vec::new();
     let mut ranges = Vec::new();
-    let mut markers = Vec::new();
-    let indents = draft
-        .line_ranges()
-        .into_iter()
-        .zip(draft.lines())
-        .map(|(line, kind)| (line.start, px(line_indent(kind))))
-        .filter(|(_, indent)| *indent > px(0.))
-        .collect();
-    for mark in draft.marks() {
+    for mark in marks {
         let mut decoration = TextDecoration::new(mark.range.clone(), mark_style(&mark.kind));
         let flags = size_flags(&mark.kind);
         if flags.is_flowed() {
@@ -184,6 +180,19 @@ pub fn draft_style(draft: &Draft, mono: SharedString) -> DraftStyle {
             text.push(decoration);
         }
     }
+    (text, ranges)
+}
+
+pub fn draft_style(draft: &Draft, mono: SharedString) -> DraftStyle {
+    let (mut text, mut ranges) = marks_style(draft.marks(), mono.clone());
+    let mut markers = Vec::new();
+    let indents = draft
+        .line_ranges()
+        .into_iter()
+        .zip(draft.lines())
+        .map(|(line, kind)| (line.start, px(line_indent(kind))))
+        .filter(|(_, indent)| *indent > px(0.))
+        .collect();
     let mut labels = Vec::new();
     let kinds = draft.lines();
     let mut index = 0;

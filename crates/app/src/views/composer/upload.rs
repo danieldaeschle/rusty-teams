@@ -19,6 +19,25 @@ use std::ops::Range;
 use std::path::PathBuf;
 use teams_core::{Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, has_markdown};
 
+#[cfg(not(test))]
+fn clipboard_html() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get().html().ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_CLIPBOARD_HTML: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+use arboard as _;
+
+#[cfg(test)]
+fn clipboard_html() -> Option<String> {
+    TEST_CLIPBOARD_HTML.with(|html| html.borrow().clone())
+}
+
 pub(super) fn image_token(id: u64) -> InlineToken {
     InlineToken::new(format!("{IMAGE_TOKEN_PREFIX}{id}"), OBJECT_MARK.to_string()).block()
 }
@@ -273,13 +292,51 @@ impl Composer {
             return false;
         }
         if let Some(lines) = self.copied_lines(item, &text) {
-            let cursor = self.draft.insert_lines(self.selection(cx), &lines);
+            let cursor = self.draft.paste_lines(self.selection(cx), &lines);
             self.commit(Some(cursor), window, cx);
             return true;
         }
-        self.pasted_markdown = has_markdown(&text).then_some(text);
-        false
+        if self.in_table(window, cx) || self.app.read(cx).markdown_mode {
+            return false;
+        }
+        self.paste_rich(text, window, cx);
+        true
     }
+
+    /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
+    /// clipboard.
+    fn paste_rich(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let earlier = self.paste.take();
+        self.paste = Some(cx.spawn_in(window, async move |this, cx| {
+            if let Some(earlier) = earlier {
+                earlier.await;
+            }
+            let html = cx
+                .background_executor()
+                .spawn(async { clipboard_html() })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let markdown_mode = this.app.read(cx).markdown_mode;
+                let pasted = html
+                    .as_deref()
+                    .filter(|_| !markdown_mode)
+                    .and_then(Draft::from_pasted_html);
+                if let Some(pasted) = pasted {
+                    let lines = pasted.slice(0..usize::MAX);
+                    let cursor = this.draft.paste_lines(this.selection(cx), &lines);
+                    this.commit(Some(cursor), window, cx);
+                    return;
+                }
+                let text = text.replace("\r\n", "\n");
+                this.pasted_markdown =
+                    (!markdown_mode && has_markdown(&text)).then(|| text.clone());
+                this.input
+                    .update(cx, |state, cx| state.replace(text, window, cx));
+            })
+            .ok();
+        }));
+    }
+
     pub(super) fn finish_reading(
         &mut self,
         id: u64,
