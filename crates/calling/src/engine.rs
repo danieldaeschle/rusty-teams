@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chatsvc::{
-    CallbackReplier, InstanceNames, Realtime, RealtimeConfig, RealtimeEvent, TrouterCallback,
-    TrouterEndpoint,
+    CallbackReplier, Confirmed, InstanceNames, Liveness, Realtime, RealtimeConfig, RealtimeEvent,
+    TrouterCallback, TrouterEndpoint,
 };
 use session::Session;
 use tokio::sync::{mpsc, oneshot};
@@ -43,6 +43,12 @@ pub fn calling_instance_names() -> InstanceNames {
         endpoint_storage_key: "__callingEpid".into(),
     }
 }
+
+/// A ping round plus a reconnect, at most; past it the call joins anyway.
+const CALLBACK_SOCKET_WAIT: Duration = Duration::from_secs(12);
+/// The new address reaches the engine through the event pump, just after the proof.
+const ENDPOINT_SWITCH_WAIT: Duration = Duration::from_secs(2);
+const ENDPOINT_SWITCH_POLL: Duration = Duration::from_millis(25);
 
 pub fn calling_realtime_config(ringable: bool, instance: InstanceNames) -> RealtimeConfig {
     RealtimeConfig {
@@ -148,6 +154,7 @@ pub(crate) struct Inner {
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
     endpoint: Mutex<TrouterEndpoint>,
+    liveness: Liveness,
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
     seen: Mutex<HashMap<(String, String), Instant>>,
@@ -163,6 +170,28 @@ pub(crate) struct Inner {
 impl Inner {
     pub(crate) fn endpoint(&self) -> TrouterEndpoint {
         self.endpoint.lock().expect("endpoint lock").clone()
+    }
+
+    /// Makes sure the callback socket still delivers before a call hands out its address: a
+    /// socket that died without a close would swallow the media answer and leave the call on
+    /// "Joining" (#363). A dead one reconnects, and this waits for the new address.
+    pub(crate) async fn confirm_callback_socket(&self) -> String {
+        let before = self.endpoint().trouter_uri;
+        let started = Instant::now();
+        let outcome = self.liveness.confirm(CALLBACK_SOCKET_WAIT).await;
+        let label = match outcome {
+            Confirmed::Alive => "answered",
+            Confirmed::Unsupported => "in-page socket, not checked",
+            Confirmed::Unconfirmed => "no answer and no new socket, joining anyway",
+            Confirmed::Reconnected => {
+                let deadline = Instant::now() + ENDPOINT_SWITCH_WAIT;
+                while self.endpoint().trouter_uri == before && Instant::now() < deadline {
+                    tokio::time::sleep(ENDPOINT_SWITCH_POLL).await;
+                }
+                "silent, reconnected"
+            }
+        };
+        format!("{label} in {} ms", started.elapsed().as_millis())
     }
 
     pub(crate) fn register_route(
@@ -329,6 +358,7 @@ impl CallEngine {
             replier,
             gate: Arc::new(tokio::sync::Mutex::new(())),
             endpoint: Mutex::new(endpoint),
+            liveness: realtime.liveness(),
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),

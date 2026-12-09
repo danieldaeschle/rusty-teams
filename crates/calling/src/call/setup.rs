@@ -148,6 +148,10 @@ pub(super) async fn prepare(
             Some((notification, attached)),
         ),
         None => {
+            let checked = control
+                .until_hangup(inner.confirm_callback_socket())
+                .await?;
+            timeline.record("Trouter checked", checked);
             let links = inner.callback_links();
             let participant = inner.participant(&uuid::Uuid::new_v4().to_string());
             let callbacks = inner.register_route(&links);
