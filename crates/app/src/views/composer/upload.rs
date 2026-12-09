@@ -293,7 +293,7 @@ impl Composer {
             self.commit(Some(cursor), window, cx);
             return true;
         }
-        if self.in_table(window, cx) {
+        if self.in_table(window, cx) || self.app.read(cx).markdown_mode {
             return false;
         }
         self.paste_rich(text, window, cx);
@@ -303,7 +303,7 @@ impl Composer {
     /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
     /// clipboard, then pastes it formatted like Teams does, or the plain text when it has none.
     fn paste_rich(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
+        self.paste = Some(cx.spawn_in(window, async move |this, cx| {
             let html = cx
                 .background_executor()
                 .spawn(async { clipboard_html() })
@@ -321,8 +321,7 @@ impl Composer {
                     .update(cx, |state, cx| state.replace(text, window, cx));
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn finish_reading(

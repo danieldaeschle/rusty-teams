@@ -221,6 +221,8 @@ pub struct Composer {
     history_index: usize,
     pasted_markdown: Option<String>,
     paste_hint: Option<Task<()>>,
+    /// The clipboard HTML read of a paste in progress; dropped when the draft is replaced.
+    paste: Option<Task<()>>,
     copied: Option<(String, Vec<DraftLine>)>,
     toolbar_dismissed: Option<Range<usize>>,
     mouse_selecting: bool,
@@ -363,6 +365,7 @@ impl Composer {
             history_index: 0,
             pasted_markdown: None,
             paste_hint: None,
+            paste: None,
             copied: None,
             toolbar_dismissed: None,
             mouse_selecting: false,
@@ -664,6 +667,7 @@ impl Composer {
         self.conversion = None;
         self.pasted_markdown = None;
         self.paste_hint = None;
+        self.paste = None;
         self.link_editor = None;
         self.toolbar_dismissed = None;
         self.pending_anchors.clear();

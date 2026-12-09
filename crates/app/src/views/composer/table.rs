@@ -599,6 +599,7 @@ impl Composer {
         };
         match table.apply(edit, cell) {
             Some(target) => {
+                self.cell_style = None;
                 self.draft.set_table(index, table);
                 self.record(StepKind::Other, cx);
                 self.sync_tables(window, cx);

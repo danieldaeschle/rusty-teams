@@ -705,6 +705,12 @@ fn a_br_filled_paragraph_pastes_as_one_empty_line() {
 }
 
 #[test]
+fn a_trailing_br_in_a_paragraph_adds_no_empty_line() {
+    let draft = Draft::from_pasted_html("<p><b>a</b><br></p><p>b</p>").unwrap();
+    assert_eq!(draft.text(), "a\nb");
+}
+
+#[test]
 fn a_row_inserted_above_the_header_row_is_a_header_row() {
     let html = "<table><thead><tr><th>Check</th></tr></thead><tbody><tr><td>Sync</td></tr></tbody></table>";
     let mut table = Draft::from_pasted_html(html)

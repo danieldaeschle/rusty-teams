@@ -186,7 +186,7 @@ impl Composer {
     }
 
     /// `format_state` of `draft`: the composer's, or a table cell's.
-    fn format_state_in(
+    pub(super) fn format_state_in(
         &self,
         draft: &Draft,
         pending: Option<&TypingStyle>,
@@ -493,7 +493,9 @@ impl Composer {
             None => {
                 let state_of = |button| ButtonState::enabled(self.format_state(button, &range));
                 let mut overlay = |button| match button {
-                    FormatButton::FontSize => self.render_format_popup(FormatPopup::FontSize, cx),
+                    FormatButton::FontSize => {
+                        self.render_format_popup(FormatPopup::FontSize, None, cx)
+                    }
                     _ => None,
                 };
                 format_toolbar::render(
@@ -545,11 +547,17 @@ impl Composer {
             FormatButton::Table => self.render_table_picker(cx),
             FormatButton::TableInsertLine => self.render_table_menu(TableLineMenu::Insert, cx),
             FormatButton::TableRemoveLine => self.render_table_menu(TableLineMenu::Remove, cx),
-            FormatButton::Highlight => self.render_format_popup(FormatPopup::Highlight, cx),
-            FormatButton::FontColor => self.render_format_popup(FormatPopup::FontColor, cx),
-            FormatButton::FontSize => self.render_format_popup(FormatPopup::FontSize, cx),
+            FormatButton::Highlight | FormatButton::FontColor | FormatButton::FontSize => {
+                let popup = match button {
+                    FormatButton::Highlight => FormatPopup::Highlight,
+                    FormatButton::FontColor => FormatPopup::FontColor,
+                    _ => FormatPopup::FontSize,
+                };
+                let cell = self.cell_format(window, cx);
+                self.render_format_popup(popup, cell.as_ref(), cx)
+            }
             FormatButton::ParagraphStyle => {
-                self.render_format_popup(FormatPopup::ParagraphStyle, cx)
+                self.render_format_popup(FormatPopup::ParagraphStyle, None, cx)
             }
             FormatButton::More if self.format_overflow => {
                 let selection = self.selection(cx);

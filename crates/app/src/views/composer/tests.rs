@@ -1715,6 +1715,71 @@ two https://c.d"
 
     #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
+    fn markdown_mode_pastes_html_as_plain_text(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.cx.update(|cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| state.markdown_mode = true);
+        });
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(
+                "<table><thead><tr><th>A</th><th>B</th></tr></thead>\
+                 <tbody><tr><td>1</td><td>2</td></tr></tbody></table>"
+                    .to_owned(),
+            )
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("A\tB\n1\t2".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert!(!typist.draft().lines()[0].is_table());
+        let html = typist.outgoing().html();
+        assert!(html.contains('A') && html.contains('1'), "{html}");
+    }
+
+    #[gpui_kit::test]
+    fn a_paste_still_reading_the_clipboard_stays_in_its_chat(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let item = gpui_kit::ClipboardItem::new_string("for chat A".to_owned());
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML
+            .with(|html| *html.borrow_mut() = Some("<p><b>for chat A</b></p>".to_owned()));
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat-a", window, cx);
+                composer.paste(&item, window, cx);
+                composer.set_conversation("chat-b", window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        cx.update(|cx| assert_eq!(composer.read(cx).draft.text(), ""));
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn a_format_switched_in_a_cell_does_not_follow_a_row_insert(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 1, 2);
+        typist.press("ctrl-b");
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.edit_table(teams_core::TableEdit::InsertRowAbove, window, cx);
+            });
+        });
+        typist.type_text("fresh");
+        assert!(
+            typist.outgoing().html().contains("<tr><td>fresh</td>"),
+            "{}",
+            typist.outgoing().html()
+        );
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
     fn pasted_html_keeps_its_formatting_like_teams(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
