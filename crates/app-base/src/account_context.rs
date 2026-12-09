@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const CONTEXT_FILE: &str = "account-context.json";
+/// One-shot flag written by «switch account». Without it the Work browser profile from the
+/// previous sign-in is detected on the next cold start and the email prompt never appears.
+const SKIP_PROFILE_DETECTION_FILE: &str = "switch-account-skip-profile-detection";
 const WORK_CHROME_PROFILE: &str = "rusty-teams-chrome";
 const WORK_FIREFOX_PROFILE: &str = "rusty-teams-firefox";
 const PERSONAL_CHROME_PROFILE: &str = "rusty-teams-chrome-personal";
@@ -38,6 +41,13 @@ fn has_work_profile(profile_root: &Path, account: Option<&str>) -> bool {
     work_profile_markers(profile_root, account)
         .iter()
         .any(|marker| marker.is_dir())
+}
+
+fn skip_profile_detection_marker(context_path: &Path) -> PathBuf {
+    context_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(SKIP_PROFILE_DETECTION_FILE)
 }
 
 /// Product path the window is running: work Teams or personal Teams Free.
@@ -116,7 +126,10 @@ impl AccountContext {
             std::fs::create_dir_all(parent)?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, bytes)
+        std::fs::write(path, bytes)?;
+        // A pending switch-account flag has served its purpose once a context is persisted.
+        let _ = std::fs::remove_file(skip_profile_detection_marker(path));
+        Ok(())
     }
 
     pub fn chrome_profile_name(&self) -> &'static str {
@@ -181,6 +194,39 @@ pub fn clear() {
     }
 }
 
+/// Clears the context and suppresses profile detection until a new context is saved. The flag
+/// is written before the context is removed, so a failed write cannot leave the old
+/// auto-adoption path active.
+pub fn clear_and_skip_profile_detection() {
+    if let Some(path) = AccountContext::path() {
+        clear_and_skip_profile_detection_in(&path);
+    }
+}
+
+fn clear_and_skip_profile_detection_in(context_path: &Path) {
+    let marker = skip_profile_detection_marker(context_path);
+    if let Some(parent) = marker.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        crate::diagnostics::record(format!(
+            "switch account: cannot create state directory: {error}"
+        ));
+        return;
+    }
+    if let Err(error) = std::fs::write(&marker, b"") {
+        crate::diagnostics::record(format!("switch account: cannot mark profile skip: {error}"));
+        return;
+    }
+    match std::fs::remove_file(context_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            let _ = std::fs::remove_file(&marker);
+            crate::diagnostics::record(format!("switch account: cannot clear context: {error}"));
+        }
+    }
+}
+
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
 /// from before the email-prompt cold start (ADR 0031) is already on disk — the managed Chromium
 /// or Firefox profile on Linux/macOS, the WebView2 user data folder on Windows — adopts Work
@@ -227,6 +273,9 @@ fn load_or_detect_existing_in(
 ) -> Option<AccountContext> {
     if context_path.is_file() {
         return Some(AccountContext::load(context_path));
+    }
+    if skip_profile_detection_marker(context_path).is_file() {
+        return None;
     }
     let has_work_profile = profile_root
         .map(|root| has_work_profile(root, account))
@@ -391,6 +440,37 @@ mod tests {
         assert_eq!(
             AccountContext::load(&context_path).context,
             TeamsContext::Work
+        );
+    }
+
+    #[test]
+    fn switch_account_skips_profile_detection_until_a_context_is_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let profile_root = temp.path().join("profiles");
+        std::fs::create_dir_all(&work_profile_markers(&profile_root, None)[0]).unwrap();
+        let skip_marker = skip_profile_detection_marker(&context_path);
+
+        clear_and_skip_profile_detection_in(&context_path);
+        assert!(skip_marker.is_file());
+        assert_eq!(
+            load_or_detect_existing_in(&context_path, Some(&profile_root), None),
+            None
+        );
+        assert!(
+            skip_marker.is_file(),
+            "quitting at the prompt must keep the flag"
+        );
+
+        let account = AccountContext {
+            context: TeamsContext::Work,
+            account_key: "signed-in@example.invalid".to_owned(),
+        };
+        account.save(&context_path).unwrap();
+        assert!(!skip_marker.is_file());
+        assert_eq!(
+            load_or_detect_existing_in(&context_path, Some(&profile_root), None),
+            Some(account)
         );
     }
 }
