@@ -664,3 +664,21 @@ fn code_blocks_send_the_teams_pre_code_shape_and_read_back_line_breaks() {
     assert_eq!(back.lines(), [LineKind::Code(None), LineKind::Code(None)]);
     assert_eq!(back.text(), "\u{FFF9}a < b\n  c");
 }
+
+#[test]
+fn a_paste_that_ends_in_a_table_leaves_the_caret_below_it() {
+    let html =
+        "<p>Results</p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>";
+    let lines = Draft::from_pasted_html(html).unwrap().slice(0..usize::MAX);
+
+    let mut at_end = Draft::plain("Hi ");
+    let cursor = at_end.paste_lines(3..3, &lines);
+    assert_eq!(at_end.table_at(cursor), None);
+    assert_eq!(at_end.line_at(cursor), at_end.lines().len() - 1);
+
+    let mut in_text = Draft::plain("Hi there");
+    let cursor = in_text.paste_lines(3..3, &lines);
+    assert_eq!(in_text.table_at(cursor), None);
+    let tail = in_text.line_ranges()[in_text.line_at(cursor)].clone();
+    assert_eq!(&in_text.text()[tail], "there");
+}

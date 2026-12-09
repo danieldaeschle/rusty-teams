@@ -1679,6 +1679,27 @@ two https://c.d"
 
     #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
+    fn typing_after_a_pasted_table_goes_below_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
+            ));
+        typist.press("ctrl-v");
+        typist.type_text("x");
+        let draft = typist.draft();
+        assert!(draft.lines()[0].is_table());
+        let table = draft.table(0).unwrap();
+        assert_eq!(
+            table.cell(teams_core::Cell { row: 0, column: 0 }),
+            Some("A")
+        );
+        assert!(draft.text().ends_with("\nx"));
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
     fn pasted_html_keeps_its_formatting_like_teams(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {

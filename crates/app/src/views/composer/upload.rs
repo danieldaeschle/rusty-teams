@@ -289,7 +289,7 @@ impl Composer {
             return false;
         }
         if let Some(lines) = self.copied_lines(item, &text) {
-            let cursor = self.draft.insert_lines(self.selection(cx), &lines);
+            let cursor = self.draft.paste_lines(self.selection(cx), &lines);
             self.commit(Some(cursor), window, cx);
             return true;
         }
@@ -308,7 +308,7 @@ impl Composer {
             this.update_in(cx, |this, window, cx| {
                 if let Some(pasted) = html.as_deref().and_then(Draft::from_pasted_html) {
                     let lines = pasted.slice(0..usize::MAX);
-                    let cursor = this.draft.insert_lines(this.selection(cx), &lines);
+                    let cursor = this.draft.paste_lines(this.selection(cx), &lines);
                     this.commit(Some(cursor), window, cx);
                     return;
                 }

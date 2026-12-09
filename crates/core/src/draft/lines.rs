@@ -624,6 +624,24 @@ impl Draft {
             (range.start + joined.len() + self.text.len()).saturating_sub(length_before_markers);
         self.repair(end)
     }
+    /// `insert_lines` for a paste. A table at its end keeps a line below it for the caret and
+    /// the text that followed, as a table at its start gets a line above.
+    pub fn paste_lines(&mut self, range: Range<usize>, lines: &[DraftLine]) -> usize {
+        let last = self.line_at(range.end);
+        let line_follows = range.end >= self.line_ranges()[last].end && last + 1 < self.lines.len();
+        let mut lines = lines.to_vec();
+        if !line_follows && lines.last().is_some_and(|line| line.kind.is_table()) {
+            lines.push(DraftLine::text(""));
+        }
+        let cursor = self.insert_lines(range, &lines);
+        match self.table_at(cursor) {
+            Some(index) => self
+                .line_ranges()
+                .get(index + 1)
+                .map_or(cursor, |next| next.start),
+            None => cursor,
+        }
+    }
     /// Leading and trailing blank lines and spaces dropped.
     pub fn trimmed(&self) -> Draft {
         let mut lines = self.slice(0..self.text.len());

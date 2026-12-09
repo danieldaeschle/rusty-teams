@@ -580,7 +580,7 @@ impl Composer {
         };
         let pasted = normalized;
         let lines = Draft::from_paste(&pasted).slice(0..usize::MAX);
-        let cursor = self.draft.insert_lines(start..cursor, &lines);
+        let cursor = self.draft.paste_lines(start..cursor, &lines);
         let changed_text = self.draft.text().get(start..cursor) != Some(pasted.as_str());
         self.commit(Some(cursor), window, cx);
         if !changed_text {
