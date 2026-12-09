@@ -1,18 +1,20 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
 
 use crate::camera::i420_from_rgba;
 use crate::mask::{Axis, axis};
 use crate::matte::{Matte, box_filter};
 
-const BACKGROUND_SCALE: usize = 4;
+pub(crate) const BACKGROUND_SCALE: usize = 4;
 const BLUR_RADIUS: usize = 3;
 const BLUR_PASSES: usize = 2;
 const ESTIMATE_REGULARISER: f32 = 0.005;
 const DEBLEED_RADIUS: usize = 2;
-const MIN_FOREGROUND_ALPHA: f32 = 0.05;
+pub(crate) const MIN_FOREGROUND_ALPHA: f32 = 0.05;
 const WRAP_RADIUS: usize = 1;
 const WRAP_PASSES: usize = 2;
-const WRAP_STRENGTH: f32 = 0.3;
+pub(crate) const WRAP_STRENGTH: f32 = 0.3;
 const MAX_BANDS: usize = 4;
 
 struct Grid {
@@ -120,17 +122,26 @@ fn dilated(values: &[f32], width: usize, height: usize) -> Vec<f32> {
     output
 }
 
+/// How far the background estimate reaches into the person, by backdrop.
+pub(crate) fn reach(picture: bool) -> (usize, usize) {
+    if picture {
+        (DEBLEED_RADIUS, 1)
+    } else {
+        (BLUR_RADIUS, BLUR_PASSES)
+    }
+}
+
 /// The person on the small background grid, the same for luma and both chroma planes.
-struct PersonGrid {
-    width: usize,
-    height: usize,
+pub(crate) struct PersonGrid {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
     weight: Vec<f32>,
     blurred_weight: Vec<f32>,
-    wide: Option<Vec<f32>>,
+    pub(crate) wide: Option<Vec<f32>>,
 }
 
 impl PersonGrid {
-    fn new(matte: &Matte, (radius, passes): (usize, usize), wrap: bool) -> PersonGrid {
+    fn new(matte: &Matte, reach: (usize, usize), wrap: bool) -> PersonGrid {
         let (person, width, height) = cell_means(
             &matte.alpha,
             matte.width,
@@ -138,6 +149,16 @@ impl PersonGrid {
             matte.height,
             BACKGROUND_SCALE,
         );
+        PersonGrid::from_means(person, (width, height), reach, wrap)
+    }
+
+    /// `person`: mean matte alpha (0..255) per `BACKGROUND_SCALE` cell.
+    pub(crate) fn from_means(
+        person: Vec<f32>,
+        (width, height): (usize, usize),
+        (radius, passes): (usize, usize),
+        wrap: bool,
+    ) -> PersonGrid {
         let weight: Vec<f32> = dilated(&person, width, height)
             .iter()
             .map(|&alpha| (1. - alpha / 255.).powi(2))
@@ -166,10 +187,20 @@ fn background_estimate(
     (width, height): (usize, usize),
     factor: usize,
     person: &PersonGrid,
-    (radius, passes): (usize, usize),
+    reach: (usize, usize),
 ) -> Vec<f32> {
     let (values, small_width, small_height) = cell_means(plane, stride, width, height, factor);
     debug_assert_eq!((small_width, small_height), (person.width, person.height));
+    estimate_from_means(&values, person, reach)
+}
+
+/// The background estimate from the plane's cell means on the person grid.
+pub(crate) fn estimate_from_means(
+    values: &[f32],
+    person: &PersonGrid,
+    (radius, passes): (usize, usize),
+) -> Vec<f32> {
+    let (small_width, small_height) = (person.width, person.height);
     let weighted: Vec<f32> = values
         .iter()
         .zip(&person.weight)
@@ -177,7 +208,7 @@ fn background_estimate(
         .collect();
     let (weighted, plain) = (
         blurred(&weighted, small_width, small_height, radius, passes),
-        blurred(&values, small_width, small_height, radius, passes),
+        blurred(values, small_width, small_height, radius, passes),
     );
     weighted
         .iter()
@@ -189,11 +220,18 @@ fn background_estimate(
         .collect()
 }
 
+static NEXT_PICTURE_ID: AtomicU64 = AtomicU64::new(1);
+
 pub struct PicturePlanes {
+    /// Unique per built picture, so a GPU copy of it can tell when it is stale.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) id: u64,
     width: usize,
     height: usize,
-    planes: [Vec<u8>; 3],
-    soft: [(Vec<f32>, usize, usize); 3],
+    /// Y, U and V without row padding.
+    pub(crate) planes: [Vec<u8>; 3],
+    /// Blurred cell means per plane, with their grid size.
+    pub(crate) soft: [(Vec<f32>, usize, usize); 3],
 }
 
 impl PicturePlanes {
@@ -236,6 +274,7 @@ impl PicturePlanes {
             )
         });
         PicturePlanes {
+            id: NEXT_PICTURE_ID.fetch_add(1, Ordering::Relaxed),
             width,
             height,
             planes,
@@ -348,11 +387,7 @@ pub fn composite(buffer: &mut I420Buffer, matte: &Matte, backdrop: Backdrop) {
         Backdrop::Picture(picture) if picture.fits(width, height) => Some(picture),
         _ => None,
     };
-    let reach = if picture.is_some() {
-        (DEBLEED_RADIUS, 1)
-    } else {
-        (BLUR_RADIUS, BLUR_PASSES)
-    };
+    let reach = reach(picture.is_some());
     let (chroma_matte, person) = std::thread::scope(|scope| {
         let halved = scope.spawn(|| matte.halved());
         let person = PersonGrid::new(matte, reach, picture.is_some());
