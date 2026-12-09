@@ -1827,6 +1827,32 @@ two https://c.d"
         );
     }
 
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn an_image_in_pasted_html_goes_in_at_its_place(cx: &mut TestAppContext) {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let mut typist = typist(cx);
+        typist.type_text("xy");
+        typist.press("left");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><b>see</b> <img src=\"data:image/png;base64,{png}\">!</p>"
+            ))
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("see !".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert_eq!(typist.value(), "xsee \u{FFFC}!y");
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.images.len(), 1);
+        assert_eq!(
+            outgoing.html(),
+            "x<b>see</b> <img src=\"../hostedContents/1/$value\">!y"
+        );
+    }
+
     #[gpui_kit::test]
     fn format_keys_style_the_text_in_a_table_cell(cx: &mut TestAppContext) {
         let mut typist = typist(cx);

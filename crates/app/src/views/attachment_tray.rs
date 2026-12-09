@@ -680,6 +680,18 @@ pub enum PasteAction {
     Image(Image),
 }
 
+pub fn prepare_fetched_image(bytes: Vec<u8>) -> Result<LoadedFile, String> {
+    let format = match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png) => ImageFormat::Png,
+        Ok(image::ImageFormat::Jpeg) => ImageFormat::Jpeg,
+        Ok(image::ImageFormat::Gif) => ImageFormat::Gif,
+        Ok(image::ImageFormat::WebP) => ImageFormat::Webp,
+        Ok(image::ImageFormat::Bmp) => ImageFormat::Bmp,
+        _ => return Err(format!("Could not read {}.", pasted_image_name())),
+    };
+    prepare_pasted_image(Image::from_bytes(format, bytes))
+}
+
 /// Office and browser copies carry text next to a bitmap; the text is what was meant.
 pub fn paste_action(item: &ClipboardItem) -> PasteAction {
     let mut pasted = None;

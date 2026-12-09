@@ -649,6 +649,34 @@ impl Draft {
             None => cursor,
         }
     }
+    /// Puts a paste in place of `range`. Returns the offset after it and, for each of its
+    /// images, the offset where it goes with its source.
+    pub fn insert_pasted(
+        &mut self,
+        range: Range<usize>,
+        pasted: &PastedHtml,
+    ) -> (usize, Vec<(usize, String)>) {
+        let mut cursor = self.paste_lines(range, &pasted.draft.slice(0..usize::MAX));
+        let slots: Vec<usize> = self
+            .text
+            .match_indices(IMAGE_SLOT)
+            .map(|(offset, _)| offset)
+            .collect();
+        let length = IMAGE_SLOT.len_utf8();
+        for &slot in slots.iter().rev() {
+            self.splice(slot..slot + length, "", &[]);
+            if slot < cursor {
+                cursor -= length;
+            }
+        }
+        let images = slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| slot - index * length)
+            .zip(pasted.images.iter().cloned())
+            .collect();
+        (cursor, images)
+    }
     /// Leading and trailing blank lines and spaces dropped.
     pub fn trimmed(&self) -> Draft {
         let mut lines = self.slice(0..self.text.len());

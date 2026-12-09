@@ -415,6 +415,8 @@ fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
 struct SpanLines {
     lines: Vec<DraftLine>,
     open: bool,
+    /// The sources of the images kept as an `IMAGE_SLOT` each, `None` when images are dropped.
+    images: Option<Vec<String>>,
 }
 
 impl SpanLines {
@@ -593,6 +595,12 @@ impl SpanLines {
                     ));
                     self.open = false;
                 }
+                Span::Image { hosted_content_url } if self.images.is_some() => {
+                    self.append(&IMAGE_SLOT.to_string(), kind, &[]);
+                    self.images
+                        .get_or_insert_default()
+                        .push(hosted_content_url.clone());
+                }
                 Span::Image { .. } | Span::Quote { .. } | Span::CustomEmoji { .. } => {}
             }
         }
@@ -621,16 +629,27 @@ impl Draft {
 
     /// The HTML a browser or Office puts on the clipboard, when it has more than colors: an
     /// editor's colored code (VS Code) is better served by the plain text.
-    pub fn from_pasted_html(html: &str) -> Option<Draft> {
-        let draft = Draft::from_spans(&pasted_html_to_spans(html));
-        let formatted = draft.lines.iter().any(|kind| *kind != LineKind::Text)
+    pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
+        let mut builder = SpanLines {
+            images: Some(Vec::new()),
+            ..SpanLines::default()
+        };
+        builder.walk(
+            &pasted_html_to_spans(&html.replace(IMAGE_SLOT, "")),
+            &LineKind::Text,
+            &[],
+        );
+        let images = builder.images.take().unwrap_or_default();
+        let draft = Draft::from_lines(&builder.finish());
+        let formatted = !images.is_empty()
+            || draft.lines.iter().any(|kind| *kind != LineKind::Text)
             || draft.marks.iter().any(|mark| {
                 !matches!(
                     mark.kind,
                     MarkKind::Color(_) | MarkKind::Highlight(_) | MarkKind::Size(_)
                 )
             });
-        formatted.then_some(draft)
+        formatted.then_some(PastedHtml { draft, images })
     }
 
     pub(crate) fn inline_lines_html(&self) -> Vec<String> {

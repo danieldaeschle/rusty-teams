@@ -1,16 +1,19 @@
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use chrono::Utc;
 use graph::HostedImage;
 use store::{ImageFileCache, ImageRecord};
 
 use crate::engine::SyncEngine;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::events::CoreEvent;
 use crate::external_image::external_image_url;
 use crate::image_size::sniff;
 use crate::remote::Remote;
 use crate::stored::ImageRef;
+use url::Url;
 
 pub const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 
@@ -131,6 +134,38 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    /// The bytes of an image pasted with HTML, fetched like Teams web does before it uploads it
+    /// to the chat: a Teams image through AMS, a GIF or sticker straight from its host, an image
+    /// from another site through the Teams image proxy unless the messaging policy forbids it.
+    pub async fn pasted_image(&self, src: &str) -> Result<Vec<u8>> {
+        if let Some(bytes) = data_url_image(src) {
+            return Ok(bytes);
+        }
+        if let Some(url) = external_image_url(src) {
+            return Ok(self.remote.external_image(&url).await?.bytes);
+        }
+        if chatsvc::is_ams_image_url(src) || chatsvc::is_link_image_url(src) {
+            return Ok(self.remote.hosted_content(src).await?.bytes);
+        }
+        let web = Url::parse(src).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+        if !web {
+            return Err(Error::Unsupported("pasted image source"));
+        }
+        if !self
+            .remote
+            .allow_paste_internet_image()
+            .await
+            .unwrap_or(true)
+        {
+            return Err(Error::Unsupported("pasting internet images"));
+        }
+        Ok(self
+            .remote
+            .hosted_content(&chatsvc::image_proxy_url(src))
+            .await?
+            .bytes)
+    }
+
     fn claim_image(&self, key: &str) -> bool {
         self.images_in_flight
             .lock()
@@ -144,6 +179,16 @@ impl<R: Remote> SyncEngine<R> {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(key);
     }
+}
+
+/// The bytes of a base64 `data:image/...` URL.
+pub fn data_url_image(src: &str) -> Option<Vec<u8>> {
+    let (meta, data) = src.strip_prefix("data:")?.split_once(',')?;
+    let media_type = meta.strip_suffix(";base64")?;
+    if !media_type.starts_with("image/") {
+        return None;
+    }
+    STANDARD.decode(data.trim()).ok()
 }
 
 fn file_extension(content_type: &str, bytes: &[u8]) -> &'static str {

@@ -9,15 +9,17 @@ use super::UploadHandle;
 
 use super::super::attachment_tray::{
     DoneFile, JobKind, LoadedFile, MAX_ATTACHMENTS, PasteAction, UploadJob, UploadResult,
-    discard_uploaded, names_of, paste_action, pasted_image_name, prepare_pasted_image,
-    read_attachment,
+    discard_uploaded, names_of, paste_action, pasted_image_name, prepare_fetched_image,
+    prepare_pasted_image, read_attachment,
 };
 use crate::remote_image::RemoteImage;
 use crate::runtime;
 use gpui_kit::component::input::InlineToken;
 use std::ops::Range;
 use std::path::PathBuf;
-use teams_core::{Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, has_markdown};
+use teams_core::{
+    Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, data_url_image, has_markdown,
+};
 
 #[cfg(not(test))]
 fn clipboard_html() -> Option<String> {
@@ -322,9 +324,9 @@ impl Composer {
                     .filter(|_| !markdown_mode)
                     .and_then(Draft::from_pasted_html);
                 if let Some(pasted) = pasted {
-                    let lines = pasted.slice(0..usize::MAX);
-                    let cursor = this.draft.paste_lines(this.selection(cx), &lines);
+                    let (cursor, images) = this.draft.insert_pasted(this.selection(cx), &pasted);
                     this.commit(Some(cursor), window, cx);
+                    this.add_pasted_sources(images, window, cx);
                     return;
                 }
                 let text = text.replace("\r\n", "\n");
@@ -335,6 +337,68 @@ impl Composer {
             })
             .ok();
         }));
+    }
+
+    /// Each image of a rich paste goes in at its place once fetched, then uploads like a pasted
+    /// screenshot, as Teams web uploads every pasted image it does not host itself.
+    fn add_pasted_sources(
+        &mut self,
+        images: Vec<(usize, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing.is_some() || images.is_empty() {
+            return;
+        }
+        self.make_room(images.len(), cx);
+        let ids = self
+            .tray
+            .add_pending(&vec![pasted_image_name(); images.len()]);
+        let state = self.app.read(cx);
+        let engine = state.engine.clone().filter(|_| !state.mode.demo);
+        for (id, (offset, source)) in ids.into_iter().zip(images) {
+            self.pending_anchors.insert(id, offset);
+            let local = data_url_image(&source);
+            let fetched = match (&local, &engine) {
+                (None, Some(engine)) => {
+                    let engine = engine.clone();
+                    Some(runtime::spawn(
+                        async move { engine.pasted_image(&source).await },
+                    ))
+                }
+                _ => None,
+            };
+            cx.spawn_in(window, async move |this, cx| {
+                let bytes = match (local, fetched) {
+                    (Some(bytes), _) => Some(bytes),
+                    (None, Some(receiver)) => match receiver.await {
+                        Ok(Ok(bytes)) => Some(bytes),
+                        Ok(Err(error)) => {
+                            app_base::diagnostics::record(format!(
+                                "attachments: pasted image failed: {error}"
+                            ));
+                            None
+                        }
+                        Err(_) => None,
+                    },
+                    (None, None) => None,
+                };
+                let loaded = match bytes {
+                    Some(bytes) => {
+                        cx.background_executor()
+                            .spawn(async move { prepare_fetched_image(bytes) })
+                            .await
+                    }
+                    None => Err(format!("Could not paste {}.", pasted_image_name())),
+                };
+                this.update_in(cx, |this, window, cx| {
+                    this.finish_reading(id, loaded, window, cx)
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
     }
 
     pub(super) fn finish_reading(
