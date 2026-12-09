@@ -89,6 +89,7 @@ pub enum AppEvent {
     Saved,
     CallHistory,
     Translation,
+    Spellcheck,
     Forward,
     ForwardSelection,
     ImageViewer,
@@ -278,6 +279,7 @@ pub struct AppState {
     pub live_meetings: HashMap<String, LiveMeeting>,
     pub live_refreshing: HashSet<String>,
     pub translation: TranslationState,
+    pub spellcheck: crate::spellcheck::SpellcheckState,
     pub section_changes: crate::section_actions::SectionChanges,
 }
 
@@ -476,6 +478,7 @@ impl AppState {
             live_meetings: HashMap::new(),
             live_refreshing: HashSet::new(),
             translation: TranslationState::default(),
+            spellcheck: Default::default(),
             section_changes: crate::section_actions::SectionChanges::default(),
         };
         state.local_previews = load_local_previews(&state.store);
@@ -499,6 +502,7 @@ impl AppState {
         state.join_options = crate::call::load_join_options(&state.store);
         state.call_backgrounds.customs = crate::call::load_custom_backgrounds(&state.store);
         state.load_cached_translation_settings();
+        state.load_spellcheck_settings();
         if !mode.demo {
             state.directory.load_cached_presence(&state.store);
             state.reload_directory();

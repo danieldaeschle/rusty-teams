@@ -104,6 +104,7 @@ settings:
     app_icon: APP ICON
     appearance_and_sound: APPEARANCE AND SOUND
     sound: SOUND
+    spellcheck: SPELL CHECK
   calendar:
     section_google: GOOGLE
     section_caldav: CALDAV
@@ -220,6 +221,12 @@ settings:
     behavior_auto: Auto-translate all messages
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
+    spellcheck: Spell check
+    spellcheck_detail: Underline misspelled words in the compose box
+    spellcheck_languages: Languages
+    spellcheck_languages_detail: Dictionaries the system lacks are downloaded from GitHub (wooorm/dictionaries)
+    spellcheck_download_failed: "Couldn't download: %{languages}"
+    spellcheck_downloading: "%{language} (downloading...)"
   notifications:
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
@@ -923,6 +930,14 @@ composer:
   placeholder: Type a message
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
+  spelling:
+    no_suggestions: No suggestions
+    add_to_dictionary: Add to dictionary
+  menu:
+    cut: Cut
+    copy: Copy
+    paste: Paste
+    select_all: Select all
 typing:
   one_on_one: typing...
   named: "%{name} is typing..."
