@@ -702,7 +702,28 @@ fn demo_week(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
             }
             event
         })
+        .chain(demo_all_day(monday, offset))
         .collect()
+}
+
+/// All-day events for the demo: one runs Thursday to the next Monday, so it crosses into the
+/// next week row of the month view; one is a single day.
+fn demo_all_day(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
+    let all_day = |id: &str, subject: &str, first: i64, days: i64, show_as: ShowAs| CalendarEvent {
+        object_id: format!("demo-week-{id}"),
+        subject: subject.to_owned(),
+        start: local_midnight(monday + Duration::days(first), offset),
+        end: local_midnight(monday + Duration::days(first + days), offset),
+        all_day: true,
+        show_as,
+        // Own entries: no Accept or Decline offered on them.
+        response: ResponseType::Organizer,
+        ..Default::default()
+    };
+    vec![
+        all_day("offsite", "Team offsite", 3, 5, ShowAs::WorkingElsewhere),
+        all_day("away", "Lena Brandt away", 1, 1, ShowAs::OutOfOffice),
+    ]
 }
 
 /// One demo meeting with the roster and description a real invite has, for the details view.
