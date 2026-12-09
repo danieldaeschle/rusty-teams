@@ -559,8 +559,13 @@ impl LocalVideo {
         let effects = self.blur.effects();
         let flag = |on: bool| if on { "on" } else { "off" };
         format!(
-            "blur={} standout={} framing={} brightness={} soft_focus={}",
+            "blur={} compose={} standout={} framing={} brightness={} soft_focus={}",
             flag(self.blur.enabled()),
+            if self.blur.composed_on_gpu() {
+                "gpu"
+            } else {
+                "cpu"
+            },
             flag(self.blur.standout()),
             flag(effects.auto_framing),
             flag(effects.adjust_brightness),
