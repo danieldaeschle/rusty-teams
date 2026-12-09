@@ -656,11 +656,11 @@ impl Draft {
         range: Range<usize>,
         pasted: &PastedHtml,
     ) -> (usize, Vec<(usize, String)>) {
+        let start = range.start;
         let mut cursor = self.paste_lines(range, &pasted.draft.slice(0..usize::MAX));
-        let slots: Vec<usize> = self
-            .text
+        let slots: Vec<usize> = self.text[start.min(cursor)..cursor]
             .match_indices(IMAGE_SLOT)
-            .map(|(offset, _)| offset)
+            .map(|(offset, _)| start + offset)
             .collect();
         let length = IMAGE_SLOT.len_utf8();
         for &slot in slots.iter().rev() {

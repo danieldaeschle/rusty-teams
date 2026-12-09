@@ -1,6 +1,6 @@
 use teams_core::{
     Cell, Draft, DraftLine, LineKind, Mark, MarkKind, RULE_MARK, TABLE_MARK, Table, TableEdit,
-    TypingStyle, html_to_spans,
+    TypingStyle, data_url_image, html_to_spans,
 };
 
 fn typed(draft: &mut Draft, text: &str) {
@@ -387,6 +387,49 @@ fn pasted_html_images_get_their_place_in_the_draft() {
 fn pasted_html_with_only_an_image_is_still_a_rich_paste() {
     let pasted = Draft::from_pasted_html("<img src=\"https://example.com/a.png\">").unwrap();
     assert_eq!(pasted.images, ["https://example.com/a.png"]);
+}
+
+#[test]
+fn a_paste_leaves_the_draft_text_around_it_alone() {
+    let mut draft = Draft::plain("a \u{FFF8} b ");
+    let end = draft.text().len();
+    let pasted =
+        Draft::from_pasted_html("<p>&#65528;one <img src=\"https://example.com/1.png\"> two</p>")
+            .unwrap();
+    let (_, images) = draft.insert_pasted(end..end, &pasted);
+    assert_eq!(draft.text(), "a \u{FFF8} b one  two");
+    assert_eq!(
+        images,
+        [(
+            "a \u{FFF8} b one ".len(),
+            "https://example.com/1.png".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn pasted_images_that_cannot_be_sent_are_left_out() {
+    let html = "<p><img src=\"/static/icon.png\"><img src=\"blob:https://x/1\">\
+                <img src=\"data:image/svg+xml;base64,AAAA\">\
+                <img src=\"DATA:IMAGE/PNG;BASE64,AAAA\"></p>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(pasted.images, ["DATA:IMAGE/PNG;BASE64,AAAA"]);
+}
+
+#[test]
+fn a_data_url_image_decodes_in_any_valid_form() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let bytes = data_url_image(&format!("data:image/png;base64,{png}")).unwrap();
+    for src in [
+        format!("data:image/png;base64,{}\r\n{}", &png[..40], &png[40..]),
+        format!("data:image/png;charset=utf-8;base64,{png}"),
+        format!("DATA:IMAGE/PNG;BASE64,{png}"),
+        format!("data:image/png;base64,{}", png.trim_end_matches('=')),
+    ] {
+        assert_eq!(data_url_image(&src).as_ref(), Some(&bytes), "{src}");
+    }
+    assert!(data_url_image(&format!("data:text/plain;base64,{png}")).is_none());
+    assert!(data_url_image("data:image/png,raw").is_none());
 }
 
 #[test]

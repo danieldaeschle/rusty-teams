@@ -366,6 +366,14 @@ pub struct PastedHtml {
 }
 
 impl PastedHtml {
+    /// Whether it has any text besides its images.
+    pub fn has_text(&self) -> bool {
+        self.draft
+            .text()
+            .chars()
+            .any(|c| c != IMAGE_SLOT && !c.is_whitespace())
+    }
+
     /// The text, with a placeholder character where each image goes.
     pub fn draft(&self) -> &Draft {
         &self.draft

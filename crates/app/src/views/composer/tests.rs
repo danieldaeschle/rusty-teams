@@ -2346,4 +2346,105 @@ two https://c.d"
             assert!(composer.draft.marks().is_empty());
         });
     }
+
+    const ONE_BY_ONE_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn an_image_pasted_after_bold_text_is_not_bold(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><b>bold</b><img src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\">plain</p>"
+            ))
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("boldplain".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert_eq!(
+            typist.outgoing().html(),
+            "<b>bold</b><img src=\"../hostedContents/1/$value\">plain",
+            "image immediately following <b>bold</b> must not be wrapped inside <b>"
+        );
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn an_image_only_paste_while_editing_pastes_its_text(cx: &mut TestAppContext) {
+        use super::super::{EditPreview, Outgoing};
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let draft = Outgoing {
+                    banner: None,
+                    draft: teams_core::Draft::plain("keep this"),
+                    subject: None,
+                    mentions: Vec::new(),
+                    link_preview: None,
+                    reply: None,
+                    edit: Some(EditPreview {
+                        message_id: "m1".into(),
+                        excerpt: "keep this".into(),
+                        scheduled: None,
+                        post: false,
+                    }),
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    importance: Default::default(),
+                };
+                composer.begin_edit(draft, window, cx);
+            });
+        });
+        typist.press("ctrl-a");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><img alt=\"logo\" src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\"></p>"
+            ))
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("logo".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert_eq!(
+            typist.value(),
+            "logo",
+            "pasting an image-only HTML snippet while editing (where images cannot be added) wiped the selection to {:?} instead of keeping or falling back to plain text",
+            typist.value()
+        );
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let mut html = String::from("<p><b>Header</b>");
+        for i in 0..10 {
+            html.push_str(&format!("<img src=\"/static/icon-{i}.png\">"));
+        }
+        html.push_str(&format!(
+            "<img src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\"></p>"
+        ));
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML
+            .with(|slot| *slot.borrow_mut() = Some(html));
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("Header".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|slot| slot.borrow_mut().take());
+        let outgoing = typist.outgoing();
+        let composer = typist.composer.clone();
+        let notice = typist
+            .cx
+            .update(|cx| composer.read(cx).tray.notice().map(str::to_owned));
+        assert_eq!(
+            outgoing.images.len(),
+            1,
+            "10 relative unfetchable <img> tags must not consume the 10-attachment limit and drop the real PNG; notice = {notice:?}"
+        );
+    }
 }

@@ -318,11 +318,13 @@ impl Composer {
                 .spawn(async { clipboard_html() })
                 .await;
             this.update_in(cx, |this, window, cx| {
+                // An edit takes no images: a paste of images alone falls back to its plain text.
                 let markdown_mode = this.app.read(cx).markdown_mode;
                 let pasted = html
                     .as_deref()
                     .filter(|_| !markdown_mode)
-                    .and_then(Draft::from_pasted_html);
+                    .and_then(Draft::from_pasted_html)
+                    .filter(|pasted| this.editing.is_none() || pasted.has_text());
                 if let Some(pasted) = pasted {
                     let (cursor, images) = this.draft.insert_pasted(this.selection(cx), &pasted);
                     this.commit(Some(cursor), window, cx);

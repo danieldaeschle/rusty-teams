@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use chrono::Utc;
 use graph::HostedImage;
 use store::{ImageFileCache, ImageRecord};
@@ -144,7 +144,7 @@ impl<R: Remote> SyncEngine<R> {
         if let Some(url) = external_image_url(src) {
             return Ok(self.remote.external_image(&url).await?.bytes);
         }
-        if chatsvc::is_ams_image_url(src) || chatsvc::is_link_image_url(src) {
+        if chatsvc::is_ams_image_url(src) || chatsvc::hosted_content_image_url(src).is_some() {
             return Ok(self.remote.hosted_content(src).await?.bytes);
         }
         let web = Url::parse(src).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
@@ -159,11 +159,13 @@ impl<R: Remote> SyncEngine<R> {
         {
             return Err(Error::Unsupported("pasting internet images"));
         }
-        Ok(self
-            .remote
-            .hosted_content(&chatsvc::image_proxy_url(src))
-            .await?
-            .bytes)
+        // An image already behind the Teams image proxy is an internet image too.
+        let url = if chatsvc::is_link_image_url(src) {
+            src.to_owned()
+        } else {
+            chatsvc::image_proxy_url(src)
+        };
+        Ok(self.remote.hosted_content(&url).await?.bytes)
     }
 
     fn claim_image(&self, key: &str) -> bool {
@@ -183,12 +185,14 @@ impl<R: Remote> SyncEngine<R> {
 
 /// The bytes of a base64 `data:image/...` URL.
 pub fn data_url_image(src: &str) -> Option<Vec<u8>> {
-    let (meta, data) = src.strip_prefix("data:")?.split_once(',')?;
-    let media_type = meta.strip_suffix(";base64")?;
-    if !media_type.starts_with("image/") {
+    let (meta, data) = src.trim_start().split_once(',')?;
+    let meta = meta.to_ascii_lowercase();
+    let mut params = meta.strip_prefix("data:")?.split(';').map(str::trim);
+    if !params.next()?.starts_with("image/") || params.next_back() != Some("base64") {
         return None;
     }
-    STANDARD.decode(data.trim()).ok()
+    let data: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    STANDARD_NO_PAD.decode(data.trim_end_matches('=')).ok()
 }
 
 fn file_extension(content_type: &str, bytes: &[u8]) -> &'static str {

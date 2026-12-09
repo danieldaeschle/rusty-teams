@@ -431,6 +431,13 @@ impl SpanLines {
     }
 
     fn append(&mut self, text: &str, kind: &LineKind, marks: &[MarkKind]) {
+        let cleaned;
+        let text = if self.images.is_some() && text.contains(IMAGE_SLOT) {
+            cleaned = text.replace(IMAGE_SLOT, "");
+            cleaned.as_str()
+        } else {
+            text
+        };
         for (index, piece) in text.split('\n').enumerate() {
             if index > 0 || !self.open {
                 self.start_line(kind, None);
@@ -595,8 +602,15 @@ impl SpanLines {
                     ));
                     self.open = false;
                 }
-                Span::Image { hosted_content_url } if self.images.is_some() => {
-                    self.append(&IMAGE_SLOT.to_string(), kind, &[]);
+                Span::Image { hosted_content_url }
+                    if self.images.is_some() && fetchable_image(hosted_content_url) =>
+                {
+                    if !self.open {
+                        self.start_line(kind, None);
+                    }
+                    if let Some(line) = self.lines.last_mut() {
+                        line.content.push(IMAGE_SLOT);
+                    }
                     self.images
                         .get_or_insert_default()
                         .push(hosted_content_url.clone());
@@ -622,6 +636,23 @@ impl SpanLines {
     }
 }
 
+fn fetchable_image(src: &str) -> bool {
+    let src = src.trim_start().to_ascii_lowercase();
+    if let Some(media) = src.strip_prefix("data:") {
+        return [
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+            "image/gif",
+            "image/webp",
+            "image/bmp",
+        ]
+        .iter()
+        .any(|kind| media.starts_with(kind));
+    }
+    src.starts_with("https://") || src.starts_with("http://")
+}
+
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
         Draft::from_lines(&markdown_lines(text))
@@ -634,11 +665,7 @@ impl Draft {
             images: Some(Vec::new()),
             ..SpanLines::default()
         };
-        builder.walk(
-            &pasted_html_to_spans(&html.replace(IMAGE_SLOT, "")),
-            &LineKind::Text,
-            &[],
-        );
+        builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
         let images = builder.images.take().unwrap_or_default();
         let draft = Draft::from_lines(&builder.finish());
         let formatted = !images.is_empty()
