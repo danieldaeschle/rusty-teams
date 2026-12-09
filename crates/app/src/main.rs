@@ -161,6 +161,26 @@ fn data_path(name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
+/// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused
+/// consumer token. The previous process may hold it a moment longer, hence the retries.
+#[cfg(windows)]
+fn drop_work_profile() {
+    let folder = data_path(WEBVIEW_FOLDER);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while folder.exists() && std::time::Instant::now() < deadline {
+        if std::fs::remove_dir_all(&folder).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    if folder.exists() {
+        app_base::diagnostics::record("os sso: the work profile could not be removed");
+    } else {
+        // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
+        app_base::account_context::mark_os_sso_profile_dropped();
+    }
+}
+
 fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
@@ -304,22 +324,6 @@ fn main() {
         }
         sign_out_notice = sign_out::finish_pending();
     }
-    // A refused consumer token on the work path left the Windows account signed in the work
-    // profile. Start without OS single sign-on and drop that profile once, so Microsoft's
-    // account picker shows instead of the same silent sign-in (issue #350).
-    #[cfg(windows)]
-    let os_sso = arguments.demo || !app_base::account_context::os_sso_refused();
-    #[cfg(windows)]
-    if !arguments.demo && arguments.database.is_none() && !os_sso {
-        let folder = data_path(WEBVIEW_FOLDER);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while folder.exists() && std::time::Instant::now() < deadline {
-            if std::fs::remove_dir_all(&folder).is_ok() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        }
-    }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
     // Cold start (ADR 0031): if there is neither a persisted account context nor an existing
@@ -351,6 +355,24 @@ fn main() {
             }
         }
     };
+    // A refused consumer token on the work path left the Windows account signed in the work
+    // profile. Start without OS single sign-on and drop that profile once, so Microsoft's
+    // account picker shows instead of the same silent sign-in (issue #350). The personal path
+    // keeps both: there the personal account is the point.
+    #[cfg(windows)]
+    let os_sso = arguments.demo
+        || account.context == app_base::account_context::TeamsContext::Personal
+        || !app_base::account_context::os_sso_refused();
+    #[cfg(windows)]
+    if !arguments.demo
+        && arguments.database.is_none()
+        && arguments.endpoint.is_none()
+        && !os_sso
+        && account.context == app_base::account_context::TeamsContext::Work
+        && !app_base::account_context::os_sso_profile_dropped()
+    {
+        drop_work_profile();
+    }
     let mode = Mode {
         demo: arguments.demo,
         read_only: arguments.read_only,

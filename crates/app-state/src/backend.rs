@@ -164,18 +164,30 @@ pub fn classify_core_error(error: &teams_core::Error) -> ConnectionState {
 /// (issue #350). If the picker is already behind us, the user chose the personal account:
 /// follow it into the personal path as before.
 async fn refuse_consumer_token(events: &EventSender) {
-    match consumer_refusal(app_base::account_context::os_sso_refused()) {
-        ConsumerRefusal::FollowPersonal => {
-            app_base::account_context::adopt_personal("");
-            let _ = events.send(BackendEvent::SwitchToPersonal);
-        }
-        ConsumerRefusal::RetryWithoutOsSso => {
-            app_base::account_context::mark_os_sso_refused();
-            let _ = events.send(BackendEvent::RetryWithoutOsSso);
+    // One decision per process: the sync and realtime loops can refuse at the same time, and a
+    // second look at the marker (already written) would wrongly adopt the personal context.
+    if CONSUMER_REFUSAL_HANDLED.set(()).is_ok() {
+        match consumer_refusal(app_base::account_context::os_sso_refused()) {
+            ConsumerRefusal::FollowPersonal => {
+                app_base::account_context::adopt_personal("");
+                let _ = events.send(BackendEvent::SwitchToPersonal);
+            }
+            ConsumerRefusal::RetryWithoutOsSso
+                if app_base::account_context::mark_os_sso_refused() =>
+            {
+                let _ = events.send(BackendEvent::RetryWithoutOsSso);
+            }
+            // No marker on disk: a retry would repeat on every start, so follow the account.
+            ConsumerRefusal::RetryWithoutOsSso => {
+                app_base::account_context::adopt_personal("");
+                let _ = events.send(BackendEvent::SwitchToPersonal);
+            }
         }
     }
     std::future::pending::<()>().await;
 }
+
+static CONSUMER_REFUSAL_HANDLED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConsumerRefusal {
@@ -186,10 +198,12 @@ enum ConsumerRefusal {
 }
 
 fn consumer_refusal(os_sso_refused: bool) -> ConsumerRefusal {
-    if os_sso_refused {
-        ConsumerRefusal::FollowPersonal
-    } else {
+    // Only Windows reads the marker: the Linux/macOS browser sign-in already follows the
+    // account, so a retry would change nothing there.
+    if cfg!(windows) && !os_sso_refused {
         ConsumerRefusal::RetryWithoutOsSso
+    } else {
+        ConsumerRefusal::FollowPersonal
     }
 }
 
@@ -1070,9 +1084,12 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_consumer_token_retries_without_os_sso_once_before_following_the_account() {
-        assert_eq!(consumer_refusal(false), ConsumerRefusal::RetryWithoutOsSso);
+    fn a_refused_consumer_token_follows_the_account_once_os_sso_was_retried() {
         assert_eq!(consumer_refusal(true), ConsumerRefusal::FollowPersonal);
+        #[cfg(windows)]
+        assert_eq!(consumer_refusal(false), ConsumerRefusal::RetryWithoutOsSso);
+        #[cfg(not(windows))]
+        assert_eq!(consumer_refusal(false), ConsumerRefusal::FollowPersonal);
     }
 
     #[test]

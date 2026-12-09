@@ -179,20 +179,34 @@ pub fn clear() {
     if let Some(path) = AccountContext::path() {
         let _ = std::fs::remove_file(path);
     }
+    clear_os_sso_refused();
 }
 
 /// Left in the data folder when the work WebView2 sign-in was refused a consumer token
 /// (`AADSTS9002332`): the next start turns OS single sign-on off and drops the work profile, so
 /// Microsoft's account picker shows instead of silently signing in the Windows account again.
 pub const OS_SSO_REFUSED_FILE: &str = "os-sso-refused";
+/// Content of the marker once the stale work profile was dropped: OS SSO stays off, but the
+/// profile is not removed again on the next start.
+const OS_SSO_PROFILE_DROPPED: &str = "profile dropped";
 
 fn os_sso_refused_in(root: &Path) -> bool {
     root.join(OS_SSO_REFUSED_FILE).exists()
 }
 
-fn mark_os_sso_refused_in(root: &Path) {
+fn os_sso_profile_dropped_in(root: &Path) -> bool {
+    std::fs::read_to_string(root.join(OS_SSO_REFUSED_FILE))
+        .map(|text| text.trim() == OS_SSO_PROFILE_DROPPED)
+        .unwrap_or(false)
+}
+
+fn mark_os_sso_refused_in(root: &Path) -> bool {
     let _ = std::fs::create_dir_all(root);
-    let _ = std::fs::write(root.join(OS_SSO_REFUSED_FILE), []);
+    std::fs::write(root.join(OS_SSO_REFUSED_FILE), []).is_ok()
+}
+
+fn mark_os_sso_profile_dropped_in(root: &Path) {
+    let _ = std::fs::write(root.join(OS_SSO_REFUSED_FILE), OS_SSO_PROFILE_DROPPED);
 }
 
 fn clear_os_sso_refused_in(root: &Path) {
@@ -203,9 +217,19 @@ pub fn os_sso_refused() -> bool {
     crate::support::local_data_dir().is_some_and(|root| os_sso_refused_in(&root))
 }
 
-pub fn mark_os_sso_refused() {
+/// The stale work profile was already dropped for this marker.
+pub fn os_sso_profile_dropped() -> bool {
+    crate::support::local_data_dir().is_some_and(|root| os_sso_profile_dropped_in(&root))
+}
+
+/// Returns false when the marker cannot be written: the caller must not retry forever.
+pub fn mark_os_sso_refused() -> bool {
+    crate::support::local_data_dir().is_some_and(|root| mark_os_sso_refused_in(&root))
+}
+
+pub fn mark_os_sso_profile_dropped() {
     if let Some(root) = crate::support::local_data_dir() {
-        mark_os_sso_refused_in(&root);
+        mark_os_sso_profile_dropped_in(&root);
     }
 }
 
@@ -279,14 +303,19 @@ fn load_or_detect_existing_in(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_os_sso_refusal_marker_round_trips() {
+    fn the_os_sso_refusal_marker_round_trips_and_remembers_the_dropped_profile() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         assert!(!os_sso_refused_in(root));
-        mark_os_sso_refused_in(root);
+        assert!(mark_os_sso_refused_in(root));
         assert!(os_sso_refused_in(root));
+        assert!(!os_sso_profile_dropped_in(root));
+        mark_os_sso_profile_dropped_in(root);
+        assert!(os_sso_refused_in(root));
+        assert!(os_sso_profile_dropped_in(root));
         clear_os_sso_refused_in(root);
         assert!(!os_sso_refused_in(root));
+        assert!(!os_sso_profile_dropped_in(root));
     }
 
     #[cfg(not(windows))]
