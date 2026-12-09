@@ -266,13 +266,21 @@ mod tests {
     #[test]
     fn every_message_has_english_and_german_text() {
         let _guard = crate::i18n::locale_test_lock();
-        for language in ["en", "de"] {
-            apply_locale(language);
-            for key in [BUTTON_TOOLTIP, WRONG_TYPE, TOO_LARGE, UNREADABLE] {
-                assert_ne!(tr(key), key, "{key} in {language}");
-            }
-        }
+        let keys = [
+            BUTTON_TOOLTIP,
+            WRONG_TYPE,
+            TOO_LARGE,
+            UNREADABLE,
+            state::chat_actions::PICTURE_IN_FLIGHT,
+        ];
+        apply_locale("en");
+        let english: Vec<String> = keys.iter().map(|key| tr(key).to_string()).collect();
         apply_locale("de");
+        for (key, english) in keys.iter().zip(&english) {
+            assert_ne!(english, key, "{key} has no English text");
+            // A missing German text falls back to the English one.
+            assert_ne!(&tr(key).to_string(), english, "{key} has no German text");
+        }
         assert_eq!(tr(BUTTON_TOOLTIP), "Bild ändern");
         apply_locale("en");
     }

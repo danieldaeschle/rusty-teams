@@ -17,7 +17,7 @@ use crate::sidebar_model::{
 pub const TITLE_LIMIT: usize = 40;
 const GROUP_CHAT_KIND: &str = "group";
 /// Locale key of the notice when a picture change is already on its way.
-const PICTURE_IN_FLIGHT: &str = "group_picture.in_flight";
+pub const PICTURE_IN_FLIGHT: &str = "group_picture.in_flight";
 
 impl AppState {
     pub fn keeps_unread(&self, chat_id: &str) -> bool {
