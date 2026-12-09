@@ -19,6 +19,7 @@ use super::ring_view::toast_radius;
 use super::rules::ChatKind;
 use super::stack::{ReplyState, ToastModel};
 use super::text::{ToastText, describe, mention_ranges};
+use crate::i18n::{tr, tr_with};
 use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme;
 use crate::views::avatar::{spec_avatar, with_presence};
@@ -47,7 +48,7 @@ impl ToastView {
             TextareaState::new(window, cx)
                 .auto_grow(1, 1)
                 .submit_on_enter(true)
-                .placeholder("Reply ...")
+                .placeholder(tr("notify.reply_placeholder"))
         });
         let subscriptions = vec![
             cx.subscribe_in(
@@ -123,7 +124,8 @@ impl ToastView {
 }
 
 fn flat_button(
-    label: &'static str,
+    id: &'static str,
+    label: String,
     symbol_name: &'static str,
     accent: bool,
     mention: bool,
@@ -139,7 +141,7 @@ fn flat_button(
         theme::border_strong()
     };
     h_flex()
-        .id(label)
+        .id(id)
         .h(px(ACTION_BUTTON))
         .px(px(10.))
         .gap(px(6.))
@@ -263,10 +265,14 @@ impl ToastView {
                 .into_any_element();
         }
         if model.mentions_me {
-            return side_chip("Mention".to_owned(), true).into_any_element();
+            return side_chip(tr("notify.mention"), true).into_any_element();
         }
         if model.count > 1 {
-            return side_chip(format!("{} new", model.count), false).into_any_element();
+            return side_chip(
+                tr_with("notify.new_count", &[("count", &model.count.to_string())]),
+                false,
+            )
+            .into_any_element();
         }
         div()
             .text_size(px(12.))
@@ -342,18 +348,25 @@ impl ToastView {
             .gap(px(4.))
             .justify_end()
             .child(
-                flat_button("Mark as read", "done", false, mention).on_click(move |_, _, cx| {
+                flat_button(
+                    "toast-mark-read",
+                    tr("notify.mark_read"),
+                    "done",
+                    false,
+                    mention,
+                )
+                .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     center.update(cx, |center, cx| center.mark_read(id, cx));
                 }),
             )
             .child(
-                flat_button("Reply", "reply", true, mention).on_click(cx.listener(
-                    |this, _, window, cx| {
+                flat_button("toast-reply", tr("notify.reply"), "reply", true, mention).on_click(
+                    cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.open_reply(window, cx);
-                    },
-                )),
+                    }),
+                ),
             )
     }
 
@@ -379,7 +392,7 @@ impl ToastView {
                         this.submit(window, cx);
                     }))
             });
-        let hint = |keys: &'static str, action: &'static str| {
+        let hint = |keys: &'static str, action: String| {
             h_flex()
                 .gap(px(4.))
                 .child(div().text_color(theme::text_soft()).child(keys))
@@ -420,18 +433,18 @@ impl ToastView {
                     .justify_end()
                     .text_size(px(11.))
                     .text_color(theme::text_muted())
-                    .child(hint("Enter", "send"))
-                    .child(hint("Shift+Enter", "new line"))
-                    .child(hint("Esc", "close")),
+                    .child(hint("Enter", tr("notify.hint_send")))
+                    .child(hint("Shift+Enter", tr("notify.hint_new_line")))
+                    .child(hint("Esc", tr("notify.hint_close"))),
             )
     }
 
     fn confirmation(&self, model: &ToastModel, cx: &mut Context<Self>) -> Div {
         let sent = model.reply == ReplyState::Sent;
         let label = if sent {
-            format!("Sent to {}", target_name(model))
+            tr_with("notify.sent_to", &[("name", &target_name(model))])
         } else {
-            "Couldn't send".to_owned()
+            tr("notify.could_not_send")
         };
         let (icon_name, tone) = if sent {
             ("check_circle", theme::green())
@@ -463,12 +476,12 @@ impl ToastView {
             })
             .when(!sent, |row| {
                 row.child(
-                    flat_button("Retry", "reply", true, false).on_click(cx.listener(
-                        |this, _, _, cx| {
+                    flat_button("toast-retry", tr("common.retry"), "reply", true, false).on_click(
+                        cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.retry(cx);
-                        },
-                    )),
+                        }),
+                    ),
                 )
             })
     }
@@ -612,13 +625,12 @@ impl Render for PillView {
             .text_size(px(12.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_soft())
-            .child("Hide all")
+            .child(tr("notify.hide_all"))
             .when(queued > 0, |bar| {
-                bar.child(
-                    div()
-                        .text_color(theme::text_muted())
-                        .child(format!("{queued} more waiting")),
-                )
+                bar.child(div().text_color(theme::text_muted()).child(tr_with(
+                    "notify.more_waiting",
+                    &[("count", &queued.to_string())],
+                )))
             })
             .on_click(move |_, _, cx| {
                 center.update(cx, |center, cx| center.hide_all(cx));

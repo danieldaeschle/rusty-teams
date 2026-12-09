@@ -11,6 +11,7 @@ use teams_core::{Draft, MentionInput, OBJECT_MARK};
 #[cfg(test)]
 use crate::agent_api::body::body_blocks;
 use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_label};
+use crate::i18n::{tr, tr_with};
 use crate::render::render_blocks;
 use crate::theme;
 use crate::views::attachment_tray::{Classification, OutgoingImage, classify, inline_image};
@@ -113,7 +114,7 @@ fn free_writing_row(entry: &ProposalEntry, allow: AllowAction) -> Option<Div> {
                         div()
                             .text_size(px(12.))
                             .text_color(theme::text_soft())
-                            .child("Send and allow for"),
+                            .child(tr("proposal.send_and_allow")),
                     )
                     .children(chips),
             ),
@@ -142,11 +143,14 @@ pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> 
                 .truncate()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child(format!("{agent} writes here without review until {until}")),
+                .child(tr_with(
+                    "proposal.free_writing",
+                    &[("agent", agent), ("time", &until.to_string())],
+                )),
         )
         .child(card_button(
             "free-writing-stop",
-            "Stop",
+            tr("common.stop"),
             theme::surface_raised(),
             theme::text(),
             stop,
@@ -266,16 +270,22 @@ fn thumbnails(pictures: &[ProposalPicture]) -> Div {
 pub fn age_label(created_at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let minutes = (now - created_at).num_minutes().max(0);
     match minutes {
-        0 => "just now".to_owned(),
-        1..=59 => format!("{minutes} min ago"),
-        60..=1439 => format!("{} h ago", minutes / 60),
-        _ => format!("{} d ago", minutes / 1440),
+        0 => tr("proposal.just_now"),
+        1..=59 => tr_with("proposal.minutes_ago", &[("count", &minutes.to_string())]),
+        60..=1439 => tr_with(
+            "proposal.hours_ago",
+            &[("count", &(minutes / 60).to_string())],
+        ),
+        _ => tr_with(
+            "proposal.days_ago",
+            &[("count", &(minutes / 1440).to_string())],
+        ),
     }
 }
 
 pub(super) fn card_button(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     background: Hsla,
     color: Hsla,
     action: CardAction,
@@ -293,7 +303,7 @@ pub(super) fn card_button(
         .bg(background)
         .text_color(color)
         .hover(|button| button.opacity(0.85))
-        .child(label)
+        .child(label.into())
         .on_click(move |_, window, cx| action(window, cx))
 }
 
@@ -302,22 +312,30 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
     match &entry.status {
         ProposalStatus::Pending => (
             match entry.proposal.subject {
-                Some(_) => format!("{agent} proposes a post"),
-                None => format!("{agent} proposes a reply"),
+                Some(_) => tr_with("proposal.proposes_post", &[("agent", &agent)]),
+                None => tr_with("proposal.proposes_reply", &[("agent", &agent)]),
             },
             theme::accent_text(),
             Some(format!(" - {}", age_label(entry.proposal.created_at, now))),
         ),
         ProposalStatus::Stale { answered_at } => (
-            format!(
-                "{agent}'s reply is outdated - you answered at {}",
-                answered_at.format(crate::format::clock_format())
+            tr_with(
+                "proposal.outdated",
+                &[
+                    ("agent", &agent),
+                    (
+                        "time",
+                        &answered_at
+                            .format(crate::format::clock_format())
+                            .to_string(),
+                    ),
+                ],
             ),
             theme::text_muted(),
             None,
         ),
         ProposalStatus::Failed { reason } => (
-            format!("Could not send - {reason}"),
+            tr_with("proposal.could_not_send", &[("reason", reason.as_str())]),
             theme::red_soft(),
             None,
         ),
@@ -403,7 +421,11 @@ pub fn render(
         .child(render_blocks(&entry.body, "proposal-body", false, cx))
         .when(!labels.is_empty(), |body| {
             body.tooltip(move |window, cx| {
-                Tooltip::new(format!("Mentions: {}", labels.join(", "))).build(window, cx)
+                Tooltip::new(tr_with(
+                    "proposal.mentions",
+                    &[("names", &labels.join(", "))],
+                ))
+                .build(window, cx)
             })
         });
     let images = (!entry.images.is_empty()).then(|| thumbnails(&entry.images));
@@ -423,7 +445,11 @@ pub fn render(
         .when(!stale, |row| {
             row.child(card_button(
                 "proposal-send",
-                if failed { "Retry" } else { "Send" },
+                if failed {
+                    tr("common.retry")
+                } else {
+                    tr("common.send")
+                },
                 theme::accent(),
                 theme::on_accent(),
                 actions.send.clone(),
@@ -431,14 +457,14 @@ pub fn render(
         })
         .child(card_button(
             "proposal-edit",
-            "Edit",
+            tr("proposal.edit"),
             theme::surface_raised(),
             theme::text(),
             actions.edit.clone(),
         ))
         .child(card_button(
             "proposal-discard",
-            "Discard",
+            tr("proposal.discard"),
             theme::surface_raised(),
             theme::text(),
             actions.discard.clone(),
@@ -450,7 +476,7 @@ pub fn render(
                 .cursor_pointer()
                 .text_size(px(12.))
                 .text_color(theme::accent_text())
-                .child("Open session")
+                .child(tr("agents.run.open_session"))
                 .on_click(move |_, window, cx| open_session(&session_id, window, cx))
         }));
     v_flex()
@@ -549,6 +575,8 @@ mod tests {
     #[test]
     fn age_labels_follow_the_elapsed_time() {
         let now = Utc::now();
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
         let label = |minutes: i64| age_label(now - Duration::minutes(minutes), now);
         assert_eq!(label(0), "just now");
         assert_eq!(label(1), "1 min ago");

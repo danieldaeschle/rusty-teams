@@ -39,9 +39,9 @@ use crate::i18n::{tr, tr_args};
 use crate::local_previews::LocalPreview;
 use crate::notice::truncated;
 use crate::sidebar_model::{
-    AvatarSpec, ChannelOrderInput, ChatItem, DELETED_CHAT_PREVIEW, EMPTY_FOLDER_HINT, MentionBadge,
-    NameStyle, NameWeight, Preview, Section, SectionInput, SectionKind, Step, build_sections,
-    channel_badge, channel_name_style, channel_shown, channel_shows_unread,
+    AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
+    SectionInput, SectionKind, Step, build_sections, channel_badge, channel_name_style,
+    channel_shown, channel_shows_unread, deleted_chat_preview, empty_folder_hint,
     older_chats_trigger_resets, step_id, team_badge, team_channel_rows, team_hoisted,
     team_name_style, visible_channel_ids, wants_older_chats,
 };
@@ -377,7 +377,7 @@ pub struct SidebarView {
 fn preview_text(preview: &Preview) -> Option<(String, bool)> {
     match preview {
         Preview::Empty => None,
-        Preview::Deleted => Some((DELETED_CHAT_PREVIEW.to_owned(), true)),
+        Preview::Deleted => Some((deleted_chat_preview(), true)),
         Preview::Event(text) => Some((text.clone(), true)),
         Preview::Typing(text) => Some((text.clone(), true)),
         Preview::Text {
@@ -1351,7 +1351,7 @@ impl SidebarView {
                         .text_size(px(12.))
                         .italic()
                         .text_color(theme::text_faint())
-                        .child(EMPTY_FOLDER_HINT),
+                        .child(empty_folder_hint()),
                 );
                 y += HINT_HEIGHT;
             }
