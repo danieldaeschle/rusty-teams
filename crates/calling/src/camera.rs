@@ -141,10 +141,40 @@ fn camera_device(info: nokhwa::utils::CameraInfo) -> CameraDevice {
     let key = stable_key(&info.misc()).unwrap_or(fallback_key);
     #[cfg(not(any(windows, target_os = "macos")))]
     let key = fallback_key;
-    CameraDevice {
-        key,
-        name: info.human_name(),
+    #[cfg(target_os = "linux")]
+    let name = match info.index() {
+        CameraIndex::Index(number) => {
+            full_name(&info.human_name(), usb_interface_name(*number).as_deref())
+        }
+        CameraIndex::String(_) => info.human_name(),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let name = info.human_name();
+    CameraDevice { key, name }
+}
+
+/// The longest V4L2 card name: the kernel cuts longer ones, such as
+/// "Integrated Camera: Integrated C" for "Integrated Camera" and its IR twin.
+#[cfg(any(target_os = "linux", test))]
+const V4L2_NAME_LIMIT: usize = 31;
+
+/// A cut V4L2 name gives way to the USB interface string, which is whole.
+#[cfg(any(target_os = "linux", test))]
+fn full_name(card: &str, interface: Option<&str>) -> String {
+    match interface.map(str::trim) {
+        Some(interface) if card.len() >= V4L2_NAME_LIMIT && !interface.is_empty() => {
+            interface.to_owned()
+        }
+        _ => card.to_owned(),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn usb_interface_name(index: u32) -> Option<String> {
+    std::fs::read_to_string(format!(
+        "/sys/class/video4linux/video{index}/device/interface"
+    ))
+    .ok()
 }
 
 /// The AVFoundation `uniqueID` stays the same when cameras come and go; the
@@ -326,6 +356,70 @@ fn linux_keeps_camera(info: &nokhwa::utils::CameraInfo) -> bool {
         return true;
     };
     keeps_when_capture_known(node_captures_video(*number))
+        && keeps_when_capture_known(node_formats(*number).map(|formats| gives_colour(&formats)))
+}
+
+/// Pixel formats that carry no colour: greyscale, and the IR and depth formats
+/// of face sign-in sensors. A node with only these is not a call camera.
+#[cfg(any(target_os = "linux", test))]
+const NO_COLOUR: [&[u8; 4]; 14] = [
+    b"GREY", b"Y04 ", b"Y06 ", b"Y10 ", b"Y12 ", b"Y14 ", b"Y16 ", b"Y10B", b"Y10P", b"Y8I ",
+    b"Y12I", b"Z16 ", b"INZI", b"INVZ",
+];
+
+/// Whether a node's formats can give a colour picture. No formats: unknown, so kept.
+#[cfg(any(target_os = "linux", test))]
+fn gives_colour(formats: &[u32]) -> bool {
+    formats.is_empty()
+        || formats.iter().any(|format| {
+            !NO_COLOUR
+                .iter()
+                .any(|mono| u32::from_le_bytes(**mono) == *format)
+        })
+}
+
+/// The capture pixel formats of `/dev/video{index}`, as V4L2 fourcc codes.
+#[cfg(target_os = "linux")]
+fn node_formats(index: u32) -> Option<Vec<u32>> {
+    let path = std::ffi::CString::new(format!("/dev/video{index}")).ok()?;
+    let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
+    if fd < 0 {
+        return None;
+    }
+    let mut formats = Vec::new();
+    for position in 0..V4L2_MAX_FORMATS {
+        let mut description = V4l2FormatDescription {
+            index: position,
+            kind: V4L2_BUF_TYPE_VIDEO_CAPTURE,
+            ..V4l2FormatDescription::default()
+        };
+        if unsafe { libc::ioctl(fd, V4L2_ENUM_FMT, &mut description) } < 0 {
+            break;
+        }
+        formats.push(description.pixel_format);
+    }
+    unsafe { libc::close(fd) };
+    Some(formats)
+}
+
+#[cfg(target_os = "linux")]
+const V4L2_ENUM_FMT: libc::c_ulong = 0xc040_5602;
+#[cfg(target_os = "linux")]
+const V4L2_BUF_TYPE_VIDEO_CAPTURE: u32 = 1;
+#[cfg(target_os = "linux")]
+const V4L2_MAX_FORMATS: u32 = 64;
+
+#[cfg(target_os = "linux")]
+#[repr(C)]
+#[derive(Default)]
+struct V4l2FormatDescription {
+    index: u32,
+    kind: u32,
+    flags: u32,
+    description: [u8; 32],
+    pixel_format: u32,
+    mbus_code: u32,
+    reserved: [u32; 3],
 }
 
 #[cfg(target_os = "linux")]
@@ -1184,6 +1278,42 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].choice, DeviceChoice::SystemDefault);
         assert_eq!(entries[1].choice, DeviceChoice::Device("0".into()));
+    }
+
+    #[test]
+    fn a_face_sign_in_sensor_is_not_a_call_camera() {
+        let fourcc = |code: &[u8; 4]| u32::from_le_bytes(*code);
+        // An integrated webcam's IR twin: greyscale only.
+        assert!(!gives_colour(&[fourcc(b"GREY")]));
+        assert!(!gives_colour(&[fourcc(b"Y8I "), fourcc(b"Z16 ")]));
+        assert!(gives_colour(&[fourcc(b"MJPG"), fourcc(b"YUYV")]));
+        // A camera that also offers greyscale stays.
+        assert!(gives_colour(&[fourcc(b"GREY"), fourcc(b"YUYV")]));
+        // Formats unknown: kept, like a node whose capabilities are unknown.
+        assert!(gives_colour(&[]));
+    }
+
+    #[test]
+    fn a_name_the_kernel_cut_shows_the_usb_name() {
+        assert_eq!(
+            full_name(
+                "Integrated Camera: Integrated I",
+                Some("Integrated IR Camera\n")
+            ),
+            "Integrated IR Camera"
+        );
+        assert_eq!(
+            full_name("HD Pro Webcam C920", Some("Video Interface")),
+            "HD Pro Webcam C920"
+        );
+        assert_eq!(
+            full_name("Integrated Camera: Integrated C", None),
+            "Integrated Camera: Integrated C"
+        );
+        assert_eq!(
+            full_name("Integrated Camera: Integrated C", Some(" ")),
+            "Integrated Camera: Integrated C"
+        );
     }
 
     #[test]
