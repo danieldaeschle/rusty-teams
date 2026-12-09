@@ -11,6 +11,7 @@ use super::call_view::reaction_glyph;
 use super::call_view_menu::view_items;
 use crate::app_state::AppState;
 use crate::call::CallModel;
+use crate::i18n::tr;
 
 pub(super) const TITLE_RESERVE: f32 = 280.;
 const LEAVE_WIDTH: f32 = 96.;
@@ -22,6 +23,9 @@ pub enum Foldable {
     RaiseHand,
     People,
     Chat,
+    /// "Return to main meeting" in a breakout room whose toolbar has no
+    /// room for it beside Leave.
+    ReturnMain,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -62,13 +66,21 @@ pub fn fixed_controls_width(
         } else {
             0.
         };
-    let leave_width = LEAVE_WIDTH
+    devices_width
+        + more_width
+        + leave_width(has_leave_menu)
+        + 5. * GROUP_GAP
+        + 2. * GROUP_DIVIDER_WIDTH
+}
+
+/// The width of the Leave button, with its menu chevron when it has one.
+pub fn leave_width(has_leave_menu: bool) -> f32 {
+    LEAVE_WIDTH
         + if has_leave_menu {
             SPLIT_CHEVRON_WIDTH + 4. + 1.
         } else {
             0.
-        };
-    devices_width + more_width + leave_width + 5. * GROUP_GAP + 2. * GROUP_DIVIDER_WIDTH
+        }
 }
 
 pub fn in_more_menu(folded: Vec<Foldable>) -> Vec<Foldable> {
@@ -111,6 +123,7 @@ pub fn folded_items(
             Foldable::RaiseHand => hand_item(popup, app, model),
             Foldable::People => people_item(popup, app, folded.people_open),
             Foldable::Chat => chat_item(popup, app, folded),
+            Foldable::ReturnMain => return_main_item(popup, app),
         };
     }
     popup.separator()
@@ -206,6 +219,14 @@ fn chat_item(popup: PopupMenu, app: &Entity<AppState>, folded: &FoldedControls) 
         PopupMenuItem::new(label)
             .icon(IconName::MessageCircle)
             .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_chat(cx))),
+    )
+}
+
+fn return_main_item(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
+    let app = app.clone();
+    popup.item(
+        PopupMenuItem::new(tr("calls.chrome.return_main"))
+            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.return_to_main_meeting(cx))),
     )
 }
 

@@ -31,6 +31,11 @@ Island row (left → right):
 
 Modals and peeks render above the shell (settings, shortcuts, forward, status, agent start, calendar event peek, profile card, and similar). An active call or meeting uses a dedicated call window; the main window stays free for chat. See `GUARDRAILS.md` and ADR 0001.
 
+Call window (`crates/app/src/views/call_view.rs`, `render_call_view`), inside the window's `ISLAND_GAP` inset:
+
+1. Toolbar island across the whole call: title, timer and status left, controls centred, Leave right. Selector `shell/islands/main/call-header`.
+2. Below it, `ISLAND_GAP` apart, one row: the stage island (banners at its top, then the stage) and the side panel islands (chat, transcript, people) to its right. The panels take at most 80 % of the row and never change the toolbar. In full screen the islands lose their radius and the toolbar hides with the other chrome.
+
 Do not invent a second primary island beside the main slot, or a new chrome band outside title bar / banner / island row, without updating this file in the same change.
 
 ## Allowed surfaces

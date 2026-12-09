@@ -41,6 +41,7 @@ const TOGGLE_VISIBILITY_ACTION: &str = "Action.ToggleVisibility";
 const TEAMS_SETTINGS_KEY: &str = "msteams";
 pub const CARD_THEME: &str = "dark";
 const MESSAGE_BACK_NAME: &str = "messageback";
+const FORMS_POLL_TYPE_PREFIX: &str = "QuickPoll.";
 const TASK_FETCH_NAME: &str = "task/fetch";
 const EXECUTE_NAME: &str = "adaptiveCard/action";
 const INVOKE_TYPE: &str = "invoke";
@@ -316,7 +317,9 @@ pub struct ToggleTarget {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InvokePayload {
-    pub name: String,
+    /// `None` only for a Microsoft Forms poll vote: a Teams web capture shows that invoke without
+    /// a `name`, and the bot ignores the vote when one is set. Every other invoke has a name.
+    pub name: Option<String>,
     pub value: Value,
 }
 
@@ -361,12 +364,40 @@ impl SubmitAction {
         self.data.get(TEAMS_SETTINGS_KEY)
     }
 
+    /// True for the vote button of a Microsoft Forms poll: the card data holds a nested `data`
+    /// object whose `Type` starts with `QuickPoll.` (Forms sends `QuickPoll.SubmitVote`).
+    fn is_forms_poll_vote(&self) -> bool {
+        self.data
+            .get("data")
+            .and_then(|data| string_field(data, "Type"))
+            .is_some_and(|kind| kind.starts_with(FORMS_POLL_TYPE_PREFIX))
+    }
+
+    /// The value of a Forms poll vote: the card data without `msteams` (the input values are
+    /// already merged in) plus the keys of an object `msteams.value` the data does not have yet.
+    /// A `null` or missing `msteams.value` adds nothing.
+    fn forms_vote_value(&self) -> Value {
+        let mut value = self.data.as_object().cloned().unwrap_or_default();
+        value.remove(TEAMS_SETTINGS_KEY);
+        let extra = self
+            .teams_settings()
+            .and_then(|settings| settings.get("value"))
+            .and_then(Value::as_object);
+        for (key, item) in extra.into_iter().flatten() {
+            value.entry(key.clone()).or_insert_with(|| item.clone());
+        }
+        Value::Object(value)
+    }
+
+    fn is_invoke(&self) -> bool {
+        self.teams_settings()
+            .and_then(|settings| string_field(settings, "type"))
+            .is_some_and(|kind| kind.eq_ignore_ascii_case(INVOKE_TYPE))
+    }
+
     fn invoke_value(&self) -> Option<&Value> {
         self.teams_settings()
-            .filter(|settings| {
-                string_field(settings, "type")
-                    .is_some_and(|kind| kind.eq_ignore_ascii_case(INVOKE_TYPE))
-            })
+            .filter(|_| self.is_invoke())
             .and_then(|settings| settings.get("value"))
     }
 
@@ -382,7 +413,7 @@ impl SubmitAction {
             data.remove(TEAMS_SETTINGS_KEY);
             data.insert("type".to_owned(), json!(TASK_FETCH_NAME));
             return InvokePayload {
-                name: TASK_FETCH_NAME.to_owned(),
+                name: Some(TASK_FETCH_NAME.to_owned()),
                 value: task_value(Value::Object(data)),
             };
         }
@@ -391,8 +422,14 @@ impl SubmitAction {
             Some((name, value))
         }) {
             return InvokePayload {
-                name: name.to_owned(),
+                name: Some(name.to_owned()),
                 value: value.clone(),
+            };
+        }
+        if self.is_forms_poll_vote() && (self.is_invoke() || self.is_message_back()) {
+            return InvokePayload {
+                name: None,
+                value: self.forms_vote_value(),
             };
         }
         let message_back = self
@@ -404,7 +441,7 @@ impl SubmitAction {
             })
             .and_then(|settings| settings.get("value"));
         InvokePayload {
-            name: MESSAGE_BACK_NAME.to_owned(),
+            name: Some(MESSAGE_BACK_NAME.to_owned()),
             value: message_back.unwrap_or(&self.data).clone(),
         }
     }
@@ -424,7 +461,7 @@ impl ExecuteAction {
         action.insert("verb".to_owned(), json!(self.verb));
         action.insert("data".to_owned(), self.data.clone());
         InvokePayload {
-            name: EXECUTE_NAME.to_owned(),
+            name: Some(EXECUTE_NAME.to_owned()),
             value: json!({"action": action, "trigger": trigger.as_str()}),
         }
     }

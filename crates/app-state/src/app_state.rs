@@ -246,6 +246,8 @@ pub struct AppState {
     /// Call reports a quit may still have to write.
     pub(crate) call_reports: Vec<crate::call::report::PendingReport>,
     pub call_view: crate::call::ViewSettings,
+    /// A dragged side panel width that the store does not have yet.
+    pub(crate) call_side_panel_unsaved: bool,
     pub call_background: crate::call::BackgroundPick,
     pub call_camera: calling::DeviceChoice,
     pub call_input: calling::DeviceChoice,
@@ -442,6 +444,7 @@ impl AppState {
             call_report_dir: crate::call::actions::default_report_directory(),
             call_reports: Vec::new(),
             call_view: crate::call::ViewSettings::default(),
+            call_side_panel_unsaved: false,
             call_background: crate::call::BackgroundPick::None,
             call_camera: calling::DeviceChoice::SystemDefault,
             call_input: calling::DeviceChoice::SystemDefault,

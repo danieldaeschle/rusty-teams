@@ -80,8 +80,13 @@ impl<R: Remote> SyncEngine<R> {
         let payload = action
             .invoke_payload()
             .ok_or(Error::Unsupported("this card action"))?;
-        self.invoke_card(conversation_id, message_id, &payload.name, payload.value)
-            .await
+        self.invoke_card(
+            conversation_id,
+            message_id,
+            payload.name.as_deref(),
+            payload.value,
+        )
+        .await
     }
 
     pub async fn card_refresh(
@@ -92,8 +97,13 @@ impl<R: Remote> SyncEngine<R> {
         trigger: ExecuteTrigger,
     ) -> Result<CardActionOutcome> {
         let payload = action.payload_for(trigger);
-        self.invoke_card(conversation_id, message_id, &payload.name, payload.value)
-            .await
+        self.invoke_card(
+            conversation_id,
+            message_id,
+            payload.name.as_deref(),
+            payload.value,
+        )
+        .await
     }
 
     pub async fn task_submit(
@@ -105,7 +115,7 @@ impl<R: Remote> SyncEngine<R> {
         self.invoke_card(
             conversation_id,
             message_id,
-            TASK_SUBMIT_NAME,
+            Some(TASK_SUBMIT_NAME),
             task_value(data),
         )
         .await
@@ -122,7 +132,7 @@ impl<R: Remote> SyncEngine<R> {
             .invoke_response(
                 conversation_id,
                 message_id,
-                SEARCH_INVOKE_NAME,
+                Some(SEARCH_INVOKE_NAME),
                 search_request_value(query, query_text),
             )
             .await?;
@@ -137,7 +147,7 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
-        name: &str,
+        name: Option<&str>,
         value: Value,
     ) -> Result<CardActionOutcome> {
         let response = self
@@ -150,7 +160,7 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         conversation_id: &str,
         message_id: &str,
-        name: &str,
+        name: Option<&str>,
         value: Value,
     ) -> Result<InvokeResponse> {
         let (app, bot_id) = self.card_app(conversation_id, message_id).await?;
@@ -160,7 +170,7 @@ impl<R: Remote> SyncEngine<R> {
             .invoke_card(InvokeRequest {
                 bot_id,
                 app_id: app.app_id,
-                name: name.to_owned(),
+                name: name.map(str::to_owned),
                 value,
                 display_name,
                 server_message_id: message_id.to_owned(),

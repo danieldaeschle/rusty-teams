@@ -63,7 +63,9 @@ impl CardTransport for SessionCardTransport {
 pub struct InvokeRequest {
     pub bot_id: String,
     pub app_id: String,
-    pub name: String,
+    /// `None` only for a Microsoft Forms poll vote: a Teams web capture shows that invoke without
+    /// a `name`, and the bot ignores the vote when one is set. Every other invoke has a name.
+    pub name: Option<String>,
     pub value: Value,
     pub display_name: String,
     pub server_message_id: String,
@@ -219,8 +221,12 @@ fn invoke_url(base: &str, bot_id: &str) -> String {
 }
 
 pub fn invoke_body(invoke: &InvokeRequest) -> Value {
-    let mut body = json!({
-        "name": invoke.name,
+    let mut body = serde_json::Map::new();
+    // `name` stays the first key of a named invoke.
+    if let Some(name) = &invoke.name {
+        body.insert("name".to_owned(), json!(name));
+    }
+    let rest = json!({
         "appId": invoke.app_id,
         "messageType": CARD_MESSAGE_TYPE,
         "value": invoke.value,
@@ -229,10 +235,13 @@ pub fn invoke_body(invoke: &InvokeRequest) -> Value {
         "serverMessageId": invoke.server_message_id,
         "conversation": {"id": invoke.conversation_id},
     });
-    if let Some(client_message_id) = &invoke.client_message_id {
-        body["clientMessageId"] = json!(client_message_id);
+    if let Value::Object(rest) = rest {
+        body.extend(rest);
     }
-    body
+    if let Some(client_message_id) = &invoke.client_message_id {
+        body.insert("clientMessageId".to_owned(), json!(client_message_id));
+    }
+    Value::Object(body)
 }
 
 pub fn parse_invoke_response(body: &Value) -> InvokeResponse {
@@ -425,11 +434,24 @@ mod tests {
         )
     }
 
+    #[test]
+    fn an_unnamed_invoke_body_has_no_name_key() {
+        let request = InvokeRequest {
+            name: None,
+            value: json!({"data": {"Type": "QuickPoll.SubmitVote"}, "choice": "a"}),
+            ..sample_request()
+        };
+        let body = invoke_body(&request);
+        assert!(body.get("name").is_none());
+        assert_eq!(body["value"]["choice"], "a");
+        assert_eq!(body["appId"], "app-1");
+    }
+
     fn sample_request() -> InvokeRequest {
         InvokeRequest {
             bot_id: "0000aaaa-0000-0000-0000-000000000001".into(),
             app_id: "app-1".into(),
-            name: "messageback".into(),
+            name: Some("messageback".into()),
             value: json!({"type": "unwatch", "page": "p1"}),
             display_name: "Test User".into(),
             server_message_id: "1700000000001".into(),
