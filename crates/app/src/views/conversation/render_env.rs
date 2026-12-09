@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use gpui_kit::*;
 use mcp::ReactionProposal;
-use teams_core::{AnnouncementBanner, FileCard, ImageRef, LinkPreview};
+use teams_core::{
+    AdaptiveCard, AnnouncementBanner, FileCard, ImageRef, LinkPreview, is_account_image_url,
+};
 
 use super::forward_select::SelectionSnapshot;
 use super::{ConversationView, HoverSlot, PENDING_KEY_PREFIX};
@@ -79,6 +81,7 @@ impl RenderEnv {
             )
             .chain(message.files.iter().filter_map(FileCard::preview))
             .chain(message.banner.as_ref().and_then(AnnouncementBanner::image))
+            .chain(account_card_images(&message.adaptive_cards))
             .chain(
                 message
                     .reactions
@@ -608,5 +611,51 @@ fn inline_emoji_image(url: String) -> ImageRef {
         width: None,
         height: None,
         alt: None,
+    }
+}
+
+/// Card images behind the Teams URL proxy or AMS: they need the account's token, so the engine fetches them.
+/// Public card images load on their own.
+fn account_card_images(cards: &[AdaptiveCard]) -> impl Iterator<Item = ImageRef> + '_ {
+    cards
+        .iter()
+        .flat_map(AdaptiveCard::image_urls)
+        .filter(|url| is_account_image_url(url))
+        .map(card_image)
+}
+
+fn card_image(url: &str) -> ImageRef {
+    ImageRef {
+        id: format!("card-{url}"),
+        url: url.to_owned(),
+        width: None,
+        height: None,
+        alt: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use teams_core::AdaptiveCard;
+
+    use super::account_card_images;
+
+    #[test]
+    fn only_card_images_behind_the_proxy_or_ams_are_requested() {
+        let proxied = "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fbar.png&v=1";
+        let ams = "https://eu-api.asm.skype.com/v1/objects/0-example/views/imgo";
+        let card = AdaptiveCard::parse(
+            &serde_json::json!({"body": [
+                {"type": "Image", "url": proxied},
+                {"type": "Image", "url": "https://img.example/public.png"},
+                {"type": "Container", "items": [{"type": "Image", "url": ams}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let requested: Vec<String> = account_card_images(&[card])
+            .map(|image| image.url)
+            .collect();
+        assert_eq!(requested, [proxied, ams]);
     }
 }

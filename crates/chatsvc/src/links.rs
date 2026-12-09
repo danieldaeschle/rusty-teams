@@ -432,6 +432,14 @@ mod tests {
     }
 
     #[test]
+    fn a_card_image_behind_the_url_proxy_is_a_link_image() {
+        // A Forms poll result card points its percentage bars at the Teams URL proxy.
+        assert!(is_link_image_url(
+            "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.office.com%2Fimages%2Fpercentagebar.png&v=1"
+        ));
+    }
+
+    #[test]
     fn ams_checks_see_the_host_the_request_goes_to() {
         for bypass in [
             "https://evil.example#.asm.skype.com/v1/objects/a",
