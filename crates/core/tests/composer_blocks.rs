@@ -1,6 +1,6 @@
 use teams_core::{
-    Draft, DraftLine, LineKind, Mark, MarkKind, RULE_MARK, TABLE_MARK, Table, TypingStyle,
-    html_to_spans,
+    Draft, DraftLine, LineKind, Mark, MarkKind, RULE_MARK, TABLE_MARK, Table, TableEdit,
+    TypingStyle, html_to_spans,
 };
 
 fn typed(draft: &mut Draft, text: &str) {
@@ -681,4 +681,46 @@ fn a_paste_that_ends_in_a_table_leaves_the_caret_below_it() {
     assert_eq!(in_text.table_at(cursor), None);
     let tail = in_text.line_ranges()[in_text.line_at(cursor)].clone();
     assert_eq!(&in_text.text()[tail], "there");
+}
+
+#[test]
+fn a_google_docs_paste_is_not_all_bold() {
+    let html = "<meta charset=\"utf-8\"><b style=\"font-weight:normal;\" id=\"docs-internal-guid-1234\"><p dir=\"ltr\"><span style=\"font-size:11pt;font-weight:400;\">Plain words and </span><a href=\"https://example.com\"><span style=\"font-size:11pt;font-weight:400;\">a link</span></a></p></b>";
+    let draft = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(
+        draft.to_html(),
+        "Plain words and <a href=\"https://example.com\">a link</a>"
+    );
+}
+
+#[test]
+fn a_br_filled_paragraph_pastes_as_one_empty_line() {
+    for html in [
+        "<p><b>a</b></p><p><br></p><p>b</p>",
+        "<div><b>a</b></div><div><br></div><div>b</div>",
+    ] {
+        let draft = Draft::from_pasted_html(html).unwrap();
+        assert_eq!(draft.text(), "a\n\nb", "{html}");
+    }
+}
+
+#[test]
+fn a_row_inserted_above_the_header_row_is_a_header_row() {
+    let html = "<table><thead><tr><th>Check</th></tr></thead><tbody><tr><td>Sync</td></tr></tbody></table>";
+    let mut table = Draft::from_pasted_html(html)
+        .unwrap()
+        .table(0)
+        .unwrap()
+        .clone();
+    table.apply(TableEdit::InsertRowAbove, teams_core::Cell::new(0, 0));
+    assert_eq!(table.header_rows(), 2);
+    assert!(
+        table
+            .to_html()
+            .contains("<th>Check</th></tr></thead><tbody><tr><td>Sync</td>")
+    );
+    table.apply(TableEdit::InsertRowBelow, teams_core::Cell::new(1, 0));
+    assert_eq!(table.header_rows(), 2);
+    table.apply(TableEdit::DeleteRow, teams_core::Cell::new(0, 0));
+    assert_eq!(table.header_rows(), 1);
 }

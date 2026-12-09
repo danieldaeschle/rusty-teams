@@ -27,9 +27,10 @@ pub struct Table {
     /// Each cell's formats, offsets into its text; empty while no cell has any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     marks: Vec<Vec<Vec<Mark>>>,
-    /// The first row is a header row: pasted `<thead>`/`<th>` or a markdown table's header.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    header: bool,
+    /// How many rows at the top are header rows: pasted `<thead>`/`<th>` or a markdown table's
+    /// header. CKEditor's `headingRows`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    header_rows: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +75,7 @@ impl Table {
         Table {
             rows: vec![vec![String::new(); columns.max(1)]; rows.max(1)],
             marks: Vec::new(),
-            header: false,
+            header_rows: 0,
         }
     }
 
@@ -111,17 +112,21 @@ impl Table {
         Table {
             rows,
             marks: Vec::new(),
-            header: false,
+            header_rows: 0,
         }
     }
 
     pub fn with_header(mut self, header: bool) -> Table {
-        self.header = header;
+        self.header_rows = usize::from(header);
         self
     }
 
     pub fn has_header(&self) -> bool {
-        self.header
+        self.header_rows > 0
+    }
+
+    pub fn header_rows(&self) -> usize {
+        self.header_rows
     }
 
     pub fn row_count(&self) -> usize {
@@ -190,7 +195,11 @@ impl Table {
         }
     }
 
+    /// A row inserted among the header rows is a header row too, as in CKEditor.
     fn insert_row(&mut self, at: usize) {
+        if at < self.header_rows {
+            self.header_rows += 1;
+        }
         self.rows
             .insert(at, vec![String::new(); self.column_count()]);
         if !self.marks.is_empty() {
@@ -254,7 +263,9 @@ impl Table {
                 Some(Cell::new(cell.row, cell.column + 1))
             }
             TableEdit::DeleteRow if self.row_count() > 1 => {
-                self.header &= cell.row != 0;
+                if cell.row < self.header_rows {
+                    self.header_rows -= 1;
+                }
                 self.rows.remove(cell.row);
                 if cell.row < self.marks.len() {
                     self.marks.remove(cell.row);
@@ -302,9 +313,13 @@ impl Table {
     /// A header row goes in `<thead>` with `<th>` cells, as Teams sends a pasted one.
     pub fn to_html(&self) -> String {
         let mut html = String::from("<figure class=\"table\"><table class=\"copy-paste-table\">");
-        html.push_str(if self.header { "<thead>" } else { "<tbody>" });
+        html.push_str(if self.has_header() {
+            "<thead>"
+        } else {
+            "<tbody>"
+        });
         for (row_index, row) in self.rows.iter().enumerate() {
-            let head = self.header && row_index == 0;
+            let head = row_index < self.header_rows;
             html.push_str("<tr>");
             for (column, text) in row.iter().enumerate() {
                 html.push_str(if head { "<th>" } else { "<td>" });
@@ -332,13 +347,17 @@ impl Table {
                 html.push_str(if head { "</th>" } else { "</td>" });
             }
             html.push_str("</tr>");
-            if head {
+            if head && row_index + 1 == self.header_rows {
                 html.push_str("</thead><tbody>");
             }
         }
         html.push_str("</tbody></table></figure>");
         html
     }
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 fn split_row(line: &str) -> Option<Vec<String>> {

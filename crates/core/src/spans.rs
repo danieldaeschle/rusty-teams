@@ -172,6 +172,15 @@ fn block_indent(element: ElementRef<'_>) -> Option<u8> {
 fn convert_unindented(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let name = element.value().name();
     match name {
+        "b" | "strong"
+            if element
+                .value()
+                .attr("style")
+                .and_then(|style| style_value(style, "font-weight"))
+                .is_some_and(|weight| matches!(weight.trim(), "normal" | "400")) =>
+        {
+            spans.extend(convert_children(element))
+        }
         "b" | "strong" => spans.push(Span::Bold(convert_children(element))),
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => spans.push(Span::Heading {
             level: name[1..].parse::<u8>().unwrap_or(1).min(MAX_HEADING_LEVEL),
@@ -211,7 +220,13 @@ fn convert_unindented(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         "customemoji" => push_custom_emoji(element, spans),
         "img" => push_image(element, spans),
         "video" => push_video(element, spans),
-        _ => spans.extend(convert_children(element)),
+        _ => {
+            let mut children = convert_children(element);
+            if BLOCK_ELEMENTS.contains(&name) && matches!(children.last(), Some(Span::LineBreak)) {
+                children.pop();
+            }
+            spans.extend(children)
+        }
     }
 }
 

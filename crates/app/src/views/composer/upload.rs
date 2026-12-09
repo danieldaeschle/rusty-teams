@@ -293,6 +293,9 @@ impl Composer {
             self.commit(Some(cursor), window, cx);
             return true;
         }
+        if self.in_table(window, cx) {
+            return false;
+        }
         self.paste_rich(text, window, cx);
         true
     }

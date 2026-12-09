@@ -1700,6 +1700,21 @@ two https://c.d"
 
     #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
+    fn plain_text_pasted_in_a_table_cell_stays_in_the_cell(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("before");
+        insert_table(&mut typist, 1, 2);
+        typist.type_text("a");
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("pasted".to_owned()));
+        typist.press("ctrl-v");
+        let html = typist.outgoing().html();
+        assert!(html.contains("<td>apasted</td>"), "{html}");
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
     fn pasted_html_keeps_its_formatting_like_teams(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {

@@ -37,7 +37,7 @@ pub(super) const SELECTED_TABLE_TAG: &str = "composer/table-selected";
 pub(super) struct TableView {
     cells: Vec<Vec<Entity<TextareaState>>>,
     styles: Vec<Vec<DraftDecorations>>,
-    header: bool,
+    header_rows: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -211,7 +211,7 @@ impl Composer {
                 }
             }
             if let Some(view) = self.tables.get_mut(token_id) {
-                view.header = table.has_header();
+                view.header_rows = table.header_rows();
             }
             self.style_cells(token_id, table, cx);
             return;
@@ -267,7 +267,7 @@ impl Composer {
             TableView {
                 cells,
                 styles,
-                header: table.has_header(),
+                header_rows: table.header_rows(),
                 _subscriptions: subscriptions,
             },
         );
@@ -824,7 +824,7 @@ impl Composer {
             h_flex()
                 .w_full()
                 .items_stretch()
-                .when(view.header && row == 0, |line| {
+                .when(row < view.header_rows, |line| {
                     line.bg(theme::table_header())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
