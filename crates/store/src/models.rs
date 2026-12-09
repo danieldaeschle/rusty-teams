@@ -45,7 +45,8 @@ pub struct ChatRecord {
     /// Not stored: whether `picture_url` came from a source that says so, so `None` clears the stored picture.
     pub picture_known: bool,
     /// Not stored: `last_read_at` and `unread` are the server's read state, so they replace the
-    /// stored ones. Without it the later of the stored and the given read time counts.
+    /// stored ones; no `last_read_at` then means never read. Without it the later of the stored
+    /// and the given read time counts.
     pub read_from_server: bool,
 }
 

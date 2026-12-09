@@ -69,8 +69,7 @@ impl Store {
                     chat.without_last_message,
                     chat.picture_url,
                     chat.picture_known,
-                    // The server's read state counts only when it has a read time.
-                    chat.read_from_server && chat.last_read_at.is_some(),
+                    chat.read_from_server,
                 ])?;
                 clear_members.execute([&chat.id])?;
                 for (position, member) in chat.members.iter().enumerate() {

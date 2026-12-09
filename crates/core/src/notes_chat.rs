@@ -34,7 +34,7 @@ pub(crate) fn notes_chat_record(
         last_message_at,
         last_read_at,
         unread: state.read.is_unread(my_user_id),
-        read_from_server: last_read_at.is_some(),
+        read_from_server: true,
         muted: false,
         members: vec![MemberRecord {
             user_id: Some(my_user_id.to_owned()),
@@ -99,7 +99,8 @@ impl<R: Remote> SyncEngine<R> {
             return None;
         }
         let display_name = self.me().map(|me| me.display_name).unwrap_or_default();
-        let record = notes_chat_record(state, my_user_id, &display_name, stored.as_ref());
+        let mut record = notes_chat_record(state, my_user_id, &display_name, stored.as_ref());
+        self.keep_confirmed_reads(std::slice::from_mut(&mut record));
         if let Err(error) = self.store.upsert_chats(std::slice::from_ref(&record)) {
             self.report(format!("cannot store the notes chat: {error}"));
             return None;

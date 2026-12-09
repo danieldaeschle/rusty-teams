@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use store::ChatRecord;
 
-/// How long a read mark the server accepted outweighs a chat listing that does not show it yet.
-const CONFIRMED_READ_GRACE: Duration = Duration::from_secs(120);
+/// The longest a read mark the server accepted outweighs a chat listing that does not show it.
+const CONFIRMED_READ_GRACE: Duration = Duration::from_secs(300);
 
 /// Read marks the server accepted from this app, by chat id. A chat listing fetched before the
 /// read mark landed, or one that lags behind it, would otherwise bring the unread badge back.
@@ -22,26 +22,28 @@ impl ConfirmedReads {
         self.0.remove(chat_id);
     }
 
-    /// Raises a listed read mark that is older than a confirmed one. A message newer than the
-    /// confirmed read mark still makes the chat unread.
+    /// Raises a listed read mark that is older than a confirmed one; a listing that shows it
+    /// ends the override. A message newer than the confirmed read mark still makes the chat
+    /// unread.
     pub(crate) fn apply(&mut self, records: &mut [ChatRecord], now: Instant) {
         self.0.retain(|_, (_, confirmed_at)| {
             now.duration_since(*confirmed_at) < CONFIRMED_READ_GRACE
         });
         for record in records.iter_mut() {
-            let Some((read_up_to, _)) = self.0.get(&record.id) else {
+            let Some((read_up_to, _)) = self.0.get(&record.id).copied() else {
                 continue;
             };
             if record
                 .last_read_at
-                .is_some_and(|listed| listed >= *read_up_to)
+                .is_some_and(|listed| listed >= read_up_to)
             {
+                self.0.remove(&record.id);
                 continue;
             }
-            record.last_read_at = Some(*read_up_to);
+            record.last_read_at = Some(read_up_to);
             record.read_from_server = true;
             record.unread =
-                record.unread && record.last_message_at.is_some_and(|at| at > *read_up_to);
+                record.unread && record.last_message_at.is_some_and(|at| at > read_up_to);
         }
     }
 }
@@ -90,6 +92,13 @@ mod tests {
         assert_eq!(records[0].last_read_at, Some(at(10)));
         assert!(records[1].unread);
         assert_eq!(records[1].last_read_at, Some(at(15)));
+
+        let mut lagging = [listed(10, 2)];
+        confirmed.apply(&mut lagging, now);
+        assert!(
+            lagging[0].unread,
+            "a listing that showed the read mark ends the override"
+        );
     }
 
     #[test]

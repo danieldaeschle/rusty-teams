@@ -1,20 +1,48 @@
-//! Read marks of a work account: sent once per conversation at a time, and failures logged by
-//! kind only, never with a chat id or text.
+//! Read marks of a work account: one per conversation at a time, a pause after a failure, and
+//! failures logged by kind only, never with a chat id or text.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
-/// Conversations whose read mark is on its way to the server.
+/// How long a conversation whose read mark failed waits before the next try.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+/// A read mark that has not answered by then counts as failed, so the next one can go.
+pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(120);
+
+/// Read marks on their way to the server, and when one last failed, by conversation.
 #[derive(Default)]
-pub(crate) struct ReadsInFlight(HashSet<String>);
+pub(crate) struct WorkReadMarks {
+    in_flight: HashSet<String>,
+    failed_at: HashMap<String, Instant>,
+}
 
-impl ReadsInFlight {
-    /// False while a read mark for the conversation is still on its way.
-    pub(crate) fn begin(&mut self, conversation_id: &str) -> bool {
-        self.0.insert(conversation_id.to_owned())
+impl WorkReadMarks {
+    /// False while a read mark for the conversation is on its way or failed less than a
+    /// minute ago: every sync asks again for the open chat, and a refused one would be sent
+    /// on each of them.
+    pub(crate) fn begin(&mut self, conversation_id: &str, now: Instant) -> bool {
+        if self
+            .failed_at
+            .get(conversation_id)
+            .is_some_and(|failed_at| now.duration_since(*failed_at) < RETRY_AFTER)
+        {
+            return false;
+        }
+        self.in_flight.insert(conversation_id.to_owned())
     }
 
-    pub(crate) fn finish(&mut self, conversation_id: &str) {
-        self.0.remove(conversation_id);
+    pub(crate) fn finish(&mut self, conversation_id: &str, sent: bool, now: Instant) {
+        self.in_flight.remove(conversation_id);
+        if sent {
+            self.failed_at.remove(conversation_id);
+        } else {
+            self.failed_at.insert(conversation_id.to_owned(), now);
+        }
+    }
+
+    /// A connection that is back may take the read marks that failed without it.
+    pub(crate) fn connection_back(&mut self) {
+        self.failed_at.clear();
     }
 }
 
@@ -50,12 +78,27 @@ mod tests {
 
     #[test]
     fn one_read_mark_per_conversation_at_a_time() {
-        let mut in_flight = ReadsInFlight::default();
-        assert!(in_flight.begin("c1"));
-        assert!(!in_flight.begin("c1"));
-        assert!(in_flight.begin("c2"));
-        in_flight.finish("c1");
-        assert!(in_flight.begin("c1"));
+        let now = Instant::now();
+        let mut marks = WorkReadMarks::default();
+        assert!(marks.begin("c1", now));
+        assert!(!marks.begin("c1", now));
+        assert!(marks.begin("c2", now));
+        marks.finish("c1", true, now);
+        assert!(marks.begin("c1", now));
+    }
+
+    #[test]
+    fn a_failed_read_mark_waits_before_the_next_try() {
+        let now = Instant::now();
+        let mut marks = WorkReadMarks::default();
+        assert!(marks.begin("c1", now));
+        marks.finish("c1", false, now);
+        assert!(!marks.begin("c1", now + Duration::from_secs(30)));
+        assert!(marks.begin("c1", now + RETRY_AFTER));
+        marks.finish("c1", false, now);
+
+        marks.connection_back();
+        assert!(marks.begin("c1", now));
     }
 
     #[test]

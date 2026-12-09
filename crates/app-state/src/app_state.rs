@@ -147,7 +147,7 @@ pub struct AppState {
     personal_realtime_started: bool,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
-    reads_in_flight: crate::read_receipt::ReadsInFlight,
+    work_read_marks: crate::read_receipt::WorkReadMarks,
     pub sidebar: Sidebar,
     pub favorite_ids: Vec<String>,
     pub selection: Option<Selection>,
@@ -353,7 +353,7 @@ impl AppState {
             personal_session: None,
             personal_realtime_started: false,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
-            reads_in_flight: Default::default(),
+            work_read_marks: Default::default(),
             sidebar,
             favorite_ids: Vec::new(),
             selection: None,
@@ -1321,23 +1321,37 @@ impl AppState {
             return;
         };
         if self.connection != ConnectionState::Online
-            || !self.reads_in_flight.begin(conversation_id)
+            || !self
+                .work_read_marks
+                .begin(conversation_id, std::time::Instant::now())
         {
             return;
         }
         let conversation_id = conversation_id.to_owned();
         let request_id = conversation_id.clone();
-        let done = crate::runtime::spawn(async move { engine.mark_read(&request_id).await });
+        let done = crate::runtime::spawn(async move {
+            tokio::time::timeout(
+                crate::read_receipt::ANSWER_WITHIN,
+                engine.mark_read(&request_id),
+            )
+            .await
+        });
         cx.spawn(async move |this, cx| {
             let result = done.await;
             this.update(cx, |state, cx| {
-                state.reads_in_flight.finish(&conversation_id);
+                let sent = matches!(result, Ok(Ok(Ok(()))));
+                state
+                    .work_read_marks
+                    .finish(&conversation_id, sent, std::time::Instant::now());
                 match result {
-                    Ok(Ok(())) => state.reload_sidebar(cx),
-                    Ok(Err(error)) => log::warn!(
+                    Ok(Ok(Ok(()))) => state.reload_sidebar(cx),
+                    Ok(Ok(Err(error))) => log::warn!(
                         "read mark not sent, the conversation stays unread: {}",
                         crate::read_receipt::failure_kind(&error)
                     ),
+                    Ok(Err(_)) => {
+                        log::warn!("read mark not answered, the conversation stays unread")
+                    }
                     Err(_) => log::warn!("read mark not sent, the conversation stays unread"),
                 }
             })
@@ -1645,6 +1659,7 @@ impl AppState {
                 if came_online {
                     // A read mark is only sent while online; the conversation view reads the
                     // open conversation again on a sidebar event.
+                    self.work_read_marks.connection_back();
                     cx.emit(AppEvent::Sidebar);
                 }
             }

@@ -1212,7 +1212,7 @@ fn a_server_read_mark_replaces_the_local_one() {
 }
 
 #[test]
-fn a_listing_without_a_read_mark_keeps_the_local_one() {
+fn a_listing_without_a_read_mark_makes_a_locally_read_chat_unread() {
     let store = Store::open_in_memory().unwrap();
     store
         .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
@@ -1223,6 +1223,25 @@ fn a_listing_without_a_read_mark_keeps_the_local_one() {
     listed.last_read_at = None;
     listed.read_from_server = true;
     store.upsert_chats(&[listed]).unwrap();
+
+    let never_read = store.chat("chat-1").unwrap().unwrap();
+    assert!(never_read.unread);
+    assert_eq!(never_read.last_read_at, None);
+}
+
+#[test]
+fn a_local_record_keeps_the_later_read_time() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut renamed = store.chat("chat-1").unwrap().unwrap();
+    renamed.title = "Renamed".into();
+    renamed.last_read_at = Some(at(1));
+    renamed.unread = true;
+    store.upsert_chats(&[renamed]).unwrap();
 
     let kept = store.chat("chat-1").unwrap().unwrap();
     assert!(!kept.unread);
