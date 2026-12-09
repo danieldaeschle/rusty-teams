@@ -94,17 +94,21 @@ impl Composer {
             kind,
         };
         let at_end = self.history_index + 1 == self.history.len();
+        let joins_paste =
+            kind == StepKind::PastedImage && self.paste_step == Some(self.history_index);
         let merges = at_end
-            && self
-                .history
-                .last()
-                .is_some_and(|last| continues(last, kind));
+            && (joins_paste
+                || self
+                    .history
+                    .last()
+                    .is_some_and(|last| continues(last, kind)));
         if merges {
             if let Some(last) = self.history.last_mut() {
                 *last = step;
             }
             return;
         }
+        self.paste_step = None;
         self.history.truncate(self.history_index + 1);
         self.history.push(step);
         if self.history.len() > HISTORY_LIMIT {
@@ -123,6 +127,7 @@ impl Composer {
         };
         let source_selection = self.history[self.history_index].selection.clone();
         self.history_index = target;
+        self.paste_step = None;
         let step = &self.history[target];
         let (draft, tokens) = (step.draft.clone(), step.tokens.clone());
         let current = self.input.read(cx).value().to_string();

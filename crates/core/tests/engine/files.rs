@@ -491,3 +491,29 @@ async fn a_pasted_proxied_internet_image_follows_the_paste_policy() {
     engine.pasted_image(&proxied).await.unwrap();
     assert_eq!(*fake.hosted_requests.lock().unwrap(), [proxied]);
 }
+
+#[tokio::test]
+async fn a_pasted_teams_object_on_asyncgw_is_not_an_internet_image() {
+    let fake = Arc::new(Fake::default());
+    *fake.allow_paste_internet_image.lock().unwrap() = Some(false);
+    let engine = chat_engine(&fake, small_pages()).await;
+    let object = "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-abc/views/imgo";
+    engine.pasted_image(object).await.unwrap();
+    assert_eq!(*fake.hosted_requests.lock().unwrap(), [object]);
+}
+
+#[tokio::test]
+async fn a_hosted_contents_link_around_an_internet_image_follows_the_paste_policy() {
+    use base64::Engine as _;
+
+    let fake = Arc::new(Fake::default());
+    *fake.allow_paste_internet_image.lock().unwrap() = Some(false);
+    let engine = chat_engine(&fake, small_pages()).await;
+    let proxied = chatsvc::image_proxy_url("https://example.com/track.png");
+    let encoded =
+        base64::engine::general_purpose::STANDARD.encode(format!("id=x,type=1,url={proxied}"));
+    let wrapped = format!("https://example.com/hostedContents/{encoded}/$value");
+    let result = engine.pasted_image(&wrapped).await;
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    assert!(fake.hosted_requests.lock().unwrap().is_empty());
+}

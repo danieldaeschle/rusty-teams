@@ -255,6 +255,12 @@ impl AttachmentTray {
         self.items.iter().any(|item| !item.kind.is_object())
     }
 
+    pub fn is_reading(&self, id: u64) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.id == id && matches!(item.kind, ItemKind::Reading))
+    }
+
     pub fn image(&self, id: u64) -> Option<PreviewImage> {
         self.items.iter().find_map(|item| match &item.kind {
             ItemKind::Image { image, dimensions } if item.id == id => Some(PreviewImage::Inline {

@@ -328,6 +328,9 @@ impl Composer {
                 if let Some(pasted) = pasted {
                     let (cursor, images) = this.draft.insert_pasted(this.selection(cx), &pasted);
                     this.commit(Some(cursor), window, cx);
+                    if !images.is_empty() {
+                        this.paste_step = Some(this.history_index);
+                    }
                     this.add_pasted_sources(images, window, cx);
                     return;
                 }
@@ -414,10 +417,10 @@ impl Composer {
             Ok(loaded) => {
                 let files_allowed = self.files_allowed();
                 let job = self.tray.finish_reading(id, loaded, files_allowed);
-                if self.tray.image(id).is_some() {
-                    self.insert_image_token(id, window, cx);
-                } else {
+                if self.tray.image(id).is_none() {
                     self.pending_anchors.remove(&id);
+                } else if self.editing.is_none() {
+                    self.insert_image_token(id, window, cx);
                 }
                 if let Some(job) = job {
                     self.start_upload(job, cx);

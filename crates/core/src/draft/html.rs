@@ -613,7 +613,7 @@ impl SpanLines {
                     }
                     self.images
                         .get_or_insert_default()
-                        .push(hosted_content_url.clone());
+                        .push(hosted_content_url.trim().to_owned());
                 }
                 Span::Image { .. } | Span::Quote { .. } | Span::CustomEmoji { .. } => {}
             }
@@ -637,9 +637,10 @@ impl SpanLines {
 }
 
 fn fetchable_image(src: &str) -> bool {
-    let src = src.trim_start().to_ascii_lowercase();
-    if let Some(media) = src.strip_prefix("data:") {
-        return [
+    let src = src.trim();
+    let lower = src.to_ascii_lowercase();
+    if let Some(media) = lower.strip_prefix("data:") {
+        let raster = [
             "image/png",
             "image/jpeg",
             "image/jpg",
@@ -649,8 +650,10 @@ fn fetchable_image(src: &str) -> bool {
         ]
         .iter()
         .any(|kind| media.starts_with(kind));
+        return raster && crate::images::data_url_image(src).is_some();
     }
-    src.starts_with("https://") || src.starts_with("http://")
+    url::Url::parse(src)
+        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
 }
 
 impl Draft {

@@ -144,7 +144,8 @@ impl<R: Remote> SyncEngine<R> {
         if let Some(url) = external_image_url(src) {
             return Ok(self.remote.external_image(&url).await?.bytes);
         }
-        if chatsvc::is_ams_image_url(src) || chatsvc::hosted_content_image_url(src).is_some() {
+        let teams = chatsvc::hosted_content_image_url(src);
+        if chatsvc::is_ams_object_url(teams.as_deref().unwrap_or(src)) {
             return Ok(self.remote.hosted_content(src).await?.bytes);
         }
         let web = Url::parse(src).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));

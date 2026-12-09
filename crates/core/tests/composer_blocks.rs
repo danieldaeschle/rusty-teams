@@ -886,3 +886,14 @@ fn an_empty_google_docs_line_pastes_as_one_blank_line() {
         "x\nb"
     );
 }
+
+#[test]
+fn pasted_pictures_that_cannot_be_fetched_take_no_attachment_slot() {
+    let html = format!(
+        r#"<p><img src="data:image/png,raw"><img src="https://"><img src="data:text/html;base64,PGI+"><img src=" https://example.com/a.png "><img src="data:image/png;base64,{}"></p>"#,
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    );
+    let pasted = Draft::from_pasted_html(&html).unwrap();
+    assert_eq!(pasted.images.len(), 2, "{:?}", pasted.images);
+    assert_eq!(pasted.images[0], "https://example.com/a.png");
+}
