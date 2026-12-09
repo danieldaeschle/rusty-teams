@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use gpui_kit::Context;
 use serde_json::{Value, json};
 use store::{MessageRecord, OutboxRecord, OutboxState, OutboxTarget, Store, plain_text};
-use teams_core::{QuoteInfo, quote_html};
+use teams_core::{LinkPreview, QuoteInfo, quote_html};
 use uuid::Uuid;
 
 use crate::app_state::{AppEvent, AppState};
@@ -399,6 +399,11 @@ pub async fn deliver_personal(
         sender_name: Some(display_name),
         created_at,
         body_html: html,
+        links_json: outgoing
+            .link_preview
+            .as_ref()
+            .map(LinkPreview::links_json)
+            .unwrap_or_default(),
         ..store::MessageRecord::default()
     };
     let _ = store.upsert_messages(&[record]);
