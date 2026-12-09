@@ -650,6 +650,16 @@ calendar:
     m10: October
     m11: November
     m12: December
+  work_location:
+    office: "Office"
+    remote: "Remote"
+    time_off: "Time off"
+    unspecified: "Work location not set"
+    planned: "Planned"
+    check_in: "Check in for today"
+    not_saved: "Work location not saved"
+    people_in_office: "People in the office"
+    people_remote: "People working remotely"
 agents:
   start:
     new_session: New session

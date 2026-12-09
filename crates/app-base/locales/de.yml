@@ -650,6 +650,16 @@ calendar:
     m10: Oktober
     m11: November
     m12: Dezember
+  work_location:
+    office: "Büro"
+    remote: "Remote"
+    time_off: "Abwesend"
+    unspecified: "Arbeitsort nicht festgelegt"
+    planned: "Geplant"
+    check_in: "Für heute einchecken"
+    not_saved: "Arbeitsort nicht gespeichert"
+    people_in_office: "Personen im Büro"
+    people_remote: "Personen im Homeoffice"
 agents:
   start:
     new_session: Neue Sitzung
