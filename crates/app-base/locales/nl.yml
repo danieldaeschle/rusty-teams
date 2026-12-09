@@ -309,6 +309,14 @@ app_menu:
   help: "Help voor %{app}"
   collect_support_files: Ondersteuningsbestanden verzamelen
   check_for_updates: Controleren op updates…
+sign_out:
+  title: "Afmelden?"
+  body: "%{app} wordt opnieuw gestart en verwijdert dit account van dit apparaat: de aanmelding, chats in de cache, concepten en app-instellingen. Je chats blijven in Teams."
+  in_call: "Je bent nog in een gesprek. Als je je afmeldt, wordt het gesprek beëindigd."
+  demo: "Afmelden is niet beschikbaar in de demomodus."
+  custom_session: "Afmelden is niet beschikbaar wanneer de app wordt uitgevoerd met --database of --endpoint."
+  incomplete: "Afmelden is niet voltooid. Start de app opnieuw om het nog eens te proberen."
+  given_up: "Afmelden is niet voltooid. Meld je opnieuw af om te verwijderen wat er nog over is."
 quit:
   title: "%{app} afsluiten?"
   body: Je zit nog in een gesprek. Afsluiten hangt op.
@@ -683,6 +691,8 @@ shell:
 status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Account bekijken
+  sign_out: "Afmelden"
+  switch_account: "Van account wisselen"
   set_status_message: Statusbericht instellen
   resume_notifications: Meldingen hervatten
   chat_list: Chatlijst
