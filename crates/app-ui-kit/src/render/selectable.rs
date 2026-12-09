@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::{
     TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun, Theme,
@@ -118,7 +120,45 @@ impl SelectableRichText {
     }
 }
 
-/// Paints each picture that has loaded and answers the ranges it covered.
+/// Browsers show a GIF frame of 10 ms or less for 100 ms; Teams emoji rely on that.
+const SHORT_FRAME: Duration = Duration::from_millis(10);
+const SHORT_FRAME_SHOWN: Duration = Duration::from_millis(100);
+
+/// The frame an animation shows `elapsed` after a shared start, so every copy of the same
+/// emoji moves in step and painting needs no per-image state.
+fn frame_at(delays: &[Duration], elapsed: Duration) -> usize {
+    let shown = |delay: &Duration| {
+        if *delay <= SHORT_FRAME {
+            SHORT_FRAME_SHOWN
+        } else {
+            *delay
+        }
+    };
+    let cycle: Duration = delays.iter().map(shown).sum();
+    if cycle.is_zero() {
+        return 0;
+    }
+    let mut left = Duration::from_nanos((elapsed.as_nanos() % cycle.as_nanos()) as u64);
+    for (index, delay) in delays.iter().enumerate() {
+        let delay = shown(delay);
+        if left < delay {
+            return index;
+        }
+        left -= delay;
+    }
+    0
+}
+
+fn animation_frame(image: &RenderImage) -> usize {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let delays: Vec<Duration> = (0..image.frame_count())
+        .map(|frame| Duration::from(image.delay(frame)))
+        .collect();
+    frame_at(&delays, START.get_or_init(Instant::now).elapsed())
+}
+
+/// Paints each picture that has loaded and answers the ranges it covered. An animated picture
+/// (an org emoji GIF) plays like in Teams, unless the system asks for reduced motion.
 fn paint_inline_images(
     images: &[(Range<usize>, Resource)],
     text: &str,
@@ -127,6 +167,7 @@ fn paint_inline_images(
     cx: &mut App,
 ) -> Vec<Range<usize>> {
     let mut painted = Vec::new();
+    let mut animating = false;
     let line_height = layout.line_height();
     let left = layout.bounds().left();
     for (range, resource) in images {
@@ -144,15 +185,24 @@ fn paint_inline_images(
         let center_x = line.left + (line.right - line.left) / 2.;
         let origin = point(center_x - side / 2., line.top + (line_height - side) / 2.);
         let image_bounds = Bounds::new(origin, size(side, side));
+        let frame = if image.frame_count() > 1 && !cx.reduce_motion() {
+            animating = true;
+            animation_frame(&image)
+        } else {
+            0
+        };
         let _ = window.paint_image(
             image_bounds,
             image_bounds,
             Corners::default(),
             image,
-            0,
+            frame,
             false,
         );
         painted.push(range.clone());
+    }
+    if animating {
+        window.request_animation_frame();
     }
     painted
 }
@@ -525,6 +575,43 @@ impl Element for SelectableRichText {
                 open_link(&url, cx);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use std::time::Duration;
+
+    use super::frame_at;
+
+    fn ms(value: u64) -> Duration {
+        Duration::from_millis(value)
+    }
+
+    #[test]
+    fn frames_follow_their_delays_and_loop() {
+        let delays = [ms(100), ms(200), ms(100)];
+        assert_eq!(frame_at(&delays, ms(0)), 0);
+        assert_eq!(frame_at(&delays, ms(99)), 0);
+        assert_eq!(frame_at(&delays, ms(100)), 1);
+        assert_eq!(frame_at(&delays, ms(299)), 1);
+        assert_eq!(frame_at(&delays, ms(300)), 2);
+        assert_eq!(frame_at(&delays, ms(400)), 0);
+        assert_eq!(frame_at(&delays, ms(750)), 2);
+    }
+
+    #[test]
+    fn zero_delays_are_shown_for_a_tenth_of_a_second_like_in_a_browser() {
+        let delays = [ms(0), ms(0)];
+        assert_eq!(frame_at(&delays, ms(50)), 0);
+        assert_eq!(frame_at(&delays, ms(150)), 1);
+        assert_eq!(frame_at(&delays, ms(250)), 0);
+    }
+
+    #[test]
+    fn a_still_picture_stays_on_its_only_frame() {
+        assert_eq!(frame_at(&[ms(0)], ms(1234)), 0);
+        assert_eq!(frame_at(&[], ms(1234)), 0);
     }
 }
 

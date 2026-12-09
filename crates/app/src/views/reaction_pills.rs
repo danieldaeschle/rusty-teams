@@ -91,7 +91,11 @@ fn reaction_emoji(glyph: &str, label: &str, size: f32, directory: &Directory) ->
             .into_any_element();
     };
     match directory.image(&image.url) {
+        // The id lets GPUI keep the frame of an animated org emoji; without it only the first shows.
         Some(entry) => img(bounded(entry.path.clone()))
+            .id(ElementId::Name(
+                format!("reaction-emoji-{}", image.id).into(),
+            ))
             .size(px(size))
             .object_fit(ObjectFit::Contain)
             .flex_none()
