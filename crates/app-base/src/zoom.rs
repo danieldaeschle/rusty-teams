@@ -16,7 +16,7 @@ struct Shared {
     factor: Cell<f32>,
     executor: ForegroundExecutor,
     windows: RefCell<Vec<Weak<WindowState>>>,
-    app_id: RefCell<Option<String>>,
+    app_id: Option<String>,
 }
 
 thread_local! {
@@ -60,22 +60,15 @@ pub fn set_factor(factor: f32) {
         .detach();
 }
 
-/// The app id every window gets on Linux, so the desktop shows each one with the app's icon and
-/// groups it with the app: the call window and the pop-outs, not only the main window (#345).
-pub fn set_window_app_id(app_id: &str) {
-    SHARED.with(|shared| {
-        if let Some(shared) = shared.borrow().as_ref() {
-            *shared.app_id.borrow_mut() = Some(app_id.to_owned());
-        }
-    });
-}
-
-pub fn wrap(inner: Rc<dyn Platform>, initial_factor: f32) -> Rc<dyn Platform> {
+/// Wraps the platform for the app's zoom. `app_id` is given to every window the app opens, so on
+/// Linux the desktop shows each one with the app's icon and groups it with the app: the call
+/// window and the pop-outs too, not only the main window (#345).
+pub fn wrap(inner: Rc<dyn Platform>, initial_factor: f32, app_id: String) -> Rc<dyn Platform> {
     let shared = Rc::new(Shared {
         factor: Cell::new(initial_factor),
         executor: inner.foreground_executor(),
         windows: RefCell::new(Vec::new()),
-        app_id: RefCell::new(None),
+        app_id: Some(app_id),
     });
     SHARED.with(|slot| *slot.borrow_mut() = Some(shared.clone()));
     Rc::new(ZoomPlatform { inner, shared })
@@ -306,12 +299,17 @@ impl Platform for ZoomPlatform {
     fn open_window(
         &self,
         handle: AnyWindowHandle,
-        options: WindowParams,
+        mut options: WindowParams,
     ) -> Result<Box<dyn PlatformWindow>> {
         let zoomed = zooms(&options);
+        // Wayland takes the id when it creates the window; X11 only through the setter.
+        if options.app_id.is_none() {
+            options.app_id = self.shared.app_id.clone();
+        }
+        let app_id = options.app_id.clone();
         let mut inner = self.inner.open_window(handle, options)?;
-        if let Some(app_id) = self.shared.app_id.borrow().as_deref() {
-            inner.set_app_id(app_id);
+        if let Some(app_id) = app_id {
+            inner.set_app_id(&app_id);
         }
         let state = Rc::new(WindowState {
             shared: self.shared.clone(),
