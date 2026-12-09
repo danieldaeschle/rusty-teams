@@ -309,6 +309,7 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
         }],
         files: Vec::new(),
         importance: None,
+        links_json: None,
     };
 
     engine
@@ -343,6 +344,7 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
         }],
         files: Vec::new(),
         importance: None,
+        links_json: None,
     };
     let mut events = engine.subscribe();
 

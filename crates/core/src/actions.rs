@@ -964,8 +964,11 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         extras: &MessageExtras,
     ) -> Result<MessageRecord> {
-        let record = message_record(conversation_id, sent)
+        let mut record = message_record(conversation_id, sent)
             .ok_or(Error::Unsupported("a send answer without a creation time"))?;
+        if let Some(links_json) = &extras.links_json {
+            record.links_json = links_json.clone();
+        }
         let _ = self.seed_sent_images(&record, html, extras);
         self.store.upsert_messages(std::slice::from_ref(&record))?;
         self.update_chat_preview(std::slice::from_ref(&record))?;

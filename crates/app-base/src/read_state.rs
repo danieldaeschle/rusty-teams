@@ -29,6 +29,30 @@ pub fn missed_before_fetch(
     created_at > newest_cached && created_at <= fetch_started_at
 }
 
+/// Where a fetch that ends after the first paint puts the "New" divider: after the user's own newest message.
+pub fn late_divider<'a>(
+    messages: impl IntoIterator<Item = (&'a str, DateTime<Utc>, bool)>,
+    newest_cached: DateTime<Utc>,
+    fetch_started_at: DateTime<Utc>,
+) -> Option<&'a str> {
+    let mut first_missed = None;
+    for (message_id, created_at, own) in messages {
+        if created_at <= newest_cached {
+            continue;
+        }
+        if own {
+            first_missed = None;
+            continue;
+        }
+        if first_missed.is_none()
+            && missed_before_fetch(created_at, newest_cached, fetch_started_at)
+        {
+            first_missed = Some(message_id);
+        }
+    }
+    first_missed
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JumpTarget {
     LastRead(usize),
@@ -52,6 +76,29 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[test]
+    fn the_late_divider_marks_the_first_missed_message_after_the_users_own() {
+        let cached = Utc::now() - chrono::Duration::minutes(10);
+        let started = Utc::now();
+        let at = |minutes| cached + chrono::Duration::minutes(minutes);
+        let missed = [
+            ("old", at(-1), false),
+            ("a", at(1), false),
+            ("b", at(2), false),
+        ];
+        assert_eq!(late_divider(missed, cached, started), Some("a"));
+        let replied = [("a", at(1), false), ("mine", at(2), true)];
+        assert_eq!(late_divider(replied, cached, started), None);
+        let answered = [
+            ("a", at(1), false),
+            ("mine", at(2), true),
+            ("b", at(3), false),
+        ];
+        assert_eq!(late_divider(answered, cached, started), Some("b"));
+        let after_fetch = [("late", started + chrono::Duration::seconds(1), false)];
+        assert_eq!(late_divider(after_fetch, cached, started), None);
+    }
 
     #[test]
     fn jump_goes_to_last_read_from_the_newest_and_to_the_newest_from_anywhere_else() {

@@ -77,6 +77,8 @@ pub struct MessageExtras {
     pub kept: Vec<KeptAttachment>,
     /// Graph `importance`: `"high"` or `"urgent"`, absent for a standard message.
     pub importance: Option<&'static str>,
+    /// The link preview, kept on the cached copy before its own PUT reaches the server.
+    pub links_json: Option<String>,
 }
 
 impl MessageExtras {
@@ -335,6 +337,7 @@ mod tests {
             images: vec![image("image/png", &[1, 2, 3]), image("image/jpeg", &[4])],
             files: Vec::new(),
             importance: None,
+            links_json: None,
         };
         let body = message_body("<p>hi</p>", &[], &extras);
         assert_eq!(
@@ -362,6 +365,7 @@ mod tests {
             ],
             files: Vec::new(),
             importance: None,
+            links_json: None,
         };
         let html = "a <img src=\"../hostedContents/3/$value\"> <img src=\"https://giphy.com/x.gif\"> <img src=\"../hostedContents/1/$value\">";
         assert_eq!(hosted_image_order(html, &extras), vec![2, 0, 1]);
@@ -375,6 +379,7 @@ mod tests {
             images: vec![image("image/png", &[1]), image("image/png", &[2])],
             files: Vec::new(),
             importance: None,
+            links_json: None,
         };
         let body = message_body("a <img src=\"../hostedContents/2/$value\"> b", &[], &extras);
         assert_eq!(
@@ -395,6 +400,7 @@ mod tests {
                 name: "a.pdf".into(),
             }],
             importance: None,
+            links_json: None,
         };
         let original_image = "<img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\">";
         let body = message_body(&format!("<p>new</p>{original_image}"), &[], &extras);
@@ -420,6 +426,7 @@ mod tests {
                 teams_app_id: None,
             }],
             importance: None,
+            links_json: None,
         };
         let body = message_body("<p>new</p>", &[], &extras);
         assert_eq!(
@@ -441,6 +448,7 @@ mod tests {
                 name: "Plan.docx".into(),
             }],
             importance: None,
+            links_json: None,
         };
         let body = message_body("", &[], &extras);
         assert_eq!(
