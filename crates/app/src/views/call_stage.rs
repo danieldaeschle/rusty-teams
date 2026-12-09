@@ -268,7 +268,9 @@ pub fn render_stage(
                 });
             })
             .on_mouse_move(move |event, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
+                // A drag that crosses the share, such as the side panel
+                // edge, does not pan it.
+                if event.pressed_button == Some(MouseButton::Left) && !cx.has_active_drag() {
                     move_app.update(cx, |state, cx| {
                         state.pan_share_to(position(event.position), cx)
                     });
