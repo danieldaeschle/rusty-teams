@@ -23,6 +23,7 @@ use crate::roster_event::thread_activity_record;
 use crate::scheduled::NOTES_CHAT_ID;
 
 const EVENT_CAPACITY: usize = 64;
+const MAX_EMPTY_OLDER_PAGES: usize = 5;
 pub(crate) const MEETING_CHAT_KIND: &str = "meeting";
 pub(crate) const META_USER_ID: &str = "me_user_id";
 const META_TENANT_ID: &str = "me_tenant_id";
@@ -272,16 +273,25 @@ impl<R: Remote> SyncEngine<R> {
         if self.store.sync_state(conversation_id)?.is_none() {
             self.fetch_newer(conversation_id).await?;
         }
-        let state = self.store.sync_state(conversation_id)?.unwrap_or_default();
-        if !state.has_more {
-            return Ok(Vec::new());
+        // A page can hold only events we do not show; walk on so one call yields something.
+        for _ in 0..MAX_EMPTY_OLDER_PAGES {
+            let state = self.store.sync_state(conversation_id)?.unwrap_or_default();
+            if !state.has_more {
+                break;
+            }
+            let records = match conversation {
+                Conversation::Chat => self.load_older_chat(conversation_id, state).await?,
+                Conversation::Channel { .. } => {
+                    self.load_older_channel(conversation_id, state).await?
+                }
+            };
+            if !records.is_empty() {
+                self.announce(conversation_id, true);
+                return Ok(records);
+            }
         }
-        let records = match conversation {
-            Conversation::Chat => self.load_older_chat(conversation_id, state).await?,
-            Conversation::Channel { .. } => self.load_older_channel(conversation_id, state).await?,
-        };
-        self.announce(conversation_id, !records.is_empty());
-        Ok(records)
+        self.announce(conversation_id, false);
+        Ok(Vec::new())
     }
 
     /// Known after the first sidebar refresh.
@@ -493,7 +503,10 @@ impl<R: Remote> SyncEngine<R> {
             .chat_messages(conversation_id, state.oldest_loaded, self.config.page_size)
             .await?;
         let page_oldest = oldest_created(&page);
-        let has_more = page.next_link.is_some() && page_oldest.is_some();
+        // A page that does not reach further back would be asked for again and again.
+        let moved_back = page_oldest
+            .is_some_and(|oldest| state.oldest_loaded.is_none_or(|known| oldest < known));
+        let has_more = page.next_link.is_some() && moved_back;
         let mut records: Vec<_> = page
             .items
             .iter()
@@ -513,14 +526,21 @@ impl<R: Remote> SyncEngine<R> {
                 }),
         );
         self.ingest(conversation_id, records.clone())?;
-        self.store.set_sync_state(
-            conversation_id,
-            &SyncState {
-                oldest_loaded: page_oldest.or(state.oldest_loaded),
-                has_more,
-                ..state
-            },
-        )?;
+        // A sync that ran meanwhile may have written newer fields; it wins if it moved the boundary.
+        let latest = self.store.sync_state(conversation_id)?.unwrap_or_default();
+        if latest.oldest_loaded == state.oldest_loaded {
+            self.store.set_sync_state(
+                conversation_id,
+                &SyncState {
+                    oldest_loaded: [page_oldest, state.oldest_loaded]
+                        .into_iter()
+                        .flatten()
+                        .min(),
+                    has_more,
+                    ..latest
+                },
+            )?;
+        }
         Ok(sorted(records))
     }
 

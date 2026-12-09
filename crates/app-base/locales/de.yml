@@ -905,6 +905,7 @@ conversation:
     position: "%{position} von %{total}"
   deleted_tombstone: Diese Nachricht wurde gelöscht.
   undo_delete: Rückgängig
+  older_failed: Ältere Nachrichten konnten nicht geladen werden
 proposal:
   send_and_allow: Senden und erlauben für
   free_writing: "%{agent} schreibt hier bis %{time} ohne Prüfung"
