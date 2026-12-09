@@ -1090,10 +1090,8 @@ impl ConversationView {
             return;
         };
         let store = self.app.read(cx).store.clone();
-        let sending = self
-            .pending
-            .iter()
-            .any(|row| row.delivery == Delivery::Sending);
+        let sending =
+            self.send_in_flight() || self.pending.iter().any(|row| row.created_at >= started_at);
         let Some(current) = self.current.as_mut() else {
             return;
         };
