@@ -42,6 +42,8 @@ enum Environment {
 
 struct HostInner {
     user_data_folder: PathBuf,
+    /// Must equal the sign-in host's option: WebView2 allows one environment per folder.
+    os_sso: bool,
     environment: RefCell<Environment>,
 }
 
@@ -75,13 +77,14 @@ pub struct MainEmbed {
 }
 
 impl EmbedHost {
-    pub fn new(user_data_folder: PathBuf) -> Self {
+    pub fn new(user_data_folder: PathBuf, os_sso: bool) -> Self {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
         EmbedHost {
             inner: Rc::new(HostInner {
                 user_data_folder,
+                os_sso,
                 environment: RefCell::new(Environment::Idle),
             }),
         }
@@ -177,8 +180,7 @@ fn start_environment(host: &Rc<HostInner>) {
         },
     ));
     let folder = HSTRING::from(host.user_data_folder.as_os_str());
-    // An embedded page is not a sign-in surface: keep the OS single sign-on as before.
-    let options = environment_options(true);
+    let options = environment_options(host.os_sso);
     let started = unsafe {
         CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &folder, &options, &handler)
     };

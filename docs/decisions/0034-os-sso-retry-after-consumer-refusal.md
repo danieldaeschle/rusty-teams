@@ -3,7 +3,7 @@ status: proposed
 date: 2026-12-09
 ---
 
-# ADR 0032: A refused consumer token retries OS single sign-on off once
+# ADR 0034: A refused consumer token retries OS single sign-on off once
 
 ## Context
 

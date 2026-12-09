@@ -199,7 +199,7 @@ fn transport(
             Some(directory) => directory.join(webview_folder),
             None => data_path(webview_folder),
         };
-        inline_video::configure(user_data_folder.clone());
+        inline_video::configure(user_data_folder.clone(), os_sso);
         let transport = webview::start(webview::HostConfig {
             user_data_folder,
             os_sso,
@@ -385,6 +385,7 @@ fn main() {
     if arguments.demo {
         inline_video::configure(
             std::env::temp_dir().join(&*store::account::scoped(DEMO_WEBVIEW_FOLDER)),
+            true,
         );
     }
     let orgs = if arguments.demo
