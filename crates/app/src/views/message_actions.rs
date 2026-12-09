@@ -51,7 +51,7 @@ pub struct MessageMenu {
     pub copy_link: Option<Action>,
     pub copy: Action,
     pub translate: Option<Action>,
-    pub translate_label: &'static str,
+    pub translate_label: SharedString,
     pub share_to_outlook: Option<Action>,
     pub save: Option<Action>,
     pub saved: bool,
@@ -208,7 +208,7 @@ pub struct MenuActions {
     copy_link: Option<Action>,
     copy: Action,
     translate: Option<Action>,
-    translate_label: &'static str,
+    translate_label: SharedString,
     save: Option<Action>,
     saved: bool,
     toggle_pinned: Option<Action>,
@@ -233,7 +233,7 @@ impl MenuActions {
             copy_link: menu.copy_link.clone(),
             copy: menu.copy.clone(),
             translate: menu.translate.clone(),
-            translate_label: menu.translate_label,
+            translate_label: menu.translate_label.clone(),
             save: menu.save.clone(),
             saved: menu.saved,
             toggle_pinned: menu.toggle_pinned.clone(),
@@ -362,7 +362,7 @@ impl MenuActions {
                 share_to_outlook,
             ));
         }
-        let translate_label = self.translate_label;
+        let translate_label = self.translate_label.clone();
         if let Some(translate) = self.translate.clone() {
             popup = popup.submenu_with_icon(
                 Some(IconName::Languages.into()),
@@ -372,7 +372,7 @@ impl MenuActions {
                 move |submenu, _, _| {
                     let translate = translate.clone();
                     submenu.item(
-                        PopupMenuItem::new(translate_label)
+                        PopupMenuItem::new(translate_label.clone())
                             .on_click(move |_, window, cx| translate(window, cx)),
                     )
                 },
