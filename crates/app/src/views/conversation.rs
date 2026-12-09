@@ -210,6 +210,7 @@ struct Current {
     older_blocked: bool,
     quiet_retries: usize,
     fetched: bool,
+    opened_at: DateTime<Utc>,
     first_unread: Option<String>,
     posts_new_after: Option<DateTime<Utc>>,
     sync: SyncProgress,

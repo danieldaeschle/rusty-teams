@@ -405,8 +405,7 @@ pub async fn deliver_personal(
         links_json: outgoing
             .link_preview
             .as_ref()
-            .map(LinkPreview::links_json)
-            .unwrap_or_default(),
+            .map_or_else(|| "[]".to_owned(), LinkPreview::links_json),
         ..store::MessageRecord::default()
     };
     let _ = store.upsert_messages(&[record]);
