@@ -1172,8 +1172,8 @@ pub(crate) mod tests {
         CHAT_INLINE_IMAGE_MAX_BYTES, Classification, Destination, DoneFile, FILES_LATER_NOTICE,
         InlineFormat, ItemKind, LoadedFile, MAX_ATTACHMENTS, NOT_SHARED_NOTICE, OutgoingImage,
         PasteAction, PreviewImage, RemoteImage, ShareEnd, Tone, UploadResult, chip_state, classify,
-        limit_notice, paste_action, pasted_image_name, prepare_pasted_image, preview_size,
-        read_attachment, result_of_share, sniff_inline_format, teams_scale,
+        limit_notice, paste_action, pasted_image_name, prepare_fetched_image, prepare_pasted_image,
+        preview_size, read_attachment, result_of_share, sniff_inline_format, teams_scale,
     };
     use crate::remote_image::RemoteKind;
 
@@ -1858,6 +1858,15 @@ pub(crate) mod tests {
         let pasted = Image::from_bytes(ImageFormat::Png, bytes.clone());
         let loaded = prepare_pasted_image(pasted, Destination::Channel).unwrap();
         assert_eq!(loaded.bytes, bytes);
+    }
+
+    #[test]
+    fn a_picture_from_pasted_content_shrinks_in_a_chat_and_not_in_a_channel() {
+        let bytes = png(30, 12_000);
+        let chat = prepare_fetched_image(bytes.clone(), Destination::Chat).unwrap();
+        assert_eq!(chat.dimensions, Some((25, 10_000)));
+        let channel = prepare_fetched_image(bytes.clone(), Destination::Channel).unwrap();
+        assert_eq!(channel.bytes, bytes);
     }
 
     #[test]
