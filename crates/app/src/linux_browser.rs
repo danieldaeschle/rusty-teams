@@ -257,7 +257,10 @@ impl BrowserHost {
                 }
                 Err(error) => {
                     log::warn!("browser login window failed: {error}");
-                    host.set_login_launch(LoginLaunch::Idle);
+                    // Counts as shown: each LoginRequired would otherwise stop the hidden browser
+                    // that was just brought back and fail again. The banner's sign-in action still
+                    // retries.
+                    host.set_login_launch(LoginLaunch::Shown);
                     host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(
                         &error,
                     )));

@@ -452,3 +452,37 @@ async fn a_token_wait_stops_once_the_reloaded_page_refuses_twice() {
         "one try before the reload, two refusals after it"
     );
 }
+
+#[tokio::test]
+async fn a_token_wait_stops_once_the_tab_stays_on_the_sign_in_page() {
+    let missing = json!({"noToken": true});
+    let tabs = vec![
+        "https://teams.cloud.microsoft/v2/",
+        "https://login.microsoftonline.com/common/oauth2/authorize",
+    ];
+    let browser = start_browser(vec![missing; 40], tabs).await;
+    let config = SessionConfig {
+        token_wait: Duration::from_secs(30),
+        ..fast_config()
+    };
+    let session = Session::connect_with(&browser.endpoint, config)
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let error = session
+        .request(
+            Method::Get,
+            "https://graph.microsoft.com/v1.0/me",
+            &Scope::graph("User.Read"),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::LoginRequired(_)), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(
+        browser.expressions.lock().unwrap().len(),
+        3,
+        "one try before the reload, two polls on the sign-in page after it"
+    );
+}
