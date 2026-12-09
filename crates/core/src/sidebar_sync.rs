@@ -343,7 +343,7 @@ impl<R: Remote> SyncEngine<R> {
                 let recent = self
                     .store
                     .messages(&record.id, None, KEPT_PREVIEW_MESSAGES)?;
-                self.update_chat_preview(&recent)?;
+                self.update_chat_preview(&recent, true)?;
             }
         }
         Ok(())

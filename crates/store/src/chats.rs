@@ -37,11 +37,11 @@ impl Store {
                         OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
                         OR excluded.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
                     ) END,
-                    last_message_preview = CASE WHEN ?13 THEN chats.last_message_preview ELSE excluded.last_message_preview END,
-                    last_message_sender_id = CASE WHEN ?13 THEN chats.last_message_sender_id ELSE excluded.last_message_sender_id END,
-                    last_message_sender_name = CASE WHEN ?13 THEN chats.last_message_sender_name ELSE excluded.last_message_sender_name END,
-                    last_message_deleted = CASE WHEN ?13 THEN chats.last_message_deleted ELSE excluded.last_message_deleted END,
-                    preview_at = CASE WHEN ?13 THEN chats.preview_at ELSE excluded.preview_at END,
+                    last_message_preview = CASE WHEN ?13 OR excluded.preview_at < chats.preview_at THEN chats.last_message_preview ELSE excluded.last_message_preview END,
+                    last_message_sender_id = CASE WHEN ?13 OR excluded.preview_at < chats.preview_at THEN chats.last_message_sender_id ELSE excluded.last_message_sender_id END,
+                    last_message_sender_name = CASE WHEN ?13 OR excluded.preview_at < chats.preview_at THEN chats.last_message_sender_name ELSE excluded.last_message_sender_name END,
+                    last_message_deleted = CASE WHEN ?13 OR excluded.preview_at < chats.preview_at THEN chats.last_message_deleted ELSE excluded.last_message_deleted END,
+                    preview_at = CASE WHEN ?13 OR excluded.preview_at < chats.preview_at THEN chats.preview_at ELSE excluded.preview_at END,
                     picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END",
             )?;
             let mut clear_members =
@@ -161,27 +161,36 @@ impl Store {
         Ok(())
     }
 
-    /// Applies the preview only when the message is at least as new as the cached last message and differs. Returns whether the row changed.
+    /// Applies the preview when the message is at least as new as the line (a newer call keeps the
+    /// line) or, without a line time, as the chat's last message. With `fill_unknown` it also fills a
+    /// line never known (no line, no line time, not deleted) from an older message; only paths that
+    /// read the newest messages pass it, so an older page never sets it. Moves the chat time only
+    /// forward. Returns whether the row changed.
     pub fn update_chat_preview(
         &self,
         chat_id: &str,
         message_at: DateTime<Utc>,
         preview: &ChatPreview<'_>,
+        fill_unknown: bool,
     ) -> Result<bool> {
         let connection = self.lock()?;
         let changed = connection.execute(
-            "UPDATE chats SET last_message_at = ?2, preview_at = ?2, last_message_preview = ?3, last_message_sender_id = ?4,
-                last_message_sender_name = ?5, last_message_deleted = ?6
-             WHERE id = ?1 AND (last_message_at IS NULL OR last_message_at <= ?2)
-               AND (last_message_at IS NOT ?2 OR preview_at IS NOT ?2 OR last_message_preview IS NOT ?3 OR last_message_sender_id IS NOT ?4
-                    OR last_message_sender_name IS NOT ?5 OR last_message_deleted IS NOT ?6)",
+            "UPDATE chats SET last_message_at = MAX(COALESCE(last_message_at, ?2), ?2), preview_at = ?2, last_message_preview = ?3,
+                last_message_sender_id = ?4, last_message_sender_name = ?5, last_message_deleted = ?6
+             WHERE id = ?1
+               AND (preview_at <= ?2
+                    OR (preview_at IS NULL AND (last_message_at IS NULL OR last_message_at <= ?2))
+                    OR (?7 AND preview_at IS NULL AND last_message_preview IS NULL AND NOT last_message_deleted))
+               AND (last_message_at IS NULL OR last_message_at < ?2 OR preview_at IS NOT ?2 OR last_message_preview IS NOT ?3
+                    OR last_message_sender_id IS NOT ?4 OR last_message_sender_name IS NOT ?5 OR last_message_deleted IS NOT ?6)",
             params![
                 chat_id,
                 to_millis(message_at),
                 preview.text,
                 preview.sender_id,
                 preview.sender_name,
-                preview.deleted
+                preview.deleted,
+                fill_unknown
             ],
         )?;
         Ok(changed > 0)
