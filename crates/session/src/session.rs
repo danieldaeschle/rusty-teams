@@ -342,6 +342,11 @@ impl Session {
         Ok(results)
     }
 
+    /// Lets the next request for every scope wait for a token again, e.g. right after sign-in.
+    pub fn end_token_cooldowns(&self) {
+        self.no_token_until.lock().unwrap().clear();
+    }
+
     async fn find_token_and_run(
         &self,
         requests: &[&Request],
@@ -425,12 +430,34 @@ impl Session {
                 }
                 self.reload_all().await;
                 let deadline = Instant::now() + self.config.token_wait;
+                let mut refusals = 0;
                 while Instant::now() < deadline {
                     sleep(self.config.token_poll).await;
                     self.drop_all().await;
-                    if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await?
-                    {
+                    let mut round = TokenSearch::default();
+                    let found = self.run_in_any_tab(requests, scope, &mut round).await?;
+                    if let Some(results) = found {
                         return Ok((results, Path::Page));
+                    }
+                    if let Some(reason) = &round.refresh_error {
+                        keep_refresh_error(&mut search.refresh_error, reason);
+                    }
+                    if !round.pages.is_empty() {
+                        search.pages = round.pages;
+                    }
+                    // The reloaded page already tried its silent renewal: waiting out the rest of
+                    // token_wait cannot help once it asks for sign-in or refuses twice in a row.
+                    refusals = if round
+                        .refresh_error
+                        .as_deref()
+                        .is_some_and(crate::error::is_refusal)
+                    {
+                        refusals + 1
+                    } else {
+                        0
+                    };
+                    if refusals >= 2 || self.transport.diagnose().await?.login_pending {
+                        break;
                     }
                 }
                 self.no_token_until.lock().unwrap().insert(

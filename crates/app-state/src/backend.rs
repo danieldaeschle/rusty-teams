@@ -307,7 +307,15 @@ async fn supervise(
     let resend = Arc::new(Notify::new());
     let link = presence_link::start(&session, activity.clone(), resend.clone());
     let live_retry = Arc::new(Notify::new());
-    let _ = events.send(BackendEvent::LiveRetry(live_retry.clone()));
+    // The banner's retry and a finished sign-in reconnect everything at once, not only live updates.
+    let reconnect = Arc::new(Notify::new());
+    let _ = events.send(BackendEvent::LiveRetry(reconnect.clone()));
+    tokio::spawn(reconnect_loop(
+        reconnect,
+        [home.clone(), session.clone()],
+        nudge.clone(),
+        live_retry.clone(),
+    ));
     tokio::spawn(realtime_loop(
         session.clone(),
         engine.clone(),
@@ -324,6 +332,26 @@ async fn supervise(
     tokio::spawn(pins_loop(session, events.clone()));
     tokio::spawn(presence_resubscribe_loop(engine.clone()));
     refresh_loop(engine, events, nudges, open_guest).await;
+}
+
+/// Runs a reconnect asked for by the UI: token waits may start again at once, the chat list
+/// refreshes now and live updates connect again.
+async fn reconnect_loop(
+    reconnect: Arc<Notify>,
+    sessions: [Session; 2],
+    nudge: mpsc::UnboundedSender<()>,
+    live_retry: Arc<Notify>,
+) {
+    loop {
+        reconnect.notified().await;
+        for session in &sessions {
+            session.end_token_cooldowns();
+        }
+        if nudge.send(()).is_err() {
+            return;
+        }
+        live_retry.notify_one();
+    }
 }
 
 /// Gives the MSAL cache key an expiry once the page is signed in, so the next start can read the

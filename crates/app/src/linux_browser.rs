@@ -159,18 +159,44 @@ pub fn request_login_window(force: bool) {
     }
     publish_sign_in(BrowserSignInState::Opening);
     app_base::runtime::handle().spawn(async move {
-        match browser.login_window().await {
+        match open_login_window(&browser).await {
             Ok(()) => {
                 LOGIN_LAUNCH.store(LoginLaunch::Shown as u8, Ordering::SeqCst);
                 publish_sign_in(BrowserSignInState::AwaitingSignIn);
             }
             Err(error) => {
-                log::warn!("browser login window failed: {error}");
                 LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
                 publish_sign_in(BrowserSignInState::Failed(error.to_string()));
             }
         }
     });
+}
+
+/// Opens the visible sign-in window. A browser that did not come up gets one more start after
+/// the old one is killed. When that fails too, the hidden browser starts again: without it the
+/// app has no Teams tab at all and waits minutes for the next sign-in prompt, while the
+/// banner's sign-in action can still open the window.
+async fn open_login_window(browser: &browser::Browser) -> Result<(), browser::BrowserError> {
+    let Err(first) = browser.login_window().await else {
+        return Ok(());
+    };
+    app_base::diagnostics::record(format!(
+        "browser_sign_in: window did not open ({first}), trying again"
+    ));
+    let _ = browser.stop_or_kill().await;
+    let Err(second) = browser.login_window().await else {
+        return Ok(());
+    };
+    app_base::diagnostics::record(format!(
+        "browser_sign_in: window did not open again ({second}), back to the hidden browser"
+    ));
+    let _ = browser.stop_or_kill().await;
+    if let Err(error) = browser.headless().await {
+        app_base::diagnostics::record(format!(
+            "browser_sign_in: hidden browser did not start: {error}"
+        ));
+    }
+    Err(second)
 }
 
 /// Opens the sign-in window on the guest org's Teams, where its tenant can ask for MFA: one window per
