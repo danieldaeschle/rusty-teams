@@ -38,4 +38,39 @@ mod tests {
             None
         );
     }
+
+    const GATEWAY_CLIP: &str =
+        "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-clip/views/video";
+    const GATEWAY_THUMBNAIL: &str =
+        "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-clip/views/thumbnail";
+
+    #[test]
+    fn a_teams_gateway_clip_is_shown_by_its_thumbnail_and_played_from_it() {
+        assert_eq!(
+            video_thumbnail_url(GATEWAY_CLIP).as_deref(),
+            Some(GATEWAY_THUMBNAIL)
+        );
+        assert_eq!(
+            thumbnail_video_url(GATEWAY_THUMBNAIL).as_deref(),
+            Some(GATEWAY_CLIP)
+        );
+    }
+
+    #[test]
+    fn a_view_name_in_a_query_or_fragment_is_not_a_clip() {
+        for src in [
+            "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/a?x=/views/video",
+            "https://eu-api.asm.skype.com/v1/objects/a?x=/views/video",
+            "https://eu-api.asm.skype.com/v1/objects/a#/views/video",
+        ] {
+            assert_eq!(video_thumbnail_url(src), None, "{src}");
+        }
+        for url in [
+            "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/a#/views/thumbnail",
+            "https://eu-api.asm.skype.com/v1/objects/a?x=/views/thumbnail",
+            "https://eu-api.asm.skype.com/v1/objects/a#/views/thumbnail",
+        ] {
+            assert_eq!(thumbnail_video_url(url), None, "{url}");
+        }
+    }
 }
