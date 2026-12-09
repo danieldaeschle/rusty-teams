@@ -338,6 +338,7 @@ fn main() {
         demo_sync: arguments.demo_sync,
         context: account.context,
         needs_email_prompt,
+        demo_downloads: true,
     };
     #[cfg(windows)]
     if arguments.demo {

@@ -128,6 +128,8 @@ pub struct Mode {
     /// profile yet. No browser/backend has started; the splash shows an email prompt
     /// instead (`ColdStartEmailPrompt`).
     pub needs_email_prompt: bool,
+    /// The demo downloads the public Teams emoticons; tests leave it off and never touch the network.
+    pub demo_downloads: bool,
 }
 
 impl Mode {
@@ -926,6 +928,9 @@ impl AppState {
     /// The demo has no account to fetch images with; Teams emoticon images are public, so the demo
     /// downloads those itself, as the jumbo emoji do, and shows emoji in text as Teams does.
     fn request_demo_emoticons(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        if !self.mode.demo_downloads {
+            return;
+        }
         let wanted = self.directory.images_to_request(
             images
                 .into_iter()
