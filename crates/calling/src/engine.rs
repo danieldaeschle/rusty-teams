@@ -44,7 +44,8 @@ pub fn calling_instance_names() -> InstanceNames {
     }
 }
 
-/// A ping round plus a reconnect, at most; past it the call joins anyway.
+/// The proof wait (4 s) plus an immediate reconnect: token, socket, handshake and registrar.
+/// Past it the call joins anyway.
 const CALLBACK_SOCKET_WAIT: Duration = Duration::from_secs(12);
 /// The new address reaches the engine through the event pump, just after the proof.
 const ENDPOINT_SWITCH_WAIT: Duration = Duration::from_secs(2);
@@ -188,7 +189,11 @@ impl Inner {
                 while self.endpoint().trouter_uri == before && Instant::now() < deadline {
                     tokio::time::sleep(ENDPOINT_SWITCH_POLL).await;
                 }
-                "silent, reconnected"
+                if self.endpoint().trouter_uri == before {
+                    "silent, reconnected, address unchanged"
+                } else {
+                    "silent, reconnected, new address"
+                }
             }
         };
         format!("{label} in {} ms", started.elapsed().as_millis())

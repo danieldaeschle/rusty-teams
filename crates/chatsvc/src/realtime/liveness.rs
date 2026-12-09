@@ -26,7 +26,8 @@ pub enum Confirmed {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Proof {
     count: u64,
-    reconnected: bool,
+    /// Kept apart from `count`: a later proof of the new socket must not hide the reconnect.
+    reconnects: u64,
 }
 
 #[derive(Debug)]
@@ -57,11 +58,12 @@ impl Liveness {
             return Confirmed::Unsupported;
         };
         let mut proof = shared.proof.subscribe();
-        let before = proof.borrow_and_update().count;
+        let before = *proof.borrow_and_update();
         shared.probe.notify_one();
-        let proven = tokio::time::timeout(wait, proof.wait_for(|proof| proof.count > before)).await;
+        let proven =
+            tokio::time::timeout(wait, proof.wait_for(|proof| proof.count > before.count)).await;
         match proven {
-            Ok(Ok(proof)) if proof.reconnected => Confirmed::Reconnected,
+            Ok(Ok(proof)) if proof.reconnects > before.reconnects => Confirmed::Reconnected,
             Ok(Ok(_)) => Confirmed::Alive,
             _ => Confirmed::Unconfirmed,
         }
@@ -80,7 +82,9 @@ impl Liveness {
         if let Some(shared) = &self.shared {
             shared.proof.send_modify(|proof| {
                 proof.count += 1;
-                proof.reconnected = reconnected;
+                if reconnected {
+                    proof.reconnects += 1;
+                }
             });
         }
     }
@@ -111,6 +115,21 @@ mod tests {
         tokio::spawn(async move {
             socket.asked().await;
             socket.prove(true);
+        });
+        assert_eq!(
+            liveness.confirm(Duration::from_secs(5)).await,
+            Confirmed::Reconnected
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_is_reported_even_when_the_new_socket_proves_itself_again() {
+        let liveness = Liveness::checked();
+        let socket = liveness.clone();
+        tokio::spawn(async move {
+            socket.asked().await;
+            socket.prove(true);
+            socket.prove(false);
         });
         assert_eq!(
             liveness.confirm(Duration::from_secs(5)).await,
