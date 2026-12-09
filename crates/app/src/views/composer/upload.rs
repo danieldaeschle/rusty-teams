@@ -306,20 +306,30 @@ impl Composer {
     /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
     /// clipboard.
     fn paste_rich(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let earlier = self.paste.take();
         self.paste = Some(cx.spawn_in(window, async move |this, cx| {
+            if let Some(earlier) = earlier {
+                earlier.await;
+            }
             let html = cx
                 .background_executor()
                 .spawn(async { clipboard_html() })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                if let Some(pasted) = html.as_deref().and_then(Draft::from_pasted_html) {
+                let markdown_mode = this.app.read(cx).markdown_mode;
+                let pasted = html
+                    .as_deref()
+                    .filter(|_| !markdown_mode)
+                    .and_then(Draft::from_pasted_html);
+                if let Some(pasted) = pasted {
                     let lines = pasted.slice(0..usize::MAX);
                     let cursor = this.draft.paste_lines(this.selection(cx), &lines);
                     this.commit(Some(cursor), window, cx);
                     return;
                 }
                 let text = text.replace("\r\n", "\n");
-                this.pasted_markdown = has_markdown(&text).then(|| text.clone());
+                this.pasted_markdown =
+                    (!markdown_mode && has_markdown(&text)).then(|| text.clone());
                 this.input
                     .update(cx, |state, cx| state.replace(text, window, cx));
             })

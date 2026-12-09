@@ -2277,4 +2277,47 @@ two https://c.d"
             assert!(!composer.files_allowed());
         });
     }
+
+    #[gpui_kit::test]
+    fn two_quick_pastes_both_land(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let item = gpui_kit::ClipboardItem::new_string("hello".to_owned());
+        super::super::upload::TEST_CLIPBOARD_HTML
+            .with(|html| *html.borrow_mut() = Some("<p><b>hello</b></p>".to_owned()));
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat-a", window, cx);
+                composer.paste(&item, window, cx);
+                composer.paste(&item, window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        super::super::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        cx.update(|cx| assert_eq!(composer.read(cx).draft.text(), "hellohello"));
+    }
+
+    #[gpui_kit::test]
+    fn a_paste_after_markdown_mode_is_switched_on_stays_plain(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let item = gpui_kit::ClipboardItem::new_string("bold".to_owned());
+        super::super::upload::TEST_CLIPBOARD_HTML
+            .with(|html| *html.borrow_mut() = Some("<p><b>bold</b></p>".to_owned()));
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("chat-a", window, cx);
+                composer.paste(&item, window, cx);
+                let app = composer.app.clone();
+                app.update(cx, |state, _| state.markdown_mode = true);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        super::super::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        cx.update(|cx| {
+            let composer = composer.read(cx);
+            assert_eq!(composer.draft.text(), "bold");
+            assert!(composer.draft.marks().is_empty());
+        });
+    }
 }

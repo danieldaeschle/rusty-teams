@@ -348,10 +348,16 @@ impl Table {
             }
             html.push_str("</tr>");
             if head && row_index + 1 == self.header_rows {
-                html.push_str("</thead><tbody>");
+                html.push_str("</thead>");
+                if row_index + 1 < self.rows.len() {
+                    html.push_str("<tbody>");
+                }
             }
         }
-        html.push_str("</tbody></table></figure>");
+        if !self.has_header() || self.header_rows < self.rows.len() {
+            html.push_str("</tbody>");
+        }
+        html.push_str("</table></figure>");
         html
     }
 }

@@ -123,10 +123,13 @@ pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
 fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut break_pending = false;
+    // A block right after a `<br>` starts on the line the `<br>` opened, as in a browser.
+    let mut after_br = false;
     for child in element.children() {
         match child.value() {
             Node::Text(text) => {
                 let text: &str = text;
+                after_br &= text.trim().is_empty();
                 if break_pending && text.trim().is_empty() {
                     continue;
                 }
@@ -147,11 +150,12 @@ fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
                     continue;
                 }
                 let is_block = BLOCK_ELEMENTS.contains(&child_element.value().name());
-                if (is_block || break_pending) && !spans.is_empty() {
+                if ((is_block && !after_br) || break_pending) && !spans.is_empty() {
                     spans.push(Span::LineBreak);
                 }
                 convert_element(child_element, &mut spans);
                 break_pending = is_block;
+                after_br = child_element.value().name() == "br";
             }
             _ => {}
         }

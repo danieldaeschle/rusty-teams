@@ -1,5 +1,5 @@
 use teams_core::{
-    Draft, DraftLine, LineKind, Mark, MarkKind, RULE_MARK, TABLE_MARK, Table, TableEdit,
+    Cell, Draft, DraftLine, LineKind, Mark, MarkKind, RULE_MARK, TABLE_MARK, Table, TableEdit,
     TypingStyle, html_to_spans,
 };
 
@@ -744,4 +744,56 @@ fn a_plain_table_saves_like_older_builds_read_it() {
     );
     let old: Table = serde_json::from_str(r#"{"rows":[["a","b"]]}"#).unwrap();
     assert_eq!(old, table);
+}
+
+#[test]
+fn a_table_pasted_at_the_start_of_a_heading_leaves_the_heading_below_it() {
+    let mut draft = Draft::from_markdown("# Title");
+    let pasted = Draft::from_pasted_html("<table><tr><td>A</td></tr></table>").unwrap();
+    draft.paste_lines(0..0, &pasted.slice(0..usize::MAX));
+    assert_eq!(draft.lines().last(), Some(&LineKind::Heading(1)));
+    assert!(draft.text().ends_with("Title"));
+}
+
+#[test]
+fn the_caret_after_a_pasted_table_stays_off_the_next_table() {
+    let mut draft = Draft::from_markdown("hi\n| Old |\n|---|\n| 1 |");
+    let pasted = Draft::from_markdown("| New |\n|---|\n| 2 |");
+    let cursor = draft.paste_lines(2..2, &pasted.slice(0..usize::MAX));
+    assert_eq!(draft.table_at(cursor), None, "{:?}", draft.text());
+}
+
+#[test]
+fn the_caret_after_a_pasted_table_stays_out_of_the_next_bullet() {
+    let mut draft = Draft::from_markdown("hi\n- item");
+    let pasted = Draft::from_markdown("| A |\n|---|\n| 1 |");
+    let cursor = draft.paste_lines(2..2, &pasted.slice(0..usize::MAX));
+    let line = draft.line_at(cursor);
+    assert!(
+        cursor >= draft.content_range(line).start,
+        "{cursor} in {:?}",
+        draft.text()
+    );
+    assert!(draft.lines().contains(&LineKind::Bullet(0)));
+}
+
+#[test]
+fn a_table_of_header_rows_only_sends_no_empty_body() {
+    let mut table =
+        Table::from_rows(vec![vec!["H".into()], vec!["body".into()]]).with_header_rows(1);
+    table.apply(TableEdit::DeleteRow, Cell::new(1, 0));
+    let html = table.to_html();
+    assert!(html.contains("<thead>"), "{html}");
+    assert!(!html.contains("<tbody>"), "{html}");
+}
+
+#[test]
+fn an_empty_google_docs_line_pastes_as_one_blank_line() {
+    let html = "<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><p><span style=\"font-weight:700\">a</span></p><br /><p><span>b</span></p></b>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(pasted.text(), "a\n\nb");
+    let html = "<blockquote>q</blockquote><br><p>b</p>";
+    assert_eq!(Draft::from_pasted_html(html).unwrap().text(), "q\n\nb");
+    let html = "<p><b>x</b><br><p>b</p></p>";
+    assert_eq!(Draft::from_pasted_html(html).unwrap().text(), "x\nb");
 }

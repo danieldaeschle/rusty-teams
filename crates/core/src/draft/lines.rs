@@ -628,10 +628,17 @@ impl Draft {
     /// the text that followed, as a table at its start gets a line above.
     pub fn paste_lines(&mut self, range: Range<usize>, lines: &[DraftLine]) -> usize {
         let last = self.line_at(range.end);
-        let line_follows = range.end >= self.line_ranges()[last].end && last + 1 < self.lines.len();
+        let line_end = self.line_ranges()[last].end;
+        let line_follows =
+            range.end >= line_end && self.lines.get(last + 1) == Some(&LineKind::Text);
         let mut lines = lines.to_vec();
         if !line_follows && lines.last().is_some_and(|line| line.kind.is_table()) {
-            lines.push(DraftLine::text(""));
+            let mut below = DraftLine::text("");
+            // The rest of the line moves below the table and stays what it was.
+            if range.end < line_end {
+                below.kind = self.lines[last].clone();
+            }
+            lines.push(below);
         }
         let cursor = self.insert_lines(range, &lines);
         match self.table_at(cursor) {
