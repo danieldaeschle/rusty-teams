@@ -468,8 +468,9 @@ async fn refresh_loop(
                     tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
                 }
                 // Sidebar success proves the session works; folders can stall on a token wait and must not hold the banner.
-                // Not while live updates are refused: chats can still load on older tokens, and
-                // calling that online would hide the sign-in the session needs.
+                // Not while live updates are refused: chats can still load on access tokens that
+                // have not expired yet, and calling that online would hide the sign-in the session
+                // needs.
                 let _ = events.send(BackendEvent::Connection(connection_after_sync(
                     live_refused.load(Ordering::SeqCst),
                 )));
@@ -526,7 +527,10 @@ async fn realtime_loop(
         };
         match Realtime::start_with(&session, config).await {
             Ok(mut realtime) => {
-                live_refused.store(false, Ordering::SeqCst);
+                // Signed in again: sync now, so the app shows itself online without waiting.
+                if live_refused.swap(false, Ordering::SeqCst) {
+                    let _ = nudge.send(());
+                }
                 loop {
                     let event = tokio::select! {
                         event = realtime.recv() => event,
@@ -606,9 +610,11 @@ async fn realtime_loop(
             Err(error) => {
                 crate::diagnostics::record(format!("live: start failed: {error}"));
                 // Microsoft refused the session's renewal: retrying every few seconds cannot heal
-                // it, a sign-in can, so the app asks for one (#297).
-                if live_start_refused(&error) {
-                    live_refused.store(true, Ordering::SeqCst);
+                // it, a sign-in can, so the app asks for one (#297). A guest org's refusal has its
+                // own path in the sync loop. Any other failure clears the mark.
+                let refused = session.tenant().is_none() && live_start_refused(&error);
+                live_refused.store(refused, Ordering::SeqCst);
+                if refused {
                     let _ = events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
                 }
                 if session::is_consumer_token_refused(&error.to_string()) {

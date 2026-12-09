@@ -6,6 +6,15 @@
   const sealed = [];
   let activeHome = null;
   let opened = 0;
+  // Teams web's own sign-in state, one record per signed-in user.
+  const teamsAsksForSignIn = () => {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index) || '';
+      if (/^tmp\.auth\.v1\..+\.UserAuthState\.UserAuthState$/.test(key)
+        && (localStorage.getItem(key) || '').includes('"LoginError"')) return true;
+    }
+    return false;
+  };
   const take = (key, entry) => {
     if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
     if (typeof entry.secret === 'string') entries.push(entry);
@@ -60,13 +69,13 @@
       .filter(entry => !entry.expiresOn || Number(entry.expiresOn) * 1000 > Date.now())
       .sort((first, second) => Number(second.lastUpdatedAt || 0) - Number(first.lastUpdatedAt || 0));
     let refreshError = null;
-    // A browser app's refresh token lasts a day; Teams renews it in a hidden frame. When every one
-    // has been expired for a while, that renewal failed and only a sign-in brings the session back:
-    // say so as Microsoft would, so the app opens the sign-in instead of waiting for a token.
-    const renewalGraceMs = 2 * 60 * 1000;
-    if (!token && !refreshTokens.length && ownRefreshTokens.length
-      && ownRefreshTokens.every(entry => Number(entry.expiresOn) * 1000 + renewalGraceMs < Date.now())) {
-      refreshError = 'interaction_required: the refresh token expired and Teams did not renew it';
+    // A browser app's refresh token lasts a day; Teams renews it in a hidden frame. When that
+    // renewal fails, Teams web records LoginError in its own auth state and asks the user to sign
+    // in. With every refresh token expired as well, only a sign-in brings the session back: say so
+    // as Microsoft would, so the app opens the sign-in instead of waiting for a token. A guest org
+    // shares the home account's tokens, so its sessions leave this to the home one.
+    if (!token && !tenant && !refreshTokens.length && ownRefreshTokens.length && teamsAsksForSignIn()) {
+      refreshError = 'interaction_required: Teams web asks to sign in again';
     }
     // An earlier refusal (e.g. MFA) is what the app acts on, so a later error does not replace it.
     const refused = () => /invalid_grant|interaction_required/.test(refreshError || '');
