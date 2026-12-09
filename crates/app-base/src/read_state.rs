@@ -29,16 +29,6 @@ pub fn missed_before_fetch(
     created_at > newest_cached && created_at <= fetch_started_at
 }
 
-/// A reply sent while the fetch ran means the chat was read: a "New" divider would only push the reply down.
-pub fn replied_since(
-    own_created: impl IntoIterator<Item = DateTime<Utc>>,
-    fetch_started_at: DateTime<Utc>,
-) -> bool {
-    own_created
-        .into_iter()
-        .any(|created_at| created_at >= fetch_started_at)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JumpTarget {
     LastRead(usize),
@@ -62,16 +52,6 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-
-    #[test]
-    fn a_reply_during_the_fetch_suppresses_the_late_divider() {
-        let started = Utc::now();
-        let before = started - chrono::Duration::seconds(30);
-        let after = started + chrono::Duration::seconds(2);
-        assert!(!replied_since([before], started));
-        assert!(replied_since([before, after], started));
-        assert!(!replied_since([], started));
-    }
 
     #[test]
     fn jump_goes_to_last_read_from_the_newest_and_to_the_newest_from_anywhere_else() {

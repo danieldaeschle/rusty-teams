@@ -191,6 +191,7 @@ struct SyncProgress {
     shown_at: Option<Instant>,
     slow: bool,
     failed: bool,
+    replied: bool,
 }
 
 impl SyncProgress {

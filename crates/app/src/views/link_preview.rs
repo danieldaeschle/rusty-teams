@@ -61,7 +61,11 @@ fn thumbnail(
             .child(
                 img(scaled_preview(entry.path.clone()))
                     .size_full()
-                    .object_fit(ObjectFit::Cover),
+                    .object_fit(if image.width.zip(image.height).is_some() {
+                        ObjectFit::Cover
+                    } else {
+                        ObjectFit::Contain
+                    }),
             )
             .into_any_element(),
         None => frame

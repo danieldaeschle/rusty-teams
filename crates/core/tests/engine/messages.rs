@@ -1549,6 +1549,7 @@ async fn a_quoted_channel_reply_is_written_through_chatsvc_in_the_teams_quote_sh
     assert_eq!(sent.reply_to_id.as_deref(), Some("m0030"));
     assert!(sent.body_html.starts_with(&quote));
 }
+
 #[tokio::test]
 async fn a_sent_message_is_cached_with_its_link_preview_at_once() {
     let fake = Arc::new(Fake::default());

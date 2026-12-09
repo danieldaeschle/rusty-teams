@@ -8,7 +8,7 @@ use crate::chat_settings_actions::shown_receipt;
 use crate::data::{existing_one_on_one, is_one_on_one, others};
 use crate::notice::short_error;
 use crate::people::{local_names, resolve_names};
-use crate::read_state::{ReadTrigger, missed_before_fetch, plan_read, replied_since};
+use crate::read_state::{ReadTrigger, missed_before_fetch, plan_read};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
     diff_keys, forward_sender_ids, place_local_rows,
@@ -1027,13 +1027,16 @@ impl ConversationView {
             return;
         };
         sync.messages = false;
-        let (newest_cached, started_at) = (sync.newest_cached, sync.started_at);
+        let (newest_cached, started_at, replied) =
+            (sync.newest_cached, sync.started_at, sync.replied);
         match result {
             Ok(Ok(_)) => {
                 if let Some(current) = self.current.as_mut() {
                     current.quiet_retries = 0;
                 }
-                self.mark_fetched_new(newest_cached, started_at, cx)
+                if !replied {
+                    self.mark_fetched_new(newest_cached, started_at, cx)
+                }
             }
             Ok(Err(error)) if Self::denies_access(&error) => self.fail_access(generation),
             Ok(Err(error)) => self.fail_sync(generation, short_error(&error), cx),
@@ -1089,18 +1092,6 @@ impl ConversationView {
         let Some(my_user_id) = self.row_context(cx).my_user_id else {
             return;
         };
-        let replied = replied_since(
-            self.rows
-                .borrow()
-                .iter()
-                .flat_map(Row::messages)
-                .filter(|message| message.own)
-                .map(|message| message.created_at),
-            started_at,
-        );
-        if replied {
-            return;
-        }
         let store = self.app.read(cx).store.clone();
         let Some(current) = self.current.as_mut() else {
             return;
