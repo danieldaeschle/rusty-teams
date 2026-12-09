@@ -8,7 +8,7 @@ use crate::chat_settings_actions::shown_receipt;
 use crate::data::{existing_one_on_one, is_one_on_one, others};
 use crate::notice::short_error;
 use crate::people::{local_names, resolve_names};
-use crate::read_state::{ReadTrigger, missed_before_fetch, plan_read};
+use crate::read_state::{ReadTrigger, missed_before_fetch, plan_read, replied_since};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
     diff_keys, forward_sender_ids, place_local_rows,
@@ -910,7 +910,13 @@ impl ConversationView {
             .borrow()
             .iter()
             .flat_map(Row::messages)
-            .filter(|message| !message.key.starts_with(PENDING_KEY_PREFIX))
+            .filter(|message| {
+                !message.key.starts_with(PENDING_KEY_PREFIX)
+                    && !self
+                        .pending
+                        .iter()
+                        .any(|pending| pending.key == message.key)
+            })
             .map(|message| message.created_at)
             .max();
         let current = self.current.as_mut().expect("checked above");
@@ -1083,6 +1089,18 @@ impl ConversationView {
         let Some(my_user_id) = self.row_context(cx).my_user_id else {
             return;
         };
+        let replied = replied_since(
+            self.rows
+                .borrow()
+                .iter()
+                .flat_map(Row::messages)
+                .filter(|message| message.own)
+                .map(|message| message.created_at),
+            started_at,
+        );
+        if replied {
+            return;
+        }
         let store = self.app.read(cx).store.clone();
         let Some(current) = self.current.as_mut() else {
             return;

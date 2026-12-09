@@ -139,6 +139,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
         }],
         files: Vec::new(),
         importance: None,
+        links_json: None,
     };
 
     let sent = engine
@@ -1547,4 +1548,27 @@ async fn a_quoted_channel_reply_is_written_through_chatsvc_in_the_teams_quote_sh
     assert_eq!(sent.message_id, "1727203440000");
     assert_eq!(sent.reply_to_id.as_deref(), Some("m0030"));
     assert!(sent.body_html.starts_with(&quote));
+}
+#[tokio::test]
+async fn a_sent_message_is_cached_with_its_link_preview_at_once() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(2));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let links_json = r#"[{"url":"https://example.com","title":"Example"}]"#.to_owned();
+    let extras = MessageExtras {
+        links_json: Some(links_json.clone()),
+        ..MessageExtras::default()
+    };
+    let sent = engine
+        .send_message_with_extras(CHAT, "<p>https://example.com</p>", None, &[], &extras)
+        .await
+        .unwrap();
+    let cached = engine
+        .store()
+        .messages_by_id(CHAT, std::slice::from_ref(&sent.message_id))
+        .unwrap()
+        .remove(&sent.message_id)
+        .unwrap();
+    assert_eq!(cached.links_json, links_json);
 }

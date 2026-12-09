@@ -24,13 +24,8 @@ const JOIN_CHIP_HEIGHT: f32 = 24.;
 
 pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-pub fn thumbnail_size(
-    declared: Option<(u32, u32)>,
-    loaded: Option<(u32, u32)>,
-    width: f32,
-) -> (f32, f32) {
+pub fn thumbnail_size(declared: Option<(u32, u32)>, width: f32) -> (f32, f32) {
     let aspect = declared
-        .or(loaded)
         .filter(|(width, height)| *width > 0 && *height > 0)
         .map_or(0.6, |(image_width, image_height)| {
             image_height as f32 / image_width as f32
@@ -51,11 +46,7 @@ fn thumbnail(
 ) -> Option<AnyElement> {
     let image = preview.image()?;
     let entry = directory.image(&image.url);
-    let (width, height) = thumbnail_size(
-        image.width.zip(image.height),
-        entry.and_then(|entry| entry.size),
-        width,
-    );
+    let (width, height) = thumbnail_size(image.width.zip(image.height), width);
     let frame = div()
         .id(ElementId::Name(format!("{id}-thumbnail").into()))
         .w(px(width))
@@ -289,17 +280,16 @@ mod tests {
 
     #[test]
     fn thumbnails_keep_the_aspect_within_bounds() {
-        assert_eq!(thumbnail_size(Some((320, 160)), None, 112.), (112., 56.));
+        assert_eq!(thumbnail_size(Some((320, 160)), 112.), (112., 56.));
         assert_eq!(
-            thumbnail_size(Some((100, 400)), None, 112.),
+            thumbnail_size(Some((100, 400)), 112.),
             (112., THUMB_MAX_HEIGHT)
         );
         assert_eq!(
-            thumbnail_size(Some((400, 20)), None, 112.),
+            thumbnail_size(Some((400, 20)), 112.),
             (112., THUMB_MIN_HEIGHT)
         );
-        assert_eq!(thumbnail_size(None, Some((200, 100)), 100.), (100., 50.));
-        assert_eq!(thumbnail_size(None, None, 100.), (100., 60.));
+        assert_eq!(thumbnail_size(None, 100.), (100., 60.));
     }
 
     #[test]
