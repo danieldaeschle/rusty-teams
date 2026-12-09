@@ -193,7 +193,7 @@ impl ConversationView {
                                 .rounded_full()
                                 .cursor_pointer()
                                 .tooltip(|window, cx| {
-                                    Tooltip::new(PICTURE_TOOLTIP).build(window, cx)
+                                    Tooltip::new(tr(PICTURE_TOOLTIP)).build(window, cx)
                                 })
                                 .on_click(move |_, window, cx| {
                                     open_group_picture_dialog(

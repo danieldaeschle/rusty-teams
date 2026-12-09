@@ -833,3 +833,9 @@ text_viewer:
   open_in_browser: Open in browser
   cant_preview: This file can't be previewed.
   failed: "Could not load the file: %{detail}"
+group_picture:
+  change_picture: Change picture
+  wrong_type: Choose a PNG or JPEG picture.
+  too_large: Choose a picture smaller than 4 MB.
+  unreadable: "This picture can't be used. Choose another one."
+  in_flight: The group picture is still being changed. Try again in a moment.

@@ -22,18 +22,20 @@ pub const GROUP_PICTURE_DIALOG: &str = "shell/islands/main/group-picture-dialog"
 pub const GROUP_PICTURE_PREVIEW: &str = "shell/islands/main/group-picture-preview";
 pub const GROUP_PICTURE_UPLOAD: &str = "shell/islands/main/group-picture-upload";
 pub const GROUP_PICTURE_SAVE: &str = "shell/islands/main/group-picture-save";
-pub const BUTTON_TOOLTIP: &str = "Change picture";
+/// Locale key of the header button's tooltip.
+pub const BUTTON_TOOLTIP: &str = "group_picture.change_picture";
 const PICTURE_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
-const WRONG_TYPE: &str = "Choose a PNG or JPEG picture.";
-const TOO_LARGE: &str = "Choose a picture smaller than 4 MB.";
-const UNREADABLE: &str = "This picture can't be used. Choose another one.";
+// Locale keys of the dialog's messages.
+const WRONG_TYPE: &str = "group_picture.wrong_type";
+const TOO_LARGE: &str = "group_picture.too_large";
+const UNREADABLE: &str = "group_picture.unreadable";
 const DIALOG_WIDTH: f32 = 420.;
 const PREVIEW_SIZE: f32 = 160.;
 const PREVIEW_TOP: f32 = 28.;
 const BODY_GAP: f32 = 24.;
 const MESSAGE_SIZE: f32 = 12.;
 
-/// Why a chosen file is not taken, in the words the dialog shows.
+/// Why a chosen file is not taken: the locale key of what the dialog shows.
 fn refusal(path: &Path, size: u64) -> Option<&'static str> {
     let extension = path
         .extension()
@@ -213,7 +215,7 @@ impl Render for GroupPictureForm {
                             div()
                                 .text_size(px(MESSAGE_SIZE))
                                 .text_color(theme::red_soft())
-                                .child(problem),
+                                .child(tr(problem)),
                         )
                     }),
             )
@@ -258,7 +260,22 @@ pub fn open_group_picture_dialog(
 mod tests {
     use std::path::Path;
 
-    use super::{TOO_LARGE, WRONG_TYPE, refusal};
+    use super::{BUTTON_TOOLTIP, TOO_LARGE, UNREADABLE, WRONG_TYPE, refusal};
+    use app_base::ui_locale::{apply_locale, tr};
+
+    #[test]
+    fn every_message_has_english_and_german_text() {
+        let _guard = crate::i18n::locale_test_lock();
+        for language in ["en", "de"] {
+            apply_locale(language);
+            for key in [BUTTON_TOOLTIP, WRONG_TYPE, TOO_LARGE, UNREADABLE] {
+                assert_ne!(tr(key), key, "{key} in {language}");
+            }
+        }
+        apply_locale("de");
+        assert_eq!(tr(BUTTON_TOOLTIP), "Bild ändern");
+        apply_locale("en");
+    }
 
     #[test]
     fn only_png_and_jpeg_files_up_to_four_megabytes_are_taken() {

@@ -16,7 +16,8 @@ use crate::sidebar_model::{
 
 pub const TITLE_LIMIT: usize = 40;
 const GROUP_CHAT_KIND: &str = "group";
-const PICTURE_IN_FLIGHT: &str = "The group picture is still being changed. Try again in a moment.";
+/// Locale key of the notice when a picture change is already on its way.
+const PICTURE_IN_FLIGHT: &str = "group_picture.in_flight";
 
 impl AppState {
     pub fn keeps_unread(&self, chat_id: &str) -> bool {
@@ -405,7 +406,7 @@ impl AppState {
             return;
         }
         if self.pictures_in_flight.contains(chat_id) {
-            self.raise_notice(PICTURE_IN_FLIGHT.to_owned(), None, cx);
+            self.raise_notice(app_base::ui_locale::tr(PICTURE_IN_FLIGHT), None, cx);
             return;
         }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
