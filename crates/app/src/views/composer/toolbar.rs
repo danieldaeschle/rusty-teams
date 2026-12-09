@@ -185,7 +185,6 @@ impl Composer {
         self.format_state_in(&self.draft, self.pending_style.as_ref(), button, selection)
     }
 
-    /// `format_state` of `draft`: the composer's, or a table cell's.
     pub(super) fn format_state_in(
         &self,
         draft: &Draft,
@@ -283,8 +282,6 @@ impl Composer {
             | FormatButton::Rule => FormatState::Off,
         }
     }
-    /// `cell`: the table cell with the keyboard; only inline formats and the row and column
-    /// menus work there.
     pub(super) fn button_state(
         &self,
         button: FormatButton,
@@ -605,7 +602,6 @@ impl Composer {
     }
 }
 
-/// The buttons that format text inside a table cell, as Teams' do.
 fn formats_cell_text(button: FormatButton) -> bool {
     matches!(
         button,

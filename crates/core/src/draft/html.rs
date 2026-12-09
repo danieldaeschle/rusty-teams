@@ -13,7 +13,7 @@ use std::ops::Range;
 
 use crate::markdown::escape_html;
 use crate::spans::{FontSize, Span, pasted_html_to_spans};
-use crate::table::{TABLE_MARK, Table, markdown_table, tab_table};
+use crate::table::{TABLE_MARK, Table, markdown_table};
 
 /// The official client sends a link whose text is its own URL with the text cut to this many
 /// characters, the last one an ellipsis; the full URL stays in `href` and `title`.
@@ -197,17 +197,11 @@ pub fn has_markdown(text: &str) -> bool {
     formats(&Draft::from_markdown(text))
 }
 
-/// Text that `from_paste` would format.
-pub fn has_paste_format(text: &str) -> bool {
-    formats(&Draft::from_paste(text))
-}
-
 fn formats(draft: &Draft) -> bool {
     !draft.marks.is_empty() || draft.lines.iter().any(|kind| *kind != LineKind::Text)
 }
 
-/// `tabs` reads tab-separated rows as a table, as pasted from a browser or spreadsheet.
-pub(super) fn markdown_lines(text: &str, tabs: bool) -> Vec<DraftLine> {
+pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
     let sources: Vec<&str> = text
         .split('\n')
         .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
@@ -244,12 +238,7 @@ pub(super) fn markdown_lines(text: &str, tabs: bool) -> Vec<DraftLine> {
                 .into_iter()
                 .map(|row| row.iter().map(|cell| parse_inline(cell)).collect())
                 .collect();
-            lines.push(table_line(Table::from_rich_rows(rows).with_header(true)));
-            position += consumed - 1;
-            continue;
-        }
-        if tabs && let Some((rows, consumed)) = tab_table(&sources[position - 1..]) {
-            lines.push(table_line(Table::from_rows(rows)));
+            lines.push(table_line(Table::from_rich_rows(rows).with_header_rows(1)));
             position += consumed - 1;
             continue;
         }
@@ -403,7 +392,6 @@ pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usi
     None
 }
 
-/// A table cell's text, its lines joined by line breaks, with its inline formats.
 fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
     let mut builder = SpanLines::default();
     builder.walk(spans, &LineKind::Text, &[]);
@@ -595,13 +583,14 @@ impl SpanLines {
                     }
                     self.open = false;
                 }
-                Span::Table { header, rows } => {
+                Span::Table { header_rows, rows } => {
                     let rows = rows
                         .iter()
                         .map(|row| row.iter().map(|cell| cell_content(cell)).collect())
                         .collect();
-                    self.lines
-                        .push(table_line(Table::from_rich_rows(rows).with_header(*header)));
+                    self.lines.push(table_line(
+                        Table::from_rich_rows(rows).with_header_rows(*header_rows),
+                    ));
                     self.open = false;
                 }
                 Span::Image { .. } | Span::Quote { .. } | Span::CustomEmoji { .. } => {}
@@ -627,12 +616,7 @@ impl SpanLines {
 
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
-        Draft::from_lines(&markdown_lines(text, false))
-    }
-
-    /// Pasted plain text: markdown, and tab-separated rows as a table.
-    pub fn from_paste(text: &str) -> Draft {
-        Draft::from_lines(&markdown_lines(text, true))
+        Draft::from_lines(&markdown_lines(text))
     }
 
     /// The HTML a browser or Office puts on the clipboard, when it has more than colors: an
@@ -649,7 +633,6 @@ impl Draft {
         formatted.then_some(draft)
     }
 
-    /// Each line as inline HTML, for a table cell.
     pub(crate) fn inline_lines_html(&self) -> Vec<String> {
         self.to_lines()
             .iter()

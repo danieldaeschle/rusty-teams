@@ -116,8 +116,8 @@ impl Table {
         }
     }
 
-    pub fn with_header(mut self, header: bool) -> Table {
-        self.header_rows = usize::from(header);
+    pub fn with_header_rows(mut self, header_rows: usize) -> Table {
+        self.header_rows = header_rows.min(self.rows.len());
         self
     }
 
@@ -413,31 +413,6 @@ pub(crate) fn markdown_table(lines: &[&str]) -> Option<(Vec<Vec<String>>, usize)
         }
         consumed += 1;
     }
-    Some((rows, consumed))
-}
-
-/// Tab-separated rows at the start of `lines`: what a browser or spreadsheet puts in plain text
-/// for a table. Needs two rows of the same width; rows that all start with a tab are indented
-/// code, not a table. Returns the cells and how many lines they span.
-pub(crate) fn tab_table(lines: &[&str]) -> Option<(Vec<Vec<String>>, usize)> {
-    let width = |line: &str| line.contains('\t').then(|| line.split('\t').count());
-    let columns = width(lines.first()?)?;
-    let consumed = lines
-        .iter()
-        .take_while(|line| width(line) == Some(columns))
-        .count();
-    let rows = &lines[..consumed];
-    if consumed < 2 || rows.iter().all(|line| line.starts_with('\t')) {
-        return None;
-    }
-    let rows = rows
-        .iter()
-        .map(|line| {
-            line.split('\t')
-                .map(|cell| cell.trim().to_owned())
-                .collect()
-        })
-        .collect();
     Some((rows, consumed))
 }
 

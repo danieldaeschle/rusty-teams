@@ -1039,6 +1039,25 @@ two https://c.d"
 
     #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
+    fn pasted_tab_separated_text_stays_text_like_in_teams(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let pasted = "x := 1\t// one\ny := 2\t// two";
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(pasted.to_owned()));
+        typist.press("ctrl-v");
+        assert_eq!(typist.value(), pasted);
+        assert!(
+            typist
+                .draft()
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Text)
+        );
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
     fn copy_and_paste_inside_the_composer_keeps_formatting(cx: &mut TestAppContext) {
         use teams_core::{FormatState, MarkKind};
 

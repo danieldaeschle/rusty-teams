@@ -52,7 +52,7 @@ pub enum Span {
         items: Vec<Vec<Span>>,
     },
     Table {
-        header: bool,
+        header_rows: usize,
         rows: Vec<Vec<Vec<Span>>>,
     },
     Image {
@@ -73,8 +73,24 @@ pub enum Span {
     },
 }
 
-const BLOCK_ELEMENTS: [&str; 12] = [
-    "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "ul", "ol", "hr",
+const BLOCK_ELEMENTS: [&str; 17] = [
+    "p",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "tr",
+    "ul",
+    "ol",
+    "hr",
+    "blockquote",
+    "pre",
+    "codeblock",
+    "table",
+    "figure",
 ];
 const SKIPPED_ELEMENTS: [&str; 4] = ["script", "style", "attachment", "head"];
 const LANGUAGE_PREFIX: &str = "language-";
@@ -266,22 +282,29 @@ fn table(element: ElementRef<'_>) -> Span {
         .filter_map(ElementRef::wrap)
         .filter(|row| row.value().name() == "tr" && belongs_to(*row, element))
         .collect();
-    let header = rows.first().is_some_and(|row| {
-        let in_head = row
-            .parent()
-            .and_then(ElementRef::wrap)
-            .is_some_and(|parent| parent.value().name() == "thead");
-        let mut cells = cells_of(*row).peekable();
-        in_head || (cells.peek().is_some() && cells.all(|cell| cell.value().name() == "th"))
-    });
+    let rows: Vec<(bool, Vec<Vec<Span>>)> = rows
+        .into_iter()
+        .map(|row| {
+            (
+                is_header_row(row),
+                cells_of(row).map(convert_children).collect(),
+            )
+        })
+        .filter(|(_, cells): &(bool, Vec<Vec<Span>>)| !cells.is_empty())
+        .collect();
     Span::Table {
-        header,
-        rows: rows
-            .into_iter()
-            .map(|row| cells_of(row).map(convert_children).collect())
-            .filter(|cells: &Vec<Vec<Span>>| !cells.is_empty())
-            .collect(),
+        header_rows: rows.iter().take_while(|(header, _)| *header).count(),
+        rows: rows.into_iter().map(|(_, cells)| cells).collect(),
     }
+}
+
+fn is_header_row(row: ElementRef<'_>) -> bool {
+    let in_head = row
+        .parent()
+        .and_then(ElementRef::wrap)
+        .is_some_and(|parent| parent.value().name() == "thead");
+    let mut cells = cells_of(row).peekable();
+    in_head || (cells.peek().is_some() && cells.all(|cell| cell.value().name() == "th"))
 }
 
 fn belongs_to(row: ElementRef<'_>, table: ElementRef<'_>) -> bool {
@@ -309,6 +332,19 @@ fn push_colored(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         .or((value.name() == "mark").then_some(MARK_BACKGROUND));
     let size = style_value(style, "font-size").and_then(parse_font_size);
     let mut children = convert_children(element);
+    let decoration = style_value(style, "text-decoration").unwrap_or_default();
+    if decoration.contains("line-through") {
+        children = vec![Span::Strike(children)];
+    }
+    if decoration.contains("underline") {
+        children = vec![Span::Underline(children)];
+    }
+    if style_value(style, "font-style").is_some_and(|value| value == "italic") {
+        children = vec![Span::Italic(children)];
+    }
+    if style_value(style, "font-weight").is_some_and(is_bold_weight) {
+        children = vec![Span::Bold(children)];
+    }
     if color.is_some() || background.is_some() {
         children = vec![Span::Colored {
             color,
@@ -320,6 +356,11 @@ fn push_colored(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         Some(size) => spans.push(Span::Sized(size, children)),
         None => spans.extend(children),
     }
+}
+
+/// Bold as CKEditor reads `font-weight`: `bold` or 600 and up.
+fn is_bold_weight(value: &str) -> bool {
+    value == "bold" || value.parse::<u16>().is_ok_and(|weight| weight >= 600)
 }
 
 fn parse_font_size(value: &str) -> Option<FontSize> {

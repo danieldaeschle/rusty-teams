@@ -41,7 +41,6 @@ pub(super) struct TableView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// The table cell with the keyboard, as the format buttons read it.
 pub(super) struct CellFormat {
     pub(super) draft: Draft,
     pub(super) selection: Range<usize>,
@@ -274,7 +273,6 @@ impl Composer {
         self.style_cells(token_id, table, cx);
     }
 
-    /// Paints each cell's formats like the composer paints its text.
     fn style_cells(&self, token_id: &str, table: &Table, cx: &mut App) {
         let Some(view) = self.tables.get(token_id) else {
             return;
@@ -307,8 +305,7 @@ impl Composer {
         })
     }
 
-    /// A format change in the cell with the keyboard, like Teams allows there: at a caret for
-    /// the text typed next, on a selection at once. `false` when no cell has the keyboard.
+    /// `false` when no table cell has the keyboard, so the composer's text takes the format.
     pub(super) fn format_cell(
         &mut self,
         typing: impl FnOnce(&mut TypingStyle, &[MarkKind]),
@@ -320,13 +317,13 @@ impl Composer {
             return false;
         };
         let Some(index) = self.table_line(&token_id, cx) else {
-            return false;
+            return true;
         };
         let (Some(mut table), Some(input)) = (
             self.draft.table(index).cloned(),
             self.cell_input(&token_id, cell),
         ) else {
-            return false;
+            return true;
         };
         let selection = input.read(cx).selected_range();
         let mut draft = table.cell_draft(cell);

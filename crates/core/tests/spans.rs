@@ -268,7 +268,7 @@ fn table_rows_and_header() {
             "<table><thead><tr><th>Area</th><th>Owner</th></tr></thead><tbody><tr><td>Sync</td><td>Priya</td></tr></tbody></table>"
         ),
         vec![Span::Table {
-            header: true,
+            header_rows: 1,
             rows: vec![
                 vec![vec![text("Area")], vec![text("Owner")]],
                 vec![vec![text("Sync")], vec![text("Priya")]],
@@ -280,7 +280,7 @@ fn table_rows_and_header() {
 #[test]
 fn table_without_header_cells_has_no_header() {
     let spans = html_to_spans("<table><tr><td>a</td></tr></table>");
-    assert!(matches!(&spans[..], [Span::Table { header: false, .. }]));
+    assert!(matches!(&spans[..], [Span::Table { header_rows: 0, .. }]));
 }
 
 #[test]

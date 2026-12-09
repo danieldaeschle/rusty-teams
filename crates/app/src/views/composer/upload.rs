@@ -17,7 +17,7 @@ use crate::runtime;
 use gpui_kit::component::input::InlineToken;
 use std::ops::Range;
 use std::path::PathBuf;
-use teams_core::{Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, has_paste_format};
+use teams_core::{Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, has_markdown};
 
 #[cfg(not(test))]
 fn clipboard_html() -> Option<String> {
@@ -29,6 +29,9 @@ thread_local! {
     pub(super) static TEST_CLIPBOARD_HTML: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
 }
+
+#[cfg(test)]
+use arboard as _;
 
 #[cfg(test)]
 fn clipboard_html() -> Option<String> {
@@ -301,7 +304,7 @@ impl Composer {
     }
 
     /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
-    /// clipboard, then pastes it formatted like Teams does, or the plain text when it has none.
+    /// clipboard.
     fn paste_rich(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.paste = Some(cx.spawn_in(window, async move |this, cx| {
             let html = cx
@@ -316,7 +319,7 @@ impl Composer {
                     return;
                 }
                 let text = text.replace("\r\n", "\n");
-                this.pasted_markdown = has_paste_format(&text).then(|| text.clone());
+                this.pasted_markdown = has_markdown(&text).then(|| text.clone());
                 this.input
                     .update(cx, |state, cx| state.replace(text, window, cx));
             })

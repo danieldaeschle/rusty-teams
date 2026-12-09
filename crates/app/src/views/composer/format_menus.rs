@@ -317,7 +317,6 @@ impl Composer {
         self.toggle_lines(LineKind::Code(None), window, cx);
     }
 
-    /// The color at the selection, in the focused table cell when one has the keyboard.
     fn current_color(
         &self,
         popup: FormatPopup,

@@ -255,7 +255,6 @@ pub struct Composer {
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
-    /// Formats switched at a caret in a table cell, for the text typed there next.
     cell_style: Option<(String, teams_core::Cell, TypingStyle)>,
     caret_before_table: usize,
     caret_text: String,
@@ -582,7 +581,7 @@ impl Composer {
             return false;
         };
         let pasted = normalized;
-        let lines = Draft::from_paste(&pasted).slice(0..usize::MAX);
+        let lines = Draft::from_markdown(&pasted).slice(0..usize::MAX);
         let cursor = self.draft.paste_lines(start..cursor, &lines);
         let changed_text = self.draft.text().get(start..cursor) != Some(pasted.as_str());
         self.commit(Some(cursor), window, cx);

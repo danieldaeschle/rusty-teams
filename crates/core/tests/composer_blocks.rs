@@ -298,7 +298,7 @@ fn pasted_markdown_becomes_headings_lists_quotes_code_and_tables() {
                         ("2".into(), vec![])
                     ],
                 ])
-                .with_header(true)
+                .with_header_rows(1)
             ),
         ]
     );
@@ -319,34 +319,6 @@ fn text_with_pipes_but_no_delimiter_row_stays_text() {
     assert!(!teams_core::has_markdown("a | b\nc | d"));
     assert!(teams_core::has_markdown("| a | b |\n| - | - |"));
     assert!(teams_core::has_markdown("## Heading"));
-}
-
-#[test]
-fn pasted_tab_separated_rows_become_a_table() {
-    let pasted =
-        "Test results\n\nCheck\tResult\tNote\nSync\tPassed\t\nUpload\tBlocked\tsee `log`\nend";
-    assert!(teams_core::has_paste_format(pasted));
-    let draft = Draft::from_paste(pasted);
-    assert_eq!(
-        draft.lines(),
-        [
-            LineKind::Text,
-            LineKind::Text,
-            LineKind::Table(table_of(&[
-                &["Check", "Result", "Note"],
-                &["Sync", "Passed", ""],
-                &["Upload", "Blocked", "see `log`"],
-            ])),
-            LineKind::Text,
-        ]
-    );
-}
-
-#[test]
-fn single_tab_lines_and_tab_indented_code_stay_text() {
-    assert!(!teams_core::has_paste_format("name\tvalue\nnext line"));
-    assert!(!teams_core::has_paste_format("\tfoo();\n\tbar();"));
-    assert!(!teams_core::has_paste_format("a\tb\nc\td\te"));
 }
 
 #[test]
@@ -711,6 +683,38 @@ fn a_trailing_br_in_a_paragraph_adds_no_empty_line() {
 }
 
 #[test]
+fn a_br_after_a_quote_code_block_or_table_is_an_empty_line() {
+    let table = "<table><tr><td>t</td></tr></table>";
+    for (block, first) in [
+        ("<blockquote><b>q</b></blockquote>", "q"),
+        ("<pre><code>c</code></pre>", "\u{fff9}c"),
+        (table, "\u{fffb}"),
+    ] {
+        let spaced = Draft::from_pasted_html(&format!("{block}<br>b")).unwrap();
+        assert_eq!(spaced.text(), format!("{first}\n\nb"), "{block}");
+        let next = Draft::from_pasted_html(&format!("{block}<p>b</p>")).unwrap();
+        assert_eq!(next.text(), format!("{first}\nb"), "{block}");
+    }
+}
+
+#[test]
+fn styled_spans_keep_their_formats_like_in_teams() {
+    let html = "<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><span style=\"font-weight:700\">bold</span> <span style=\"font-style:italic\">it</span> <span style=\"text-decoration:underline\">u</span> <span style=\"text-decoration:line-through\">s</span> <span style=\"font-weight:400\">plain</span></b>";
+    let draft = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(
+        draft.to_html(),
+        "<b>bold</b> <i>it</i> <u>u</u> <s>s</s> plain"
+    );
+}
+
+#[test]
+fn every_pasted_header_row_stays_a_header_row() {
+    let html = "<table><thead><tr><th>A</th></tr><tr><th>B</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>";
+    let draft = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(draft.table(0).unwrap().header_rows(), 2);
+}
+
+#[test]
 fn a_row_inserted_above_the_header_row_is_a_header_row() {
     let html = "<table><thead><tr><th>Check</th></tr></thead><tbody><tr><td>Sync</td></tr></tbody></table>";
     let mut table = Draft::from_pasted_html(html)
@@ -729,4 +733,15 @@ fn a_row_inserted_above_the_header_row_is_a_header_row() {
     assert_eq!(table.header_rows(), 2);
     table.apply(TableEdit::DeleteRow, teams_core::Cell::new(0, 0));
     assert_eq!(table.header_rows(), 1);
+}
+
+#[test]
+fn a_plain_table_saves_like_older_builds_read_it() {
+    let table = table_of(&[&["a", "b"]]);
+    assert_eq!(
+        serde_json::to_string(&table).unwrap(),
+        r#"{"rows":[["a","b"]]}"#
+    );
+    let old: Table = serde_json::from_str(r#"{"rows":[["a","b"]]}"#).unwrap();
+    assert_eq!(old, table);
 }

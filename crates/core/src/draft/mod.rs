@@ -336,8 +336,8 @@ mod shortcuts;
 
 use edits::Journal;
 pub use edits::{changed_span, map_offset, reverse_edits};
+pub use html::has_markdown;
 use html::hex_color;
-pub use html::{has_markdown, has_paste_format};
 pub use shortcuts::link_url;
 
 /// Composer text plus formatting. List and quote lines carry their marker in `text`.
