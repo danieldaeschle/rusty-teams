@@ -54,11 +54,20 @@
       if (grants(cached.scopes)) token = cached.token;
       else return {token: null, refreshError: `the app is not granted ${scope}`};
     }
-    const refreshTokens = entries
-      .filter(entry => entry.credentialType === 'RefreshToken' && ownAccount(entry))
+    const ownRefreshTokens = entries
+      .filter(entry => entry.credentialType === 'RefreshToken' && ownAccount(entry));
+    const refreshTokens = ownRefreshTokens
       .filter(entry => !entry.expiresOn || Number(entry.expiresOn) * 1000 > Date.now())
       .sort((first, second) => Number(second.lastUpdatedAt || 0) - Number(first.lastUpdatedAt || 0));
     let refreshError = null;
+    // A browser app's refresh token lasts a day; Teams renews it in a hidden frame. When every one
+    // has been expired for a while, that renewal failed and only a sign-in brings the session back:
+    // say so as Microsoft would, so the app opens the sign-in instead of waiting for a token.
+    const renewalGraceMs = 2 * 60 * 1000;
+    if (!token && !refreshTokens.length && ownRefreshTokens.length
+      && ownRefreshTokens.every(entry => Number(entry.expiresOn) * 1000 + renewalGraceMs < Date.now())) {
+      refreshError = 'interaction_required: the refresh token expired and Teams did not renew it';
+    }
     // An earlier refusal (e.g. MFA) is what the app acts on, so a later error does not replace it.
     const refused = () => /invalid_grant|interaction_required/.test(refreshError || '');
     for (const refreshToken of token ? [] : refreshTokens) {
