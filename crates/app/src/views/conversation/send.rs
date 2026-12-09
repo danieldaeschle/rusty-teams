@@ -247,10 +247,8 @@ impl ConversationView {
             return;
         }
         let conversation_id = current.selection.conversation_id().to_owned();
-        if let Some(current) = self.current.as_mut()
-            && current.sync.messages
-        {
-            current.sync.replied = true;
+        if let Some(current) = self.current.as_mut() {
+            current.replied = true;
         }
         let (target, thread_root_id) = self.outbox_route(reply_root.clone());
         let created_at = Utc::now();

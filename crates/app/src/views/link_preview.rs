@@ -25,11 +25,9 @@ const JOIN_CHIP_HEIGHT: f32 = 24.;
 pub type CloseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn thumbnail_size(declared: Option<(u32, u32)>, width: f32) -> (f32, f32) {
-    let aspect = declared
-        .filter(|(width, height)| *width > 0 && *height > 0)
-        .map_or(0.6, |(image_width, image_height)| {
-            image_height as f32 / image_width as f32
-        });
+    let aspect = declared.map_or(0.6, |(image_width, image_height)| {
+        image_height as f32 / image_width as f32
+    });
     (
         width,
         (width * aspect)
@@ -46,7 +44,11 @@ fn thumbnail(
 ) -> Option<AnyElement> {
     let image = preview.image()?;
     let entry = directory.image(&image.url);
-    let (width, height) = thumbnail_size(image.width.zip(image.height), width);
+    let declared = image
+        .width
+        .zip(image.height)
+        .filter(|(width, height)| *width > 0 && *height > 0);
+    let (width, height) = thumbnail_size(declared, width);
     let frame = div()
         .id(ElementId::Name(format!("{id}-thumbnail").into()))
         .w(px(width))
@@ -61,7 +63,7 @@ fn thumbnail(
             .child(
                 img(scaled_preview(entry.path.clone()))
                     .size_full()
-                    .object_fit(if image.width.zip(image.height).is_some() {
+                    .object_fit(if declared.is_some() {
                         ObjectFit::Cover
                     } else {
                         ObjectFit::Contain
