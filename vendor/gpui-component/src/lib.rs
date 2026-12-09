@@ -17,6 +17,7 @@ mod title_bar;
 mod touch_selection;
 mod virtual_list;
 mod window_border;
+pub use window_border::{WindowCornerRadius, window_corner_radii};
 mod window_ext;
 
 pub(crate) mod actions {

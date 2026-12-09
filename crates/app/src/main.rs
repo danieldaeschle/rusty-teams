@@ -29,6 +29,7 @@ mod quit;
 mod settings;
 mod sign_out;
 mod views;
+mod window_corners;
 mod window_placement;
 
 pub use state::*;
@@ -500,6 +501,14 @@ fn main() {
             if !mode.demo {
                 active_appearance::show_app_icon_on_desktop(cx);
             }
+            // Linux desktops round their windows; the frame here is drawn by the app.
+            #[cfg(target_os = "linux")]
+            cx.set_global(gpui_kit::component::WindowCornerRadius(px(
+                window_corners::window_corner_radius(),
+            )));
+            // Window buttons draw their glyphs at the icon theme's weight, read in the background.
+            #[cfg(target_os = "linux")]
+            gpui_kit::component::preload_window_controls();
             active_locale::install(&store, cx);
             theme::apply(cx);
             #[cfg(target_os = "macos")]

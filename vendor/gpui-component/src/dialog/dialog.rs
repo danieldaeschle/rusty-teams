@@ -637,10 +637,16 @@ impl RenderOnce for Dialog {
                             .close_on_backdrop_press(self.props.overlay_closable)
                             .dismiss_below_y(TITLE_BAR_HEIGHT)
                             .when(self.props.overlay, |this| {
+                                let radii =
+                                    crate::window_border::window_corner_radii(window, cx);
                                 this.backdrop(
                                     div()
                                         .absolute()
                                         .size_full()
+                                        .rounded_tl(radii.top_left)
+                                        .rounded_tr(radii.top_right)
+                                        .rounded_bl(radii.bottom_left)
+                                        .rounded_br(radii.bottom_right)
                                         .window_control_area(WindowControlArea::Drag)
                                         .when(self.props.overlay_visible, |overlay| {
                                             overlay.bg(overlay_color(true, cx))
