@@ -166,6 +166,7 @@ fn transport(
     database: Option<&std::path::Path>,
     account: &app_base::account_context::AccountContext,
     #[cfg(windows)] sign_in_title: String,
+    #[cfg(windows)] os_sso: bool,
     #[cfg(not(windows))] store: &Arc<Store>,
 ) -> Arc<dyn session::Transport> {
     #[cfg(windows)]
@@ -181,6 +182,7 @@ fn transport(
         inline_video::configure(user_data_folder.clone());
         let transport = webview::start(webview::HostConfig {
             user_data_folder,
+            os_sso,
             window_title: sign_in_title,
             log: |line| app_base::diagnostics::record(line),
             apps: match account.context {
@@ -301,6 +303,22 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending();
+    }
+    // A refused consumer token on the work path left the Windows account signed in the work
+    // profile. Start without OS single sign-on and drop that profile once, so Microsoft's
+    // account picker shows instead of the same silent sign-in (issue #350).
+    #[cfg(windows)]
+    let os_sso = arguments.demo || !app_base::account_context::os_sso_refused();
+    #[cfg(windows)]
+    if !arguments.demo && arguments.database.is_none() && !os_sso {
+        let folder = data_path(WEBVIEW_FOLDER);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while folder.exists() && std::time::Instant::now() < deadline {
+            if std::fs::remove_dir_all(&folder).is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
@@ -425,6 +443,7 @@ fn main() {
             arguments.database.as_deref(),
             &account,
             sign_in_title.clone(),
+            os_sso,
         );
         #[cfg(not(windows))]
         let transport = transport(

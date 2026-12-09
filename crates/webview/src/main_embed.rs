@@ -177,7 +177,8 @@ fn start_environment(host: &Rc<HostInner>) {
         },
     ));
     let folder = HSTRING::from(host.user_data_folder.as_os_str());
-    let options = environment_options();
+    // An embedded page is not a sign-in surface: keep the OS single sign-on as before.
+    let options = environment_options(true);
     let started = unsafe {
         CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &folder, &options, &handler)
     };

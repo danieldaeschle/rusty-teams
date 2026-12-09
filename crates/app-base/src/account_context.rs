@@ -181,6 +181,40 @@ pub fn clear() {
     }
 }
 
+/// Left in the data folder when the work WebView2 sign-in was refused a consumer token
+/// (`AADSTS9002332`): the next start turns OS single sign-on off and drops the work profile, so
+/// Microsoft's account picker shows instead of silently signing in the Windows account again.
+pub const OS_SSO_REFUSED_FILE: &str = "os-sso-refused";
+
+fn os_sso_refused_in(root: &Path) -> bool {
+    root.join(OS_SSO_REFUSED_FILE).exists()
+}
+
+fn mark_os_sso_refused_in(root: &Path) {
+    let _ = std::fs::create_dir_all(root);
+    let _ = std::fs::write(root.join(OS_SSO_REFUSED_FILE), []);
+}
+
+fn clear_os_sso_refused_in(root: &Path) {
+    let _ = std::fs::remove_file(root.join(OS_SSO_REFUSED_FILE));
+}
+
+pub fn os_sso_refused() -> bool {
+    crate::support::local_data_dir().is_some_and(|root| os_sso_refused_in(&root))
+}
+
+pub fn mark_os_sso_refused() {
+    if let Some(root) = crate::support::local_data_dir() {
+        mark_os_sso_refused_in(&root);
+    }
+}
+
+pub fn clear_os_sso_refused() {
+    if let Some(root) = crate::support::local_data_dir() {
+        clear_os_sso_refused_in(&root);
+    }
+}
+
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
 /// from before the email-prompt cold start (ADR 0031) is already on disk — the managed Chromium
 /// or Firefox profile on Linux/macOS, the WebView2 user data folder on Windows — adopts Work
@@ -244,6 +278,17 @@ fn load_or_detect_existing_in(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_os_sso_refusal_marker_round_trips() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert!(!os_sso_refused_in(root));
+        mark_os_sso_refused_in(root);
+        assert!(os_sso_refused_in(root));
+        clear_os_sso_refused_in(root);
+        assert!(!os_sso_refused_in(root));
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn a_firefox_only_install_is_an_existing_work_profile_too() {

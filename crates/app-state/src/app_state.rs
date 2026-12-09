@@ -1607,6 +1607,10 @@ impl AppState {
                 }
                 app_base::diagnostics::record(format!("connection: {connection:?}"));
                 self.connection = connection;
+                if self.connection == ConnectionState::Online {
+                    // The account that signed in works: the next refusal may retry SSO off again.
+                    app_base::account_context::clear_os_sso_refused();
+                }
                 // Kept until the org list can name the org.
                 if self.connection == ConnectionState::Online
                     && let Some(tenant_id) = self.refused_org.clone()
@@ -1767,6 +1771,12 @@ impl AppState {
                     "connection: switching to the personal Teams Free path",
                 );
                 relaunch_into_personal(cx);
+            }
+            BackendEvent::RetryWithoutOsSso => {
+                app_base::diagnostics::record(
+                    "connection: consumer token refused, retrying without OS single sign-on",
+                );
+                relaunch_process(cx, "os sso refused");
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());

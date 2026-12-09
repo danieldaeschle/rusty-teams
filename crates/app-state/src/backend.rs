@@ -87,6 +87,9 @@ pub enum BackendEvent {
     OrgMessage(crate::org_watch::OrgMessage),
     /// Work path refused a personal MSA; the UI should relaunch into the personal profile.
     SwitchToPersonal,
+    /// Work path refused a consumer token once; the UI should relaunch the work window with
+    /// OS single sign-on off, so the account picker shows (issue #350).
+    RetryWithoutOsSso,
     /// The personal Teams Free session, once connected, so the outbox can send through it.
     PersonalSession(Session),
 }
@@ -117,6 +120,7 @@ impl BackendEvent {
             BackendEvent::GuestOrgRefused(_) => "GuestOrgRefused".into(),
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
             BackendEvent::SwitchToPersonal => "SwitchToPersonal".into(),
+            BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),
         }
     }
@@ -150,6 +154,42 @@ pub fn classify_core_error(error: &teams_core::Error) -> ConnectionState {
     match error {
         teams_core::Error::Graph(graph::Error::Session(inner)) => classify_session_error(inner),
         other => ConnectionState::Failed(shorten(&other.to_string())),
+    }
+}
+
+/// What to do when the work path is served a consumer token (a personal MSA signed in).
+///
+/// First time, the Windows account may have signed in silently through OS single sign-on:
+/// mark it and relaunch the work window without SSO, so Microsoft's account picker shows
+/// (issue #350). If the picker is already behind us, the user chose the personal account:
+/// follow it into the personal path as before.
+async fn refuse_consumer_token(events: &EventSender) {
+    match consumer_refusal(app_base::account_context::os_sso_refused()) {
+        ConsumerRefusal::FollowPersonal => {
+            app_base::account_context::adopt_personal("");
+            let _ = events.send(BackendEvent::SwitchToPersonal);
+        }
+        ConsumerRefusal::RetryWithoutOsSso => {
+            app_base::account_context::mark_os_sso_refused();
+            let _ = events.send(BackendEvent::RetryWithoutOsSso);
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConsumerRefusal {
+    /// OS single sign-on may have picked the Windows account: show the account picker.
+    RetryWithoutOsSso,
+    /// The picker is behind us: the user chose the personal account.
+    FollowPersonal,
+}
+
+fn consumer_refusal(os_sso_refused: bool) -> ConsumerRefusal {
+    if os_sso_refused {
+        ConsumerRefusal::FollowPersonal
+    } else {
+        ConsumerRefusal::RetryWithoutOsSso
     }
 }
 
@@ -270,10 +310,7 @@ async fn supervise(
                 let wait = retry_after(&state);
                 let _ = events.send(BackendEvent::Connection(state));
                 if switch {
-                    // Persist personal context so the next process starts teams.live.com.
-                    app_base::account_context::adopt_personal("");
-                    let _ = events.send(BackendEvent::SwitchToPersonal);
-                    std::future::pending::<()>().await;
+                    refuse_consumer_token(&events).await;
                 }
                 // UnsupportedAccount waits a minute: no sign-in loop, and a work account in the same browser is picked up.
                 tokio::time::sleep(wait).await;
@@ -497,9 +534,7 @@ async fn refresh_loop(
                 let wait = retry_after(&state);
                 let _ = events.send(BackendEvent::Connection(state));
                 if switch {
-                    app_base::account_context::adopt_personal("");
-                    let _ = events.send(BackendEvent::SwitchToPersonal);
-                    std::future::pending::<()>().await;
+                    refuse_consumer_token(&events).await;
                 }
                 tokio::time::sleep(wait).await;
             }
@@ -621,11 +656,8 @@ async fn realtime_loop(
                     let _ = events.send(BackendEvent::Connection(
                         ConnectionState::UnsupportedAccount,
                     ));
-                    // Persist personal context so the next process starts teams.live.com.
-                    app_base::account_context::adopt_personal("");
-                    let _ = events.send(BackendEvent::SwitchToPersonal);
                     // The work path cannot recover while this account stays signed in.
-                    std::future::pending::<()>().await;
+                    refuse_consumer_token(&events).await;
                 }
                 let _ = events.send(BackendEvent::Live(LiveState::Failed));
                 let _ = link.send(LinkSignal::Disconnected);
@@ -1035,6 +1067,12 @@ mod tests {
             retry_after(&ConnectionState::Failed("down".into())),
             Duration::from_secs(8)
         );
+    }
+
+    #[test]
+    fn a_refused_consumer_token_retries_without_os_sso_once_before_following_the_account() {
+        assert_eq!(consumer_refusal(false), ConsumerRefusal::RetryWithoutOsSso);
+        assert_eq!(consumer_refusal(true), ConsumerRefusal::FollowPersonal);
     }
 
     #[test]
