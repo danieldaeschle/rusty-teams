@@ -165,7 +165,9 @@ pub fn request_login_window(force: bool) {
                 publish_sign_in(BrowserSignInState::AwaitingSignIn);
             }
             Err(error) => {
-                LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
+                // Counts as shown: each LoginRequired would otherwise stop the hidden browser that
+                // was just brought back and fail again. The banner's sign-in action still retries.
+                LOGIN_LAUNCH.store(LoginLaunch::Shown as u8, Ordering::SeqCst);
                 publish_sign_in(BrowserSignInState::Failed(error.to_string()));
             }
         }

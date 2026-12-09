@@ -431,6 +431,7 @@ impl Session {
                 self.reload_all().await;
                 let deadline = Instant::now() + self.config.token_wait;
                 let mut refusals = 0;
+                let mut on_login_page = 0;
                 while Instant::now() < deadline {
                     sleep(self.config.token_poll).await;
                     self.drop_all().await;
@@ -442,21 +443,29 @@ impl Session {
                     if let Some(reason) = &round.refresh_error {
                         keep_refresh_error(&mut search.refresh_error, reason);
                     }
-                    if !round.pages.is_empty() {
-                        search.pages = round.pages;
+                    // Each app keeps its latest line, as when a single search runs on.
+                    for line in round.pages {
+                        let app = line.split_once(':').map_or(line.as_str(), |(app, _)| app);
+                        let prefix = format!("{app}:");
+                        search.pages.retain(|seen| !seen.starts_with(&prefix));
+                        search.pages.push(line);
                     }
                     // The reloaded page already tried its silent renewal: waiting out the rest of
-                    // token_wait cannot help once it asks for sign-in or refuses twice in a row.
-                    refusals = if round
+                    // token_wait cannot help once it refuses, or stays on the sign-in page, twice
+                    // in a row. One poll is not enough: a reload can pass through the sign-in
+                    // page and come back signed in by itself.
+                    let refused = round
                         .refresh_error
                         .as_deref()
-                        .is_some_and(crate::error::is_refusal)
-                    {
-                        refusals + 1
-                    } else {
-                        0
-                    };
-                    if refusals >= 2 || self.transport.diagnose().await?.login_pending {
+                        .is_some_and(crate::error::is_refusal);
+                    refusals = if refused { refusals + 1 } else { 0 };
+                    let login_pending = self
+                        .transport
+                        .diagnose()
+                        .await
+                        .is_ok_and(|diagnosis| diagnosis.login_pending);
+                    on_login_page = if login_pending { on_login_page + 1 } else { 0 };
+                    if refusals >= 2 || on_login_page >= 2 {
                         break;
                     }
                 }
