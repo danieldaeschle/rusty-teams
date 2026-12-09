@@ -858,6 +858,12 @@ text_viewer:
   open_in_browser: Otwórz w przeglądarce
   cant_preview: Nie można wyświetlić podglądu tego pliku.
   failed: "Nie udało się wczytać pliku: %{detail}"
+group_picture:
+  change_picture: Zmień obraz
+  wrong_type: Wybierz obraz PNG lub JPEG.
+  too_large: Wybierz obraz mniejszy niż 4 MB.
+  unreadable: Tego obrazu nie można użyć. Wybierz inny.
+  in_flight: Obraz grupy jest jeszcze zmieniany. Spróbuj ponownie za chwilę.
 translation:
   translate: Przetłumacz
   never: "Nie tłumacz nigdy: %{language}"
