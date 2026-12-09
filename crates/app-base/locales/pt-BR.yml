@@ -705,6 +705,12 @@ auth:
     personal_account_unsupported: Contas pessoais da Microsoft ainda não são compatíveis. Entre com uma conta corporativa ou de estudante. O app verifica novamente a cada minuto.
     live_unavailable: Atualizações em tempo real indisponíveis
     last_synced: "Última sincronização %{time}"
+  email_prompt:
+    title: Entrar no Teams
+    hint: Digite seu e-mail para que o app diferencie uma conta corporativa ou de estudante de uma conta pessoal.
+    placeholder: Endereço de e-mail
+    continue: Continuar
+    checking: Verificando…
 shell:
   settings_and_more: Configurações e mais
 status_menu:
