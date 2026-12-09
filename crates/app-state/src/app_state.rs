@@ -156,6 +156,8 @@ pub struct AppState {
     pub new_chat_people: Vec<store::MemberRecord>,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
     pub(crate) pictures_in_flight: HashSet<String>,
+    /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
+    pub(crate) outbox_resending: bool,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub live: LiveState,
@@ -358,6 +360,7 @@ impl AppState {
             new_chat: false,
             new_chat_people: Vec::new(),
             pictures_in_flight: HashSet::new(),
+            outbox_resending: false,
             connection: if mode.demo {
                 ConnectionState::Online
             } else {
