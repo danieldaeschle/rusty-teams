@@ -10,7 +10,7 @@ use super::StepKind;
 use super::super::actions::OpenSwitcher;
 use super::super::format_toolbar::{self, ButtonState, FormatButton};
 use super::format_menus::{FormatPopup, paragraph_label};
-use super::table::TableLineMenu;
+use super::table::{CellFormat, TableLineMenu};
 use crate::theme::{self};
 use gpui_kit::component::{
     h_flex,
@@ -19,10 +19,19 @@ use gpui_kit::component::{
 };
 use std::ops::Range;
 use std::rc::Rc;
-use teams_core::{FormatState, LineKind, MarkKind, SizeStep, TypingStyle, link_url};
+use teams_core::{Draft, FormatState, LineKind, MarkKind, SizeStep, TypingStyle, link_url};
 
 impl Composer {
-    pub(super) fn toggle_mark(&mut self, kind: MarkKind, cx: &mut Context<Self>) {
+    pub(super) fn toggle_mark(&mut self, kind: MarkKind, window: &Window, cx: &mut Context<Self>) {
+        let (typing_kind, cell_kind) = (kind.clone(), kind.clone());
+        if self.format_cell(
+            |pending, active| pending.toggle(typing_kind, active),
+            |draft, range| draft.toggle(range, cell_kind),
+            window,
+            cx,
+        ) {
+            return;
+        }
         let selection = self.selection(cx);
         if selection.is_empty() {
             let cursor = selection.start;
@@ -45,7 +54,20 @@ impl Composer {
         }
         cx.notify();
     }
-    pub(super) fn set_size(&mut self, size: Option<SizeStep>, cx: &mut Context<Self>) {
+    pub(super) fn set_size(
+        &mut self,
+        size: Option<SizeStep>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.format_cell(
+            |pending, active| pending.set_size(size, active),
+            |draft, range| draft.set_size(range, size),
+            window,
+            cx,
+        ) {
+            return;
+        }
         let selection = self.selection(cx);
         if selection.is_empty() {
             let cursor = selection.start;
@@ -68,10 +90,10 @@ impl Composer {
         }
         cx.notify();
     }
-    pub(super) fn normal_size_state(&self, range: Range<usize>) -> FormatState {
+    pub(super) fn normal_size_state(draft: &Draft, range: Range<usize>) -> FormatState {
         let sized = [SizeStep::Small, SizeStep::Large]
             .into_iter()
-            .any(|step| self.draft.state(range.clone(), &MarkKind::Size(step)) != FormatState::Off);
+            .any(|step| draft.state(range.clone(), &MarkKind::Size(step)) != FormatState::Off);
         if sized {
             FormatState::Off
         } else {
@@ -99,16 +121,16 @@ impl Composer {
             self.format_overflow = false;
         }
         match button {
-            FormatButton::Bold => self.toggle_mark(MarkKind::Bold, cx),
-            FormatButton::Italic => self.toggle_mark(MarkKind::Italic, cx),
-            FormatButton::Underline => self.toggle_mark(MarkKind::Underline, cx),
-            FormatButton::Strike => self.toggle_mark(MarkKind::Strike, cx),
-            FormatButton::Superscript => self.toggle_mark(MarkKind::Superscript, cx),
-            FormatButton::Subscript => self.toggle_mark(MarkKind::Subscript, cx),
-            FormatButton::SizeSmall => self.set_size(Some(SizeStep::Small), cx),
-            FormatButton::SizeNormal => self.set_size(None, cx),
-            FormatButton::SizeLarge => self.set_size(Some(SizeStep::Large), cx),
-            FormatButton::Code => self.toggle_mark(MarkKind::Code, cx),
+            FormatButton::Bold => self.toggle_mark(MarkKind::Bold, window, cx),
+            FormatButton::Italic => self.toggle_mark(MarkKind::Italic, window, cx),
+            FormatButton::Underline => self.toggle_mark(MarkKind::Underline, window, cx),
+            FormatButton::Strike => self.toggle_mark(MarkKind::Strike, window, cx),
+            FormatButton::Superscript => self.toggle_mark(MarkKind::Superscript, window, cx),
+            FormatButton::Subscript => self.toggle_mark(MarkKind::Subscript, window, cx),
+            FormatButton::SizeSmall => self.set_size(Some(SizeStep::Small), window, cx),
+            FormatButton::SizeNormal => self.set_size(None, window, cx),
+            FormatButton::SizeLarge => self.set_size(Some(SizeStep::Large), window, cx),
+            FormatButton::Code => self.toggle_mark(MarkKind::Code, window, cx),
             FormatButton::Link => self.open_link_editor(window, cx),
             FormatButton::Bulleted => self.toggle_lines(LineKind::Bullet(0), window, cx),
             FormatButton::Numbered => self.toggle_lines(LineKind::Numbered(0), window, cx),
@@ -138,9 +160,14 @@ impl Composer {
             FormatButton::More => self.toggle_format_overflow(cx),
         }
     }
-    pub(super) fn typing_state(&self, cursor: usize, kind: &MarkKind) -> FormatState {
-        let style = self.draft.style_at(cursor);
-        let style = match self.pending_style.as_ref() {
+    fn typing_state(
+        draft: &Draft,
+        pending: Option<&TypingStyle>,
+        cursor: usize,
+        kind: &MarkKind,
+    ) -> FormatState {
+        let style = draft.style_at(cursor);
+        let style = match pending {
             Some(pending) if pending.at == cursor => pending.apply(style),
             _ => style,
         };
@@ -152,6 +179,17 @@ impl Composer {
     }
     pub(super) fn format_state(
         &self,
+        button: FormatButton,
+        selection: &Range<usize>,
+    ) -> FormatState {
+        self.format_state_in(&self.draft, self.pending_style.as_ref(), button, selection)
+    }
+
+    /// `format_state` of `draft`: the composer's, or a table cell's.
+    fn format_state_in(
+        &self,
+        draft: &Draft,
+        pending: Option<&TypingStyle>,
         button: FormatButton,
         selection: &Range<usize>,
     ) -> FormatState {
@@ -171,11 +209,12 @@ impl Composer {
         };
         if range.is_empty() {
             if let Some(kind) = &mark {
-                return self.typing_state(range.start, kind);
+                return Self::typing_state(draft, pending, range.start, kind);
             }
             if button == FormatButton::SizeNormal {
                 let sized = [SizeStep::Small, SizeStep::Large].into_iter().any(|step| {
-                    self.typing_state(range.start, &MarkKind::Size(step)) == FormatState::On
+                    Self::typing_state(draft, pending, range.start, &MarkKind::Size(step))
+                        == FormatState::On
                 });
                 return if sized {
                     FormatState::Off
@@ -185,20 +224,20 @@ impl Composer {
             }
         }
         match button {
-            FormatButton::Bold => self.draft.state(range, &MarkKind::Bold),
-            FormatButton::Italic => self.draft.state(range, &MarkKind::Italic),
-            FormatButton::Underline => self.draft.state(range, &MarkKind::Underline),
-            FormatButton::Strike => self.draft.state(range, &MarkKind::Strike),
-            FormatButton::Superscript => self.draft.state(range, &MarkKind::Superscript),
-            FormatButton::Subscript => self.draft.state(range, &MarkKind::Subscript),
-            FormatButton::SizeSmall => self.draft.state(range, &MarkKind::Size(SizeStep::Small)),
-            FormatButton::SizeLarge => self.draft.state(range, &MarkKind::Size(SizeStep::Large)),
-            FormatButton::SizeNormal => self.normal_size_state(range),
-            FormatButton::Code => self.draft.state(range, &MarkKind::Code),
-            FormatButton::Link => self.draft.state(range, &MarkKind::Link(String::new())),
-            FormatButton::Bulleted => self.draft.line_state(range, &LineKind::Bullet(0)),
-            FormatButton::Numbered => self.draft.line_state(range, &LineKind::Numbered(0)),
-            FormatButton::Quote => self.draft.line_state(range, &LineKind::Quote),
+            FormatButton::Bold => draft.state(range, &MarkKind::Bold),
+            FormatButton::Italic => draft.state(range, &MarkKind::Italic),
+            FormatButton::Underline => draft.state(range, &MarkKind::Underline),
+            FormatButton::Strike => draft.state(range, &MarkKind::Strike),
+            FormatButton::Superscript => draft.state(range, &MarkKind::Superscript),
+            FormatButton::Subscript => draft.state(range, &MarkKind::Subscript),
+            FormatButton::SizeSmall => draft.state(range, &MarkKind::Size(SizeStep::Small)),
+            FormatButton::SizeLarge => draft.state(range, &MarkKind::Size(SizeStep::Large)),
+            FormatButton::SizeNormal => Self::normal_size_state(draft, range),
+            FormatButton::Code => draft.state(range, &MarkKind::Code),
+            FormatButton::Link => draft.state(range, &MarkKind::Link(String::new())),
+            FormatButton::Bulleted => draft.line_state(range, &LineKind::Bullet(0)),
+            FormatButton::Numbered => draft.line_state(range, &LineKind::Numbered(0)),
+            FormatButton::Quote => draft.line_state(range, &LineKind::Quote),
             FormatButton::Table if self.table_picker.is_some() => FormatState::On,
             FormatButton::TableInsertLine
                 if self
@@ -232,7 +271,7 @@ impl Composer {
                 FormatState::On
             }
             FormatButton::More if self.format_overflow => FormatState::On,
-            FormatButton::CodeBlock => self.draft.line_state(range, &LineKind::Code(None)),
+            FormatButton::CodeBlock => draft.line_state(range, &LineKind::Code(None)),
             FormatButton::Highlight
             | FormatButton::FontColor
             | FormatButton::FontSize
@@ -244,20 +283,31 @@ impl Composer {
             | FormatButton::Rule => FormatState::Off,
         }
     }
+    /// `cell`: the table cell with the keyboard; only inline formats and the row and column
+    /// menus work there.
     pub(super) fn button_state(
         &self,
         button: FormatButton,
         selection: &Range<usize>,
-        in_table: bool,
+        cell: Option<&CellFormat>,
     ) -> ButtonState {
+        let in_table = cell.is_some();
         let enabled = match button {
             FormatButton::TableInsertLine | FormatButton::TableRemoveLine => in_table,
             FormatButton::Table | FormatButton::More => true,
             FormatButton::Outdent => !in_table && self.draft.can_outdent(selection.clone()),
-            _ => !in_table,
+            _ => !in_table || formats_cell_text(button),
         };
         let state = if enabled {
-            ButtonState::enabled(self.format_state(button, selection))
+            ButtonState::enabled(match cell {
+                Some(cell) => self.format_state_in(
+                    &cell.draft,
+                    cell.pending.as_ref(),
+                    button,
+                    &cell.selection,
+                ),
+                None => self.format_state(button, selection),
+            })
         } else {
             ButtonState::disabled()
         };
@@ -503,8 +553,8 @@ impl Composer {
             }
             FormatButton::More if self.format_overflow => {
                 let selection = self.selection(cx);
-                let in_table = self.in_table(window, cx);
-                let state_of = |button| self.button_state(button, &selection, in_table);
+                let cell = self.cell_format(window, cx);
+                let state_of = |button| self.button_state(button, &selection, cell.as_ref());
                 let on_press = self.format_press_handler(cx);
                 let mut overlay = |button| self.render_format_overlay(button, &[], window, cx);
                 let menu = format_toolbar::render_overflow_menu(
@@ -520,8 +570,8 @@ impl Composer {
     }
     pub(super) fn render_format_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let selection = self.selection(cx);
-        let in_table = self.in_table(window, cx);
-        let state_of = |button| self.button_state(button, &selection, in_table);
+        let cell = self.cell_format(window, cx);
+        let state_of = |button| self.button_state(button, &selection, cell.as_ref());
         let on_press = self.format_press_handler(cx);
         let fit = self.format_bar_fit();
         let mut overlay = |button| self.render_format_overlay(button, &fit.overflow, window, cx);
@@ -545,4 +595,25 @@ impl Composer {
             )
             .into_any_element()
     }
+}
+
+/// The buttons that format text inside a table cell, as Teams' do.
+fn formats_cell_text(button: FormatButton) -> bool {
+    matches!(
+        button,
+        FormatButton::Bold
+            | FormatButton::Italic
+            | FormatButton::Underline
+            | FormatButton::Strike
+            | FormatButton::Superscript
+            | FormatButton::Subscript
+            | FormatButton::SizeSmall
+            | FormatButton::SizeNormal
+            | FormatButton::SizeLarge
+            | FormatButton::FontSize
+            | FormatButton::Code
+            | FormatButton::Highlight
+            | FormatButton::FontColor
+            | FormatButton::ClearFormatting
+    )
 }

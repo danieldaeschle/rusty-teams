@@ -253,6 +253,8 @@ pub struct Composer {
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
+    /// Formats switched at a caret in a table cell, for the text typed there next.
+    cell_style: Option<(String, teams_core::Cell, TypingStyle)>,
     caret_before_table: usize,
     caret_text: String,
     importance: store::MessageImportance,
@@ -392,6 +394,7 @@ impl Composer {
             announcement: None,
             audience: None,
             active_cell: None,
+            cell_style: None,
             caret_before_table: 0,
             caret_text: String::new(),
             importance: store::MessageImportance::Normal,
@@ -576,7 +579,7 @@ impl Composer {
             return false;
         };
         let pasted = normalized;
-        let lines = Draft::from_markdown(&pasted).slice(0..usize::MAX);
+        let lines = Draft::from_paste(&pasted).slice(0..usize::MAX);
         let cursor = self.draft.insert_lines(start..cursor, &lines);
         let changed_text = self.draft.text().get(start..cursor) != Some(pasted.as_str());
         self.commit(Some(cursor), window, cx);
@@ -665,6 +668,7 @@ impl Composer {
         self.toolbar_dismissed = None;
         self.pending_anchors.clear();
         self.active_cell = None;
+        self.cell_style = None;
         self.table_picker = None;
         self.format_popup = None;
         self.format_overflow = false;
@@ -696,8 +700,6 @@ impl Composer {
     fn selection(&self, cx: &App) -> Range<usize> {
         self.input.read(cx).selected_range()
     }
-
-    /// Text formats do not apply inside a table cell; the row and column menus only there.
 
     fn break_line(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let selection = self.selection(cx);

@@ -92,7 +92,15 @@ use crate::code_languages::PLAIN_LANGUAGE;
 pub fn html_to_spans(html: &str) -> Vec<Span> {
     let fragment = Html::parse_fragment(html);
     let mut spans = convert_children(fragment.root_element());
-    tidy(&mut spans);
+    tidy(&mut spans, true);
+    spans
+}
+
+/// `html_to_spans` that keeps every empty paragraph, as an editor keeps pasted ones.
+pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
+    let fragment = Html::parse_fragment(html);
+    let mut spans = convert_children(fragment.root_element());
+    tidy(&mut spans, false);
     spans
 }
 
@@ -508,11 +516,12 @@ fn push_text(spans: &mut Vec<Span>, text: &str) {
     }
 }
 
-fn tidy(spans: &mut Vec<Span>) {
-    tidy_children(spans, true);
+/// `limit` keeps at most `MAX_CONSECUTIVE_BREAKS` line breaks in a row.
+fn tidy(spans: &mut Vec<Span>, limit: bool) {
+    tidy_children(spans, true, limit);
 }
 
-fn tidy_children(spans: &mut Vec<Span>, block: bool) {
+fn tidy_children(spans: &mut Vec<Span>, block: bool, limit: bool) {
     for span in spans.iter_mut() {
         match span {
             Span::Bold(children)
@@ -523,13 +532,15 @@ fn tidy_children(spans: &mut Vec<Span>, block: bool) {
             | Span::Sized(_, children)
             | Span::Underline(children)
             | Span::Colored { children, .. }
-            | Span::Link { children, .. } => tidy_children(children, false),
+            | Span::Link { children, .. } => tidy_children(children, false, limit),
             Span::Heading { children, .. }
             | Span::Quote { children, .. }
             | Span::BlockQuote(children)
-            | Span::Indent { children, .. } => tidy(children),
-            Span::List { items, .. } => items.iter_mut().for_each(tidy),
-            Span::Table { rows, .. } => rows.iter_mut().flatten().for_each(tidy),
+            | Span::Indent { children, .. } => tidy(children, limit),
+            Span::List { items, .. } => items.iter_mut().for_each(|item| tidy(item, limit)),
+            Span::Table { rows, .. } => {
+                rows.iter_mut().flatten().for_each(|cell| tidy(cell, limit))
+            }
             _ => {}
         }
     }
@@ -538,7 +549,9 @@ fn tidy_children(spans: &mut Vec<Span>, block: bool) {
         trim_inline_edge(spans, true);
         trim_inline_edge(spans, false);
     }
-    limit_breaks(spans);
+    if limit {
+        limit_breaks(spans);
+    }
     trim_breaks(spans);
 }
 

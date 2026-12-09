@@ -180,9 +180,9 @@ impl Composer {
         self.format_overflow = false;
     }
 
-    fn apply_font_size(&mut self, size: Option<SizeStep>, cx: &mut Context<Self>) {
+    fn apply_font_size(&mut self, size: Option<SizeStep>, window: &Window, cx: &mut Context<Self>) {
         self.close_format_popups();
-        self.set_size(size, cx);
+        self.set_size(size, window, cx);
     }
 
     pub(super) fn render_overflow_surface(&self, menu: Div, cx: &mut Context<Self>) -> AnyElement {
@@ -210,6 +210,10 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.cell_has_focus(window, cx) {
+            self.format_cell(typing, apply, window, cx);
+            return;
+        }
         let selection = self.selection(cx);
         if selection.is_empty() {
             let cursor = selection.start;
@@ -256,7 +260,7 @@ impl Composer {
 
     pub(super) fn clear_formatting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selection = self.selection(cx);
-        if selection.is_empty() {
+        if selection.is_empty() && !self.cell_has_focus(window, cx) {
             self.draft.clear_formatting(selection.clone());
             self.commit(None, window, cx);
         }
@@ -429,7 +433,9 @@ impl Composer {
                     .cursor_pointer()
                     .hover(|row| row.bg(theme::popup_hover())),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.apply_font_size(size, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.apply_font_size(size, window, cx)),
+            )
             .child(*label)
         });
         v_flex()

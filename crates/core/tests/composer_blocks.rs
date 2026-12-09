@@ -284,7 +284,22 @@ fn pasted_markdown_becomes_headings_lists_quotes_code_and_tables() {
             LineKind::Bullet(1),
             LineKind::Quote,
             LineKind::Code(Some("rust".into())),
-            LineKind::Table(table_of(&[&["A", "B"], &["1", "2"]])),
+            LineKind::Table(
+                Table::from_rich_rows(vec![
+                    vec![("A".into(), vec![]), ("B".into(), vec![])],
+                    vec![
+                        (
+                            "1".into(),
+                            vec![Mark {
+                                range: 0..1,
+                                kind: MarkKind::Bold,
+                            }]
+                        ),
+                        ("2".into(), vec![])
+                    ],
+                ])
+                .with_header(true)
+            ),
         ]
     );
     let html = draft.trimmed().to_html();
@@ -294,7 +309,7 @@ fn pasted_markdown_becomes_headings_lists_quotes_code_and_tables() {
     assert!(html.contains("<blockquote>quoted</blockquote>"));
     assert!(html.contains("<pre class=\"language-rust skipProofing\" spellcheck=\"false\"><code>fn x() {}</code></pre>"));
     assert!(
-        html.ends_with("<td>1</td><td>2</td></tr></tbody></table></figure>"),
+        html.ends_with("<td><b>1</b></td><td>2</td></tr></tbody></table></figure>"),
         "{html}"
     );
 }
@@ -304,6 +319,118 @@ fn text_with_pipes_but_no_delimiter_row_stays_text() {
     assert!(!teams_core::has_markdown("a | b\nc | d"));
     assert!(teams_core::has_markdown("| a | b |\n| - | - |"));
     assert!(teams_core::has_markdown("## Heading"));
+}
+
+#[test]
+fn pasted_tab_separated_rows_become_a_table() {
+    let pasted =
+        "Test results\n\nCheck\tResult\tNote\nSync\tPassed\t\nUpload\tBlocked\tsee `log`\nend";
+    assert!(teams_core::has_paste_format(pasted));
+    let draft = Draft::from_paste(pasted);
+    assert_eq!(
+        draft.lines(),
+        [
+            LineKind::Text,
+            LineKind::Text,
+            LineKind::Table(table_of(&[
+                &["Check", "Result", "Note"],
+                &["Sync", "Passed", ""],
+                &["Upload", "Blocked", "see `log`"],
+            ])),
+            LineKind::Text,
+        ]
+    );
+}
+
+#[test]
+fn single_tab_lines_and_tab_indented_code_stay_text() {
+    assert!(!teams_core::has_paste_format("name\tvalue\nnext line"));
+    assert!(!teams_core::has_paste_format("\tfoo();\n\tbar();"));
+    assert!(!teams_core::has_paste_format("a\tb\nc\td\te"));
+}
+
+#[test]
+fn pasted_html_tables_keep_inline_formats_in_their_cells() {
+    let html = "<table><thead><tr><th>Check</th><th>Note</th></tr></thead><tbody><tr>\
+                <td>Agent</td><td>Run <code>AI__MCP</code> <strong>now</strong></td>\
+                </tr></tbody></table>";
+    let draft = Draft::from_pasted_html(html).unwrap();
+    let table = draft.table(0).unwrap();
+    let cell = teams_core::Cell::new(1, 1);
+    assert_eq!(table.cell(cell), Some("Run AI__MCP now"));
+    assert_eq!(
+        table.to_html(),
+        "<figure class=\"table\"><table class=\"copy-paste-table\"><thead>\
+         <tr><th>Check</th><th>Note</th></tr></thead><tbody>\
+         <tr><td>Agent</td><td>Run <code>AI__MCP</code> <b>now</b></td></tr>\
+         </tbody></table></figure>"
+    );
+}
+
+#[test]
+fn deleting_the_header_row_leaves_a_body_only_table() {
+    let html = "<table><tr><th>A</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table>";
+    let mut table = Draft::from_pasted_html(html)
+        .unwrap()
+        .table(0)
+        .unwrap()
+        .clone();
+    assert!(table.has_header());
+    table.apply(
+        teams_core::TableEdit::DeleteRow,
+        teams_core::Cell::new(1, 0),
+    );
+    assert!(table.has_header());
+    table.apply(
+        teams_core::TableEdit::DeleteRow,
+        teams_core::Cell::new(0, 0),
+    );
+    assert!(!table.has_header());
+    assert!(!table.to_html().contains("<th>"));
+}
+
+#[test]
+fn pasted_html_keeps_a_link_the_plain_text_lacks() {
+    let url = "https://dev.azure.com/org/project/_git/repo/pullrequest/2469";
+    let html = format!("<a href=\"{url}\">Pull Request 2469</a><span>: Fix regex</span>");
+    let draft = Draft::from_pasted_html(&html).unwrap();
+    assert_eq!(draft.text(), "Pull Request 2469: Fix regex");
+    assert_eq!(
+        draft.marks(),
+        [Mark {
+            range: 0..17,
+            kind: MarkKind::Link(url.to_owned())
+        }]
+    );
+}
+
+#[test]
+fn pasted_html_keeps_every_empty_paragraph() {
+    let html = "<ul><li>a</li></ul><p>&nbsp;</p><p>&nbsp;</p><p>b</p>\
+                <p>&nbsp;</p><p>&nbsp;</p><p>&nbsp;</p><p>c</p>";
+    let draft = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(draft.text(), "• a\n\n\nb\n\n\n\nc");
+}
+
+#[test]
+fn cell_formats_follow_typing_and_column_edits() {
+    let mut table = table_of(&[&["ab", "x"]]);
+    let cell = teams_core::Cell::new(0, 0);
+    let mut draft = table.cell_draft(cell);
+    draft.toggle(0..2, MarkKind::Bold);
+    table.set_cell_draft(cell, &draft);
+    table.set_cell(cell, "zab");
+    table.apply(teams_core::TableEdit::InsertColumnLeft, cell);
+    assert_eq!(
+        table.cell_marks(teams_core::Cell::new(0, 1)),
+        [Mark {
+            range: 1..3,
+            kind: MarkKind::Bold
+        }]
+    );
+    assert!(table.cell_marks(teams_core::Cell::new(0, 0)).is_empty());
+    table.set_cell(teams_core::Cell::new(0, 1), "z");
+    assert_eq!(table, table_of(&[&["", "z", "x"]]));
 }
 
 #[test]

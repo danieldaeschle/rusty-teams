@@ -17,7 +17,23 @@ use crate::runtime;
 use gpui_kit::component::input::InlineToken;
 use std::ops::Range;
 use std::path::PathBuf;
-use teams_core::{Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, has_markdown};
+use teams_core::{Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, has_paste_format};
+
+#[cfg(not(test))]
+fn clipboard_html() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get().html().ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_CLIPBOARD_HTML: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn clipboard_html() -> Option<String> {
+    TEST_CLIPBOARD_HTML.with(|html| html.borrow().clone())
+}
 
 pub(super) fn image_token(id: u64) -> InlineToken {
     InlineToken::new(format!("{IMAGE_TOKEN_PREFIX}{id}"), OBJECT_MARK.to_string()).block()
@@ -277,9 +293,35 @@ impl Composer {
             self.commit(Some(cursor), window, cx);
             return true;
         }
-        self.pasted_markdown = has_markdown(&text).then_some(text);
-        false
+        self.paste_rich(text, window, cx);
+        true
     }
+
+    /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
+    /// clipboard, then pastes it formatted like Teams does, or the plain text when it has none.
+    fn paste_rich(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let html = cx
+                .background_executor()
+                .spawn(async { clipboard_html() })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                if let Some(pasted) = html.as_deref().and_then(Draft::from_pasted_html) {
+                    let lines = pasted.slice(0..usize::MAX);
+                    let cursor = this.draft.insert_lines(this.selection(cx), &lines);
+                    this.commit(Some(cursor), window, cx);
+                    return;
+                }
+                let text = text.replace("\r\n", "\n");
+                this.pasted_markdown = has_paste_format(&text).then(|| text.clone());
+                this.input
+                    .update(cx, |state, cx| state.replace(text, window, cx));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(super) fn finish_reading(
         &mut self,
         id: u64,

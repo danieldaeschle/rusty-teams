@@ -1557,7 +1557,7 @@ two https://c.d"
             typist.cx.update(|cx| {
                 let composer = composer.read(cx);
                 let caret = composer.selection(cx);
-                composer.button_state(FormatButton::Bold, &caret, false)
+                composer.button_state(FormatButton::Bold, &caret, None)
             })
         };
         assert_eq!(bold(&mut typist).format, FormatState::On);
@@ -1671,9 +1671,56 @@ two https://c.d"
         assert!(typist.draft().lines()[0].is_table());
         assert_eq!(
             typist.outgoing().html(),
-            "<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>\
-             <tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr>\
+            "<figure class=\"table\"><table class=\"copy-paste-table\"><thead>\
+             <tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr>\
              </tbody></table></figure>"
+        );
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn pasted_html_keeps_its_formatting_like_teams(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(
+                "<meta charset='utf-8'><p><strong>Created</strong></p>\
+                 <ul><li>Agent: <code>AI__MCP__DEV</code></li></ul>\
+                 <table><thead><tr><th>Check</th><th>Result</th></tr></thead>\
+                 <tbody><tr><td>Sync</td><td>Ran <code>SV__X</code></td></tr></tbody></table>"
+                    .to_owned(),
+            )
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                "Created\nAgent: AI__MCP__DEV\nCheck\tResult\nSync\tRan SV__X".to_owned(),
+            ));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert_eq!(
+            typist.outgoing().html(),
+            "<b>Created</b><ul><li>Agent: <code>AI__MCP__DEV</code></li></ul>\
+             <figure class=\"table\"><table class=\"copy-paste-table\"><thead>\
+             <tr><th>Check</th><th>Result</th></tr></thead><tbody>\
+             <tr><td>Sync</td><td>Ran <code>SV__X</code></td></tr>\
+             </tbody></table></figure>"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn format_keys_style_the_text_in_a_table_cell(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 1, 2);
+        typist.type_text("a");
+        typist.press("ctrl-b");
+        typist.type_text("bc");
+        typist.press("tab");
+        typist.type_text("xy");
+        typist.press("shift-left ctrl-i");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>\
+             <tr><td>a<b>bc</b></td><td>x<i>y</i></td></tr></tbody></table></figure>"
         );
     }
 
