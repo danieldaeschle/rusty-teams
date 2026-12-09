@@ -1031,10 +1031,11 @@ impl ConversationView {
         let (newest_cached, started_at) = (sync.newest_cached, sync.started_at);
         match result {
             Ok(Ok(_)) => {
+                self.mark_fetched_new(newest_cached, started_at, cx);
                 if let Some(current) = self.current.as_mut() {
                     current.quiet_retries = 0;
+                    current.replied = false;
                 }
-                self.mark_fetched_new(newest_cached, started_at, cx)
             }
             Ok(Err(error)) if Self::denies_access(&error) => self.fail_access(generation),
             Ok(Err(error)) => self.fail_sync(generation, short_error(&error), cx),
