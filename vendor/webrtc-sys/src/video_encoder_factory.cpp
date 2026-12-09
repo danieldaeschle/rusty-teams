@@ -609,28 +609,52 @@ VideoEncoderFactory::InternalFactory::Create(
   return nullptr;
 }
 
-VideoEncoderFactory::SoftwareFallbackFactory::SoftwareFallbackFactory(
-    InternalFactory* internal_factory)
-    : internal_factory_(internal_factory) {}
-
-std::vector<webrtc::SdpVideoFormat>
-VideoEncoderFactory::SoftwareFallbackFactory::GetSupportedFormats() const {
-  return Factory().GetSupportedFormats();
+bool VideoEncoderFactory::InternalFactory::HasHardwareEncoder(
+    const webrtc::SdpVideoFormat& format) const {
+  const auto stripped_format = StripBackendParameter(format);
+  for (const auto& backend_factory : factories_) {
+    if (backend_factory.backend == VideoEncoderBackend::PreEncoded) {
+      continue;
+    }
+    for (const auto& supported_format :
+         backend_factory.factory->GetSupportedFormats()) {
+      if (supported_format.IsSameCodec(stripped_format)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
-std::unique_ptr<webrtc::VideoEncoder>
-VideoEncoderFactory::SoftwareFallbackFactory::Create(
-    const webrtc::Environment& env,
-    const webrtc::SdpVideoFormat& format) {
-  return internal_factory_->Create(
-      env, WithBackend(StripBackendParameter(format),
-                       VideoEncoderBackend::Software));
-}
+namespace {
+
+// The built-in software encoders and nothing else: unlike a software request
+// to InternalFactory, it never falls through to a hardware backend, and it
+// returns nullptr for a codec without a software encoder (H265, or H264 in a
+// build without OpenH264), which leaves the adapter with the primary alone.
+class SoftwareFallbackFactory final : public webrtc::VideoEncoderFactory {
+ public:
+  std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override {
+    return Factory().GetSupportedFormats();
+  }
+
+  std::unique_ptr<webrtc::VideoEncoder> Create(
+      const webrtc::Environment& env,
+      const webrtc::SdpVideoFormat& format) override {
+    auto original_format = webrtc::FuzzyMatchSdpVideoFormat(
+        Factory().GetSupportedFormats(), StripBackendParameter(format));
+    if (!original_format) {
+      return nullptr;
+    }
+    return Factory().Create(env, *original_format);
+  }
+};
+
+}  // namespace
 
 VideoEncoderFactory::VideoEncoderFactory() {
   internal_factory_ = std::make_unique<InternalFactory>();
-  software_fallback_factory_ =
-      std::make_unique<SoftwareFallbackFactory>(internal_factory_.get());
+  software_fallback_factory_ = std::make_unique<SoftwareFallbackFactory>();
 }
 
 std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
@@ -731,12 +755,17 @@ std::unique_ptr<webrtc::VideoEncoder> VideoEncoderFactory::Create(
     // A hardware encoder may refuse one simulcast layer, such as a VAAPI
     // encoder with a 128 pixel minimum and a 160x90 layer. Without a fallback
     // that one layer fails the whole adapter and every layer moves to
-    // software; with it only that layer does. Pre-encoded frames must never
-    // reach a real encoder, so that backend keeps no fallback.
+    // software; with it only that layer does. No fallback where the primary
+    // is software anyway (a software request, or no hardware encoder for the
+    // codec), and none for pre-encoded frames, which must never reach a real
+    // encoder.
+    const auto backend = BackendFromFormat(format);
+    const bool hardware_primary =
+        backend != VideoEncoderBackend::PreEncoded &&
+        backend != VideoEncoderBackend::Software &&
+        internal_factory_->HasHardwareEncoder(format);
     webrtc::VideoEncoderFactory* fallback =
-        BackendFromFormat(format) == VideoEncoderBackend::PreEncoded
-            ? nullptr
-            : software_fallback_factory_.get();
+        hardware_primary ? software_fallback_factory_.get() : nullptr;
     encoder = std::make_unique<webrtc::SimulcastEncoderAdapter>(
         env, internal_factory_.get(), fallback, format);
   }
