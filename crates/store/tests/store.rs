@@ -1192,6 +1192,44 @@ fn sync_does_not_resurrect_a_locally_read_chat() {
 }
 
 #[test]
+fn a_server_read_mark_replaces_the_local_one() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    // Read locally, but the server never got the read mark.
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut listed = chat("chat-1", "Planning", Some(at(5)));
+    listed.last_read_at = Some(at(2));
+    listed.unread = true;
+    listed.read_from_server = true;
+    store.upsert_chats(&[listed]).unwrap();
+
+    let synced = store.chat("chat-1").unwrap().unwrap();
+    assert!(synced.unread);
+    assert_eq!(synced.last_read_at, Some(at(2)));
+}
+
+#[test]
+fn a_listing_without_a_read_mark_keeps_the_local_one() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_chats(&[chat("chat-1", "Planning", Some(at(5)))])
+        .unwrap();
+    store.mark_chat_read("chat-1", at(10)).unwrap();
+
+    let mut listed = chat("chat-1", "Planning", Some(at(5)));
+    listed.last_read_at = None;
+    listed.read_from_server = true;
+    store.upsert_chats(&[listed]).unwrap();
+
+    let kept = store.chat("chat-1").unwrap().unwrap();
+    assert!(!kept.unread);
+    assert_eq!(kept.last_read_at, Some(at(10)));
+}
+
+#[test]
 fn mark_chat_unread_sets_the_flag_and_horizon() {
     let store = Store::open_in_memory().unwrap();
     store

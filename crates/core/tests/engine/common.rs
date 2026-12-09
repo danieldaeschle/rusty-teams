@@ -117,6 +117,7 @@ pub(crate) struct Fake {
     pub(crate) notes_placeholder: Mutex<bool>,
     pub(crate) chats_fail: Mutex<bool>,
     pub(crate) muted_fails: Mutex<bool>,
+    pub(crate) read_horizon_fails: Mutex<bool>,
     pub(crate) link_pages: Mutex<Vec<chatsvc::MessageLinks>>,
     pub(crate) link_page_calls: Mutex<Vec<String>>,
     pub(crate) links_put: Mutex<Vec<(String, String)>>,
@@ -659,6 +660,9 @@ impl Remote for Handle {
     }
 
     async fn set_read_horizon(&self, conversation_id: &str, horizon: &str) -> Result<()> {
+        if *self.read_horizon_fails.lock().unwrap() {
+            return Err(Error::Unsupported("forced failure"));
+        }
         self.record(format!("read horizon {conversation_id} {horizon}"));
         Ok(())
     }

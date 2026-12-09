@@ -34,6 +34,7 @@ pub(crate) fn notes_chat_record(
         last_message_at,
         last_read_at,
         unread: state.read.is_unread(my_user_id),
+        read_from_server: last_read_at.is_some(),
         muted: false,
         members: vec![MemberRecord {
             user_id: Some(my_user_id.to_owned()),
