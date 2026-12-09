@@ -928,15 +928,18 @@ impl AppState {
     /// The demo has no account to fetch images with; Teams emoticon images are public, so the demo
     /// downloads those itself, as the jumbo emoji do, and shows emoji in text as Teams does.
     fn request_demo_emoticons(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
-        if !self.mode.demo_downloads {
-            return;
-        }
         let wanted = self.directory.images_to_request(
             images
                 .into_iter()
                 .map(|image| image.url)
                 .filter(|url| url.starts_with(chatsvc::teams_cdn::EMOTICON_BASE_URL)),
         );
+        if !self.mode.demo_downloads {
+            for url in &wanted {
+                self.directory.mark_image_failed(url);
+            }
+            return;
+        }
         for url in wanted {
             let download = app_base::runtime::spawn(data::download_demo_emoticon(url.clone()));
             cx.spawn(async move |this, cx| {
