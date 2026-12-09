@@ -29,6 +29,7 @@ mod quit;
 mod settings;
 mod sign_out;
 mod views;
+mod window_corners;
 mod window_placement;
 
 pub use state::*;
@@ -338,6 +339,7 @@ fn main() {
         demo_sync: arguments.demo_sync,
         context: account.context,
         needs_email_prompt,
+        demo_downloads: true,
     };
     #[cfg(windows)]
     if arguments.demo {
@@ -453,7 +455,11 @@ fn main() {
     });
 
     let startup_zoom = appearance::load(&store).zoom;
-    let platform = zoom::wrap(gpui_kit::platform::current_platform(false), startup_zoom);
+    let platform = zoom::wrap(
+        gpui_kit::platform::current_platform(false),
+        startup_zoom,
+        ::store::account::scoped(LINUX_APP_ID).into_owned(),
+    );
     let mut application = Application::with_platform(platform);
     if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(HTTP_USER_AGENT) {
         application = application.with_http_client(Arc::new(http_client));
@@ -495,6 +501,14 @@ fn main() {
             if !mode.demo {
                 active_appearance::show_app_icon_on_desktop(cx);
             }
+            // Linux desktops round their windows; the frame here is drawn by the app.
+            #[cfg(target_os = "linux")]
+            cx.set_global(gpui_kit::component::WindowCornerRadius(px(
+                window_corners::window_corner_radius(),
+            )));
+            // Window buttons draw their glyphs at the icon theme's weight, read in the background.
+            #[cfg(target_os = "linux")]
+            gpui_kit::component::preload_window_controls();
             active_locale::install(&store, cx);
             theme::apply(cx);
             #[cfg(target_os = "macos")]

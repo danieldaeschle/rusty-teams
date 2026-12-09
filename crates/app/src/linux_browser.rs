@@ -652,6 +652,14 @@ impl LinuxTransport {
 }
 
 impl session::Transport for LinuxTransport {
+    fn supports_cdp(&self) -> bool {
+        self.inner.supports_cdp()
+    }
+
+    fn supports_cookie_storage(&self) -> bool {
+        self.inner.supports_cookie_storage()
+    }
+
     fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
         Box::pin(async move {
             let mut init_done = self.init_done.clone();

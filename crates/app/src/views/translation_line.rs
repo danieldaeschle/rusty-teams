@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
+use crate::i18n::{tr, tr_with};
 use crate::rows::MessageRow;
 use crate::theme;
 use crate::translation::TranslationLine;
@@ -47,7 +48,7 @@ pub fn translation_line(
             .children(actions.map(|actions| {
                 line_link(
                     link_id("translate"),
-                    "Translate".to_owned(),
+                    tr("translation.translate"),
                     theme::accent_text(),
                     actions.translate.clone(),
                 )
@@ -56,19 +57,19 @@ pub fn translation_line(
                 actions.never.clone().map(|never| {
                     line_link(
                         link_id("never"),
-                        format!("Never translate {language}"),
+                        tr_with("translation.never", &[("language", language.as_str())]),
                         theme::text_muted(),
                         never,
                     )
                 })
             })),
-        TranslationLine::Working => base.child("Translating..."),
+        TranslationLine::Working => base.child(tr("translation.working")),
         TranslationLine::Failed => {
-            base.child("Couldn't translate.")
+            base.child(tr("translation.failed"))
                 .children(actions.map(|actions| {
                     line_link(
                         link_id("retry"),
-                        "Retry".to_owned(),
+                        tr("common.retry"),
                         theme::accent_text(),
                         actions.translate.clone(),
                     )
@@ -79,14 +80,17 @@ pub fn translation_line(
             showing_original,
         } => {
             let summary = match (language, showing_original) {
-                (_, true) => "Showing original".to_owned(),
-                (Some(language), false) => format!("Translated from {language}"),
-                (None, false) => "Translated".to_owned(),
+                (_, true) => tr("translation.showing_original"),
+                (Some(language), false) => tr_with(
+                    "translation.translated_from",
+                    &[("language", language.as_str())],
+                ),
+                (None, false) => tr("translation.translated"),
             };
             let toggle = if *showing_original {
-                "See translation"
+                tr("translation.see_translation")
             } else {
-                "See original"
+                tr("translation.see_original")
             };
             base.child(
                 h_flex()

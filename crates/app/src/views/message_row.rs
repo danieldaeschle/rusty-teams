@@ -24,13 +24,13 @@ use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, run_chip};
 use crate::card_state::BotIdentity;
 use crate::data::Directory;
+use crate::i18n::tr;
 use crate::importance::importance_label;
 use crate::render::Block;
-use crate::restorable_deletes::{DELETED_TOMBSTONE, UNDO_DELETE_LABEL};
 use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Skeleton, bubble_corners,
 };
-use crate::sidebar_model::DELETED_PREVIEW;
+use crate::sidebar_model::deleted_preview;
 use crate::theme;
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ROW_PADDING};
 
@@ -205,9 +205,9 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
             .text_size(px(13.))
             .child(div().italic().text_color(theme::text_muted()).child(
                 if undo_delete.is_some() {
-                    DELETED_TOMBSTONE
+                    tr("conversation.deleted_tombstone")
                 } else {
-                    DELETED_PREVIEW
+                    deleted_preview()
                 },
             ));
     match undo_delete {
@@ -218,7 +218,7 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
                 .hover(|link| link.underline())
-                .child(UNDO_DELETE_LABEL)
+                .child(tr("conversation.undo_delete"))
                 .on_click(move |_, _, cx| undo(cx)),
         ),
         None => line,

@@ -158,10 +158,15 @@ impl RenderOnce for Sheet {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
 
+        let radii = crate::window_border::window_corner_radii(window, cx);
         let overlay = div()
             .occlude()
             .w(size.width)
             .h(size.height)
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .bg(overlay_color(self.overlay, cx));
 
         let surface = v_flex()
@@ -186,6 +191,25 @@ impl RenderOnce for Sheet {
                 Placement::Right => this.top(top).right_0().bottom_0().border_l_1(),
                 Placement::Bottom => this.bottom_0().left_0().right_0().border_t_1(),
                 Placement::Left => this.top(top).left_0().bottom_0().border_r_1(),
+            })
+            // The surface reaches the window corners on its side, so it rounds them too.
+            .map(|this| {
+                let at_top = top <= px(0.);
+                match self.placement {
+                    Placement::Top => this
+                        .when(at_top, |this| {
+                            this.rounded_tl(radii.top_left).rounded_tr(radii.top_right)
+                        }),
+                    Placement::Right => this
+                        .when(at_top, |this| this.rounded_tr(radii.top_right))
+                        .rounded_br(radii.bottom_right),
+                    Placement::Bottom => this
+                        .rounded_bl(radii.bottom_left)
+                        .rounded_br(radii.bottom_right),
+                    Placement::Left => this
+                        .when(at_top, |this| this.rounded_tl(radii.top_left))
+                        .rounded_bl(radii.bottom_left),
+                }
             })
             .child(
                 // TitleBar

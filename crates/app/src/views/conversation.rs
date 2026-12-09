@@ -210,7 +210,7 @@ struct Current {
     older_blocked: bool,
     quiet_retries: usize,
     fetched: bool,
-    replied: bool,
+    opened_at: DateTime<Utc>,
     first_unread: Option<String>,
     posts_new_after: Option<DateTime<Utc>>,
     sync: SyncProgress,
@@ -1441,10 +1441,11 @@ impl ConversationView {
             Some(TranslationLine::Translated {
                 showing_original: false,
                 ..
-            }) => "See original",
-            Some(TranslationLine::Translated { .. }) => "See translation",
-            _ => "Translate",
-        };
+            }) => tr("translation.see_original"),
+            Some(TranslationLine::Translated { .. }) => tr("translation.see_translation"),
+            _ => tr("translation.translate"),
+        }
+        .into();
         let action = |run: fn(&mut Self, &str, &mut Window, &mut Context<Self>)| -> Action {
             let (view, key) = (view.clone(), key.to_owned());
             Rc::new(move |window, cx| {

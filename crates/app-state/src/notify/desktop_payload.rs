@@ -131,7 +131,7 @@ pub fn message_payload(
     }
     DesktopPayload {
         key: DesktopKey::Message(model.id),
-        replace_key: format!("conversation:{}", model.conversation_id),
+        replace_key: message_replace_key(model),
         summary,
         body,
         actions,
@@ -143,6 +143,29 @@ pub fn message_payload(
             "im.received"
         },
     }
+}
+
+fn message_replace_key(model: &ToastModel) -> String {
+    if model.agent.is_some() {
+        format!("agent:{}", model.id)
+    } else if model.status_change {
+        format!("status:{}", model.id)
+    } else {
+        format!("conversation:{}", model.conversation_id)
+    }
+}
+
+pub fn one_per_replace_key(toasts: &[ToastModel]) -> Vec<&ToastModel> {
+    let mut chosen: Vec<(String, &ToastModel)> = Vec::new();
+    for toast in toasts {
+        let key = message_replace_key(toast);
+        match chosen.iter_mut().find(|(chosen_key, _)| *chosen_key == key) {
+            Some((_, kept)) if !kept.takes_new_messages() => *kept = toast,
+            Some(_) => {}
+            None => chosen.push((key, toast)),
+        }
+    }
+    chosen.into_iter().map(|(_, toast)| toast).collect()
 }
 
 pub fn ring_payload(
@@ -215,7 +238,7 @@ mod tests {
 
     use super::*;
     use crate::notify::rules::{ChatKind, Preview};
-    use crate::notify::stack::{Fade, ReplyState, ToastTimer};
+    use crate::notify::stack::{Curve, Fade, ReplyState, ToastTimer};
 
     fn message_labels() -> MessageLabels {
         MessageLabels {
@@ -265,6 +288,53 @@ mod tests {
             urgent,
             org: None,
         }
+    }
+
+    fn published_ids(toasts: &[ToastModel]) -> Vec<u64> {
+        one_per_replace_key(toasts)
+            .iter()
+            .map(|toast| toast.id)
+            .collect()
+    }
+
+    #[test]
+    fn a_fading_toast_gives_way_to_the_new_toast_of_the_same_chat() {
+        let mut leaving = toast(false, false, Preview::Text("A2".into()));
+        leaving.fade = Fade::new(
+            1.,
+            0.,
+            Instant::now(),
+            std::time::Duration::from_millis(300),
+            Curve::Linear,
+        );
+        let mut other = toast(false, false, Preview::Text("B1".into()));
+        other.id = 8;
+        other.conversation_id = "chat-b".into();
+        let mut newer = toast(false, false, Preview::Text("A3".into()));
+        newer.id = 9;
+        assert_eq!(published_ids(&[leaving, other, newer]), [9, 8]);
+    }
+
+    #[test]
+    fn the_toast_new_messages_bundle_into_stays_published() {
+        let chat = toast(false, false, Preview::Text("A1".into()));
+        let mut status = toast(false, false, Preview::Text("away".into()));
+        status.id = 8;
+        status.status_change = true;
+        let mut later = toast(false, false, Preview::Text("A2".into()));
+        later.id = 9;
+        later.dismissed = true;
+        assert_eq!(published_ids(&[chat, status, later]), [7, 8]);
+    }
+
+    #[test]
+    fn status_changes_without_a_chat_each_get_their_own_notification() {
+        let mut first = toast(false, false, Preview::Text("away".into()));
+        first.status_change = true;
+        first.conversation_id = String::new();
+        let mut second = first.clone();
+        second.id = 8;
+        assert_eq!(published_ids(&[first, second]), [7, 8]);
     }
 
     #[test]

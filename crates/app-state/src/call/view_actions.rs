@@ -6,6 +6,7 @@ use gpui_kit::*;
 use super::bubbles::{BUBBLE_SHOWN, ChatBubble, push_bubble};
 use super::caption_style::{CaptionPosition, CaptionSize};
 use super::fullscreen::{FullscreenState, HINT_SHOWN};
+use super::side_panel::SIDE_PANEL_WIDTH;
 use super::view_settings::{CallLayout, ViewSettings};
 use super::{gallery_page, measured_stage, video_wants};
 use crate::app_state::{AppEvent, AppState};
@@ -67,6 +68,30 @@ impl AppState {
 
     pub fn set_call_caption_position(&mut self, position: CaptionPosition, cx: &mut Context<Self>) {
         self.change_call_view(|view| view.caption_position = position, cx);
+    }
+
+    /// Sets the width of the call side panels while the user drags their
+    /// edge. [`AppState::save_call_side_panel_width`] stores it once the
+    /// drag ends.
+    pub fn set_call_side_panel_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let width = width.round().max(SIDE_PANEL_WIDTH) as u32;
+        if self.call_view.side_panel_width == width {
+            return;
+        }
+        self.call_view.side_panel_width = width;
+        self.call_side_panel_unsaved = true;
+        if let Some(call) = self.call.as_mut() {
+            call.model.view.side_panel_width = width;
+        }
+        cx.notify();
+    }
+
+    /// Stores a dragged side panel width for the next call. Does nothing
+    /// when no drag changed it.
+    pub fn save_call_side_panel_width(&mut self) {
+        if std::mem::take(&mut self.call_side_panel_unsaved) {
+            self.call_view.save(&self.store);
+        }
     }
 
     pub fn toggle_call_chat_bubbles(&mut self, cx: &mut Context<Self>) {

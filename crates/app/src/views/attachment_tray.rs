@@ -299,6 +299,12 @@ impl AttachmentTray {
         self.items.iter().any(|item| !item.kind.is_object())
     }
 
+    pub fn is_reading(&self, id: u64) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.id == id && matches!(item.kind, ItemKind::Reading))
+    }
+
     pub fn image(&self, id: u64) -> Option<PreviewImage> {
         self.items.iter().find_map(|item| match &item.kind {
             ItemKind::Image { image, dimensions } if item.id == id => Some(PreviewImage::Inline {
@@ -837,6 +843,21 @@ pub enum PasteAction {
     Text,
     Files(Vec<PathBuf>),
     Image(Image),
+}
+
+pub fn prepare_fetched_image(
+    bytes: Vec<u8>,
+    destination: Destination,
+) -> Result<LoadedFile, String> {
+    let format = match image::guess_format(&bytes) {
+        Ok(image::ImageFormat::Png) => ImageFormat::Png,
+        Ok(image::ImageFormat::Jpeg) => ImageFormat::Jpeg,
+        Ok(image::ImageFormat::Gif) => ImageFormat::Gif,
+        Ok(image::ImageFormat::WebP) => ImageFormat::Webp,
+        Ok(image::ImageFormat::Bmp) => ImageFormat::Bmp,
+        _ => return Err(format!("Could not read {}.", pasted_image_name())),
+    };
+    prepare_pasted_image(Image::from_bytes(format, bytes), destination)
 }
 
 /// Office and browser copies carry text next to a bitmap; the text is what was meant.

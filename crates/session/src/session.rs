@@ -542,11 +542,12 @@ impl Session {
 
     /// Whether [`Session::persist_msal_key`] can run on this transport.
     pub fn can_persist_msal_key(&self) -> bool {
-        self.transport.supports_cdp()
+        self.transport.supports_cookie_storage()
     }
 
     /// Gives MSAL's session-cookie cache key an expiry so the next start can still read the token
-    /// cache. Works over CDP for WebView2 and for a managed Chrome session.
+    /// cache. Works over CDP for WebView2 and a managed Chrome session, and over BiDi for Firefox
+    /// through the `storage` module.
     pub async fn persist_msal_key(&self) -> Result<bool> {
         if !self.can_persist_msal_key() {
             return Ok(false);

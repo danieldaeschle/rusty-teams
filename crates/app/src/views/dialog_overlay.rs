@@ -7,6 +7,7 @@ use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
 use crate::card_state::TaskDialogState;
 use crate::theme::{self, ElevatedSurface as _};
+use crate::window_corners::WindowCorners as _;
 
 const BACKDROP_OPACITY: f32 = 0.55;
 const PANEL_MARGIN: f32 = 32.;
@@ -19,7 +20,7 @@ const CLOSE_ICON_SIZE: f32 = 16.;
 const MIN_WIDTH: f32 = 360.;
 const CARD_CHROME: f32 = 2. * 12. + 2.;
 
-pub fn render_task_dialog(state: &AppState, cx: &App) -> Option<AnyElement> {
+pub fn render_task_dialog(state: &AppState, window: &Window, cx: &App) -> Option<AnyElement> {
     let dialog = state.task_dialog.as_ref()?;
     Some(
         div()
@@ -34,6 +35,7 @@ pub fn render_task_dialog(state: &AppState, cx: &App) -> Option<AnyElement> {
             .child(
                 div()
                     .id("task-dialog-backdrop")
+                    .window_corners(window, cx)
                     .absolute()
                     .top_0()
                     .left_0()

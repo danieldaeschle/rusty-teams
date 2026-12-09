@@ -309,6 +309,14 @@ app_menu:
   help: "Aide de %{app}"
   collect_support_files: "Collecter les fichiers d'assistance"
   check_for_updates: Rechercher des mises à jour…
+sign_out:
+  title: "Se déconnecter ?"
+  body: "%{app} redémarre et supprime ce compte de cet appareil : la connexion, les conversations en cache, les brouillons et les paramètres de l'application. Vos conversations restent dans Teams."
+  in_call: "Vous êtes toujours en appel. La déconnexion raccroche."
+  demo: "La déconnexion n'est pas disponible en mode démo."
+  custom_session: "La déconnexion n'est pas disponible lorsque l'application s'exécute avec --database ou --endpoint."
+  incomplete: "La déconnexion ne s'est pas terminée. Redémarrez l'application pour réessayer."
+  given_up: "La déconnexion ne s'est pas terminée. Déconnectez-vous à nouveau pour supprimer ce qui reste."
 quit:
   title: "Quitter %{app} ?"
   body: Vous êtes encore en appel. Quitter raccroche.
@@ -683,6 +691,8 @@ shell:
 status_menu:
   guest_org: "%{name} (Invité)"
   view_account: Afficher le compte
+  sign_out: "Se déconnecter"
+  switch_account: "Changer de compte"
   set_status_message: "Définir le message d'état"
   resume_notifications: Reprendre les notifications
   chat_list: Liste des conversations

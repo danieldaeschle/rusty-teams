@@ -19,6 +19,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
 [dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 app-base.workspace = true
 app-call-model.workspace = true
 app-state.workspace = true

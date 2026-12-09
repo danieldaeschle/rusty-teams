@@ -7,6 +7,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::window_corners::WindowCorners as _;
+
 use gpui_kit::component::tooltip::Tooltip;
 
 use super::widgets::icon;
@@ -203,10 +205,12 @@ pub fn popped_placeholder(app: &Entity<AppState>) -> AnyElement {
         .into_any_element()
 }
 
+/// `corners` rounds a stage that fills its window (pop-out, fullscreen overlay) like the window.
 pub fn render_stage(
     app: &Entity<AppState>,
     state: &AppState,
     mode: StageMode,
+    corners: Corners<Pixels>,
 ) -> Option<AnyElement> {
     if mode == StageMode::Docked && state.stage_fullscreen() {
         return None;
@@ -240,6 +244,7 @@ pub fn render_stage(
                     .rounded(px(STAGE_RADIUS))
                     .debug_selector(|| "shell/islands/main/call-stage/share-content".into())
             })
+            .when(mode != StageMode::Docked, |stage| stage.corners(corners))
             .map(|stage| {
                 if share_stage.view.is_zoomed() {
                     stage.cursor_grab()
@@ -263,7 +268,9 @@ pub fn render_stage(
                 });
             })
             .on_mouse_move(move |event, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
+                // A drag that crosses the share, such as the side panel
+                // edge, does not pan it.
+                if event.pressed_button == Some(MouseButton::Left) && !cx.has_active_drag() {
                     move_app.update(cx, |state, cx| {
                         state.pan_share_to(position(event.position), cx)
                     });
@@ -309,7 +316,11 @@ pub fn render_stage(
     )
 }
 
-pub fn render_stage_overlay(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
+pub fn render_stage_overlay(
+    app: &Entity<AppState>,
+    state: &AppState,
+    corners: Corners<Pixels>,
+) -> Option<AnyElement> {
     if !state.stage_fullscreen()
         || state
             .call
@@ -318,7 +329,7 @@ pub fn render_stage_overlay(app: &Entity<AppState>, state: &AppState) -> Option<
     {
         return None;
     }
-    let stage = render_stage(app, state, StageMode::Fullscreen)?;
+    let stage = render_stage(app, state, StageMode::Fullscreen, corners)?;
     Some(
         v_flex()
             .id("call-stage-overlay")
@@ -328,6 +339,7 @@ pub fn render_stage_overlay(app: &Entity<AppState>, state: &AppState) -> Option<
             .left_0()
             .size_full()
             .bg(stage_black())
+            .corners(corners)
             .child(stage)
             .into_any_element(),
     )

@@ -73,7 +73,7 @@ impl ConversationView {
             loading_older: false,
             older_blocked: false,
             fetched: false,
-            replied: false,
+            opened_at: Utc::now(),
             quiet_retries: 0,
             first_unread,
             posts_new_after,
@@ -1034,7 +1034,6 @@ impl ConversationView {
                 self.mark_fetched_new(newest_cached, started_at, cx);
                 if let Some(current) = self.current.as_mut() {
                     current.quiet_retries = 0;
-                    current.replied = false;
                 }
             }
             Ok(Err(error)) if Self::denies_access(&error) => self.fail_access(generation),
@@ -1092,10 +1091,14 @@ impl ConversationView {
             return;
         };
         let store = self.app.read(cx).store.clone();
+        let Some(opened_at) = self.current.as_ref().map(|current| current.opened_at) else {
+            return;
+        };
+        let sending = self.pending.iter().any(|row| row.created_at >= opened_at);
         let Some(current) = self.current.as_mut() else {
             return;
         };
-        if current.first_unread.is_some() || current.replied || current.mode != ViewMode::Flat {
+        if current.first_unread.is_some() || sending || current.mode != ViewMode::Flat {
             return;
         }
         let limit = current

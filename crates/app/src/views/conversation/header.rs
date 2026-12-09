@@ -193,7 +193,7 @@ impl ConversationView {
                                 .rounded_full()
                                 .cursor_pointer()
                                 .tooltip(|window, cx| {
-                                    Tooltip::new(PICTURE_TOOLTIP).build(window, cx)
+                                    Tooltip::new(tr(PICTURE_TOOLTIP)).build(window, cx)
                                 })
                                 .on_click(move |_, window, cx| {
                                     open_group_picture_dialog(
@@ -268,16 +268,16 @@ impl ConversationView {
                     .hover(|button| button.bg(theme::row_hover()))
                     .on_click(cx.listener(|this, _, _, cx| this.back_to_threads(cx)))
                     .child(icon(IconName::ChevronLeft, 16., theme::accent_text()))
-                    .child("Back to channel"),
+                    .child(tr("conversation.header.back_to_channel")),
             );
         }
         let channel_note = match current.mode {
             ViewMode::Flat => None,
-            ViewMode::ThreadList => Some("Posts"),
-            ViewMode::Thread(_) => Some("Conversation"),
+            ViewMode::ThreadList => Some(tr("conversation.tab.posts")),
+            ViewMode::Thread(_) => Some(tr("conversation.header.conversation")),
         };
         if let Some(note) = channel_note {
-            subline = note.to_owned();
+            subline = note;
         }
         let call_controls = if self.pinned && !self.popped_out {
             Vec::new()
@@ -287,16 +287,15 @@ impl ConversationView {
         let sync = &current.sync;
         let loading_window = current.window_request.is_some();
         if sync.failed {
-            subline = "Not up to date".to_owned();
+            subline = tr("conversation.header.not_up_to_date");
         } else if loading_window {
-            subline = "Loading message ...".to_owned();
+            subline = tr("conversation.header.loading_message");
         } else if sync.shown_at.is_some() {
             subline = if sync.slow {
-                "Taking longer than usual ..."
+                tr("conversation.header.taking_longer")
             } else {
-                "Loading messages ..."
-            }
-            .to_owned();
+                tr("conversation.header.loading_messages")
+            };
         }
         let inline_tabs = tabs.map(|tabs| h_flex().h_full().flex_1().child(tabs));
         let overflow = self.header_overflows();

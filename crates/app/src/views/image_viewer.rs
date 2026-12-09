@@ -25,6 +25,7 @@ use crate::image_view_math::{
 };
 use crate::theme;
 use crate::views::title_bar::TRAFFIC_LIGHTS_INSET;
+use crate::window_corners::WindowCorners as _;
 
 const HEADER_HEIGHT: f32 = 52.;
 const FOOTER_HEIGHT: f32 = 120.;
@@ -1101,6 +1102,7 @@ impl Render for ImageViewer {
             .left_0()
             .size_full()
             .bg(rgba(BACKDROP))
+            .window_corners(window, cx)
             .occlude()
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_step(1, window, cx)))

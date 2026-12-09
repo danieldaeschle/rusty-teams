@@ -7,6 +7,7 @@ use mcp::MeetingProposal;
 
 use super::proposal_card::{CardAction, age_label, card_button};
 use crate::agent_api::{self, meetings};
+use crate::i18n::tr;
 use crate::theme;
 
 pub const MEETING_PROPOSAL_CARD: &str = "calendar/meeting-proposal";
@@ -98,14 +99,14 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
                 .gap(px(8.))
                 .child(card_button(
                     "meeting-proposal-create",
-                    "Create",
+                    tr("common.create"),
                     theme::accent(),
                     theme::on_accent(),
                     create,
                 ))
                 .child(card_button(
                     "meeting-proposal-discard",
-                    "Discard",
+                    tr("proposal.discard"),
                     theme::surface_raised(),
                     theme::text(),
                     discard,

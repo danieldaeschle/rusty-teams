@@ -24,6 +24,7 @@ use crate::call::week_grid::is_effective_all_day;
 use crate::i18n::{tr, tr_args};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::person_avatar;
+use crate::window_corners::WindowCorners as _;
 
 const CARD_WIDTH: f32 = 440.;
 const CARD_RADIUS: f32 = 10.;
@@ -1336,7 +1337,7 @@ fn icon(name: IconName, color: Hsla) -> Icon {
 }
 
 impl Render for EventPeek {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let card = if self.expanded {
             v_flex()
                 .id("calendar-peek-card")
@@ -1376,6 +1377,7 @@ impl Render for EventPeek {
             .child(
                 div()
                     .id("calendar-peek-backdrop")
+                    .window_corners(window, cx)
                     .absolute()
                     .top_0()
                     .left_0()

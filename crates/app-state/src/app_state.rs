@@ -128,6 +128,8 @@ pub struct Mode {
     /// profile yet. No browser/backend has started; the splash shows an email prompt
     /// instead (`ColdStartEmailPrompt`).
     pub needs_email_prompt: bool,
+    /// The demo downloads the public Teams emoticons; tests leave it off and never touch the network.
+    pub demo_downloads: bool,
 }
 
 impl Mode {
@@ -244,6 +246,8 @@ pub struct AppState {
     /// Call reports a quit may still have to write.
     pub(crate) call_reports: Vec<crate::call::report::PendingReport>,
     pub call_view: crate::call::ViewSettings,
+    /// A dragged side panel width that the store does not have yet.
+    pub(crate) call_side_panel_unsaved: bool,
     pub call_background: crate::call::BackgroundPick,
     pub call_camera: calling::DeviceChoice,
     pub call_input: calling::DeviceChoice,
@@ -440,6 +444,7 @@ impl AppState {
             call_report_dir: crate::call::actions::default_report_directory(),
             call_reports: Vec::new(),
             call_view: crate::call::ViewSettings::default(),
+            call_side_panel_unsaved: false,
             call_background: crate::call::BackgroundPick::None,
             call_camera: calling::DeviceChoice::SystemDefault,
             call_input: calling::DeviceChoice::SystemDefault,
@@ -932,6 +937,12 @@ impl AppState {
                 .map(|image| image.url)
                 .filter(|url| url.starts_with(chatsvc::teams_cdn::EMOTICON_BASE_URL)),
         );
+        if !self.mode.demo_downloads {
+            for url in &wanted {
+                self.directory.mark_image_failed(url);
+            }
+            return;
+        }
         for url in wanted {
             let download = app_base::runtime::spawn(data::download_demo_emoticon(url.clone()));
             cx.spawn(async move |this, cx| {

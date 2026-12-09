@@ -1556,13 +1556,27 @@ async fn a_sent_message_is_cached_with_its_link_preview_at_once() {
     fake.set_chat_messages(numbered(2));
     let engine = chat_engine(&fake, small_pages()).await;
     engine.fetch_newer(CHAT).await.unwrap();
-    let links_json = r#"[{"url":"https://example.com","title":"Example"}]"#.to_owned();
+    let links_json = teams_core::LinkPreview {
+        url: "https://example.com".to_owned(),
+        title: Some("Example".to_owned()),
+        description: Some("An example page".to_owned()),
+        image_url: None,
+        image_width: None,
+        image_height: None,
+    }
+    .links_json();
     let extras = MessageExtras {
         links_json: Some(links_json.clone()),
         ..MessageExtras::default()
     };
     let sent = engine
-        .send_message_with_extras(CHAT, "<p>https://example.com</p>", None, &[], &extras)
+        .send_message_with_extras(
+            CHAT,
+            "<p><a href=\"https://example.com\">https://example.com</a></p>",
+            None,
+            &[],
+            &extras,
+        )
         .await
         .unwrap();
     let cached = engine
@@ -1572,4 +1586,5 @@ async fn a_sent_message_is_cached_with_its_link_preview_at_once() {
         .remove(&sent.message_id)
         .unwrap();
     assert_eq!(cached.links_json, links_json);
+    assert!(teams_core::link_preview(&cached).is_some());
 }

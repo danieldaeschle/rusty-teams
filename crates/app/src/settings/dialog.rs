@@ -21,6 +21,7 @@ use crate::settings_section::SettingsSection;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::scroll_edge::with_top_edge;
 use crate::views::widgets::icon;
+use crate::window_corners::WindowCorners as _;
 
 pub const BODY_SCROLL_DIVIDER: &str = "settings/main/body/divider-scroll";
 const BACKDROP_OPACITY: f32 = 0.55;
@@ -376,6 +377,7 @@ impl Render for SettingsDialog {
             .child(
                 div()
                     .id("settings-backdrop")
+                    .window_corners(window, cx)
                     .absolute()
                     .top_0()
                     .left_0()

@@ -5,7 +5,8 @@
 //! a new key, drop the cache and ask for sign-in again. While the page is signed in, the cookie
 //! gets an expiry instead; the key then sits in the profile next to the cache it protects, which
 //! the profile already holds. The managed Chromium path also does this once more on a graceful
-//! stop as a second chance.
+//! stop as a second chance. A Firefox sign-in browser, driven over WebDriver BiDi, writes the same
+//! expiry through the `storage` module, which the BiDi transport translates from the CDP calls.
 //!
 //! Trade-off: the key moves from a session cookie into the profile's cookie store, encrypted by
 //! the OS keyring (or the browser's fixed key where no keyring is available). The profile already
