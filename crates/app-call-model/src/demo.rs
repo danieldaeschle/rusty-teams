@@ -992,7 +992,7 @@ fn demo_diagnostics() -> CallDiagnostics {
     };
     CallDiagnostics {
         timeline: vec![
-            entry(5, "Trouter connected", "callback socket ready"),
+            entry(5, "Trouter checked", "answered in 0 ms"),
             entry(40, "setLocalDescription", "2 m-line(s) signaled"),
             entry(900, "ICE state", "Connected"),
             entry(950, "PeerConnection state", "Connected"),

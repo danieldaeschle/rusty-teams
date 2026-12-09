@@ -148,6 +148,10 @@ pub(super) async fn prepare(
             Some((notification, attached)),
         ),
         None => {
+            let checked = control
+                .until_hangup(inner.confirm_callback_socket())
+                .await?;
+            timeline.record("Trouter checked", checked);
             let links = inner.callback_links();
             let participant = inner.participant(&uuid::Uuid::new_v4().to_string());
             let callbacks = inner.register_route(&links);
@@ -155,7 +159,10 @@ pub(super) async fn prepare(
         }
     };
     live.route_id = Some(links.call_id().to_owned());
-    timeline.record("Trouter connected", "callback socket ready");
+    // An outgoing call recorded its own check above; a ring proves the socket by arriving on it.
+    if incoming_media.is_some() {
+        timeline.record("Trouter connected", "callback socket ready");
+    }
 
     let thread_id = if matches!(spec, Some(CallSpec::Echo)) {
         let thread_id = control
