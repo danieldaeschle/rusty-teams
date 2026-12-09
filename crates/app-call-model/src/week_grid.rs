@@ -443,8 +443,8 @@ pub struct AllDayBar {
 }
 
 /// Lays the all-day events of one row of days (a week) out as bars: an event listed on
-/// neighbouring days becomes one bar, and each bar takes the lowest free line. Longer bars
-/// are placed first, so they keep the top lines.
+/// neighbouring days becomes one bar, and each bar takes the lowest free line. Bars that
+/// start earlier, and among those the longer ones, take the top lines.
 pub fn all_day_bars(days: &[WeekDay]) -> Vec<AllDayBar> {
     let mut bars = Vec::new();
     for (column, day) in days.iter().enumerate() {
@@ -729,7 +729,32 @@ mod tests {
         };
         assert_eq!(lane_of(0), 0);
         assert_eq!(lane_of(1), 1);
-        assert!(all_day_bars(&row(&[&[], &[]])).is_empty());
+    }
+
+    #[test]
+    fn a_row_without_all_day_events_has_no_bars() {
+        let bars = all_day_bars(&row(&[&[], &[]]));
+        assert!(bars.is_empty());
+        assert_eq!(all_day_lanes(&bars), 0);
+    }
+
+    #[test]
+    fn an_event_from_the_previous_week_starts_at_the_first_column_on_the_top_line() {
+        // 0 continues from last week to Tuesday; 1 starts Monday and lasts all week.
+        let bars = all_day_bars(&row(&[&[1, 0], &[1, 0], &[1], &[1], &[1], &[1], &[1]]));
+        let bar_of = |index| bars.iter().find(|bar| bar.event_index == index).unwrap();
+        assert_eq!((bar_of(1).first, bar_of(1).last, bar_of(1).lane), (0, 6, 0));
+        assert_eq!((bar_of(0).first, bar_of(0).last, bar_of(0).lane), (0, 1, 1));
+    }
+
+    #[test]
+    fn an_event_with_a_gap_in_the_row_is_two_bars() {
+        let bars = all_day_bars(&row(&[&[0], &[], &[0], &[0]]));
+        let spans: Vec<_> = bars
+            .iter()
+            .map(|bar| (bar.first, bar.last, bar.lane))
+            .collect();
+        assert_eq!(spans, [(0, 0, 0), (2, 3, 0)]);
     }
 
     #[test]

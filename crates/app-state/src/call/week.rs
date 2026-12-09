@@ -716,6 +716,8 @@ fn demo_all_day(monday: NaiveDate, offset: FixedOffset) -> Vec<CalendarEvent> {
         end: local_midnight(monday + Duration::days(first + days), offset),
         all_day: true,
         show_as,
+        // Own entries: no Accept or Decline offered on them.
+        response: ResponseType::Organizer,
         ..Default::default()
     };
     vec![

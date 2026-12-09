@@ -293,6 +293,8 @@ pub fn month_grid(
                 .flex_1()
                 .min_h_0()
                 .w_full()
+                // A short window must not let bars paint over the next week.
+                .overflow_hidden()
                 .child(row)
                 .children(shown_bars),
         );
