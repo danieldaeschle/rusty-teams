@@ -297,7 +297,10 @@ fn personal_message_properties(store: &Store, record: &OutboxRecord, outgoing: &
     };
     json!({
         "importance": outgoing.importance.stored(),
-        "links": "[]",
+        "links": outgoing
+            .link_preview
+            .as_ref()
+            .map_or_else(|| "[]".to_owned(), LinkPreview::links_json),
         "mentions": "[]",
         "onbehalfof": null,
         "files": "[]",
