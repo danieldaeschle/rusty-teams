@@ -431,6 +431,66 @@ pub fn hour_label(hour: u32, twelve_hour: bool) -> String {
     }
 }
 
+/// One all-day event drawn as a single bar across the days of a row, as Outlook does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllDayBar {
+    pub event_index: usize,
+    /// First and last column of the row the bar covers.
+    pub first: usize,
+    pub last: usize,
+    /// The line the bar sits on; bars on one line never overlap.
+    pub lane: usize,
+}
+
+/// Lays the all-day events of one row of days (a week) out as bars: an event listed on
+/// neighbouring days becomes one bar, and each bar takes the lowest free line. Longer bars
+/// are placed first, so they keep the top lines.
+pub fn all_day_bars(days: &[WeekDay]) -> Vec<AllDayBar> {
+    let mut bars = Vec::new();
+    for (column, day) in days.iter().enumerate() {
+        for &event_index in &day.all_day {
+            let continues = column > 0 && days[column - 1].all_day.contains(&event_index);
+            if continues {
+                continue;
+            }
+            let last = (column..days.len())
+                .take_while(|&next| days[next].all_day.contains(&event_index))
+                .last()
+                .unwrap_or(column);
+            bars.push(AllDayBar {
+                event_index,
+                first: column,
+                last,
+                lane: 0,
+            });
+        }
+    }
+    bars.sort_by_key(|bar| (bar.first, std::cmp::Reverse(bar.last), bar.event_index));
+    let mut lanes: Vec<Vec<(usize, usize)>> = Vec::new();
+    for bar in &mut bars {
+        let free = |taken: &Vec<(usize, usize)>| {
+            taken
+                .iter()
+                .all(|&(first, last)| last < bar.first || first > bar.last)
+        };
+        let lane = match lanes.iter().position(free) {
+            Some(lane) => lane,
+            None => {
+                lanes.push(Vec::new());
+                lanes.len() - 1
+            }
+        };
+        lanes[lane].push((bar.first, bar.last));
+        bar.lane = lane;
+    }
+    bars
+}
+
+/// How many lines the bars of a row use.
+pub fn all_day_lanes(bars: &[AllDayBar]) -> usize {
+    bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -611,6 +671,65 @@ mod tests {
             (days[1].blocks[0].start_minute, days[1].blocks[0].end_minute),
             (0, 30)
         );
+    }
+
+    fn row(all_day: &[&[usize]]) -> Vec<WeekDay> {
+        let monday = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        all_day
+            .iter()
+            .enumerate()
+            .map(|(column, events)| WeekDay {
+                date: monday + chrono::Duration::days(column as i64),
+                all_day: events.to_vec(),
+                blocks: Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_event_on_neighbouring_days_is_one_bar() {
+        // Holidays from Thursday to the end of the week, as in Outlook's month view.
+        let bars = all_day_bars(&row(&[&[], &[], &[], &[0], &[0], &[0], &[0]]));
+        assert_eq!(
+            bars,
+            [AllDayBar {
+                event_index: 0,
+                first: 3,
+                last: 6,
+                lane: 0
+            }]
+        );
+        assert_eq!(all_day_lanes(&bars), 1);
+    }
+
+    #[test]
+    fn overlapping_bars_take_separate_lines_and_reuse_free_ones() {
+        // 0 spans Thu..Sun; 1 is Friday only; 2 is Monday only.
+        let bars = all_day_bars(&row(&[&[2], &[], &[], &[0], &[0, 1], &[0], &[0]]));
+        let lane_of = |index| {
+            bars.iter()
+                .find(|bar| bar.event_index == index)
+                .unwrap()
+                .lane
+        };
+        assert_eq!(lane_of(0), 0);
+        assert_eq!(lane_of(1), 1);
+        assert_eq!(lane_of(2), 0);
+        assert_eq!(all_day_lanes(&bars), 2);
+    }
+
+    #[test]
+    fn the_longer_bar_keeps_the_top_line_when_two_start_together() {
+        let bars = all_day_bars(&row(&[&[1, 0], &[0], &[0]]));
+        let lane_of = |index| {
+            bars.iter()
+                .find(|bar| bar.event_index == index)
+                .unwrap()
+                .lane
+        };
+        assert_eq!(lane_of(0), 0);
+        assert_eq!(lane_of(1), 1);
+        assert!(all_day_bars(&row(&[&[], &[]])).is_empty());
     }
 
     #[test]
