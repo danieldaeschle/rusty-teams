@@ -1094,8 +1094,7 @@ impl ConversationView {
         let Some(opened_at) = self.current.as_ref().map(|current| current.opened_at) else {
             return;
         };
-        let sending =
-            self.send_in_flight() || self.pending.iter().any(|row| row.created_at >= opened_at);
+        let sending = self.pending.iter().any(|row| row.created_at >= opened_at);
         let Some(current) = self.current.as_mut() else {
             return;
         };
