@@ -833,3 +833,9 @@ text_viewer:
   open_in_browser: Im Browser öffnen
   cant_preview: Für diese Datei gibt es keine Vorschau.
   failed: "Die Datei konnte nicht geladen werden: %{detail}"
+group_picture:
+  change_picture: Bild ändern
+  wrong_type: Wähle ein PNG- oder JPEG-Bild.
+  too_large: Wähle ein Bild unter 4 MB.
+  unreadable: Dieses Bild kann nicht verwendet werden. Wähle ein anderes.
+  in_flight: Das Gruppenbild wird noch geändert. Versuche es gleich noch einmal.
