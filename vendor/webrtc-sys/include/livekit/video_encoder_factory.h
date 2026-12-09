@@ -52,6 +52,21 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
     std::vector<VideoEncoderBackendFactory> factories_;
   };
 
+  // The software encoders of `InternalFactory`, which the simulcast adapter
+  // falls back to per layer when a hardware encoder cannot take that layer.
+  class SoftwareFallbackFactory : public webrtc::VideoEncoderFactory {
+   public:
+    explicit SoftwareFallbackFactory(InternalFactory* internal_factory);
+
+    std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override;
+
+    std::unique_ptr<webrtc::VideoEncoder> Create(
+        const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) override;
+
+   private:
+    InternalFactory* internal_factory_;
+  };
+
  public:
   VideoEncoderFactory();
 
@@ -68,5 +83,6 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
 
  private:
   std::unique_ptr<InternalFactory> internal_factory_;
+  std::unique_ptr<SoftwareFallbackFactory> software_fallback_factory_;
 };
 }  // namespace livekit_ffi

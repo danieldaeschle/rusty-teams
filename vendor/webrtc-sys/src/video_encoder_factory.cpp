@@ -609,8 +609,28 @@ VideoEncoderFactory::InternalFactory::Create(
   return nullptr;
 }
 
+VideoEncoderFactory::SoftwareFallbackFactory::SoftwareFallbackFactory(
+    InternalFactory* internal_factory)
+    : internal_factory_(internal_factory) {}
+
+std::vector<webrtc::SdpVideoFormat>
+VideoEncoderFactory::SoftwareFallbackFactory::GetSupportedFormats() const {
+  return Factory().GetSupportedFormats();
+}
+
+std::unique_ptr<webrtc::VideoEncoder>
+VideoEncoderFactory::SoftwareFallbackFactory::Create(
+    const webrtc::Environment& env,
+    const webrtc::SdpVideoFormat& format) {
+  return internal_factory_->Create(
+      env, WithBackend(StripBackendParameter(format),
+                       VideoEncoderBackend::Software));
+}
+
 VideoEncoderFactory::VideoEncoderFactory() {
   internal_factory_ = std::make_unique<InternalFactory>();
+  software_fallback_factory_ =
+      std::make_unique<SoftwareFallbackFactory>(internal_factory_.get());
 }
 
 std::vector<webrtc::SdpVideoFormat> VideoEncoderFactory::GetSupportedFormats()
@@ -708,8 +728,17 @@ std::unique_ptr<webrtc::VideoEncoder> VideoEncoderFactory::Create(
     const webrtc::SdpVideoFormat& format) {
   std::unique_ptr<webrtc::VideoEncoder> encoder;
   if (format.IsCodecInList(internal_factory_->GetSupportedFormats())) {
+    // A hardware encoder may refuse one simulcast layer, such as a VAAPI
+    // encoder with a 128 pixel minimum and a 160x90 layer. Without a fallback
+    // that one layer fails the whole adapter and every layer moves to
+    // software; with it only that layer does. Pre-encoded frames must never
+    // reach a real encoder, so that backend keeps no fallback.
+    webrtc::VideoEncoderFactory* fallback =
+        BackendFromFormat(format) == VideoEncoderBackend::PreEncoded
+            ? nullptr
+            : software_fallback_factory_.get();
     encoder = std::make_unique<webrtc::SimulcastEncoderAdapter>(
-        env, internal_factory_.get(), nullptr, format);
+        env, internal_factory_.get(), fallback, format);
   }
 
   if (encoder &&
