@@ -70,7 +70,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/commands/com.microsoft.teamspace.inputextension.giphy/execute?version=1.0` | POST | `crates/chatsvc/src/gifs.rs` | GIF search and trending | R | no |
 | `/beta/users/tenants` | GET | `crates/chatsvc/src/tenants.rs` | the account's home and guest tenants for the org switcher (`userType` member or guest); the home tenant id for search, links and Copilot (`crates/core/src/remote.rs`) | R | no - Graph lists only the tenant of the token |
 | `/beta/users/fetchShortProfile?...&includeBots=true` | POST | `crates/chatsvc/src/bot_profiles.rs` | bot names and images | R | no |
-| `/beta/users/useraggregatesettings` | POST | `crates/chatsvc/src/language_settings.rs`, `crates/chatsvc/src/sound_settings.rs` | translation, voice and recording policy settings | R | no |
+| `/beta/users/useraggregatesettings` | POST | `crates/chatsvc/src/language_settings.rs`, `crates/chatsvc/src/sound_settings.rs` | translation, voice and recording policy settings, messaging policy (`allowPriorityMessages`, `allowPasteInternetImage`) | R | no |
 | `/beta/users/languageAccountSettings` | PATCH | `crates/chatsvc/src/language_settings.rs` | translation preferences | W | no |
 | `/beta/usersettings/{mri}/ringtonesettings` | POST | `crates/chatsvc/src/sound_settings.rs` | ringtone | W | no |
 | `/beta/teams/{teamThreadId}/channels` | POST | `crates/chatsvc/src/team_admin.rs` | create standard channel | W | yes - `POST /teams/{id}/channels`, but the Teams web token has no `Channel.Create` |
@@ -148,6 +148,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 |---|---|---|---|---|---|
 | `/info?url={encoded}` | GET | `crates/chatsvc/src/links.rs` | OpenGraph preview | R | no |
 | `/image/Thumbnail?url=...` | GET (binary) | `crates/chatsvc/src/links.rs` (host check `LINK_PROXY_HOST_SUFFIX`, reused by `crates/core/src/external_image.rs`) | preview thumbnail | R | no |
+| `/image/original?url={encoded}` | GET (binary) | `crates/chatsvc/src/links.rs` (`image_proxy_url`), `crates/core/src/images.rs` (`pasted_image`) | image pasted from another site, fetched before upload like Teams web | R | no |
 
 ## Calling
 

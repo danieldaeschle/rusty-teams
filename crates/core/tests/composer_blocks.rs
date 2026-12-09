@@ -1,6 +1,6 @@
 use teams_core::{
     Cell, Draft, DraftLine, LineKind, Mark, MarkKind, RULE_MARK, TABLE_MARK, Table, TableEdit,
-    TypingStyle, html_to_spans,
+    TypingStyle, data_url_image, html_to_spans,
 };
 
 fn typed(draft: &mut Draft, text: &str) {
@@ -326,7 +326,8 @@ fn pasted_html_tables_keep_inline_formats_in_their_cells() {
     let html = "<table><thead><tr><th>Check</th><th>Note</th></tr></thead><tbody><tr>\
                 <td>Agent</td><td>Run <code>AI__MCP</code> <strong>now</strong></td>\
                 </tr></tbody></table>";
-    let draft = Draft::from_pasted_html(html).unwrap();
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    let draft = pasted.draft();
     let table = draft.table(0).unwrap();
     let cell = teams_core::Cell::new(1, 1);
     assert_eq!(table.cell(cell), Some("Run AI__MCP now"));
@@ -344,6 +345,7 @@ fn deleting_the_header_row_leaves_a_body_only_table() {
     let html = "<table><tr><th>A</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table>";
     let mut table = Draft::from_pasted_html(html)
         .unwrap()
+        .draft()
         .table(0)
         .unwrap()
         .clone();
@@ -362,10 +364,80 @@ fn deleting_the_header_row_leaves_a_body_only_table() {
 }
 
 #[test]
+fn pasted_html_images_get_their_place_in_the_draft() {
+    let html = "<p>see <img src=\"https://example.com/a.png\"> <b>here</b></p>\
+                <p><img src=\"data:image/png;base64,AAAA\"></p><p>end</p>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(pasted.images.len(), 2);
+    let mut draft = Draft::plain("xy");
+    let (cursor, images) = draft.insert_pasted(1..1, &pasted);
+    assert_eq!(draft.text(), "xsee  here\n\nendy");
+    assert_eq!(cursor, draft.text().len() - 1);
+    assert_eq!(
+        images,
+        [
+            (5, "https://example.com/a.png".to_owned()),
+            (11, "data:image/png;base64,AAAA".to_owned()),
+        ]
+    );
+    assert_eq!(draft.marks()[0].range, 6..10);
+}
+
+#[test]
+fn pasted_html_with_only_an_image_is_still_a_rich_paste() {
+    let pasted = Draft::from_pasted_html("<img src=\"https://example.com/a.png\">").unwrap();
+    assert_eq!(pasted.images, ["https://example.com/a.png"]);
+}
+
+#[test]
+fn a_paste_leaves_the_draft_text_around_it_alone() {
+    let mut draft = Draft::plain("a \u{FFF8} b ");
+    let end = draft.text().len();
+    let pasted =
+        Draft::from_pasted_html("<p>&#65528;one <img src=\"https://example.com/1.png\"> two</p>")
+            .unwrap();
+    let (_, images) = draft.insert_pasted(end..end, &pasted);
+    assert_eq!(draft.text(), "a \u{FFF8} b one  two");
+    assert_eq!(
+        images,
+        [(
+            "a \u{FFF8} b one ".len(),
+            "https://example.com/1.png".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn pasted_images_that_cannot_be_sent_are_left_out() {
+    let html = "<p><img src=\"/static/icon.png\"><img src=\"blob:https://x/1\">\
+                <img src=\"data:image/svg+xml;base64,AAAA\">\
+                <img src=\"DATA:IMAGE/PNG;BASE64,AAAA\"></p>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(pasted.images, ["DATA:IMAGE/PNG;BASE64,AAAA"]);
+}
+
+#[test]
+fn a_data_url_image_decodes_in_any_valid_form() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let bytes = data_url_image(&format!("data:image/png;base64,{png}")).unwrap();
+    for src in [
+        format!("data:image/png;base64,{}\r\n{}", &png[..40], &png[40..]),
+        format!("data:image/png;charset=utf-8;base64,{png}"),
+        format!("DATA:IMAGE/PNG;BASE64,{png}"),
+        format!("data:image/png;base64,{}", png.trim_end_matches('=')),
+    ] {
+        assert_eq!(data_url_image(&src).as_ref(), Some(&bytes), "{src}");
+    }
+    assert!(data_url_image(&format!("data:text/plain;base64,{png}")).is_none());
+    assert!(data_url_image("data:image/png,raw").is_none());
+}
+
+#[test]
 fn pasted_html_keeps_a_link_the_plain_text_lacks() {
     let url = "https://dev.azure.com/org/project/_git/repo/pullrequest/2469";
     let html = format!("<a href=\"{url}\">Pull Request 2469</a><span>: Fix regex</span>");
-    let draft = Draft::from_pasted_html(&html).unwrap();
+    let pasted = Draft::from_pasted_html(&html).unwrap();
+    let draft = pasted.draft();
     assert_eq!(draft.text(), "Pull Request 2469: Fix regex");
     assert_eq!(
         draft.marks(),
@@ -380,7 +452,8 @@ fn pasted_html_keeps_a_link_the_plain_text_lacks() {
 fn pasted_html_keeps_every_empty_paragraph() {
     let html = "<ul><li>a</li></ul><p>&nbsp;</p><p>&nbsp;</p><p>b</p>\
                 <p>&nbsp;</p><p>&nbsp;</p><p>&nbsp;</p><p>c</p>";
-    let draft = Draft::from_pasted_html(html).unwrap();
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    let draft = pasted.draft();
     assert_eq!(draft.text(), "• a\n\n\nb\n\n\n\nc");
 }
 
@@ -641,7 +714,10 @@ fn code_blocks_send_the_teams_pre_code_shape_and_read_back_line_breaks() {
 fn a_paste_that_ends_in_a_table_leaves_the_caret_below_it() {
     let html =
         "<p>Results</p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>";
-    let lines = Draft::from_pasted_html(html).unwrap().slice(0..usize::MAX);
+    let lines = Draft::from_pasted_html(html)
+        .unwrap()
+        .draft()
+        .slice(0..usize::MAX);
 
     let mut at_end = Draft::plain("Hi ");
     let cursor = at_end.paste_lines(3..3, &lines);
@@ -658,9 +734,9 @@ fn a_paste_that_ends_in_a_table_leaves_the_caret_below_it() {
 #[test]
 fn a_google_docs_paste_is_not_all_bold() {
     let html = "<meta charset=\"utf-8\"><b style=\"font-weight:normal;\" id=\"docs-internal-guid-1234\"><p dir=\"ltr\"><span style=\"font-size:11pt;font-weight:400;\">Plain words and </span><a href=\"https://example.com\"><span style=\"font-size:11pt;font-weight:400;\">a link</span></a></p></b>";
-    let draft = Draft::from_pasted_html(html).unwrap();
+    let pasted = Draft::from_pasted_html(html).unwrap();
     assert_eq!(
-        draft.to_html(),
+        pasted.draft().to_html(),
         "Plain words and <a href=\"https://example.com\">a link</a>"
     );
 }
@@ -671,15 +747,15 @@ fn a_br_filled_paragraph_pastes_as_one_empty_line() {
         "<p><b>a</b></p><p><br></p><p>b</p>",
         "<div><b>a</b></div><div><br></div><div>b</div>",
     ] {
-        let draft = Draft::from_pasted_html(html).unwrap();
-        assert_eq!(draft.text(), "a\n\nb", "{html}");
+        let pasted = Draft::from_pasted_html(html).unwrap();
+        assert_eq!(pasted.draft().text(), "a\n\nb", "{html}");
     }
 }
 
 #[test]
 fn a_trailing_br_in_a_paragraph_adds_no_empty_line() {
-    let draft = Draft::from_pasted_html("<p><b>a</b><br></p><p>b</p>").unwrap();
-    assert_eq!(draft.text(), "a\nb");
+    let pasted = Draft::from_pasted_html("<p><b>a</b><br></p><p>b</p>").unwrap();
+    assert_eq!(pasted.draft().text(), "a\nb");
 }
 
 #[test]
@@ -690,9 +766,15 @@ fn a_br_after_a_quote_code_block_or_table_is_an_empty_line() {
         ("<pre><code>c</code></pre>", "\u{fff9}c"),
         (table, "\u{fffb}"),
     ] {
-        let spaced = Draft::from_pasted_html(&format!("{block}<br>b")).unwrap();
+        let spaced = Draft::from_pasted_html(&format!("{block}<br>b"))
+            .unwrap()
+            .draft()
+            .clone();
         assert_eq!(spaced.text(), format!("{first}\n\nb"), "{block}");
-        let next = Draft::from_pasted_html(&format!("{block}<p>b</p>")).unwrap();
+        let next = Draft::from_pasted_html(&format!("{block}<p>b</p>"))
+            .unwrap()
+            .draft()
+            .clone();
         assert_eq!(next.text(), format!("{first}\nb"), "{block}");
     }
 }
@@ -700,7 +782,7 @@ fn a_br_after_a_quote_code_block_or_table_is_an_empty_line() {
 #[test]
 fn styled_spans_keep_their_formats_like_in_teams() {
     let html = "<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><span style=\"font-weight:700\">bold</span> <span style=\"font-style:italic\">it</span> <span style=\"text-decoration:underline\">u</span> <span style=\"text-decoration:line-through\">s</span> <span style=\"font-weight:400\">plain</span></b>";
-    let draft = Draft::from_pasted_html(html).unwrap();
+    let draft = Draft::from_pasted_html(html).unwrap().draft().clone();
     assert_eq!(
         draft.to_html(),
         "<b>bold</b> <i>it</i> <u>u</u> <s>s</s> plain"
@@ -710,7 +792,7 @@ fn styled_spans_keep_their_formats_like_in_teams() {
 #[test]
 fn every_pasted_header_row_stays_a_header_row() {
     let html = "<table><thead><tr><th>A</th></tr><tr><th>B</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>";
-    let draft = Draft::from_pasted_html(html).unwrap();
+    let draft = Draft::from_pasted_html(html).unwrap().draft().clone();
     assert_eq!(draft.table(0).unwrap().header_rows(), 2);
 }
 
@@ -719,6 +801,7 @@ fn a_row_inserted_above_the_header_row_is_a_header_row() {
     let html = "<table><thead><tr><th>Check</th></tr></thead><tbody><tr><td>Sync</td></tr></tbody></table>";
     let mut table = Draft::from_pasted_html(html)
         .unwrap()
+        .draft()
         .table(0)
         .unwrap()
         .clone();
@@ -750,7 +833,7 @@ fn a_plain_table_saves_like_older_builds_read_it() {
 fn a_table_pasted_at_the_start_of_a_heading_leaves_the_heading_below_it() {
     let mut draft = Draft::from_markdown("# Title");
     let pasted = Draft::from_pasted_html("<table><tr><td>A</td></tr></table>").unwrap();
-    draft.paste_lines(0..0, &pasted.slice(0..usize::MAX));
+    draft.paste_lines(0..0, &pasted.draft().slice(0..usize::MAX));
     assert_eq!(draft.lines().last(), Some(&LineKind::Heading(1)));
     assert!(draft.text().ends_with("Title"));
 }
@@ -791,9 +874,26 @@ fn a_table_of_header_rows_only_sends_no_empty_body() {
 fn an_empty_google_docs_line_pastes_as_one_blank_line() {
     let html = "<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><p><span style=\"font-weight:700\">a</span></p><br /><p><span>b</span></p></b>";
     let pasted = Draft::from_pasted_html(html).unwrap();
-    assert_eq!(pasted.text(), "a\n\nb");
+    assert_eq!(pasted.draft().text(), "a\n\nb");
     let html = "<blockquote>q</blockquote><br><p>b</p>";
-    assert_eq!(Draft::from_pasted_html(html).unwrap().text(), "q\n\nb");
+    assert_eq!(
+        Draft::from_pasted_html(html).unwrap().draft().text(),
+        "q\n\nb"
+    );
     let html = "<p><b>x</b><br><p>b</p></p>";
-    assert_eq!(Draft::from_pasted_html(html).unwrap().text(), "x\nb");
+    assert_eq!(
+        Draft::from_pasted_html(html).unwrap().draft().text(),
+        "x\nb"
+    );
+}
+
+#[test]
+fn pasted_pictures_that_cannot_be_fetched_take_no_attachment_slot() {
+    let html = format!(
+        r#"<p><img src="data:image/png,raw"><img src="https://"><img src="data:text/html;base64,PGI+"><img src=" https://example.com/a.png "><img src="data:image/png;base64,{}"></p>"#,
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    );
+    let pasted = Draft::from_pasted_html(&html).unwrap();
+    assert_eq!(pasted.images.len(), 2, "{:?}", pasted.images);
+    assert_eq!(pasted.images[0], "https://example.com/a.png");
 }

@@ -415,6 +415,8 @@ fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
 struct SpanLines {
     lines: Vec<DraftLine>,
     open: bool,
+    /// The sources of the images kept as an `IMAGE_SLOT` each, `None` when images are dropped.
+    images: Option<Vec<String>>,
 }
 
 impl SpanLines {
@@ -429,6 +431,13 @@ impl SpanLines {
     }
 
     fn append(&mut self, text: &str, kind: &LineKind, marks: &[MarkKind]) {
+        let cleaned;
+        let text = if self.images.is_some() && text.contains(IMAGE_SLOT) {
+            cleaned = text.replace(IMAGE_SLOT, "");
+            cleaned.as_str()
+        } else {
+            text
+        };
         for (index, piece) in text.split('\n').enumerate() {
             if index > 0 || !self.open {
                 self.start_line(kind, None);
@@ -593,6 +602,19 @@ impl SpanLines {
                     ));
                     self.open = false;
                 }
+                Span::Image { hosted_content_url }
+                    if self.images.is_some() && fetchable_image(hosted_content_url) =>
+                {
+                    if !self.open {
+                        self.start_line(kind, None);
+                    }
+                    if let Some(line) = self.lines.last_mut() {
+                        line.content.push(IMAGE_SLOT);
+                    }
+                    self.images
+                        .get_or_insert_default()
+                        .push(hosted_content_url.trim().to_owned());
+                }
                 Span::Image { .. } | Span::Quote { .. } | Span::CustomEmoji { .. } => {}
             }
         }
@@ -614,6 +636,26 @@ impl SpanLines {
     }
 }
 
+fn fetchable_image(src: &str) -> bool {
+    let src = src.trim();
+    let lower = src.to_ascii_lowercase();
+    if let Some(media) = lower.strip_prefix("data:") {
+        let raster = [
+            "image/png",
+            "image/jpeg",
+            "image/jpg",
+            "image/gif",
+            "image/webp",
+            "image/bmp",
+        ]
+        .iter()
+        .any(|kind| media.starts_with(kind));
+        return raster && crate::images::data_url_image(src).is_some();
+    }
+    url::Url::parse(src)
+        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
+}
+
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
         Draft::from_lines(&markdown_lines(text))
@@ -621,16 +663,23 @@ impl Draft {
 
     /// The HTML a browser or Office puts on the clipboard, when it has more than colors: an
     /// editor's colored code (VS Code) is better served by the plain text.
-    pub fn from_pasted_html(html: &str) -> Option<Draft> {
-        let draft = Draft::from_spans(&pasted_html_to_spans(html));
-        let formatted = draft.lines.iter().any(|kind| *kind != LineKind::Text)
+    pub fn from_pasted_html(html: &str) -> Option<PastedHtml> {
+        let mut builder = SpanLines {
+            images: Some(Vec::new()),
+            ..SpanLines::default()
+        };
+        builder.walk(&pasted_html_to_spans(html), &LineKind::Text, &[]);
+        let images = builder.images.take().unwrap_or_default();
+        let draft = Draft::from_lines(&builder.finish());
+        let formatted = !images.is_empty()
+            || draft.lines.iter().any(|kind| *kind != LineKind::Text)
             || draft.marks.iter().any(|mark| {
                 !matches!(
                     mark.kind,
                     MarkKind::Color(_) | MarkKind::Highlight(_) | MarkKind::Size(_)
                 )
             });
-        formatted.then_some(draft)
+        formatted.then_some(PastedHtml { draft, images })
     }
 
     pub(crate) fn inline_lines_html(&self) -> Vec<String> {

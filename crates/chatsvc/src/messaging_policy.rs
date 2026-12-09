@@ -11,6 +11,14 @@ pub fn parse_allow_priority_messages(body: &Value) -> bool {
         .unwrap_or(true)
 }
 
+/// Teams web keeps an image pasted from another site unless
+/// `messagingPolicy.allowPasteInternetImage` is `false`.
+pub fn parse_allow_paste_internet_image(body: &Value) -> bool {
+    body.pointer("/messagingPolicy/value/allowPasteInternetImage")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -27,5 +35,12 @@ mod tests {
         assert!(!parse_allow_priority_messages(&denied));
         assert!(parse_allow_priority_messages(&allowed));
         assert!(parse_allow_priority_messages(&json!({})));
+    }
+
+    #[test]
+    fn internet_images_follow_the_policy_and_default_to_allowed() {
+        let denied = json!({"messagingPolicy": {"value": {"allowPasteInternetImage": false}}});
+        assert!(!parse_allow_paste_internet_image(&denied));
+        assert!(parse_allow_paste_internet_image(&json!({})));
     }
 }

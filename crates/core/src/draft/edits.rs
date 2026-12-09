@@ -172,6 +172,10 @@ impl Draft {
         if let Some(typing) = typing.filter(|typing| typing.at == start) {
             kinds = typing.apply(kinds);
         }
+        // An image takes no text format, like an inline image in the Teams web editor.
+        if !replacement.is_empty() && replacement.chars().all(|c| c == OBJECT_MARK) {
+            kinds.clear();
+        }
         let marker = self.marker_range(self.line_at(start));
         let auto_urls = self.auto_link_urls(&(start..old_end));
         self.splice(start..old_end, &replacement, &kinds);

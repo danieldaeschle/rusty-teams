@@ -13,6 +13,8 @@ pub const OBJECT_MARK: char = '\u{FFFC}';
 pub const RULE_MARK: char = '\u{FFFA}';
 /// The marker of a code block's first line: the composer shows the block's header there.
 pub const CODE_HEADER_MARK: char = '\u{FFF9}';
+/// Where a pasted image goes, until the paste is in the draft.
+pub(crate) const IMAGE_SLOT: char = '\u{FFF8}';
 pub const MAX_INDENT: u8 = 8;
 pub const INDENT_PIXELS: u32 = 40;
 pub const RULE_HTML: &str = "<hr>";
@@ -352,6 +354,29 @@ pub struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Draft::plain("")
+    }
+}
+
+/// Formatted text from the clipboard's HTML and the sources of its images, in order.
+/// [`Draft::insert_pasted`] puts it in a draft and says where each image goes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PastedHtml {
+    pub(crate) draft: Draft,
+    pub images: Vec<String>,
+}
+
+impl PastedHtml {
+    /// Whether it has any text besides its images.
+    pub fn has_text(&self) -> bool {
+        self.draft
+            .text()
+            .chars()
+            .any(|c| c != IMAGE_SLOT && !c.is_whitespace())
+    }
+
+    /// The text, with a placeholder character where each image goes.
+    pub fn draft(&self) -> &Draft {
+        &self.draft
     }
 }
 

@@ -1827,6 +1827,32 @@ two https://c.d"
         );
     }
 
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn an_image_in_pasted_html_goes_in_at_its_place(cx: &mut TestAppContext) {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let mut typist = typist(cx);
+        typist.type_text("xy");
+        typist.press("left");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><b>see</b> <img src=\"data:image/png;base64,{png}\">!</p>"
+            ))
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("see !".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert_eq!(typist.value(), "xsee \u{FFFC}!y");
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.images.len(), 1);
+        assert_eq!(
+            outgoing.html(),
+            "x<b>see</b> <img src=\"../hostedContents/1/$value\">!y"
+        );
+    }
+
     #[gpui_kit::test]
     fn format_keys_style_the_text_in_a_table_cell(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2318,6 +2344,253 @@ two https://c.d"
             let composer = composer.read(cx);
             assert_eq!(composer.draft.text(), "bold");
             assert!(composer.draft.marks().is_empty());
+        });
+    }
+
+    const ONE_BY_ONE_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn an_image_pasted_after_bold_text_is_not_bold(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><b>bold</b><img src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\">plain</p>"
+            ))
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("boldplain".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert_eq!(
+            typist.outgoing().html(),
+            "<b>bold</b><img src=\"../hostedContents/1/$value\">plain",
+            "image immediately following <b>bold</b> must not be wrapped inside <b>"
+        );
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn an_image_only_paste_while_editing_pastes_its_text(cx: &mut TestAppContext) {
+        use super::super::{EditPreview, Outgoing};
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                let draft = Outgoing {
+                    banner: None,
+                    draft: teams_core::Draft::plain("keep this"),
+                    subject: None,
+                    mentions: Vec::new(),
+                    link_preview: None,
+                    reply: None,
+                    edit: Some(EditPreview {
+                        message_id: "m1".into(),
+                        excerpt: "keep this".into(),
+                        scheduled: None,
+                        post: false,
+                    }),
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    importance: Default::default(),
+                };
+                composer.begin_edit(draft, window, cx);
+            });
+        });
+        typist.press("ctrl-a");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><img alt=\"logo\" src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\"></p>"
+            ))
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("logo".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert_eq!(
+            typist.value(),
+            "logo",
+            "pasting an image-only HTML snippet while editing (where images cannot be added) wiped the selection to {:?} instead of keeping or falling back to plain text",
+            typist.value()
+        );
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let mut html = String::from("<p><b>Header</b>");
+        for i in 0..10 {
+            html.push_str(&format!("<img src=\"/static/icon-{i}.png\">"));
+        }
+        html.push_str(&format!(
+            "<img src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\"></p>"
+        ));
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML
+            .with(|slot| *slot.borrow_mut() = Some(html));
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("Header".to_owned()));
+        typist.press("ctrl-v");
+        crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|slot| slot.borrow_mut().take());
+        let outgoing = typist.outgoing();
+        let composer = typist.composer.clone();
+        let notice = typist
+            .cx
+            .update(|cx| composer.read(cx).tray.notice().map(str::to_owned));
+        assert_eq!(
+            outgoing.images.len(),
+            1,
+            "10 relative unfetchable <img> tags must not consume the 10-attachment limit and drop the real PNG; notice = {notice:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_pasted_before_an_edit_returns_with_the_draft(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use super::super::{EditPreview, Outgoing};
+
+        let (handle, composer) = demo_composer(cx);
+        let edit = Outgoing {
+            banner: None,
+            draft: teams_core::Draft::plain("original message"),
+            subject: None,
+            mentions: Vec::new(),
+            link_preview: None,
+            reply: None,
+            edit: Some(EditPreview {
+                message_id: "m1".into(),
+                excerpt: "original message".into(),
+                scheduled: None,
+                post: false,
+            }),
+            images: Vec::new(),
+            files: Vec::new(),
+            importance: Default::default(),
+        };
+        let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());
+        super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><b>pasted</b><img src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\"></p>"
+            ))
+        });
+        let editing = Rc::new(Cell::new(false));
+        let _observer = cx
+            .update_window(handle, |_, window, cx| {
+                let editing = editing.clone();
+                let observer = cx.observe(&composer, move |composer, cx| {
+                    if !editing.get() && !composer.read(cx).tray.items().is_empty() {
+                        editing.set(true);
+                        let edit = edit.clone();
+                        handle
+                            .update(cx, |_, window, cx| {
+                                composer.update(cx, |composer, cx| {
+                                    composer.begin_edit(edit, window, cx);
+                                });
+                            })
+                            .ok();
+                    }
+                });
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("demo-chat", window, cx);
+                    composer.paste(&item, window, cx);
+                });
+                observer
+            })
+            .unwrap();
+        cx.run_until_parked();
+        super::super::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert!(editing.get());
+        cx.update(|cx| {
+            let composer = composer.read(cx);
+            assert_eq!(composer.input.read(cx).value().as_ref(), "original message");
+            assert!(composer.live_image_ids(cx).is_empty());
+        });
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| composer.cancel_edit(window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let composer = composer.read(cx);
+            assert_eq!(
+                composer.draft.text(),
+                format!("pasted{}", teams_core::OBJECT_MARK)
+            );
+            assert_eq!(composer.live_image_ids(cx).len(), 1);
+        });
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn one_undo_takes_back_a_paste_with_its_pictures(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("hi ");
+        super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><b>hello</b><img src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\"></p>"
+            ))
+        });
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string("hello".to_owned()));
+        typist.press("ctrl-v");
+        super::super::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert_eq!(typist.outgoing().images.len(), 1);
+        typist.press("ctrl-z");
+        assert_eq!(typist.value(), "hi ");
+        typist.press("ctrl-y");
+        assert_eq!(typist.outgoing().images.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_pasted_picture_arriving_keeps_the_format_switched_on(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let (handle, composer) = demo_composer(cx);
+        let item = gpui_kit::ClipboardItem::new_string("hi ".to_owned());
+        super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {
+            *html.borrow_mut() = Some(format!(
+                "<p><img src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\"> hi </p>"
+            ))
+        });
+        let toggled = Rc::new(Cell::new(false));
+        let _observer = cx
+            .update_window(handle, |_, window, cx| {
+                let toggled = toggled.clone();
+                let observer = cx.observe(&composer, move |composer, cx| {
+                    if !toggled.get() && !composer.read(cx).tray.items().is_empty() {
+                        toggled.set(true);
+                        handle
+                            .update(cx, |_, window, cx| {
+                                composer.update(cx, |composer, cx| {
+                                    composer.toggle_mark(teams_core::MarkKind::Bold, window, cx);
+                                });
+                            })
+                            .ok();
+                    }
+                });
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation("demo-chat", window, cx);
+                    composer.paste(&item, window, cx);
+                });
+                observer
+            })
+            .unwrap();
+        cx.run_until_parked();
+        super::super::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
+        assert!(toggled.get());
+        cx.update(|cx| {
+            let composer = composer.read(cx);
+            assert_eq!(composer.live_image_ids(cx).len(), 1);
+            let style = composer.pending_style.as_ref().expect("bold still on");
+            assert_eq!(style.at, composer.input.read(cx).cursor());
         });
     }
 }
