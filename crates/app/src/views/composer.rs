@@ -1004,6 +1004,10 @@ impl Composer {
         cx.notify();
     }
 
+    pub fn reply_target_id(&self) -> Option<&str> {
+        self.reply.as_ref().map(|reply| reply.message_id.as_str())
+    }
+
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.is_none() {
             self.save_draft_now(cx);
@@ -1313,6 +1317,17 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.input.focus_handle(cx).contains_focused(window, cx) || self.cell_has_focus(window, cx)
+    }
+
+    /// Whether the input holds IME marked (not yet committed) text.
+    pub fn is_composing(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.input.update(cx, |state, cx| {
+            state.marked_text_range(window, cx).is_some()
+        })
     }
 
     fn render_emoji_popup(
