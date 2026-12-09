@@ -108,6 +108,7 @@ settings:
     section_google: GOOGLE
     section_caldav: CALDAV
     section_ics: ICS SUBSCRIPTIONS
+    section_people: PEOPLE'S CALENDARS
     section_home: HOME CALENDAR
     section_write: ALSO WRITE TO
     google_title: Google Calendar
@@ -150,6 +151,11 @@ settings:
     ics_hint: Read-only. For holidays or shared calendar links (including Proton share links).
     ics_connected: ICS subscription added
     ics_connect_failed: ICS subscription failed
+    people_title: Add from directory
+    people_hint: Read-only. Shows titles where the person shares them, otherwise free/busy.
+    people_add: Add
+    people_remove: Remove
+    people_no_mail: This person has no email address for a calendar.
     connect_button: Connect Google
     connect_hint: "Opens a browser for sign-in. If Google says the app is not verified, choose Advanced, then continue."
     finish_in_browser: Finish sign-in in your browser.
@@ -618,6 +624,12 @@ calendar:
     next_month_short: Next month
     add_calendar: Add calendar
     my_calendars: My calendars
+    people_calendars: People's calendars
+    person_busy: Busy
+    person_tentative: Tentative
+    person_away: Away
+    person_missing: no schedule returned
+    person_elsewhere: Working elsewhere
     show_all: Show all
     show_fewer: Show fewer
     series: Series

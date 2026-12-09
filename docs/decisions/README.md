@@ -47,5 +47,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0029](0029-sign-out-removes-the-account-on-restart.md) | Sign out removes the account from the device on the next start |
 | [0030](0030-accounts-run-side-by-side.md) | Accounts run side by side, one process per account |
 | [0031](0031-teams-free-path.md) | Separate personal Teams Free path on teams.live.com (#169) |
+| [0025](0025-people-calendars-through-free-busy.md) | People's calendars come from free/busy, the list stays local |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` are proposed. `0027` supersedes `0006`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

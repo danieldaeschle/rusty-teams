@@ -746,7 +746,7 @@ impl EventPeek {
             .gap(px(8.))
             .items_center()
             .children(self.rsvp_menu(cx))
-            .child(self.more_button(cx))
+            .children(self.more_button(cx))
             .child(div().flex_1())
             .children(self.google_action_buttons())
             .children(self.join_chat_buttons(cx))
@@ -996,29 +996,37 @@ impl EventPeek {
     }
 
     /// The overflow menu with Delete.
-    fn more_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn more_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if matches!(
+            self.event.source,
+            CalendarSource::Person | CalendarSource::Ics
+        ) {
+            return None;
+        }
         let peek = cx.entity();
         let delete_state = self.state.clone();
         let delete_key = self.event.object_id.clone();
-        Button::new("calendar-peek-more")
-            .ghost()
-            .icon(IconName::Ellipsis)
-            .dropdown_menu(move |menu, _, _| {
-                let delete_state = delete_state.clone();
-                let delete_key = delete_key.clone();
-                let delete_peek = peek.clone();
-                menu.item(
-                    PopupMenuItem::new(tr("common.delete"))
-                        .icon(IconName::Trash)
-                        .on_click(move |_, _, cx| {
-                            delete_state.update(cx, |state, cx| {
-                                state.delete_calendar_event(&delete_key, cx)
-                            });
-                            delete_peek.update(cx, |peek, cx| peek.close(cx));
-                        }),
-                )
-            })
-            .into_any_element()
+        Some(
+            Button::new("calendar-peek-more")
+                .ghost()
+                .icon(IconName::Ellipsis)
+                .dropdown_menu(move |menu, _, _| {
+                    let delete_state = delete_state.clone();
+                    let delete_key = delete_key.clone();
+                    let delete_peek = peek.clone();
+                    menu.item(
+                        PopupMenuItem::new(tr("common.delete"))
+                            .icon(IconName::Trash)
+                            .on_click(move |_, _, cx| {
+                                delete_state.update(cx, |state, cx| {
+                                    state.delete_calendar_event(&delete_key, cx)
+                                });
+                                delete_peek.update(cx, |peek, cx| peek.close(cx));
+                            }),
+                    )
+                })
+                .into_any_element(),
+        )
     }
 }
 
