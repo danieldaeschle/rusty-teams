@@ -3,16 +3,21 @@
 const VIDEO_VIEW: &str = "/views/video";
 const THUMBNAIL_VIEW: &str = "/views/thumbnail";
 
-/// The thumbnail view of the AMS video clip at `src`.
 pub fn video_thumbnail_url(src: &str) -> Option<String> {
-    let object = src.strip_suffix(VIDEO_VIEW)?;
-    chatsvc::is_ams_image_url(src).then(|| format!("{object}{THUMBNAIL_VIEW}"))
+    swap_view(src, VIDEO_VIEW, THUMBNAIL_VIEW)
 }
 
 /// The clip behind a thumbnail from [`video_thumbnail_url`].
 pub fn thumbnail_video_url(url: &str) -> Option<String> {
-    let object = url.strip_suffix(THUMBNAIL_VIEW)?;
-    chatsvc::is_ams_image_url(url).then(|| format!("{object}{VIDEO_VIEW}"))
+    swap_view(url, THUMBNAIL_VIEW, VIDEO_VIEW)
+}
+
+fn swap_view(url: &str, from: &str, to: &str) -> Option<String> {
+    if url.contains(['?', '#']) {
+        return None;
+    }
+    let object = url.strip_suffix(from)?;
+    chatsvc::is_ams_object_url(url).then(|| format!("{object}{to}"))
 }
 
 #[cfg(test)]
