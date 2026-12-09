@@ -29,7 +29,7 @@ pub fn missed_before_fetch(
     created_at > newest_cached && created_at <= fetch_started_at
 }
 
-/// Where a fetch that ends after the first paint puts the "New" divider: none once the user wrote after the cache.
+/// Where a fetch that ends after the first paint puts the "New" divider: after the user's own newest message.
 pub fn late_divider<'a>(
     messages: impl IntoIterator<Item = (&'a str, DateTime<Utc>, bool)>,
     newest_cached: DateTime<Utc>,
@@ -41,7 +41,8 @@ pub fn late_divider<'a>(
             continue;
         }
         if own {
-            return None;
+            first_missed = None;
+            continue;
         }
         if first_missed.is_none()
             && missed_before_fetch(created_at, newest_cached, fetch_started_at)
