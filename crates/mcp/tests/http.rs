@@ -434,7 +434,7 @@ async fn raw_status(addr: std::net::SocketAddr, host: &str, authorization: Optio
 }
 
 #[tokio::test]
-async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
+async fn lists_all_fifteen_tools_and_marks_reads_read_only() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let tools = client.list_all_tools().await.unwrap();
@@ -787,6 +787,17 @@ async fn get_speaker_activity_follows_who_speaks_in_a_live_meeting() {
     assert_eq!(body["in_call"], false);
     assert!(body["changes"].as_array().unwrap().is_empty());
 
+    harness.hub.open_speakers(LIVE_MEETING_CHAT, 7);
+    let (_, body) = call(
+        &client,
+        "get_speaker_activity",
+        json!({"meeting_chat_id": LIVE_MEETING_CHAT}),
+    )
+    .await;
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["in_call"], true, "a silent meeting is running");
+    assert!(body["changes"].as_array().unwrap().is_empty());
+
     harness
         .hub
         .note_speakers(LIVE_MEETING_CHAT, 7, vec![speaker("8:orgid:a", "Ana")]);
@@ -807,7 +818,8 @@ async fn get_speaker_activity_follows_who_speaks_in_a_live_meeting() {
     assert_eq!(body["changes"][0]["speakers"][0]["display_name"], "Ana");
     assert_eq!(body["changes"][1]["speakers"][1]["mri"], "8:orgid:b");
     assert!(body["changes"][1]["observed_at_unix_ms"].as_i64().unwrap() > 0);
-    let cursor = body["next_cursor"].as_u64().unwrap();
+    assert_eq!(body["call_id"], 7);
+    let cursor = body["cursor"].as_u64().unwrap();
 
     let waiting = {
         let client = harness.client().await;

@@ -652,67 +652,66 @@ impl AgentHub {
         self.lock().captions.remove(conversation_id);
     }
 
-    /// Records who speaks now in the meeting `call_id` of `meeting_chat_id`. A new call in
-    /// the same chat starts a new log.
-    pub fn note_speakers(&self, meeting_chat_id: &str, call_id: u64, speakers: Vec<ActiveSpeaker>) {
-        let now = Utc::now().timestamp_millis();
+    /// Starts the speaker log of the meeting `call_id` in `meeting_chat_id` before anyone
+    /// speaks, so a client sees the call as running. Signaling can move a running meeting to
+    /// another chat id; the log then moves with the call.
+    pub fn open_speakers(&self, meeting_chat_id: &str, call_id: u64) {
         let mut state = self.lock();
-        state.speaker_logs.retain(|_, log| !log.expired(now));
-        if !speakers_allowed(&state.policy, meeting_chat_id) {
-            return;
-        }
-        let seq = state.speaker_seq + 1;
-        let log = state
-            .speaker_logs
-            .entry(meeting_chat_id.to_owned())
-            .or_insert_with(|| SpeakerLog::new(call_id, now));
-        if log.call_id() != call_id {
-            *log = SpeakerLog::new(call_id, now);
-        }
-        if log.record(seq, now, speakers) {
-            state.speaker_seq = seq;
+        if open_speaker_log(&mut state, meeting_chat_id, call_id) {
             drop(state);
             self.speaker_wake.notify_waiters();
         }
     }
 
-    pub fn end_speakers(&self, meeting_chat_id: &str, call_id: u64) {
-        let now = Utc::now().timestamp_millis();
+    pub fn note_speakers(&self, meeting_chat_id: &str, call_id: u64, speakers: Vec<ActiveSpeaker>) {
         let mut state = self.lock();
+        let opened = open_speaker_log(&mut state, meeting_chat_id, call_id);
         let seq = state.speaker_seq + 1;
-        let Some(log) = state
+        let recorded = state
             .speaker_logs
             .get_mut(meeting_chat_id)
-            .filter(|log| log.call_id() == call_id)
-        else {
-            return;
-        };
-        if log.end(seq, now) {
+            .is_some_and(|log| log.record(seq, Utc::now().timestamp_millis(), speakers));
+        if recorded {
             state.speaker_seq = seq;
         }
         drop(state);
-        self.speaker_wake.notify_waiters();
+        if opened || recorded {
+            self.speaker_wake.notify_waiters();
+        }
     }
 
-    /// The speaker changes after `cursor`, or `None` when the chat has no readable speaker log.
+    pub fn end_speakers(&self, call_id: u64) {
+        let mut state = self.lock();
+        let before = state.speaker_logs.len();
+        state.speaker_logs.retain(|_, log| log.call_id() != call_id);
+        let removed = state.speaker_logs.len() != before;
+        drop(state);
+        if removed {
+            self.speaker_wake.notify_waiters();
+        }
+    }
+
+    /// `None` while the user is not in a meeting of this chat or may not read it. A cursor
+    /// from before an app restart is ahead of every change; it reads from the start.
     pub fn speaker_activity(
         &self,
         meeting_chat_id: &str,
         cursor: Option<u64>,
     ) -> Option<SpeakerActivity> {
-        let now = Utc::now().timestamp_millis();
         let state = self.lock();
         if !speakers_allowed(&state.policy, meeting_chat_id) {
             return None;
         }
-        state
-            .speaker_logs
-            .get(meeting_chat_id)
-            .filter(|log| !log.expired(now))
-            .map(|log| log.read(cursor))
+        let log = state.speaker_logs.get(meeting_chat_id)?;
+        let stale = cursor.is_some_and(|cursor| cursor > state.speaker_seq);
+        if stale {
+            let mut activity = log.read(None);
+            activity.missed_changes = true;
+            return Some(activity);
+        }
+        Some(log.read(cursor))
     }
 
-    /// Like `speaker_activity`, but while the call runs it waits up to `timeout` for a change after `cursor`.
     pub async fn wait_speaker_activity(
         &self,
         meeting_chat_id: &str,
@@ -727,7 +726,7 @@ impl AgentHub {
             let activity = self.speaker_activity(meeting_chat_id, cursor);
             let settled = activity
                 .as_ref()
-                .is_none_or(|activity| !activity.changes.is_empty() || !activity.in_call);
+                .is_none_or(|activity| !activity.changes.is_empty());
             if settled || tokio::time::timeout_at(deadline, notified).await.is_err() {
                 return activity;
             }
@@ -939,6 +938,26 @@ impl AgentHub {
 
 fn speakers_allowed(policy: &AgentPolicy, meeting_chat_id: &str) -> bool {
     policy.transcripts && policy.can_read(ConversationKind::Meeting, meeting_chat_id)
+}
+
+/// Returns whether a log was created or moved.
+fn open_speaker_log(state: &mut HubState, meeting_chat_id: &str, call_id: u64) -> bool {
+    if !speakers_allowed(&state.policy, meeting_chat_id) {
+        return false;
+    }
+    if state
+        .speaker_logs
+        .get(meeting_chat_id)
+        .is_some_and(|log| log.call_id() == call_id)
+    {
+        return false;
+    }
+    state.speaker_logs.retain(|_, log| log.call_id() != call_id);
+    state.speaker_logs.insert(
+        meeting_chat_id.to_owned(),
+        SpeakerLog::new(call_id, Utc::now().timestamp_millis()),
+    );
+    true
 }
 
 fn now_millis() -> DateTime<Utc> {
@@ -1288,26 +1307,60 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_meeting_is_running_and_its_end_clears_it() {
+        let (hub, _ui, _store) = hub_with(transcripts_policy());
+        hub.open_speakers("m1", 1);
+        let silent = hub.speaker_activity("m1", None).unwrap();
+        assert_eq!(silent.call_id, 1);
+        assert!(silent.changes.is_empty());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        hub.end_speakers(2);
+        assert!(hub.speaker_activity("m1", None).is_some());
+        hub.end_speakers(1);
+        assert!(hub.speaker_activity("m1", None).is_none());
+    }
+
+    #[test]
     fn a_new_call_in_the_same_chat_starts_a_new_log() {
         let (hub, _ui, _store) = hub_with(transcripts_policy());
         hub.note_speakers("m1", 1, vec![talker("a")]);
-        hub.end_speakers("m1", 1);
-        let ended = hub.speaker_activity("m1", None).unwrap();
-        assert!(!ended.in_call);
-        assert_eq!(speaking_mris(&ended), vec![vec!["a".to_owned()], vec![]]);
+        let first = hub.speaker_activity("m1", None).unwrap();
         hub.note_speakers("m1", 2, vec![talker("b")]);
-        let rejoined = hub.speaker_activity("m1", Some(ended.next_cursor)).unwrap();
-        assert!(rejoined.in_call);
+        let rejoined = hub.speaker_activity("m1", Some(first.cursor)).unwrap();
+        assert_eq!(rejoined.call_id, 2);
         assert_eq!(speaking_mris(&rejoined), [["b"]]);
-        hub.end_speakers("m1", 1);
-        assert!(hub.speaker_activity("m1", None).unwrap().in_call);
+    }
+
+    #[test]
+    fn a_meeting_that_changes_its_chat_id_keeps_one_log() {
+        let (hub, _ui, _store) = hub_with(transcripts_policy());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        hub.note_speakers("m2", 1, vec![talker("b")]);
+        assert!(hub.speaker_activity("m1", None).is_none());
+        assert_eq!(
+            speaking_mris(&hub.speaker_activity("m2", None).unwrap()),
+            [["b"]]
+        );
+        hub.end_speakers(1);
+        assert!(hub.speaker_activity("m2", None).is_none());
+    }
+
+    #[test]
+    fn a_cursor_from_before_a_restart_reads_from_the_start() {
+        let (hub, _ui, _store) = hub_with(transcripts_policy());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        hub.note_speakers("m1", 1, vec![talker("b")]);
+        let activity = hub.speaker_activity("m1", Some(900)).unwrap();
+        assert_eq!(speaking_mris(&activity), [["a"], ["b"]]);
+        assert!(activity.missed_changes);
+        assert_eq!(activity.cursor, 2);
     }
 
     #[tokio::test]
     async fn waiting_returns_the_next_change() {
         let (hub, _ui, _store) = hub_with(transcripts_policy());
         hub.note_speakers("m1", 1, vec![talker("a")]);
-        let cursor = hub.speaker_activity("m1", None).unwrap().next_cursor;
+        let cursor = hub.speaker_activity("m1", None).unwrap().cursor;
         let waiter = {
             let hub = hub.clone();
             tokio::spawn(async move {
@@ -1324,31 +1377,38 @@ mod tests {
     #[tokio::test]
     async fn waiting_without_a_change_times_out_empty() {
         let (hub, _ui, _store) = hub_with(transcripts_policy());
-        hub.note_speakers("m1", 1, vec![talker("a")]);
-        let cursor = hub.speaker_activity("m1", None).unwrap().next_cursor;
+        hub.open_speakers("m1", 1);
         let activity = hub
-            .wait_speaker_activity("m1", Some(cursor), SHORT)
+            .wait_speaker_activity("m1", Some(0), SHORT)
             .await
             .unwrap();
         assert!(activity.changes.is_empty());
-        assert_eq!(activity.next_cursor, cursor);
+        assert_eq!(activity.cursor, 0);
         assert!(hub.wait_speaker_activity("m2", None, SHORT).await.is_none());
     }
 
     #[tokio::test]
-    async fn revoking_during_a_wait_returns_nothing() {
-        let (hub, _ui, _store) = hub_with(transcripts_policy());
-        hub.note_speakers("m1", 1, vec![talker("a")]);
-        let waiter = {
-            let hub = hub.clone();
-            tokio::spawn(async move {
-                hub.wait_speaker_activity("m1", Some(99), Duration::from_secs(5))
-                    .await
-            })
-        };
-        tokio::time::sleep(SHORT).await;
-        hub.set_policy(open_policy());
-        assert!(waiter.await.unwrap().is_none());
+    async fn ending_or_revoking_during_a_wait_returns_nothing() {
+        for revoke in [false, true] {
+            let (hub, _ui, _store) = hub_with(transcripts_policy());
+            hub.open_speakers("m1", 1);
+            let waiter = {
+                let hub = hub.clone();
+                tokio::spawn(async move {
+                    hub.wait_speaker_activity("m1", Some(0), Duration::from_secs(5))
+                        .await
+                })
+            };
+            tokio::time::sleep(SHORT).await;
+            if revoke {
+                hub.set_policy(open_policy());
+            } else {
+                hub.end_speakers(1);
+            }
+            let started = tokio::time::Instant::now();
+            assert!(waiter.await.unwrap().is_none());
+            assert!(started.elapsed() < Duration::from_secs(1));
+        }
     }
 
     #[test]

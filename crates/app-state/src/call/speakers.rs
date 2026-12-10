@@ -1,16 +1,18 @@
 use mcp::ActiveSpeaker;
 
-use super::model::{CallKind, CallModel};
+use super::model::{ActiveCall, CallKind, CallModel};
 
-/// The people speaking in a meeting for local agents, without the user: the
-/// meeting mixer never lists the user, but a roster with two endpoints of the
-/// same account can.
-pub(super) fn meeting_speakers(model: &CallModel, mris: &[String]) -> Option<Vec<ActiveSpeaker>> {
-    if model.kind != CallKind::Meeting {
-        return None;
-    }
-    let speakers = mris
-        .iter()
+/// The chat a meeting's speakers are kept under for local agents. Other calls keep none.
+pub(super) fn speaker_log_chat(call: &ActiveCall) -> Option<&str> {
+    (call.model.kind == CallKind::Meeting)
+        .then(|| call.chat_thread())
+        .flatten()
+}
+
+/// The meeting mixer never lists the user, but a roster with two endpoints of the same
+/// account can, so the user is dropped here.
+pub(super) fn meeting_speakers(model: &CallModel, mris: &[String]) -> Vec<ActiveSpeaker> {
+    mris.iter()
         .filter(|mri| model.own_mri.as_ref() != Some(*mri))
         .map(|mri| ActiveSpeaker {
             mri: mri.clone(),
@@ -21,8 +23,7 @@ pub(super) fn meeting_speakers(model: &CallModel, mris: &[String]) -> Option<Vec
                 .map(|tile| tile.name.clone())
                 .filter(|name| !name.is_empty()),
         })
-        .collect();
-    Some(speakers)
+        .collect()
 }
 
 #[cfg(test)]
@@ -47,8 +48,7 @@ mod tests {
 
     #[test]
     fn speakers_carry_their_tile_names_without_the_user() {
-        let speakers =
-            meeting_speakers(&meeting(), &mris(&["me", "ana", "nameless", "guest"])).unwrap();
+        let speakers = meeting_speakers(&meeting(), &mris(&["me", "ana", "nameless", "guest"]));
         let named: Vec<(&str, Option<&str>)> = speakers
             .iter()
             .map(|speaker| (speaker.mri.as_str(), speaker.display_name.as_deref()))
@@ -64,10 +64,18 @@ mod tests {
     }
 
     #[test]
-    fn only_meetings_report_speakers() {
-        let mut group = meeting();
-        group.kind = CallKind::Group;
-        assert!(meeting_speakers(&group, &mris(&["ana"])).is_none());
-        assert_eq!(meeting_speakers(&meeting(), &[]), Some(Vec::new()));
+    fn only_meetings_keep_speakers() {
+        let (updates, _) = tokio::sync::mpsc::unbounded_channel();
+        let (commands, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut call = ActiveCall::new(
+            1,
+            meeting(),
+            commands,
+            Some("19:meeting".to_owned()),
+            calling::VideoHub::new(updates),
+        );
+        assert_eq!(speaker_log_chat(&call), Some("19:meeting"));
+        call.model.kind = CallKind::Group;
+        assert_eq!(speaker_log_chat(&call), None);
     }
 }

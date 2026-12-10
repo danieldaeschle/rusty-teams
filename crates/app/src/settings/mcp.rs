@@ -929,7 +929,7 @@ impl McpView {
             (
                 "mcp-transcripts",
                 "Meeting transcripts",
-                "Spoken text goes to the agent's provider",
+                "Spoken text and who is speaking go to the agent's provider",
                 theme::amber(),
                 policy.transcripts,
                 |policy| policy.transcripts = !policy.transcripts,

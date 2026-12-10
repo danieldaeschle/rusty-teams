@@ -8,7 +8,9 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ProgressNotificationParam, RequestMetaObject};
+use rmcp::model::{
+    CallToolResult, ContentBlock, ProgressNotificationParam, ProgressToken, RequestMetaObject,
+};
 use rmcp::service::Peer;
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
@@ -929,30 +931,16 @@ impl TeamsTools {
                 .unwrap_or(DEFAULT_WAIT_SECONDS)
                 .clamp(1, MAX_WAIT_SECONDS),
         );
-        let progress_token = meta.get_progress_token();
-        let deadline = tokio::time::Instant::now() + timeout;
+        let mut wait = ProgressWait::new(timeout, &meta, &client, "waiting for events");
         let mut cursor = params.since;
-        let mut elapsed_intervals = 0.0;
-        loop {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let (events, next) = self
-                .hub
-                .wait_events(cursor, remaining.min(PROGRESS_INTERVAL))
-                .await;
-            if !events.is_empty() || remaining <= PROGRESS_INTERVAL {
-                return Ok(render(json!({ "events": events, "next": next })));
+        let (events, next) = loop {
+            let (events, next) = self.hub.wait_events(cursor, wait.next_step()).await;
+            if !events.is_empty() || !wait.keep_waiting().await {
+                break (events, next);
             }
             cursor = Some(next);
-            elapsed_intervals += 1.0;
-            if let Some(token) = progress_token.clone() {
-                let _ = client
-                    .notify_progress(
-                        ProgressNotificationParam::new(token, elapsed_intervals)
-                            .with_message("waiting for events"),
-                    )
-                    .await;
-            }
-        }
+        };
+        Ok(render(json!({ "events": events, "next": next })))
     }
 
     #[tool(
@@ -1085,7 +1073,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Who is speaking in a meeting the user is in through rusty-teams, by meeting_chat_id, without live captions or transcription. Returns {in_call, call_started_at_unix_ms, changes, next_cursor, missed_changes}. Each change is {seq, observed_at_unix_ms, speakers: [{mri, display_name}]} and holds everyone speaking from that time until the next change; an empty speakers list means nobody identified is speaking. The user is never listed. Without cursor every retained change of the current or last call comes back, the last one is the current state; with cursor only later changes, waiting up to timeout_seconds (max 50) while the call runs. missed_changes means older changes were dropped. The log of a finished call stays for 15 minutes."
+        description = "Who is speaking in the meeting the user is in right now through rusty-teams, by meeting_chat_id, without live captions or transcription. Returns {in_call, call_id, call_started_at_unix_ms, changes, cursor, missed_changes}. Each change is {seq, observed_at_unix_ms, speakers: [{mri, display_name}]} and holds everyone speaking from that time until the next change; an empty speakers list means nobody identified is speaking. The user is never listed. Without cursor every retained change of the running call comes back, the last one is the current state; with cursor only later changes, waiting up to timeout_seconds (max 50) while the call runs. missed_changes means changes before the oldest returned one were dropped or the cursor was unknown. The log is cleared when the call ends; a new call_id means a new call in the same chat."
     )]
     async fn get_speaker_activity(
         &self,
@@ -1102,50 +1090,36 @@ impl TeamsTools {
         self.readable_kind(&store, &params.meeting_chat_id)?;
         let timeout =
             Duration::from_secs(params.timeout_seconds.unwrap_or(0).min(MAX_WAIT_SECONDS));
-        let progress_token = meta.get_progress_token();
-        let deadline = tokio::time::Instant::now() + timeout;
-        let mut elapsed_intervals = 0.0;
+        let mut wait = ProgressWait::new(timeout, &meta, &client, "waiting for speakers");
         let activity = loop {
-            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             let activity = self
                 .hub
-                .wait_speaker_activity(
-                    &params.meeting_chat_id,
-                    params.cursor,
-                    remaining.min(PROGRESS_INTERVAL),
-                )
+                .wait_speaker_activity(&params.meeting_chat_id, params.cursor, wait.next_step())
                 .await;
-            let waiting = activity
+            let settled = activity
                 .as_ref()
-                .is_some_and(|activity| activity.in_call && activity.changes.is_empty());
-            if !waiting || remaining <= PROGRESS_INTERVAL {
+                .is_none_or(|activity| !activity.changes.is_empty());
+            if settled || !wait.keep_waiting().await {
                 break activity;
-            }
-            elapsed_intervals += 1.0;
-            if let Some(token) = progress_token.clone() {
-                let _ = client
-                    .notify_progress(
-                        ProgressNotificationParam::new(token, elapsed_intervals)
-                            .with_message("waiting for speakers"),
-                    )
-                    .await;
             }
         };
         let body = match activity {
             Some(activity) => json!({
                 "meeting_chat_id": params.meeting_chat_id,
-                "in_call": activity.in_call,
+                "in_call": true,
+                "call_id": activity.call_id,
                 "call_started_at_unix_ms": activity.call_started_at_unix_ms,
                 "changes": activity.changes,
-                "next_cursor": activity.next_cursor,
+                "cursor": activity.cursor,
                 "missed_changes": activity.missed_changes,
             }),
             None => json!({
                 "meeting_chat_id": params.meeting_chat_id,
                 "in_call": false,
+                "call_id": null,
                 "call_started_at_unix_ms": null,
                 "changes": [],
-                "next_cursor": params.cursor.unwrap_or(0),
+                "cursor": params.cursor.unwrap_or(0),
                 "missed_changes": false,
             }),
         };
@@ -1263,6 +1237,59 @@ Use wait_for_event to follow new messages, reactions to the user's own messages 
 In a session rusty-teams started, use schedule_wakeup to come back later instead of waiting."
 )]
 impl ServerHandler for TeamsTools {}
+
+/// A long wait split into `PROGRESS_INTERVAL` steps, telling the client about the wait
+/// between steps so it does not give up.
+struct ProgressWait<'a> {
+    deadline: tokio::time::Instant,
+    remaining: Duration,
+    progress_token: Option<ProgressToken>,
+    client: &'a Peer<RoleServer>,
+    message: &'static str,
+    elapsed_intervals: f64,
+}
+
+impl<'a> ProgressWait<'a> {
+    fn new(
+        timeout: Duration,
+        meta: &RequestMetaObject,
+        client: &'a Peer<RoleServer>,
+        message: &'static str,
+    ) -> Self {
+        ProgressWait {
+            deadline: tokio::time::Instant::now() + timeout,
+            remaining: timeout,
+            progress_token: meta.get_progress_token(),
+            client,
+            message,
+            elapsed_intervals: 0.0,
+        }
+    }
+
+    fn next_step(&mut self) -> Duration {
+        self.remaining = self
+            .deadline
+            .saturating_duration_since(tokio::time::Instant::now());
+        self.remaining.min(PROGRESS_INTERVAL)
+    }
+
+    async fn keep_waiting(&mut self) -> bool {
+        if self.remaining <= PROGRESS_INTERVAL {
+            return false;
+        }
+        self.elapsed_intervals += 1.0;
+        if let Some(token) = self.progress_token.clone() {
+            let _ = self
+                .client
+                .notify_progress(
+                    ProgressNotificationParam::new(token, self.elapsed_intervals)
+                        .with_message(self.message),
+                )
+                .await;
+        }
+        true
+    }
+}
 
 fn write_state(direct: bool) -> &'static str {
     if direct { "sending" } else { "pending" }

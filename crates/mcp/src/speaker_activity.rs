@@ -1,13 +1,9 @@
 use std::collections::VecDeque;
 
+use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
-use rmcp::schemars;
-
 const CHANGE_CAPACITY: usize = 2000;
-/// How long the speaker log of a finished call stays readable, so a client that
-/// transcribes the end of the meeting after leaving still finds its speakers.
-const ENDED_RETENTION_MS: i64 = 15 * 60 * 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ActiveSpeaker {
@@ -24,10 +20,10 @@ pub struct SpeakerChange {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SpeakerActivity {
-    pub in_call: bool,
+    pub call_id: u64,
     pub call_started_at_unix_ms: i64,
     pub changes: Vec<SpeakerChange>,
-    pub next_cursor: u64,
+    pub cursor: u64,
     pub missed_changes: bool,
 }
 
@@ -35,9 +31,9 @@ pub struct SpeakerActivity {
 pub struct GetSpeakerActivityParams {
     /// Meeting chat id as returned by list_meetings (meeting_chat_id).
     pub meeting_chat_id: String,
-    /// next_cursor from the previous call. Omit it to get every retained change; the last one is the current state.
+    /// cursor from the previous call. Omit it to get every retained change of the call; the last one is the current state.
     pub cursor: Option<u64>,
-    /// Seconds to wait for a change after cursor when there is none yet. Default 0, max 50.
+    /// Seconds to wait for a change after cursor while the call runs. Default 0, max 50.
     pub timeout_seconds: Option<u64>,
 }
 
@@ -47,7 +43,6 @@ pub struct GetSpeakerActivityParams {
 pub(crate) struct SpeakerLog {
     call_id: u64,
     started_at_unix_ms: i64,
-    ended_at_unix_ms: Option<i64>,
     changes: VecDeque<SpeakerChange>,
     evicted: bool,
 }
@@ -57,7 +52,6 @@ impl SpeakerLog {
         SpeakerLog {
             call_id,
             started_at_unix_ms,
-            ended_at_unix_ms: None,
             changes: VecDeque::new(),
             evicted: false,
         }
@@ -67,25 +61,15 @@ impl SpeakerLog {
         self.call_id
     }
 
-    pub(crate) fn expired(&self, now_unix_ms: i64) -> bool {
-        self.ended_at_unix_ms
-            .is_some_and(|ended| now_unix_ms - ended > ENDED_RETENTION_MS)
-    }
-
-    /// Adds a change unless it repeats the current speakers. Returns whether it was added.
     pub(crate) fn record(
         &mut self,
         seq: u64,
         at_unix_ms: i64,
         speakers: Vec<ActiveSpeaker>,
     ) -> bool {
-        if self.ended_at_unix_ms.is_some() {
-            return false;
-        }
         let speakers = normalized(speakers);
-        let current = self.changes.back().map(|change| change.speakers.as_slice());
-        let unchanged = match current {
-            Some(current) => same_people(current, &speakers),
+        let unchanged = match self.changes.back() {
+            Some(current) => same_people(&current.speakers, &speakers),
             None => speakers.is_empty(),
         };
         if unchanged {
@@ -103,16 +87,6 @@ impl SpeakerLog {
         true
     }
 
-    /// Closes the log: whoever was speaking stops at `at_unix_ms`. Returns whether a change was added.
-    pub(crate) fn end(&mut self, seq: u64, at_unix_ms: i64) -> bool {
-        if self.ended_at_unix_ms.is_some() {
-            return false;
-        }
-        let added = self.record(seq, at_unix_ms, Vec::new());
-        self.ended_at_unix_ms = Some(at_unix_ms);
-        added
-    }
-
     pub(crate) fn read(&self, cursor: Option<u64>) -> SpeakerActivity {
         let after = cursor.unwrap_or(0);
         let changes: Vec<SpeakerChange> = self
@@ -121,15 +95,16 @@ impl SpeakerLog {
             .filter(|change| change.seq > after)
             .cloned()
             .collect();
-        let oldest = self.changes.front().map(|change| change.seq);
         let missed_changes = self.evicted
-            && oldest.is_some_and(|oldest| cursor.is_none_or(|cursor| cursor + 1 < oldest));
-        let next_cursor = changes.last().map_or(after, |change| change.seq);
+            && self
+                .changes
+                .front()
+                .is_some_and(|oldest| after.saturating_add(1) < oldest.seq);
         SpeakerActivity {
-            in_call: self.ended_at_unix_ms.is_none(),
+            call_id: self.call_id,
             call_started_at_unix_ms: self.started_at_unix_ms,
+            cursor: changes.last().map_or(after, |change| change.seq),
             changes,
-            next_cursor,
             missed_changes,
         }
     }
@@ -177,8 +152,9 @@ mod tests {
         let read = log.read(None);
         let sets: Vec<Vec<&str>> = read.changes.iter().map(mris).collect();
         assert_eq!(sets, vec![vec!["a"], vec!["a", "b"], vec![]]);
-        assert_eq!(read.next_cursor, 3);
-        assert!(read.in_call && !read.missed_changes);
+        assert_eq!((read.call_id, read.call_started_at_unix_ms), (1, 1000));
+        assert_eq!(read.cursor, 3);
+        assert!(!read.missed_changes);
     }
 
     #[test]
@@ -205,7 +181,7 @@ mod tests {
         );
         let caught_up = log.read(Some(9));
         assert!(caught_up.changes.is_empty());
-        assert_eq!(caught_up.next_cursor, 9);
+        assert_eq!(caught_up.cursor, 9);
     }
 
     #[test]
@@ -219,18 +195,6 @@ mod tests {
         assert!(log.read(None).missed_changes);
         assert!(log.read(Some(2)).missed_changes);
         assert!(!log.read(Some(5)).missed_changes);
-    }
-
-    #[test]
-    fn ending_closes_the_last_speakers_and_stops_recording() {
-        let mut log = SpeakerLog::new(1, 0);
-        log.record(1, 10, vec![speaker("a")]);
-        assert!(log.end(2, 50));
-        assert!(!log.record(3, 60, vec![speaker("b")]));
-        let read = log.read(None);
-        assert!(!read.in_call);
-        assert_eq!(read.changes.last().map(mris), Some(vec![]));
-        assert!(!log.expired(50 + ENDED_RETENTION_MS));
-        assert!(log.expired(51 + ENDED_RETENTION_MS));
+        assert!(!log.read(Some(u64::MAX)).missed_changes);
     }
 }

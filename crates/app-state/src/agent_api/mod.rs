@@ -480,6 +480,12 @@ pub fn note_caption(meeting_chat_id: &str, caption_id: &str, speaker: &str, text
     }
 }
 
+pub fn open_speakers(meeting_chat_id: &str, call_id: u64, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.open_speakers(meeting_chat_id, call_id);
+    }
+}
+
 pub fn note_speakers(
     meeting_chat_id: &str,
     call_id: u64,
@@ -493,9 +499,9 @@ pub fn note_speakers(
     }
 }
 
-pub fn end_speakers(meeting_chat_id: &str, call_id: u64, cx: &App) {
+pub fn end_speakers(call_id: u64, cx: &App) {
     if let Some(api) = handle(cx) {
-        api.read(cx).hub.end_speakers(meeting_chat_id, call_id);
+        api.read(cx).hub.end_speakers(call_id);
     }
 }
 

@@ -28,7 +28,7 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
-use super::speakers::meeting_speakers;
+use super::speakers::{meeting_speakers, speaker_log_chat};
 use super::target::{is_echo_chat, is_organizer, plan_for_chat};
 use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for};
 
@@ -342,6 +342,9 @@ impl AppState {
         conversation_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if let Some(replaced) = self.call.as_ref() {
+            crate::agent_api::end_speakers(replaced.id, cx);
+        }
         self.call_count += 1;
         let call_id = self.call_count;
         self.call_end = None;
@@ -690,11 +693,14 @@ impl AppState {
             };
             crate::agent_api::note_caption(thread, &entry.id, speaker, &entry.text, cx);
         }
-        if let CallUpdate::Speakers(mris) = &update
-            && let Some(thread) = call.chat_thread()
-            && let Some(speakers) = meeting_speakers(&call.model, mris)
-        {
-            crate::agent_api::note_speakers(thread, call.id, speakers, cx);
+        if let Some(thread) = speaker_log_chat(call) {
+            match &update {
+                CallUpdate::Speakers(mris) => {
+                    let speakers = meeting_speakers(&call.model, mris);
+                    crate::agent_api::note_speakers(thread, call.id, speakers, cx);
+                }
+                _ => crate::agent_api::open_speakers(thread, call.id, cx),
+            }
         }
         let sharer_before = call.model.screen_sharer.clone();
         let local_share_before = call.model.local_share_source.is_some();
@@ -773,8 +779,8 @@ impl AppState {
         call.pictures.clear(cx);
         if let Some(thread) = call.chat_thread() {
             crate::agent_api::clear_captions(thread, cx);
-            crate::agent_api::end_speakers(thread, call.id, cx);
         }
+        crate::agent_api::end_speakers(call.id, cx);
         // A drag that was still going when the call ended never saw its
         // mouse-up.
         self.save_call_side_panel_width();
