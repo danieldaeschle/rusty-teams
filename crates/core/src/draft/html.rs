@@ -664,7 +664,9 @@ impl SpanLines {
                     }
                     self.open = false;
                 }
-                Span::Table { header_rows, rows } => {
+                Span::Table {
+                    header_rows, rows, ..
+                } => {
                     let rows = rows
                         .iter()
                         .map(|row| row.iter().map(|cell| cell_content(cell)).collect())

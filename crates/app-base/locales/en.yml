@@ -879,6 +879,8 @@ video_viewer:
   mute: "Mute (M)"
   unmute: "Unmute (M)"
   failed: "Could not play the video: %{detail}"
+  preview: Preview
+  diagram_failed: Diagram could not be rendered
 group_picture:
   change_picture: Change picture
   wrong_type: Choose a PNG or JPEG picture.

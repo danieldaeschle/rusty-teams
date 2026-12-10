@@ -2,22 +2,30 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use app_ui_kit::render::{CODE_ROW_HEIGHT, highlight_styles, render_code_row};
+use app_ui_kit::render::{
+    Block, CODE_ROW_HEIGHT, highlight_styles, layout_blocks, render_blocks, render_code_row,
+};
 use app_ui_kit::spinner::spinner;
 use gpui_kit::base::{AutoScroll, Scrollbar};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::input::{Copy, SelectAll};
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Selectable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
-use teams_core::{FileCard, FileKind, preview_language};
+use teams_core::{
+    FileCard, FileKind, ImageRef, PreviewPart, markdown_preview, preview_image_url,
+    preview_language,
+};
 
 use super::attachments::file_badge;
 use crate::app_state::AppState;
+use crate::backend::Engine;
 use crate::channel_files::DownloadSource;
-use crate::demo::DEMO_FILE_TEXT;
+use crate::demo::{DEMO_FILE_TEXT, DEMO_MARKDOWN_TEXT, demo_markdown_image};
 use crate::i18n::tr;
+use crate::mermaid::{self, DiagramError, Picture};
 use crate::notice::short_error;
 use crate::runtime;
 use crate::theme;
@@ -28,6 +36,12 @@ const TAB_WIDTH: &str = "    ";
 const DIALOG_WIDTH: f32 = 1100.;
 const LIST_PAD_Y: f32 = 8.;
 const BIDI_SHOWN_AS: char = '\u{FFFD}';
+const PREVIEW_PADDING: f32 = 24.;
+const PREVIEW_ROW_GAP: f32 = 8.;
+const PICTURE_RADIUS: f32 = 6.;
+const MAX_PICTURES: usize = 20;
+const MAX_DIAGRAMS: usize = 8;
+const DEMO_IMAGE_PREFIX: &str = "demo:";
 
 /// GPUI reorders text after these (Trojan Source), so they are shown as U+FFFD.
 fn is_bidi_control(c: char) -> bool {
@@ -54,6 +68,96 @@ fn raw_column(raw: &str, column: usize) -> usize {
         shown += width;
     }
     raw.len()
+}
+
+/// Source of the Markdown file as the preview reads it, and how the pictures it points to are found.
+struct PreviewInput {
+    text: String,
+    file_url: String,
+    demo: bool,
+    dark: bool,
+}
+
+impl PreviewInput {
+    /// The URL to fetch for a picture `src`, `None` when this file cannot show it.
+    fn image_url(&self, src: &str) -> Option<String> {
+        if self.demo {
+            return (!src.contains("://")).then(|| format!("{DEMO_IMAGE_PREFIX}{src}"));
+        }
+        preview_image_url(&self.file_url, src)
+    }
+
+    fn picture_urls(&self) -> Vec<String> {
+        let urls = std::cell::RefCell::new(Vec::<String>::new());
+        markdown_preview(&self.text, &|src| {
+            let url = self.image_url(src)?;
+            let mut urls = urls.borrow_mut();
+            if !urls.contains(&url) {
+                urls.push(url.clone());
+            }
+            Some(url)
+        });
+        let mut urls = urls.into_inner();
+        urls.truncate(MAX_PICTURES);
+        urls
+    }
+
+    /// Lays the file out as rows; a picture or diagram that cannot be shown becomes its alt text or an error row.
+    fn items(&self, pictures: &HashMap<String, Picture>) -> Vec<Item> {
+        let mut items = Vec::new();
+        let mut diagrams = 0;
+        let parts = markdown_preview(&self.text, &|src| {
+            self.image_url(src).filter(|url| pictures.contains_key(url))
+        });
+        for part in parts {
+            match part {
+                PreviewPart::Spans(spans) => {
+                    for block in layout_blocks(&spans) {
+                        match block {
+                            Block::Image { url } => {
+                                items.extend(pictures.get(&url).cloned().map(Item::Picture))
+                            }
+                            block => items.push(Item::Block(block)),
+                        }
+                    }
+                }
+                PreviewPart::Mermaid(source) => {
+                    diagrams += 1;
+                    items.push(Item::Diagram(if diagrams > MAX_DIAGRAMS {
+                        Err(DiagramError::Failed)
+                    } else {
+                        mermaid::render(&source, self.dark)
+                    }));
+                }
+            }
+        }
+        items
+    }
+}
+
+fn decode_picture(bytes: &[u8]) -> Option<Picture> {
+    let mut pixels = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = pixels.dimensions();
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(Picture {
+        image: Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])),
+        width: width as f32,
+        height: height as f32,
+    })
+}
+
+enum Item {
+    Block(Block),
+    Picture(Picture),
+    Diagram(Result<Picture, DiagramError>),
+}
+
+enum Preview {
+    Off,
+    Loading,
+    Ready(Vec<Item>),
 }
 
 struct Line {
@@ -143,12 +247,24 @@ struct TextViewer {
     open_url: String,
     focus: FocusHandle,
     _load: Option<Task<()>>,
+    /// A Markdown file, which can also be shown rendered.
+    is_markdown: bool,
+    /// Kept when the source is shown again, so switching back does not rebuild it.
+    preview: Preview,
+    showing_preview: bool,
+    /// The theme the preview's diagrams were drawn for.
+    preview_dark: bool,
+    preview_list: ListState,
+    demo: bool,
+    engine: Option<Arc<Engine>>,
+    preview_abort: Option<tokio::task::AbortHandle>,
+    _preview_task: Option<Task<()>>,
 }
 
 impl Drop for TextViewer {
     /// Closing the dialog does not run `on_close`, so the download stops here.
     fn drop(&mut self) {
-        if let Some(abort) = &self.abort {
+        for abort in self.abort.iter().chain(&self.preview_abort) {
             abort.abort();
         }
     }
@@ -161,6 +277,18 @@ fn append_capped(buffer: &mut Vec<u8>, chunk: &[u8]) -> std::io::Result<()> {
     }
     buffer.extend_from_slice(chunk);
     Ok(())
+}
+
+async fn fetch_picture(engine: &Engine, url: &str) -> Option<Vec<u8>> {
+    let image = ImageRef {
+        id: url.to_owned(),
+        url: url.to_owned(),
+        width: None,
+        height: None,
+        alt: None,
+    };
+    engine.fetch_image(&image).await.ok()?;
+    Some(engine.image(url)?.bytes)
 }
 
 /// Cuts `text` into lines, with the `highlights` that fall inside each, rebased to the line.
@@ -242,6 +370,7 @@ pub fn bind_keys(cx: &mut App) {
 pub const TEXT_VIEWER_HEADER_TAG: &str = "text-viewer/header";
 pub const TEXT_VIEWER_NAME_TAG: &str = "text-viewer/header/name";
 pub const TEXT_VIEWER_CLOSE_TAG: &str = "text-viewer/header/close";
+pub const TEXT_VIEWER_PREVIEW_TAG: &str = "text-viewer/header/preview";
 pub const TEXT_VIEWER_BODY_TAG: &str = "text-viewer/body";
 pub const TEXT_VIEWER_OPEN_TAG: &str = "text-viewer/body/open";
 pub const TEXT_VIEWER_DOWNLOAD_TAG: &str = "text-viewer/body/download";
@@ -257,6 +386,29 @@ pub fn open_text_viewer(
 ) {
     let viewer = cx.new(|cx| TextViewer::new(&app, &card, source, download, cx));
     show(viewer, card.kind, card.name, window, cx);
+}
+
+/// The header button that switches a Markdown file between source and preview.
+struct PreviewToggle {
+    viewer: Entity<TextViewer>,
+}
+
+impl Render for PreviewToggle {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewer = self.viewer.clone();
+        let (ready, active) = {
+            let state = viewer.read(cx);
+            (matches!(state.phase, Phase::Ready(_)), state.previewing())
+        };
+        div().children(ready.then(|| {
+            Button::new("text-viewer-preview")
+                .debug_selector(|| TEXT_VIEWER_PREVIEW_TAG.into())
+                .ghost()
+                .selected(active)
+                .label(tr("text_viewer.preview"))
+                .on_click(move |_, _, cx| viewer.update(cx, |viewer, cx| viewer.toggle_preview(cx)))
+        }))
+    }
 }
 
 /// A viewer already holding `bytes`, in a dialog; returns its list for the scrollbar test.
@@ -280,6 +432,14 @@ fn show(
     cx: &mut App,
 ) {
     let focus = viewer.read(cx).focus.clone();
+    let toggle = viewer.read(cx).is_markdown.then(|| {
+        cx.new(|cx| {
+            cx.observe(&viewer, |_, _, cx| cx.notify()).detach();
+            PreviewToggle {
+                viewer: viewer.clone(),
+            }
+        })
+    });
     window.open_dialog(cx, move |dialog: Dialog, window, _| {
         let viewer = viewer.clone();
         let header = h_flex()
@@ -298,6 +458,7 @@ fn show(
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name.clone()),
             )
+            .children(toggle.clone())
             .child(
                 Button::new("text-viewer-close")
                     .debug_selector(|| TEXT_VIEWER_CLOSE_TAG.into())
@@ -338,7 +499,85 @@ impl TextViewer {
             open_url,
             focus,
             _load: None,
+            is_markdown: false,
+            preview: Preview::Off,
+            showing_preview: false,
+            preview_dark: false,
+            preview_list: ListState::new(0, ListAlignment::Top, px(400.)),
+            demo: false,
+            engine: None,
+            preview_abort: None,
+            _preview_task: None,
         }
+    }
+
+    fn previewing(&self) -> bool {
+        self.showing_preview
+    }
+
+    /// Switches between the source and the rendered Markdown; the render starts on the first
+    /// switch, and again only when the theme changed since.
+    fn toggle_preview(&mut self, cx: &mut Context<Self>) {
+        if self.showing_preview {
+            self.showing_preview = false;
+        } else if let Phase::Ready(lines) = &self.phase {
+            self.showing_preview = true;
+            let dark = app_base::theme::palette().shade.is_dark();
+            if matches!(self.preview, Preview::Off) || dark != self.preview_dark {
+                if let Some(abort) = self.preview_abort.take() {
+                    abort.abort();
+                }
+                let input = PreviewInput {
+                    text: lines
+                        .iter()
+                        .map(|line| line.raw.as_ref().unwrap_or(&line.text).as_ref())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    file_url: self.open_url.clone(),
+                    demo: self.demo,
+                    dark,
+                };
+                self.start_preview(input, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_preview(&mut self, input: PreviewInput, cx: &mut Context<Self>) {
+        self.preview = Preview::Loading;
+        self.preview_dark = input.dark;
+        let input = Arc::new(input);
+        let engine = self.engine.clone();
+        let wanted = input.clone();
+        let (fetched, abort) = runtime::spawn_abortable(async move {
+            let mut pictures = HashMap::new();
+            for url in wanted.picture_urls() {
+                let bytes = if wanted.demo {
+                    Some(demo_markdown_image())
+                } else if let Some(engine) = &engine {
+                    fetch_picture(engine, &url).await
+                } else {
+                    None
+                };
+                if let Some(picture) = bytes.as_deref().and_then(decode_picture) {
+                    pictures.insert(url, picture);
+                }
+            }
+            pictures
+        });
+        self.preview_abort = Some(abort);
+        self._preview_task = Some(cx.spawn(async move |this, cx| {
+            let pictures = fetched.await.unwrap_or_default();
+            let items = cx
+                .background_spawn(async move { input.items(&pictures) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.preview_list.reset(items.len());
+                this.preview = Preview::Ready(items);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     fn new(
@@ -354,12 +593,20 @@ impl TextViewer {
             (state.mode.demo, state.engine.clone())
         };
         let mut viewer = TextViewer::loading(download, card.open_url.clone(), cx.focus_handle());
+        viewer.is_markdown = language == "markdown";
+        viewer.demo = demo;
+        viewer.engine = engine.clone();
         if card.size.is_some_and(|size| size > PREVIEW_MAX_BYTES) {
             viewer.set_phase(Phase::TooLarge);
         } else if demo {
-            // shortcut: every demo file shows this Rust text, Dockerfile.dev too;
-            // key it by file name if demo screenshots need the right text.
-            viewer.set_phase(build(DEMO_FILE_TEXT.as_bytes().to_vec(), language));
+            // shortcut: every demo file shows this Rust text, Dockerfile.dev too, only the
+            // Markdown file has its own; key it by file name if demo screenshots need more.
+            let text = if viewer.is_markdown {
+                DEMO_MARKDOWN_TEXT
+            } else {
+                DEMO_FILE_TEXT
+            };
+            viewer.set_phase(build(text.as_bytes().to_vec(), language));
         } else if let Some(engine) = engine {
             let url = card.open_url.clone();
             let (fetched, abort) = runtime::spawn_abortable(async move {
@@ -553,9 +800,66 @@ impl TextViewer {
     }
 }
 
+/// `shown` at its natural size, shrunk to `available` wide when it is wider; never enlarged.
+fn picture(shown: &Picture, available: f32, id: String) -> AnyElement {
+    let scale = (available / shown.width).min(1.);
+    img(ImageSource::Render(shown.image.clone()))
+        .id(ElementId::Name(id.into()))
+        .flex_none()
+        .w(px(shown.width * scale))
+        .h(px(shown.height * scale))
+        .rounded(px(PICTURE_RADIUS))
+        .into_any_element()
+}
+
+fn diagram_failure(error: &DiagramError) -> AnyElement {
+    let detail = match error {
+        DiagramError::Refused(detail) if !detail.is_empty() => Some(detail.clone()),
+        _ => None,
+    };
+    v_flex()
+        .w_full()
+        .gap(px(4.))
+        .p(px(12.))
+        .rounded(px(6.))
+        .bg(theme::surface_raised())
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(theme::text_soft())
+                .child(tr("text_viewer.diagram_failed")),
+        )
+        .children(detail.map(|detail| {
+            div()
+                .text_size(px(12.))
+                .text_color(theme::text_muted())
+                .child(detail)
+        }))
+        .into_any_element()
+}
+
+fn preview_row(item: &Item, index: usize, available: f32, cx: &App) -> AnyElement {
+    let id = format!("text-viewer-preview-{index}");
+    let content = match item {
+        Item::Block(block) => render_blocks(std::slice::from_ref(block), &id, false, cx),
+        Item::Picture(shown) | Item::Diagram(Ok(shown)) => picture(shown, available, id),
+        Item::Diagram(Err(error)) => diagram_failure(error),
+    };
+    div()
+        .w_full()
+        .px(px(PREVIEW_PADDING))
+        .pb(px(PREVIEW_ROW_GAP))
+        .text_size(px(14.))
+        .text_color(theme::text())
+        .child(content)
+        .into_any_element()
+}
+
 impl Render for TextViewer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewer = cx.entity();
+        let available =
+            f32::from(window.viewport_size().width).min(DIALOG_WIDTH) - 2. * PREVIEW_PADDING - 24.;
         {
             // Only rows painted lately are kept, so this stays small while scrolling a long file.
             let mut layouts = self.layouts.borrow_mut();
@@ -564,6 +868,32 @@ impl Render for TextViewer {
             }
         }
         let body = match &self.phase {
+            Phase::Ready(_) if self.previewing() && matches!(self.preview, Preview::Loading) => {
+                v_flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .child(spinner(24.))
+                    .into_any_element()
+            }
+            Phase::Ready(_) if self.previewing() => div()
+                .relative()
+                .size_full()
+                .child(
+                    list(
+                        self.preview_list.clone(),
+                        cx.processor(move |this, index: usize, _, cx| match &this.preview {
+                            Preview::Ready(items) if index < items.len() => {
+                                preview_row(&items[index], index, available, cx)
+                            }
+                            _ => div().into_any_element(),
+                        }),
+                    )
+                    .size_full()
+                    .py(px(8.)),
+                )
+                .child(Scrollbar::vertical(&self.preview_list))
+                .into_any_element(),
             Phase::Loading => v_flex()
                 .size_full()
                 .items_center()
@@ -682,8 +1012,8 @@ impl Render for TextViewer {
 mod tests {
     // Not `super::*`: the gpui glob there carries gpui's `test` attribute.
     use super::{
-        Line, PREVIEW_MAX_BYTES, Phase, append_capped, build, multi_click_selection, select_all,
-        selected_text, split_lines,
+        Item, Line, PREVIEW_MAX_BYTES, Phase, PreviewInput, append_capped, build,
+        multi_click_selection, select_all, selected_text, split_lines,
     };
 
     #[test]
@@ -811,6 +1141,21 @@ mod tests {
             build(b"fn main() {}".to_vec(), "plaintext"),
             Phase::Ready(_)
         ));
+    }
+
+    #[test]
+    fn the_preview_lists_the_demo_picture_and_keeps_alt_text_for_a_missing_one() {
+        let input = PreviewInput {
+            text: "# T\n\n![alt one](a.png)\n\n![alt two](https://x.example/b.png)\n".to_owned(),
+            file_url: String::new(),
+            demo: true,
+            dark: false,
+        };
+        assert_eq!(input.picture_urls(), ["demo:a.png"]);
+        // Nothing fetched: both pictures turn into their alt text.
+        let items = input.items(&Default::default());
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|item| matches!(item, Item::Block(_))));
     }
 
     #[test]

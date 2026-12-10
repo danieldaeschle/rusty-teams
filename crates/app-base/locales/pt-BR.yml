@@ -844,3 +844,5 @@ text_viewer:
   open_in_browser: Abrir no navegador
   cant_preview: Não é possível visualizar este arquivo.
   failed: "Não foi possível carregar o arquivo: %{detail}"
+  preview: Pré-visualização
+  diagram_failed: Não foi possível renderizar o diagrama

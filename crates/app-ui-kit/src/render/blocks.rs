@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use teams_core::{FontSize, PROFILE_LINK_PREFIX, Span};
+use teams_core::{Align, FontSize, PROFILE_LINK_PREFIX, Span};
 
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
 pub const CODE_PADDING: &str = "\u{2004}";
@@ -265,10 +265,11 @@ pub struct TableCell {
     pub inline: Inline,
     /// Images inside the cell, drawn in the cell by a renderer that knows them.
     pub images: Vec<String>,
+    pub align: Align,
 }
 
 impl TableCell {
-    fn of(spans: &[Span]) -> TableCell {
+    fn of(spans: &[Span], align: Align) -> TableCell {
         let mut images = Vec::new();
         collect_images(spans, &mut images);
         let inline = inline_of(spans);
@@ -277,7 +278,11 @@ impl TableCell {
         } else {
             inline.without(IMAGE_PLACEHOLDER)
         };
-        TableCell { inline, images }
+        TableCell {
+            inline,
+            images,
+            align,
+        }
     }
 }
 
@@ -542,11 +547,21 @@ fn layout_blocks_with(spans: &[Span], split_images: bool, frame_code: bool) -> V
                     });
                 }
             }
-            Span::Table { header_rows, rows } => {
+            Span::Table {
+                header_rows,
+                aligns,
+                rows,
+            } => {
                 flush(&mut current, &mut blocks, frame_code);
                 let rows: Vec<Vec<TableCell>> = rows
                     .iter()
-                    .map(|row| row.iter().map(|cell| TableCell::of(cell)).collect())
+                    .map(|row| {
+                        (row.iter().enumerate())
+                            .map(|(column, cell)| {
+                                TableCell::of(cell, aligns.get(column).copied().unwrap_or_default())
+                            })
+                            .collect()
+                    })
                     .collect();
                 if !rows.is_empty() {
                     blocks.push(Block::Table {
@@ -1201,6 +1216,7 @@ mod tests {
         TableCell {
             inline: Inline::plain(text),
             images: Vec::new(),
+            align: Align::Left,
         }
     }
 
@@ -1211,6 +1227,7 @@ mod tests {
         };
         let blocks = layout_blocks(&[Span::Table {
             header_rows: 0,
+            aligns: vec![],
             rows: vec![vec![vec![image], vec![text("words")]]],
         }]);
         let [Block::Table { rows, .. }] = blocks.as_slice() else {
@@ -1223,6 +1240,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_takes_its_column_alignment() {
+        let blocks = layout_blocks(&[Span::Table {
+            header_rows: 0,
+            aligns: vec![Align::Center],
+            rows: vec![vec![vec![text("a")], vec![text("b")]]],
+        }]);
+        let [Block::Table { rows, .. }] = blocks.as_slice() else {
+            panic!("one table: {blocks:?}");
+        };
+        assert_eq!(
+            (rows[0][0].align, rows[0][1].align),
+            (Align::Center, Align::Left)
+        );
+    }
+
+    #[test]
     fn heading_rule_and_table_are_blocks() {
         let blocks = layout_blocks(&[
             Span::Heading {
@@ -1232,6 +1265,7 @@ mod tests {
             Span::Rule,
             Span::Table {
                 header_rows: 1,
+                aligns: vec![],
                 rows: vec![vec![vec![text("a")], vec![text("b")]]],
             },
         ]);

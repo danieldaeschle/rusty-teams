@@ -879,6 +879,8 @@ video_viewer:
   mute: "Stummschalten (M)"
   unmute: "Stummschaltung aufheben (M)"
   failed: "Das Video konnte nicht wiedergegeben werden: %{detail}"
+  preview: Vorschau
+  diagram_failed: Das Diagramm konnte nicht dargestellt werden
 group_picture:
   change_picture: Bild ändern
   wrong_type: Wähle ein PNG- oder JPEG-Bild.

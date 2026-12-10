@@ -1,0 +1,243 @@
+//! Mermaid diagrams for the Markdown preview.
+//!
+//! mermaid-rs-renderer 0.3.1 can overflow the stack on some input (1jehuang/mermaid-rs-renderer#166),
+//! which no `catch_unwind` stops, so the app renders in a child process of itself and treats any
+//! crash or hang as a failed diagram.
+
+use std::io::{Read, Write};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use gpui_kit::RenderImage;
+use image::{Frame, RgbaImage};
+use mermaid_rs_renderer::{RenderOptions, Theme, render_strict};
+use resvg::{tiny_skia, usvg};
+
+pub const RENDER_FLAG: &str = "--render-mermaid";
+pub const DARK_ARGUMENT: &str = "dark";
+/// The child's exit code for a diagram the renderer refused; its message is on stderr.
+const REFUSED_CODE: i32 = 3;
+const TIMEOUT: Duration = Duration::from_secs(5);
+const POLL: Duration = Duration::from_millis(20);
+const FONT_FAMILY: &str = "Google Sans Flex";
+const FONTS: [&[u8]; 2] = [
+    include_bytes!("../assets/fonts/GoogleSansFlex-Regular.ttf"),
+    include_bytes!("../assets/fonts/GoogleSansFlex-SemiBold.ttf"),
+];
+/// Drawn at twice the size for sharp text on a dense screen.
+const PIXEL_SCALE: f32 = 2.;
+const MAX_EDGE: f32 = 4096.;
+
+/// Why a diagram is not shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiagramError {
+    /// The renderer refused the source; its message says where.
+    Refused(String),
+    /// The renderer crashed, hung or could not start.
+    Failed,
+}
+
+/// A drawn diagram or picture, shown as large as the dialog allows but never larger than it is.
+#[derive(Clone)]
+pub struct Picture {
+    pub image: Arc<RenderImage>,
+    /// The size to draw at, in logical pixels.
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Entry of the child process: Mermaid source on stdin, SVG on stdout.
+pub fn run_child(dark: bool) -> ! {
+    let mut source = String::new();
+    if std::io::stdin().read_to_string(&mut source).is_err() {
+        std::process::exit(1);
+    }
+    match render_strict(&source, options(dark)) {
+        Ok(svg) => {
+            let written = std::io::stdout().write_all(svg.as_bytes());
+            std::process::exit(i32::from(written.is_err()));
+        }
+        Err(error) => {
+            eprint!("{error}");
+            std::process::exit(REFUSED_CODE);
+        }
+    }
+}
+
+fn options(dark: bool) -> RenderOptions {
+    let mut theme = if dark { Theme::dark() } else { Theme::modern() };
+    theme.font_family = FONT_FAMILY.to_owned();
+    RenderOptions {
+        theme,
+        ..RenderOptions::default()
+    }
+}
+
+/// Blocking: starts the child, so call it off the UI thread.
+pub fn render(source: &str, dark: bool) -> Result<Picture, DiagramError> {
+    let svg = render_svg_in_child(source, dark)?;
+    rasterize(&svg).ok_or(DiagramError::Failed)
+}
+
+fn render_svg_in_child(source: &str, dark: bool) -> Result<String, DiagramError> {
+    let executable = std::env::current_exe().map_err(|_| DiagramError::Failed)?;
+    let mut command = Command::new(executable);
+    command
+        .arg(RENDER_FLAG)
+        .args(dark.then_some(DARK_ARGUMENT))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().map_err(|_| DiagramError::Failed)?;
+    let mut stdin = child.stdin.take().ok_or(DiagramError::Failed)?;
+    let (mut stdout, mut stderr) = (
+        child.stdout.take().ok_or(DiagramError::Failed)?,
+        child.stderr.take().ok_or(DiagramError::Failed)?,
+    );
+    let source = source.to_owned();
+    // On their own threads so a child stuck before reading or after writing cannot block the wait below.
+    std::thread::spawn(move || stdin.write_all(source.as_bytes()));
+    let out = std::thread::spawn(move || read_all(&mut stdout));
+    let err = std::thread::spawn(move || read_all(&mut stderr));
+    let deadline = Instant::now() + TIMEOUT;
+    let code = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code(),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    interpret(
+        code,
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    )
+}
+
+fn read_all(reader: &mut impl Read) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let _ = reader.read_to_end(&mut bytes);
+    bytes
+}
+
+/// A normal exit gives the SVG, the refusal code gives the renderer's message, and anything else
+/// (a signal, a crash code, a timeout kill) is a failure.
+fn interpret(code: Option<i32>, stdout: Vec<u8>, stderr: Vec<u8>) -> Result<String, DiagramError> {
+    match code {
+        Some(0) => String::from_utf8(stdout)
+            .ok()
+            .filter(|svg| !svg.is_empty())
+            .ok_or(DiagramError::Failed),
+        Some(REFUSED_CODE) => Err(DiagramError::Refused(
+            String::from_utf8_lossy(&stderr).trim().to_owned(),
+        )),
+        _ => Err(DiagramError::Failed),
+    }
+}
+
+fn svg_options() -> &'static usvg::Options<'static> {
+    static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
+    OPTIONS.get_or_init(|| {
+        let mut fonts = usvg::fontdb::Database::new();
+        for font in FONTS {
+            fonts.load_font_data(font.to_vec());
+        }
+        usvg::Options {
+            font_family: FONT_FAMILY.to_owned(),
+            fontdb: Arc::new(fonts),
+            ..usvg::Options::default()
+        }
+    })
+}
+
+fn rasterize(svg: &str) -> Option<Picture> {
+    let tree = usvg::Tree::from_str(svg, svg_options()).ok()?;
+    let size = tree.size();
+    let (width, height) = (size.width(), size.height());
+    if !(width >= 1. && height >= 1.) {
+        return None;
+    }
+    let scale = PIXEL_SCALE.min(MAX_EDGE / width.max(height));
+    let mut pixmap = tiny_skia::Pixmap::new(
+        (width * scale).ceil() as u32,
+        (height * scale).ceil() as u32,
+    )?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let (pixel_width, pixel_height) = (pixmap.width(), pixmap.height());
+    let mut pixels = pixmap.take();
+    // GPUI wants BGRA, premultiplied: tiny-skia's RGBA is premultiplied already.
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let image = RgbaImage::from_raw(pixel_width, pixel_height, pixels)?;
+    Some(Picture {
+        image: Arc::new(RenderImage::new(vec![Frame::new(image)])),
+        width,
+        height,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_codes_map_to_the_outcome() {
+        assert_eq!(
+            interpret(Some(0), b"<svg/>".to_vec(), vec![]),
+            Ok("<svg/>".to_owned())
+        );
+        assert_eq!(
+            interpret(Some(0), vec![], vec![]),
+            Err(DiagramError::Failed)
+        );
+        assert_eq!(
+            interpret(Some(REFUSED_CODE), vec![], b" bad line 2\n".to_vec()),
+            Err(DiagramError::Refused("bad line 2".to_owned()))
+        );
+        for code in [Some(1), Some(-1073741571), None] {
+            assert_eq!(interpret(code, vec![], vec![]), Err(DiagramError::Failed));
+        }
+    }
+
+    /// Dark pixels exist only if the labels were drawn: the node fill is light and the
+    /// borders and lines are mid grey.
+    fn label_pixels(svg: &str, ink: [u8; 3]) -> usize {
+        let diagram = rasterize(svg).expect("rasterizes");
+        let bytes = diagram.image.as_bytes(0).expect("one frame");
+        bytes
+            .chunks_exact(4)
+            .filter(|pixel| (0..3).all(|channel| pixel[2 - channel].abs_diff(ink[channel]) < 24))
+            .count()
+    }
+
+    #[test]
+    fn flowchart_labels_are_drawn_in_both_themes() {
+        for (dark, ink) in [(false, [0x0f, 0x17, 0x2a]), (true, [0xe0, 0xdf, 0xdf])] {
+            let svg = render_strict("flowchart LR\n  A[Start] --> B[Finish]\n", options(dark))
+                .expect("valid diagram");
+            assert!(label_pixels(&svg, ink) > 50, "dark: {dark}");
+        }
+    }
+
+    #[test]
+    fn a_broken_diagram_is_refused_with_a_message() {
+        let error = render_strict("not a diagram at all", options(false));
+        assert!(error.is_err());
+    }
+}
