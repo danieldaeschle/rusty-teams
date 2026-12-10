@@ -11,19 +11,22 @@ use teams_core::FileKind;
 use super::{ChannelPane, ConversationView};
 use crate::app_state::Selection;
 use crate::channel_files::{SharedContent, SharedItem};
+use crate::chat_members::{MemberRow, member_rows};
 use crate::find_in_chat::FIND_IN_CHANNEL;
 use crate::format;
 use crate::i18n::tr;
 use crate::rows::reply_excerpt;
 use crate::theme;
 use crate::views::attachments::file_badge;
-use crate::views::avatar::person_avatar;
+use crate::views::avatar::{person_avatar, with_presence};
+use crate::views::profile_card::opens_profile;
 use crate::views::scroll_edge::with_top_edge;
 
 pub const CHANNEL_DETAILS_TAG: &str = "shell/islands/main/channel-details";
 pub const CHANNEL_DETAILS_BUTTON: &str = "shell/islands/main/channel-details-button";
 pub const CHANNEL_DETAILS_PINNED_TAG: &str = "shell/islands/main/channel-details/pinned";
 pub const CHANNEL_DETAILS_SHARED_TAG: &str = "shell/islands/main/channel-details/shared";
+pub const CHANNEL_DETAILS_PEOPLE_TAG: &str = "shell/islands/main/channel-details/people";
 const CHANNEL_DETAILS_SCROLL_DIVIDER: &str = "shell/islands/main/channel-details/divider-scroll";
 const PANE_WIDTH: f32 = 320.;
 const PANE_PADDING: f32 = 16.;
@@ -32,6 +35,8 @@ const BUTTON_SIZE: f32 = 32.;
 const ITEM_AVATAR: f32 = 24.;
 const COLLAPSED_PIN_COUNT: usize = 3;
 const SHARED_FILE_COUNT: usize = 3;
+/// Teams' chat details list up to seven people before See all.
+const COLLAPSED_PEOPLE_COUNT: usize = 7;
 
 pub(super) struct PinnedPostItem {
     pub message_id: String,
@@ -180,6 +185,7 @@ impl ConversationView {
     pub(super) fn toggle_details(&mut self, cx: &mut Context<Self>) {
         self.channel_details_open = !self.channel_details_open;
         self.pinned_posts_expanded = false;
+        self.details_people_expanded = false;
         if self.channel_details_open {
             self.find_panel = None;
             self.find_subscription = None;
@@ -226,6 +232,52 @@ impl ConversationView {
             .px(px(PANE_PADDING))
             .pb(px(PANE_PADDING))
             .gap(px(4.));
+        let people = if is_chat && !expanded {
+            state
+                .sidebar
+                .chats
+                .iter()
+                .find(|chat| chat.id == channel_id)
+                .map(|chat| member_rows(chat, directory.me.as_ref()))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mut wanted_people: Vec<String> = Vec::new();
+        if !people.is_empty() {
+            let shown_people = shown_people_count(people.len(), self.details_people_expanded);
+            // Status and photos of the listed people, asked for once the pane is drawn.
+            wanted_people = people
+                .iter()
+                .take(shown_people)
+                .filter_map(|person| person.user_id.clone())
+                .collect();
+            let mut section = v_flex()
+                .w_full()
+                .gap(px(4.))
+                .debug_selector(|| CHANNEL_DETAILS_PEOPLE_TAG.into())
+                .child(section_title(format!(
+                    "{} ({})",
+                    tr("conversation.details.people"),
+                    people.len()
+                )));
+            for (index, person) in people.iter().take(shown_people).enumerate() {
+                section = section.child(self.person_row(index, person, directory));
+            }
+            if people.len() > shown_people {
+                section = section.child(
+                    Button::new("channel-details-see-all-people")
+                        .ghost()
+                        .label(tr("conversation.details.see_all"))
+                        .tooltip(tr("conversation.details.see_all_people"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.details_people_expanded = true;
+                            cx.notify();
+                        })),
+                );
+            }
+            body = body.child(section);
+        }
         if !items.is_empty() {
             let mut section = v_flex()
                 .w_full()
@@ -273,6 +325,15 @@ impl ConversationView {
                 );
             }
             body = body.child(section);
+        }
+        if !wanted_people.is_empty() {
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                app.update(cx, |state, cx| {
+                    state.request_avatars(wanted_people.clone(), cx);
+                    state.request_presence(wanted_people, cx);
+                });
+            });
         }
         let header = if expanded {
             h_flex()
@@ -322,6 +383,7 @@ impl ConversationView {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.channel_details_open = false;
                                             this.pinned_posts_expanded = false;
+                                            this.details_people_expanded = false;
                                             cx.notify();
                                         })),
                                 ),
@@ -399,6 +461,81 @@ impl ConversationView {
 }
 
 impl ConversationView {
+    fn person_row(
+        &self,
+        index: usize,
+        person: &MemberRow,
+        directory: &crate::data::Directory,
+    ) -> AnyElement {
+        let user_id = person.user_id.clone();
+        let avatar = person_avatar(directory, user_id.as_deref(), &person.name, ITEM_AVATAR);
+        let (avatar, status) = match user_id.as_deref() {
+            Some(id) => {
+                let presence = directory.presence_of(id);
+                (
+                    with_presence(avatar, presence, ITEM_AVATAR, theme::surface())
+                        .into_any_element(),
+                    directory.status_label(id, presence).to_owned(),
+                )
+            }
+            None => (avatar, String::new()),
+        };
+        let subline = if person.is_self {
+            tr("common.you")
+        } else {
+            status
+        };
+        let opens_chat = user_id.filter(|_| !person.is_self);
+        h_flex()
+            .id(("channel-details-person", index))
+            .w_full()
+            .p(px(8.))
+            .gap(px(10.))
+            .items_center()
+            .rounded(px(8.))
+            .child(
+                opens_profile(
+                    div()
+                        .id(("channel-details-person-avatar", index))
+                        .flex_none(),
+                    person.user_id.as_deref(),
+                )
+                .child(avatar),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.))
+                            .text_color(theme::text())
+                            .child(person.name.clone()),
+                    )
+                    .when(!subline.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(theme::text_muted())
+                                .child(subline),
+                        )
+                    }),
+            )
+            // A click on someone else opens your chat with them; the avatar opens the profile card.
+            .when_some(opens_chat, |row, user_id| {
+                let app = self.app.clone();
+                row.cursor_pointer()
+                    .hover(|row| row.bg(theme::row_hover()))
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| state.open_chat_with(&user_id, cx));
+                    })
+            })
+            .into_any_element()
+    }
+
     fn shared_file_row(
         &self,
         channel_id: &str,
@@ -445,6 +582,14 @@ impl ConversationView {
                 this.jump_to_message(&channel_id, &message_id, cx);
             }))
             .into_any_element()
+    }
+}
+
+fn shown_people_count(total: usize, expanded: bool) -> usize {
+    if expanded {
+        total
+    } else {
+        total.min(COLLAPSED_PEOPLE_COUNT)
     }
 }
 
@@ -514,6 +659,13 @@ mod tests {
         assert_eq!(item.message_id, "9");
         assert_eq!(item.title, "Pinned post");
         assert!(item.byline.is_empty());
+    }
+
+    #[test]
+    fn seven_people_show_until_see_all() {
+        assert_eq!(super::shown_people_count(3, false), 3);
+        assert_eq!(super::shown_people_count(12, false), 7);
+        assert_eq!(super::shown_people_count(12, true), 12);
     }
 
     #[test]

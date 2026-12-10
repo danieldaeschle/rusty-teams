@@ -199,8 +199,8 @@ mod frames {
         POST_CARD_SEND_TAG, POST_CARD_SUBJECT_TAG,
     };
     use crate::views::conversation::{
-        CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PINNED_TAG, CHANNEL_DETAILS_SHARED_TAG,
-        CHANNEL_DETAILS_TAG,
+        CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
+        CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,
     };
     use crate::views::conversation::{
         FEED_EDGE_TAG, FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG,
@@ -4128,6 +4128,45 @@ mod frames {
             "pinned {pinned:?} must come before shared {shared:?}"
         );
         for (name, section) in [("pinned", pinned), ("shared", shared)] {
+            let left = f32::from(section.left() - pane.left());
+            let right = f32::from(pane.right() - section.right());
+            assert!(
+                (left - right).abs() < INSET_TOLERANCE && left > 0.,
+                "{name} section insets left {left} right {right} must match"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_details_list_people_first_with_equal_insets(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat(PINNED_CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(CHANNEL_DETAILS_BUTTON));
+        let button = visual
+            .debug_bounds(CHANNEL_DETAILS_BUTTON)
+            .expect("chat details button");
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(CHANNEL_DETAILS_PEOPLE_TAG));
+        let pane = visual
+            .debug_bounds(CHANNEL_DETAILS_TAG)
+            .expect("details pane");
+        let people = visual
+            .debug_bounds(CHANNEL_DETAILS_PEOPLE_TAG)
+            .expect("people section");
+        let pinned = visual
+            .debug_bounds(CHANNEL_DETAILS_PINNED_TAG)
+            .expect("pinned section");
+        assert!(
+            people.bottom() <= pinned.top(),
+            "people {people:?} must come before pinned {pinned:?}"
+        );
+        for (name, section) in [("people", people), ("pinned", pinned)] {
             let left = f32::from(section.left() - pane.left());
             let right = f32::from(pane.right() - section.right());
             assert!(
