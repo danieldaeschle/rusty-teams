@@ -211,34 +211,60 @@ fn process_image_name(platform: Platform, pid: &str) -> Result<String, BrowserEr
     Ok(output.split(',').next().unwrap_or_default().to_owned())
 }
 
-const EXIT_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const EXIT_WAIT: Duration = Duration::from_secs(10);
 const EXIT_POLL: Duration = Duration::from_millis(100);
 
 /// Asks the browser holding `port` to quit with SIGTERM and waits until the process is gone, so
-/// its profile is free again. Firefox on macOS keeps running after WebDriver BiDi `browser.close`.
+/// its profile is free again.
 pub(crate) fn terminate_listener(platform: Platform, port: u16) -> Result<(), BrowserError> {
     let pid = browser_listener_pid(platform, port)?;
+    let now = Instant::now();
+    stop_pid(platform, &pid, now, now + EXIT_WAIT)
+}
+
+/// The PID of the browser listening on `port`; `None` when nothing listens or it is no browser.
+pub(crate) fn browser_pid(platform: Platform, port: u16) -> Option<String> {
+    browser_listener_pid(platform, port).ok()
+}
+
+/// Gives `pid` until `term_at` to exit by itself, then sends SIGTERM and waits until `give_up`.
+/// Firefox on macOS keeps running after WebDriver BiDi `browser.close`, so the signal still follows.
+pub(crate) fn stop_pid(
+    platform: Platform,
+    pid: &str,
+    term_at: Instant,
+    give_up: Instant,
+) -> Result<(), BrowserError> {
     if !platform.uses_unix_paths() {
-        return kill_pid(platform, &pid);
+        return kill_pid(platform, pid);
     }
-    crate::host::command("kill")
-        .args(["-TERM", &pid])
-        .output()?;
-    let deadline = Instant::now() + EXIT_WAIT;
-    while Instant::now() < deadline {
-        let alive = crate::host::command("kill")
-            .args(["-0", &pid])
-            .output()?
-            .status
-            .success();
-        if !alive {
-            return Ok(());
-        }
-        std::thread::sleep(EXIT_POLL);
+    if exited_by(pid, term_at)? {
+        return Ok(());
+    }
+    crate::host::command("kill").args(["-TERM", pid]).output()?;
+    if exited_by(pid, give_up)? {
+        return Ok(());
     }
     Err(BrowserError::Cdp(format!(
         "pid {pid} did not exit after SIGTERM"
     )))
+}
+
+fn exited_by(pid: &str, deadline: Instant) -> Result<bool, BrowserError> {
+    loop {
+        let alive = crate::host::command("kill")
+            .args(["-0", pid])
+            .output()?
+            .status
+            .success();
+        if !alive {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(EXIT_POLL);
+    }
 }
 
 pub(crate) fn kill_listener(platform: Platform, port: u16) -> Result<(), BrowserError> {
@@ -350,6 +376,71 @@ mod tests {
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-port=9222",
             profile
         ));
+    }
+
+    /// A process that init adopts at once, so it is reaped when it exits.
+    #[cfg(unix)]
+    fn orphan(script: &str) -> String {
+        let output = std::process::Command::new("sh")
+            .args(["-c", &format!("({script}) >/dev/null 2>&1 & echo $!")])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_quits_by_itself_gets_no_signal() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("signalled");
+        let pid = orphan(&format!(
+            "trap 'touch {}; exit 3' TERM; sleep 0.3 & wait",
+            marker.display()
+        ));
+        let start = Instant::now();
+        stop_pid(
+            Platform::Linux,
+            &pid,
+            start + Duration::from_secs(5),
+            start + Duration::from_secs(6),
+        )
+        .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(!marker.exists(), "the process got SIGTERM");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_still_running_at_the_grace_end_gets_sigterm() {
+        let pid = orphan("exec sleep 30");
+        let start = Instant::now();
+        stop_pid(
+            Platform::Linux,
+            &pid,
+            start + Duration::from_millis(300),
+            start + Duration::from_secs(5),
+        )
+        .unwrap();
+        let elapsed = start.elapsed();
+        assert!(elapsed >= Duration::from_millis(300) && elapsed < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_ignores_sigterm_is_an_error_at_the_deadline() {
+        let pid = orphan("trap '' TERM; exec sleep 30");
+        std::thread::sleep(Duration::from_millis(100));
+        let start = Instant::now();
+        let outcome = stop_pid(
+            Platform::Linux,
+            &pid,
+            start,
+            start + Duration::from_millis(500),
+        );
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &pid])
+            .status();
+        assert!(outcome.is_err());
     }
 
     #[cfg(unix)]

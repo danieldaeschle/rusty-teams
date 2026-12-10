@@ -21,6 +21,21 @@ pub trait Launcher: Send + Sync {
         self.kill_listener(port)
     }
 
+    /// The PID of the browser on `port`, when this launcher can signal it by PID.
+    fn browser_pid(&self, _port: u16) -> Option<String> {
+        None
+    }
+
+    /// Gives `pid` until `term_at` to quit by itself, then SIGTERM, and waits until `give_up`.
+    fn stop_pid(
+        &self,
+        _pid: &str,
+        _term_at: std::time::Instant,
+        _give_up: std::time::Instant,
+    ) -> Result<(), BrowserError> {
+        Ok(())
+    }
+
     /// Whether the browser on `port` runs this launcher's profile; `None` when that cannot be told.
     fn runs_own_profile(&self, _port: u16) -> Option<bool> {
         None
@@ -285,6 +300,19 @@ impl Launcher for SystemLauncher {
 
     fn terminate_listener(&self, port: u16) -> Result<(), BrowserError> {
         crate::process::terminate_listener(self.config.platform, port)
+    }
+
+    fn browser_pid(&self, port: u16) -> Option<String> {
+        crate::process::browser_pid(self.config.platform, port)
+    }
+
+    fn stop_pid(
+        &self,
+        pid: &str,
+        term_at: std::time::Instant,
+        give_up: std::time::Instant,
+    ) -> Result<(), BrowserError> {
+        crate::process::stop_pid(self.config.platform, pid, term_at, give_up)
     }
 
     fn runs_own_profile(&self, port: u16) -> Option<bool> {
