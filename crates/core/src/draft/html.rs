@@ -38,6 +38,66 @@ pub(super) fn joined_inline(lines: &[DraftLine]) -> String {
         .join("<br>")
 }
 
+/// The empty paragraph Teams sends for an empty line.
+const EMPTY_PARAGRAPH: &str = "<p>&nbsp;</p>";
+
+fn inline_run_html(run: &[DraftLine], block_before: bool, block_after: bool) -> String {
+    let blank = |line: &&DraftLine| line.content.trim().is_empty() && line.marks.is_empty();
+    let leading = if block_before {
+        run.iter().take_while(blank).count()
+    } else {
+        0
+    };
+    if leading == run.len() {
+        return if block_after {
+            EMPTY_PARAGRAPH.repeat(run.len())
+        } else {
+            joined_inline(run)
+        };
+    }
+    let trailing = if block_after {
+        run.iter().rev().take_while(blank).count()
+    } else {
+        0
+    };
+    format!(
+        "{}{}{}",
+        EMPTY_PARAGRAPH.repeat(leading),
+        joined_inline(&run[leading..run.len() - trailing]),
+        EMPTY_PARAGRAPH.repeat(trailing)
+    )
+}
+
+fn quote_html(run: &[DraftLine]) -> String {
+    let mut html = String::new();
+    let mut index = 0;
+    while index < run.len() {
+        let in_list = run[index].kind.is_in_list();
+        let end = index
+            + run[index..]
+                .iter()
+                .take_while(|line| line.kind.is_in_list() == in_list)
+                .count();
+        let part = &run[index..end];
+        if in_list {
+            html.push_str(&list_html(part));
+        } else {
+            html.push_str(&inline_run_html(part, index > 0, end < run.len()));
+        }
+        index = end;
+    }
+    html
+}
+
+fn same_block(first: &LineKind, line: &LineKind) -> bool {
+    match first {
+        LineKind::Code(_) => line == first,
+        _ if first.is_quoted() => line.is_quoted(),
+        _ if first.is_in_list() => line.is_in_list() && !line.is_quoted(),
+        _ => line.same_format(first),
+    }
+}
+
 /// Shortens the text of each link that spells out its own URL past `LINK_TEXT_LIMIT`.
 pub(super) fn shortened_links(content: &str, marks: &[Mark]) -> Option<ShortenedLinks> {
     let mut long: Vec<(Range<usize>, &String)> = marks
@@ -146,39 +206,55 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
 pub(super) fn list_html(lines: &[DraftLine]) -> String {
     let close = |ordered: bool| if ordered { "</li></ol>" } else { "</li></ul>" };
     let mut html = String::new();
-    let mut open: Vec<(u8, bool)> = Vec::new();
+    let mut open: Vec<(u8, u8, bool)> = Vec::new();
     for line in lines {
-        let ordered = matches!(line.kind, LineKind::Numbered(_));
-        let depth = line
-            .kind
-            .depth()
-            .min(open.last().map_or(0, |(depth, _)| depth + 1));
+        let raw_depth = line.kind.depth();
+        if line.kind.is_list_continuation() && !open.is_empty() {
+            let mut closed_nested = false;
+            while open
+                .last()
+                .is_some_and(|(open_raw, _, _)| *open_raw > raw_depth)
+            {
+                let (_, _, was_ordered) = open.pop().unwrap_or_default();
+                html.push_str(close(was_ordered));
+                closed_nested = true;
+            }
+            if !closed_nested {
+                html.push_str("<br>");
+            }
+            html.push_str(&inline_html(&line.content, &line.marks));
+            continue;
+        }
+        let ordered = line.kind.list_ordered() == Some(true);
+        let depth = raw_depth.min(open.last().map_or(0, |(_, depth, _)| depth + 1));
         while open
             .last()
-            .is_some_and(|(open_depth, _)| *open_depth > depth)
+            .is_some_and(|(_, open_depth, _)| *open_depth > depth)
         {
-            let (_, was_ordered) = open.pop().unwrap_or_default();
+            let (_, _, was_ordered) = open.pop().unwrap_or_default();
             html.push_str(close(was_ordered));
         }
         match open.last().copied() {
-            Some((open_depth, open_ordered)) if open_depth == depth && open_ordered == ordered => {
+            Some((_, open_depth, open_ordered))
+                if open_depth == depth && open_ordered == ordered =>
+            {
                 html.push_str("</li>");
             }
-            Some((open_depth, open_ordered)) if open_depth == depth => {
+            Some((_, open_depth, open_ordered)) if open_depth == depth => {
                 html.push_str(close(open_ordered));
                 open.pop();
                 html.push_str(&list_open(ordered, line.number));
-                open.push((depth, ordered));
+                open.push((raw_depth, depth, ordered));
             }
             _ => {
                 html.push_str(&list_open(ordered, line.number));
-                open.push((depth, ordered));
+                open.push((raw_depth, depth, ordered));
             }
         }
         html.push_str("<li>");
         html.push_str(&inline_html(&line.content, &line.marks));
     }
-    for (_, ordered) in open.into_iter().rev() {
+    for (_, _, ordered) in open.into_iter().rev() {
         html.push_str(close(ordered));
     }
     html
@@ -440,7 +516,7 @@ impl SpanLines {
         };
         for (index, piece) in text.split('\n').enumerate() {
             if index > 0 || !self.open {
-                self.start_line(kind, None);
+                self.start_line(&continue_or_keep(kind), None);
             }
             let Some(line) = self.lines.last_mut() else {
                 continue;
@@ -535,19 +611,16 @@ impl SpanLines {
                 Span::LineBreak
                     if !self.open
                         && !block_follows
-                        && *kind == LineKind::Text
-                        && self
-                            .lines
-                            .last()
-                            .is_some_and(|line| line.kind != LineKind::Text) =>
+                        && matches!(kind, LineKind::Text | LineKind::Quote)
+                        && self.lines.last().is_some_and(|line| line.kind != *kind) =>
                 {
-                    self.start_line(&LineKind::Text, None);
+                    self.start_line(kind, None);
                 }
                 Span::LineBreak | Span::Rule if !self.open || block_follows => {}
                 Span::LineBreak | Span::Rule => {
                     let continued = match kind {
                         LineKind::Quote | LineKind::Code(_) | LineKind::Indent(_) => kind.clone(),
-                        _ => LineKind::Text,
+                        _ => kind.as_continuation().unwrap_or(LineKind::Text),
                     };
                     self.start_line(&continued, None);
                 }
@@ -566,7 +639,10 @@ impl SpanLines {
                     self.open = false;
                 }
                 Span::BlockQuote(children) => {
-                    self.start_line(&LineKind::Quote, None);
+                    self.open = false;
+                    if children.is_empty() {
+                        self.start_line(&LineKind::Quote, None);
+                    }
                     self.walk(children, &LineKind::Quote, marks);
                     self.open = false;
                 }
@@ -575,16 +651,12 @@ impl SpanLines {
                     start,
                     items,
                 } => {
-                    let depth = if kind.is_list() {
+                    let depth = if kind.is_in_list() {
                         (kind.depth() + 1).min(MAX_DEPTH)
                     } else {
                         0
                     };
-                    let item_kind = if *ordered {
-                        LineKind::Numbered(depth)
-                    } else {
-                        LineKind::Bullet(depth)
-                    };
+                    let item_kind = LineKind::list_item(*ordered, depth, kind.is_quoted());
                     for (position, item) in items.iter().enumerate() {
                         let number = (position == 0).then_some(*start);
                         self.start_line(&item_kind, number);
@@ -606,7 +678,7 @@ impl SpanLines {
                     if self.images.is_some() && fetchable_image(hosted_content_url) =>
                 {
                     if !self.open {
-                        self.start_line(kind, None);
+                        self.start_line(&continue_or_keep(kind), None);
                     }
                     if let Some(line) = self.lines.last_mut() {
                         line.content.push(IMAGE_SLOT);
@@ -634,6 +706,10 @@ impl SpanLines {
         }
         self.lines
     }
+}
+
+fn continue_or_keep(kind: &LineKind) -> LineKind {
+    kind.as_continuation().unwrap_or_else(|| kind.clone())
 }
 
 fn fetchable_image(src: &str) -> bool {
@@ -704,18 +780,16 @@ impl Draft {
             let run_end = index
                 + lines[index..]
                     .iter()
-                    .take_while(|line| match kind {
-                        LineKind::Code(_) => line.kind == *kind,
-                        _ if kind.is_list() => line.kind.is_list(),
-                        _ => line.kind.same_format(kind),
-                    })
+                    .take_while(|line| same_block(kind, &line.kind))
                     .count();
             let run = &lines[index..run_end];
             match kind {
-                LineKind::Text => html.push_str(&joined_inline(run)),
-                LineKind::Quote => {
+                LineKind::Text => {
+                    html.push_str(&inline_run_html(run, index > 0, run_end < lines.len()))
+                }
+                _ if kind.is_quoted() => {
                     html.push_str("<blockquote>");
-                    html.push_str(&joined_inline(run));
+                    html.push_str(&quote_html(run));
                     html.push_str("</blockquote>");
                 }
                 LineKind::Heading(_) => {

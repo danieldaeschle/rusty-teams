@@ -14,7 +14,9 @@ use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_lab
 use crate::i18n::{tr, tr_with};
 use crate::render::render_blocks;
 use crate::theme;
-use crate::views::attachment_tray::{Classification, OutgoingImage, classify, inline_image};
+use crate::views::attachment_tray::{
+    Classification, Destination, OutgoingImage, classify, inline_image,
+};
 use crate::views::composer::{Outgoing, ReplyPreview};
 use crate::views::widgets::icon;
 
@@ -165,13 +167,13 @@ fn open_session(session_id: &str, _window: &mut Window, cx: &mut App) {
     crate::agents::open_session(session_id, cx);
 }
 
-fn inline_flags(pictures: &[ProposalPicture]) -> Vec<bool> {
+fn inline_flags(pictures: &[ProposalPicture], destination: Destination) -> Vec<bool> {
     let mut inline_used = 0;
     pictures
         .iter()
         .map(|picture| {
             let inline = matches!(
-                classify(&picture.name, &picture.bytes, inline_used),
+                classify(&picture.name, &picture.bytes, inline_used, destination),
                 Classification::Inline(_)
             );
             if inline {
@@ -182,8 +184,8 @@ fn inline_flags(pictures: &[ProposalPicture]) -> Vec<bool> {
         .collect()
 }
 
-pub fn needs_upload(entry: &ProposalEntry) -> bool {
-    inline_flags(&entry.images).contains(&false)
+pub fn needs_upload(entry: &ProposalEntry, destination: Destination) -> bool {
+    inline_flags(&entry.images, destination).contains(&false)
 }
 
 pub fn picture_files(entry: &ProposalEntry) -> Vec<(String, Vec<u8>)> {
@@ -194,9 +196,22 @@ pub fn picture_files(entry: &ProposalEntry) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
+pub fn mentions(entry: &ProposalEntry) -> Vec<MentionInput> {
+    entry
+        .proposal
+        .mentions
+        .iter()
+        .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
+        .collect()
+}
+
 /// Carries only the images the composer would send inline; `needs_upload` tells when others are left.
-pub fn outgoing_for(entry: &ProposalEntry, reply: Option<ReplyPreview>) -> Outgoing {
-    let flags = inline_flags(&entry.images);
+pub fn outgoing_for(
+    entry: &ProposalEntry,
+    reply: Option<ReplyPreview>,
+    destination: Destination,
+) -> Outgoing {
+    let flags = inline_flags(&entry.images, destination);
     let images: Vec<OutgoingImage> = entry
         .images
         .iter()
@@ -214,12 +229,7 @@ pub fn outgoing_for(entry: &ProposalEntry, reply: Option<ReplyPreview>) -> Outgo
         banner: None,
         draft: Draft::from_markdown(&markdown),
         subject: entry.proposal.subject.clone(),
-        mentions: entry
-            .proposal
-            .mentions
-            .iter()
-            .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
-            .collect(),
+        mentions: mentions(entry),
         reply,
         edit: None,
         images,
@@ -559,7 +569,9 @@ mod tests {
         age_label, duration_label, free_writing_choices, needs_upload, outgoing_for, picture_files,
         sample_entry, sample_png, thumbnail_size,
     };
-    use crate::views::attachment_tray::{AttachmentTray, INLINE_IMAGE_MAX_BYTES, OutgoingImage};
+    use crate::views::attachment_tray::{
+        AttachmentTray, CHANNEL_INLINE_IMAGE_MAX_BYTES, Destination, OutgoingImage,
+    };
 
     const TWO_MEGABYTES: usize = 2 * 1024 * 1024;
 
@@ -601,8 +613,8 @@ mod tests {
             &[("u1", "Ada Example"), ("u2", "Bo")],
             &[sample_png(2, 0), sample_png(3, 0)],
         );
-        assert!(!needs_upload(&entry));
-        let outgoing = outgoing_for(&entry, None);
+        assert!(!needs_upload(&entry, Destination::Chat));
+        let outgoing = outgoing_for(&entry, None, Destination::Chat);
         assert_eq!(
             outgoing.mentions,
             [
@@ -625,7 +637,7 @@ mod tests {
 
     #[test]
     fn a_proposal_without_extras_stays_plain_text() {
-        let outgoing = outgoing_for(&sample_entry("hello", &[], &[]), None);
+        let outgoing = outgoing_for(&sample_entry("hello", &[], &[]), None, Destination::Chat);
         assert!(outgoing.mentions.is_empty());
         assert!(outgoing.images.is_empty());
         assert_eq!(outgoing.html(), "hello");
@@ -635,27 +647,43 @@ mod tests {
     fn images_over_the_inline_limits_are_left_for_upload() {
         let big = || sample_png(2, TWO_MEGABYTES);
         let entry = sample_entry("two big ones", &[], &[big(), big()]);
-        assert!(needs_upload(&entry));
-        let outgoing = outgoing_for(&entry, None);
+        assert!(needs_upload(&entry, Destination::Channel));
+        let outgoing = outgoing_for(&entry, None, Destination::Channel);
         assert!(outgoing.images.is_empty());
         assert_eq!(picture_files(&entry).len(), 2);
 
         let mixed = sample_entry("mixed", &[], &[sample_png(2, 0), big(), sample_png(3, 0)]);
-        assert!(needs_upload(&mixed));
-        assert_eq!(outgoing_for(&mixed, None).images.len(), 2);
+        assert!(needs_upload(&mixed, Destination::Channel));
+        assert_eq!(
+            outgoing_for(&mixed, None, Destination::Channel)
+                .images
+                .len(),
+            2
+        );
 
         let over_one = sample_entry(
             "limit",
             &[],
-            &[sample_png(2, INLINE_IMAGE_MAX_BYTES as usize + 1)],
+            &[sample_png(2, CHANNEL_INLINE_IMAGE_MAX_BYTES as usize + 1)],
         );
-        assert!(needs_upload(&over_one));
+        assert!(needs_upload(&over_one, Destination::Channel));
         let at_limit = sample_entry(
             "limit",
             &[],
-            &[sample_png(2, INLINE_IMAGE_MAX_BYTES as usize)],
+            &[sample_png(2, CHANNEL_INLINE_IMAGE_MAX_BYTES as usize)],
         );
-        assert!(!needs_upload(&at_limit));
+        assert!(!needs_upload(&at_limit, Destination::Channel));
+    }
+
+    #[test]
+    fn a_chat_sends_large_images_inline_without_review() {
+        let big = || sample_png(2, TWO_MEGABYTES);
+        let entry = sample_entry("two big ones", &[], &[big(), big()]);
+        assert!(!needs_upload(&entry, Destination::Chat));
+        assert_eq!(
+            outgoing_for(&entry, None, Destination::Chat).images.len(),
+            2
+        );
     }
 
     #[test]
@@ -670,14 +698,19 @@ mod tests {
                 almost_one_megabyte(),
             ],
         );
-        assert!(needs_upload(&entry));
-        assert_eq!(outgoing_for(&entry, None).images.len(), 2);
+        assert!(needs_upload(&entry, Destination::Channel));
+        assert_eq!(
+            outgoing_for(&entry, None, Destination::Channel)
+                .images
+                .len(),
+            2
+        );
     }
 
     #[test]
     fn inline_images_go_back_into_the_tray_in_order() {
         let entry = sample_entry("look", &[], &[sample_png(2, 0), sample_png(3, 0)]);
-        let outgoing = outgoing_for(&entry, None);
+        let outgoing = outgoing_for(&entry, None, Destination::Chat);
         let mut tray = AttachmentTray::default();
         let ids = tray.restore(&outgoing.images, &outgoing.files);
         assert_eq!(ids.len(), 2);

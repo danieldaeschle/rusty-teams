@@ -667,6 +667,14 @@ agents:
     start: Iniciar
     message_placeholder: Digite a mensagem para enviar
     chat_invisible: "Os agentes ainda não conseguem ver este chat."
+    extra_placeholder: "ex.: só o backend, abrir um PR ao terminar"
+    action_default: padrão da ação
+    from_session: da sessão
+    other_distro: Essa pasta está em outra distribuição do WSL que não a do agente
+  panel:
+    empty: Nenhuma execução de agente ainda. Passe o mouse sobre uma mensagem e clique no botão do robô.
+    running: Em execução
+    show: Mostrar
   settings:
     note: "Os agentes recebem a mensagem, o remetente e até 20 mensagens anteriores. Nada é enviado ao Teams sem você."
     on_this_computer: NESTE COMPUTADOR
@@ -680,6 +688,9 @@ agents:
     new_action: Nova ação
     custom_agent: Agente personalizado
     unknown_agent: Agente desconhecido
+  toast:
+    open_chat: Abrir chat
+    review: Revisar
 auth:
   sign_in: Entrar
   splash:

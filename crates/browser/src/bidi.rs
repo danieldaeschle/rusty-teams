@@ -8,7 +8,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::error::BrowserError;
 use crate::targets::{self, Tab};
@@ -84,11 +86,13 @@ impl Bidi {
         }
         *connection = None;
         let url = format!("ws://127.0.0.1:{}/session", self.port);
-        let (stream, _) =
-            tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(&url))
-                .await
-                .map_err(|_| BrowserError::NoBrowser(format!("{url}: connect timed out")))?
-                .map_err(|error| BrowserError::NoBrowser(format!("{url}: {error}")))?;
+        let (stream, _) = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            connect_async_with_config(&url, Some(websocket_config()), false),
+        )
+        .await
+        .map_err(|_| BrowserError::NoBrowser(format!("{url}: connect timed out")))?
+        .map_err(|error| BrowserError::NoBrowser(format!("{url}: {error}")))?;
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events_sender, events) = broadcast::channel(EVENT_BUFFER);
         tokio::spawn(pump(stream, receiver, events_sender));
@@ -159,6 +163,15 @@ impl Bidi {
             .await
             .map(drop)
     }
+}
+
+/// A downloaded picture arrives as one base64 frame, up to the session's 60 MiB download cap.
+const MAX_ANSWER_BYTES: usize = 128 * 1024 * 1024;
+
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_ANSWER_BYTES))
+        .max_frame_size(Some(MAX_ANSWER_BYTES))
 }
 
 async fn send(
@@ -302,6 +315,36 @@ pub fn remote_value_to_json(remote: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_answer_larger_than_sixteen_megabytes_arrives() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let picture = "A".repeat(27 * 1024 * 1024);
+        let expected = picture.clone();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = stream.next().await {
+                let call = serde_json::from_str::<Value>(&text).unwrap();
+                let result = match call["method"].as_str() {
+                    Some("script.evaluate") => json!({"base64": picture}),
+                    _ => json!({}),
+                };
+                let answer = json!({"id": call["id"], "type": "success", "result": result});
+                stream
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let bidi = Bidi::new(port);
+        let answer = bidi.call("script.evaluate", json!({})).await.unwrap();
+        assert_eq!(
+            answer["base64"].as_str().map(str::len),
+            Some(expected.len())
+        );
+    }
 
     #[test]
     fn remote_values_become_plain_json() {

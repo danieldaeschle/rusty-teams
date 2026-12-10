@@ -13,6 +13,7 @@ use crate::notice::short_error;
 use crate::outbox::{deliver, new_outbox_id, outbox_record};
 use crate::rows::{api_reaction, reaction_glyph, reply_excerpt};
 use crate::runtime;
+use crate::views::attachment_tray::Destination;
 use crate::views::composer::ReplyPreview;
 use crate::views::proposal_card::{needs_upload, outgoing_for};
 
@@ -94,17 +95,12 @@ fn route(in_channel: bool, target_message: Option<MessageRecord>) -> Route {
 
 fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
     let conversation_id = entry.proposal.conversation_id.clone();
-    let Some(engine) = live_engine(state, cx).filter(|_| !needs_upload(&entry)) else {
+    let destination = Destination::of(Some(&conversation_id), &state.read(cx).store);
+    let Some(engine) = live_engine(state, cx).filter(|_| !needs_upload(&entry, destination)) else {
         agent_api::hold_for_review(&conversation_id, cx);
         return;
     };
-    let in_channel = state
-        .read(cx)
-        .store
-        .channel(&conversation_id)
-        .ok()
-        .flatten()
-        .is_some();
+    let in_channel = destination == Destination::Channel;
     let target_message = entry
         .proposal
         .reply_to_message_id
@@ -123,7 +119,7 @@ fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
             .unwrap_or_else(|| "Unknown".to_owned()),
         excerpt: reply_excerpt(&record),
     });
-    let outgoing = outgoing_for(&entry, quote);
+    let outgoing = outgoing_for(&entry, quote, destination);
     let outbox_id = new_outbox_id();
     let store = state.read(cx).store.clone();
     if let Some(record) = outbox_record(
