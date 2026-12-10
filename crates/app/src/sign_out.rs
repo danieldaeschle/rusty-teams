@@ -21,9 +21,10 @@ use crate::app_state::AppState;
 const MARKER_FILE: &str = "sign-out-pending";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
-const ACCOUNT_ENTRIES: [&str; 5] = [
+const ACCOUNT_ENTRIES: [&str; 6] = [
     app_base::orgs::ORGS_FILE,
     app_base::account_context::CONTEXT_FILE,
+    app_base::account_context::OS_SSO_REFUSED_FILE,
     "images",
     "images-personal",
     "banners",

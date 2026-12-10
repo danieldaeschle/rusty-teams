@@ -1607,6 +1607,10 @@ impl AppState {
                 }
                 app_base::diagnostics::record(format!("connection: {connection:?}"));
                 self.connection = connection;
+                if self.connection == ConnectionState::Online {
+                    // The account that signed in works: the next refusal may retry SSO off again.
+                    app_base::account_context::clear_os_sso_refused();
+                }
                 // Kept until the org list can name the org.
                 if self.connection == ConnectionState::Online
                     && let Some(tenant_id) = self.refused_org.clone()
@@ -1768,6 +1772,12 @@ impl AppState {
                 );
                 relaunch_into_personal(cx);
             }
+            BackendEvent::RetryWithoutOsSso => {
+                app_base::diagnostics::record(
+                    "connection: consumer token refused, retrying without OS single sign-on",
+                );
+                relaunch_once(cx, "os sso refused");
+            }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
                 self.resend_pending_receipts(&session);
@@ -1823,14 +1833,19 @@ impl AppState {
     }
 }
 
-static PERSONAL_RELAUNCH: AtomicBool = AtomicBool::new(false);
+/// One relaunch per process: the sync and realtime loops can both ask for one before
+/// `cx.quit()` runs, and two children would race for the same WebView2 profile.
+static ACCOUNT_RELAUNCH: AtomicBool = AtomicBool::new(false);
 
-fn relaunch_into_personal(cx: &mut Context<AppState>) {
-    // refresh_loop and realtime_loop can both emit SwitchToPersonal before cx.quit().
-    if PERSONAL_RELAUNCH.swap(true, Ordering::SeqCst) {
+fn relaunch_once(cx: &mut Context<AppState>, reason: &'static str) {
+    if ACCOUNT_RELAUNCH.swap(true, Ordering::SeqCst) {
         return;
     }
-    relaunch_process(cx, "personal path");
+    relaunch_process(cx, reason);
+}
+
+fn relaunch_into_personal(cx: &mut Context<AppState>) {
+    relaunch_once(cx, "personal path");
 }
 
 /// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
