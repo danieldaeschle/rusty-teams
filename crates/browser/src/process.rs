@@ -391,7 +391,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_process_that_quits_by_itself_gets_no_signal() {
-        let pid = orphan("trap 'exit 3' TERM; sleep 0.3");
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("signalled");
+        let pid = orphan(&format!(
+            "trap 'touch {}; exit 3' TERM; sleep 0.3 & wait",
+            marker.display()
+        ));
         let start = Instant::now();
         stop_pid(
             Platform::Linux,
@@ -401,12 +406,13 @@ mod tests {
         )
         .unwrap();
         assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(!marker.exists(), "the process got SIGTERM");
     }
 
     #[cfg(unix)]
     #[test]
     fn a_process_still_running_at_the_grace_end_gets_sigterm() {
-        let pid = orphan("sleep 30");
+        let pid = orphan("exec sleep 30");
         let start = Instant::now();
         stop_pid(
             Platform::Linux,
@@ -422,7 +428,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_process_that_ignores_sigterm_is_an_error_at_the_deadline() {
-        let pid = orphan("trap '' TERM; sleep 30");
+        let pid = orphan("trap '' TERM; exec sleep 30");
         std::thread::sleep(Duration::from_millis(100));
         let start = Instant::now();
         let outcome = stop_pid(

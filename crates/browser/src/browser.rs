@@ -993,7 +993,12 @@ impl Browser {
             let give_up = asked_at + crate::process::EXIT_WAIT;
             let _ = tokio::task::spawn_blocking(move || match pid {
                 Some(pid) => launcher.stop_pid(&pid, term_at, give_up),
-                None => launcher.terminate_listener(port),
+                None => {
+                    std::thread::sleep(
+                        term_at.saturating_duration_since(std::time::Instant::now()),
+                    );
+                    launcher.terminate_listener(port)
+                }
             })
             .await;
         } else if let Some(info) = self.version().await {
