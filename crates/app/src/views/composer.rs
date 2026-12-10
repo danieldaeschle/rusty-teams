@@ -1323,9 +1323,13 @@ impl Composer {
         self.input.focus_handle(cx).contains_focused(window, cx) || self.cell_has_focus(window, cx)
     }
 
-    /// Whether the input holds IME marked (not yet committed) text.
+    /// Whether the input with the keyboard (a table cell or the main input) holds IME marked (not
+    /// yet committed) text.
     pub fn is_composing(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.input.update(cx, |state, cx| {
+        let input = self
+            .focused_cell_input(window, cx)
+            .unwrap_or_else(|| self.input.clone());
+        input.update(cx, |state, cx| {
             state.marked_text_range(window, cx).is_some()
         })
     }

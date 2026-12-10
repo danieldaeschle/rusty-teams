@@ -1483,6 +1483,40 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn ime_text_in_a_table_cell_counts_as_composing(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        insert_table(&mut typist, 1, 1);
+        let composer = typist.composer.clone();
+        let composing = |typist: &mut Typist<'_>| {
+            let composer = composer.clone();
+            typist
+                .cx
+                .update_window(typist.handle, |_, window, cx| {
+                    composer.update(cx, |composer, cx| composer.is_composing(window, cx))
+                })
+                .unwrap()
+        };
+        assert!(!composing(&mut typist));
+        let cell = typist
+            .cx
+            .update_window(typist.handle, |_, window, cx| {
+                composer.read(cx).focused_cell_input(window, cx)
+            })
+            .unwrap()
+            .expect("the new table's cell has the keyboard");
+        typist.act(|window, cx| {
+            cell.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "ka", None, window, cx)
+            });
+        });
+        assert!(composing(&mut typist));
+        typist.act(|window, cx| cell.update(cx, |state, cx| state.unmark_text(window, cx)));
+        assert!(!composing(&mut typist));
+    }
+
+    #[gpui_kit::test]
     fn a_table_takes_tab_grows_a_row_at_the_end_and_sends_as_teams_html(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("before");
