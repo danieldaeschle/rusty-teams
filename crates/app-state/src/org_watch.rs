@@ -12,6 +12,9 @@ use tokio::sync::mpsc;
 use crate::backend::BackendEvent;
 
 const RETRY: Duration = Duration::from_secs(30);
+/// When the org refuses to renew the session (multi-factor sign-in, revoked consent), asking
+/// again every 30 s only fills the log: the wait doubles up to this.
+const REFUSED_RETRY_MAX: Duration = Duration::from_secs(30 * 60);
 const PREVIEW_CHARS: usize = 200;
 /// Chats only, like the default Teams settings for other orgs; channel posts and system threads stay quiet.
 const CHANNEL_SUFFIX: &str = "@thread.tacv2";
@@ -42,9 +45,13 @@ pub(crate) async fn watch(
     let listing = ChatListing::new(&session);
     let conversations = Conversations::new(&session);
     let mut muted: HashMap<String, bool> = HashMap::new();
+    let mut failures = Failures::default();
     loop {
         match Realtime::start_with(&session, RealtimeConfig::default()).await {
             Ok(mut realtime) => {
+                if failures.recovered() {
+                    crate::diagnostics::record("orgs: live updates for another org work again");
+                }
                 while let Some(event) = realtime.recv().await {
                     let RealtimeEvent::Message(event) = event else {
                         continue;
@@ -84,11 +91,54 @@ pub(crate) async fn watch(
                     }
                 }
             }
-            Err(error) => crate::diagnostics::record(format!(
-                "orgs: live updates for another org failed: {error}"
-            )),
+            Err(error) => {
+                let refused =
+                    matches!(&error, chatsvc::Error::Session(inner) if inner.refresh_refused());
+                if failures.failed(refused) {
+                    crate::diagnostics::record(format!(
+                        "orgs: live updates for another org failed: {error}"
+                    ));
+                }
+            }
         }
-        tokio::time::sleep(RETRY).await;
+        tokio::time::sleep(failures.wait()).await;
+    }
+}
+
+/// Failed starts in a row. Only the first failure of a kind is logged.
+#[derive(Debug, Default)]
+struct Failures {
+    refused: u32,
+    other: u32,
+}
+
+impl Failures {
+    /// Counts a failure; true when it should be logged.
+    fn failed(&mut self, refused: bool) -> bool {
+        if refused {
+            self.other = 0;
+            self.refused += 1;
+            self.refused == 1
+        } else {
+            self.refused = 0;
+            self.other += 1;
+            self.other == 1
+        }
+    }
+
+    /// True when a start works after failures.
+    fn recovered(&mut self) -> bool {
+        let was_failing = self.refused + self.other > 0;
+        *self = Failures::default();
+        was_failing
+    }
+
+    fn wait(&self) -> Duration {
+        if self.refused == 0 {
+            return RETRY;
+        }
+        let doublings = (self.refused - 1).min(8);
+        (RETRY * 2u32.pow(doublings)).min(REFUSED_RETRY_MAX)
     }
 }
 
@@ -158,6 +208,36 @@ fn org_message(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_refused_session_is_logged_once_and_asked_less_and_less_often() {
+        let mut failures = Failures::default();
+        assert!(failures.failed(true));
+        assert_eq!(failures.wait(), RETRY);
+        let mut waits = Vec::new();
+        for _ in 0..10 {
+            assert!(!failures.failed(true));
+            waits.push(failures.wait());
+        }
+        assert_eq!(waits[0], RETRY * 2);
+        assert_eq!(waits[1], RETRY * 4);
+        assert!(waits.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert_eq!(*waits.last().unwrap(), REFUSED_RETRY_MAX);
+    }
+
+    #[test]
+    fn other_failures_retry_every_30_seconds_and_a_working_start_resets() {
+        let mut failures = Failures::default();
+        assert!(!failures.recovered());
+        assert!(failures.failed(false));
+        assert!(!failures.failed(false));
+        assert_eq!(failures.wait(), RETRY);
+        // A change of kind is logged again.
+        assert!(failures.failed(true));
+        assert!(failures.recovered());
+        assert_eq!(failures.wait(), RETRY);
+        assert!(failures.failed(true));
+    }
 
     fn org() -> Org {
         Org {
