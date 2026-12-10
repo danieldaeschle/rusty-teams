@@ -133,6 +133,7 @@ pub(crate) struct Fake {
     pub(crate) activity_feed: Mutex<chatsvc::ActivitySnapshot>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
+    pub(crate) allow_paste_internet_image: Mutex<Option<bool>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -883,6 +884,14 @@ impl Remote for Handle {
             bytes,
             content_type: String::new(),
         })
+    }
+
+    async fn allow_paste_internet_image(&self) -> Result<bool> {
+        Ok(self
+            .allow_paste_internet_image
+            .lock()
+            .unwrap()
+            .unwrap_or(true))
     }
 
     async fn user_photos(&self, user_ids: &[String]) -> Result<Vec<Result<Option<Photo>>>> {

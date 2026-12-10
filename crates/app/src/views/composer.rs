@@ -171,6 +171,8 @@ enum StepKind {
         row: usize,
         column: usize,
     },
+    /// A picture of a rich paste arriving after its text; it joins the paste's step.
+    PastedImage,
     Other,
 }
 
@@ -219,8 +221,12 @@ pub struct Composer {
     pending_style: Option<TypingStyle>,
     history: Vec<HistoryStep>,
     history_index: usize,
+    /// The history step of a rich paste whose pictures are still loading.
+    paste_step: Option<usize>,
     pasted_markdown: Option<String>,
     paste_hint: Option<Task<()>>,
+    /// The clipboard HTML read of a paste in progress; dropped when the draft is replaced.
+    paste: Option<Task<()>>,
     copied: Option<(String, Vec<DraftLine>)>,
     toolbar_dismissed: Option<Range<usize>>,
     mouse_selecting: bool,
@@ -236,7 +242,8 @@ pub struct Composer {
     schedule: Option<schedule::SchedulePopover>,
     scheduling: Option<String>,
     scheduling_for: Option<String>,
-    draft_before_edit: Option<(Outgoing, Vec<u64>)>,
+    /// With the pictures in it and the places of those still loading.
+    draft_before_edit: Option<(Outgoing, Vec<u64>, HashMap<u64, usize>)>,
     pending_anchors: HashMap<u64, usize>,
     link: ComposeLink,
     fun_picker: Entity<FunPicker>,
@@ -253,6 +260,7 @@ pub struct Composer {
     announcement: Option<post::AnnouncementDraft>,
     audience: Option<(String, usize)>,
     active_cell: Option<(String, teams_core::Cell)>,
+    cell_style: Option<(String, teams_core::Cell, TypingStyle)>,
     caret_before_table: usize,
     caret_text: String,
     importance: store::MessageImportance,
@@ -359,8 +367,10 @@ impl Composer {
                 kind: StepKind::Other,
             }],
             history_index: 0,
+            paste_step: None,
             pasted_markdown: None,
             paste_hint: None,
+            paste: None,
             copied: None,
             toolbar_dismissed: None,
             mouse_selecting: false,
@@ -392,6 +402,7 @@ impl Composer {
             announcement: None,
             audience: None,
             active_cell: None,
+            cell_style: None,
             caret_before_table: 0,
             caret_text: String::new(),
             importance: store::MessageImportance::Normal,
@@ -463,11 +474,25 @@ impl Composer {
             self.refresh_style(cx);
             return;
         }
-        let kind = step_kind(&previous, &value, input_cursor);
+        let (start, old_end, new_end) = changed_span(self.draft.text(), &value);
+        let images_only = start == old_end
+            && new_end > start
+            && value[start..new_end].chars().all(|c| c == OBJECT_MARK);
+        let mut kind = step_kind(&previous, &value, input_cursor);
         let typing = self.pending_style.take();
         let cursor = self.draft.apply_edit(&value, input_cursor, typing.as_ref());
         let edits = self.draft.take_edits();
         self.apply_to_input(edits, cursor..cursor, window, cx);
+        if images_only {
+            // A picture that finished loading keeps the format switched on for the next text.
+            self.pending_style = typing.map(|mut style| {
+                if style.at >= start {
+                    style.at += new_end - start;
+                }
+                style
+            });
+            kind = StepKind::PastedImage;
+        }
         self.record(kind, cx);
         if let Some(pasted) = self.pasted_markdown.take()
             && self.convert_paste(&pasted, cursor, window, cx)
@@ -577,7 +602,7 @@ impl Composer {
         };
         let pasted = normalized;
         let lines = Draft::from_markdown(&pasted).slice(0..usize::MAX);
-        let cursor = self.draft.insert_lines(start..cursor, &lines);
+        let cursor = self.draft.paste_lines(start..cursor, &lines);
         let changed_text = self.draft.text().get(start..cursor) != Some(pasted.as_str());
         self.commit(Some(cursor), window, cx);
         if !changed_text {
@@ -661,10 +686,12 @@ impl Composer {
         self.conversion = None;
         self.pasted_markdown = None;
         self.paste_hint = None;
+        self.paste = None;
         self.link_editor = None;
         self.toolbar_dismissed = None;
         self.pending_anchors.clear();
         self.active_cell = None;
+        self.cell_style = None;
         self.table_picker = None;
         self.format_popup = None;
         self.format_overflow = false;
@@ -696,8 +723,6 @@ impl Composer {
     fn selection(&self, cx: &App) -> Range<usize> {
         self.input.read(cx).selected_range()
     }
-
-    /// Text formats do not apply inside a table cell; the row and column menus only there.
 
     fn break_line(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let selection = self.selection(cx);
@@ -1008,7 +1033,8 @@ impl Composer {
         if self.editing.is_none() {
             self.save_draft_now(cx);
             let image_ids = self.live_image_ids(cx);
-            self.draft_before_edit = Some((self.compose(cx), image_ids));
+            let loading = self.pending_anchors.clone();
+            self.draft_before_edit = Some((self.compose(cx), image_ids, loading));
         }
         self.restore(&draft, window, cx);
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
@@ -1024,13 +1050,26 @@ impl Composer {
 
     fn restore_draft_before_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.draft_before_edit.take() {
-            Some((outgoing, image_ids)) => {
+            Some((outgoing, image_ids, loading)) => {
                 let image_ids = image_ids
                     .into_iter()
                     .filter(|id| self.tray.image(*id).is_some())
                     .collect();
                 self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
                 self.restore_content(&outgoing, image_ids, window, cx);
+                let mut loaded = Vec::new();
+                for (id, anchor) in loading {
+                    if self.tray.image(id).is_some() {
+                        loaded.push(id);
+                    } else if !self.tray.is_reading(id) {
+                        continue;
+                    }
+                    self.pending_anchors.insert(id, anchor);
+                }
+                loaded.sort_unstable();
+                for id in loaded {
+                    self.insert_image_token(id, window, cx);
+                }
             }
             None => {
                 self.set_post_subject("", window, cx);

@@ -52,7 +52,7 @@ pub enum Span {
         items: Vec<Vec<Span>>,
     },
     Table {
-        header: bool,
+        header_rows: usize,
         rows: Vec<Vec<Vec<Span>>>,
     },
     Image {
@@ -73,8 +73,24 @@ pub enum Span {
     },
 }
 
-const BLOCK_ELEMENTS: [&str; 12] = [
-    "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "ul", "ol", "hr",
+const BLOCK_ELEMENTS: [&str; 17] = [
+    "p",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "tr",
+    "ul",
+    "ol",
+    "hr",
+    "blockquote",
+    "pre",
+    "codeblock",
+    "table",
+    "figure",
 ];
 const SKIPPED_ELEMENTS: [&str; 4] = ["script", "style", "attachment", "head"];
 const LANGUAGE_PREFIX: &str = "language-";
@@ -92,17 +108,28 @@ use crate::code_languages::PLAIN_LANGUAGE;
 pub fn html_to_spans(html: &str) -> Vec<Span> {
     let fragment = Html::parse_fragment(html);
     let mut spans = convert_children(fragment.root_element());
-    tidy(&mut spans);
+    tidy(&mut spans, true);
+    spans
+}
+
+/// `html_to_spans` that keeps every empty paragraph, as an editor keeps pasted ones.
+pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
+    let fragment = Html::parse_fragment(html);
+    let mut spans = convert_children(fragment.root_element());
+    tidy(&mut spans, false);
     spans
 }
 
 fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut break_pending = false;
+    // A block right after a `<br>` starts on the line the `<br>` opened, as in a browser.
+    let mut after_br = false;
     for child in element.children() {
         match child.value() {
             Node::Text(text) => {
                 let text: &str = text;
+                after_br &= text.trim().is_empty();
                 if break_pending && text.trim().is_empty() {
                     continue;
                 }
@@ -123,11 +150,12 @@ fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
                     continue;
                 }
                 let is_block = BLOCK_ELEMENTS.contains(&child_element.value().name());
-                if (is_block || break_pending) && !spans.is_empty() {
+                if ((is_block && !after_br) || break_pending) && !spans.is_empty() {
                     spans.push(Span::LineBreak);
                 }
                 convert_element(child_element, &mut spans);
                 break_pending = is_block;
+                after_br = child_element.value().name() == "br";
             }
             _ => {}
         }
@@ -164,6 +192,15 @@ fn block_indent(element: ElementRef<'_>) -> Option<u8> {
 fn convert_unindented(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let name = element.value().name();
     match name {
+        "b" | "strong"
+            if element
+                .value()
+                .attr("style")
+                .and_then(|style| style_value(style, "font-weight"))
+                .is_some_and(|weight| matches!(weight.trim(), "normal" | "400")) =>
+        {
+            spans.extend(convert_children(element))
+        }
         "b" | "strong" => spans.push(Span::Bold(convert_children(element))),
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => spans.push(Span::Heading {
             level: name[1..].parse::<u8>().unwrap_or(1).min(MAX_HEADING_LEVEL),
@@ -203,7 +240,13 @@ fn convert_unindented(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         "customemoji" => push_custom_emoji(element, spans),
         "img" => push_image(element, spans),
         "video" => push_video(element, spans),
-        _ => spans.extend(convert_children(element)),
+        _ => {
+            let mut children = convert_children(element);
+            if BLOCK_ELEMENTS.contains(&name) && matches!(children.last(), Some(Span::LineBreak)) {
+                children.pop();
+            }
+            spans.extend(children)
+        }
     }
 }
 
@@ -243,22 +286,29 @@ fn table(element: ElementRef<'_>) -> Span {
         .filter_map(ElementRef::wrap)
         .filter(|row| row.value().name() == "tr" && belongs_to(*row, element))
         .collect();
-    let header = rows.first().is_some_and(|row| {
-        let in_head = row
-            .parent()
-            .and_then(ElementRef::wrap)
-            .is_some_and(|parent| parent.value().name() == "thead");
-        let mut cells = cells_of(*row).peekable();
-        in_head || (cells.peek().is_some() && cells.all(|cell| cell.value().name() == "th"))
-    });
+    let rows: Vec<(bool, Vec<Vec<Span>>)> = rows
+        .into_iter()
+        .map(|row| {
+            (
+                is_header_row(row),
+                cells_of(row).map(convert_children).collect(),
+            )
+        })
+        .filter(|(_, cells): &(bool, Vec<Vec<Span>>)| !cells.is_empty())
+        .collect();
     Span::Table {
-        header,
-        rows: rows
-            .into_iter()
-            .map(|row| cells_of(row).map(convert_children).collect())
-            .filter(|cells: &Vec<Vec<Span>>| !cells.is_empty())
-            .collect(),
+        header_rows: rows.iter().take_while(|(header, _)| *header).count(),
+        rows: rows.into_iter().map(|(_, cells)| cells).collect(),
     }
+}
+
+fn is_header_row(row: ElementRef<'_>) -> bool {
+    let in_head = row
+        .parent()
+        .and_then(ElementRef::wrap)
+        .is_some_and(|parent| parent.value().name() == "thead");
+    let mut cells = cells_of(row).peekable();
+    in_head || (cells.peek().is_some() && cells.all(|cell| cell.value().name() == "th"))
 }
 
 fn belongs_to(row: ElementRef<'_>, table: ElementRef<'_>) -> bool {
@@ -286,6 +336,19 @@ fn push_colored(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         .or((value.name() == "mark").then_some(MARK_BACKGROUND));
     let size = style_value(style, "font-size").and_then(parse_font_size);
     let mut children = convert_children(element);
+    let decoration = style_value(style, "text-decoration").unwrap_or_default();
+    if decoration.contains("line-through") {
+        children = vec![Span::Strike(children)];
+    }
+    if decoration.contains("underline") {
+        children = vec![Span::Underline(children)];
+    }
+    if style_value(style, "font-style").is_some_and(|value| value == "italic") {
+        children = vec![Span::Italic(children)];
+    }
+    if style_value(style, "font-weight").is_some_and(is_bold_weight) {
+        children = vec![Span::Bold(children)];
+    }
     if color.is_some() || background.is_some() {
         children = vec![Span::Colored {
             color,
@@ -297,6 +360,11 @@ fn push_colored(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         Some(size) => spans.push(Span::Sized(size, children)),
         None => spans.extend(children),
     }
+}
+
+/// Bold as CKEditor reads `font-weight`: `bold` or 600 and up.
+fn is_bold_weight(value: &str) -> bool {
+    value == "bold" || value.parse::<u16>().is_ok_and(|weight| weight >= 600)
 }
 
 fn parse_font_size(value: &str) -> Option<FontSize> {
@@ -508,11 +576,12 @@ fn push_text(spans: &mut Vec<Span>, text: &str) {
     }
 }
 
-fn tidy(spans: &mut Vec<Span>) {
-    tidy_children(spans, true);
+/// `limit` keeps at most `MAX_CONSECUTIVE_BREAKS` line breaks in a row.
+fn tidy(spans: &mut Vec<Span>, limit: bool) {
+    tidy_children(spans, true, limit);
 }
 
-fn tidy_children(spans: &mut Vec<Span>, block: bool) {
+fn tidy_children(spans: &mut Vec<Span>, block: bool, limit: bool) {
     for span in spans.iter_mut() {
         match span {
             Span::Bold(children)
@@ -523,13 +592,15 @@ fn tidy_children(spans: &mut Vec<Span>, block: bool) {
             | Span::Sized(_, children)
             | Span::Underline(children)
             | Span::Colored { children, .. }
-            | Span::Link { children, .. } => tidy_children(children, false),
+            | Span::Link { children, .. } => tidy_children(children, false, limit),
             Span::Heading { children, .. }
             | Span::Quote { children, .. }
             | Span::BlockQuote(children)
-            | Span::Indent { children, .. } => tidy(children),
-            Span::List { items, .. } => items.iter_mut().for_each(tidy),
-            Span::Table { rows, .. } => rows.iter_mut().flatten().for_each(tidy),
+            | Span::Indent { children, .. } => tidy(children, limit),
+            Span::List { items, .. } => items.iter_mut().for_each(|item| tidy(item, limit)),
+            Span::Table { rows, .. } => {
+                rows.iter_mut().flatten().for_each(|cell| tidy(cell, limit))
+            }
             _ => {}
         }
     }
@@ -538,7 +609,9 @@ fn tidy_children(spans: &mut Vec<Span>, block: bool) {
         trim_inline_edge(spans, true);
         trim_inline_edge(spans, false);
     }
-    limit_breaks(spans);
+    if limit {
+        limit_breaks(spans);
+    }
     trim_breaks(spans);
 }
 
