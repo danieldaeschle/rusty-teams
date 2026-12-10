@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -11,7 +11,7 @@ use crate::widgets::menu_icon;
 
 const WINDOW_MARGIN: f32 = 8.;
 
-pub fn fill_link_menu(popup: PopupMenu, url: String) -> PopupMenu {
+fn fill_link_menu(popup: PopupMenu, url: String) -> PopupMenu {
     let open_url = url.clone();
     popup
         .item(
@@ -41,13 +41,17 @@ pub fn with_link_menu(element: Stateful<Div>, url: String) -> AnyElement {
 #[derive(Default)]
 struct MenuState {
     menu: Option<Entity<PopupMenu>>,
+    previous_focus: Option<FocusHandle>,
     open: bool,
     position: Point<Pixels>,
     _dismissed: Option<Subscription>,
 }
 
 #[derive(Clone, Default)]
-struct LinkContextMenuState(Rc<RefCell<MenuState>>);
+struct LinkContextMenuState {
+    menu: Rc<RefCell<MenuState>>,
+    left_pressed: Rc<Cell<bool>>,
+}
 
 pub struct LinkContextMenu {
     state: LinkContextMenuState,
@@ -67,11 +71,16 @@ impl LinkContextMenu {
                 (state.clone(), state)
             });
         if !has_links {
-            *state.0.borrow_mut() = MenuState::default();
+            let old = std::mem::take(&mut *state.menu.borrow_mut());
+            if let (Some(menu), Some(focus)) = (old.menu, old.previous_focus)
+                && menu.focus_handle(cx).contains_focused(window, cx)
+            {
+                focus.focus(window, cx);
+            }
             return None;
         }
         let shown = {
-            let menu = state.0.borrow();
+            let menu = state.menu.borrow();
             menu.menu
                 .clone()
                 .filter(|_| menu.open)
@@ -88,7 +97,10 @@ impl LinkContextMenu {
                     div()
                         .w(size.width)
                         .h(size.height)
+                        .occlude()
                         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(
                             anchored()
                                 .position(position)
@@ -107,7 +119,11 @@ impl LinkContextMenu {
     }
 
     pub(super) fn is_open(&self) -> bool {
-        self.state.0.borrow().open
+        self.state.menu.borrow().open
+    }
+
+    pub(super) fn left_pressed(&self) -> Rc<Cell<bool>> {
+        self.state.left_pressed.clone()
     }
 
     pub(super) fn paint(
@@ -120,19 +136,37 @@ impl LinkContextMenu {
         if let Some(overlay) = &mut self.overlay {
             overlay.paint(window, cx);
         }
-        let (hitbox, state) = (hitbox.clone(), self.state.0.clone());
+        let (hitbox, state, left_pressed) = (
+            hitbox.clone(),
+            self.state.menu.clone(),
+            self.state.left_pressed.clone(),
+        );
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if !phase.bubble() || event.button != MouseButton::Right || !hitbox.is_hovered(window) {
+            if !phase.bubble() || !hitbox.is_hovered(window) {
+                return;
+            }
+            if event.button == MouseButton::Left {
+                left_pressed.set(true);
+                return;
+            }
+            if event.button != MouseButton::Right {
                 return;
             }
             let Some(url) = url_at(event.position).filter(|url| is_openable_link(url)) else {
                 return;
             };
             cx.stop_propagation();
-            let previous_focus = window.focused(cx);
+            let previous_focus = window.focused(cx).filter(|focused| {
+                state
+                    .borrow()
+                    .menu
+                    .as_ref()
+                    .is_none_or(|menu| menu.focus_handle(cx) != *focused)
+            });
             *state.borrow_mut() = MenuState {
                 open: true,
                 position: event.position,
+                previous_focus: previous_focus.clone(),
                 ..MenuState::default()
             };
             let state = state.clone();
@@ -372,5 +406,73 @@ mod tests {
     #[gpui_kit::test]
     fn plain_flow_text_leaves_the_right_click_to_the_message(cx: &mut TestAppContext) {
         right_click_reaches_the_row(cx, || flow("plain words then link", Some((17, URL))));
+    }
+
+    #[gpui_kit::test]
+    fn left_clicking_outside_closes_the_menu_without_opening_the_link(cx: &mut TestAppContext) {
+        let (mut visual, _) = open(cx, || {
+            selectable(
+                "example link text wide enough to reach past the popup menu",
+                Some((0, URL)),
+            )
+        });
+        right_click(&mut visual, FIRST_WORD);
+        assert_eq!(menu_labels(&mut visual), ["Open link", "Copy link"]);
+        let outside_on_link = Point {
+            x: px(280.),
+            y: px(8.),
+        };
+        visual.update(|window, cx| {
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: outside_on_link,
+                    pressed_button: None,
+                    modifiers: Modifiers::none(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: outside_on_link,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: outside_on_link,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+        });
+        visual.run_until_parked();
+        assert!(menu_labels(&mut visual).is_empty());
+        assert_eq!(cx.opened_url(), None);
+    }
+
+    #[gpui_kit::test]
+    fn copy_link_trims_surrounding_whitespace(cx: &mut TestAppContext) {
+        let (mut visual, _) = open(cx, || {
+            selectable("example link", Some((0, "  https://example.com  ")))
+        });
+        right_click(&mut visual, FIRST_WORD);
+        click_item(&mut visual, 1);
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(URL)
+        );
     }
 }

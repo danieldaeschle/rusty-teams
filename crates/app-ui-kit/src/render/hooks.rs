@@ -33,6 +33,7 @@ pub fn open_link(url: &str, cx: &mut App) {
 }
 
 pub fn copy_link(url: &str, cx: &mut App) {
+    let url = url.trim();
     match cx.try_global::<RenderHooks>().copied() {
         Some(hooks) => (hooks.copy_link)(url, cx),
         None => cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned())),

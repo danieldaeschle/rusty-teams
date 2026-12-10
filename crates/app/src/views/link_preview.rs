@@ -108,6 +108,7 @@ pub fn link_preview_card(
             .cursor_pointer()
             .hover(|button| button.bg(theme::popup_hover()))
             .child(icon(IconName::Close, 14., theme::text_muted()))
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 close(window, cx);

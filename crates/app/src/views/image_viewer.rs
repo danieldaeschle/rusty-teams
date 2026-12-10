@@ -5,7 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::base::POPUP_PRIORITY;
+use gpui_kit::component::{h_flex, menu::PopupMenu, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -13,7 +14,7 @@ use image::{Frame, ImageReader};
 use teams_core::ImageRef;
 
 use super::avatar::person_avatar;
-use super::image_menu::{ImageMenuActions, with_image_menu_actions};
+use super::image_menu::{ImageMenuActions, fill_image_menu};
 use super::shortcuts::{ZoomIn, ZoomOut, ZoomReset};
 use super::widgets::symbol;
 use crate::app_state::AppState;
@@ -79,6 +80,12 @@ struct Layout {
     pan: Pair,
 }
 
+struct ViewerContextMenu {
+    popup: Entity<PopupMenu>,
+    position: Point<Pixels>,
+    _dismissed: Subscription,
+}
+
 pub struct ImageViewer {
     app: Entity<AppState>,
     conversation_id: String,
@@ -96,6 +103,7 @@ pub struct ImageViewer {
     /// The window draws its content under the macOS traffic lights (a transparent title bar).
     under_traffic_lights: bool,
     drag_from: Option<Point<Pixels>>,
+    context_menu: Option<ViewerContextMenu>,
     notice: Option<String>,
     notice_serial: u64,
     focus_handle: FocusHandle,
@@ -252,6 +260,7 @@ impl ImageViewer {
             entered_fullscreen: false,
             under_traffic_lights: cfg!(target_os = "macos") && under_traffic_lights,
             drag_from: None,
+            context_menu: None,
             notice: None,
             notice_serial: 0,
             focus_handle,
@@ -477,7 +486,7 @@ impl ImageViewer {
 
     fn on_pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if event.delta == 0. {
+        if self.context_menu.is_some() || event.delta == 0. {
             return;
         }
         let Some(layout) = self.layout(window, cx) else {
@@ -719,6 +728,10 @@ impl ImageViewer {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context_menu.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         let command = event.keystroke.modifiers.secondary();
         match (event.keystroke.key.as_str(), command) {
             ("escape", _) => {
@@ -932,7 +945,7 @@ impl ImageViewer {
         let Some(source) = source else {
             return loading_placeholder();
         };
-        let picture = div()
+        div()
             .id("viewer-picture")
             .absolute()
             .left(px(origin.0))
@@ -947,13 +960,71 @@ impl ImageViewer {
                     this.drag_from = Some(event.position);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_context_menu(event.position, window, cx);
+                }),
+            )
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 if event.click_count() == 2 {
                     this.toggle_zoom(event.position(), window, cx);
                 }
-            }));
-        with_image_menu_actions(picture, self.menu_actions(cx)).into_any_element()
+            }))
+            .into_any_element()
+    }
+
+    fn open_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let actions = self.menu_actions(cx);
+        let viewer_focus = self.focus_handle.clone();
+        let popup = PopupMenu::build(window, cx, move |popup, _, _| {
+            fill_image_menu(popup, &actions).action_context(viewer_focus)
+        });
+        popup.focus_handle(cx).focus(window, cx);
+        let _dismissed = cx.subscribe(&popup, |this, _, _: &DismissEvent, cx| {
+            this.context_menu = None;
+            cx.notify();
+        });
+        self.context_menu = Some(ViewerContextMenu {
+            popup,
+            position,
+            _dismissed,
+        });
+        cx.notify();
+    }
+
+    fn context_menu_overlay(&self, window: &Window) -> Option<AnyElement> {
+        let menu = self.context_menu.as_ref()?;
+        let size = window.bounds().size;
+        Some(
+            deferred(
+                anchored().child(
+                    div()
+                        .w(size.width)
+                        .h(size.height)
+                        .occlude()
+                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            anchored()
+                                .position(menu.position)
+                                .snap_to_window_with_margin(px(8.))
+                                .anchor(Anchor::TopLeft)
+                                .child(menu.popup.clone()),
+                        ),
+                ),
+            )
+            .with_priority(POPUP_PRIORITY)
+            .into_any_element(),
+        )
     }
 
     fn menu_actions(&self, cx: &mut Context<Self>) -> ImageMenuActions {
@@ -1173,6 +1244,7 @@ impl Render for ImageViewer {
             )
             .child(header)
             .child(footer)
+            .children(self.context_menu_overlay(window))
     }
 }
 
@@ -1395,6 +1467,72 @@ mod tests {
             assert_eq!(viewer.closes.get(), 0);
             press_escape_and_settle(cx, viewer.handle);
             assert_eq!(viewer.closes.get(), 1);
+        }
+
+        #[gpui_kit::test]
+        fn clicking_the_backdrop_closes_only_the_menu_not_the_viewer(cx: &mut TestAppContext) {
+            let viewer = open(cx, false);
+            right_click_picture(cx, viewer.handle);
+            assert!(!menu_labels(cx, viewer.handle).is_empty());
+            let backdrop = point(px(10.), px(10.));
+            cx.update_window(viewer.handle, |_, window, cx| {
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: backdrop,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.render_frame(cx);
+                window.dispatch_event(
+                    MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: backdrop,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert!(menu_labels(cx, viewer.handle).is_empty());
+            assert_eq!(viewer.closes.get(), 0);
+        }
+
+        #[gpui_kit::test]
+        fn viewer_keys_do_not_act_while_the_menu_is_open(cx: &mut TestAppContext) {
+            let viewer = open(cx, false);
+            right_click_picture(cx, viewer.handle);
+            cx.update_window(viewer.handle, |_, window, cx| window.press("r", cx))
+                .unwrap();
+            cx.run_until_parked();
+            assert_eq!(
+                menu_labels(cx, viewer.handle),
+                ["Copy image", "Download", "Share"]
+            );
+            cx.update_window(viewer.handle, |_, window, cx| {
+                window.within(MENU).click(0usize, cx)
+            })
+            .unwrap();
+            cx.run_until_parked();
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| {
+                    item.into_entries().find_map(|entry| match entry {
+                        ClipboardEntry::Image(image) => Some(image),
+                        _ => None,
+                    })
+                })
+                .expect("an image on the clipboard");
+            let decoded = image::load_from_memory(copied.bytes()).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (60, 30));
         }
     }
 }

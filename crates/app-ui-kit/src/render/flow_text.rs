@@ -878,6 +878,7 @@ impl Element for FlowText {
             if let Some(tooltip) = &prepaint.tooltip {
                 tooltip.paint(&prepaint.hitbox, url_at.clone(), window);
             }
+            let left_pressed = prepaint.menu.as_ref().map(|menu| menu.left_pressed());
             if let Some(menu) = &mut prepaint.menu {
                 menu.paint(&prepaint.hitbox, url_at, window, cx);
             }
@@ -897,40 +898,49 @@ impl Element for FlowText {
                     window.refresh();
                 }
             });
+            window.on_mouse_event(|event: &MouseMoveEvent, phase, window, _| {
+                if phase.bubble() && event.pressed_button == Some(MouseButton::Left) {
+                    window.refresh();
+                }
+            });
+            let links = std::mem::take(&mut self.links);
+            let hitbox = prepaint.hitbox.clone();
+            let layouts: Vec<(TextLayout, usize)> = prepaint
+                .fragments
+                .iter()
+                .map(|painted| (painted.layout.clone(), painted.fragment.range.start))
+                .collect();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if !phase.bubble() || event.button != MouseButton::Left {
+                    return;
+                }
+                let pressed_here = left_pressed
+                    .as_ref()
+                    .is_none_or(|pressed| pressed.replace(false));
+                if !pressed_here || !hitbox.is_hovered(window) {
+                    return;
+                }
+                if !TextSelection::selected_text(window, cx).is_empty() {
+                    return;
+                }
+                let url = layouts.iter().find_map(|(layout, offset)| {
+                    let index = layout.index_for_position(event.position).ok()?;
+                    links
+                        .iter()
+                        .find(|(range, _)| range.contains(&(offset + index)))
+                        .map(|(_, url)| url.clone())
+                });
+                if let Some(url) = url
+                    && !open_profile_link(&url, event.position, cx)
+                {
+                    super::hooks::open_link(&url, cx);
+                }
+            });
+            return;
         }
         window.on_mouse_event(|event: &MouseMoveEvent, phase, window, _| {
             if phase.bubble() && event.pressed_button == Some(MouseButton::Left) {
                 window.refresh();
-            }
-        });
-        if self.links.is_empty() {
-            return;
-        }
-        let links = std::mem::take(&mut self.links);
-        let hitbox = prepaint.hitbox.clone();
-        let layouts: Vec<(TextLayout, usize)> = prepaint
-            .fragments
-            .iter()
-            .map(|painted| (painted.layout.clone(), painted.fragment.range.start))
-            .collect();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if !phase.bubble() || event.button != MouseButton::Left || !hitbox.is_hovered(window) {
-                return;
-            }
-            if !TextSelection::selected_text(window, cx).is_empty() {
-                return;
-            }
-            let url = layouts.iter().find_map(|(layout, offset)| {
-                let index = layout.index_for_position(event.position).ok()?;
-                links
-                    .iter()
-                    .find(|(range, _)| range.contains(&(offset + index)))
-                    .map(|(_, url)| url.clone())
-            });
-            if let Some(url) = url
-                && !open_profile_link(&url, event.position, cx)
-            {
-                super::hooks::open_link(&url, cx);
             }
         });
     }

@@ -41,13 +41,13 @@ fn download_image_file(source: PathBuf, cx: &mut App) {
     .detach();
 }
 
-pub struct ImageMenuActions {
+pub(crate) struct ImageMenuActions {
     pub copy: Rc<dyn Fn(&mut App)>,
     pub download: Rc<dyn Fn(&mut App)>,
     pub share: Option<ImageShare>,
 }
 
-pub fn fill_image_menu(popup: PopupMenu, actions: &ImageMenuActions) -> PopupMenu {
+pub(crate) fn fill_image_menu(popup: PopupMenu, actions: &ImageMenuActions) -> PopupMenu {
     let (copy, download) = (actions.copy.clone(), actions.download.clone());
     let popup = popup
         .item(
@@ -70,27 +70,18 @@ pub fn fill_image_menu(popup: PopupMenu, actions: &ImageMenuActions) -> PopupMen
     }
 }
 
-pub fn with_image_menu_actions(
-    frame: Stateful<Div>,
-    actions: ImageMenuActions,
-) -> impl IntoElement {
-    frame
-        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .context_menu(move |popup, _, _| fill_image_menu(popup, &actions))
-}
-
 pub fn with_image_menu(
     frame: Stateful<Div>,
     path: PathBuf,
     share: Option<ImageShare>,
 ) -> impl IntoElement {
     let download_path = path.clone();
-    with_image_menu_actions(
-        frame,
-        ImageMenuActions {
-            copy: Rc::new(move |cx| copy_image_file(path.clone(), cx)),
-            download: Rc::new(move |cx| download_image_file(download_path.clone(), cx)),
-            share,
-        },
-    )
+    let actions = ImageMenuActions {
+        copy: Rc::new(move |cx| copy_image_file(path.clone(), cx)),
+        download: Rc::new(move |cx| download_image_file(download_path.clone(), cx)),
+        share,
+    };
+    frame
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .context_menu(move |popup, _, _| fill_image_menu(popup, &actions))
 }

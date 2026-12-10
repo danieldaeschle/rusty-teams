@@ -494,6 +494,7 @@ impl Element for SelectableRichText {
                 window,
             );
         }
+        let left_pressed = menu.as_ref().map(|menu| menu.left_pressed());
         if let Some(menu) = menu {
             let (menu_layout, menu_links) = (layout.clone(), self.links.clone());
             menu.paint(
@@ -526,7 +527,13 @@ impl Element for SelectableRichText {
         let links = std::mem::take(&mut self.links);
         let hitbox = hitbox.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if !phase.bubble() || event.button != MouseButton::Left || !hitbox.is_hovered(window) {
+            if !phase.bubble() || event.button != MouseButton::Left {
+                return;
+            }
+            let pressed_here = left_pressed
+                .as_ref()
+                .is_none_or(|pressed| pressed.replace(false));
+            if !pressed_here || !hitbox.is_hovered(window) {
                 return;
             }
             if !TextSelection::selected_text(window, cx).is_empty() {
