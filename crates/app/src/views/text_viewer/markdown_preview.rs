@@ -11,7 +11,7 @@ use gpui_kit::component::{Selectable as _, v_flex};
 use gpui_kit::*;
 use teams_core::{ImageRef, PreviewPart, markdown_preview, preview_image_url};
 
-use super::{DIALOG_WIDTH, Line, Phase, TEXT_VIEWER_PREVIEW_TAG, TextViewer};
+use super::{DIALOG_WIDTH, LIST_PAD_Y, Line, Phase, TEXT_VIEWER_PREVIEW_TAG, TextViewer};
 use crate::backend::Engine;
 use crate::demo::demo_markdown_image;
 use crate::i18n::tr;
@@ -19,10 +19,17 @@ use crate::mermaid::{self, DiagramError, Picture};
 use crate::runtime;
 use crate::theme;
 
-pub(super) const PREVIEW_PADDING: f32 = 24.;
+const PREVIEW_PADDING: f32 = 24.;
+/// Rough width taken off a picture's room for the scrollbar and spacing; the width is estimated, not measured.
+const PREVIEW_SCROLLBAR_ALLOWANCE: f32 = 24.;
 const PREVIEW_ROW_GAP: f32 = 8.;
+const PICTURE_MAX_SIDE: u32 = 4096;
+const PICTURE_MAX_ALLOC: u64 = 64 * 1024 * 1024;
+/// A picture another fetch is still downloading is read again this often, this many times.
+const PICTURE_WAIT_TRIES: usize = 5;
+const PICTURE_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 const PICTURE_RADIUS: f32 = 6.;
-const MAX_PICTURES: usize = 20;
+const MAX_PICTURES: usize = 10;
 const MAX_DIAGRAMS: usize = 8;
 
 /// Where a Markdown file's pictures come from.
@@ -111,8 +118,27 @@ impl PreviewInput {
     }
 }
 
+/// `None` when the bytes are not an image or exceed the limits, so a crafted file cannot take the memory.
 fn decode_picture(bytes: &[u8]) -> Option<Picture> {
-    let mut pixels = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(PICTURE_MAX_SIDE);
+    limits.max_image_height = Some(PICTURE_MAX_SIDE);
+    limits.max_alloc = Some(PICTURE_MAX_ALLOC);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(limits);
+    let mut decoded = reader.decode().ok()?;
+    // Same size limits as diagrams, never enlarged.
+    let scale = mermaid::raster_scale(decoded.width() as f32, decoded.height() as f32, 1.);
+    if scale < 1. {
+        decoded = decoded.resize(
+            (decoded.width() as f32 * scale) as u32,
+            u32::MAX,
+            image::imageops::FilterType::Triangle,
+        );
+    }
+    let mut pixels = decoded.into_rgba8();
     let (width, height) = pixels.dimensions();
     for pixel in pixels.chunks_exact_mut(4) {
         pixel.swap(0, 2);
@@ -133,7 +159,14 @@ async fn fetch_picture(engine: &Engine, url: &str) -> Option<Vec<u8>> {
         alt: None,
     };
     engine.fetch_image(&image).await.ok()?;
-    Some(engine.image(url)?.bytes)
+    // shortcut: waits ~1 s for a download another view started, then gives up; upgrade to an event wait if it matters.
+    for _ in 0..PICTURE_WAIT_TRIES {
+        if let Some(stored) = engine.image(url) {
+            return Some(stored.bytes);
+        }
+        tokio::time::sleep(PICTURE_WAIT).await;
+    }
+    None
 }
 
 enum Item {
@@ -246,8 +279,10 @@ impl MarkdownPreview {
                 .child(spinner(24.))
                 .into_any_element();
         }
-        let available =
-            f32::from(window.viewport_size().width).min(DIALOG_WIDTH) - 2. * PREVIEW_PADDING - 24.;
+        let available = (f32::from(window.viewport_size().width).min(DIALOG_WIDTH)
+            - 2. * PREVIEW_PADDING
+            - PREVIEW_SCROLLBAR_ALLOWANCE)
+            .max(0.);
         div()
             .relative()
             .size_full()
@@ -264,7 +299,7 @@ impl MarkdownPreview {
                     ),
                 )
                 .size_full()
-                .py(px(8.)),
+                .py(px(LIST_PAD_Y)),
             )
             .child(Scrollbar::vertical(&self.list))
             .into_any_element()
@@ -323,7 +358,7 @@ fn draw_picture(shown: &Picture, available: f32, id: String) -> AnyElement {
 
 fn diagram_failure(error: &DiagramError) -> AnyElement {
     let detail = match error {
-        DiagramError::Refused(detail) if !detail.is_empty() => Some(detail.clone()),
+        DiagramError::Refused(detail) if !detail.is_empty() => Some(detail),
         _ => None,
     };
     v_flex()
@@ -342,7 +377,7 @@ fn diagram_failure(error: &DiagramError) -> AnyElement {
             div()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child(detail)
+                .child(detail.clone())
         }))
         .into_any_element()
 }
@@ -366,7 +401,43 @@ fn preview_row(item: &Item, index: usize, available: f32, cx: &App) -> AnyElemen
 
 #[cfg(test)]
 mod tests {
-    use super::{Item, PreviewInput, Source};
+    use super::{Item, MAX_PICTURES, PICTURE_MAX_SIDE, PreviewInput, Source, decode_picture};
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        image::RgbaImage::new(width, height)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    #[test]
+    fn pictures_are_refused_over_the_limit_and_shrunk_to_the_shared_limits() {
+        assert!(decode_picture(b"not an image").is_none());
+        assert!(decode_picture(&png(PICTURE_MAX_SIDE + 1, 1)).is_none());
+        let size = |w, h| {
+            let picture = decode_picture(&png(w, h)).unwrap();
+            (picture.width, picture.height)
+        };
+        assert_eq!(size(3000, 300), (2200., 220.));
+        assert_eq!(size(50, 20), (50., 20.));
+        assert_eq!(size(500, 3000), (500., 3000.));
+        let (w, h) = size(2200, 3000);
+        assert!(w < 2200. && w * h <= 4e6, "{w} x {h}");
+    }
+
+    #[test]
+    fn only_the_first_pictures_are_listed() {
+        let text = (0..MAX_PICTURES + 5)
+            .map(|n| format!("![a](p{n}.png)\n\n"))
+            .collect::<String>();
+        let input = PreviewInput {
+            text,
+            source: Source::Demo,
+            dark: false,
+        };
+        assert_eq!(input.picture_urls().len(), MAX_PICTURES);
+    }
 
     #[test]
     fn the_preview_lists_the_demo_picture_and_keeps_alt_text_for_a_missing_one() {

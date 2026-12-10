@@ -11,7 +11,7 @@ use crate::spans::{Span, html_to_spans};
 
 static IMG_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<img\s[^>]*>").expect("valid"));
 static ATTRIBUTE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(src|alt)="([^"]*)""#).expect("valid"));
+    LazyLock::new(|| Regex::new(r#"(src|alt)=(?:"([^"]*)"|'([^']*)')"#).expect("valid"));
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewPart {
@@ -117,7 +117,12 @@ fn rewrite_images(html: &str, images: &dyn Fn(&str) -> Option<String>) -> String
         .replace_all(html, |tag: &regex::Captures| {
             let (mut src, mut alt) = (String::new(), String::new());
             for attribute in ATTRIBUTE.captures_iter(&tag[0]) {
-                let value = unescape(&attribute[2]);
+                let value = chatsvc::graph_events::unescape(
+                    attribute
+                        .get(2)
+                        .or(attribute.get(3))
+                        .map_or("", |m| m.as_str()),
+                );
                 if &attribute[1] == "src" {
                     src = value;
                 } else {
@@ -134,14 +139,6 @@ fn rewrite_images(html: &str, images: &dyn Fn(&str) -> Option<String>) -> String
             }
         })
         .into_owned()
-}
-
-fn unescape(value: &str) -> String {
-    value
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
 }
 
 #[cfg(test)]
@@ -232,6 +229,17 @@ mod tests {
         assert_ne!(thumbnail("../img/a.png"), thumbnail("img/a.png"));
         assert_eq!(preview_image_url(file, "https://evil.example/a.png"), None);
         assert_eq!(preview_image_url(file, "data:image/png;base64,AAAA"), None);
+    }
+
+    #[test]
+    fn single_quoted_img_attributes_are_read() {
+        let parts = markdown_preview("<img src='x.png' alt='a'>", &|src| Some(format!("h/{src}")));
+        assert_eq!(
+            parts,
+            vec![PreviewPart::Spans(vec![Span::Image {
+                hosted_content_url: "h/x.png".to_owned()
+            }])]
+        );
     }
 
     #[test]

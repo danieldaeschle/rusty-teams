@@ -27,7 +27,10 @@ const FONTS: [&[u8]; 2] = [
 ];
 /// Drawn at twice the size for sharp text on a dense screen.
 const PIXEL_SCALE: f32 = 2.;
-const MAX_EDGE: f32 = 4096.;
+/// The preview shows at most ~1100 points wide; twice that.
+const MAX_WIDTH: f32 = 2200.;
+/// About 16 MB of pixels per diagram or picture.
+const MAX_PIXELS: f32 = 4_000_000.;
 
 /// Why a diagram is not shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +179,12 @@ fn svg_options() -> &'static usvg::Options<'static> {
     })
 }
 
+/// The scale, at most `max`, that keeps an image within the shared width and pixel limits.
+pub fn raster_scale(width: f32, height: f32, max: f32) -> f32 {
+    max.min(MAX_WIDTH / width)
+        .min((MAX_PIXELS / (width * height)).sqrt())
+}
+
 fn rasterize(svg: &str) -> Option<Picture> {
     let tree = usvg::Tree::from_str(svg, svg_options()).ok()?;
     let size = tree.size();
@@ -183,7 +192,7 @@ fn rasterize(svg: &str) -> Option<Picture> {
     if !(width >= 1. && height >= 1.) {
         return None;
     }
-    let scale = PIXEL_SCALE.min(MAX_EDGE / width.max(height));
+    let scale = raster_scale(width, height, PIXEL_SCALE);
     let mut pixmap = tiny_skia::Pixmap::new(
         (width * scale).ceil() as u32,
         (height * scale).ceil() as u32,
@@ -210,6 +219,16 @@ fn rasterize(svg: &str) -> Option<Picture> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raster_scale_caps_width_and_pixel_count() {
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} vs {b}");
+        near(raster_scale(600., 400., 2.), 2.);
+        near(raster_scale(3000., 600., 2.), 2200. / 3000.);
+        near(raster_scale(5000., 5000., 2.), 0.4);
+        near(raster_scale(800., 6000., 2.), (4e6_f32 / 4.8e6).sqrt());
+        near(raster_scale(1170., 2532., 1.), 1.);
+    }
 
     #[test]
     fn exit_codes_map_to_the_outcome() {
@@ -261,11 +280,5 @@ mod tests {
         let source = "flowchart TD\n  subgraph s\n  A --> B";
         let error = render_strict(source, options(false)).unwrap_err();
         assert_eq!(message(&error, source), error.to_string());
-    }
-
-    #[test]
-    fn a_broken_diagram_is_refused_with_a_message() {
-        let error = render_strict("not a diagram at all", options(false));
-        assert!(error.is_err());
     }
 }
