@@ -292,6 +292,8 @@ dependencies = [
  "gpui-pre-reqwest-client",
  "graph",
  "image",
+ "libc",
+ "libloading 0.8.9",
  "log",
  "mcp",
  "objc2 0.6.5",

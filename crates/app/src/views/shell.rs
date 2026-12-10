@@ -17,7 +17,7 @@ use super::connection_banner::render_connection_banner;
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
-use super::image_viewer::{ImageViewer, ImageViewerEvent};
+use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
 use super::notice_toast::NoticeToasts;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
@@ -224,7 +224,7 @@ pub struct AppShell {
     notifications: Entity<NotificationCenter>,
     _call_windows: Entity<CallWindows>,
     forward_dialog: Option<Entity<ForwardDialog>>,
-    image_viewer: Option<Entity<ImageViewer>>,
+    lightbox: Option<Lightbox>,
     status_dialog: Option<Entity<StatusMessageDialog>>,
     calendar_event_peek: Option<Entity<EventPeek>>,
     shortcuts_dialog: Option<Entity<ShortcutsDialog>>,
@@ -258,7 +258,7 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::Directory
             | AppEvent::TaskDialog
             | AppEvent::Forward
-            | AppEvent::ImageViewer
+            | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
             | AppEvent::CalendarEventPeek
             | AppEvent::Settings(_)
@@ -427,8 +427,12 @@ impl AppShell {
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);
                 }
-                if matches!(event, AppEvent::ImageViewer) {
-                    this.open_image_viewer(window, cx);
+                if let AppEvent::MediaViewer {
+                    window: target,
+                    video,
+                } = event
+                {
+                    this.open_lightbox(*target, *video, window, cx);
                 }
                 if matches!(event, AppEvent::StatusMessage) {
                     this.open_status_dialog(window, cx);
@@ -516,7 +520,7 @@ impl AppShell {
             notifications,
             _call_windows: call_windows,
             forward_dialog: None,
-            image_viewer: None,
+            lightbox: None,
             status_dialog: None,
             calendar_event_peek: None,
             shortcuts_dialog: None,
@@ -714,7 +718,7 @@ impl AppShell {
             cx.notify();
             return;
         }
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         let candidates = candidates_from(self.state.read(cx));
         let app = self.state.clone();
         let switcher = cx.new(|cx| Switcher::new(app, candidates, initial_query, window, cx));
@@ -781,7 +785,7 @@ impl AppShell {
         {
             return;
         }
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         self.switcher = None;
         let app = self.state.clone();
         let dialog = cx.new(|cx| StatusMessageDialog::new(app, window, cx));
@@ -870,7 +874,7 @@ impl AppShell {
             dialog.update(cx, |dialog, cx| dialog.show(section, window, cx));
             return;
         }
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         self.switcher = None;
         let (app, center) = (self.state.clone(), self.notifications.clone());
         let dialog = cx.new(|cx| SettingsDialog::new(app, center, section, window, cx));
@@ -894,7 +898,7 @@ impl AppShell {
             cx.notify();
             return;
         }
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         self.switcher = None;
         let dialog = cx.new(|cx| ShortcutsDialog::new(window, cx));
         cx.subscribe_in(
@@ -918,7 +922,7 @@ impl AppShell {
         else {
             return;
         };
-        self.close_image_viewer(window, cx);
+        self.close_lightbox(window, cx);
         if let Some(card) = &self.profile_card {
             card.update(cx, |card, cx| {
                 card.move_to(request.user_id, request.anchor, cx)
@@ -941,28 +945,35 @@ impl AppShell {
         cx.notify();
     }
 
-    fn open_image_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_lightbox(
+        &mut self,
+        target: WindowId,
+        video: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let here = window.window_handle().window_id();
+        if target != here {
+            if video && self.lightbox.as_ref().is_some_and(Lightbox::is_video) {
+                self.close_lightbox(window, cx);
+            }
+            return;
+        }
         let Some(request) = self
             .state
-            .update(cx, |state, _| state.take_image_viewer_request(here))
+            .update(cx, |state, _| state.take_media_viewer_request(here))
         else {
             return;
         };
         self.switcher = None;
-        let app = self.state.clone();
-        let viewer = cx.new(|cx| ImageViewer::new(app, request, true, window, cx));
-        cx.subscribe_in(
-            &viewer,
+        self.lightbox = Some(Lightbox::open(
+            self.state.clone(),
+            request,
+            true,
             window,
-            |this, _, _: &ImageViewerEvent, window, cx| {
-                this.image_viewer = None;
-                window.focus(&this.focus_handle, cx);
-                cx.notify();
-            },
-        )
-        .detach();
-        self.image_viewer = Some(viewer);
+            cx,
+            Self::close_lightbox,
+        ));
         cx.notify();
     }
 
@@ -978,17 +989,17 @@ impl AppShell {
         });
     }
 
-    fn close_image_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.image_viewer.take().is_some() {
+    fn close_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.take().is_some() {
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
     }
 
     fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match &self.image_viewer {
-            Some(viewer) => {
-                let handle = viewer.read(cx).focus_handle();
+        match &self.lightbox {
+            Some(lightbox) => {
+                let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
             }
             None => window.focus(&self.focus_handle, cx),
@@ -1281,7 +1292,7 @@ impl Render for AppShell {
                 this.toggle_switcher("", window, cx);
             }))
             .on_action(cx.listener(|this, _: &NewChat, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.state.update(cx, |state, cx| state.start_new_chat(cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleCallMute, _, cx| {
@@ -1311,33 +1322,33 @@ impl Render for AppShell {
                 this.toggle_shortcuts_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenActivity, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_activity(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSaved, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar.update(cx, |sidebar, cx| {
                     sidebar.open_quick_view(QuickView::Saved, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &OpenCalendar, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calendar(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenAgents, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_agents(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenChatsTab, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_chats(cx));
             }))
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.state
                     .update(cx, |state, cx| state.close_quick_view(cx));
                 this.conversation
@@ -1350,7 +1361,7 @@ impl Render for AppShell {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenChatFilter, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.toggle_filter_box(window, cx));
             }))
@@ -1379,23 +1390,23 @@ impl Render for AppShell {
                     .update(cx, |sidebar, cx| sidebar.clear_filters(window, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenChannelsTab, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_channels(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenCallsTab, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_calls(cx));
             }))
             .on_action(cx.listener(|this, _: &PreviousConversation, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar.update(cx, |sidebar, cx| {
                     sidebar.select_adjacent(Step::Previous, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &NextConversation, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.select_adjacent(Step::Next, cx));
             }))
@@ -1450,7 +1461,7 @@ impl Render for AppShell {
                 ZoomStep::Reset,
             ))
             .on_action(cx.listener(|this, _: &JumpToLastReadOrNewest, _, cx| {
-                if this.image_viewer.is_some() {
+                if this.lightbox.is_some() {
                     cx.propagate();
                     return;
                 }
@@ -1459,7 +1470,7 @@ impl Render for AppShell {
                 });
             }))
             .on_action(cx.listener(|this, _: &ReplyToHovered, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.reply_to_hovered(window, cx)
                 });
@@ -1494,7 +1505,7 @@ impl Render for AppShell {
             )
             .children(splash)
             .children(self.email_prompt.clone())
-            .children(self.image_viewer.clone())
+            .children(self.lightbox.clone())
             .children(self.switcher.clone())
             .children(render_task_dialog(self.state.read(cx), window, cx))
             .children(self.forward_dialog.clone())

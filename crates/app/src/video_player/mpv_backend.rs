@@ -1,0 +1,556 @@
+use std::ffi::CStr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::Notify;
+
+use super::mpv_ffi::{Client, Event, Format, Value};
+use super::{
+    DecodedFrame, MAX_FRAME_EDGE, PlaybackPhase, PlayerCommand, PlayerSnapshot, render_dimensions,
+};
+
+/// Set before `mpv_initialize`.
+const OPTIONS: [(&CStr, &CStr); 15] = [
+    (c"vo", c"libmpv"),
+    (c"keep-open", c"yes"),
+    (c"osc", c"no"),
+    (c"osd-level", c"0"),
+    (c"osd-font-provider", c"none"),
+    (c"sub-font-provider", c"none"),
+    (c"sid", c"no"),
+    (c"sub-auto", c"no"),
+    (c"config", c"no"),
+    (c"load-scripts", c"no"),
+    (c"input-default-bindings", c"no"),
+    (c"input-vo-keyboard", c"no"),
+    (c"terminal", c"no"),
+    (c"audio-fallback-to-null", c"yes"),
+    // The software renderer cannot rotate: libmpv leaves rotation to it and
+    // then aborts the whole process on a phone clip with rotation metadata
+    // (mpv 0.41). `rotation_filter` turns the picture instead.
+    (c"video-rotate", c"no"),
+];
+
+#[repr(u64)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Property {
+    Pause = 1,
+    TimePos = 2,
+    Duration = 3,
+    Mute = 4,
+    EofReached = 5,
+    Width = 6,
+    Height = 7,
+    Rotation = 8,
+}
+
+impl Property {
+    fn from_id(id: u64) -> Option<Self> {
+        OBSERVED
+            .iter()
+            .find(|(property, _, _)| *property as u64 == id)
+            .map(|(property, _, _)| *property)
+    }
+}
+
+const OBSERVED: [(Property, &CStr, Format); 8] = [
+    (Property::Pause, c"pause", Format::Flag),
+    (Property::TimePos, c"time-pos", Format::Double),
+    (Property::Duration, c"duration", Format::Double),
+    (Property::Mute, c"mute", Format::Flag),
+    (Property::EofReached, c"eof-reached", Format::Flag),
+    (Property::Width, c"dwidth", Format::Int),
+    (Property::Height, c"dheight", Format::Int),
+    (
+        Property::Rotation,
+        c"current-tracks/video/demux-rotation",
+        Format::Int,
+    ),
+];
+
+/// The `vf` chain that shows a clip upright, from its clockwise rotation
+/// metadata. Empty clears the chain. Angles off the quarter turns, which
+/// cameras do not write, stay as recorded.
+fn rotation_filter(degrees: i64) -> &'static [u8] {
+    match degrees.rem_euclid(360) {
+        90 => b"lavfi=[transpose=clock]",
+        180 => b"lavfi=[hflip,vflip]",
+        270 => b"lavfi=[transpose=cclock]",
+        _ => b"",
+    }
+}
+
+pub(super) fn spawn(path: PathBuf) -> Result<VideoPlayerSession, String> {
+    if !super::available() {
+        return Err("libmpv is not installed".to_owned());
+    }
+    let control = Arc::new(Control::default());
+    let latest = Arc::new(Latest::default());
+    let (worker_control, worker_latest) = (control.clone(), latest.clone());
+    std::thread::Builder::new()
+        .name("video-player".to_owned())
+        .spawn(move || {
+            match Player::start(&path, &worker_control) {
+                Ok(mut player) => player.run(&worker_control, &worker_latest),
+                Err(error) => worker_latest.publish(Observed::failed(error).snapshot(), None),
+            }
+            worker_latest.close();
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(VideoPlayerSession { control, latest })
+}
+
+pub struct VideoPlayerSession {
+    control: Arc<Control>,
+    latest: Arc<Latest>,
+}
+
+impl VideoPlayerSession {
+    pub fn send(&self, command: PlayerCommand) {
+        self.control.send(command);
+    }
+
+    pub fn updates(&self) -> PlayerUpdates {
+        PlayerUpdates(self.latest.clone())
+    }
+}
+
+impl Drop for VideoPlayerSession {
+    fn drop(&mut self) {
+        self.control.send(PlayerCommand::Shutdown);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerUpdate {
+    pub snapshot: PlayerSnapshot,
+    pub frame: Option<DecodedFrame>,
+}
+
+pub struct PlayerUpdates(Arc<Latest>);
+
+impl PlayerUpdates {
+    /// Waits for the player to change, then returns its newest state and
+    /// frame. Frames decoded in between are skipped. `None` once it stopped.
+    pub async fn next(&self) -> Option<PlayerUpdate> {
+        loop {
+            {
+                let mut pending = lock(&self.0.pending);
+                if pending.changed {
+                    pending.changed = false;
+                    return Some(PlayerUpdate {
+                        snapshot: pending.snapshot.clone(),
+                        frame: pending.frame.take(),
+                    });
+                }
+                if pending.closed {
+                    return None;
+                }
+            }
+            self.0.ready.notified().await;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Control {
+    inbox: Mutex<Inbox>,
+    signal: Condvar,
+    frame_due: AtomicBool,
+}
+
+#[derive(Default)]
+struct Inbox {
+    commands: Vec<PlayerCommand>,
+    woken: bool,
+}
+
+impl Control {
+    fn send(&self, command: PlayerCommand) {
+        let mut inbox = lock(&self.inbox);
+        inbox.commands.push(command);
+        inbox.woken = true;
+        self.signal.notify_one();
+    }
+
+    /// Safe to call from libmpv's callbacks: it only takes a short lock.
+    fn wake(&self) {
+        lock(&self.inbox).woken = true;
+        self.signal.notify_one();
+    }
+
+    fn wait(&self) -> Vec<PlayerCommand> {
+        let mut inbox = lock(&self.inbox);
+        while !inbox.woken {
+            inbox = self
+                .signal
+                .wait(inbox)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        inbox.woken = false;
+        std::mem::take(&mut inbox.commands)
+    }
+}
+
+#[derive(Default)]
+struct Latest {
+    pending: Mutex<Pending>,
+    ready: Notify,
+}
+
+#[derive(Default)]
+struct Pending {
+    snapshot: PlayerSnapshot,
+    frame: Option<DecodedFrame>,
+    changed: bool,
+    closed: bool,
+}
+
+impl Latest {
+    fn publish(&self, snapshot: PlayerSnapshot, frame: Option<DecodedFrame>) {
+        let mut pending = lock(&self.pending);
+        pending.snapshot = snapshot;
+        if frame.is_some() {
+            pending.frame = frame;
+        }
+        pending.changed = true;
+        drop(pending);
+        self.ready.notify_one();
+    }
+
+    fn close(&self) {
+        lock(&self.pending).closed = true;
+        self.ready.notify_one();
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Observed {
+    paused: bool,
+    position: f64,
+    duration: f64,
+    muted: bool,
+    eof_reached: bool,
+    width: i64,
+    height: i64,
+    rotation: i64,
+    rendered: bool,
+    error: Option<String>,
+}
+
+impl Observed {
+    fn failed(error: String) -> Self {
+        Self {
+            error: Some(error),
+            ..Self::default()
+        }
+    }
+
+    fn set(&mut self, id: u64, value: Value) {
+        let Some(property) = Property::from_id(id) else {
+            return;
+        };
+        match (property, value) {
+            (Property::Pause, Value::Flag(paused)) => self.paused = paused,
+            (Property::Mute, Value::Flag(muted)) => self.muted = muted,
+            (Property::EofReached, Value::Flag(reached)) => self.eof_reached = reached,
+            (Property::EofReached, Value::Unavailable) => self.eof_reached = false,
+            (Property::TimePos, Value::Double(position)) => self.position = position,
+            (Property::Duration, Value::Double(duration)) => self.duration = duration,
+            (Property::Width, Value::Int(width)) => self.width = width,
+            (Property::Height, Value::Int(height)) => self.height = height,
+            (Property::Rotation, Value::Int(degrees)) => self.rotation = degrees,
+            (Property::Rotation, Value::Unavailable) => self.rotation = 0,
+            _ => {}
+        }
+    }
+
+    fn video_size(&self) -> Option<(u32, u32)> {
+        let width = u32::try_from(self.width).ok().filter(|side| *side > 0)?;
+        let height = u32::try_from(self.height).ok().filter(|side| *side > 0)?;
+        Some((width, height))
+    }
+
+    fn phase(&self) -> PlaybackPhase {
+        if let Some(error) = &self.error {
+            PlaybackPhase::Error(format!("Could not play the video: {error}"))
+        } else if !self.rendered {
+            PlaybackPhase::Loading
+        } else if self.eof_reached {
+            PlaybackPhase::Ended
+        } else if self.paused {
+            PlaybackPhase::Paused
+        } else {
+            PlaybackPhase::Playing
+        }
+    }
+
+    fn snapshot(&self) -> PlayerSnapshot {
+        PlayerSnapshot {
+            phase: self.phase(),
+            position_secs: self.position,
+            duration_secs: self.duration,
+            muted: self.muted,
+            video_size: self.video_size(),
+        }
+    }
+}
+
+struct Player {
+    client: Client,
+    observed: Observed,
+    applied_rotation: i64,
+    scratch: Vec<u32>,
+}
+
+impl Player {
+    fn start(path: &Path, control: &Arc<Control>) -> Result<Self, String> {
+        let mut client = Client::create()?;
+        for (name, value) in OPTIONS {
+            if let Err(error) = client.set_option(name, value) {
+                log::debug!("video player: option {name:?} skipped: {error}");
+            }
+        }
+        client.initialize()?;
+        let events = control.clone();
+        client.set_wakeup(Box::new(move || events.wake()));
+        let frames = control.clone();
+        client.create_renderer(Box::new(move || {
+            frames.frame_due.store(true, Ordering::Release);
+            frames.wake();
+        }))?;
+        for (property, name, format) in OBSERVED {
+            client.observe(property as u64, name, format)?;
+        }
+        client.command(&[b"loadfile", &path_bytes(path)])?;
+        Ok(Self {
+            client,
+            observed: Observed::default(),
+            applied_rotation: 0,
+            scratch: Vec::new(),
+        })
+    }
+
+    fn run(&mut self, control: &Control, latest: &Latest) {
+        let mut published = None;
+        loop {
+            for command in control.wait() {
+                if command == PlayerCommand::Shutdown {
+                    return;
+                }
+                self.apply(command);
+            }
+            while let Some(event) = self.client.poll_event() {
+                match event {
+                    Event::Shutdown => return,
+                    Event::Failed(error) => self.observed.error = Some(error),
+                    Event::Property { id, value } => self.observed.set(id, value),
+                    Event::Other => {}
+                }
+            }
+            self.turn_upright();
+            let frame = if control.frame_due.swap(false, Ordering::AcqRel) {
+                self.render()
+            } else {
+                None
+            };
+            let snapshot = self.observed.snapshot();
+            if frame.is_some() || published.as_ref() != Some(&snapshot) {
+                latest.publish(snapshot.clone(), frame);
+                published = Some(snapshot);
+            }
+        }
+    }
+
+    fn apply(&mut self, command: PlayerCommand) {
+        let client = &self.client;
+        let seek = |seconds: f64, mode: &[u8]| {
+            client.command(&[b"seek", format!("{seconds:.3}").as_bytes(), mode])
+        };
+        let result = match command {
+            PlayerCommand::TogglePause if self.observed.eof_reached => {
+                seek(0., b"absolute+exact").and_then(|()| client.set_flag(c"pause", false))
+            }
+            PlayerCommand::TogglePause => client.command(&[b"cycle", b"pause"]),
+            PlayerCommand::SetPaused(paused) => client.set_flag(c"pause", paused),
+            PlayerCommand::SeekAbsolute(seconds) => seek(seconds, b"absolute+exact"),
+            PlayerCommand::SeekRelative(seconds) => seek(seconds, b"relative+exact"),
+            PlayerCommand::ToggleMute => client.command(&[b"cycle", b"mute"]),
+            PlayerCommand::Shutdown => Ok(()),
+        };
+        if let Err(error) = result {
+            log::debug!("video player: {command:?} failed: {error}");
+        }
+    }
+
+    fn turn_upright(&mut self) {
+        let rotation = self.observed.rotation;
+        if rotation == self.applied_rotation {
+            return;
+        }
+        self.applied_rotation = rotation;
+        let filter = rotation_filter(rotation);
+        if let Err(error) = self.client.command(&[b"set", b"vf", filter]) {
+            log::debug!("video player: rotation by {rotation} failed: {error}");
+        }
+    }
+
+    fn render(&mut self) -> Option<DecodedFrame> {
+        if !self.client.frame_due() {
+            return None;
+        }
+        // Asked now, not taken from the observed copy: that one can lag a
+        // resize by an event, which would squash this frame.
+        let width = u32::try_from(self.client.get_int(c"dwidth")?).ok()?;
+        let height = u32::try_from(self.client.get_int(c"dheight")?).ok()?;
+        let size = (width, height);
+        let (width, height) = render_dimensions(size, MAX_FRAME_EDGE);
+        match self.client.render(width, height, &mut self.scratch) {
+            Ok(bgra) => {
+                self.observed.rendered = true;
+                Some(DecodedFrame {
+                    width,
+                    height,
+                    bgra,
+                })
+            }
+            Err(error) => {
+                log::debug!("video player: frame not rendered: {error}");
+                None
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn path_bytes(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().to_vec()
+}
+
+/// libmpv takes UTF-8 paths on Windows.
+#[cfg(not(unix))]
+fn path_bytes(path: &Path) -> Vec<u8> {
+    path.to_string_lossy().into_owned().into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(property: Property) -> u64 {
+        property as u64
+    }
+
+    fn observed(changes: &[(Property, Value)]) -> Observed {
+        let mut observed = Observed {
+            rendered: true,
+            ..Observed::default()
+        };
+        for (property, value) in changes {
+            observed.set(id(*property), *value);
+        }
+        observed
+    }
+
+    #[test]
+    fn phase_waits_for_the_first_frame() {
+        let mut state = observed(&[]);
+        state.rendered = false;
+        assert_eq!(state.phase(), PlaybackPhase::Loading);
+        state.rendered = true;
+        assert_eq!(state.phase(), PlaybackPhase::Playing);
+    }
+
+    #[test]
+    fn phase_follows_pause_and_the_end_of_the_clip() {
+        let paused = observed(&[(Property::Pause, Value::Flag(true))]);
+        assert_eq!(paused.phase(), PlaybackPhase::Paused);
+        // keep-open pauses on the last frame, which must read as ended.
+        let ended = observed(&[
+            (Property::Pause, Value::Flag(true)),
+            (Property::EofReached, Value::Flag(true)),
+        ]);
+        assert_eq!(ended.phase(), PlaybackPhase::Ended);
+        let replayed = observed(&[
+            (Property::EofReached, Value::Flag(true)),
+            (Property::EofReached, Value::Unavailable),
+        ]);
+        assert_eq!(replayed.phase(), PlaybackPhase::Playing);
+    }
+
+    #[test]
+    fn an_error_wins_over_every_other_phase() {
+        let mut state = observed(&[(Property::EofReached, Value::Flag(true))]);
+        state.error = Some("unrecognized file format".to_owned());
+        assert_eq!(
+            state.phase(),
+            PlaybackPhase::Error("Could not play the video: unrecognized file format".to_owned())
+        );
+    }
+
+    #[test]
+    fn video_size_needs_both_sides() {
+        let state = observed(&[(Property::Width, Value::Int(720))]);
+        assert_eq!(state.video_size(), None);
+        let state = observed(&[
+            (Property::Width, Value::Int(720)),
+            (Property::Height, Value::Int(1280)),
+        ]);
+        assert_eq!(state.snapshot().video_size, Some((720, 1280)));
+    }
+
+    #[test]
+    fn values_of_the_wrong_format_or_unknown_ids_are_ignored() {
+        let mut state = observed(&[(Property::Duration, Value::Double(12.))]);
+        state.set(id(Property::Duration), Value::Flag(true));
+        state.set(99, Value::Double(1.));
+        assert_eq!(state.duration, 12.);
+    }
+
+    #[test]
+    fn rotation_reads_any_turn_of_the_same_angle_alike() {
+        assert_eq!(rotation_filter(-90), rotation_filter(270));
+        assert_eq!(rotation_filter(450), rotation_filter(90));
+        assert_ne!(rotation_filter(90), rotation_filter(270));
+        assert_eq!(rotation_filter(0), b"");
+        assert_eq!(rotation_filter(45), b"");
+    }
+
+    #[test]
+    fn latest_keeps_only_the_newest_frame() {
+        let latest = Arc::new(Latest::default());
+        let frame = |width| DecodedFrame {
+            width,
+            height: 2,
+            bgra: vec![0; width as usize * 8],
+        };
+        latest.publish(PlayerSnapshot::default(), Some(frame(2)));
+        latest.publish(PlayerSnapshot::default(), Some(frame(4)));
+        latest.publish(PlayerSnapshot::default(), None);
+        latest.close();
+        let updates = PlayerUpdates(latest);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let update = runtime.block_on(updates.next()).unwrap();
+        assert_eq!(update.frame.map(|frame| frame.width), Some(4));
+        assert_eq!(runtime.block_on(updates.next()), None);
+    }
+
+    #[test]
+    fn commands_sent_before_the_worker_waits_are_not_lost() {
+        let control = Control::default();
+        control.send(PlayerCommand::ToggleMute);
+        control.send(PlayerCommand::Shutdown);
+        assert_eq!(
+            control.wait(),
+            vec![PlayerCommand::ToggleMute, PlayerCommand::Shutdown]
+        );
+    }
+}

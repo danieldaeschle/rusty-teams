@@ -32,25 +32,25 @@ impl AppShell {
     pub(super) fn team_keys(&self, shell: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         shell
             .on_action(cx.listener(|this, _: &GoToComposeBox, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.focus_composer(window, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &ReplyToLastMessage, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.reply_to_latest_from_others(window, cx)
                 });
             }))
             .on_action(
                 cx.listener(|this, _: &PreviousUnreadConversation, window, cx| {
-                    this.close_image_viewer(window, cx);
+                    this.close_lightbox(window, cx);
                     this.select_unread(Step::Previous, cx);
                 }),
             )
             .on_action(cx.listener(|this, _: &NextUnreadConversation, window, cx| {
-                this.close_image_viewer(window, cx);
+                this.close_lightbox(window, cx);
                 this.select_unread(Step::Next, cx);
             }))
             .on_action(presence_listener::<SetPresenceAvailable>(

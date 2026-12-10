@@ -28,6 +28,7 @@ pub mod notify;
 mod quit;
 mod settings;
 mod sign_out;
+mod video_player;
 mod views;
 mod window_corners;
 mod window_placement;
