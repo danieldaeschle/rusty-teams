@@ -125,8 +125,8 @@ fn profile_lock_pid(profile: &str) -> Option<u32> {
 }
 
 /// Whether the browser listening on `port` runs `profile`. `None` when nothing listens or that
-/// cannot be told: a Firefox profile against any listener but a Chromium (a Firefox lock holds no
-/// pid), Windows, WSL, or `ss`/`lsof` failed.
+/// cannot be told: Windows, WSL, `ss`/`lsof` failed, or a Firefox whose command line cannot be
+/// read. Chromium is told by the pid in its profile lock, Firefox by its `--profile` argument.
 pub(crate) fn listener_runs_profile(
     platform: Platform,
     port: u16,
@@ -140,17 +140,33 @@ pub(crate) fn listener_runs_profile(
     };
     match engine {
         Engine::Chromium => Some(profile_lock_pid(profile) == Some(pid)),
-        Engine::Firefox => {
-            firefox_runs_profile(&process_image_name(platform, &pid.to_string()).ok()?)
-        }
+        Engine::Firefox => firefox_runs_profile(platform, pid, profile),
     }
 }
 
-/// A Chromium on the port (the user's Chrome with remote debugging on) never runs the app's
-/// Firefox profile. Any other listener cannot be told apart: Firefox's main process does not
-/// always carry a Firefox name (Linux may show `GeckoMain`).
-fn firefox_runs_profile(listener_image: &str) -> Option<bool> {
-    is_chrome_image(listener_image).then_some(false)
+/// A Firefox runs `profile` when its command line has `--profile <profile>`, the way the app
+/// starts it. Without a readable command line a Chromium (the user's Chrome with remote
+/// debugging on) is still known not to; anything else cannot be told.
+fn firefox_runs_profile(platform: Platform, pid: u32, profile: &str) -> Option<bool> {
+    let pid = pid.to_string();
+    if let Some(command) = process_command_line(platform, &pid) {
+        return Some(command_runs_firefox_profile(&command, profile));
+    }
+    is_chrome_image(&process_image_name(platform, &pid).ok()?).then_some(false)
+}
+
+fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
+        return None;
+    }
+    let command = run("ps", &["-ww", "-p", pid, "-o", "command="]).ok()?;
+    let command = command.trim();
+    (!command.is_empty()).then(|| command.to_owned())
+}
+
+fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
+    let flag = format!("--profile {profile}");
+    command.ends_with(&flag) || command.contains(&format!("{flag} "))
 }
 
 /// Lowercased basename: macOS `ps -o comm=` may return a full path.
@@ -312,17 +328,28 @@ mod tests {
     }
 
     #[test]
-    fn a_chrome_on_the_port_never_runs_the_firefox_profile() {
-        assert_eq!(
-            firefox_runs_profile("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-            Some(false)
+    fn a_firefox_runs_the_profile_its_command_line_names() {
+        let profile = "/Users/joe/Library/Application Support/rusty-teams-firefox";
+        let own = format!(
+            "/Applications/Zen.app/Contents/MacOS/zen --remote-debugging-port=9221 --profile {profile} --no-remote https://teams.cloud.microsoft/"
         );
-        assert_eq!(firefox_runs_profile("chrome"), Some(false));
-        assert_eq!(
-            firefox_runs_profile("/Applications/Zen.app/Contents/MacOS/zen"),
-            None
-        );
-        assert_eq!(firefox_runs_profile("GeckoMain"), None);
+        assert!(command_runs_firefox_profile(&own, profile));
+        assert!(command_runs_firefox_profile(
+            &format!("firefox --profile {profile}"),
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
+            &format!("firefox --profile {profile}-work --no-remote"),
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
+            "/Applications/Zen.app/Contents/MacOS/zen --remote-debugging-port=9222",
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-port=9222",
+            profile
+        ));
     }
 
     #[cfg(unix)]

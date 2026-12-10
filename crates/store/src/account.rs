@@ -80,6 +80,11 @@ pub fn port_candidates(base: u16) -> Vec<u16> {
     ports_for(base, current())
 }
 
+/// Ports the sign-in browser falls back to when another browser holds every candidate.
+pub fn fallback_ports(base: u16) -> Vec<u16> {
+    fallback_ports_for(base, current())
+}
+
 /// The flags that start this same account again.
 pub fn arguments() -> Vec<String> {
     arguments_for(current())
@@ -204,18 +209,27 @@ pub fn scoped_for<'a>(base: &'a str, account: Option<&str>) -> Cow<'a, str> {
 
 /// Stable across runs and builds, so a restarted instance finds the browser it left running.
 /// An account never gets `base`, the port of the default account.
-/// The default account tries `base` first, then the ports just below it, so another program on
-/// `base` (a browser with remote debugging on) does not block sign-in. Accounts only use ports above.
 fn ports_for(base: u16, account: Option<&str>) -> Vec<u16> {
     let Some(name) = account else {
-        return (0..PORT_PROBES as u16)
-            .filter_map(|offset| base.checked_sub(offset))
-            .collect();
+        return vec![base];
     };
     let room = u32::from(u16::MAX - base).saturating_sub(PORT_PROBES - 1);
     let first = u32::from(base) + 1 + fnv1a(name.as_bytes()) % PORT_SPAN.min(room).max(1);
     (first..first + PORT_PROBES)
         .filter_map(|port| u16::try_from(port).ok())
+        .collect()
+}
+
+/// The default account falls back to the seven ports just below `base`, so a browser of another
+/// profile on `base` (the user's Chrome with remote debugging on) does not block its sign-in.
+/// Accounts only use ports above `base` and need no fallback.
+fn fallback_ports_for(base: u16, account: Option<&str>) -> Vec<u16> {
+    if account.is_some() {
+        return Vec::new();
+    }
+    (1..PORT_PROBES as u16)
+        .filter_map(|offset| base.checked_sub(offset))
+        .filter(|port| *port > 0)
         .collect()
 }
 
@@ -232,12 +246,17 @@ mod tests {
     #[test]
     fn without_an_account_names_and_ports_stay_the_default() {
         assert_eq!(scoped_for("rusty-teams", None), "rusty-teams");
-        assert_eq!(ports_for(9222, None)[0], 9222);
+        assert_eq!(ports_for(9222, None), [9222]);
+    }
+
+    #[test]
+    fn only_the_default_account_falls_back_below_its_port() {
         assert_eq!(
-            ports_for(9222, None),
-            [9222, 9221, 9220, 9219, 9218, 9217, 9216, 9215]
+            fallback_ports_for(9222, None),
+            [9221, 9220, 9219, 9218, 9217, 9216, 9215]
         );
-        assert_eq!(ports_for(3, None), [3, 2, 1, 0]);
+        assert_eq!(fallback_ports_for(3, None), [2, 1]);
+        assert!(fallback_ports_for(9222, Some("work")).is_empty());
     }
 
     #[test]
