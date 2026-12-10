@@ -1,5 +1,8 @@
+use std::sync::LazyLock;
+
 use chrono::{DateTime, Utc};
 use graph::{Attachment, Chat, Mention, Message, Reaction};
+use regex::Regex;
 use store::{
     ChannelRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord, TeamRecord,
 };
@@ -217,8 +220,25 @@ fn body_html(message: &Message) -> String {
     if body.content_type.eq_ignore_ascii_case("html") {
         content.to_owned()
     } else {
-        plain_text_to_html(content.trim())
+        text_body_to_html(content.trim())
     }
+}
+
+/// Graph puts `<attachment id="…"></attachment>` markers into text bodies too.
+/// Only that exact form stays raw; all other text is escaped.
+fn text_body_to_html(text: &str) -> String {
+    static MARKER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"<attachment id="[A-Za-z0-9_.:-]{1,200}"></attachment>"#).unwrap()
+    });
+    let mut html = String::with_capacity(text.len());
+    let mut position = 0;
+    for marker in MARKER.find_iter(text) {
+        html.push_str(&plain_text_to_html(&text[position..marker.start()]));
+        html.push_str(marker.as_str());
+        position = marker.end();
+    }
+    html.push_str(&plain_text_to_html(&text[position..]));
+    html
 }
 
 pub(crate) fn attachment_info(attachment: &Attachment) -> AttachmentInfo {
@@ -683,5 +703,65 @@ mod tests {
         ] {
             assert!(!mentions_of(mentioned)[0].group);
         }
+    }
+
+    fn text_message_record(content: &str, attachments: serde_json::Value) -> MessageRecord {
+        let message: Message = serde_json::from_value(json!({
+            "id": "m1",
+            "messageType": "message",
+            "createdDateTime": "2026-10-17T10:00:00Z",
+            "body": {"contentType": "text", "content": content},
+            "attachments": attachments,
+        }))
+        .unwrap();
+        message_record("c", &message).unwrap()
+    }
+
+    #[test]
+    fn text_body_keeps_the_attachment_marker_raw() {
+        let record = text_message_record(r#"<attachment id="a1"></attachment>"#, json!([]));
+        assert!(
+            record
+                .body_html
+                .contains(r#"<attachment id="a1"></attachment>"#)
+        );
+        assert!(!record.body_html.contains("&lt;"));
+        let spans = crate::spans::html_to_spans(&record.body_html);
+        assert!(!format!("{spans:?}").contains("attachment"));
+    }
+
+    #[test]
+    fn text_body_keeps_text_escaped_next_to_the_attachment_marker() {
+        let record =
+            text_message_record("look <b>\n<attachment id=\"a1\"></attachment>", json!([]));
+        assert_eq!(
+            record.body_html,
+            r#"look &lt;b&gt;<br><attachment id="a1"></attachment>"#
+        );
+    }
+
+    #[test]
+    fn text_body_escapes_a_hostile_attachment_tag() {
+        let record = text_message_record(
+            r#"<attachment id="x" onclick="y"></attachment><b>hi</b>"#,
+            json!([]),
+        );
+        assert!(!record.body_html.contains('<'));
+        let nested = text_message_record(
+            r#"<attachment id="a&quot;><script>"></attachment>"#,
+            json!([]),
+        );
+        assert!(!nested.body_html.contains("<attachment"));
+        assert!(!nested.body_html.contains("<script"));
+    }
+
+    #[test]
+    fn text_body_with_only_a_file_marker_previews_as_a_sent_file() {
+        let record = text_message_record(
+            r#"<attachment id="a1"></attachment>"#,
+            json!([{"id": "a1", "contentType": "reference", "name": "plan.pdf"}]),
+        );
+        let preview = crate::preview::OwnedPreview::from_record(&record);
+        assert_eq!(preview.text.as_deref(), Some(crate::preview::FILE_PREVIEW));
     }
 }
