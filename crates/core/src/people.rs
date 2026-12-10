@@ -62,11 +62,20 @@ impl MentionCandidate {
         }
     }
 
+    /// The text the mention carries in the message. A person's directory suffix in brackets, as in
+    /// "Ada Example (Admin)", stays in the picker but is not part of the mention.
+    pub fn mention_text(&self) -> &str {
+        match self {
+            MentionCandidate::Person(person) => without_bracket_suffix(&person.display_name),
+            _ => self.display_name(),
+        }
+    }
+
     /// Ready to pass to the send, reply and edit calls.
     pub fn to_mention(&self) -> crate::MentionInput {
         match self {
             MentionCandidate::Person(person) => {
-                crate::MentionInput::user(&person.user_id, &person.display_name)
+                crate::MentionInput::user(&person.user_id, self.mention_text())
             }
             MentionCandidate::Channel { channel_id, name } => {
                 crate::MentionInput::channel(channel_id, name)
@@ -272,6 +281,24 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
+/// Drops trailing "(...)" groups: "Ada Example (Admin)" is "Ada Example". A name that is only a
+/// bracket group, or whose brackets do not close at the end, is kept whole.
+fn without_bracket_suffix(name: &str) -> &str {
+    let mut rest = name.trim_end();
+    // More than one suffix is possible: "Ada Example (Admin) (Guest)".
+    while rest.ends_with(')') {
+        let Some(open) = rest.rfind('(') else {
+            break;
+        };
+        // "Ada (a (b))": the last "(" does not open the group that closes at the end.
+        if rest[open + 1..rest.len() - 1].contains(')') {
+            break;
+        }
+        rest = rest[..open].trim_end();
+    }
+    if rest.is_empty() { name } else { rest }
+}
+
 fn tag_candidate(tag: Tag) -> MentionCandidate {
     MentionCandidate::Tag {
         tag_id: tag.id,
@@ -439,6 +466,36 @@ mod tests {
             tag.to_mention(),
             crate::MentionInput::tag("tag-1", "Design")
         );
+    }
+
+    #[test]
+    fn a_person_mention_drops_the_bracket_suffix_of_the_directory_name() {
+        let admin = person("1", "Ada Example (Admin)", None);
+        assert_eq!(admin.display_name(), "Ada Example (Admin)");
+        assert_eq!(admin.mention_text(), "Ada Example");
+        assert_eq!(
+            admin.to_mention(),
+            crate::MentionInput::user("1", "Ada Example")
+        );
+        for (name, text) in [
+            ("Ada Example", "Ada Example"),
+            ("Ada Example (Admin) (Guest) ", "Ada Example"),
+            ("Ada (Addie) Example", "Ada (Addie) Example"),
+            ("(Admin)", "(Admin)"),
+            ("Ada Example :)", "Ada Example :)"),
+            ("Ada (a (b))", "Ada (a (b))"),
+            ("Ünal Çağlar (Yönetici)", "Ünal Çağlar"),
+        ] {
+            let candidate = person("1", name, None);
+            assert_eq!(candidate.mention_text(), text, "{name}");
+        }
+        // Only people: a tag or team keeps its name as it is.
+        let tag = MentionCandidate::Tag {
+            tag_id: "tag-1".to_owned(),
+            name: "Design (EU)".to_owned(),
+            member_count: None,
+        };
+        assert_eq!(tag.mention_text(), "Design (EU)");
     }
 
     #[test]
