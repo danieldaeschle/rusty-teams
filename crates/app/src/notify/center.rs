@@ -1,5 +1,7 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Offset, Utc};
@@ -74,7 +76,15 @@ struct OpenWindow {
     native: Option<NativeHandle>,
     opened: Instant,
     placed: Cell<Option<(i32, i32, i32, i32)>>,
+    /// The fallback options opened it, the first ones were refused.
+    fallback: bool,
+    /// The slot of a card the compositor holds in place (Wayland layer shell).
+    anchored: Option<Slot>,
 }
+
+/// Set once the compositor refused a layer-shell card (GNOME has no layer shell): every
+/// refused try leaves a surface behind, so later cards open as windows right away.
+static LAYER_SHELL_REFUSED: AtomicBool = AtomicBool::new(false);
 
 impl OpenWindow {
     fn place(&self, native: NativeHandle, slot: Slot, x: i32, cx: &mut App) {
@@ -959,6 +969,14 @@ impl NotificationCenter {
             self.open_call_window(key, slot, area, cx);
             return;
         };
+        // The stack moved under a card that cannot move: it opens again in its new slot.
+        if window.anchored.is_some_and(|anchored| anchored != slot) {
+            self.close_call_window(key, cx);
+            if !self.call_windows.contains_key(&key) {
+                self.open_call_window(key, slot, area, cx);
+            }
+            return;
+        }
         if let Some(native) = window.native {
             let offset = self.slide_offset(window.opened, area);
             window.place(native, slot, slot.x + offset, cx);
@@ -976,8 +994,22 @@ impl NotificationCenter {
             return;
         }
         let options = ring_card_options(slot, area);
-        open_popup(
+        // A Wayland client cannot place its own window, so the card goes on the layer shell
+        // where the compositor has one (KDE, wlroots); GNOME has none and keeps the window.
+        #[cfg(target_os = "linux")]
+        let (options, fallback) =
+            if cx.compositor_name() == "Wayland" && !LAYER_SHELL_REFUSED.load(Ordering::Relaxed) {
+                let corner = self.settings.corner;
+                (corner_card_options(slot, area, corner), Some(options))
+            } else {
+                (options, None)
+            };
+        #[cfg(not(target_os = "linux"))]
+        let fallback = None;
+        let layered = fallback.is_some();
+        open_popup_or(
             options,
+            fallback,
             cx,
             move |center, _, cx| match key {
                 CallToast::Ring(ring_id) => {
@@ -989,7 +1021,14 @@ impl NotificationCenter {
             },
             move |this, window| {
                 this.call_opening.remove(&key);
-                if let Some(window) = window {
+                if let Some(mut window) = window {
+                    // A layer surface keeps the margins it opened with.
+                    if layered && !window.fallback {
+                        window.anchored = Some(slot);
+                    }
+                    if window.fallback {
+                        LAYER_SHELL_REFUSED.store(true, Ordering::Relaxed);
+                    }
                     this.call_windows.insert(key, window);
                 }
             },
@@ -2081,13 +2120,37 @@ fn open_popup<V: Into<AnyView>>(
     build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
     opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>) + 'static,
 ) {
+    open_popup_or(options, None, cx, build, opened);
+}
+
+/// Like [`open_popup`]; when the platform refuses `options`, `fallback` is tried once.
+fn open_popup_or<V: Into<AnyView>>(
+    options: WindowOptions,
+    fallback: Option<WindowOptions>,
+    cx: &mut Context<NotificationCenter>,
+    build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
+    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>) + 'static,
+) {
     let center = cx.entity();
     cx.defer(move |cx| {
-        let view_center = center.clone();
-        let Ok(handle) = cx.open_window(options, move |window, cx| {
-            let view = build(view_center, window, cx);
-            cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
-        }) else {
+        // A refused window never runs its builder, so the second try still finds it here.
+        let build = Rc::new(RefCell::new(Some(build)));
+        let mut handle = None;
+        for (attempt, options) in std::iter::once(options).chain(fallback).enumerate() {
+            let (build, view_center) = (build.clone(), center.clone());
+            let opened_window = cx.open_window(options, move |window, cx| {
+                let view: AnyView = match build.borrow_mut().take() {
+                    Some(build) => build(view_center, window, cx).into(),
+                    None => cx.new(|_| gpui_kit::Empty).into(),
+                };
+                cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
+            });
+            if let Ok(opened) = opened_window {
+                handle = Some((opened, attempt > 0));
+                break;
+            }
+        }
+        let Some((handle, fallback)) = handle else {
             center.update(cx, |this, _| opened(this, None));
             return;
         };
@@ -2104,6 +2167,8 @@ fn open_popup<V: Into<AnyView>>(
             native,
             opened: Instant::now(),
             placed: Cell::new(None),
+            fallback,
+            anchored: None,
         };
         center.update(cx, |this, _| opened(this, Some(window)));
     });
@@ -2215,6 +2280,57 @@ fn ring_card_options(slot: Slot, area: WorkArea) -> WindowOptions {
     popup_options(slot, area)
 }
 
+/// The card as a layer-shell surface held in the notification corner, at the slot's distance
+/// from that corner's edges. The compositor keeps it clear of panels and above windows.
+/// `area` need not be the real screen (Wayland does not tell): only the distances are used.
+#[cfg(target_os = "linux")]
+fn corner_card_options(slot: Slot, area: WorkArea, corner: super::rules::Corner) -> WindowOptions {
+    use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+
+    let logical = |physical: i32| px(physical.max(0) as f32 / area.scale);
+    let (horizontal, side) = if corner.is_right() {
+        (Anchor::RIGHT, area.right - (slot.x + slot.width))
+    } else {
+        (Anchor::LEFT, slot.x - area.left)
+    };
+    let (vertical, edge) = if corner.is_bottom() {
+        (Anchor::BOTTOM, area.bottom - (slot.y + slot.height))
+    } else {
+        (Anchor::TOP, slot.y - area.top)
+    };
+    let (side, edge, none) = (logical(side), logical(edge), px(0.));
+    // CSS order: top, right, bottom, left.
+    let margin = (
+        if vertical == Anchor::TOP { edge } else { none },
+        if horizontal == Anchor::RIGHT {
+            side
+        } else {
+            none
+        },
+        if vertical == Anchor::BOTTOM {
+            edge
+        } else {
+            none
+        },
+        if horizontal == Anchor::LEFT {
+            side
+        } else {
+            none
+        },
+    );
+    let mut options = popup_options(slot, area);
+    options.kind = WindowKind::LayerShell(LayerShellOptions {
+        namespace: "rusty-teams-call-card".to_owned(),
+        layer: Layer::Overlay,
+        anchor: horizontal | vertical,
+        margin: Some(margin),
+        // The card never takes the keyboard from the window the user is typing in.
+        keyboard_interactivity: KeyboardInteractivity::None,
+        ..Default::default()
+    });
+    options
+}
+
 fn popup_options(slot: Slot, area: WorkArea) -> WindowOptions {
     let scale = area.scale;
     let bounds = Bounds::new(
@@ -2230,6 +2346,9 @@ fn popup_options(slot: Slot, area: WorkArea) -> WindowOptions {
         focus: false,
         show: true,
         kind: WindowKind::PopUp,
+        // Linux: asked for server decorations (GPUI's default), KWin puts a title bar on the
+        // popup. A fixed-size window gets no client frame either, so it stays bare.
+        window_decorations: Some(WindowDecorations::Client),
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
@@ -2374,6 +2493,50 @@ mod tests {
         let options = ring_card_options(slot, area);
         assert_eq!(options.kind, WindowKind::Floating);
         assert!(!options.focus);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_corner_card_keeps_the_slot_distance_from_its_corner() {
+        use gpui_kit::layer_shell::Anchor;
+        use gpui_kit::px;
+
+        use super::corner_card_options;
+        use crate::notify::rules::Corner;
+
+        let area = WorkArea {
+            left: 0,
+            top: 0,
+            right: 3840,
+            bottom: 2160,
+            scale: 2.,
+        };
+        let slot = Slot {
+            x: 3840 - 32 - 720,
+            y: 2160 - 24 - 280,
+            width: 720,
+            height: 280,
+        };
+        let options = corner_card_options(slot, area, Corner::BottomRight);
+        let WindowKind::LayerShell(layer) = options.kind else {
+            panic!("layer shell window");
+        };
+        // Fixed size: the client frame leaves it alone and the card fills the surface.
+        assert!(!options.is_resizable);
+        assert_eq!(layer.anchor, Anchor::BOTTOM | Anchor::RIGHT);
+        assert_eq!(layer.margin, Some((px(0.), px(16.), px(12.), px(0.))));
+
+        let slot = Slot {
+            x: 32,
+            y: 24,
+            ..slot
+        };
+        let WindowKind::LayerShell(layer) = corner_card_options(slot, area, Corner::TopLeft).kind
+        else {
+            panic!("layer shell window");
+        };
+        assert_eq!(layer.anchor, Anchor::TOP | Anchor::LEFT);
+        assert_eq!(layer.margin, Some((px(12.), px(0.), px(0.), px(16.))));
     }
 
     #[test]
