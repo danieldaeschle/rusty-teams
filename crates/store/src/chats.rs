@@ -35,7 +35,13 @@ impl Store {
                             THEN MAX(COALESCE(excluded.last_message_at, chats.last_message_at), COALESCE(chats.last_message_at, excluded.last_message_at))
                         ELSE excluded.last_message_at END,
                     last_read_at = COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at),
-                    unread = CASE WHEN ?12 THEN chats.unread ELSE excluded.unread AND (
+                    unread = CASE WHEN ?12 THEN chats.unread
+                        WHEN excluded.preview_at < chats.preview_at THEN chats.unread AND (
+                            chats.last_message_at IS NULL
+                            OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
+                            OR chats.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
+                        )
+                        ELSE excluded.unread AND (
                         excluded.last_message_at IS NULL
                         OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
                         OR excluded.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)

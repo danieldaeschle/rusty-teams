@@ -946,6 +946,31 @@ fn a_lagging_listing_keeps_the_newer_line() {
 }
 
 #[test]
+fn a_lagging_listing_keeps_the_chat_unread_for_the_kept_line() {
+    let store = Store::open_in_memory().unwrap();
+    let listed = |minute: u32, read: u32, unread: bool| {
+        let mut record = chat("a", "A", Some(at(minute)));
+        record.preview_at = Some(at(minute));
+        record.last_read_at = Some(at(read));
+        record.unread = unread;
+        record
+    };
+    store.upsert_chats(&[listed(9, 7, true)]).unwrap();
+    // The listing lags behind the message at 9: its newest message is older than the last read.
+    store.upsert_chats(&[listed(6, 7, true)]).unwrap();
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.last_message_at, Some(at(9)));
+    assert!(
+        record.unread,
+        "the kept message at 9 is after the last read at 7"
+    );
+
+    // Read on another device past the kept line: the chat is read.
+    store.upsert_chats(&[listed(6, 10, false)]).unwrap();
+    assert!(!store.chat("a").unwrap().unwrap().unread);
+}
+
+#[test]
 fn a_deleted_last_message_is_not_replaced_by_an_older_line() {
     let store = Store::open_in_memory().unwrap();
     let mut deleted = chat("a", "A", Some(at(9)));
