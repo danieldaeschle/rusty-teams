@@ -117,7 +117,17 @@ pub fn install_globals(state: &Entity<AppState>, user_input: Arc<UserInput>, cx:
         jump_to_quoted,
         inline_image,
         open_link,
+        copy_link,
     });
+}
+
+fn copy_link(url: &str, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+    if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
+        handle.0.clone().update(cx, |state, cx| {
+            state.raise_notice("Link copied".to_owned(), None, cx)
+        });
+    }
 }
 
 fn open_link(url: &str, cx: &mut App) {

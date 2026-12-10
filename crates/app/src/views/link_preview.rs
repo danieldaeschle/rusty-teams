@@ -92,6 +92,7 @@ pub fn link_preview_card(
         THUMB_WIDTH
     };
     let url = preview.url.clone();
+    let open_url = url.clone();
     let title = preview.title.clone().unwrap_or_else(|| preview.domain());
     let close_button = close.map(|close| {
         div()
@@ -107,12 +108,13 @@ pub fn link_preview_card(
             .cursor_pointer()
             .hover(|button| button.bg(theme::popup_hover()))
             .child(icon(IconName::Close, 14., theme::text_muted()))
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
                 close(window, cx);
             })
     });
-    h_flex()
+    let card = h_flex()
         .id(ElementId::Name(id.clone().into()))
         .relative()
         .overflow_hidden()
@@ -158,8 +160,8 @@ pub fn link_preview_card(
                 ),
         )
         .children(close_button)
-        .on_click(move |_, _, cx| app_ui_kit::render::hooks::open_link(&url, cx))
-        .into_any_element()
+        .on_click(move |_, _, cx| app_ui_kit::render::hooks::open_link(&open_url, cx));
+    app_ui_kit::render::link_menu::with_link_menu(card, url)
 }
 
 pub fn meeting_join_chip(id: String, url: String) -> AnyElement {
@@ -376,5 +378,100 @@ mod tests {
         assert_eq!(draft_link(&bare).as_deref(), Some("https://b.example/x"));
         let internal = teams_core::Draft::plain("https://contoso.sharepoint.com/x");
         assert_eq!(draft_link(&internal), None);
+    }
+
+    mod card {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{
+            Context, InputEvent as _, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+            MouseDownEvent, MouseUpEvent, ParentElement as _, Render, Styled as _, TestAppContext,
+            Window, div, point, px,
+        };
+
+        use super::super::link_preview_card;
+        use super::preview;
+        use crate::data::Directory;
+
+        const URL: &str = "https://a.example/page";
+
+        struct Post {
+            right_clicks: Rc<Cell<usize>>,
+        }
+
+        impl Render for Post {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let right_clicks = self.right_clicks.clone();
+                div()
+                    .size_full()
+                    .on_mouse_down(MouseButton::Right, move |_, _, _| {
+                        right_clicks.set(right_clicks.get() + 1)
+                    })
+                    .child(link_preview_card(
+                        &preview(URL),
+                        "card".into(),
+                        &Directory::default(),
+                        false,
+                        None,
+                    ))
+            }
+        }
+
+        #[gpui_kit::test]
+        fn right_clicking_a_link_card_offers_its_link_instead_of_the_message_menu(
+            cx: &mut TestAppContext,
+        ) {
+            cx.update(gpui_kit::init);
+            let right_clicks = Rc::new(Cell::new(0));
+            let (_, cx) = cx.add_window_view({
+                let right_clicks = right_clicks.clone();
+                move |_, _| Post { right_clicks }
+            });
+            let on_card = point(px(20.), px(20.));
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                for event in [
+                    MouseDownEvent {
+                        button: MouseButton::Right,
+                        position: on_card,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    MouseUpEvent {
+                        button: MouseButton::Right,
+                        position: on_card,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                ] {
+                    window.dispatch_event(event, cx);
+                    window.render_frame(cx);
+                }
+            });
+            assert_eq!(right_clicks.get(), 0);
+            let labels = cx.update(|window, _| {
+                let menu = window.within("popup-menu");
+                [0usize, 1].map(|index| menu.find(index).label().map(str::to_owned))
+            });
+            assert_eq!(
+                labels,
+                [Some("Open link".to_owned()), Some("Copy link".to_owned())]
+            );
+            cx.update(|window, cx| window.within("popup-menu").click(1usize, cx));
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some(URL)
+            );
+            assert_eq!(cx.opened_url(), None);
+            cx.update(|window, cx| window.drag(on_card, on_card, cx));
+            assert_eq!(cx.opened_url().as_deref(), Some(URL));
+        }
     }
 }

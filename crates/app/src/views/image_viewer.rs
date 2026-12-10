@@ -1,10 +1,12 @@
 use crate::views::image_memory::{bounded, preview};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::base::POPUP_PRIORITY;
+use gpui_kit::component::{h_flex, menu::PopupMenu, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -12,6 +14,7 @@ use image::{Frame, ImageReader};
 use teams_core::ImageRef;
 
 use super::avatar::person_avatar;
+use super::image_menu::{ImageMenuActions, fill_image_menu};
 use super::shortcuts::{ZoomIn, ZoomOut, ZoomReset};
 use super::widgets::symbol;
 use crate::app_state::AppState;
@@ -77,6 +80,12 @@ struct Layout {
     pan: Pair,
 }
 
+struct ViewerContextMenu {
+    popup: Entity<PopupMenu>,
+    position: Point<Pixels>,
+    _dismissed: Subscription,
+}
+
 pub struct ImageViewer {
     app: Entity<AppState>,
     conversation_id: String,
@@ -94,6 +103,7 @@ pub struct ImageViewer {
     /// The window draws its content under the macOS traffic lights (a transparent title bar).
     under_traffic_lights: bool,
     drag_from: Option<Point<Pixels>>,
+    context_menu: Option<ViewerContextMenu>,
     notice: Option<String>,
     notice_serial: u64,
     focus_handle: FocusHandle,
@@ -250,6 +260,7 @@ impl ImageViewer {
             entered_fullscreen: false,
             under_traffic_lights: cfg!(target_os = "macos") && under_traffic_lights,
             drag_from: None,
+            context_menu: None,
             notice: None,
             notice_serial: 0,
             focus_handle,
@@ -475,7 +486,7 @@ impl ImageViewer {
 
     fn on_pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        if event.delta == 0. {
+        if self.context_menu.is_some() || event.delta == 0. {
             return;
         }
         let Some(layout) = self.layout(window, cx) else {
@@ -717,6 +728,10 @@ impl ImageViewer {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.context_menu.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         let command = event.keystroke.modifiers.secondary();
         match (event.keystroke.key.as_str(), command) {
             ("escape", _) => {
@@ -945,6 +960,13 @@ impl ImageViewer {
                     this.drag_from = Some(event.position);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_context_menu(event.position, window, cx);
+                }),
+            )
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 if event.click_count() == 2 {
@@ -952,6 +974,76 @@ impl ImageViewer {
                 }
             }))
             .into_any_element()
+    }
+
+    fn open_context_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let actions = self.menu_actions(cx);
+        let viewer_focus = self.focus_handle.clone();
+        let popup = PopupMenu::build(window, cx, move |popup, _, _| {
+            fill_image_menu(popup, &actions).action_context(viewer_focus)
+        });
+        popup.focus_handle(cx).focus(window, cx);
+        let _dismissed = cx.subscribe(&popup, |this, _, _: &DismissEvent, cx| {
+            this.context_menu = None;
+            cx.notify();
+        });
+        self.context_menu = Some(ViewerContextMenu {
+            popup,
+            position,
+            _dismissed,
+        });
+        cx.notify();
+    }
+
+    fn context_menu_overlay(&self, window: &Window) -> Option<AnyElement> {
+        let menu = self.context_menu.as_ref()?;
+        let size = window.bounds().size;
+        Some(
+            deferred(
+                anchored().child(
+                    div()
+                        .w(size.width)
+                        .h(size.height)
+                        .occlude()
+                        .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            anchored()
+                                .position(menu.position)
+                                .snap_to_window_with_margin(px(8.))
+                                .anchor(Anchor::TopLeft)
+                                .child(menu.popup.clone()),
+                        ),
+                ),
+            )
+            .with_priority(POPUP_PRIORITY)
+            .into_any_element(),
+        )
+    }
+
+    fn menu_actions(&self, cx: &mut Context<Self>) -> ImageMenuActions {
+        let viewer = cx.entity().downgrade();
+        let act = |action: fn(&mut Self, &mut Context<Self>)| -> Rc<dyn Fn(&mut App)> {
+            let viewer = viewer.clone();
+            Rc::new(move |cx| {
+                viewer.update(cx, action).ok();
+            })
+        };
+        let can_share = self
+            .current()
+            .is_some_and(|item| !item.message_key.is_empty())
+            && !self.app.read(cx).mode.read_only;
+        ImageMenuActions {
+            copy: act(Self::copy_image),
+            download: act(Self::save_as),
+            share: can_share.then(|| act(Self::forward)),
+        }
     }
 
     fn thumbnail(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1152,6 +1244,7 @@ impl Render for ImageViewer {
             )
             .child(header)
             .child(footer)
+            .children(self.context_menu_overlay(window))
     }
 }
 
@@ -1164,5 +1257,282 @@ mod tests {
         assert_eq!(header_left_padding(true, false), TRAFFIC_LIGHTS_INSET);
         assert_eq!(header_left_padding(true, true), SIDE_PADDING);
         assert_eq!(header_left_padding(false, false), SIDE_PADDING);
+    }
+
+    mod picture_menu {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::sync::Arc;
+
+        use gpui_kit::test::TestWindowExt as _;
+        use gpui_kit::{
+            AnyWindowHandle, AppContext as _, Bounds, ClipboardEntry, Entity, InputEvent as _,
+            Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Point, TestAppContext,
+            WindowBounds, WindowOptions, point, px, size,
+        };
+        use store::Store;
+        use teams_core::ImageRef;
+
+        use super::super::{FOOTER_HEIGHT, HEADER_HEIGHT, ImageViewer, ImageViewerEvent};
+        use crate::app_state::{AppState, Mode};
+        use crate::data::ImageEntry;
+        use crate::image_view_gallery::{GalleryItem, ViewerRequest};
+
+        const URL: &str = "https://example.test/wide.png";
+        const WINDOW: f32 = 400.;
+        const MENU: &str = "popup-menu";
+
+        struct Opened {
+            handle: AnyWindowHandle,
+            closes: Rc<Cell<usize>>,
+            _viewer: Entity<ImageViewer>,
+            _dir: tempfile::TempDir,
+        }
+
+        fn open(cx: &mut TestAppContext, read_only: bool) -> Opened {
+            cx.update(gpui_kit::init);
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("wide.png");
+            image::RgbaImage::new(60, 30).save(&path).unwrap();
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let mode = Mode {
+                read_only,
+                ..Default::default()
+            };
+            let request = ViewerRequest {
+                conversation_id: "chat".into(),
+                conversation_title: "Chat".into(),
+                items: vec![GalleryItem {
+                    message_key: "message".into(),
+                    image: ImageRef {
+                        id: "wide".into(),
+                        url: URL.into(),
+                        width: Some(60),
+                        height: Some(30),
+                        alt: None,
+                    },
+                    sender_id: None,
+                    author: "Ada".into(),
+                    time: "10:00".into(),
+                    caption: String::new(),
+                }],
+                index: 0,
+            };
+            let closes = Rc::new(Cell::new(0));
+            let (handle, viewer) = cx.update(|cx| {
+                let app = cx.new(|_| AppState::new(store, mode));
+                app.update(cx, |state, _| {
+                    state.directory.images.insert(
+                        URL.into(),
+                        ImageEntry {
+                            path,
+                            size: Some((60, 30)),
+                        },
+                    );
+                });
+                let options = WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: size(px(WINDOW), px(WINDOW)),
+                    })),
+                    ..Default::default()
+                };
+                let (handle, viewer) = gpui_kit::open_window(options, cx, |window, cx| {
+                    cx.new(|cx| ImageViewer::new(app, request, false, window, cx))
+                })
+                .unwrap();
+                let counted = closes.clone();
+                cx.subscribe(&viewer, move |_, ImageViewerEvent::Close, _| {
+                    counted.set(counted.get() + 1)
+                })
+                .detach();
+                (handle, viewer)
+            });
+            Opened {
+                handle,
+                closes,
+                _viewer: viewer,
+                _dir: dir,
+            }
+        }
+
+        fn right_click_picture(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+            let center = point(
+                px(WINDOW / 2.),
+                px(HEADER_HEIGHT + (WINDOW - HEADER_HEIGHT - FOOTER_HEIGHT) / 2.),
+            );
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                for event in [
+                    MouseDownEvent {
+                        button: MouseButton::Right,
+                        position: center,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    MouseUpEvent {
+                        button: MouseButton::Right,
+                        position: center,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                ] {
+                    window.dispatch_event(event, cx);
+                    window.render_frame(cx);
+                }
+            })
+            .unwrap();
+        }
+
+        fn menu_labels(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<String> {
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                if window.try_find(MENU).is_none() {
+                    return Vec::new();
+                }
+                let menu = window.within(MENU);
+                (0..4usize)
+                    .map_while(|index| menu.try_find(index))
+                    .filter_map(|item| item.label().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap()
+        }
+
+        #[gpui_kit::test]
+        fn right_clicking_the_picture_offers_the_chat_image_actions(cx: &mut TestAppContext) {
+            let viewer = open(cx, false);
+            right_click_picture(cx, viewer.handle);
+            assert_eq!(
+                menu_labels(cx, viewer.handle),
+                ["Copy image", "Download", "Share"]
+            );
+            assert_eq!(viewer.closes.get(), 0);
+        }
+
+        #[gpui_kit::test]
+        fn read_only_mode_offers_no_share(cx: &mut TestAppContext) {
+            let viewer = open(cx, true);
+            right_click_picture(cx, viewer.handle);
+            assert_eq!(menu_labels(cx, viewer.handle), ["Copy image", "Download"]);
+        }
+
+        #[gpui_kit::test]
+        fn copy_image_from_the_menu_copies_the_rotated_picture_and_keeps_the_viewer(
+            cx: &mut TestAppContext,
+        ) {
+            let viewer = open(cx, false);
+            cx.update_window(viewer.handle, |_, window, cx| window.press("r", cx))
+                .unwrap();
+            cx.run_until_parked();
+            right_click_picture(cx, viewer.handle);
+            cx.update_window(viewer.handle, |_, window, cx| {
+                window.within(MENU).click(0usize, cx)
+            })
+            .unwrap();
+            cx.run_until_parked();
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| {
+                    item.into_entries().find_map(|entry| match entry {
+                        ClipboardEntry::Image(image) => Some(image),
+                        _ => None,
+                    })
+                })
+                .expect("an image on the clipboard");
+            let decoded = image::load_from_memory(copied.bytes()).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (30, 60));
+            assert!(menu_labels(cx, viewer.handle).is_empty());
+            assert_eq!(viewer.closes.get(), 0);
+        }
+
+        fn press_escape_and_settle(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+            cx.update_window(handle, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke::parse("escape").unwrap(), cx)
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+
+        #[gpui_kit::test]
+        fn escape_closes_the_menu_first_then_the_viewer(cx: &mut TestAppContext) {
+            let viewer = open(cx, false);
+            right_click_picture(cx, viewer.handle);
+            assert!(!menu_labels(cx, viewer.handle).is_empty());
+            press_escape_and_settle(cx, viewer.handle);
+            assert!(menu_labels(cx, viewer.handle).is_empty());
+            assert_eq!(viewer.closes.get(), 0);
+            press_escape_and_settle(cx, viewer.handle);
+            assert_eq!(viewer.closes.get(), 1);
+        }
+
+        #[gpui_kit::test]
+        fn clicking_the_backdrop_closes_only_the_menu_not_the_viewer(cx: &mut TestAppContext) {
+            let viewer = open(cx, false);
+            right_click_picture(cx, viewer.handle);
+            assert!(!menu_labels(cx, viewer.handle).is_empty());
+            let backdrop = point(px(10.), px(10.));
+            cx.update_window(viewer.handle, |_, window, cx| {
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: backdrop,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.render_frame(cx);
+                window.dispatch_event(
+                    MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: backdrop,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            assert!(menu_labels(cx, viewer.handle).is_empty());
+            assert_eq!(viewer.closes.get(), 0);
+        }
+
+        #[gpui_kit::test]
+        fn viewer_keys_do_not_act_while_the_menu_is_open(cx: &mut TestAppContext) {
+            let viewer = open(cx, false);
+            right_click_picture(cx, viewer.handle);
+            cx.update_window(viewer.handle, |_, window, cx| window.press("r", cx))
+                .unwrap();
+            cx.run_until_parked();
+            assert_eq!(
+                menu_labels(cx, viewer.handle),
+                ["Copy image", "Download", "Share"]
+            );
+            cx.update_window(viewer.handle, |_, window, cx| {
+                window.within(MENU).click(0usize, cx)
+            })
+            .unwrap();
+            cx.run_until_parked();
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| {
+                    item.into_entries().find_map(|entry| match entry {
+                        ClipboardEntry::Image(image) => Some(image),
+                        _ => None,
+                    })
+                })
+                .expect("an image on the clipboard");
+            let decoded = image::load_from_memory(copied.bytes()).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (60, 30));
+        }
     }
 }
