@@ -30,7 +30,10 @@ impl Store {
                         WHERE conversation_id = excluded.id
                           AND (call_event_json IS NULL OR NOT json_valid(call_event_json)
                                OR COALESCE(json_extract(call_event_json, '$.roster.change'), 'Added') = 'Added')
-                    ), excluded.last_message_at) ELSE excluded.last_message_at END,
+                    ), excluded.last_message_at)
+                        WHEN excluded.preview_at < chats.preview_at
+                            THEN MAX(COALESCE(excluded.last_message_at, chats.last_message_at), COALESCE(chats.last_message_at, excluded.last_message_at))
+                        ELSE excluded.last_message_at END,
                     last_read_at = COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at),
                     unread = CASE WHEN ?12 THEN chats.unread ELSE excluded.unread AND (
                         excluded.last_message_at IS NULL

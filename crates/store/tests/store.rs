@@ -923,6 +923,8 @@ fn a_lagging_listing_keeps_the_newer_line() {
     store.upsert_chats(&[listed(6, "older")]).unwrap();
     let record = store.chat("a").unwrap().unwrap();
     assert_eq!(record.preview_at, Some(at(9)));
+    // The kept line keeps its time too, so the chat does not sort below its own line.
+    assert_eq!(record.last_message_at, Some(at(9)));
     assert_eq!(record.last_message_preview.as_deref(), Some("newer"));
     let between = ChatPreview {
         text: Some("between"),
