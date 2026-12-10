@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::blocks::{CODE_PADDING, EMOJI_PLACEHOLDER};
 use super::hooks::{open_link, open_profile_link};
+use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
 
 /// No-break space: it stays on the last word's line (GPUI wraps it as glue), and Google Sans Flex has it,
@@ -350,7 +351,7 @@ impl IntoElement for SelectableRichText {
 
 impl Element for SelectableRichText {
     type RequestLayoutState = Participant;
-    type PrepaintState = (Hitbox, Option<LinkTooltip>);
+    type PrepaintState = (Hitbox, Option<LinkTooltip>, Option<LinkContextMenu>);
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -396,8 +397,11 @@ impl Element for SelectableRichText {
             .with_text_bounds(vec![bounds])
             .with_rendered_element(handle, window, cx);
         handle.register(registration, window, cx);
-        let tooltip = LinkTooltip::prepaint(global_id, !self.links.is_empty(), window);
-        (hitbox, tooltip)
+        let has_links = !self.links.is_empty();
+        let menu = LinkContextMenu::prepaint(global_id, has_links, window, cx);
+        let menu_open = menu.as_ref().is_some_and(LinkContextMenu::is_open);
+        let tooltip = LinkTooltip::prepaint(global_id, has_links && !menu_open, window);
+        (hitbox, tooltip, menu)
     }
 
     fn paint(
@@ -406,7 +410,7 @@ impl Element for SelectableRichText {
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         participant: &mut Self::RequestLayoutState,
-        (hitbox, tooltip): &mut Self::PrepaintState,
+        (hitbox, tooltip, menu): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -488,6 +492,15 @@ impl Element for SelectableRichText {
                 hitbox,
                 move |position| link_at(&tooltip_layout, &tooltip_links, position),
                 window,
+            );
+        }
+        if let Some(menu) = menu {
+            let (menu_layout, menu_links) = (layout.clone(), self.links.clone());
+            menu.paint(
+                hitbox,
+                move |position| link_at(&menu_layout, &menu_links, position),
+                window,
+                cx,
             );
         }
         if !self.links.is_empty() {

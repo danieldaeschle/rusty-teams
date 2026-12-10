@@ -6,6 +6,7 @@ pub struct RenderHooks {
     pub jump_to_quoted: fn(String, &mut App),
     pub inline_image: fn(&str, &App) -> Option<std::path::PathBuf>,
     pub open_link: fn(&str, &mut App),
+    pub copy_link: fn(&str, &mut App),
 }
 
 impl Global for RenderHooks {}
@@ -28,6 +29,13 @@ pub fn open_link(url: &str, cx: &mut App) {
     match cx.try_global::<RenderHooks>().copied() {
         Some(hooks) => (hooks.open_link)(url, cx),
         None => app_base::open_link::open_url(cx, url),
+    }
+}
+
+pub fn copy_link(url: &str, cx: &mut App) {
+    match cx.try_global::<RenderHooks>().copied() {
+        Some(hooks) => (hooks.copy_link)(url, cx),
+        None => cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned())),
     }
 }
 
