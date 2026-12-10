@@ -109,6 +109,16 @@ fn is_own(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
     matches!((record.sender_id.as_deref(), my_user_id), (Some(sender), Some(me)) if sender == me)
 }
 
+/// Teams' "Mute until I join or send a message": a message of mine, or a call in this chat
+/// that I was in.
+fn took_part(record: &MessageRecord, my_user_id: Option<&str>) -> bool {
+    is_own(record, my_user_id)
+        || my_user_id.is_some_and(|me| {
+            teams_core::call_event(record)
+                .is_some_and(|event| event.participant_ids.iter().any(|id| id == me))
+        })
+}
+
 fn newest_own_message(
     records: &[MessageRecord],
     my_user_id: Option<&str>,
@@ -194,7 +204,7 @@ fn chat_signals(
     let participated = meeting
         && store
             .messages(conversation_id, None, RECENT_WINDOW)
-            .is_ok_and(|records| records.iter().any(|record| is_own(record, my_user_id)));
+            .is_ok_and(|records| records.iter().any(|record| took_part(record, my_user_id)));
     ChatSignals {
         meeting,
         participated,
@@ -437,6 +447,50 @@ mod tests {
         store.upsert_messages(&[own]).unwrap();
         let later = build_incoming(&message, &store, &with_meeting, Some("me")).unwrap();
         assert!(later.chat.participated);
+        assert!(
+            !build_incoming(&message, &store, &sidebar(), Some("me"))
+                .unwrap()
+                .chat
+                .meeting
+        );
+    }
+
+    #[test]
+    fn joining_the_meeting_counts_as_taking_part_without_writing() {
+        let mut with_meeting = sidebar();
+        with_meeting.chats[1].kind = "meeting".into();
+        let store = Store::open_in_memory().unwrap();
+        let call = |id: &str, participants: &[&str], minutes: i64| {
+            let mut event = record("group", "", Utc::now() - Duration::minutes(minutes), "");
+            event.message_id = format!("call-{id}");
+            event.sender_id = None;
+            event.call_event_json = Some(
+                teams_core::CallEvent {
+                    phase: teams_core::CallPhase::Ended,
+                    call_type: teams_core::CallType::Meeting,
+                    call_id: id.to_owned(),
+                    duration_seconds: Some(1800),
+                    initiator_id: Some("u1".to_owned()),
+                    initiator_name: None,
+                    participant_ids: participants.iter().map(|id| (*id).to_owned()).collect(),
+                    participant_names: Vec::new(),
+                    recording: None,
+                }
+                .to_json(),
+            );
+            event
+        };
+        let message = record("group", "u1", Utc::now(), "hi");
+        store
+            .upsert_messages(&[call("a", &["u1", "u2"], 90)])
+            .unwrap();
+        let without_me = build_incoming(&message, &store, &with_meeting, Some("me")).unwrap();
+        assert!(!without_me.chat.participated);
+        store
+            .upsert_messages(&[call("b", &["u1", "me"], 60)])
+            .unwrap();
+        let joined = build_incoming(&message, &store, &with_meeting, Some("me")).unwrap();
+        assert!(joined.chat.participated);
         assert!(
             !build_incoming(&message, &store, &sidebar(), Some("me"))
                 .unwrap()
