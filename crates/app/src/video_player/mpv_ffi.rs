@@ -22,7 +22,7 @@ fn library_candidates() -> Vec<PathBuf> {
 
 /// Absolute-only `libmpv` paths on macOS so `dlopen` never searches the
 /// current working directory in unsigned or ad-hoc signed builds.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 fn macos_library_paths(exe: Option<&Path>) -> Vec<PathBuf> {
     let mut paths = Vec::with_capacity(4);
     if let Some(contents) = exe
@@ -633,7 +633,7 @@ pub(super) fn use_c_numeric_locale() {
 #[cfg(not(unix))]
 pub(super) fn use_c_numeric_locale() {}
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

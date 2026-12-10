@@ -58,8 +58,13 @@ impl Lightbox {
     }
 
     pub fn disarm_fullscreen(&self, cx: &mut App) {
-        if let Lightbox::Video(viewer) = self {
-            viewer.update(cx, |viewer, _| viewer.disarm_fullscreen());
+        match self {
+            Lightbox::Image(viewer) => {
+                viewer.update(cx, |viewer, _| viewer.disarm_fullscreen());
+            }
+            Lightbox::Video(viewer) => {
+                viewer.update(cx, |viewer, _| viewer.disarm_fullscreen());
+            }
         }
     }
 }

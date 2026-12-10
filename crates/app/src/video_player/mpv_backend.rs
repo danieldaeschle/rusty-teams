@@ -10,15 +10,12 @@ use super::{
     DecodedFrame, MAX_FRAME_EDGE, PlaybackPhase, PlayerCommand, PlayerSnapshot, render_dimensions,
 };
 
-/// Set before `mpv_initialize`.
-const OPTIONS: &[(&CStr, &CStr)] = &[
+/// Mandatory options set before `mpv_initialize`. Any failure aborts startup
+/// so untrusted-clip isolation and rotation safety never fail open.
+const REQUIRED_OPTIONS: &[(&CStr, &CStr)] = &[
     (c"vo", c"libmpv"),
-    (c"hwdec", c"auto-copy"),
     (c"keep-open", c"yes"),
-    (c"osc", c"no"),
     (c"osd-level", c"0"),
-    (c"osd-font-provider", c"none"),
-    (c"sub-font-provider", c"none"),
     (c"sid", c"no"),
     (c"sub-auto", c"no"),
     (c"audio-file-auto", c"no"),
@@ -26,28 +23,38 @@ const OPTIONS: &[(&CStr, &CStr)] = &[
     (c"autoload-files", c"no"),
     (c"config", c"no"),
     (c"load-scripts", c"no"),
-    (c"ytdl", c"no"),
     (c"access-references", c"no"),
     (c"ordered-chapters", c"no"),
     (
         c"demuxer-lavf-o",
         c"protocol_whitelist=none,format_whitelist=\"mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,ogg,mpegts,mpeg,flv,asf,wav,mp3,flac,aac,gif,apng,webp\"",
     ),
+    (c"input-default-bindings", c"no"),
+    (c"input-vo-keyboard", c"no"),
+    (c"terminal", c"no"),
+    // The software renderer cannot rotate: libmpv leaves rotation to it and
+    // then aborts the whole process on a phone clip with rotation metadata
+    // (mpv 0.41). `rotation_filter` turns the picture instead.
+    (c"video-rotate", c"no"),
+];
+
+/// Version- or build-dependent options set before `mpv_initialize`. Skipped
+/// when an older libmpv (0.36+) or stripped build does not define them.
+const OPTIONAL_OPTIONS: &[(&CStr, &CStr)] = &[
+    (c"hwdec", c"auto-copy"),
+    (c"osc", c"no"),
+    (c"ytdl", c"no"),
+    (c"osd-font-provider", c"none"),
+    (c"sub-font-provider", c"none"),
     (c"load-stats-overlay", c"no"),
+    (c"load-osd-console", c"no"),
     (c"load-console", c"no"),
     (c"load-auto-profiles", c"no"),
     (c"load-select", c"no"),
     (c"load-positioning", c"no"),
     (c"load-commands", c"no"),
     (c"load-context-menu", c"no"),
-    (c"input-default-bindings", c"no"),
-    (c"input-vo-keyboard", c"no"),
-    (c"terminal", c"no"),
     (c"audio-fallback-to-null", c"yes"),
-    // The software renderer cannot rotate: libmpv leaves rotation to it and
-    // then aborts the whole process on a phone clip with rotation metadata
-    // (mpv 0.41). `rotation_filter` turns the picture instead.
-    (c"video-rotate", c"no"),
 ];
 
 #[repr(u64)]
@@ -333,7 +340,12 @@ struct Player {
 impl Player {
     fn start(path: &Path, control: &Arc<Control>) -> Result<Self, String> {
         let mut client = Client::create()?;
-        for &(name, value) in OPTIONS {
+        for &(name, value) in REQUIRED_OPTIONS {
+            client
+                .set_option(name, value)
+                .map_err(|error| format!("option {name:?} failed: {error}"))?;
+        }
+        for &(name, value) in OPTIONAL_OPTIONS {
             if let Err(error) = client.set_option(name, value) {
                 log::debug!("video player: option {name:?} skipped: {error}");
             }
@@ -432,9 +444,11 @@ impl Player {
     }
 
     /// Applies the rotation filter before decoders and filters initialize, so
-    /// the first decoded frame is already upright.
+    /// the first decoded frame is already upright. Prefers the default video
+    /// track, falling back to the first non-albumart video track.
     fn preload_rotation(&mut self) {
         let count = self.client.get_int(c"track-list/count").unwrap_or(0);
+        let mut chosen = None;
         for index in 0..count {
             let Ok(kind_key) = CString::new(format!("track-list/{index}/type")) else {
                 continue;
@@ -451,11 +465,22 @@ impl Player {
             let Ok(rot_key) = CString::new(format!("track-list/{index}/demux-rotation")) else {
                 continue;
             };
-            if let Some(rotation) = self.client.get_int(&rot_key) {
-                self.observed.rotation = rotation;
-                self.turn_upright();
+            let rotation = self.client.get_int(&rot_key);
+            let is_default = CString::new(format!("track-list/{index}/default"))
+                .ok()
+                .and_then(|key| self.client.get_flag(&key))
+                .unwrap_or(false);
+            if is_default {
+                chosen = rotation;
+                break;
             }
-            break;
+            if chosen.is_none() {
+                chosen = rotation;
+            }
+        }
+        if let Some(rotation) = chosen {
+            self.observed.rotation = rotation;
+            self.turn_upright();
         }
     }
 

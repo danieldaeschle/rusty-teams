@@ -311,6 +311,10 @@ impl ImageViewer {
         self.focus_handle.clone()
     }
 
+    pub fn disarm_fullscreen(&mut self) {
+        self.entered_fullscreen = false;
+    }
+
     fn preload(&mut self, window: &Window, cx: &mut Context<Self>) {
         let last_index = self.items.len().saturating_sub(1);
         let visible = thumbnail_window(
