@@ -628,6 +628,7 @@ impl<R: Remote> SyncEngine<R> {
         let writes = self.folder_writes.load(Ordering::SeqCst);
         let folders = match tokio::try_join!(source.folders(), source.pinned_channels()) {
             Ok((folders, channels)) => {
+                let _guard = self.folder_write_lock.lock().await;
                 if self.folder_writes.load(Ordering::SeqCst) == writes {
                     self.store_folders(&folders, &channels)
                 } else {
@@ -740,31 +741,34 @@ impl<R: Remote> SyncEngine<R> {
         target_folder_id: &str,
         index: Option<usize>,
     ) -> Result<()> {
-        self.note_folder_write();
         let folders = self
             .folder_source()?
             .move_to_folder(conversation_id, target_folder_id, index)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
+        self.note_folder_write();
         self.store_folders(&folders, &self.store.pinned_channel_ids()?)
     }
 
     pub async fn remove_from_folder(&self, conversation_id: &str, folder_id: &str) -> Result<()> {
-        self.note_folder_write();
         let folders = self
             .folder_source()?
             .remove_from_folder(conversation_id, folder_id)
             .await?;
+        let _guard = self.folder_write_lock.lock().await;
+        self.note_folder_write();
         self.store_folders(&folders, &self.store.pinned_channel_ids()?)
     }
 
     pub async fn change_folders(&self, change: FolderChange) -> Result<()> {
-        self.note_folder_write();
         let folders = self.folder_source()?.change_folders(change).await?;
+        let _guard = self.folder_write_lock.lock().await;
+        self.note_folder_write();
         self.store_folders(&folders, &self.store.pinned_channel_ids()?)
     }
 
-    /// A write of the user's sections or pinned channels. A folder read that started before one
-    /// of these answers with the state from before it.
+    /// Records a completed section or pin write. A folder read that started before one of these
+    /// answers with the state from before it.
     pub(crate) fn note_folder_write(&self) {
         self.folder_writes.fetch_add(1, Ordering::SeqCst);
     }
