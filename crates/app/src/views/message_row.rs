@@ -7,7 +7,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::adaptive_card::cards_view;
-use super::attachments::{FileActions, ImageActions, attachments_view, message_body};
+use super::attachments::{
+    FileActions, ImageActions, attachments_view, message_body, table_image_width,
+};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
@@ -325,13 +327,25 @@ fn bubble_max_width(
     timeline: &TimelineBounds,
     reserved: f32,
     compact: bool,
+    directory: &Directory,
     cx: &App,
 ) -> Length {
+    let image_width = |url: &str| {
+        table_image_width(
+            url,
+            &row.images,
+            &row.local_images,
+            &row.sent_previews,
+            directory,
+        )
+    };
     let table_width = row
         .blocks
         .iter()
         .filter_map(|block| match block {
-            Block::Table { header, rows } => Some(table_preferred_width(*header, rows, cx)),
+            Block::Table { header, rows } => {
+                Some(table_preferred_width(*header, rows, cx, &image_width))
+            }
             _ => None,
         })
         .reduce(f32::max);
@@ -864,6 +878,7 @@ fn others_row(
             &extras.timeline,
             AVATAR_SIZE + AVATAR_GAP,
             extras.compact,
+            directory,
             cx,
         ))
         .items_start();
@@ -947,6 +962,7 @@ fn own_row(
                     &extras.timeline,
                     0.,
                     extras.compact,
+                    directory,
                     cx,
                 ))
                 .child(bubble(row, index, true, directory, extras, cx)),

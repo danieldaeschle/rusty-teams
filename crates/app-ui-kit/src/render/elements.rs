@@ -603,10 +603,16 @@ pub fn render_table(
     let shrink = shrink_factors(&widths);
     // The table asks for the width of every column's longest line, so the message grows with it
     // up to its widest; a narrower message shrinks the columns as `ColumnWidth::shrink_weight` says.
-    v_flex()
+    // Below every column's floor it stops shrinking and scrolls sideways, as in a browser.
+    let min_width = widths
+        .iter()
+        .map(|width| width.floor() + CELL_EDGE)
+        .sum::<f32>()
+        + 1.;
+    let table = v_flex()
         .w(px(table_width(&widths)))
         .max_w_full()
-        .min_w_0()
+        .min_w(px(min_width))
         .border_t_1()
         .border_l_1()
         .border_color(theme::border_strong())
@@ -653,23 +659,33 @@ pub fn render_table(
                         None => cell,
                     }
                 }))
-        }))
+        }));
+    div()
+        .id(SharedString::from(format!("{id}-scroll")))
+        .max_w_full()
+        .min_w_0()
+        .overflow_x_scroll()
+        .child(table)
         .into_any_element()
 }
 
 /// The width a table asks for: every column at its longest line, plus the borders.
-pub fn table_preferred_width(header: bool, rows: &[Vec<TableCell>], cx: &App) -> f32 {
+pub fn table_preferred_width(
+    header: bool,
+    rows: &[Vec<TableCell>],
+    cx: &App,
+    image_width: &dyn Fn(&str) -> Option<f32>,
+) -> f32 {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let image_widths: Vec<Vec<f32>> = rows
         .iter()
         .map(|row| {
             row.iter()
                 .map(|cell| {
-                    if cell.images.is_empty() {
-                        0.
-                    } else {
-                        IMAGE_CELL_MIN
-                    }
+                    cell.images
+                        .iter()
+                        .filter_map(|url| image_width(url))
+                        .fold(0., f32::max)
                 })
                 .collect()
         })
@@ -696,9 +712,9 @@ const CELL_PADDING_X: f32 = 8.;
 const CELL_EDGE: f32 = 2. * CELL_PADDING_X + 1.;
 /// The least room a cell with an image keeps; the image fits itself into what it gets.
 const IMAGE_CELL_MIN: f32 = 48.;
-/// A column never gets narrower than this (or its longest word, if shorter): a cell squeezed
-/// further would wrap its text a letter at a time.
-const COLUMN_FLOOR: f32 = 4. * TABLE_TEXT_SIZE;
+/// A column never gets narrower than its longest word, up to this width: a table that does not
+/// fit scrolls sideways instead, and only a longer word, like a link, breaks.
+const COLUMN_FLOOR: f32 = 200.;
 
 /// The text width of one column, as a browser lays out a table with automatic widths:
 /// `preferred` fits the longest line without wrapping, `min` the longest word, so text only
@@ -718,7 +734,7 @@ impl ColumnWidth {
         (self.preferred - self.min).max(1.) / self.preferred.max(1.)
     }
 
-    /// Below its longest word a column breaks words; it stops at `COLUMN_FLOOR`.
+    /// A column keeps its longest word whole, unless that word is wider than `COLUMN_FLOOR`.
     fn floor(&self) -> f32 {
         self.min.min(COLUMN_FLOOR)
     }
@@ -805,9 +821,11 @@ fn column_widths(
     widths
 }
 
-/// The longest line and the longest piece the line wrapper keeps whole. It breaks at spaces
-/// (not at no-break spaces), after `/` and `?`, and between CJK characters; it does not break
-/// at `-`. Rounded up by a pixel so a measured line never wraps by a rounding error.
+/// The longest line and the longest piece the line wrapper keeps whole, by the rule of GPUI's
+/// `LineWrapper`: a line may break before a word character that follows a space, and before
+/// any other character but a space. So `-` and no-break spaces stay inside a word, and a break
+/// comes before `/`, `?` and each CJK character. Trailing spaces hang past the edge. Rounded up
+/// by a pixel so a measured line never wraps by a rounding error.
 fn line_and_word_width(advances: &[(char, f32)]) -> (f32, f32) {
     let (mut line, mut word, mut longest_line, mut longest_word) = (0., 0., 0f32, 0f32);
     for &(ch, advance) in advances {
@@ -818,14 +836,14 @@ fn line_and_word_width(advances: &[(char, f32)]) -> (f32, f32) {
             continue;
         }
         line += advance;
-        if ch.is_whitespace() && !matches!(ch, '\u{a0}' | '\u{202f}' | '\u{2007}') {
+        if ch == ' ' {
             longest_word = longest_word.max(word);
             word = 0.;
-        } else if matches!(ch, '/' | '?') || is_cjk(ch) {
-            longest_word = longest_word.max(word + advance);
-            word = 0.;
-        } else {
+        } else if is_word_char(ch) {
             word += advance;
+        } else {
+            longest_word = longest_word.max(word);
+            word = advance;
         }
     }
     let longest_line = longest_line.max(line);
@@ -834,8 +852,38 @@ fn line_and_word_width(advances: &[(char, f32)]) -> (f32, f32) {
     (round(longest_line), round(longest_word))
 }
 
-fn is_cjk(ch: char) -> bool {
-    matches!(ch, '\u{3000}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}')
+/// A copy of `LineWrapper::is_word_char` in `vendor/gpui-pre`, which is not public: the
+/// characters a line never breaks before, unless a space comes before them.
+fn is_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '\u{00C0}'..='\u{00FF}')
+        || matches!(c, '\u{0100}'..='\u{017F}')
+        || matches!(c, '\u{0180}'..='\u{024F}')
+        || matches!(c, '\u{0400}'..='\u{04FF}')
+        || matches!(c, '\u{1E00}'..='\u{1EFF}')
+        || matches!(c, '\u{0300}'..='\u{036F}')
+        || matches!(c, '\u{0980}'..='\u{09FF}')
+        || matches!(
+            c,
+            '-' | '_'
+                | '.'
+                | '\''
+                | '’'
+                | '‘'
+                | '$'
+                | '%'
+                | '@'
+                | '#'
+                | '^'
+                | '~'
+                | ','
+                | '='
+                | ':'
+                | ';'
+        )
+        || matches!(c, '!' | ')' | ']' | '}' | '"' | '”' | '»' | '…')
+        || matches!(c, '⋯')
+        || matches!(c, '\u{202F}' | '\u{00A0}' | '\u{2011}')
 }
 
 /// The fonts a table cell is drawn with (`render_inline`): the body font, monospace for inline
@@ -1332,10 +1380,13 @@ mod tests {
         // One pixel more than measured, so rounding never wraps.
         assert_eq!(line_and_word_width(&tens("Example processor")), (171., 91.));
         assert_eq!(line_and_word_width(&tens("ab\nlonger line")), (111., 61.));
-        // The line wrapper keeps `-` and no-break spaces inside a word, and breaks after `/`.
+        // The line wrapper keeps `-` and no-break spaces inside a word, and breaks before `/`
+        // and before a CJK character, but not after it.
         assert_eq!(line_and_word_width(&tens("DEMO-CPU-14700K")).1, 151.);
         assert_eq!(line_and_word_width(&tens("10\u{a0}kg")).1, 51.);
-        assert_eq!(line_and_word_width(&tens("3.40/LGA1700")).1, 71.);
+        assert_eq!(line_and_word_width(&tens("3.40/LGA1700")).1, 81.);
+        assert_eq!(line_and_word_width(&tens("好world")).1, 61.);
+        assert_eq!(line_and_word_width(&tens("ab (cd)")).1, 41.);
         assert_eq!(line_and_word_width(&[]), (0., 0.));
     }
 
