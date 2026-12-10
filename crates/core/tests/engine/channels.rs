@@ -67,6 +67,50 @@ async fn channel_threads_are_flattened_and_paged_by_cursor() {
         Err(Error::Unsupported(_))
     ));
 }
+async fn squad_channel(fake: &Arc<Fake>, pages: Vec<Vec<Message>>) -> SyncEngine<Handle> {
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    *fake.channel_pages.lock().unwrap() = pages;
+    let engine = engine_with(fake, small_pages());
+    engine.refresh_sidebar().await.unwrap();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    engine
+}
+#[tokio::test]
+async fn older_channel_pages_walk_past_empty_pages_a_few_at_a_time() {
+    let fake = Arc::new(Fake::default());
+    let mut pages = vec![vec![thread(30, 30, 0)]];
+    pages.extend((0..6).map(|_| Vec::new()));
+    pages.push(vec![thread(10, 10, 0)]);
+    let engine = squad_channel(&fake, pages).await;
+
+    assert!(engine.load_older(CHANNEL).await.unwrap().is_empty());
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert_eq!(state.older_cursor.as_deref(), Some("page:6"));
+    assert!(state.has_more);
+
+    let older = engine.load_older(CHANNEL).await.unwrap();
+    assert_eq!(older[0].message_id, "m0010");
+    assert!(
+        !engine
+            .store()
+            .sync_state(CHANNEL)
+            .unwrap()
+            .unwrap()
+            .has_more
+    );
+}
+#[tokio::test]
+async fn a_channel_link_back_to_the_same_page_ends_paging() {
+    let fake = Arc::new(Fake::default());
+    let engine = squad_channel(&fake, vec![vec![thread(30, 30, 0)], Vec::new()]).await;
+    *fake.channel_link_repeats.lock().unwrap() = true;
+
+    assert!(engine.load_older(CHANNEL).await.unwrap().is_empty());
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert!(!state.has_more);
+    assert_eq!(state.older_cursor, None);
+}
 pub(crate) async fn channel_engine(fake: &Arc<Fake>) -> SyncEngine<Handle> {
     *fake.teams.lock().unwrap() =
         vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
