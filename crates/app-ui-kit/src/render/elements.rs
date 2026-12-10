@@ -660,12 +660,17 @@ pub fn render_table(
                     }
                 }))
         }));
+    // Only a horizontal delta (shift and wheel, or a trackpad) moves the table: a plain wheel
+    // scrolls the chat.
+    let scroll_id = SharedString::from(format!("{id}-scroll"));
     div()
-        .id(SharedString::from(format!("{id}-scroll")))
+        .id(scroll_id.clone())
         .max_w_full()
         .min_w_0()
-        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
         .child(table)
+        .overflow_x_scrollbar()
+        .id(scroll_id)
         .into_any_element()
 }
 
@@ -822,34 +827,35 @@ fn column_widths(
 }
 
 /// The longest line and the longest piece the line wrapper keeps whole, by the rule of GPUI's
-/// `LineWrapper`: a line may break before a word character that follows a space, and before
-/// any other character but a space. So `-` and no-break spaces stay inside a word, and a break
-/// comes before `/`, `?` and each CJK character. Trailing spaces hang past the edge. Rounded up
-/// by a pixel so a measured line never wraps by a rounding error.
+/// `LineLayout::compute_wrap_boundaries`: a line may break before a word character that follows
+/// a space, and before any other character but a space, never before the first character that
+/// is not a space. So `-` and no-break spaces stay inside a word, a break comes before `/`, `?`
+/// and each CJK character, and the spaces after a word count with it. Rounded up by a pixel so
+/// a measured line never wraps by a rounding error.
 fn line_and_word_width(advances: &[(char, f32)]) -> (f32, f32) {
-    let (mut line, mut word, mut longest_line, mut longest_word) = (0., 0., 0f32, 0f32);
+    let (mut line, mut piece, mut longest_line, mut longest_piece) = (0., 0., 0f32, 0f32);
+    let (mut previous, mut started) = ('\n', false);
     for &(ch, advance) in advances {
         if ch == '\n' {
             longest_line = longest_line.max(line);
-            longest_word = longest_word.max(word);
-            (line, word) = (0., 0.);
+            longest_piece = longest_piece.max(piece);
+            (line, piece, previous, started) = (0., 0., '\n', false);
             continue;
         }
         line += advance;
-        if ch == ' ' {
-            longest_word = longest_word.max(word);
-            word = 0.;
-        } else if is_word_char(ch) {
-            word += advance;
-        } else {
-            longest_word = longest_word.max(word);
-            word = advance;
+        let breaks = started && ch != ' ' && (!is_word_char(ch) || previous == ' ');
+        if breaks {
+            longest_piece = longest_piece.max(piece);
+            piece = 0.;
         }
+        piece += advance;
+        started |= ch != ' ';
+        previous = ch;
     }
     let longest_line = longest_line.max(line);
-    let longest_word = longest_word.max(word);
+    let longest_piece = longest_piece.max(piece);
     let round = |width: f32| if width > 0. { width.ceil() + 1. } else { 0. };
-    (round(longest_line), round(longest_word))
+    (round(longest_line), round(longest_piece))
 }
 
 /// A copy of `LineWrapper::is_word_char` in `vendor/gpui-pre`, which is not public: the
@@ -1378,8 +1384,10 @@ mod tests {
     #[test]
     fn a_cell_wants_its_longest_line_and_keeps_its_longest_word() {
         // One pixel more than measured, so rounding never wraps.
+        // The space after a word wraps with it.
         assert_eq!(line_and_word_width(&tens("Example processor")), (171., 91.));
-        assert_eq!(line_and_word_width(&tens("ab\nlonger line")), (111., 61.));
+        assert_eq!(line_and_word_width(&tens("processor unit")).1, 101.);
+        assert_eq!(line_and_word_width(&tens("ab\nlonger line")), (111., 71.));
         // The line wrapper keeps `-` and no-break spaces inside a word, and breaks before `/`
         // and before a CJK character, but not after it.
         assert_eq!(line_and_word_width(&tens("DEMO-CPU-14700K")).1, 151.);
