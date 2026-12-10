@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SubsecRound, Utc};
 use gpui_kit::Context;
 use serde_json::{Value, json};
 use store::{MessageRecord, OutboxRecord, OutboxState, OutboxTarget, Store, plain_text};
@@ -479,9 +479,37 @@ async fn personal_resend_record(
     };
 }
 
+/// The store keeps `created_at` in whole milliseconds: a row saved later in the same millisecond
+/// reads back before `now`. (Not a rowid cutoff: a retry keeps its rowid with a new `created_at`.)
+fn resend_cutoff(now: DateTime<Utc>) -> DateTime<Utc> {
+    now.trunc_subsecs(3)
+}
+
+/// The rows saved before `cutoff`, by conversation in first-seen order.
+fn saved_before(
+    records: Vec<OutboxRecord>,
+    cutoff: DateTime<Utc>,
+) -> Vec<(String, Vec<OutboxRecord>)> {
+    let mut by_conversation: Vec<(String, Vec<OutboxRecord>)> = Vec::new();
+    let mut positions: HashMap<String, usize> = HashMap::new();
+    for record in records
+        .into_iter()
+        .filter(|record| record.created_at < cutoff)
+    {
+        let position = *positions
+            .entry(record.conversation_id.clone())
+            .or_insert_with(|| {
+                by_conversation.push((record.conversation_id.clone(), Vec::new()));
+                by_conversation.len() - 1
+            });
+        by_conversation[position].1.push(record);
+    }
+    by_conversation
+}
+
 impl AppState {
     pub fn resend_outbox(&mut self, cx: &mut Context<Self>) {
-        if self.mode.demo || self.mode.read_only {
+        if self.mode.demo || self.mode.read_only || self.outbox_resending {
             return;
         }
         if let Some(engine) = self.engine.clone() {
@@ -493,47 +521,36 @@ impl AppState {
         }
     }
 
+    /// Read off the UI thread, as sync holds the store at startup. A row saved after the cutoff
+    /// belongs to a send that delivers it itself.
     fn resend_outbox_via_engine(&mut self, engine: Arc<Engine>, cx: &mut Context<Self>) {
-        let Ok(records) = self.store.sending_outbox() else {
-            return;
-        };
-        let mut by_conversation: Vec<(String, Vec<OutboxRecord>)> = Vec::new();
-        let mut positions: HashMap<String, usize> = HashMap::new();
-        for record in records {
-            let position = *positions
-                .entry(record.conversation_id.clone())
-                .or_insert_with(|| {
-                    by_conversation.push((record.conversation_id.clone(), Vec::new()));
-                    by_conversation.len() - 1
+        self.outbox_resending = true;
+        let store = self.store.clone();
+        let cutoff = resend_cutoff(Utc::now());
+        let (finished, finished_conversations) = tokio::sync::mpsc::unbounded_channel();
+        runtime::handle().spawn(async move {
+            let Ok(records) = store.sending_outbox() else {
+                return;
+            };
+            for (conversation_id, records) in saved_before(records, cutoff) {
+                let (engine, finished) = (engine.clone(), finished.clone());
+                runtime::handle().spawn(async move {
+                    for record in records {
+                        resend_record(&engine, record).await;
+                        let _ = finished.send(conversation_id.clone());
+                    }
                 });
-            by_conversation[position].1.push(record);
-        }
-        let (finished, mut finished_conversations) = tokio::sync::mpsc::unbounded_channel();
-        for (conversation_id, records) in by_conversation {
-            let (engine, finished) = (engine.clone(), finished.clone());
-            runtime::handle().spawn(async move {
-                for record in records {
-                    resend_record(&engine, record).await;
-                    let _ = finished.send(conversation_id.clone());
-                }
-            });
-        }
-        drop(finished);
-        cx.spawn(async move |this, cx| {
-            while let Some(conversation_id) = finished_conversations.recv().await {
-                this.update(cx, |state, cx| state.outbox_changed(conversation_id, cx))
-                    .ok();
             }
-        })
-        .detach();
+        });
+        self.watch_outbox_resend(finished_conversations, cx);
     }
 
-    /// Personal path (ADR 0031): no Engine/SyncEngine, sends through the page-fetch session.
+    /// Personal path (ADR 0031): no Engine/SyncEngine, sends through the page-fetch session. Read
+    /// off the UI thread with the same cutoff as the engine path.
     fn resend_outbox_via_personal(&mut self, session: session::Session, cx: &mut Context<Self>) {
-        let Ok(records) = self.store.sending_outbox() else {
-            return;
-        };
+        self.outbox_resending = true;
         let store = self.store.clone();
+        let cutoff = resend_cutoff(Utc::now());
         let display_name = {
             let name = my_display_name(&store);
             // chatsvc still wants imdisplayname; sync may not have recorded it yet.
@@ -543,20 +560,35 @@ impl AppState {
                 name
             }
         };
-        let (finished, mut finished_conversations) = tokio::sync::mpsc::unbounded_channel();
+        let (finished, finished_conversations) = tokio::sync::mpsc::unbounded_channel();
         runtime::handle().spawn(async move {
+            let Ok(records) = store.sending_outbox() else {
+                return;
+            };
             let messages = chatsvc::personal::messages(&session);
-            for record in records {
-                let conversation_id = record.conversation_id.clone();
-                personal_resend_record(&messages, &store, record, &display_name).await;
-                let _ = finished.send(conversation_id);
+            for (conversation_id, records) in saved_before(records, cutoff) {
+                for record in records {
+                    personal_resend_record(&messages, &store, record, &display_name).await;
+                    let _ = finished.send(conversation_id.clone());
+                }
             }
         });
+        self.watch_outbox_resend(finished_conversations, cx);
+    }
+
+    /// Refreshes each conversation as its rows finish; the resend ends when every sender is done.
+    fn watch_outbox_resend(
+        &self,
+        mut finished_conversations: tokio::sync::mpsc::UnboundedReceiver<String>,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             while let Some(conversation_id) = finished_conversations.recv().await {
                 this.update(cx, |state, cx| state.outbox_changed(conversation_id, cx))
                     .ok();
             }
+            this.update(cx, |state, _| state.outbox_resending = false)
+                .ok();
         })
         .detach();
     }
@@ -584,6 +616,62 @@ mod tests {
 
     fn sent_at(second: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 10, 6, 9, 0, second).unwrap()
+    }
+
+    fn sending(id: &str, conversation_id: &str, second: u32) -> OutboxRecord {
+        OutboxRecord {
+            id: id.to_owned(),
+            conversation_id: conversation_id.to_owned(),
+            target: OutboxTarget::Flat,
+            thread_root_id: None,
+            payload: String::new(),
+            images: Vec::new(),
+            state: OutboxState::Sending,
+            last_error: None,
+            created_at: sent_at(second),
+        }
+    }
+
+    #[test]
+    fn a_row_saved_in_the_millisecond_the_resend_starts_is_not_resent() {
+        let now = sent_at(20) + chrono::Duration::nanoseconds(1_500_000);
+        let cutoff = resend_cutoff(now);
+        assert_eq!(cutoff, sent_at(20) + chrono::Duration::milliseconds(1));
+        // Saved 100 ns after the start, read back from the store in whole milliseconds.
+        let saved = now + chrono::Duration::nanoseconds(100);
+        let mut row = sending("a1", "a", 0);
+        row.created_at = DateTime::from_timestamp_millis(saved.timestamp_millis()).unwrap();
+        assert!(saved_before(vec![row.clone()], cutoff).is_empty());
+        row.created_at = sent_at(20);
+        assert_eq!(saved_before(vec![row], cutoff).len(), 1);
+    }
+
+    #[test]
+    fn a_resend_skips_rows_saved_at_or_after_its_start() {
+        let records = vec![
+            sending("a1", "a", 10),
+            sending("b1", "b", 11),
+            sending("a2", "a", 12),
+            sending("a3", "a", 20),
+            sending("b2", "b", 21),
+        ];
+        let ids = |groups: Vec<(String, Vec<OutboxRecord>)>| {
+            groups
+                .into_iter()
+                .map(|(conversation, records)| {
+                    let ids: Vec<String> = records.into_iter().map(|record| record.id).collect();
+                    (conversation, ids)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(saved_before(records, sent_at(20))),
+            vec![
+                ("a".to_owned(), vec!["a1".to_owned(), "a2".to_owned()]),
+                ("b".to_owned(), vec!["b1".to_owned()]),
+            ]
+        );
+        assert!(saved_before(vec![sending("c1", "c", 5)], sent_at(5)).is_empty());
     }
 
     #[test]
