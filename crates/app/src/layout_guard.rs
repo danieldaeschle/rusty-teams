@@ -5158,7 +5158,6 @@ mod frames {
         assert_eq!(open_view, Some(QuickView::Saved));
         assert!(still_collapsed, "the shortcut must not expand Quick views");
     }
-
 }
 
 #[test]

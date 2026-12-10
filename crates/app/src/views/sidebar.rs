@@ -935,11 +935,8 @@ impl SidebarView {
             );
         if collapsed {
             for (view, glyph) in QUICK_VIEWS {
-                header = header.child(self.quick_view_shortcut(
-                    view,
-                    glyph,
-                    open_view == Some(view),
-                ));
+                header =
+                    header.child(self.quick_view_shortcut(view, glyph, open_view == Some(view)));
             }
         }
         let header = header.on_click(cx.listener(|this, _, _, cx| {
@@ -2431,16 +2428,9 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), QUICK_VIEWS.len());
-        for view in [
-            QuickView::Mentions,
-            QuickView::Drafts,
-            QuickView::Saved,
-        ] {
+        for view in [QuickView::Mentions, QuickView::Drafts, QuickView::Saved] {
             assert!(ids.contains(&quick_view_button_id(view).to_string()));
-            assert_eq!(
-                quick_view_selector(view),
-                format!("quick-view/{view:?}")
-            );
+            assert_eq!(quick_view_selector(view), format!("quick-view/{view:?}"));
         }
     }
 }
