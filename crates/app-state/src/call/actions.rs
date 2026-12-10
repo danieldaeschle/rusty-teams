@@ -538,14 +538,8 @@ impl AppState {
                 let running = this.update(cx, |state, cx| {
                     let visible = state.call.as_ref().is_some_and(|call| call.id == call_id);
                     if visible {
-                        // Opening the share menu takes the thumbnails. Polling goes on only while
-                        // nothing is listed, so the Share button does not stay disabled; with no
-                        // source there is nothing to capture and no capture border.
-                        let nothing_listed = state.call.as_ref().is_some_and(|call| {
-                            !call.model.uses_portal_picker() && call.model.share_sources.is_empty()
-                        });
-                        if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS) && nothing_listed {
-                            state.refresh_share_sources();
+                        if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS) {
+                            state.list_share_sources_while_empty();
                         }
                         state.tick_call_layout(cx);
                         CallMedia::changed(&state.call_media, cx);
@@ -914,13 +908,26 @@ impl AppState {
     /// opens, or while nothing is listed: on Windows each capture draws the yellow capture border
     /// around its window, and Windows 10 cannot turn that border off.
     pub fn refresh_share_sources(&self) {
-        let idle = self
-            .call
-            .as_ref()
-            .is_some_and(|call| call.model.local_share_source.is_none());
-        if idle {
+        if self.share_idle() {
             self.send_call_command(CallCommand::RefreshShareSources);
         }
+    }
+
+    /// Lists the share sources, without thumbnails, while none is known, so the Share button
+    /// does not stay disabled when the first listing of the call came back empty.
+    pub(crate) fn list_share_sources_while_empty(&self) {
+        let empty = self.call.as_ref().is_some_and(|call| {
+            !call.model.uses_portal_picker() && call.model.share_sources.is_empty()
+        });
+        if empty && self.share_idle() {
+            self.send_call_command(CallCommand::ListShareSources);
+        }
+    }
+
+    fn share_idle(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|call| call.model.local_share_source.is_none())
     }
 
     pub fn leave_call(&mut self, _cx: &mut Context<Self>) {

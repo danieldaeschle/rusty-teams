@@ -392,5 +392,24 @@ mod share_menu_tests {
         set_menu(true, cx);
         set_menu(false, cx);
         assert_eq!(control.try_recv_command(), None);
+
+        // With nothing listed, the poll only lists; once a source is known it stops.
+        cx.update(|cx| app.read(cx).list_share_sources_while_empty());
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::ListShareSources)
+        );
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                let call = state.call.as_mut().unwrap();
+                call.model.share_sources = vec![calling::ShareSource {
+                    id: 1,
+                    kind: calling::ShareKind::Screen,
+                    title: String::new(),
+                }];
+            })
+        });
+        cx.update(|cx| app.read(cx).list_share_sources_while_empty());
+        assert_eq!(control.try_recv_command(), None);
     }
 }
