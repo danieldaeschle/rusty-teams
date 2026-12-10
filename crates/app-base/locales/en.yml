@@ -918,6 +918,7 @@ conversation:
     position: "%{position} of %{total}"
   deleted_tombstone: This message has been deleted.
   undo_delete: Undo
+  older_failed: Could not load older messages
 proposal:
   send_and_allow: Send and allow for
   free_writing: "%{agent} writes here without review until %{time}"

@@ -121,6 +121,10 @@ const TABS_ROW_HEIGHT: f32 = 36.;
 const CHAT_OPEN_LIMIT: usize = 60;
 const CHANNEL_OPEN_LIMIT: usize = 300;
 const GROWTH_HEADROOM: usize = 20;
+const OLDER_CACHED_ROWS: usize = 50;
+const OLDER_EMPTY_PAGE_GAP: Duration = Duration::from_secs(1);
+/// Empty older pages in a row (each up to 5 pages) before paging waits for a scroll.
+const MAX_EMPTY_OLDER_ROUNDS: usize = 3;
 const META_USER_ID: &str = "me_user_id";
 const PENDING_KEY_PREFIX: &str = "pending-";
 const DEMO_DOWNLOAD_STEPS: u8 = 10;
@@ -206,8 +210,11 @@ struct Current {
     loaded_limit: usize,
     loaded_count: usize,
     has_older: bool,
+    more_cached: bool,
     loading_older: bool,
-    older_blocked: bool,
+    older_failures: usize,
+    older_retry_at: Option<Instant>,
+    older_empty_rounds: usize,
     quiet_retries: usize,
     fetched: bool,
     opened_at: DateTime<Utc>,
@@ -327,7 +334,6 @@ struct RebuildPlan {
     thread_root: Option<String>,
     window: Option<(DateTime<Utc>, DateTime<Utc>, bool, bool)>,
     syncing_messages: bool,
-    older_blocked: bool,
     can_load_older: bool,
     start: Option<StartInfo>,
 }
@@ -335,6 +341,8 @@ struct RebuildPlan {
 struct LoadedRecords {
     records: Vec<MessageRecord>,
     sync_has_more: bool,
+    /// The store may hold older messages than the limit let through.
+    more_cached: bool,
 }
 
 struct BuiltRows {
@@ -363,6 +371,9 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
             .unwrap_or_default(),
     };
     LoadedRecords {
+        more_cached: plan.thread_root.is_none()
+            && plan.window.is_none()
+            && records.len() >= plan.limit,
         records,
         sync_has_more: sync_state.as_ref().is_none_or(|state| state.has_more),
     }
@@ -370,7 +381,7 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
 
 fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) -> BuiltRows {
     let records = &loaded.records;
-    let has_older = loaded.sync_has_more && !plan.older_blocked && plan.can_load_older;
+    let has_older = loaded.more_cached || loaded.sync_has_more && plan.can_load_older;
     let placeholders = records.is_empty()
         && (plan.loading_post || plan.syncing_messages && plan.thread_root.is_none());
     if placeholders {
@@ -405,6 +416,11 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
         has_older,
         placeholders,
     }
+}
+
+/// Waits longer after each failed older page, up to the longest quiet retry delay.
+fn older_retry_delay(failures: usize) -> Duration {
+    QUIET_RETRY_DELAYS[failures.min(QUIET_RETRY_DELAYS.len() - 1)]
 }
 
 fn open_limit(selection: &Selection) -> usize {
@@ -1955,7 +1971,10 @@ impl Render for ConversationView {
                     .flex_1()
                     .min_h_0()
                     .child(record_bounds(&self.timeline_bounds, timeline_top_inset))
-                    .on_scroll_wheel(cx.listener(|this, _, _, cx| this.close_reaction_details(cx)))
+                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                        this.close_reaction_details(cx);
+                        this.resume_older(cx);
+                    }))
                     .child(body)
                     .children(typing_line.map(|line| {
                         div()
@@ -2318,6 +2337,7 @@ mod tests {
 
     use super::ConversationView;
     use crate::app_state::{AppState, Mode, Selection};
+    use crate::rows::Row;
 
     #[test]
     fn chat_overlay_names_the_chat_and_the_onedrive() {
@@ -2347,6 +2367,119 @@ mod tests {
             detail,
             "2 files. Images go into the message. Files can be added once the chat exists."
         );
+    }
+
+    #[test]
+    fn older_page_retries_wait_longer_up_to_a_cap() {
+        let delays: Vec<_> = (0..6).map(super::older_retry_delay).collect();
+        assert!(delays.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert_eq!(delays[5], *super::QUIET_RETRY_DELAYS.last().unwrap());
+    }
+
+    /// The first demo chat with 150 more cached messages than it opens with.
+    fn long_cached_chat(
+        cx: &mut TestAppContext,
+    ) -> (gpui_kit::Entity<ConversationView>, String, usize) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let Selection::Chat(chat_id) = crate::demo::first_selection() else {
+            unreachable!("the demo opens a chat");
+        };
+        let oldest_seeded = store.messages(&chat_id, None, 1000).unwrap()[0].created_at;
+        let older: Vec<_> = (1..=150)
+            .map(|minute| store::MessageRecord {
+                conversation_id: chat_id.clone(),
+                message_id: format!("older-{minute:03}"),
+                sender_id: Some("user-older".into()),
+                sender_name: Some("Older Example".into()),
+                created_at: oldest_seeded - chrono::Duration::minutes(minute),
+                body_html: "<p>older</p>".into(),
+                links_json: "[]".into(),
+                attachments_json: "[]".into(),
+                reactions_json: "[]".into(),
+                mentions_json: "[]".into(),
+                ..Default::default()
+            })
+            .collect();
+        store.upsert_messages(&older).unwrap();
+        let total = store.messages(&chat_id, None, 1000).unwrap().len();
+        let view = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.selection = Some(crate::demo::first_selection());
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+            .1
+        });
+        (view, chat_id, total)
+    }
+
+    fn loaded_and_loader(
+        view: &gpui_kit::Entity<ConversationView>,
+        cx: &mut TestAppContext,
+    ) -> (usize, bool) {
+        cx.update(|cx| {
+            let this = view.read(cx);
+            let loaded = this.current.as_ref().unwrap().loaded_count;
+            let loader = matches!(this.rows.borrow().first(), Some(Row::LoadOlder));
+            (loaded, loader)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn cached_history_pages_in_on_scroll_up_until_the_start(cx: &mut TestAppContext) {
+        let (view, _, total) = long_cached_chat(cx);
+        assert_eq!(loaded_and_loader(&view, cx), (super::CHAT_OPEN_LIMIT, true));
+        let mut pages = 0;
+        while loaded_and_loader(&view, cx).1 {
+            cx.update(|cx| view.update(cx, |this, cx| this.request_older(cx)));
+            pages += 1;
+            assert!(pages < 10, "the loader row never went away");
+        }
+        assert_eq!(loaded_and_loader(&view, cx).0, total);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_older_page_retries_by_itself_and_success_clears_the_notice(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let finish = |cx: &mut TestAppContext, result: teams_core::Result<Vec<_>>| {
+            cx.update(|cx| view.update(cx, |this, cx| this.finish_older(&chat_id, Ok(result), cx)));
+        };
+        let notice = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).notice.clone());
+        finish(cx, Err(teams_core::Error::Unsupported("offline")));
+        assert!(
+            notice(cx)
+                .unwrap()
+                .starts_with(&crate::i18n::tr("conversation.older_failed"))
+        );
+        let retry_due = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                view.read(cx)
+                    .current
+                    .as_ref()
+                    .unwrap()
+                    .older_retry_at
+                    .is_some()
+            })
+        };
+        assert!(retry_due(cx));
+        let before = loaded_and_loader(&view, cx).0;
+
+        cx.executor()
+            .advance_clock(super::older_retry_delay(0) + std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+        assert!(!retry_due(cx));
+        assert!(loaded_and_loader(&view, cx).0 > before);
+
+        finish(cx, Ok(Vec::new()));
+        assert_eq!(notice(cx), None);
     }
 
     #[gpui_kit::test]

@@ -85,6 +85,8 @@ pub(crate) struct Fake {
     pub(crate) failing_team: Mutex<Option<String>>,
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
+    pub(crate) chat_messages_fail: Mutex<bool>,
+    pub(crate) channel_link_repeats: Mutex<bool>,
     pub(crate) chat_page_calls: Mutex<usize>,
     pub(crate) team_calls: Mutex<usize>,
     pub(crate) team_threads: Mutex<Vec<String>>,
@@ -319,6 +321,9 @@ impl Remote for Handle {
             self.chat_messages.lock().unwrap().push(message);
         }
         drop(lagging);
+        if *self.chat_messages_fail.lock().unwrap() {
+            return Err(Error::Unsupported("forced failure"));
+        }
         let mut matching: Vec<Message> = self
             .chat_messages
             .lock()
@@ -395,6 +400,9 @@ impl Remote for Handle {
     async fn channel_messages_at(&self, next_link: &str) -> Result<RemotePage> {
         let index: usize = next_link.trim_start_matches("page:").parse().unwrap();
         let pages = self.channel_pages.lock().unwrap();
+        if *self.channel_link_repeats.lock().unwrap() {
+            return page_of(pages[index].clone(), Some(next_link.to_owned()));
+        }
         page_of(
             pages[index].clone(),
             (pages.len() > index + 1).then(|| format!("page:{}", index + 1)),
