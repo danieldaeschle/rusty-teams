@@ -56,7 +56,7 @@ settings:
     auto_gain: "Regola automaticamente la sensibilità del microfono"
     noise_suppression: "Eliminazione del rumore"
     noise_suppression_detail: "Rimuove il rumore di fondo dal microfono"
-    off_in_music_mode: "Disattivata quando la modalità musica è attiva"
+    off_in_music_mode: "Non disponibile con la modalità musica attiva"
   help:
     caption_client: CLIENT
     caption_paths: PERCORSI
@@ -284,7 +284,7 @@ settings:
 rail:
   activity: Attività
   chat: Chat
-  teams: Teams
+  teams: Team
   calendar: Calendario
   calls: Chiamate
   agents: Agenti
@@ -444,7 +444,7 @@ calls:
     transfer_not_allowed: Questa chiamata non può essere trasferita
     transfer_call_failed: Impossibile trasferire la chiamata
     transferring: "Trasferimento a %{detail} in corso..."
-    whiteboards_meetings_only: Le lavagne appartengono alle riunioni
+    whiteboards_meetings_only: Le lavagne sono disponibili solo nelle riunioni
     whiteboard_open_failed: Impossibile aprire la lavagna
     reaction_failed: Impossibile inviare la reazione
     recording_not_started: La registrazione non è stata avviata
@@ -472,9 +472,9 @@ calls:
   page:
     title: Chiamate
     history: Cronologia
-    speed_dial: Chiamata rapida
-    speed_dial_empty: Aggiungi persone alla chiamata rapida per accedervi velocemente.
-    speed_dial_add: Aggiungi alla chiamata rapida
+    speed_dial: Composizione rapida
+    speed_dial_empty: Aggiungi persone alla composizione rapida per accedervi velocemente.
+    speed_dial_add: Aggiungi alla composizione rapida
     pick_one: Scegli una persona da chiamare
   chrome:
     video_call: Videochiamata
@@ -500,7 +500,7 @@ calls:
     no_camera: Nessuna fotocamera trovata
     sharing_when_connected: La condivisione inizia quando la chiamata è connessa
     no_windows: Nessuna finestra trovata
-    lobby_waiting: In attesa nella sala di attesa...
+    lobby_waiting: Sei nella sala di attesa...
     include_computer_sound: Includi l'audio del computer
     optimize_motion: Ottimizza per il movimento
     show_me_over_content: Mostrami sopra il contenuto
@@ -508,7 +508,7 @@ calls:
     noise_suppression: Eliminazione del rumore
     music_mode: Modalità musica
     mic_level: Livello del microfono
-    push_to_talk: Audio attivato - rilascia Ctrl+Space per disattivarlo
+    push_to_talk: Audio attivato - rilascia Ctrl+Spazio per disattivarlo
     hand_raised: Mano alzata
     hand_position: "Mano %{position}"
     reconnecting: Riconnessione in corso...
@@ -572,11 +572,11 @@ calendar:
     declined: Rifiutato
     tentative: Provvisorio
     no_response: "Nessuna risposta"
-    email_organizer: Invia un messaggio di posta all'organizzatore
+    email_organizer: Scrivi all'organizzatore
     message_placeholder: Aggiungi un messaggio (facoltativo)
     accept: Accetta
     decline: Rifiuta
-    tentative_action: Provvisorio
+    tentative_action: Provvisoria
     this_occurrence: Questa occorrenza
     entire_series: Intera serie
     join_link: Collegamento per partecipare
@@ -599,7 +599,7 @@ calendar:
     days_before: "%{count} giorni prima"
     view_source: Visualizza origine
     open_in_google: Apri in Google Calendar
-    email_guests: Invia un messaggio di posta agli invitati
+    email_guests: Scrivi agli invitati
     canceled_prefix: "Annullato: "
     no_title: (Nessun titolo)
   view:
@@ -795,9 +795,9 @@ sidebar:
     show_box: Mostra la casella di testo del filtro
     close_box: Chiudi la casella di testo del filtro
     show_shortcut: "%{label} (Ctrl+Shift+F)"
-    unread: Da leggere
+    unread: Non letti
   pill:
-    unread: Da leggere
+    unread: Non letti
     mentions: "@Menzioni"
     chats: Chat
     meetings: Chat delle riunioni
@@ -806,7 +806,7 @@ sidebar:
     mentions: Menzioni
     drafts: Bozze
     saved: Salvati
-    mentions_empty: "Ancora nessuna menzione. Quando qualcuno ti @menziona, viene visualizzato qui."
+    mentions_empty: "Ancora nessuna menzione. Quando qualcuno ti @menziona, la menzione viene visualizzata qui."
     drafts_empty: Nessuna bozza. I messaggi che inizi e non invii vengono visualizzati qui.
     saved_empty: Nessun messaggio salvato. Usa Salva messaggio nel menu ... di un messaggio.
   favorites: Preferiti
@@ -901,7 +901,7 @@ conversation:
     loading_messages: Caricamento dei messaggi ...
   pin:
     fallback: Messaggio fissato
-    unpin_for_everyone: Rimuovi per tutti
+    unpin_for_everyone: Non fissare più per tutti
     position: "%{position} di %{total}"
   deleted_tombstone: Questo messaggio è stato eliminato.
   undo_delete: Annulla
@@ -929,4 +929,4 @@ typing:
   many: "%{count} persone stanno scrivendo..."
   tooltip_one: "%{name} sta scrivendo"
   tooltip_two: "%{first} e %{second} stanno scrivendo"
-  tooltip_many: Sta scrivendo
+  tooltip_many: Stanno scrivendo
