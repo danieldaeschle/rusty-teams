@@ -323,6 +323,12 @@ fn clamp_auto_grow_vertical_scroll_offset(
     input_height: Pixels,
 ) -> Pixels {
     if mode.is_auto_grow() {
+        // Pixel snapping can leave the box a fraction of a pixel shorter than the rows it
+        // grew for. That is not content to scroll to: following the caret into it moved the
+        // text by a pixel on every key.
+        if scroll_height - input_height < px(1.) {
+            return px(0.);
+        }
         scroll_top.clamp((input_height - scroll_height).min(px(0.)), px(0.))
     } else {
         scroll_top
@@ -4940,6 +4946,11 @@ mod tests {
         );
         assert_eq!(
             clamp_auto_grow_vertical_scroll_offset(&mode, px(20.), px(340.), px(160.)),
+            px(0.)
+        );
+        // A box 0.4px short of its two rows has nothing to scroll.
+        assert_eq!(
+            clamp_auto_grow_vertical_scroll_offset(&mode, px(-0.4), px(36.), px(35.6)),
             px(0.)
         );
 
