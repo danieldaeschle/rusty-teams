@@ -940,8 +940,8 @@ impl Browser {
         }
     }
 
-    /// Asks the browser to quit: Chromium over CDP, Firefox with SIGTERM, which also works while
-    /// another process holds its BiDi session.
+    /// Asks the browser to quit: Chromium over CDP, Firefox through its BiDi session, and with
+    /// SIGTERM when that fails, which also works while another process holds the session.
     async fn close_gracefully(&self) {
         if let Some(bidi) = &self.inner.bidi {
             // The window that just signed in is killed to go headless: keep its MSAL key first.
@@ -954,6 +954,13 @@ impl Browser {
                 Err(_) => {
                     log::warn!("MSAL cache key not kept within the {budget:?} stop budget")
                 }
+            }
+            let answer = self.inner.timeouts.stop;
+            match tokio::time::timeout(answer, crate::bidi_transport::quit(bidi)).await {
+                Ok(Ok(())) if self.wait_until_stopped().await => return,
+                Ok(Ok(())) => log::warn!("Firefox did not quit after browser.close"),
+                Ok(Err(error)) => log::warn!("browser.close failed: {error}"),
+                Err(_) => log::warn!("browser.close got no answer within {answer:?}"),
             }
             let launcher = self.inner.launcher.clone();
             let port = self.inner.config.port;
