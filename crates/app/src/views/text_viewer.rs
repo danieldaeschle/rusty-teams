@@ -739,6 +739,9 @@ impl TextViewer {
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        if self.showing_preview {
+            return;
+        }
         if let Phase::Ready(lines) = &self.phase {
             self.selection = Some(select_all(lines));
             cx.notify();
@@ -746,7 +749,8 @@ impl TextViewer {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if let Phase::Ready(lines) = &self.phase
+        if !self.showing_preview
+            && let Phase::Ready(lines) = &self.phase
             && let Some(selection) = self.selection.filter(|(anchor, focus)| anchor != focus)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(selected_text(lines, selection)));

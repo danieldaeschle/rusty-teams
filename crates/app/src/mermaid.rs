@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::RenderImage;
 use image::{Frame, RgbaImage};
-use mermaid_rs_renderer::{RenderOptions, Theme, render_strict};
+use mermaid_rs_renderer::{ParseError, RenderOptions, Theme, render_strict};
 use resvg::{tiny_skia, usvg};
 
 pub const RENDER_FLAG: &str = "--render-mermaid";
@@ -59,9 +59,24 @@ pub fn run_child(dark: bool) -> ! {
             std::process::exit(i32::from(written.is_err()));
         }
         Err(error) => {
-            eprint!("{error}");
+            eprint!("{}", message(&error, &source));
             std::process::exit(REFUSED_CODE);
         }
+    }
+}
+
+/// The renderer reports main-parser errors as "unexpected token '<first line>' at 1:1; expected
+/// <reason>", which points at the wrong place; keep only the reason. Positions from its validator stay.
+fn message(error: &ParseError, source: &str) -> String {
+    let first_line = source.lines().map(str::trim).find(|line| !line.is_empty());
+    match error {
+        ParseError::UnexpectedToken {
+            line: 1,
+            col: 1,
+            found,
+            expected,
+        } if Some(found.as_str()) == first_line => expected.clone(),
+        _ => error.to_string(),
     }
 }
 
@@ -233,6 +248,19 @@ mod tests {
                 .expect("valid diagram");
             assert!(label_pixels(&svg, ink) > 50, "dark: {dark}");
         }
+    }
+
+    #[test]
+    fn the_fallback_position_is_dropped_from_errors() {
+        let source = "flowchart TD\n  A --> B\n  B -->";
+        let error = render_strict(source, options(false)).unwrap_err();
+        let text = message(&error, source);
+        assert!(!text.contains("1:1"), "{text}");
+        assert!(text.contains("B -->"), "{text}");
+
+        let source = "flowchart TD\n  subgraph s\n  A --> B";
+        let error = render_strict(source, options(false)).unwrap_err();
+        assert_eq!(message(&error, source), error.to_string());
     }
 
     #[test]
