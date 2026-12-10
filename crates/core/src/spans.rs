@@ -112,12 +112,105 @@ pub fn html_to_spans(html: &str) -> Vec<Span> {
     spans
 }
 
-/// `html_to_spans` that keeps every empty paragraph, as an editor keeps pasted ones.
 pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
-    let fragment = Html::parse_fragment(html);
+    let mut fragment = Html::parse_fragment(html);
+    space_paragraphs(&mut fragment);
     let mut spans = convert_children(fragment.root_element());
     tidy(&mut spans, false);
     spans
+}
+
+/// A bottom margin from this size reads as an empty line: Word's 8pt spacing does.
+const PARAGRAPH_SPACING_PIXELS: f32 = 8.;
+
+fn space_paragraphs(fragment: &mut Html) {
+    let Some(br) = Html::parse_fragment("<br>")
+        .root_element()
+        .first_child()
+        .map(|node| node.value().clone())
+    else {
+        return;
+    };
+    let spaced: Vec<_> = fragment
+        .root_element()
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .filter(|element| spaced_paragraph(*element))
+        .map(|element| element.id())
+        .collect();
+    for id in spaced {
+        if let Some(mut paragraph) = fragment.tree.get_mut(id) {
+            paragraph.insert_after(br.clone());
+        }
+    }
+}
+
+fn spaced_paragraph(element: ElementRef<'_>) -> bool {
+    let value = element.value();
+    let spacing = value
+        .attr("style")
+        .and_then(bottom_margin)
+        .is_some_and(|pixels| pixels >= PARAGRAPH_SPACING_PIXELS);
+    if value.name() != "p" || !spacing || is_blank(element) {
+        return false;
+    }
+    let next = element.next_siblings().find(|node| match node.value() {
+        Node::Text(text) => !text.trim().is_empty(),
+        Node::Element(next) => !SKIPPED_ELEMENTS.contains(&next.name()),
+        _ => false,
+    });
+    match next.map(|node| (node, ElementRef::wrap(node))) {
+        None => false,
+        Some((_, None)) => true,
+        Some((_, Some(next))) => match next.value().name() {
+            "br" => false,
+            "p" | "div" => !is_blank(next),
+            _ => true,
+        },
+    }
+}
+
+fn is_blank(element: ElementRef<'_>) -> bool {
+    raw_text(element).trim().is_empty()
+        && !element
+            .descendants()
+            .filter_map(ElementRef::wrap)
+            .any(|child| child.value().name() == "img")
+}
+
+fn bottom_margin(style: &str) -> Option<f32> {
+    style
+        .split(';')
+        .filter_map(|declaration| declaration.split_once(':'))
+        .fold(None, |bottom, (name, value)| {
+            let value = value.trim();
+            let value = value
+                .len()
+                .checked_sub("!important".len())
+                .filter(|&cut| value[cut..].eq_ignore_ascii_case("!important"))
+                .map_or(value, |cut| value[..cut].trim_end());
+            let values: Vec<&str> = value.split_whitespace().collect();
+            let set = match (name.trim().to_ascii_lowercase().as_str(), &values[..]) {
+                ("margin", [all] | [all, _]) => Some(*all),
+                ("margin", [_, _, bottom, ..]) => Some(*bottom),
+                ("margin-bottom" | "margin-block-end", [bottom]) => Some(*bottom),
+                ("margin-block", [bottom] | [_, bottom]) => Some(*bottom),
+                _ => None,
+            };
+            set.and_then(css_pixels).or(bottom)
+        })
+}
+
+fn css_pixels(length: &str) -> Option<f32> {
+    const UNITS: [(&str, f32); 4] = [("px", 1.), ("pt", 96. / 72.), ("rem", 16.), ("em", 16.)];
+    let length = length.to_ascii_lowercase();
+    if length == "0" {
+        return Some(0.);
+    }
+    UNITS.iter().find_map(|(unit, scale)| {
+        let number = length.strip_suffix(unit)?.trim().parse::<f32>().ok()?;
+        Some(number * scale)
+    })
 }
 
 fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
