@@ -582,12 +582,23 @@ pub fn render_table(
     image: &dyn Fn(&str) -> Option<AnyElement>,
 ) -> AnyElement {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths = column_widths(rows, columns, header, &text_width(cx));
+    let shrink = shrink_factors(&widths);
+    // The table asks for the width of every column's longest line, so the message grows with it
+    // up to its widest; a narrower message shrinks the columns as `ColumnWidth::shrink_weight` says.
+    let table_width: f32 = 1.
+        + widths
+            .iter()
+            .map(|width| width.preferred + CELL_EDGE)
+            .sum::<f32>();
     v_flex()
-        .w_full()
+        .w(px(table_width))
+        .max_w_full()
+        .min_w_0()
         .border_t_1()
         .border_l_1()
         .border_color(theme::border_strong())
-        .text_size(px(13.))
+        .text_size(px(TABLE_TEXT_SIZE))
         .children(rows.iter().enumerate().map(|(row_index, row)| {
             let is_header = header && row_index == 0;
             h_flex()
@@ -598,11 +609,12 @@ pub fn render_table(
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                 })
-                .children((0..columns).map(|column| {
+                .children(widths.iter().enumerate().map(|(column, width)| {
                     let cell = div()
-                        .flex_1()
+                        .flex_basis(px(width.preferred + CELL_EDGE))
+                        .flex_shrink(shrink[column])
                         .min_w_0()
-                        .px(px(8.))
+                        .px(px(CELL_PADDING_X))
                         .py(px(4.))
                         .border_r_1()
                         .border_b_1()
@@ -626,6 +638,100 @@ pub fn render_table(
                 }))
         }))
         .into_any_element()
+}
+
+const TABLE_TEXT_SIZE: f32 = 13.;
+const CELL_PADDING_X: f32 = 8.;
+/// Both paddings and the right border of a cell.
+const CELL_EDGE: f32 = 2. * CELL_PADDING_X + 1.;
+/// A cell with an image asks for this much room; the image fits itself into what it gets.
+const IMAGE_CELL_PREFERRED: f32 = 160.;
+const IMAGE_CELL_MIN: f32 = 48.;
+
+/// The text width of one column, as a browser lays out a table with automatic widths:
+/// `preferred` fits the longest line without wrapping, `min` the longest word, so text only
+/// wraps between words.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ColumnWidth {
+    preferred: f32,
+    min: f32,
+}
+
+impl ColumnWidth {
+    /// Flex scales shrinking by the cell's width, so this weight makes each column give up room
+    /// in proportion to its slack (`preferred - min`): every column reaches its longest word at
+    /// the same table width, as in a browser. Below that the columns with slack break words
+    /// first; one without slack shrinks only a little, so the table never runs out of the message.
+    fn shrink_weight(&self) -> f32 {
+        (self.preferred - self.min).max(1.) / (self.preferred + CELL_EDGE)
+    }
+}
+
+/// The flex-shrink factor of each column. Flex hands out only part of the missing room when the
+/// factors add up to less than one, so they are scaled to make the smallest one 1.
+fn shrink_factors(widths: &[ColumnWidth]) -> Vec<f32> {
+    let weights: Vec<f32> = widths.iter().map(ColumnWidth::shrink_weight).collect();
+    let smallest = weights.iter().copied().fold(f32::INFINITY, f32::min);
+    weights.iter().map(|weight| weight / smallest).collect()
+}
+
+fn column_widths(
+    rows: &[Vec<TableCell>],
+    columns: usize,
+    header: bool,
+    width: &dyn Fn(&str, bool) -> f32,
+) -> Vec<ColumnWidth> {
+    let mut widths = vec![ColumnWidth::default(); columns];
+    for (row_index, row) in rows.iter().enumerate() {
+        let bold = header && row_index == 0;
+        for (column, cell) in row.iter().enumerate() {
+            let text = cell.inline.plain_text();
+            let measure = |part: &str| width(part, bold);
+            let mut preferred = text
+                .lines()
+                .map(|line| measure(line.trim()))
+                .fold(0., f32::max);
+            let mut min = text.split_whitespace().map(measure).fold(0., f32::max);
+            if !cell.images.is_empty() {
+                preferred = preferred.max(IMAGE_CELL_PREFERRED);
+                min = min.max(IMAGE_CELL_MIN);
+            }
+            let known = &mut widths[column];
+            known.preferred = known.preferred.max(preferred);
+            known.min = known.min.max(min);
+        }
+    }
+    widths
+}
+
+/// The width of a single line of table text, from the font's advances. Rounded up by a pixel so
+/// a measured word never wraps by a rounding error.
+fn text_width(cx: &App) -> impl Fn(&str, bool) -> f32 {
+    let system = cx.text_system();
+    let font_id = |weight| {
+        let mut font = font(theme::font_family());
+        font.weight = weight;
+        system.resolve_font(&font)
+    };
+    let (regular, bold) = (font_id(FontWeight::NORMAL), font_id(FontWeight::SEMIBOLD));
+    let size = px(TABLE_TEXT_SIZE);
+    move |text, is_bold| {
+        let id = if is_bold { bold } else { regular };
+        let advance: f32 = text
+            .chars()
+            .map(|ch| {
+                system
+                    .advance(id, size, ch)
+                    .map(|advance| f32::from(advance.width))
+                    .unwrap_or(TABLE_TEXT_SIZE * 0.6)
+            })
+            .sum();
+        if advance > 0. {
+            advance.ceil() + 1.
+        } else {
+            0.
+        }
+    }
 }
 
 fn code_font(cx: &App) -> SharedString {
@@ -1050,9 +1156,50 @@ mod tests {
     use gpui_kit::{Rgba, rgb, transparent_black};
 
     use super::{
-        MIN_CONTRAST, contrast, emoji_glyph_ranges, hide_ranges, keycap_ranges, readable,
-        split_highlights,
+        ColumnWidth, IMAGE_CELL_MIN, IMAGE_CELL_PREFERRED, MIN_CONTRAST, column_widths, contrast,
+        emoji_glyph_ranges, hide_ranges, keycap_ranges, readable, split_highlights,
     };
+    use crate::render::TableCell;
+
+    #[test]
+    fn a_table_column_wants_its_longest_line_and_never_breaks_a_word() {
+        let cell = |text: &str| TableCell {
+            inline: crate::render::blocks::Inline::plain(text),
+            images: Vec::new(),
+        };
+        let rows = vec![
+            vec![cell("SKU"), cell("Qty"), cell("Description")],
+            vec![
+                cell("DEMO-CPU-14700K-BOX"),
+                cell("2"),
+                cell("Example processor, boxed"),
+            ],
+            vec![cell("X"), cell("10")],
+        ];
+        // Ten pixels a character, twelve in the header row.
+        let width =
+            |text: &str, bold: bool| text.chars().count() as f32 * if bold { 12. } else { 10. };
+        let widths = column_widths(&rows, 3, true, &width);
+        let column = |preferred, min| ColumnWidth { preferred, min };
+        assert_eq!(
+            widths,
+            [column(190., 190.), column(36., 36.), column(240., 132.)]
+        );
+
+        let factors = super::shrink_factors(&widths);
+        assert_eq!(factors[0], 1., "the column without slack shrinks least");
+        assert!(factors.iter().all(|factor| *factor >= 1.));
+        assert!(factors[2] > factors[1] && factors[1] >= factors[0]);
+
+        let image = TableCell {
+            inline: Default::default(),
+            images: vec!["a".into()],
+        };
+        assert_eq!(
+            column_widths(&[vec![image]], 1, false, &width),
+            [column(IMAGE_CELL_PREFERRED, IMAGE_CELL_MIN)]
+        );
+    }
 
     #[test]
     fn digits_beside_emoji_stay_text() {

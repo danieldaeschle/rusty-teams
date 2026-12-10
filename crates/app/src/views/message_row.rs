@@ -76,6 +76,8 @@ const COMPACT_SERIES_GAP: f32 = 1.;
 const COMPACT_BUBBLE_PADDING_Y: f32 = 4.;
 pub(super) const BODY_SIZE: f32 = 13.5;
 const MAX_WIDTH_RATIO: f32 = 0.7;
+/// A message with a table may take nearly the whole row before the table wraps, as in Teams.
+const TABLE_WIDTH_RATIO: f32 = 0.9;
 const NARROW_BUBBLE_WIDTH: f32 = 300.;
 const BUBBLE_PADDING_Y: f32 = 8.;
 const META_BOTTOM_INSET: f32 = 4.;
@@ -318,13 +320,27 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
     }
 }
 
-fn bubble_max_width(timeline: &TimelineBounds, reserved: f32, compact: bool) -> Length {
+fn bubble_max_width(
+    row: &MessageRow,
+    timeline: &TimelineBounds,
+    reserved: f32,
+    compact: bool,
+) -> Length {
+    let has_table = row
+        .blocks
+        .iter()
+        .any(|block| matches!(block, Block::Table { .. }));
+    let ratio = if has_table {
+        TABLE_WIDTH_RATIO
+    } else {
+        MAX_WIDTH_RATIO
+    };
     let Some(bounds) = timeline.get() else {
-        return relative(MAX_WIDTH_RATIO).into();
+        return relative(ratio).into();
     };
     let runway = runway_width(f32::from(bounds.size.width), compact);
     let row_width = (runway - 2. * ROW_PADDING - reserved).max(0.);
-    px((row_width * MAX_WIDTH_RATIO).max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
+    px((row_width * ratio).max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -833,6 +849,7 @@ fn others_row(
         .flex_1()
         .min_w_0()
         .max_w(bubble_max_width(
+            row,
             &extras.timeline,
             AVATAR_SIZE + AVATAR_GAP,
             extras.compact,
@@ -913,7 +930,7 @@ fn own_row(
         h_flex().w_full().justify_end().child(
             div()
                 .min_w_0()
-                .max_w(bubble_max_width(&extras.timeline, 0., extras.compact))
+                .max_w(bubble_max_width(row, &extras.timeline, 0., extras.compact))
                 .child(bubble(row, index, true, directory, extras, cx)),
         ),
     );
