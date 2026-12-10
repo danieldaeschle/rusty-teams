@@ -18,6 +18,11 @@ use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, Vers
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long Firefox gets to answer `browser.close`.
+const QUIT_ANSWER: Duration = Duration::from_secs(2);
+/// How long Firefox gets to quit by itself after `browser.close` before SIGTERM. Firefox 162 on
+/// Linux quit in about 2 s and had written its cookies after 5 s.
+const QUIT_GRACE: Duration = Duration::from_secs(5);
 /// Personal ready check (ADR 0031): a still-valid auth.fl.teams access token in the page
 /// MSAL cache (needed for consumer authz → SkypeToken). Cookie-only probes against /me
 /// return 401 even when the SPA shell is painted.
@@ -940,11 +945,11 @@ impl Browser {
         }
     }
 
-    /// Asks the browser to quit: Chromium over CDP, Firefox through its BiDi session, and with
-    /// SIGTERM when that fails, which also works while another process holds the session.
+    /// Asks the browser to quit: Chromium over CDP, Firefox through its BiDi session and then
+    /// SIGTERM, which also stops a Firefox whose session another process holds.
     async fn close_gracefully(&self) {
         if let Some(bidi) = &self.inner.bidi {
-            // The window that just signed in is killed to go headless: keep its MSAL key first.
+            // The window that just signed in is stopped to go headless: keep its MSAL key first.
             let budget = self.inner.timeouts.msal_key;
             match tokio::time::timeout(budget, crate::bidi_transport::keep_msal_cache_key(bidi))
                 .await
@@ -955,16 +960,42 @@ impl Browser {
                     log::warn!("MSAL cache key not kept within the {budget:?} stop budget")
                 }
             }
-            let answer = self.inner.timeouts.stop;
-            match tokio::time::timeout(answer, crate::bidi_transport::quit(bidi)).await {
-                Ok(Ok(())) if self.wait_until_stopped().await => return,
-                Ok(Ok(())) => log::warn!("Firefox did not quit after browser.close"),
-                Ok(Err(error)) => log::warn!("browser.close failed: {error}"),
-                Err(_) => log::warn!("browser.close got no answer within {answer:?}"),
-            }
             let launcher = self.inner.launcher.clone();
             let port = self.inner.config.port;
-            let _ = tokio::task::spawn_blocking(move || launcher.terminate_listener(port)).await;
+            let pid = {
+                let launcher = launcher.clone();
+                tokio::task::spawn_blocking(move || launcher.browser_pid(port))
+                    .await
+                    .ok()
+                    .flatten()
+            };
+            let asked_at = std::time::Instant::now();
+            // NOTE: https://w3c.github.io/webdriver-bidi/#command-browser-close closes the
+            // connections in parallel with the answer, so a dropped connection still means a quit.
+            let asked =
+                match tokio::time::timeout(QUIT_ANSWER, crate::bidi_transport::quit(bidi)).await {
+                    Ok(Ok(())) => true,
+                    Ok(Err(BrowserError::SessionTaken(_) | BrowserError::NoBrowser(_))) => false,
+                    Ok(Err(error)) => {
+                        log::info!("browser.close: {error}");
+                        true
+                    }
+                    Err(_) => {
+                        log::warn!("browser.close got no answer within {QUIT_ANSWER:?}");
+                        true
+                    }
+                };
+            let term_at = if asked {
+                asked_at + QUIT_GRACE
+            } else {
+                asked_at
+            };
+            let give_up = asked_at + crate::process::EXIT_WAIT;
+            let _ = tokio::task::spawn_blocking(move || match pid {
+                Some(pid) => launcher.stop_pid(&pid, term_at, give_up),
+                None => launcher.terminate_listener(port),
+            })
+            .await;
         } else if let Some(info) = self.version().await {
             let budget = self.inner.timeouts.msal_key;
             if let Err(error) =
