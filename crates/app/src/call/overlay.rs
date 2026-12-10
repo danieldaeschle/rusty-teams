@@ -175,6 +175,9 @@ fn overlay_options(role: Role, rect: ScreenRect, scale: f32) -> WindowOptions {
         focus: false,
         show: true,
         kind: WindowKind::PopUp,
+        // Linux: asked for server decorations (GPUI's default), KWin puts a title bar on the
+        // popup. A fixed-size window gets no client frame either, so it stays bare.
+        window_decorations: Some(WindowDecorations::Client),
         is_movable: matches!(role, Role::Mini | Role::Gallery),
         is_resizable: false,
         is_minimizable: false,

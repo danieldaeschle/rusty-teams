@@ -38,6 +38,12 @@ pub fn window_options() -> WindowOptions {
             px((TITLE_BAR_HEIGHT - TRAFFIC_LIGHT_SIZE) / 2.),
         ));
     }
+    // GPUI asks for server decorations by default. GNOME has none and falls back to the
+    // client side, but KWin grants them and stacks its own title bar above ours.
+    #[cfg(target_os = "linux")]
+    {
+        options.window_decorations = Some(WindowDecorations::Client);
+    }
     options
 }
 
