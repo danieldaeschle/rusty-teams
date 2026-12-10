@@ -23,7 +23,7 @@ pub use broker_sso::broker_sso;
 pub use browser::{Browser, RendererState, Status, Timeouts, tenant_start_url};
 pub use config::{
     Config, ConfigInputs, DEFAULT_PORT, Engine, FIREFOX_PROFILE_NAME, PROFILE_NAME, Platform,
-    windows_path_to_wsl,
+    flatpak_profile_folders, windows_path_to_wsl,
 };
 pub use error::BrowserError;
 pub use launch::{
