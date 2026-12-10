@@ -324,8 +324,8 @@ fn clamp_auto_grow_vertical_scroll_offset(
 ) -> Pixels {
     if mode.is_auto_grow() {
         // Pixel snapping can leave the box a fraction of a pixel shorter than the rows it
-        // grew for. That is not content to scroll to: following the caret into it moved the
-        // text by a pixel on every key.
+        // grew for. That fraction is not content to scroll to; the caret follow would flip
+        // the offset on and off between key presses.
         if scroll_height - input_height < px(1.) {
             return px(0.);
         }
@@ -4948,10 +4948,15 @@ mod tests {
             clamp_auto_grow_vertical_scroll_offset(&mode, px(20.), px(340.), px(160.)),
             px(0.)
         );
-        // A box 0.4px short of its two rows has nothing to scroll.
+        // A box a fraction of a pixel short of its rows has nothing to scroll; a full pixel
+        // of overflow still scrolls.
         assert_eq!(
-            clamp_auto_grow_vertical_scroll_offset(&mode, px(-0.4), px(36.), px(35.6)),
+            clamp_auto_grow_vertical_scroll_offset(&mode, px(-0.4), px(54.), px(53.6)),
             px(0.)
+        );
+        assert_eq!(
+            clamp_auto_grow_vertical_scroll_offset(&mode, px(-1.), px(54.), px(53.)),
+            px(-1.)
         );
 
         let plain_text = LayoutMode::plain_text();
