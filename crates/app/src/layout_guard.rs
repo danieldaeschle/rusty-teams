@@ -3335,6 +3335,47 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn text_viewer_copies_everything_after_ctrl_a_ctrl_c(cx: &mut TestAppContext) {
+        let (handle, _state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual
+            .update(|window, cx| open_with_text_for_test(b"one\ntwo\nthree".to_vec(), window, cx));
+        visual.run_until_parked();
+        visual.simulate_keystrokes("ctrl-a ctrl-c");
+        let copied = visual.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("one\ntwo\nthree"));
+    }
+
+    /// The list reports rows without its top padding; a drag must still land mid-line.
+    #[gpui_kit::test]
+    fn text_viewer_drag_selects_from_mid_line(cx: &mut TestAppContext) {
+        let (handle, _state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let text = format!("{}\n{}", "a".repeat(60), "b".repeat(60));
+        let list =
+            visual.update(|window, cx| open_with_text_for_test(text.into_bytes(), window, cx));
+        visual.run_until_parked();
+        let viewport = list.viewport_bounds();
+        let row = |index: f32| {
+            gpui_kit::point(
+                viewport.left() + px(300.),
+                viewport.top() + px(8. + (index + 0.5) * app_ui_kit::render::CODE_ROW_HEIGHT),
+            )
+        };
+        visual.simulate_mouse_down(row(0.), MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(row(1.), MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(row(1.), MouseButton::Left, Default::default());
+        visual.simulate_keystrokes("ctrl-c");
+        let copied = visual
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        let (first, second) = copied.split_once('\n').expect("two lines copied");
+        assert!((1..60).contains(&first.len()), "copied {copied:?}");
+        assert!((1..60).contains(&second.len()), "copied {copied:?}");
+    }
+
+    #[gpui_kit::test]
     fn forward_selection_footer_checks_and_dialog_keep_their_insets(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
