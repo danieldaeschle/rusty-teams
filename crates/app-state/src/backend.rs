@@ -215,7 +215,7 @@ fn retry_after(state: &ConnectionState) -> Duration {
     }
 }
 
-fn live_start_refused(error: &chatsvc::Error) -> bool {
+pub(crate) fn live_start_refused(error: &chatsvc::Error) -> bool {
     matches!(error, chatsvc::Error::Session(inner) if inner.refresh_refused())
 }
 
