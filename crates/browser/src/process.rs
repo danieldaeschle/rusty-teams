@@ -124,22 +124,33 @@ fn profile_lock_pid(profile: &str) -> Option<u32> {
     target.to_str()?.rsplit('-').next()?.parse().ok()
 }
 
-/// Whether the browser listening on `port` is the Chromium that holds `profile`. `None` when
-/// nothing listens or that cannot be told: Firefox, Windows, WSL, or `ss`/`lsof` failed.
+/// Whether the browser listening on `port` runs `profile`. `None` when nothing listens or that
+/// cannot be told: a Firefox profile against any listener but a Chromium (a Firefox lock holds no
+/// pid), Windows, WSL, or `ss`/`lsof` failed.
 pub(crate) fn listener_runs_profile(
     platform: Platform,
     port: u16,
     engine: Engine,
     profile: &str,
 ) -> Option<bool> {
-    if engine != Engine::Chromium {
-        return None;
+    let pid = match localhost_listener(platform, port).ok()? {
+        Listener::Nobody => return None,
+        Listener::Hidden => return Some(false),
+        Listener::Pid(pid) => pid,
+    };
+    match engine {
+        Engine::Chromium => Some(profile_lock_pid(profile) == Some(pid)),
+        Engine::Firefox => {
+            firefox_runs_profile(&process_image_name(platform, &pid.to_string()).ok()?)
+        }
     }
-    match localhost_listener(platform, port).ok()? {
-        Listener::Nobody => None,
-        Listener::Hidden => Some(false),
-        Listener::Pid(pid) => Some(profile_lock_pid(profile) == Some(pid)),
-    }
+}
+
+/// A Chromium on the port (the user's Chrome with remote debugging on) never runs the app's
+/// Firefox profile. Any other listener cannot be told apart: Firefox's main process does not
+/// always carry a Firefox name (Linux may show `GeckoMain`).
+fn firefox_runs_profile(listener_image: &str) -> Option<bool> {
+    is_chrome_image(listener_image).then_some(false)
 }
 
 /// Lowercased basename: macOS `ps -o comm=` may return a full path.
@@ -298,6 +309,20 @@ mod tests {
         assert!(is_firefox_image("librewolf"));
         assert!(!is_firefox_image("/usr/bin/chromium"));
         assert!(!is_firefox_image(""));
+    }
+
+    #[test]
+    fn a_chrome_on_the_port_never_runs_the_firefox_profile() {
+        assert_eq!(
+            firefox_runs_profile("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Some(false)
+        );
+        assert_eq!(firefox_runs_profile("chrome"), Some(false));
+        assert_eq!(
+            firefox_runs_profile("/Applications/Zen.app/Contents/MacOS/zen"),
+            None
+        );
+        assert_eq!(firefox_runs_profile("GeckoMain"), None);
     }
 
     #[cfg(unix)]

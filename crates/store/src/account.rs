@@ -204,9 +204,13 @@ pub fn scoped_for<'a>(base: &'a str, account: Option<&str>) -> Cow<'a, str> {
 
 /// Stable across runs and builds, so a restarted instance finds the browser it left running.
 /// An account never gets `base`, the port of the default account.
+/// The default account tries `base` first, then the ports just below it, so another program on
+/// `base` (a browser with remote debugging on) does not block sign-in. Accounts only use ports above.
 fn ports_for(base: u16, account: Option<&str>) -> Vec<u16> {
     let Some(name) = account else {
-        return vec![base];
+        return (0..PORT_PROBES as u16)
+            .filter_map(|offset| base.checked_sub(offset))
+            .collect();
     };
     let room = u32::from(u16::MAX - base).saturating_sub(PORT_PROBES - 1);
     let first = u32::from(base) + 1 + fnv1a(name.as_bytes()) % PORT_SPAN.min(room).max(1);
@@ -228,7 +232,12 @@ mod tests {
     #[test]
     fn without_an_account_names_and_ports_stay_the_default() {
         assert_eq!(scoped_for("rusty-teams", None), "rusty-teams");
-        assert_eq!(ports_for(9222, None), [9222]);
+        assert_eq!(ports_for(9222, None)[0], 9222);
+        assert_eq!(
+            ports_for(9222, None),
+            [9222, 9221, 9220, 9219, 9218, 9217, 9216, 9215]
+        );
+        assert_eq!(ports_for(3, None), [3, 2, 1, 0]);
     }
 
     #[test]
