@@ -12,6 +12,7 @@ use super::image_memory::bounded;
 use super::image_viewer::{
     BACKDROP, HEADER_HEIGHT, SIDE_PADDING, control_button, header_left_padding, sender_heading,
 };
+use super::shortcuts::ToggleCallFullscreen;
 use super::widgets::symbol;
 use crate::app_state::AppState;
 use crate::image_view_gallery::VideoClipRequest;
@@ -131,6 +132,10 @@ impl VideoViewer {
         self.focus_handle.clone()
     }
 
+    pub fn disarm_fullscreen(&mut self) {
+        self.entered_fullscreen = false;
+    }
+
     fn apply(&mut self, update: PlayerUpdate, window: &mut Window, cx: &mut Context<Self>) {
         self.snapshot = update.snapshot;
         if let Some(image) = update.frame.and_then(render_image)
@@ -172,12 +177,25 @@ impl VideoViewer {
         window.toggle_fullscreen();
     }
 
+    fn can_scrub(&self) -> bool {
+        self.controls_active()
+            && self.snapshot.duration_secs.is_finite()
+            && self.snapshot.duration_secs > 0.
+    }
+
     fn scrub_to(&mut self, pointer_x: Pixels, cx: &mut Context<Self>) {
+        if !self.can_scrub() {
+            return;
+        }
         let track = self.track.get();
+        let width = f32::from(track.size.width);
+        if width <= 0. {
+            return;
+        }
         let seconds = scrub_position(
             f32::from(pointer_x),
             f32::from(track.left()),
-            f32::from(track.size.width),
+            width,
             self.snapshot.duration_secs,
         );
         self.scrub_secs = Some(seconds);
@@ -192,13 +210,14 @@ impl VideoViewer {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => cx.emit(VideoViewerEvent::Close),
-            "space" => self.toggle_play(),
-            "m" => self.toggle_mute(),
-            "left" => self.send(PlayerCommand::SeekRelative(-SEEK_STEP_SECS)),
-            "right" => self.send(PlayerCommand::SeekRelative(SEEK_STEP_SECS)),
-            "f11" => self.toggle_fullscreen(window),
+        let unmodified = !event.keystroke.modifiers.modified();
+        match (event.keystroke.key.as_str(), unmodified, event.is_held) {
+            ("escape", true, false) => cx.emit(VideoViewerEvent::Close),
+            ("space", true, false) => self.toggle_play(),
+            ("m", true, false) => self.toggle_mute(),
+            ("left", true, _) => self.send(PlayerCommand::SeekRelative(-SEEK_STEP_SECS)),
+            ("right", true, _) => self.send(PlayerCommand::SeekRelative(SEEK_STEP_SECS)),
+            ("f11", true, false) => self.toggle_fullscreen(window),
             _ => {}
         }
         cx.stop_propagation();
@@ -503,7 +522,7 @@ impl VideoViewer {
                             .text_color(white().opacity(0.8))
                             .child(timecode),
                     )
-                    .child(self.seek_bar(active, cx))
+                    .child(self.seek_bar(self.can_scrub(), cx))
                     .child(control_button(
                         "video-viewer-mute",
                         mute_glyph,
@@ -533,10 +552,17 @@ impl Render for VideoViewer {
             .bg(rgba(BACKDROP))
             .window_corners(window, cx)
             .occlude()
+            .on_action(cx.listener(|this, _: &ToggleCallFullscreen, window, _| {
+                this.toggle_fullscreen(window);
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if this.scrub_secs.is_some() && event.dragging() {
-                    this.scrub_to(event.position.x, cx);
+                if this.scrub_secs.is_some() {
+                    if event.dragging() {
+                        this.scrub_to(event.position.x, cx);
+                    } else {
+                        this.end_scrub(cx);
+                    }
                 }
             }))
             .on_mouse_up(

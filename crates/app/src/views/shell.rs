@@ -58,13 +58,6 @@ use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
 
-/// Whether the main window may close now: not when it went into the tray natively (Windows) or a
-/// quit confirmation took over. On Linux and macOS a close into the tray is a real close.
-fn main_window_may_close(notifications: &Entity<NotificationCenter>, cx: &mut App) -> bool {
-    let hidden = notifications.update(cx, |notifications, cx| notifications.intercept_close(cx));
-    !hidden && !quit_instead_of_close(cx)
-}
-
 /// Closing the main window quits the app unless it goes to the tray. During a call
 /// that quit asks first: the window stays and the quit question takes over.
 fn quit_instead_of_close(cx: &mut App) -> bool {
@@ -495,8 +488,12 @@ impl AppShell {
                     .update(cx, |state, cx| state.release_push_to_talk(cx));
             }
         });
-        let closing = notifications.clone();
-        window.on_window_should_close(cx, move |_, cx| main_window_may_close(&closing, cx));
+        let shell_for_close = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            shell_for_close
+                .update(cx, |shell, cx| shell.may_close(window, cx))
+                .unwrap_or(true)
+        });
         // Cold start (ADR 0031): no account context and no existing Work browser profile yet,
         // so ask for an email before any browser/backend starts.
         let email_prompt = state
@@ -966,6 +963,9 @@ impl AppShell {
             return;
         };
         self.switcher = None;
+        if let Some(previous) = &self.lightbox {
+            previous.disarm_fullscreen(cx);
+        }
         self.lightbox = Some(Lightbox::open(
             self.state.clone(),
             request,
@@ -987,6 +987,19 @@ impl AppShell {
                 }
             }
         });
+    }
+
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let hidden = self
+            .notifications
+            .update(cx, |notifications, cx| notifications.intercept_close(cx));
+        if hidden {
+            if self.lightbox.as_ref().is_some_and(Lightbox::is_video) {
+                self.close_lightbox(window, cx);
+            }
+            return false;
+        }
+        !quit_instead_of_close(cx)
     }
 
     fn close_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1268,7 +1281,7 @@ impl Render for AppShell {
             .flatten(),
             cx.listener(|this, _, window, cx| this.toggle_switcher("", window, cx)),
             cx.listener(|this, _, window, cx| {
-                if main_window_may_close(&this.notifications, cx) {
+                if this.may_close(window, cx) {
                     window.remove_window();
                 }
             }),
@@ -1282,7 +1295,7 @@ impl Render for AppShell {
         #[cfg(target_os = "macos")]
         let shell = shell.on_action(cx.listener(
             |this, _: &crate::app_menu::CloseWindow, window, cx| {
-                if main_window_may_close(&this.notifications, cx) {
+                if this.may_close(window, cx) {
                     window.remove_window();
                 }
             },

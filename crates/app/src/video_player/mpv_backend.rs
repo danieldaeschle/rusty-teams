@@ -279,10 +279,10 @@ impl Observed {
     fn phase(&self) -> PlaybackPhase {
         if let Some(error) = &self.error {
             PlaybackPhase::Error(format!("Could not play the video: {error}"))
-        } else if !self.rendered {
-            PlaybackPhase::Loading
         } else if self.eof_reached {
             PlaybackPhase::Ended
+        } else if !self.rendered && self.position <= 0.5 {
+            PlaybackPhase::Loading
         } else if self.paused {
             PlaybackPhase::Paused
         } else {
@@ -339,7 +339,8 @@ impl Player {
     fn run(&mut self, control: &Control, latest: &Latest) {
         let mut published = None;
         loop {
-            for command in control.wait() {
+            let commands = coalesce_commands(control.wait());
+            for command in commands {
                 if command == PlayerCommand::Shutdown {
                     return;
                 }
@@ -406,8 +407,12 @@ impl Player {
         }
         // Asked now, not taken from the observed copy: that one can lag a
         // resize by an event, which would squash this frame.
-        let width = u32::try_from(self.client.get_int(c"dwidth")?).ok()?;
-        let height = u32::try_from(self.client.get_int(c"dheight")?).ok()?;
+        let width = u32::try_from(self.client.get_int(c"dwidth")?)
+            .ok()
+            .filter(|side| *side > 0)?;
+        let height = u32::try_from(self.client.get_int(c"dheight")?)
+            .ok()
+            .filter(|side| *side > 0)?;
         let size = (width, height);
         let (width, height) = render_dimensions(size, MAX_FRAME_EDGE);
         match self.client.render(width, height, &mut self.scratch) {
@@ -425,6 +430,21 @@ impl Player {
             }
         }
     }
+}
+
+/// Drops earlier `SeekAbsolute` commands in a batch when a newer one follows,
+/// so fast scrubbing does not queue redundant synchronous seeks.
+fn coalesce_commands(commands: Vec<PlayerCommand>) -> Vec<PlayerCommand> {
+    let mut kept = Vec::with_capacity(commands.len());
+    for command in commands {
+        if matches!(command, PlayerCommand::SeekAbsolute(_))
+            && matches!(kept.last(), Some(PlayerCommand::SeekAbsolute(_)))
+        {
+            kept.pop();
+        }
+        kept.push(command);
+    }
+    kept
 }
 
 #[cfg(unix)]
@@ -551,6 +571,37 @@ mod tests {
         assert_eq!(
             control.wait(),
             vec![PlayerCommand::ToggleMute, PlayerCommand::Shutdown]
+        );
+    }
+
+    #[test]
+    fn audio_only_and_eof_clips_do_not_stay_stuck_loading() {
+        let mut playing = observed(&[(Property::TimePos, Value::Double(1.0))]);
+        playing.rendered = false;
+        assert_eq!(playing.phase(), PlaybackPhase::Playing);
+
+        let mut ended = observed(&[(Property::EofReached, Value::Flag(true))]);
+        ended.rendered = false;
+        assert_eq!(ended.phase(), PlaybackPhase::Ended);
+    }
+
+    #[test]
+    fn consecutive_seeks_coalesce_to_the_last_one() {
+        let commands = vec![
+            PlayerCommand::SeekAbsolute(1.0),
+            PlayerCommand::SeekAbsolute(2.0),
+            PlayerCommand::SeekAbsolute(3.5),
+            PlayerCommand::ToggleMute,
+            PlayerCommand::SeekAbsolute(4.0),
+            PlayerCommand::SeekAbsolute(5.0),
+        ];
+        assert_eq!(
+            coalesce_commands(commands),
+            vec![
+                PlayerCommand::SeekAbsolute(3.5),
+                PlayerCommand::ToggleMute,
+                PlayerCommand::SeekAbsolute(5.0),
+            ]
         );
     }
 }

@@ -63,6 +63,9 @@ impl ImageViewerHost {
         if self.lightbox.is_none() {
             self.focus_before = window.focused(cx);
         }
+        if let Some(previous) = &self.lightbox {
+            previous.disarm_fullscreen(cx);
+        }
         self.lightbox = Some(Lightbox::open(
             self.app.clone(),
             request,

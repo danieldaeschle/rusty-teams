@@ -1,6 +1,6 @@
-use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_double, c_int, c_ulong, c_void};
 use std::ptr::{NonNull, null_mut};
-use std::sync::OnceLock;
+use std::sync::{Once, OnceLock};
 
 use libloading::Library;
 
@@ -12,9 +12,12 @@ const LIBRARY_NAMES: &[&str] = &[
     "/usr/local/lib/libmpv.2.dylib",
 ];
 #[cfg(windows)]
-const LIBRARY_NAMES: &[&str] = &["libmpv-2.dll", "mpv-2.dll", "mpv-1.dll"];
+const LIBRARY_NAMES: &[&str] = &["libmpv-2.dll", "mpv-2.dll"];
 #[cfg(not(any(target_os = "macos", windows)))]
-const LIBRARY_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so.1", "libmpv.so"];
+const LIBRARY_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so"];
+
+/// mpv 0.36 (API 2.1): has the software render API and `current-tracks/video/demux-rotation`.
+const MIN_API_VERSION: c_ulong = (2 << 16) | 1;
 
 // Values from mpv's client.h and render.h, which are a stable ABI.
 const FORMAT_FLAG: c_int = 3;
@@ -108,17 +111,29 @@ struct Api {
 }
 
 impl Api {
-    fn open(name: &str) -> Result<Self, libloading::Error> {
+    fn open(name: &str) -> Result<Self, String> {
         // SAFETY: loading libmpv runs its library initializers, which have no
         // preconditions. The library lives in `_library` as long as the
         // function pointers copied out of it below.
-        let library = unsafe { Library::new(name)? };
+        let library = unsafe { open_library(name) }.map_err(|error| error.to_string())?;
         macro_rules! symbol {
             ($name:literal) => {
                 // SAFETY: the field each symbol is stored in spells out the C
                 // prototype from mpv's client.h or render.h.
-                *unsafe { library.get(concat!($name, "\0").as_bytes())? }
+                *unsafe { library.get(concat!($name, "\0").as_bytes()) }
+                    .map_err(|error| error.to_string())?
             };
+        }
+        let client_api_version: unsafe extern "C" fn() -> c_ulong =
+            symbol!("mpv_client_api_version");
+        // SAFETY: mpv_client_api_version has no preconditions.
+        let version = unsafe { client_api_version() };
+        if version < MIN_API_VERSION {
+            return Err(format!(
+                "API version {}.{} is older than 2.1",
+                version >> 16,
+                version & 0xffff
+            ));
         }
         Ok(Self {
             create: symbol!("mpv_create"),
@@ -217,10 +232,9 @@ pub(super) struct Client {
     api: &'static Api,
     handle: NonNull<RawHandle>,
     render: Option<NonNull<RawRenderContext>>,
-    /// Read by the registered callbacks; dropped only after the player is gone.
-    /// Boxed so each callback's pointer stays put when the `Vec` grows.
-    #[allow(clippy::vec_box)]
-    wakers: Vec<Box<Waker>>,
+    /// Raw pointers so libmpv's callbacks keep valid provenance until `Drop`
+    /// reclaims them after `mpv_terminate_destroy`.
+    wakers: Vec<*mut Waker>,
 }
 
 // SAFETY: a libmpv handle may be used from any thread. `Client` is moved to
@@ -292,10 +306,9 @@ impl Client {
     }
 
     fn keep(&mut self, waker: Waker) -> *mut c_void {
-        let waker = Box::new(waker);
-        let data = (&*waker as *const Waker).cast_mut().cast();
-        self.wakers.push(waker);
-        data
+        let raw = Box::into_raw(Box::new(waker));
+        self.wakers.push(raw);
+        raw.cast()
     }
 
     pub(super) fn observe(&self, id: u64, name: &CStr, format: Format) -> Result<(), String> {
@@ -453,9 +466,30 @@ impl Drop for Client {
             unsafe { (self.api.render_context_free)(render.as_ptr()) };
         }
         // SAFETY: the handle is live and destroyed exactly once. No callback
-        // runs after this returns, so `self.wakers` may drop afterwards.
+        // runs after this returns, so `self.wakers` may be reclaimed below.
         unsafe { (self.api.terminate_destroy)(self.raw()) };
+        for waker in self.wakers.drain(..) {
+            // SAFETY: every entry came from `Box::into_raw` in `keep`, and no
+            // libmpv callback can touch it after `terminate_destroy`.
+            unsafe { drop(Box::from_raw(waker)) };
+        }
     }
+}
+
+#[cfg(windows)]
+unsafe fn open_library(name: &str) -> Result<Library, libloading::Error> {
+    const LOAD_LIBRARY_SEARCH_APPLICATION_DIR: u32 = 0x0000_0200;
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+    let flags = LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+    // SAFETY: caller upholds Library::load_with_flags preconditions; flags
+    // exclude the current working directory from the Windows search order.
+    unsafe { libloading::os::windows::Library::load_with_flags(name, flags) }.map(Library::from)
+}
+
+#[cfg(not(windows))]
+unsafe fn open_library(name: &str) -> Result<Library, libloading::Error> {
+    // SAFETY: caller upholds Library::new preconditions.
+    unsafe { Library::new(name) }
 }
 
 unsafe extern "C" fn wake(data: *mut c_void) {
@@ -466,20 +500,24 @@ unsafe extern "C" fn wake(data: *mut c_void) {
 }
 
 /// libmpv refuses to start unless numbers are formatted the C way, e.g. in
-/// a German locale that writes 1,5.
+/// a German locale that writes 1,5. Called once on the main thread at startup
+/// before worker threads spawn; `Once` also serializes tests.
 #[cfg(unix)]
-fn use_c_numeric_locale() {
-    // SAFETY: a null locale only queries the current one; the result is
-    // copied before any other setlocale call.
-    let current = unsafe {
-        let current = libc::setlocale(libc::LC_NUMERIC, std::ptr::null());
-        (!current.is_null()).then(|| CStr::from_ptr(current).to_owned())
-    };
-    if current.as_deref() != Some(c"C") {
-        // SAFETY: "C" is a valid, NUL-terminated locale name.
-        unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()) };
-    }
+pub(super) fn use_c_numeric_locale() {
+    static LOCALE: Once = Once::new();
+    LOCALE.call_once(|| {
+        // SAFETY: a null locale only queries the current one; the result is
+        // copied before any other setlocale call.
+        let current = unsafe {
+            let current = libc::setlocale(libc::LC_NUMERIC, std::ptr::null());
+            (!current.is_null()).then(|| CStr::from_ptr(current).to_owned())
+        };
+        if current.as_deref() != Some(c"C") {
+            // SAFETY: "C" is a valid, NUL-terminated locale name.
+            unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()) };
+        }
+    });
 }
 
 #[cfg(not(unix))]
-fn use_c_numeric_locale() {}
+pub(super) fn use_c_numeric_locale() {}

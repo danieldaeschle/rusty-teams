@@ -257,6 +257,7 @@ fn open_store(path: &std::path::Path) -> Store {
 }
 
 fn main() {
+    video_player::prepare_locale();
     let arguments = match parse_arguments(std::env::args().skip(1)) {
         Ok(arguments) => arguments,
         Err(error) => {

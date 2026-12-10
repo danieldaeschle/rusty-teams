@@ -326,6 +326,7 @@ pub struct ConversationView {
     find_panel: Option<Entity<FindPanel>>,
     find_subscription: Option<Subscription>,
     group_name: GroupNameSlot,
+    clip_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -630,8 +631,19 @@ impl ConversationView {
                 async move { engine.fetch_image(&clip).await },
             ))
         };
-        let (message_key, image) = (message_key.to_owned(), image.clone());
-        cx.spawn(async move |this, cx| {
+        let mut request = self.current.as_ref().and_then(|current| {
+            video_clip_request(
+                &self.rows.borrow(),
+                message_key,
+                image,
+                PathBuf::new(),
+                selection_title(&self.app.read(cx).sidebar, &current.selection),
+                Local::now().date_naive(),
+                app_base::format::Zone::Local,
+            )
+        });
+        let window = self.window_id;
+        self.clip_task = Some(cx.spawn(async move |this, cx| {
             let path = match (cached, download) {
                 (Some(path), _) => path,
                 (None, Some(download)) => match download.await {
@@ -655,42 +667,19 @@ impl ConversationView {
                 .spawn(async { video_player::available() })
                 .await;
             this.update(cx, |this, cx| {
-                if in_app {
-                    this.open_video_viewer(&message_key, &image, path, cx);
+                this.clip_task = None;
+                if in_app && let Some(request) = request.as_mut() {
+                    request.path = path;
+                    let request = request.clone();
+                    this.app.update(cx, |state, cx| {
+                        state.request_video_viewer(window, request, cx)
+                    });
                 } else {
                     cx.open_with_system(&path);
                 }
             })
             .ok();
-        })
-        .detach();
-    }
-
-    fn open_video_viewer(
-        &mut self,
-        message_key: &str,
-        image: &ImageRef,
-        path: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(current) = self.current.as_ref() else {
-            return;
-        };
-        let Some(request) = video_clip_request(
-            &self.rows.borrow(),
-            message_key,
-            image,
-            path,
-            selection_title(&self.app.read(cx).sidebar, &current.selection),
-            Local::now().date_naive(),
-            app_base::format::Zone::Local,
-        ) else {
-            return;
-        };
-        let window = self.window_id;
-        self.app.update(cx, |state, cx| {
-            state.request_video_viewer(window, request, cx)
-        });
+        }));
     }
 
     fn activate_file(
@@ -879,7 +868,6 @@ impl ConversationView {
             }
         });
         let mut view = ConversationView {
-            group_name: GroupNameSlot::default(),
             app,
             pinned: pinned.is_some(),
             popped_out: false,
@@ -960,6 +948,8 @@ impl ConversationView {
             appear_tracker: appear_tracker::AppearTracker::default(),
             find_panel: None,
             find_subscription: None,
+            group_name: GroupNameSlot::default(),
+            clip_task: None,
             _subscriptions: subscriptions,
         };
         if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {

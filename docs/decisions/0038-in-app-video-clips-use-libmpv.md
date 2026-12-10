@@ -17,7 +17,7 @@ Options were:
 
 ## Decision
 
-- Chat clips play in a modal viewer that matches the image viewer. libmpv is loaded at runtime with `libloading` (`libmpv.so.2` on Linux, `libmpv.2.dylib` on macOS, `libmpv-2.dll` on Windows). It is not a build or link dependency.
+- Chat clips play in a modal viewer that matches the image viewer. libmpv is loaded at runtime with `libloading` (`libmpv.so.2` on Linux, `libmpv.2.dylib` on macOS, `libmpv-2.dll` on Windows) and gated on API version 2.1 (mpv 0.36+). It is not a build or link dependency.
 - libmpv's software render API decodes frames into BGRA buffers on a worker thread. Each frame is shown as a GPUI `RenderImage`. libmpv does decoding, audio and A/V sync, and seeking.
 - Rotation is turned off in libmpv (`video-rotate=no`) and applied as a `transpose` filter from the track's rotation metadata. libmpv 0.41 leaves rotation to the render backend, and the software renderer cannot rotate, so a portrait phone clip aborts the whole process.
 - Font providers for OSD and subtitles are turned off (`osd-font-provider=none`, `sub-font-provider=none`, `sid=no`, `sub-auto=no`, `config=no`, `load-scripts=no`), so `libass` never stalls frame rendering scanning fonts or user config.

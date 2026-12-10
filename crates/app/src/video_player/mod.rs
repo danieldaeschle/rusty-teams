@@ -44,6 +44,12 @@ pub enum PlayerCommand {
     Shutdown,
 }
 
+/// Ensures `LC_NUMERIC` is `"C"` on Unix before worker threads start, as
+/// required by libmpv.
+pub fn prepare_locale() {
+    mpv_ffi::use_c_numeric_locale();
+}
+
 /// Whether libmpv can be loaded. The first call loads it, so call this off
 /// the UI thread.
 pub fn available() -> bool {
