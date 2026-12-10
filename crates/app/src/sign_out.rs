@@ -287,7 +287,8 @@ fn remove_caldav_passwords(targets: &[PathBuf]) {
 }
 
 /// The managed sign-in browser profiles of both contexts (Chromium and Firefox), their mode
-/// files and the MCAS marker of the old tenant.
+/// files and the MCAS marker of the old tenant. A Flatpak browser's profiles are in its own
+/// data folder; every known one is cleared, since the user may have switched browsers.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles() -> Vec<PathBuf> {
     let Some(config) =
@@ -298,11 +299,14 @@ fn browser_profiles() -> Vec<PathBuf> {
     let Some(parent) = config.mode_file.parent() else {
         return Vec::new();
     };
-    profile_paths(parent)
+    let flatpak_folders = directories::BaseDirs::new()
+        .map(|base| browser::flatpak_profile_folders(base.home_dir()))
+        .unwrap_or_default();
+    profile_paths(parent, &flatpak_folders)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn profile_paths(parent: &Path) -> Vec<PathBuf> {
+fn profile_paths(parent: &Path, flatpak_folders: &[PathBuf]) -> Vec<PathBuf> {
     use app_base::account_context::TeamsContext;
     [
         TeamsContext::Work.chrome_profile_name(),
@@ -313,11 +317,13 @@ fn profile_paths(parent: &Path) -> Vec<PathBuf> {
     .into_iter()
     .map(|name| store::account::scoped(name).into_owned())
     .flat_map(|name| {
-        [
+        let mut paths = vec![
             parent.join(&name),
             parent.join(format!("{name}.mode")),
             parent.join(format!("{name}.mcas")),
-        ]
+        ];
+        paths.extend(flatpak_folders.iter().map(|folder| folder.join(&name)));
+        paths
     })
     .collect()
 }
@@ -462,7 +468,7 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn both_contexts_go_with_their_browser_profiles_and_mode_and_tenant_files() {
-        let names: Vec<String> = super::profile_paths(std::path::Path::new("/data"))
+        let names: Vec<String> = super::profile_paths(std::path::Path::new("/data"), &[])
             .iter()
             .map(|path| path.display().to_string())
             .collect();
@@ -480,6 +486,29 @@ mod tests {
             ]);
         }
         assert_eq!(names, expected);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn flatpak_browser_profiles_go_too() {
+        let folders = browser::flatpak_profile_folders(std::path::Path::new("/home/joe"));
+        let paths = super::profile_paths(std::path::Path::new("/data"), &folders);
+        for profile in [
+            "/home/joe/.var/app/org.chromium.Chromium/data/rusty-teams-chrome",
+            "/home/joe/.var/app/org.mozilla.firefox/data/rusty-teams-firefox",
+            "/home/joe/.var/app/org.mozilla.firefox/data/rusty-teams-firefox-personal",
+        ] {
+            assert!(
+                paths.contains(&std::path::PathBuf::from(profile)),
+                "{profile} is not removed"
+            );
+        }
+        assert!(
+            !paths
+                .iter()
+                .any(|path| path.starts_with("/home/joe/.var") && path.extension().is_some()),
+            "mode and MCAS files stay next to the host profiles"
+        );
     }
 
     #[test]
