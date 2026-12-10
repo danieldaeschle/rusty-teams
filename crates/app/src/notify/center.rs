@@ -2,16 +2,14 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local, Offset, Utc};
+use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
 use store::Sidebar;
 use teams_core::{ForcedAvailability, ForcedKind};
 
 use super::badge::{Badge, badge_for};
 #[cfg(target_os = "linux")]
-use super::desktop_payload::{
-    self, DesktopKey, DesktopPayload, MeetingLabels, MessageLabels, RingLabels, action,
-};
+use super::desktop_payload::{self, DesktopKey, DesktopPayload, MessageLabels, action};
 use super::incoming::IncomingTracker;
 use super::layout::{self, MEETING_HEIGHT, Slot, ring_height};
 use super::meeting_view::MeetingToastView;
@@ -1326,24 +1324,6 @@ impl NotificationCenter {
     }
 
     #[cfg(target_os = "linux")]
-    fn ring_labels() -> RingLabels {
-        RingLabels {
-            decline: crate::i18n::tr("notify.decline"),
-            accept: crate::i18n::tr("notify.accept"),
-            audio: crate::i18n::tr("notify.audio"),
-            video: crate::i18n::tr("notify.video"),
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn meeting_labels() -> MeetingLabels {
-        MeetingLabels {
-            join: crate::i18n::tr("notify.join"),
-            snooze: crate::i18n::tr("notify.snooze"),
-        }
-    }
-
-    #[cfg(target_os = "linux")]
     fn to_bus(payload: DesktopPayload, image: Option<NotificationImage>) -> BusNotification {
         BusNotification {
             logical_key: payload.key.replace_token(),
@@ -1407,43 +1387,15 @@ impl NotificationCenter {
         }
         let preview_on = shows_preview(&self.settings);
         let message_labels = Self::message_labels();
-        let ring_labels = Self::ring_labels();
-        let meeting_labels = Self::meeting_labels();
         let mut visible = Vec::new();
         let mut visible_logical = HashSet::new();
         let mut used_avatars = HashSet::new();
         let message_toasts: Vec<_> = self.stack.visible().to_vec();
-        let (ring_payloads, meeting_payloads) = {
-            let state = self.app.read(cx);
-            let rings: Vec<_> = state
-                .rings
-                .ringing()
-                .map(|entry| {
-                    (
-                        desktop_payload::ring_payload(
-                            entry.ring.ring_id,
-                            entry.caller_name(),
-                            entry.subtitle(),
-                            entry.ring.video,
-                            &ring_labels,
-                        ),
-                        entry.caller_user_id(),
-                    )
-                })
-                .collect();
-            let now = Utc::now();
-            let offset = Local::now().offset().fix();
-            let meetings: Vec<_> = state
-                .meeting_toasts
-                .entries()
-                .iter()
-                .map(|toast| {
-                    let body = crate::call::meeting_subtitle(toast, now, offset);
-                    desktop_payload::meeting_payload(toast, &body, &meeting_labels)
-                })
-                .collect();
-            (rings, meetings)
-        };
+        // Ring and meeting cards are the single alert on Linux. Publishing the same
+        // events as desktop notifications produced two alerts: a shell banner and a
+        // floating card. This keeps the persistent card used by GNOME and Hyprland
+        // (#104) while messages continue to use desktop notifications.
+        let (ring_payloads, meeting_payloads) = (Vec::new(), Vec::new());
         if !message_toasts.is_empty() || !self.desktop_history.is_empty() {
             let state = self.app.read(cx);
             let unread = unread_conversation_ids(&state.sidebar);
