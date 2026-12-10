@@ -1052,6 +1052,21 @@ fn only_a_bottom_margin_of_a_paragraph_followed_by_content_adds_a_blank_line() {
             "a\nb",
         ),
         (
+            "later auto override",
+            "<p style=\"margin: 0px 0px 16px; margin-bottom: auto\"><b>a</b></p><p>b</p>",
+            "a\nb",
+        ),
+        (
+            "later unknown unit override",
+            "<p style=\"margin: 0px 0px 16px; margin-bottom: 0cm\"><b>a</b></p><p>b</p>",
+            "a\nb",
+        ),
+        (
+            "multibyte utf-8 style value",
+            "<p class=\"MsoNormal\" style=\"margin-bottom: 微软雅黑; font-family: 微软雅黑\"><span style='font-family:\"ＭＳ 明朝\"'><b>テキスト</b></span></p><div style=\"font-family: 游ゴシック\">文字</div>",
+            "テキスト\n文字",
+        ),
+        (
             "followed by empty nbsp paragraph",
             "<p style=\"margin-bottom:16px\"><b>a</b></p><p>&nbsp;</p><p>b</p>",
             "a\n\nb",
@@ -1447,4 +1462,70 @@ fn structured_paste_keeps_paragraph_gaps_numbered_continuations_and_quoted_lists
         )
     );
     assert_round_trip(&draft);
+}
+
+#[test]
+fn backspace_or_enter_outdent_keeps_continuations_attached_and_shift_enter_breaks_empty_item() {
+    let mut draft = Draft::from_lines(&[
+        draft_line(LineKind::Numbered(0), "a"),
+        draft_line(LineKind::Numbered(1), "b"),
+        draft_line(
+            LineKind::ListContinuation {
+                ordered: true,
+                depth: 1,
+                quoted: false,
+            },
+            "more",
+        ),
+        draft_line(LineKind::Numbered(0), "c"),
+    ]);
+    let after_marker = draft.content_range(1).start;
+    draft.backspace_at_start(after_marker).unwrap();
+    assert_eq!(draft.text(), "1. a\n2. b\nmore\n3. c");
+    assert_eq!(
+        draft.lines(),
+        [
+            LineKind::Numbered(0),
+            LineKind::Numbered(0),
+            NUMBERED_CONTINUATION,
+            LineKind::Numbered(0),
+        ]
+    );
+
+    let mut empty_item = Draft::from_lines(&[
+        draft_line(LineKind::Numbered(0), "a"),
+        draft_line(LineKind::Numbered(1), ""),
+        draft_line(
+            LineKind::ListContinuation {
+                ordered: true,
+                depth: 1,
+                quoted: false,
+            },
+            "more",
+        ),
+        draft_line(LineKind::Numbered(0), "c"),
+    ]);
+    let at_empty = empty_item.content_range(1).start;
+    enter(&mut empty_item, at_empty, false).unwrap();
+    assert_eq!(empty_item.text(), "1. a\n2. \nmore\n3. c");
+    assert_eq!(empty_item.lines()[2], NUMBERED_CONTINUATION);
+
+    let mut shift_empty = typed_draft("1. ");
+    let end = shift_empty.text().len();
+    enter(&mut shift_empty, end, true).unwrap();
+    assert_eq!(
+        shift_empty.lines(),
+        [LineKind::Numbered(0), NUMBERED_CONTINUATION]
+    );
+}
+
+#[test]
+fn indented_list_continuation_closes_nested_children_by_raw_depth() {
+    let mut draft = pasted("<ul><li>parent<ul><li>child</li></ul>after</li></ul>");
+    let end = draft.text().len();
+    assert!(draft.indent(0..end, false));
+    assert_eq!(
+        draft.to_html(),
+        "<ul><li>parent<ul><li>child</li></ul>after</li></ul>"
+    );
 }

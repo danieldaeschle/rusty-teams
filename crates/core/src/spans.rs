@@ -147,11 +147,14 @@ fn space_paragraphs(fragment: &mut Html) {
 
 fn spaced_paragraph(element: ElementRef<'_>) -> bool {
     let value = element.value();
+    if value.name() != "p" || is_blank(element) {
+        return false;
+    }
     let spacing = value
         .attr("style")
         .and_then(bottom_margin)
         .is_some_and(|pixels| pixels >= PARAGRAPH_SPACING_PIXELS);
-    if value.name() != "p" || !spacing || is_blank(element) {
+    if !spacing {
         return false;
     }
     let next = element.next_siblings().find(|node| match node.value() {
@@ -183,21 +186,36 @@ fn bottom_margin(style: &str) -> Option<f32> {
         .split(';')
         .filter_map(|declaration| declaration.split_once(':'))
         .fold(None, |bottom, (name, value)| {
+            let name = name.trim().to_ascii_lowercase();
+            if !matches!(
+                name.as_str(),
+                "margin" | "margin-bottom" | "margin-block" | "margin-block-end"
+            ) {
+                return bottom;
+            }
             let value = value.trim();
             let value = value
                 .len()
                 .checked_sub("!important".len())
-                .filter(|&cut| value[cut..].eq_ignore_ascii_case("!important"))
-                .map_or(value, |cut| value[..cut].trim_end());
+                .and_then(|cut| {
+                    value
+                        .get(cut..)
+                        .filter(|tail| tail.eq_ignore_ascii_case("!important"))
+                        .map(|_| value[..cut].trim_end())
+                })
+                .unwrap_or(value);
             let values: Vec<&str> = value.split_whitespace().collect();
-            let set = match (name.trim().to_ascii_lowercase().as_str(), &values[..]) {
+            let set = match (name.as_str(), &values[..]) {
                 ("margin", [all] | [all, _]) => Some(*all),
                 ("margin", [_, _, bottom, ..]) => Some(*bottom),
                 ("margin-bottom" | "margin-block-end", [bottom]) => Some(*bottom),
                 ("margin-block", [bottom] | [_, bottom]) => Some(*bottom),
                 _ => None,
             };
-            set.and_then(css_pixels).or(bottom)
+            match set {
+                Some(token) => css_pixels(token),
+                None => bottom,
+            }
         })
 }
 

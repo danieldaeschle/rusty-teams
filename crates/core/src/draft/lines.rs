@@ -175,9 +175,8 @@ impl Draft {
                 let cursor = self.set_line_kind(index, kind.exit_list(), None, cursor);
                 Some(self.repair(cursor))
             }
-            list if list.is_list() && self.text[content.clone()].trim().is_empty() => {
-                let cursor = self.set_line_kind(index, outdent_list(&list), None, cursor);
-                Some(self.repair(cursor))
+            list if list.is_list() && !shift && self.text[content.clone()].trim().is_empty() => {
+                Some(self.outdent_item(index, cursor))
             }
             list => {
                 let next = match (shift, &list) {
@@ -286,8 +285,7 @@ impl Draft {
                 Some(self.repair(line.start - 1))
             }
             _ if cursor > line.start && cursor <= content.start => {
-                let cursor = self.set_line_kind(index, outdent_list(&kind), None, cursor);
-                Some(self.repair(cursor))
+                Some(self.outdent_item(index, cursor))
             }
             _ => None,
         }
@@ -747,6 +745,19 @@ impl Draft {
     fn list_owner(&self, index: usize) -> Option<usize> {
         let line = &self.lines[index];
         self.previous_list_item(index, line.depth(), line.is_quoted())
+    }
+    fn outdent_item(&mut self, index: usize, cursor: usize) -> usize {
+        let owned: Vec<usize> = (index + 1..self.lines.len())
+            .filter(|&line| {
+                self.lines[line].is_list_continuation() && self.list_owner(line) == Some(index)
+            })
+            .collect();
+        let mut cursor = self.set_line_kind(index, outdent_list(&self.lines[index]), None, cursor);
+        for line in owned {
+            let target = outdent_list(&self.lines[line]);
+            cursor = self.set_line_kind(line, target, None, cursor);
+        }
+        self.repair(cursor)
     }
     pub(super) fn selected_items(&self, range: &Range<usize>) -> std::ops::RangeInclusive<usize> {
         let lines = self.selected_lines(range);

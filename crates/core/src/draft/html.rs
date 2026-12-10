@@ -206,16 +206,16 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
 pub(super) fn list_html(lines: &[DraftLine]) -> String {
     let close = |ordered: bool| if ordered { "</li></ol>" } else { "</li></ul>" };
     let mut html = String::new();
-    let mut open: Vec<(u8, bool)> = Vec::new();
+    let mut open: Vec<(u8, u8, bool)> = Vec::new();
     for line in lines {
+        let raw_depth = line.kind.depth();
         if line.kind.is_list_continuation() && !open.is_empty() {
-            let depth = line.kind.depth();
             let mut closed_nested = false;
             while open
                 .last()
-                .is_some_and(|(open_depth, _)| *open_depth > depth)
+                .is_some_and(|(open_raw, _, _)| *open_raw > raw_depth)
             {
-                let (_, was_ordered) = open.pop().unwrap_or_default();
+                let (_, _, was_ordered) = open.pop().unwrap_or_default();
                 html.push_str(close(was_ordered));
                 closed_nested = true;
             }
@@ -226,36 +226,35 @@ pub(super) fn list_html(lines: &[DraftLine]) -> String {
             continue;
         }
         let ordered = line.kind.list_ordered() == Some(true);
-        let depth = line
-            .kind
-            .depth()
-            .min(open.last().map_or(0, |(depth, _)| depth + 1));
+        let depth = raw_depth.min(open.last().map_or(0, |(_, depth, _)| depth + 1));
         while open
             .last()
-            .is_some_and(|(open_depth, _)| *open_depth > depth)
+            .is_some_and(|(_, open_depth, _)| *open_depth > depth)
         {
-            let (_, was_ordered) = open.pop().unwrap_or_default();
+            let (_, _, was_ordered) = open.pop().unwrap_or_default();
             html.push_str(close(was_ordered));
         }
         match open.last().copied() {
-            Some((open_depth, open_ordered)) if open_depth == depth && open_ordered == ordered => {
+            Some((_, open_depth, open_ordered))
+                if open_depth == depth && open_ordered == ordered =>
+            {
                 html.push_str("</li>");
             }
-            Some((open_depth, open_ordered)) if open_depth == depth => {
+            Some((_, open_depth, open_ordered)) if open_depth == depth => {
                 html.push_str(close(open_ordered));
                 open.pop();
                 html.push_str(&list_open(ordered, line.number));
-                open.push((depth, ordered));
+                open.push((raw_depth, depth, ordered));
             }
             _ => {
                 html.push_str(&list_open(ordered, line.number));
-                open.push((depth, ordered));
+                open.push((raw_depth, depth, ordered));
             }
         }
         html.push_str("<li>");
         html.push_str(&inline_html(&line.content, &line.marks));
     }
-    for (_, ordered) in open.into_iter().rev() {
+    for (_, _, ordered) in open.into_iter().rev() {
         html.push_str(close(ordered));
     }
     html
