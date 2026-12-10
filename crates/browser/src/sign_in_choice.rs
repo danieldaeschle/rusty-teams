@@ -219,6 +219,7 @@ fn desktop_entry_match<'a>(
     let names: &[&str] = match stem {
         "microsoft-edge" => &["microsoft-edge", "microsoft-edge-stable"],
         "brave-browser" => &["brave", "brave-browser", "brave-browser-stable"],
+        "brave-origin" => &["brave-origin", "brave-origin-stable"],
         "vivaldi-stable" => &["vivaldi", "vivaldi-stable"],
         other => return installed.iter().find(|browser| browser.name == other),
     };
@@ -345,6 +346,23 @@ mod tests {
                 .map(|browser| browser.name.as_str()),
             Some("microsoft-edge-beta")
         );
+    }
+
+    #[test]
+    fn lists_brave_origin_and_matches_its_desktop_entry() {
+        let root = Path::new("/test/bin");
+        let path_variable = std::env::join_paths([root]).unwrap();
+        for executable in ["brave-origin", "brave-origin-stable"] {
+            let installed = installed_in(Platform::Linux, None, &path_variable, &|path| {
+                path == root.join(executable) || path == root.join("firefox")
+            });
+            let origin = desktop_entry_match("brave-origin.desktop\n", &installed)
+                .expect("the default Brave Origin browser must be recognized");
+            assert_eq!(origin.path, root.join(executable));
+            assert_eq!(origin.engine, Engine::Chromium);
+            assert_eq!(installed.first(), Some(origin));
+            assert!(desktop_entry_match("brave-browser.desktop", &installed).is_none());
+        }
     }
 
     #[test]
