@@ -539,7 +539,14 @@ pub fn message_body(
             Block::Table { header, rows } => {
                 let table_id = format!("{id}-table-{index}");
                 elements.push(render_table(*header, rows, &table_id, own, cx, &|url| {
-                    placed_view(url, &table_id)
+                    let width = match placement(url, images, local_images.len())? {
+                        Placement::Remote(position) => {
+                            let preview = sent_preview(images, position, sent_previews);
+                            image_size(&images[position], directory, preview).0
+                        }
+                        Placement::Local(position) => fit_image(local_images[position].size).0,
+                    };
+                    Some((placed_view(url, &table_id)?, width))
                 }));
             }
             _ => {}

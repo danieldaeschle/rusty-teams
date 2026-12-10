@@ -11,5 +11,5 @@ pub use blocks::{
 };
 pub use elements::{
     CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, CODE_ROW_HEIGHT,
-    highlight_styles, render_blocks, render_code_row, render_table,
+    highlight_styles, render_blocks, render_code_row, render_table, table_preferred_width,
 };

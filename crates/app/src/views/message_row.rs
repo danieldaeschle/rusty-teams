@@ -27,7 +27,7 @@ use crate::card_state::BotIdentity;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
-use crate::render::Block;
+use crate::render::{Block, table_preferred_width};
 use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Skeleton, bubble_corners,
 };
@@ -325,22 +325,33 @@ fn bubble_max_width(
     timeline: &TimelineBounds,
     reserved: f32,
     compact: bool,
+    cx: &App,
 ) -> Length {
-    let has_table = row
+    let table_width = row
         .blocks
         .iter()
-        .any(|block| matches!(block, Block::Table { .. }));
-    let ratio = if has_table {
-        TABLE_WIDTH_RATIO
-    } else {
-        MAX_WIDTH_RATIO
-    };
+        .filter_map(|block| match block {
+            Block::Table { header, rows } => Some(table_preferred_width(*header, rows, cx)),
+            _ => None,
+        })
+        .reduce(f32::max);
     let Some(bounds) = timeline.get() else {
+        let ratio = if table_width.is_some() {
+            TABLE_WIDTH_RATIO
+        } else {
+            MAX_WIDTH_RATIO
+        };
         return relative(ratio).into();
     };
     let runway = runway_width(f32::from(bounds.size.width), compact);
     let row_width = (runway - 2. * ROW_PADDING - reserved).max(0.);
-    px((row_width * ratio).max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
+    let mut width = row_width * MAX_WIDTH_RATIO;
+    if let Some(table_width) = table_width {
+        // A table may widen its bubble up to 90% of the row, as far as its columns need.
+        let wanted = table_width + 2. * BUBBLE_PADDING_X + 2.;
+        width = width.max(wanted.min(row_width * TABLE_WIDTH_RATIO));
+    }
+    px(width.max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -853,6 +864,7 @@ fn others_row(
             &extras.timeline,
             AVATAR_SIZE + AVATAR_GAP,
             extras.compact,
+            cx,
         ))
         .items_start();
     if first {
@@ -930,7 +942,13 @@ fn own_row(
         h_flex().w_full().justify_end().child(
             div()
                 .min_w_0()
-                .max_w(bubble_max_width(row, &extras.timeline, 0., extras.compact))
+                .max_w(bubble_max_width(
+                    row,
+                    &extras.timeline,
+                    0.,
+                    extras.compact,
+                    cx,
+                ))
                 .child(bubble(row, index, true, directory, extras, cx)),
         ),
     );
