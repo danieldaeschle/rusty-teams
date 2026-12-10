@@ -40,7 +40,8 @@ const PRESENCE_ICON_SIZE: f32 = 14.;
 const ICON_COLUMN: f32 = 16.;
 const HEADER_INSET: f32 = 24.;
 const SIGN_IN_ICON_SIZE: f32 = 14.;
-pub(crate) const ORG_SIGN_IN_TAG: &str = "shell/title-bar/own-status/org-sign-in";
+const SIGN_IN_INSET: f32 = 6.;
+const ORG_SIGN_IN_TAG: &str = "shell/title-bar/own-status/org-sign-in";
 
 /// The warning sign Teams puts on an org that needs the user to sign in again, with its tooltip.
 fn sign_in_sign(id: &'static str) -> Stateful<Div> {
@@ -96,29 +97,36 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
     let toggle = app.clone();
     let org_sign_in = state.any_org_needs_sign_in();
     Some(
-        h_flex()
+        div()
             .debug_selector(|| "shell/title-bar/own-status".into())
             .flex_none()
-            .gap(px(6.))
-            .items_center()
-            // As Teams: the sign stays next to the picture while an org needs sign-in.
-            .when(org_sign_in, |row| {
-                row.child(
-                    sign_in_sign("title-org-sign-in").debug_selector(|| ORG_SIGN_IN_TAG.into()),
-                )
-            })
             .child(
                 Button::new("title-own-status")
                     .tooltip(version_tooltip())
                     .ghost()
                     .p_0()
-                    .size(px(OWN_STATUS_BUTTON_SIZE))
+                    .h(px(OWN_STATUS_BUTTON_SIZE))
+                    .when(!org_sign_in, |button| button.w(px(OWN_STATUS_BUTTON_SIZE)))
+                    .when(org_sign_in, |button| button.pl(px(SIGN_IN_INSET)))
                     .rounded_full()
                     .child(
-                        div()
-                            .debug_selector(|| "shell/title-bar/own-status/avatar".into())
-                            .p(px(PRESENCE_OVERHANG))
-                            .child(avatar),
+                        h_flex()
+                            .gap(px(SIGN_IN_INSET))
+                            .items_center()
+                            // As Teams: the sign sits by the picture while an org needs sign-in,
+                            // and opens the same menu.
+                            .when(org_sign_in, |row| {
+                                row.child(
+                                    sign_in_sign("title-org-sign-in")
+                                        .debug_selector(|| ORG_SIGN_IN_TAG.into()),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .debug_selector(|| "shell/title-bar/own-status/avatar".into())
+                                    .p(px(PRESENCE_OVERHANG))
+                                    .child(avatar),
+                            ),
                     )
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
                         status_menu(popup, window, cx, &context)

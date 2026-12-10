@@ -1619,6 +1619,8 @@ impl AppState {
                     && let Some(tenant_id) = self.refused_org.clone()
                     && self.announce_refused_org(&tenant_id, cx)
                 {
+                    // It gets no live watch this start, so nothing would mark it later.
+                    self.org_sign_in.insert(tenant_id);
                     self.refused_org = None;
                 }
                 self.refresh_connection_banner(cx);

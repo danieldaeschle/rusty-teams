@@ -735,7 +735,7 @@ shell:
   restarting: Wird neu gestartet...
 status_menu:
   guest_org: "%{name} (Gast)"
-  org_sign_in: Bei dieser Organisation ist ein Problem aufgetreten. Wechseln Sie, um mehr zu erfahren.
+  org_sign_in: Bei dieser Organisation ist ein Problem aufgetreten. Wechseln Sie zu dieser Organisation, um weitere Informationen zu erhalten.
   view_account: Konto anzeigen
   sign_out: "Abmelden"
   switch_account: Konto wechseln

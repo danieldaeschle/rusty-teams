@@ -49,10 +49,13 @@ pub(crate) async fn watch(
     let conversations = Conversations::new(&session);
     let mut muted: HashMap<String, bool> = HashMap::new();
     let mut failures = Failures::default();
+    // Whether the app was told this org needs sign-in; failures of another kind in between
+    // must not leave the sign on.
+    let mut told_sign_in = false;
     loop {
         match Realtime::start_with(&session, RealtimeConfig::default()).await {
             Ok(mut realtime) => {
-                if failures.refused > 0
+                if std::mem::take(&mut told_sign_in)
                     && events
                         .send(BackendEvent::OrgSignIn {
                             org_id: org.id.clone(),
@@ -109,7 +112,7 @@ pub(crate) async fn watch(
             Err(error) => {
                 let refused = crate::backend::live_start_refused(&error);
                 if refused
-                    && failures.refused == 0
+                    && !std::mem::replace(&mut told_sign_in, true)
                     && events
                         .send(BackendEvent::OrgSignIn {
                             org_id: org.id.clone(),

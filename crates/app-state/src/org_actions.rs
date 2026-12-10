@@ -165,6 +165,7 @@ mod tests {
 
     use crate::app_state::{AppState, Mode};
     use crate::backend::BackendEvent;
+    use crate::backend::ConnectionState;
 
     const GUEST: &str = "11111111-2222-3333-4444-555555555555";
 
@@ -200,8 +201,12 @@ mod tests {
                     cx,
                 );
                 assert!(!state.any_org_needs_sign_in());
-                // The guest org this start left because its sign-in was refused counts too.
+                // The guest org this start left because its sign-in was refused counts too,
+                // and still does once the notice about it has been shown.
                 state.refused_org = Some(GUEST.into());
+                assert!(state.org_needs_sign_in(&guest));
+                state.apply(BackendEvent::Connection(ConnectionState::Online), cx);
+                assert!(state.refused_org.is_none());
                 assert!(state.org_needs_sign_in(&guest));
                 // The open org is never marked.
                 state.orgs.active = Some(GUEST.into());
