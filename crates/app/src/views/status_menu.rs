@@ -42,9 +42,20 @@ const HEADER_INSET: f32 = 24.;
 const SIGN_IN_ICON_SIZE: f32 = 14.;
 pub(crate) const ORG_SIGN_IN_TAG: &str = "shell/title-bar/own-status/org-sign-in";
 
-/// The warning sign Teams puts on an org that needs the user to sign in again.
-fn sign_in_sign() -> gpui_kit::component::Icon {
-    icon(IconName::TriangleAlert, SIGN_IN_ICON_SIZE, theme::amber())
+/// The warning sign Teams puts on an org that needs the user to sign in again, with its tooltip.
+fn sign_in_sign(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .tooltip(|window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tr("status_menu.org_sign_in"))
+                .build(window, cx)
+        })
+        .child(icon(
+            IconName::TriangleAlert,
+            SIGN_IN_ICON_SIZE,
+            theme::amber(),
+        ))
 }
 
 #[derive(Clone)]
@@ -93,17 +104,7 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
             // As Teams: the sign stays next to the picture while an org needs sign-in.
             .when(org_sign_in, |row| {
                 row.child(
-                    div()
-                        .id("title-org-sign-in")
-                        .debug_selector(|| ORG_SIGN_IN_TAG.into())
-                        .flex_none()
-                        .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(tr(
-                                "status_menu.org_sign_in",
-                            ))
-                            .build(window, cx)
-                        })
-                        .child(sign_in_sign()),
+                    sign_in_sign("title-org-sign-in").debug_selector(|| ORG_SIGN_IN_TAG.into()),
                 )
             })
             .child(
@@ -309,7 +310,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
                         .items_center()
                         .child(div().min_w_0().truncate().child(label.clone()))
                         // Teams puts the sign right after the name.
-                        .when(sign_in, |row| row.child(sign_in_sign()))
+                        .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
                         .child(div().flex_1())
                         .when(unread > 0, |row| {
                             row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
