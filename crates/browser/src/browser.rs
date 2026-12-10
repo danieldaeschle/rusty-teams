@@ -18,6 +18,8 @@ use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, Vers
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a fresh browser may take to show its first tab.
+const START_TAB_WAIT: Duration = Duration::from_secs(3);
 /// Personal ready check (ADR 0031): a still-valid auth.fl.teams access token in the page
 /// MSAL cache (needed for consumer authz → SkypeToken). Cookie-only probes against /me
 /// return 401 even when the SPA shell is painted.
@@ -842,15 +844,16 @@ impl Browser {
     }
 
     async fn open_tab(&self, app: App) -> Result<(), BrowserError> {
+        self.open_url(&app.start_url(self.behind_mcas())).await
+    }
+
+    async fn open_url(&self, url: &str) -> Result<(), BrowserError> {
         if let Some(bidi) = &self.inner.bidi {
-            return tokio::time::timeout(
-                OPEN_TAB_TIMEOUT,
-                bidi.open_tab(app.start_url(self.behind_mcas())),
-            )
-            .await
-            .map_err(|_| BrowserError::Cdp("opening the app tab timed out".into()))?;
+            return tokio::time::timeout(OPEN_TAB_TIMEOUT, bidi.open_tab(url))
+                .await
+                .map_err(|_| BrowserError::Cdp("opening the app tab timed out".into()))?;
         }
-        let path = format!("/json/new?{}", app.start_url(self.behind_mcas()));
+        let path = format!("/json/new?{url}");
         let response =
             http::request(self.inner.config.port, "PUT", &path, OPEN_TAB_TIMEOUT).await?;
         if response.status != 200 {
@@ -898,6 +901,26 @@ impl Browser {
         }
         std::fs::write(&config.mode_file, mode.file_content())?;
         self.wait_until_running().await?;
+        self.open_ignored_start_urls(&request.start_urls).await
+    }
+
+    /// Opens the start URLs as tabs when the browser showed its own startup page instead.
+    async fn open_ignored_start_urls(&self, start_urls: &[String]) -> Result<(), BrowserError> {
+        let deadline = tokio::time::Instant::now() + START_TAB_WAIT;
+        let tabs = loop {
+            let tabs = self.tabs().await?;
+            if !tabs.is_empty() || tokio::time::Instant::now() >= deadline {
+                break tabs;
+            }
+            tokio::time::sleep(self.inner.timeouts.poll).await;
+        };
+        if !targets::start_urls_ignored(&tabs) {
+            return Ok(());
+        }
+        log::info!("the browser ignored its start URLs: opening them as tabs");
+        for url in start_urls {
+            self.open_url(url).await?;
+        }
         Ok(())
     }
 
