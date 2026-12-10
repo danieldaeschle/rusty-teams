@@ -1,4 +1,4 @@
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -11,8 +11,9 @@ use super::{
 };
 
 /// Set before `mpv_initialize`.
-const OPTIONS: [(&CStr, &CStr); 15] = [
+const OPTIONS: &[(&CStr, &CStr)] = &[
     (c"vo", c"libmpv"),
+    (c"hwdec", c"auto-copy"),
     (c"keep-open", c"yes"),
     (c"osc", c"no"),
     (c"osd-level", c"0"),
@@ -20,8 +21,25 @@ const OPTIONS: [(&CStr, &CStr); 15] = [
     (c"sub-font-provider", c"none"),
     (c"sid", c"no"),
     (c"sub-auto", c"no"),
+    (c"audio-file-auto", c"no"),
+    (c"cover-art-auto", c"no"),
+    (c"autoload-files", c"no"),
     (c"config", c"no"),
     (c"load-scripts", c"no"),
+    (c"ytdl", c"no"),
+    (c"access-references", c"no"),
+    (c"ordered-chapters", c"no"),
+    (
+        c"demuxer-lavf-o",
+        c"protocol_whitelist=none,format_whitelist=\"mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,ogg,mpegts,mpeg,flv,asf,wav,mp3,flac,aac,gif,apng,webp\"",
+    ),
+    (c"load-stats-overlay", c"no"),
+    (c"load-console", c"no"),
+    (c"load-auto-profiles", c"no"),
+    (c"load-select", c"no"),
+    (c"load-positioning", c"no"),
+    (c"load-commands", c"no"),
+    (c"load-context-menu", c"no"),
     (c"input-default-bindings", c"no"),
     (c"input-vo-keyboard", c"no"),
     (c"terminal", c"no"),
@@ -278,7 +296,7 @@ impl Observed {
 
     fn phase(&self) -> PlaybackPhase {
         if let Some(error) = &self.error {
-            PlaybackPhase::Error(format!("Could not play the video: {error}"))
+            PlaybackPhase::Error(error.clone())
         } else if self.eof_reached {
             PlaybackPhase::Ended
         } else if !self.rendered && self.position <= 0.5 {
@@ -301,17 +319,21 @@ impl Observed {
     }
 }
 
+const HOOK_ON_LOAD: u64 = 1;
+const HOOK_ON_PRELOADED: u64 = 2;
+
 struct Player {
     client: Client,
     observed: Observed,
+    allowed_path: Vec<u8>,
+    loaded_once: bool,
     applied_rotation: i64,
-    scratch: Vec<u32>,
 }
 
 impl Player {
     fn start(path: &Path, control: &Arc<Control>) -> Result<Self, String> {
         let mut client = Client::create()?;
-        for (name, value) in OPTIONS {
+        for &(name, value) in OPTIONS {
             if let Err(error) = client.set_option(name, value) {
                 log::debug!("video player: option {name:?} skipped: {error}");
             }
@@ -327,12 +349,16 @@ impl Player {
         for (property, name, format) in OBSERVED {
             client.observe(property as u64, name, format)?;
         }
-        client.command(&[b"loadfile", &path_bytes(path)])?;
+        client.add_hook(HOOK_ON_LOAD, c"on_load", 0)?;
+        client.add_hook(HOOK_ON_PRELOADED, c"on_preloaded", 0)?;
+        let allowed_path = path_bytes(path);
+        client.command(&[b"loadfile", &allowed_path])?;
         Ok(Self {
             client,
             observed: Observed::default(),
+            allowed_path,
+            loaded_once: false,
             applied_rotation: 0,
-            scratch: Vec::new(),
         })
     }
 
@@ -349,7 +375,16 @@ impl Player {
             while let Some(event) = self.client.poll_event() {
                 match event {
                     Event::Shutdown => return,
-                    Event::Failed(error) => self.observed.error = Some(error),
+                    Event::Failed(error) => {
+                        self.observed.error.get_or_insert(error);
+                    }
+                    Event::Redirected => {
+                        let _ = self.client.command(&[b"stop"]);
+                        self.observed
+                            .error
+                            .get_or_insert_with(|| "playlists are not supported".to_owned());
+                    }
+                    Event::Hook { tag, id } => self.handle_hook(tag, id),
                     Event::Property { id, value } => self.observed.set(id, value),
                     Event::Other => {}
                 }
@@ -365,6 +400,62 @@ impl Player {
                 latest.publish(snapshot.clone(), frame);
                 published = Some(snapshot);
             }
+        }
+    }
+
+    fn handle_hook(&mut self, tag: u64, id: u64) {
+        match tag {
+            HOOK_ON_LOAD => self.enforce_single_file(),
+            HOOK_ON_PRELOADED => self.preload_rotation(),
+            _ => {}
+        }
+        if let Err(error) = self.client.hook_continue(id) {
+            log::debug!("video player: hook continue failed: {error}");
+        }
+    }
+
+    /// Only the single downloaded clip may open: playlists, redirects and
+    /// external references are refused before `stream_open` touches disk or
+    /// the network.
+    fn enforce_single_file(&mut self) {
+        let opened = self.client.get_string_bytes(c"stream-open-filename");
+        let allowed = !self.loaded_once && opened.as_deref() == Some(self.allowed_path.as_slice());
+        if allowed {
+            self.loaded_once = true;
+        } else {
+            let _ = self.client.set_string(c"stream-open-filename", c"");
+            let _ = self.client.command(&[b"stop"]);
+            self.observed
+                .error
+                .get_or_insert_with(|| "external references are not allowed".to_owned());
+        }
+    }
+
+    /// Applies the rotation filter before decoders and filters initialize, so
+    /// the first decoded frame is already upright.
+    fn preload_rotation(&mut self) {
+        let count = self.client.get_int(c"track-list/count").unwrap_or(0);
+        for index in 0..count {
+            let Ok(kind_key) = CString::new(format!("track-list/{index}/type")) else {
+                continue;
+            };
+            if self.client.get_string_bytes(&kind_key).as_deref() != Some(b"video") {
+                continue;
+            }
+            let Ok(albumart_key) = CString::new(format!("track-list/{index}/albumart")) else {
+                continue;
+            };
+            if self.client.get_flag(&albumart_key).unwrap_or(false) {
+                continue;
+            }
+            let Ok(rot_key) = CString::new(format!("track-list/{index}/demux-rotation")) else {
+                continue;
+            };
+            if let Some(rotation) = self.client.get_int(&rot_key) {
+                self.observed.rotation = rotation;
+                self.turn_upright();
+            }
+            break;
         }
     }
 
@@ -415,7 +506,7 @@ impl Player {
             .filter(|side| *side > 0)?;
         let size = (width, height);
         let (width, height) = render_dimensions(size, MAX_FRAME_EDGE);
-        match self.client.render(width, height, &mut self.scratch) {
+        match self.client.render(width, height) {
             Ok(bgra) => {
                 self.observed.rendered = true;
                 Some(DecodedFrame {
@@ -510,7 +601,7 @@ mod tests {
         state.error = Some("unrecognized file format".to_owned());
         assert_eq!(
             state.phase(),
-            PlaybackPhase::Error("Could not play the video: unrecognized file format".to_owned())
+            PlaybackPhase::Error("unrecognized file format".to_owned())
         );
     }
 

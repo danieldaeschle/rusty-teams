@@ -446,9 +446,113 @@ mod tests {
         let PlaybackPhase::Error(message) = update.snapshot.phase else {
             unreachable!()
         };
+        assert!(!message.is_empty());
+    }
+
+    #[test]
+    fn m3u_playlist_cannot_contact_a_url_or_open_another_file() {
+        if libmpv_missing() {
+            return;
+        }
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let contacted = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (server_contacted, server_stop) = (contacted.clone(), stop.clone());
+        let server = std::thread::spawn(move || {
+            while !server_stop.load(Ordering::Relaxed) {
+                if listener.accept().is_ok() {
+                    server_contacted.store(true, Ordering::SeqCst);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let target_clip = directory.path().join("target.avi");
+        std::fs::write(&target_clip, crate::demo_clip::avi()).unwrap();
+
+        let network_m3u = directory.path().join("network.mp4");
+        std::fs::write(&network_m3u, format!("#EXTM3U\nhttp://{address}/leak\n")).unwrap();
+        let player = open(network_m3u).unwrap();
+        let update = Watch::new(player.updates()).until("network playlist error", |update| {
+            assert!(
+                update.frame.is_none(),
+                "playlist clip must not render frames"
+            );
+            matches!(update.snapshot.phase, PlaybackPhase::Error(_))
+        });
+        assert!(matches!(update.snapshot.phase, PlaybackPhase::Error(_)));
+        drop(player);
+
+        let local_m3u = directory.path().join("local.mp4");
+        std::fs::write(&local_m3u, format!("#EXTM3U\n{}\n", target_clip.display())).unwrap();
+        let player = open(local_m3u).unwrap();
+        let update = Watch::new(player.updates()).until("local playlist error", |update| {
+            assert!(
+                update.frame.is_none(),
+                "playlist clip must not play referenced local file"
+            );
+            matches!(update.snapshot.phase, PlaybackPhase::Error(_))
+        });
+        assert!(matches!(update.snapshot.phase, PlaybackPhase::Error(_)));
+        drop(player);
+
+        let edl = directory.path().join("edl.mp4");
+        std::fs::write(&edl, format!("# mpv EDL v0\n{}\n", target_clip.display())).unwrap();
+        let player = open(edl).unwrap();
+        let update = Watch::new(player.updates()).until("edl error", |update| {
+            assert!(
+                update.frame.is_none(),
+                "EDL clip must not play referenced local file"
+            );
+            matches!(update.snapshot.phase, PlaybackPhase::Error(_))
+        });
+        assert!(matches!(update.snapshot.phase, PlaybackPhase::Error(_)));
+        drop(player);
+
+        let ffconcat = directory.path().join("concat.mp4");
+        std::fs::write(
+            &ffconcat,
+            format!("ffconcat version 1.0\nfile {}\n", target_clip.display()),
+        )
+        .unwrap();
+        let player = open(ffconcat).unwrap();
+        let update = Watch::new(player.updates()).until("ffconcat error", |update| {
+            assert!(
+                update.frame.is_none(),
+                "ffconcat clip must not read sibling local files"
+            );
+            matches!(update.snapshot.phase, PlaybackPhase::Error(_))
+        });
+        assert!(matches!(update.snapshot.phase, PlaybackPhase::Error(_)));
+        drop(player);
+
+        let sdp = directory.path().join("stream.mp4");
+        std::fs::write(
+            &sdp,
+            "v=0\no=- 0 0 IN IP4 127.0.0.1\ns=test\nc=IN IP4 127.0.0.1\nt=0 0\nm=video 5004 RTP/AVP 96\na=rtpmap:96 H264/90000\n",
+        )
+        .unwrap();
+        let player = open(sdp).unwrap();
+        let update = Watch::new(player.updates()).until("sdp error", |update| {
+            assert!(update.frame.is_none(), "SDP clip must be rejected");
+            matches!(update.snapshot.phase, PlaybackPhase::Error(_))
+        });
+        assert!(matches!(update.snapshot.phase, PlaybackPhase::Error(_)));
+        drop(player);
+
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
         assert!(
-            message.starts_with("Could not play the video: "),
-            "{message}"
+            !contacted.load(Ordering::SeqCst),
+            "crafted M3U playlist contacted a network URL"
         );
     }
 }

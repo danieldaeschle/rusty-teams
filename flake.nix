@@ -47,8 +47,9 @@
             builtins.substring 6 2 lastModified
           }";
           # Loaded with dlopen, so the linker does not put them on the binary's runpath: the
-          # window (Wayland, X11, Vulkan or EGL) and the call stack (PipeWire, VA-API, DRM/GBM,
-          # the X11 capture extensions). packaging/linux/nfpm.yaml lists the same set.
+          # window (Wayland, X11, Vulkan or EGL), the call stack (PipeWire, VA-API, DRM/GBM,
+          # the X11 capture extensions) and libmpv (`mpv-unwrapped`) for in-app chat video
+          # playback. packaging/linux/nfpm.yaml lists the same set.
           runtimeLibraries = with pkgs; [
             vulkan-loader
             libGL
@@ -70,6 +71,7 @@
             libxcomposite
             fontconfig
             glib
+            mpv-unwrapped
           ];
         in
         (rustPlatform.buildRustPackage.override {

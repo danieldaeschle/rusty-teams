@@ -15,6 +15,7 @@ use super::image_viewer::{
 use super::shortcuts::ToggleCallFullscreen;
 use super::widgets::symbol;
 use crate::app_state::AppState;
+use crate::i18n::{tr, tr_with};
 use crate::image_view_gallery::VideoClipRequest;
 use crate::image_view_math::{Pair, display_size, image_origin};
 use crate::theme;
@@ -85,7 +86,7 @@ impl VideoViewer {
             Err(error) => (
                 None,
                 PlayerSnapshot {
-                    phase: PlaybackPhase::Error(format!("Could not play the video: {error}")),
+                    phase: PlaybackPhase::Error(error),
                     ..PlayerSnapshot::default()
                 },
             ),
@@ -273,21 +274,21 @@ impl VideoViewer {
                     .child(control_button(
                         "video-viewer-open",
                         "open_in_new",
-                        "Open externally",
+                        tr("video_viewer.open_externally"),
                         true,
                         cx.listener(|this, _, _, cx| this.open_externally(cx)),
                     ))
                     .child(control_button(
                         "video-viewer-fullscreen",
                         "fullscreen",
-                        "Full screen (F11)",
+                        tr("video_viewer.full_screen"),
                         true,
                         cx.listener(|this, _, window, _| this.toggle_fullscreen(window)),
                     ))
                     .child(control_button(
                         "video-viewer-close",
                         "close",
-                        "Close (Esc)",
+                        tr("video_viewer.close"),
                         true,
                         cx.listener(|_, _, _, cx| cx.emit(VideoViewerEvent::Close)),
                     )),
@@ -296,8 +297,11 @@ impl VideoViewer {
     }
 
     fn picture(&self, stage: Pair, cx: &mut Context<Self>) -> AnyElement {
-        if let PlaybackPhase::Error(message) = &self.snapshot.phase {
-            return self.error_panel(message.clone(), cx);
+        if let PlaybackPhase::Error(detail) = &self.snapshot.phase {
+            return self.error_panel(
+                tr_with("video_viewer.failed", &[("detail", detail.as_str())]),
+                cx,
+            );
         }
         let shown = self.frame.as_ref().map(|frame| {
             let size = frame.size(0);
@@ -399,7 +403,7 @@ impl VideoViewer {
                     .text_size(px(13.))
                     .text_color(white())
                     .child(symbol("open_in_new", 16., white()))
-                    .child("Open externally")
+                    .child(tr("video_viewer.open_externally"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_externally(cx);
@@ -462,14 +466,14 @@ impl VideoViewer {
             .clamp(0., CONTROLS_MAX_WIDTH);
         let active = self.controls_active();
         let (play_glyph, play_tooltip) = match self.snapshot.phase {
-            PlaybackPhase::Playing => ("pause", "Pause (Space)"),
-            PlaybackPhase::Ended => ("play_arrow", "Replay (Space)"),
-            _ => ("play_arrow", "Play (Space)"),
+            PlaybackPhase::Playing => ("pause", tr("video_viewer.pause")),
+            PlaybackPhase::Ended => ("play_arrow", tr("video_viewer.replay")),
+            _ => ("play_arrow", tr("video_viewer.play")),
         };
         let (mute_glyph, mute_tooltip) = if self.snapshot.muted {
-            ("volume_off", "Unmute (M)")
+            ("volume_off", tr("video_viewer.unmute"))
         } else {
-            ("volume_up", "Mute (M)")
+            ("volume_up", tr("video_viewer.mute"))
         };
         let position = self.scrub_secs.unwrap_or(self.snapshot.position_secs);
         let timecode = format!(

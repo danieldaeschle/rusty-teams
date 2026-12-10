@@ -190,10 +190,11 @@ pub(super) fn header_left_padding(under_traffic_lights: bool, fullscreen: bool) 
 pub(super) fn control_button(
     id: &'static str,
     glyph: &'static str,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let tooltip: SharedString = tooltip.into();
     div()
         .id(id)
         .size(px(BUTTON_SIZE))
@@ -209,7 +210,7 @@ pub(super) fn control_button(
                 .hover(|button| button.bg(white().opacity(0.12)))
         })
         .when(!enabled, |button| button.opacity(DISABLED_OPACITY))
-        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .child(symbol(glyph, BUTTON_ICON_SIZE, white()))
         .on_click(move |event, window, cx| {
             cx.stop_propagation();

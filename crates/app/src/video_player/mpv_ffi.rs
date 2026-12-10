@@ -1,20 +1,42 @@
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_ulong, c_void};
+use std::path::{Path, PathBuf};
 use std::ptr::{NonNull, null_mut};
 use std::sync::{Once, OnceLock};
 
 use libloading::Library;
 
 #[cfg(target_os = "macos")]
-const LIBRARY_NAMES: &[&str] = &[
-    "libmpv.2.dylib",
-    "libmpv.dylib",
-    "/opt/homebrew/lib/libmpv.2.dylib",
-    "/usr/local/lib/libmpv.2.dylib",
-];
+fn library_candidates() -> Vec<PathBuf> {
+    macos_library_paths(std::env::current_exe().ok().as_deref())
+}
+
 #[cfg(windows)]
-const LIBRARY_NAMES: &[&str] = &["libmpv-2.dll", "mpv-2.dll"];
+fn library_candidates() -> Vec<PathBuf> {
+    vec![PathBuf::from("libmpv-2.dll"), PathBuf::from("mpv-2.dll")]
+}
+
 #[cfg(not(any(target_os = "macos", windows)))]
-const LIBRARY_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so"];
+fn library_candidates() -> Vec<PathBuf> {
+    vec![PathBuf::from("libmpv.so.2"), PathBuf::from("libmpv.so")]
+}
+
+/// Absolute-only `libmpv` paths on macOS so `dlopen` never searches the
+/// current working directory in unsigned or ad-hoc signed builds.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_library_paths(exe: Option<&Path>) -> Vec<PathBuf> {
+    let mut paths = Vec::with_capacity(4);
+    if let Some(contents) = exe
+        .filter(|path| path.is_absolute())
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+    {
+        paths.push(contents.join("Frameworks/libmpv.2.dylib"));
+    }
+    paths.push(PathBuf::from("/opt/homebrew/lib/libmpv.2.dylib"));
+    paths.push(PathBuf::from("/usr/local/lib/libmpv.2.dylib"));
+    paths.push(PathBuf::from("/opt/local/lib/libmpv.2.dylib"));
+    paths
+}
 
 /// mpv 0.36 (API 2.1): has the software render API and `current-tracks/video/demux-rotation`.
 const MIN_API_VERSION: c_ulong = (2 << 16) | 1;
@@ -28,8 +50,10 @@ const EVENT_NONE: c_int = 0;
 const EVENT_SHUTDOWN: c_int = 1;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
+const EVENT_HOOK: c_int = 25;
 
 const END_FILE_REASON_ERROR: c_int = 4;
+const END_FILE_REASON_REDIRECT: c_int = 5;
 
 const RENDER_PARAM_INVALID: c_int = 0;
 const RENDER_PARAM_API_TYPE: c_int = 1;
@@ -75,6 +99,12 @@ struct RawEventEndFile {
 }
 
 #[repr(C)]
+struct RawEventHook {
+    name: *const c_char,
+    id: u64,
+}
+
+#[repr(C)]
 struct RawRenderParam {
     kind: c_int,
     data: *mut c_void,
@@ -86,11 +116,17 @@ struct Api {
     create: unsafe extern "C" fn() -> *mut RawHandle,
     initialize: unsafe extern "C" fn(*mut RawHandle) -> c_int,
     terminate_destroy: unsafe extern "C" fn(*mut RawHandle),
+    free: unsafe extern "C" fn(*mut c_void),
     set_option_string: unsafe extern "C" fn(*mut RawHandle, *const c_char, *const c_char) -> c_int,
     command: unsafe extern "C" fn(*mut RawHandle, *mut *const c_char) -> c_int,
     set_property: unsafe extern "C" fn(*mut RawHandle, *const c_char, c_int, *mut c_void) -> c_int,
+    set_property_string:
+        unsafe extern "C" fn(*mut RawHandle, *const c_char, *const c_char) -> c_int,
     get_property: unsafe extern "C" fn(*mut RawHandle, *const c_char, c_int, *mut c_void) -> c_int,
+    get_property_string: unsafe extern "C" fn(*mut RawHandle, *const c_char) -> *mut c_char,
     observe_property: unsafe extern "C" fn(*mut RawHandle, u64, *const c_char, c_int) -> c_int,
+    hook_add: unsafe extern "C" fn(*mut RawHandle, u64, *const c_char, c_int) -> c_int,
+    hook_continue: unsafe extern "C" fn(*mut RawHandle, u64) -> c_int,
     wait_event: unsafe extern "C" fn(*mut RawHandle, c_double) -> *mut RawEvent,
     set_wakeup_callback: unsafe extern "C" fn(*mut RawHandle, Option<Callback>, *mut c_void),
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
@@ -111,11 +147,11 @@ struct Api {
 }
 
 impl Api {
-    fn open(name: &str) -> Result<Self, String> {
+    fn open(path: &Path) -> Result<Self, String> {
         // SAFETY: loading libmpv runs its library initializers, which have no
         // preconditions. The library lives in `_library` as long as the
         // function pointers copied out of it below.
-        let library = unsafe { open_library(name) }.map_err(|error| error.to_string())?;
+        let library = unsafe { open_library(path) }.map_err(|error| error.to_string())?;
         macro_rules! symbol {
             ($name:literal) => {
                 // SAFETY: the field each symbol is stored in spells out the C
@@ -139,11 +175,16 @@ impl Api {
             create: symbol!("mpv_create"),
             initialize: symbol!("mpv_initialize"),
             terminate_destroy: symbol!("mpv_terminate_destroy"),
+            free: symbol!("mpv_free"),
             set_option_string: symbol!("mpv_set_option_string"),
             command: symbol!("mpv_command"),
             set_property: symbol!("mpv_set_property"),
+            set_property_string: symbol!("mpv_set_property_string"),
             get_property: symbol!("mpv_get_property"),
+            get_property_string: symbol!("mpv_get_property_string"),
             observe_property: symbol!("mpv_observe_property"),
+            hook_add: symbol!("mpv_hook_add"),
+            hook_continue: symbol!("mpv_hook_continue"),
             wait_event: symbol!("mpv_wait_event"),
             set_wakeup_callback: symbol!("mpv_set_wakeup_callback"),
             error_string: symbol!("mpv_error_string"),
@@ -176,13 +217,15 @@ impl Api {
 fn api() -> Option<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
-        LIBRARY_NAMES.iter().find_map(|name| match Api::open(name) {
-            Ok(api) => Some(api),
-            Err(error) => {
-                log::debug!("video player: {name} not loaded: {error}");
-                None
-            }
-        })
+        library_candidates()
+            .iter()
+            .find_map(|path| match Api::open(path) {
+                Ok(api) => Some(api),
+                Err(error) => {
+                    log::debug!("video player: {} not loaded: {error}", path.display());
+                    None
+                }
+            })
     })
     .as_ref()
 }
@@ -220,6 +263,8 @@ pub(super) enum Value {
 pub(super) enum Event {
     Shutdown,
     Failed(String),
+    Redirected,
+    Hook { tag: u64, id: u64 },
     Property { id: u64, value: Value },
     Other,
 }
@@ -318,6 +363,18 @@ impl Client {
         self.api.check(code)
     }
 
+    pub(super) fn add_hook(&self, tag: u64, name: &CStr, priority: c_int) -> Result<(), String> {
+        // SAFETY: the handle is live and `name` is NUL-terminated; libmpv copies it.
+        let code = unsafe { (self.api.hook_add)(self.raw(), tag, name.as_ptr(), priority) };
+        self.api.check(code)
+    }
+
+    pub(super) fn hook_continue(&self, id: u64) -> Result<(), String> {
+        // SAFETY: the handle is live and `id` came from `Event::Hook`.
+        let code = unsafe { (self.api.hook_continue)(self.raw(), id) };
+        self.api.check(code)
+    }
+
     pub(super) fn command(&self, args: &[&[u8]]) -> Result<(), String> {
         let owned = args
             .iter()
@@ -345,6 +402,27 @@ impl Client {
         self.api.check(code)
     }
 
+    pub(super) fn set_string(&self, name: &CStr, value: &CStr) -> Result<(), String> {
+        // SAFETY: the handle is live and both strings are NUL-terminated.
+        let code =
+            unsafe { (self.api.set_property_string)(self.raw(), name.as_ptr(), value.as_ptr()) };
+        self.api.check(code)
+    }
+
+    pub(super) fn get_flag(&self, name: &CStr) -> Option<bool> {
+        let mut value = 0 as c_int;
+        // SAFETY: the handle is live and `value` is the c_int FORMAT_FLAG expects.
+        let code = unsafe {
+            (self.api.get_property)(
+                self.raw(),
+                name.as_ptr(),
+                FORMAT_FLAG,
+                (&mut value as *mut c_int).cast(),
+            )
+        };
+        (code >= 0).then_some(value != 0)
+    }
+
     pub(super) fn get_int(&self, name: &CStr) -> Option<i64> {
         let mut value = 0i64;
         // SAFETY: the handle is live and `value` is the i64 FORMAT_INT64 expects.
@@ -359,6 +437,20 @@ impl Client {
         (code >= 0).then_some(value)
     }
 
+    pub(super) fn get_string_bytes(&self, name: &CStr) -> Option<Vec<u8>> {
+        // SAFETY: the handle is live and `name` is NUL-terminated. libmpv
+        // returns either NULL or a heap string to free with `mpv_free`.
+        let raw = unsafe { (self.api.get_property_string)(self.raw(), name.as_ptr()) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: `raw` is non-null and NUL-terminated until `mpv_free`.
+        let bytes = unsafe { CStr::from_ptr(raw) }.to_bytes().to_vec();
+        // SAFETY: `raw` was returned by `mpv_get_property_string`.
+        unsafe { (self.api.free)(raw.cast()) };
+        Some(bytes)
+    }
+
     pub(super) fn poll_event(&self) -> Option<Event> {
         // SAFETY: the handle is live and only this thread waits on it. The
         // event stays valid until the next mpv_wait_event call and is copied
@@ -370,10 +462,18 @@ impl Client {
             EVENT_END_FILE => {
                 // SAFETY: END_FILE events carry an mpv_event_end_file.
                 let end = unsafe { &*event.data.cast::<RawEventEndFile>() };
-                Some(if end.reason == END_FILE_REASON_ERROR {
-                    Event::Failed(self.api.error(end.error))
-                } else {
-                    Event::Other
+                Some(match end.reason {
+                    END_FILE_REASON_ERROR => Event::Failed(self.api.error(end.error)),
+                    END_FILE_REASON_REDIRECT => Event::Redirected,
+                    _ => Event::Other,
+                })
+            }
+            EVENT_HOOK => {
+                // SAFETY: HOOK events carry an mpv_event_hook.
+                let hook = unsafe { &*event.data.cast::<RawEventHook>() };
+                Some(Event::Hook {
+                    tag: event.reply_userdata,
+                    id: hook.id,
                 })
             }
             EVENT_PROPERTY_CHANGE => {
@@ -406,18 +506,33 @@ impl Client {
         unsafe { (self.api.render_context_update)(render.as_ptr()) & RENDER_UPDATE_FRAME != 0 }
     }
 
-    /// Renders the current frame at `width` x `height` and returns its BGRA
-    /// bytes, rows top to bottom without padding. `scratch` is reused between
-    /// frames and keeps libmpv's target 4-byte aligned.
-    pub(super) fn render(
-        &self,
-        width: u32,
-        height: u32,
-        scratch: &mut Vec<u32>,
-    ) -> Result<Vec<u8>, String> {
+    /// Renders the current frame at `width` x `height` directly into its BGRA
+    /// byte buffer, rows top to bottom without padding.
+    pub(super) fn render(&self, width: u32, height: u32) -> Result<Vec<u8>, String> {
         let render = self.render.ok_or("no render context")?;
         let pixels = width as usize * height as usize;
-        scratch.resize(pixels, 0);
+        let bytes = pixels * 4;
+        let mut bgra = vec![0u8; bytes];
+        if (bgra.as_ptr() as usize).is_multiple_of(4) {
+            self.render_into(render, width, height, bgra.as_mut_ptr().cast())?;
+            return Ok(bgra);
+        }
+        // Fallback if an allocator ever returns a non-4-byte-aligned buffer.
+        let mut aligned = vec![0u32; pixels];
+        self.render_into(render, width, height, aligned.as_mut_ptr().cast())?;
+        // SAFETY: `aligned` is initialized and `bytes == aligned.len() * 4`.
+        let raw = unsafe { std::slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), bytes) };
+        bgra.copy_from_slice(raw);
+        Ok(bgra)
+    }
+
+    fn render_into(
+        &self,
+        render: NonNull<RawRenderContext>,
+        width: u32,
+        height: u32,
+        pointer: *mut c_void,
+    ) -> Result<(), String> {
         let mut size = [width as c_int, height as c_int];
         let mut stride = width as usize * 4;
         let mut params = [
@@ -435,26 +550,22 @@ impl Client {
             },
             RawRenderParam {
                 kind: RENDER_PARAM_SW_POINTER,
-                data: scratch.as_mut_ptr().cast(),
+                data: pointer,
             },
             RawRenderParam {
                 kind: RENDER_PARAM_INVALID,
                 data: null_mut(),
             },
         ];
-        // SAFETY: the render context is live. `scratch` holds `height` rows of
-        // `stride` bytes, 4-byte aligned as "bgra" requires, and every
-        // parameter outlives the call.
+        // SAFETY: the render context is live. Caller supplies a 4-byte-aligned
+        // buffer of `height` rows of `stride` bytes, and every parameter
+        // outlives the call.
         let code =
             unsafe { (self.api.render_context_render)(render.as_ptr(), params.as_mut_ptr()) };
         self.api.check(code)?;
         // SAFETY: the render context is live; this reports the frame as shown.
         unsafe { (self.api.render_context_report_swap)(render.as_ptr()) };
-        // SAFETY: an initialized u32 slice is also a valid byte slice four
-        // times as long, and u8 has no alignment requirement.
-        let bytes =
-            unsafe { std::slice::from_raw_parts(scratch.as_ptr().cast::<u8>(), pixels * 4) };
-        Ok(bytes.to_vec())
+        Ok(())
     }
 }
 
@@ -477,19 +588,19 @@ impl Drop for Client {
 }
 
 #[cfg(windows)]
-unsafe fn open_library(name: &str) -> Result<Library, libloading::Error> {
+unsafe fn open_library(path: &Path) -> Result<Library, libloading::Error> {
     const LOAD_LIBRARY_SEARCH_APPLICATION_DIR: u32 = 0x0000_0200;
     const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
     let flags = LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
     // SAFETY: caller upholds Library::load_with_flags preconditions; flags
     // exclude the current working directory from the Windows search order.
-    unsafe { libloading::os::windows::Library::load_with_flags(name, flags) }.map(Library::from)
+    unsafe { libloading::os::windows::Library::load_with_flags(path, flags) }.map(Library::from)
 }
 
 #[cfg(not(windows))]
-unsafe fn open_library(name: &str) -> Result<Library, libloading::Error> {
+unsafe fn open_library(path: &Path) -> Result<Library, libloading::Error> {
     // SAFETY: caller upholds Library::new preconditions.
-    unsafe { Library::new(name) }
+    unsafe { Library::new(path) }
 }
 
 unsafe extern "C" fn wake(data: *mut c_void) {
@@ -521,3 +632,28 @@ pub(super) fn use_c_numeric_locale() {
 
 #[cfg(not(unix))]
 pub(super) fn use_c_numeric_locale() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_library_paths_are_absolute_and_prefer_the_app_bundle() {
+        let exe = Path::new("/Applications/Rusty Teams.app/Contents/MacOS/teams");
+        let paths = macos_library_paths(Some(exe));
+        assert_eq!(
+            paths[0],
+            PathBuf::from("/Applications/Rusty Teams.app/Contents/Frameworks/libmpv.2.dylib")
+        );
+        assert!(paths.iter().all(|path| path.is_absolute()));
+        assert!(paths.contains(&PathBuf::from("/opt/homebrew/lib/libmpv.2.dylib")));
+        assert!(paths.contains(&PathBuf::from("/usr/local/lib/libmpv.2.dylib")));
+    }
+
+    #[test]
+    fn macos_library_paths_skip_relative_executables() {
+        let paths = macos_library_paths(Some(Path::new("target/debug/teams")));
+        assert!(paths.iter().all(|path| path.is_absolute()));
+        assert_eq!(paths[0], PathBuf::from("/opt/homebrew/lib/libmpv.2.dylib"));
+    }
+}
