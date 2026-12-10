@@ -50,7 +50,7 @@ pub(super) fn tool_face(
         )
 }
 
-pub(super) fn tool_trigger(button_id: &'static str, face: Stateful<Div>) -> Button {
+pub(super) fn tool_trigger(button_id: impl Into<ElementId>, face: Stateful<Div>) -> Button {
     Button::new(button_id)
         .ghost()
         .p_0()

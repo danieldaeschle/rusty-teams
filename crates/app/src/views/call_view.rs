@@ -840,7 +840,10 @@ fn share_button(app: &Entity<AppState>, model: &CallModel, menu_open: bool) -> A
     let app = app.clone();
     let open_app = app.clone();
     let model = model.clone();
-    tool_trigger("call-share", face)
+    // The dropdown builds its items once per opening. A new id per revision rebuilds the open
+    // menu when the sources and thumbnails taken on opening arrive.
+    let trigger_id = ElementId::NamedInteger("call-share".into(), model.share_revision);
+    tool_trigger(trigger_id, face)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
             share_items(popup, &app, &model)
         })

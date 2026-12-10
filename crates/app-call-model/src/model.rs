@@ -304,6 +304,8 @@ pub struct CallModel {
     pub local_share_source: Option<ShareSource>,
     pub share_sources: Vec<ShareSource>,
     pub share_thumbnails: Vec<(ShareSource, Arc<gpui_kit::RenderImage>)>,
+    /// Counts changes to `share_sources` and `share_thumbnails`, so an open share menu is rebuilt.
+    pub share_revision: u64,
     pub last_sample: Option<StatsSample>,
     pub share_sound: bool,
     pub own_hand: Option<u64>,
@@ -376,6 +378,7 @@ impl CallModel {
             local_share_source: None,
             share_sources: Vec::new(),
             share_thumbnails: Vec::new(),
+            share_revision: 0,
             last_sample: None,
             share_sound: false,
             own_hand: None,
@@ -529,11 +532,13 @@ impl CallModel {
                 self.share_thumbnails
                     .retain(|(source, _)| sources.contains(source));
                 self.share_sources = sources;
+                self.share_revision += 1;
             }
             CallUpdate::ShareThumbnail { source, picture } => {
                 if let Some(image) = crate::pictures::render_image((*picture).clone()) {
                     self.share_thumbnails.retain(|(known, _)| *known != source);
                     self.share_thumbnails.push((source, image));
+                    self.share_revision += 1;
                 }
             }
             CallUpdate::ShareSound(active) => self.share_sound = active,
@@ -2147,6 +2152,19 @@ mod tests {
         model.apply(CallUpdate::LocalShare(None));
         assert!(!model.share_sound);
         assert!(model.local_share_source.is_none());
+    }
+
+    #[test]
+    fn a_new_share_source_list_bumps_the_share_revision() {
+        let mut model = connected_model();
+        let screen = calling::ShareSource {
+            id: 1,
+            kind: calling::ShareKind::Screen,
+            title: String::new(),
+        };
+        let before = model.share_revision;
+        model.apply(CallUpdate::ShareSources(vec![screen]));
+        assert_eq!(model.share_revision, before + 1);
     }
 
     #[test]

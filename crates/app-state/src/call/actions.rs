@@ -538,9 +538,13 @@ impl AppState {
                 let running = this.update(cx, |state, cx| {
                     let visible = state.call.as_ref().is_some_and(|call| call.id == call_id);
                     if visible {
-                        if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS)
-                            && state.call.as_ref().is_some_and(|call| call.share_menu_open)
-                        {
+                        // Opening the share menu takes the thumbnails. Polling goes on only while
+                        // nothing is listed, so the Share button does not stay disabled; with no
+                        // source there is nothing to capture and no capture border.
+                        let nothing_listed = state.call.as_ref().is_some_and(|call| {
+                            !call.model.uses_portal_picker() && call.model.share_sources.is_empty()
+                        });
+                        if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS) && nothing_listed {
                             state.refresh_share_sources();
                         }
                         state.tick_call_layout(cx);
@@ -906,9 +910,9 @@ impl AppState {
         self.send_call_command(CallCommand::StopShare);
     }
 
-    /// Captures a thumbnail of every screen and window for the Share menu. Only while the menu
-    /// is open: on Windows each capture draws the yellow capture border around its window, and
-    /// Windows 10 cannot turn that border off.
+    /// Captures a thumbnail of every screen and window for the Share menu. Only when the menu
+    /// opens, or while nothing is listed: on Windows each capture draws the yellow capture border
+    /// around its window, and Windows 10 cannot turn that border off.
     pub fn refresh_share_sources(&self) {
         let idle = self
             .call
