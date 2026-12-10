@@ -735,6 +735,7 @@ shell:
   restarting: Restarting...
 status_menu:
   guest_org: "%{name} (Guest)"
+  org_sign_in: Sign in again to get notifications from this organization
   view_account: View account
   sign_out: "Sign out"
   switch_account: Switch account

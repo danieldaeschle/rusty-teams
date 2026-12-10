@@ -52,6 +52,16 @@ pub(crate) async fn watch(
     loop {
         match Realtime::start_with(&session, RealtimeConfig::default()).await {
             Ok(mut realtime) => {
+                if failures.refused > 0
+                    && events
+                        .send(BackendEvent::OrgSignIn {
+                            org_id: org.id.clone(),
+                            needed: false,
+                        })
+                        .is_err()
+                {
+                    return;
+                }
                 if let Some(tries) = failures.recovered() {
                     crate::diagnostics::record(format!(
                         "orgs: live updates for another org work again after {tries} failed tries"
@@ -98,6 +108,17 @@ pub(crate) async fn watch(
             }
             Err(error) => {
                 let refused = crate::backend::live_start_refused(&error);
+                if refused
+                    && failures.refused == 0
+                    && events
+                        .send(BackendEvent::OrgSignIn {
+                            org_id: org.id.clone(),
+                            needed: true,
+                        })
+                        .is_err()
+                {
+                    return;
+                }
                 if let Some(tries) = failures.failed(refused) {
                     crate::diagnostics::record(format!(
                         "orgs: live updates for another org failed (try {tries}, next in {} s): {error}",

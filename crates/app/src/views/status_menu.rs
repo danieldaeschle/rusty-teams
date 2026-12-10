@@ -12,7 +12,7 @@ use gpui_kit::*;
 use teams_core::{ForcedAvailability, ForcedKind, PresenceStatus, WorkLocationKind};
 
 use super::avatar::{person_avatar, status_glyph, with_presence, with_presence_badge};
-use super::widgets::{count_badge, menu_icon, symbol};
+use super::widgets::{count_badge, icon, menu_icon, symbol};
 use crate::app_state::AppState;
 use crate::data::{Person, PresenceKind};
 use crate::i18n::tr;
@@ -39,6 +39,13 @@ const OWN_STATUS_BUTTON_SIZE: f32 =
 const PRESENCE_ICON_SIZE: f32 = 14.;
 const ICON_COLUMN: f32 = 16.;
 const HEADER_INSET: f32 = 24.;
+const SIGN_IN_ICON_SIZE: f32 = 14.;
+pub(crate) const ORG_SIGN_IN_TAG: &str = "shell/title-bar/own-status/org-sign-in";
+
+/// The warning sign Teams puts on an org that needs the user to sign in again.
+fn sign_in_sign() -> gpui_kit::component::Icon {
+    icon(IconName::TriangleAlert, SIGN_IN_ICON_SIZE, theme::amber())
+}
 
 #[derive(Clone)]
 struct MenuContext {
@@ -76,10 +83,29 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
     )
     .debug_selector(|| OWN_AVATAR_DISC.into());
     let toggle = app.clone();
+    let org_sign_in = state.any_org_needs_sign_in();
     Some(
-        div()
+        h_flex()
             .debug_selector(|| "shell/title-bar/own-status".into())
             .flex_none()
+            .gap(px(6.))
+            .items_center()
+            // As Teams: the sign stays next to the picture while an org needs sign-in.
+            .when(org_sign_in, |row| {
+                row.child(
+                    div()
+                        .id("title-org-sign-in")
+                        .debug_selector(|| ORG_SIGN_IN_TAG.into())
+                        .flex_none()
+                        .tooltip(|window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(tr(
+                                "status_menu.org_sign_in",
+                            ))
+                            .build(window, cx)
+                        })
+                        .child(sign_in_sign()),
+                )
+            })
             .child(
                 Button::new("title-own-status")
                     .tooltip(version_tooltip())
@@ -265,6 +291,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
                 label,
                 state.orgs.is_active(org),
                 state.org_unread_count(org),
+                state.org_needs_sign_in(org),
             )
         })
         .collect();
@@ -272,7 +299,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
         return popup;
     }
     rows.into_iter()
-        .fold(popup, |popup, (org, label, active, unread)| {
+        .fold(popup, |popup, (org, label, active, unread, sign_in)| {
             let app = app.clone();
             popup.item(
                 PopupMenuItem::element(move |_, _| {
@@ -280,7 +307,10 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
                         .w_full()
                         .gap(px(8.))
                         .items_center()
-                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .child(div().min_w_0().truncate().child(label.clone()))
+                        // Teams puts the sign right after the name.
+                        .when(sign_in, |row| row.child(sign_in_sign()))
+                        .child(div().flex_1())
                         .when(unread > 0, |row| {
                             row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
                         })

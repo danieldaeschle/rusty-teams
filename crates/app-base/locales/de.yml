@@ -735,6 +735,7 @@ shell:
   restarting: Wird neu gestartet...
 status_menu:
   guest_org: "%{name} (Gast)"
+  org_sign_in: Melden Sie sich erneut an, um Benachrichtigungen dieser Organisation zu erhalten
   view_account: Konto anzeigen
   sign_out: "Abmelden"
   switch_account: Konto wechseln

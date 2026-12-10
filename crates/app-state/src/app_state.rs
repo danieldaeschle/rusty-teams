@@ -169,6 +169,8 @@ pub struct AppState {
     pub orgs: app_base::orgs::Orgs,
     /// Chats with new messages per org that is not open, for the account menu badge.
     pub org_unread: HashMap<String, HashSet<String>>,
+    /// Tenant ids of the other orgs that refuse to renew their session until the user signs in.
+    pub org_sign_in: HashSet<String>,
     /// Tenant id of the guest org this start left because Microsoft refused its sign-in; told once online.
     pub refused_org: Option<String>,
     /// A failed org restart is told once; the refused guest org asks for it again on every retry.
@@ -375,6 +377,7 @@ impl AppState {
             start_on_channels: false,
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
+            org_sign_in: HashSet::new(),
             refused_org: None,
             org_restart_failure_shown: false,
             pending_jump: None,
@@ -1738,6 +1741,16 @@ impl AppState {
             }
             BackendEvent::GuestOrgRefused(tenant_id) => {
                 self.leave_refused_guest_org(&tenant_id, cx)
+            }
+            BackendEvent::OrgSignIn { org_id, needed } => {
+                let changed = if needed {
+                    self.org_sign_in.insert(org_id)
+                } else {
+                    self.org_sign_in.remove(&org_id)
+                };
+                if changed {
+                    cx.notify();
+                }
             }
             BackendEvent::OrgMessage(message) => {
                 self.org_unread
