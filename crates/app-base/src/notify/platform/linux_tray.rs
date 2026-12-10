@@ -1,8 +1,10 @@
 //! Tray icon on Linux through the StatusNotifierItem D-Bus protocol (KDE Plasma
 //! natively; GNOME with the AppIndicator extension).
 
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::{fs, io};
 
 use chatsvc::ForcedKind;
 use ksni::blocking::{Handle, TrayMethods as _};
@@ -10,11 +12,26 @@ use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{Category, Icon, MenuItem, ToolTip};
 
 use super::{TrayCommand, TrayPresence};
-use crate::linux_desktop::DESKTOP_ID;
+use crate::linux_desktop::{DESKTOP_ID, Layout};
 use crate::notify::tray_status;
 
 const TRAY_ICON_SIZES: [u32; 3] = [22, 32, 64];
 const DOT_COLOR: [u8; 4] = [0xef, 0x44, 0x44, 0xff];
+/// One-colour glyphs the tray host paints in the panel's text colour: Plasma through the
+/// `ColorScheme-Text` class, GTK hosts through the `-symbolic` name. An icon theme without
+/// `FollowsColorScheme` shows the colour in the file, which is light for the dark panel most
+/// desktops have.
+const SYMBOLIC_ICON: (&str, &str) = (
+    "rusty-teams-tray-symbolic",
+    include_str!("tray-symbolic.svg"),
+);
+const SYMBOLIC_UNREAD_ICON: (&str, &str) = (
+    "rusty-teams-tray-unread-symbolic",
+    include_str!("tray-unread-symbolic.svg"),
+);
+/// Where `hicolor` keeps symbolic app icons. The glyphs go into the user's icon theme: Plasma
+/// did not load them from a folder announced with `IconThemePath`.
+const SYMBOLIC_THEME_FOLDER: &str = "symbolic/apps";
 
 #[derive(Clone)]
 struct Labels {
@@ -46,6 +63,9 @@ struct Item {
     mention: bool,
     plain: Vec<Icon>,
     dotted: Vec<Icon>,
+    /// The symbolic glyphs are in the user's icon theme. When they could not be written the
+    /// host gets no icon name and shows the coloured pixmap.
+    symbolic: bool,
 }
 
 impl Item {
@@ -127,6 +147,19 @@ impl ksni::Tray for Item {
         Category::Communications
     }
 
+    fn icon_name(&self) -> String {
+        if !self.symbolic {
+            return String::new();
+        }
+        let (name, _) = if self.mention {
+            SYMBOLIC_UNREAD_ICON
+        } else {
+            SYMBOLIC_ICON
+        };
+        name.to_owned()
+    }
+
+    /// What a host shows when it cannot load the named glyph.
     fn icon_pixmap(&self) -> Vec<Icon> {
         if self.mention {
             self.dotted.clone()
@@ -192,6 +225,7 @@ impl Tray {
             mention: presence.mention,
             plain,
             dotted,
+            symbolic: install_symbolic_icons(),
         };
         let handle = match item.spawn() {
             Ok(handle) => handle,
@@ -246,6 +280,33 @@ impl Drop for Tray {
     }
 }
 
+fn install_symbolic_icons() -> bool {
+    let Some(layout) = Layout::current() else {
+        return false;
+    };
+    let folder = layout.icons_dir().join(SYMBOLIC_THEME_FOLDER);
+    match write_symbolic_icons(&folder) {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("tray icon stays coloured: {error}");
+            false
+        }
+    }
+}
+
+fn write_symbolic_icons(folder: &Path) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    for (name, svg) in [SYMBOLIC_ICON, SYMBOLIC_UNREAD_ICON] {
+        let file = folder.join(format!("{name}.svg"));
+        // Unchanged files keep their date, so the host's icon cache stays valid.
+        if fs::read(&file).is_ok_and(|current| current == svg.as_bytes()) {
+            continue;
+        }
+        fs::write(file, svg)?;
+    }
+    Ok(())
+}
+
 /// The icon in every tray size, plain and with the unread dot, as ARGB32 big endian.
 fn tray_icons(icon_png: &[u8]) -> Option<(Vec<Icon>, Vec<Icon>)> {
     let decoded = image::load_from_memory(icon_png).ok()?;
@@ -289,6 +350,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn symbolic_icons_are_written_and_can_be_recoloured() {
+        let folder = std::env::temp_dir().join(format!("tray-icons-test-{}", std::process::id()));
+        write_symbolic_icons(&folder).unwrap();
+        for (name, svg) in [SYMBOLIC_ICON, SYMBOLIC_UNREAD_ICON] {
+            // Both hosts must be able to recolour the glyph.
+            assert!(name.ends_with("-symbolic"));
+            assert!(svg.contains("current-color-scheme") && svg.contains("ColorScheme-Text"));
+            let file = format!("{name}.svg");
+            assert_eq!(fs::read_to_string(folder.join(&file)).unwrap(), svg);
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn icons_come_in_every_size_as_argb() {
         let png = crate::appearance::AppIcon::RustyTeams.png();
         let (plain, dotted) = tray_icons(png).unwrap();
@@ -328,7 +403,10 @@ mod tests {
             mention: false,
             plain: Vec::new(),
             dotted: Vec::new(),
+            symbolic: false,
         };
+        // Without the glyph folder the host gets no icon name and uses the pixmap.
+        assert!(ksni::Tray::icon_name(&item).is_empty());
         let MenuItem::SubMenu(menu) = status_submenu(&item) else {
             panic!("expected status submenu");
         };
