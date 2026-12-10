@@ -538,7 +538,9 @@ impl AppState {
                 let running = this.update(cx, |state, cx| {
                     let visible = state.call.as_ref().is_some_and(|call| call.id == call_id);
                     if visible {
-                        if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS) {
+                        if ticks.is_multiple_of(SHARE_SOURCES_EVERY_TICKS)
+                            && state.call.as_ref().is_some_and(|call| call.share_menu_open)
+                        {
                             state.refresh_share_sources();
                         }
                         state.tick_call_layout(cx);
@@ -904,6 +906,9 @@ impl AppState {
         self.send_call_command(CallCommand::StopShare);
     }
 
+    /// Captures a thumbnail of every screen and window for the Share menu. Only while the menu
+    /// is open: on Windows each capture draws the yellow capture border around its window, and
+    /// Windows 10 cannot turn that border off.
     pub fn refresh_share_sources(&self) {
         let idle = self
             .call
