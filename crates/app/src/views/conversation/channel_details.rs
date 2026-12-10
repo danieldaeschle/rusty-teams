@@ -19,6 +19,7 @@ use crate::rows::reply_excerpt;
 use crate::theme;
 use crate::views::attachments::file_badge;
 use crate::views::avatar::{person_avatar, with_presence};
+use crate::views::profile_card::opens_profile;
 use crate::views::scroll_edge::with_top_edge;
 
 pub const CHANNEL_DETAILS_TAG: &str = "shell/islands/main/channel-details";
@@ -242,8 +243,15 @@ impl ConversationView {
         } else {
             Vec::new()
         };
+        let mut wanted_people: Vec<String> = Vec::new();
         if !people.is_empty() {
-            let shown = shown_people_count(people.len(), self.details_people_expanded);
+            let shown_people = shown_people_count(people.len(), self.details_people_expanded);
+            // Status and photos of the listed people, asked for once the pane is drawn.
+            wanted_people = people
+                .iter()
+                .take(shown_people)
+                .filter_map(|person| person.user_id.clone())
+                .collect();
             let mut section = v_flex()
                 .w_full()
                 .gap(px(4.))
@@ -253,10 +261,10 @@ impl ConversationView {
                     tr("conversation.details.people"),
                     people.len()
                 )));
-            for (index, person) in people.iter().take(shown).enumerate() {
+            for (index, person) in people.iter().take(shown_people).enumerate() {
                 section = section.child(self.person_row(index, person, directory));
             }
-            if people.len() > shown {
+            if people.len() > shown_people {
                 section = section.child(
                     Button::new("channel-details-see-all-people")
                         .ghost()
@@ -317,6 +325,15 @@ impl ConversationView {
                 );
             }
             body = body.child(section);
+        }
+        if !wanted_people.is_empty() {
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                app.update(cx, |state, cx| {
+                    state.request_avatars(wanted_people.clone(), cx);
+                    state.request_presence(wanted_people, cx);
+                });
+            });
         }
         let header = if expanded {
             h_flex()
@@ -476,7 +493,15 @@ impl ConversationView {
             .gap(px(10.))
             .items_center()
             .rounded(px(8.))
-            .child(avatar)
+            .child(
+                opens_profile(
+                    div()
+                        .id(("channel-details-person-avatar", index))
+                        .flex_none(),
+                    person.user_id.as_deref(),
+                )
+                .child(avatar),
+            )
             .child(
                 v_flex()
                     .flex_1()
@@ -499,7 +524,7 @@ impl ConversationView {
                         )
                     }),
             )
-            // Like the members list: a click on someone else opens your chat with them.
+            // A click on someone else opens your chat with them; the avatar opens the profile card.
             .when_some(opens_chat, |row, user_id| {
                 let app = self.app.clone();
                 row.cursor_pointer()

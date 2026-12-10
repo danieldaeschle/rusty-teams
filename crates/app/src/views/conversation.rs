@@ -21,8 +21,8 @@ use teams_core::{ExecuteAction, FileCard, FileKind, ImageRef, WindowDirection, w
 
 mod channel_details;
 pub use channel_details::{
-    CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PINNED_TAG, CHANNEL_DETAILS_SHARED_TAG,
-    CHANNEL_DETAILS_TAG,
+    CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
+    CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,
 };
 pub(crate) mod chat_header_actions;
 mod copilot;
