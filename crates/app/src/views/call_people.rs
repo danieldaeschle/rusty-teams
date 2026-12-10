@@ -16,7 +16,7 @@ use super::avatar::person_avatar;
 use super::call_extras::open_invite_picker;
 use super::call_organizer::{pill, tile_menu};
 use super::call_toolbar::tool_face;
-use super::call_view::{BANNER_HEIGHT, CHAT_PANEL_WIDTH, MENU_WIDTH};
+use super::call_view::{BANNER_HEIGHT, MENU_WIDTH};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
@@ -551,8 +551,7 @@ pub fn people_panel(
         v_flex()
             .id("call-people-panel")
             .debug_selector(|| "shell/islands/main/call-people".into())
-            .w(px(CHAT_PANEL_WIDTH))
-            .h_full()
+            .size_full()
             .flex_shrink(1.)
             .min_w_0()
             .rounded(px(10.))

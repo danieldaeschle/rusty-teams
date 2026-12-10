@@ -1,16 +1,19 @@
 use std::path::{Path, PathBuf};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use chrono::Utc;
 use graph::HostedImage;
 use store::{ImageFileCache, ImageRecord};
 
 use crate::engine::SyncEngine;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::events::CoreEvent;
 use crate::external_image::external_image_url;
 use crate::image_size::sniff;
 use crate::remote::Remote;
 use crate::stored::ImageRef;
+use url::Url;
 
 pub const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 
@@ -131,6 +134,41 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    /// The bytes of an image pasted with HTML, fetched like Teams web does before it uploads it
+    /// to the chat: a Teams image through AMS, a GIF or sticker straight from its host, an image
+    /// from another site through the Teams image proxy unless the messaging policy forbids it.
+    pub async fn pasted_image(&self, src: &str) -> Result<Vec<u8>> {
+        if let Some(bytes) = data_url_image(src) {
+            return Ok(bytes);
+        }
+        if let Some(url) = external_image_url(src) {
+            return Ok(self.remote.external_image(&url).await?.bytes);
+        }
+        let teams = chatsvc::hosted_content_image_url(src);
+        if chatsvc::is_ams_object_url(teams.as_deref().unwrap_or(src)) {
+            return Ok(self.remote.hosted_content(src).await?.bytes);
+        }
+        let web = Url::parse(src).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+        if !web {
+            return Err(Error::Unsupported("pasted image source"));
+        }
+        if !self
+            .remote
+            .allow_paste_internet_image()
+            .await
+            .unwrap_or(true)
+        {
+            return Err(Error::Unsupported("pasting internet images"));
+        }
+        // An image already behind the Teams image proxy is an internet image too.
+        let url = if chatsvc::is_link_image_url(src) {
+            src.to_owned()
+        } else {
+            chatsvc::image_proxy_url(src)
+        };
+        Ok(self.remote.hosted_content(&url).await?.bytes)
+    }
+
     fn claim_image(&self, key: &str) -> bool {
         self.images_in_flight
             .lock()
@@ -146,11 +184,29 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
+/// The bytes of a base64 `data:image/...` URL.
+pub fn data_url_image(src: &str) -> Option<Vec<u8>> {
+    let (meta, data) = src.trim_start().split_once(',')?;
+    let meta = meta.to_ascii_lowercase();
+    let mut params = meta.strip_prefix("data:")?.split(';').map(str::trim);
+    if !params.next()?.starts_with("image/") || params.next_back() != Some("base64") {
+        return None;
+    }
+    let data: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    STANDARD_NO_PAD.decode(data.trim_end_matches('=')).ok()
+}
+
 fn file_extension(content_type: &str, bytes: &[u8]) -> &'static str {
-    let kind = if content_type.is_empty() {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let kind = if media_type.is_empty() {
         sniff(bytes).map_or("", |info| info.content_type)
     } else {
-        content_type
+        media_type.as_str()
     };
     match kind {
         "image/png" => "png",
@@ -162,5 +218,17 @@ fn file_extension(content_type: &str, bytes: &[u8]) -> &'static str {
         "video/quicktime" => "mov",
         "video/webm" => "webm",
         _ => "bin",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_extension;
+
+    #[test]
+    fn file_extension_strips_parameters_and_ignores_case() {
+        assert_eq!(file_extension("video/mp4; codecs=\"avc1\"", &[]), "mp4");
+        assert_eq!(file_extension("Video/MP4", &[]), "mp4");
+        assert_eq!(file_extension("image/jpeg; charset=binary", &[]), "jpg");
     }
 }

@@ -722,6 +722,22 @@ fn pasted_markdown_is_detected() {
 }
 
 #[test]
+fn underscores_inside_identifiers_stay_text() {
+    let pasted = "MCP Server: AI__MCP__DEV.MCP.MCP__DATAPLATFORM\nCheck\tResult\n(SV__RISK_MVP) on DATAPLATFORM_DEV";
+    assert!(!has_markdown(pasted));
+    assert_eq!(Draft::from_markdown(pasted).text(), pasted);
+    let draft = Draft::from_markdown("_snake_case name_ and _it_");
+    assert_eq!(draft.text(), "snake_case name and it");
+    assert_eq!(
+        draft.marks(),
+        [
+            mark(0..15, MarkKind::Italic),
+            mark(20..22, MarkKind::Italic)
+        ]
+    );
+}
+
+#[test]
 fn slices_carry_formatting_into_another_draft() {
     let source = Draft::from_markdown("intro **bold**\n- one\n- two");
     let end = source.text().len();

@@ -1064,6 +1064,67 @@ mod tests {
     }
 
     #[test]
+    fn teams_gateway_pictures_and_clips_all_show_and_the_clips_play() {
+        let object = |id: &str, view: &str| {
+            format!("https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/{id}/views/{view}")
+        };
+        let picture = |id: &str| {
+            format!(
+                r#"<p><img src="{}" itemscope="" itemtype="http://schema.skype.com/AMSImage" style="width:250px; height:250px"></p>"#,
+                object(id, "imgo")
+            )
+        };
+        let clip = |id: &str| {
+            format!(
+                r#"<p><video src="{}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" data-duration="PT14S" style="width:540px; height:960px"></video></p>"#,
+                object(id, "video")
+            )
+        };
+        let html = [
+            picture("0-weu-d1-p1"),
+            picture("0-weu-d1-p2"),
+            clip("0-weu-d1-c1"),
+            clip("0-weu-d1-c2"),
+            clip("0-weu-d1-c3"),
+        ]
+        .concat();
+        let shown = [
+            object("0-weu-d1-p1", "imgo"),
+            object("0-weu-d1-p2", "imgo"),
+            object("0-weu-d1-c1", "thumbnail"),
+            object("0-weu-d1-c2", "thumbnail"),
+            object("0-weu-d1-c3", "thumbnail"),
+        ];
+
+        let span_images: Vec<String> = html_to_spans(&html)
+            .into_iter()
+            .filter_map(|span| match span {
+                Span::Image { hosted_content_url } => Some(hosted_content_url),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(span_images, shown);
+
+        let found = images(&record(&html, "[]"));
+        let urls: Vec<&str> = found.iter().map(|image| image.url.as_str()).collect();
+        assert_eq!(urls, shown);
+        for clip in &found[2..] {
+            assert_eq!((clip.width, clip.height), (Some(540), Some(960)));
+        }
+        let played: Vec<Option<String>> = found.iter().map(ImageRef::video_url).collect();
+        assert_eq!(
+            played,
+            [
+                None,
+                None,
+                Some(object("0-weu-d1-c1", "video")),
+                Some(object("0-weu-d1-c2", "video")),
+                Some(object("0-weu-d1-c3", "video")),
+            ]
+        );
+    }
+
+    #[test]
     fn two_giphy_gifs_get_different_image_ids_and_the_gif_kind() {
         let html = concat!(
             r#"<img src="https://media0.giphy.com/media/abc/giphy.gif" alt="  dancing cat ">"#,

@@ -24,6 +24,8 @@ pub mod end;
 pub mod engine;
 pub mod error;
 pub mod framing;
+#[cfg(target_os = "linux")]
+pub mod gpu_effects;
 pub mod health;
 pub mod hold;
 pub mod host_load;

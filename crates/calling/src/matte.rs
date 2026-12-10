@@ -6,12 +6,12 @@ use crate::mask::{Axis, Mask, axis};
 const GUIDE_WIDTH: usize = 160;
 const FILTER_RADIUS: usize = 3;
 const FILTER_EPSILON: f32 = 3e-3;
-const CHROMA_WEIGHT: f32 = 2.;
+pub(crate) const CHROMA_WEIGHT: f32 = 2.;
 const MATTE_LOW: f32 = 0.2;
 const MATTE_HIGH: f32 = 0.8;
 const SURE_PERSON: f32 = 0.95;
 const SURE_BACKGROUND: f32 = 0.05;
-const CERTAINTY_RAMP: f32 = 0.05;
+pub(crate) const CERTAINTY_RAMP: f32 = 0.05;
 const MAX_BANDS: usize = 4;
 const CHANNELS: usize = 3;
 
@@ -200,7 +200,7 @@ fn cell_means(
     means
 }
 
-fn small_guide(planes: &Planes, factor: usize) -> ([Vec<f32>; CHANNELS], usize, usize) {
+pub(crate) fn small_guide(planes: &Planes, factor: usize) -> ([Vec<f32>; CHANNELS], usize, usize) {
     let small = (
         planes.width.div_ceil(factor),
         planes.height.div_ceil(factor),
@@ -234,9 +234,9 @@ fn small_guide(planes: &Planes, factor: usize) -> ([Vec<f32>; CHANNELS], usize, 
     )
 }
 
-struct Coefficients {
-    slope: [Vec<f32>; CHANNELS],
-    offset: Vec<f32>,
+pub(crate) struct Coefficients {
+    pub(crate) slope: [Vec<f32>; CHANNELS],
+    pub(crate) offset: Vec<f32>,
     width: usize,
 }
 
@@ -256,7 +256,7 @@ fn solve(covariance: [[f32; CHANNELS]; CHANNELS], target: [f32; CHANNELS]) -> [f
     })
 }
 
-fn coefficients(
+pub(crate) fn coefficients(
     guide: &[Vec<f32>; CHANNELS],
     person: &[f32],
     width: usize,
@@ -374,6 +374,10 @@ impl Upsampler<'_> {
     }
 }
 
+pub(crate) fn guide_factor(width: usize, settings: &RefineSettings) -> usize {
+    (width / settings.guide_width).max(1)
+}
+
 /// Snaps the low-resolution `mask` to the colour edges of the full-resolution frame with a fast colour guided filter.
 pub fn refine(mask: &Mask, planes: Planes) -> Matte {
     refine_with(mask, planes, RefineSettings::default())
@@ -384,8 +388,7 @@ pub fn refine_with(mask: &Mask, planes: Planes, settings: RefineSettings) -> Mat
     if mask.matte {
         return upscaled(mask, width, height);
     }
-    let factor = (width / settings.guide_width).max(1);
-    let (guide, small_width, small_height) = small_guide(&planes, factor);
+    let (guide, small_width, small_height) = small_guide(&planes, guide_factor(width, &settings));
     let prior = mask.resampled(small_width, small_height);
     let coefficients = coefficients(&guide, &prior, small_width, small_height);
     let upsampler = Upsampler {

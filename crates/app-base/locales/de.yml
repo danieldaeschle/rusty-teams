@@ -893,10 +893,12 @@ conversation:
     open_chat: Chatdetails öffnen
     close_chat: Chatdetails schliessen
     in_this_chat: In diesem Chat
+    people: Personen
     pinned: Angeheftet
     see_all: Alle anzeigen
     see_all_pinned: Alle angehefteten Beiträge anzeigen
     see_all_shared: Alle geteilten Dateien anzeigen
+    see_all_people: Alle Personen in diesem Chat anzeigen
     back: Zurück
     pinned_post: Angehefteter Beitrag
   header:

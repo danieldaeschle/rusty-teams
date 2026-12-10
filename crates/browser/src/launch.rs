@@ -99,7 +99,7 @@ pub fn firefox_arguments(spec: &ArgumentSpec) -> Vec<String> {
 }
 
 /// Prefs for the app's own Firefox profile: no first-run pages, no restored tabs, no quit prompts,
-/// no Safe Mode.
+/// no Safe Mode, and no shutdown clearing.
 const FIREFOX_PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.startup.page", 0);
@@ -112,6 +112,13 @@ user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 // A browser the app stopped hard counts as a startup crash; Safe Mode would hang a headless start.
 user_pref("toolkit.startup.max_resumed_crashes", -1);
 user_pref("zen.welcome-screen.seen", true);
+// The profile is the app's session store: Teams keeps its MSAL token cache in localStorage and
+// the cache key in a cookie. LibreWolf and other hardened Firefox builds clear cookies and site
+// storage on shutdown by default, which throws that cache away and asks for sign-in on every run.
+user_pref("privacy.sanitize.sanitizeOnShutdown", false);
+user_pref("privacy.clearOnShutdown_v2.cookiesAndStorage", false);
+user_pref("privacy.clearOnShutdown.cookies", false);
+user_pref("privacy.clearOnShutdown.offlineApps", false);
 "#;
 
 fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
@@ -422,6 +429,17 @@ mod tests {
         );
         let visible = firefox_arguments(&spec(false, &urls));
         assert!(!visible.iter().any(|argument| argument.contains("headless")));
+    }
+
+    #[test]
+    fn the_firefox_profile_keeps_cookies_and_storage_on_shutdown() {
+        for pref in [
+            r#"user_pref("privacy.sanitize.sanitizeOnShutdown", false);"#,
+            r#"user_pref("privacy.clearOnShutdown_v2.cookiesAndStorage", false);"#,
+            r#"user_pref("privacy.clearOnShutdown.cookies", false);"#,
+        ] {
+            assert!(FIREFOX_PREFS.contains(pref), "missing {pref}");
+        }
     }
 
     #[test]

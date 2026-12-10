@@ -1,0 +1,212 @@
+//! The GPU path against the CPU path on the same frames. Skipped without a usable GPU, unless
+//! `CALLING_GPU_REQUIRED=1` makes that a failure.
+
+use super::*;
+use crate::composite::{Backdrop, composite};
+use crate::matte::refine;
+
+// Not a multiple of the background cell's height, so partial bottom cells and an odd chroma row
+// are covered; `odd_widths_match_cpu` covers the right edge.
+const WIDTH: usize = 648;
+const HEIGHT: usize = 362;
+
+fn gpu() -> Option<GpuEffects> {
+    match GpuEffects::new() {
+        Ok(gpu) => Some(gpu),
+        Err(error) => {
+            assert!(
+                std::env::var("CALLING_GPU_REQUIRED").ok().as_deref() != Some("1"),
+                "CALLING_GPU_REQUIRED=1 but {error}"
+            );
+            eprintln!("skipped: {error}");
+            None
+        }
+    }
+}
+
+fn frame() -> I420Buffer {
+    painted(I420Buffer::new(WIDTH as u32, HEIGHT as u32))
+}
+
+/// A textured background and a person-shaped ellipse with a different colour. Row padding is
+/// set too, so two frames painted alike are equal byte for byte.
+fn painted(mut buffer: I420Buffer) -> I420Buffer {
+    let (width, height) = (buffer.width() as usize, buffer.height() as usize);
+    let (luma_stride, blue_stride, red_stride) = buffer.strides();
+    let (plane_y, plane_u, plane_v) = buffer.data_mut();
+    for plane in [&mut *plane_y, &mut *plane_u, &mut *plane_v] {
+        plane.fill(7);
+    }
+    let inside = |column: usize, row: usize| {
+        let x = (column as f32 / width as f32 - 0.5) / 0.22;
+        let y = (row as f32 / height as f32 - 0.6) / 0.45;
+        x * x + y * y < 1.
+    };
+    for row in 0..height {
+        for column in 0..width {
+            plane_y[row * luma_stride as usize + column] = if inside(column, row) {
+                170 + ((column * 7 + row * 3) % 40) as u8
+            } else {
+                40 + ((column / 9 + row / 5) % 2) as u8 * 60 + (column % 13) as u8
+            };
+        }
+    }
+    for row in 0..height.div_ceil(2) {
+        for column in 0..width.div_ceil(2) {
+            let person = inside(column * 2, row * 2);
+            plane_u[row * blue_stride as usize + column] = if person { 110 } else { 140 };
+            plane_v[row * red_stride as usize + column] = if person { 150 } else { 120 };
+        }
+    }
+    buffer
+}
+
+/// The segmenter's view of the same ellipse: coarse and soft at the edge.
+fn mask() -> Mask {
+    Mask::from_fn(256, 144, |x, y| {
+        let (x, y) = ((x - 0.5) / 0.22, (y - 0.6) / 0.45);
+        let distance = (x * x + y * y).sqrt();
+        ((1.08 - distance) / 0.16).clamp(0., 1.)
+    })
+}
+
+fn picture() -> PicturePlanes {
+    picture_of(WIDTH, HEIGHT)
+}
+
+fn picture_of(width: usize, height: usize) -> PicturePlanes {
+    let rgb: Vec<u8> = (0..width * height)
+        .flat_map(|index| {
+            let (column, row) = (index % width, index / width);
+            [
+                (column % 256) as u8,
+                (row % 256) as u8,
+                ((column + row) / 5 % 256) as u8,
+            ]
+        })
+        .collect();
+    PicturePlanes::new(&rgb, width, height)
+}
+
+/// The GPU's floating point may round a sample the other way; nothing more.
+fn assert_close(cpu: &I420Buffer, gpu: &I420Buffer) {
+    let (cpu_planes, gpu_planes) = (cpu.data(), gpu.data());
+    for (name, cpu, gpu) in [
+        ("luma", cpu_planes.0, gpu_planes.0),
+        ("blue", cpu_planes.1, gpu_planes.1),
+        ("red", cpu_planes.2, gpu_planes.2),
+    ] {
+        let differences: Vec<u8> = cpu.iter().zip(gpu).map(|(a, b)| a.abs_diff(*b)).collect();
+        let largest = differences.iter().copied().max().unwrap_or(0);
+        let off_by_more_than_one = differences.iter().filter(|&&d| d > 1).count();
+        assert!(
+            largest <= 3 && off_by_more_than_one * 1000 <= differences.len(),
+            "{name}: largest difference {largest}, {off_by_more_than_one} samples off by more than 1"
+        );
+    }
+}
+
+fn check(mask: Mask, picture: Option<&PicturePlanes>) {
+    check_on(frame, mask, picture);
+}
+
+fn check_on(frame: impl Fn() -> I420Buffer, mask: Mask, picture: Option<&PicturePlanes>) {
+    let Some(mut effects) = gpu() else {
+        return;
+    };
+    let mut cpu = frame();
+    let matte = refine(&mask, Planes::of(&cpu));
+    composite(
+        &mut cpu,
+        &matte,
+        picture.map_or(Backdrop::Blur, Backdrop::Picture),
+    );
+    let mut gpu = frame();
+    effects
+        .compose(&mut gpu, &mask, picture)
+        .expect("GPU compose");
+    assert_close(&cpu, &gpu);
+    // A second frame reuses every buffer.
+    let mut again = frame();
+    effects
+        .compose(&mut again, &mask, picture)
+        .expect("GPU compose again");
+    assert_close(&cpu, &again);
+}
+
+#[test]
+fn blur_matches_cpu() {
+    check(mask(), None);
+}
+
+#[test]
+fn blur_of_a_matting_model_matches_cpu() {
+    check(mask().into_matte(), None);
+}
+
+#[test]
+fn picture_matches_cpu() {
+    check(mask(), Some(&picture()));
+}
+
+#[test]
+fn picture_of_a_matting_model_matches_cpu() {
+    check(mask().into_matte(), Some(&picture()));
+}
+
+#[test]
+fn changing_the_picture_uploads_it_again() {
+    let Some(mut effects) = gpu() else {
+        return;
+    };
+    let (first, second) = (picture(), picture());
+    effects
+        .compose(&mut frame(), &mask(), Some(&first))
+        .expect("first picture");
+    let mut cpu = frame();
+    let matte = refine(&mask(), Planes::of(&cpu));
+    composite(&mut cpu, &matte, Backdrop::Picture(&second));
+    let mut gpu = frame();
+    effects
+        .compose(&mut gpu, &mask(), Some(&second))
+        .expect("second picture");
+    assert_close(&cpu, &gpu);
+}
+
+#[test]
+fn unaligned_strides_are_left_to_the_cpu() {
+    let Some(mut effects) = gpu() else {
+        return;
+    };
+    let mut buffer = I420Buffer::new(642, 360);
+    assert!(matches!(
+        effects.compose(&mut buffer, &mask(), None),
+        Err(GpuError::Layout)
+    ));
+}
+
+#[test]
+fn camera_starts_share_one_device() {
+    let Some(first) = gpu() else {
+        return;
+    };
+    let second = GpuEffects::new().expect("second camera start");
+    assert!(Arc::ptr_eq(&first.gpu, &second.gpu));
+}
+
+/// Strides padded to whole words, as cameras deliver them: the right edge has partial cells,
+/// one-sample chroma cells (642) and an odd width the halved matte clamps (643).
+#[test]
+fn odd_widths_match_cpu() {
+    for width in [642u32, 643] {
+        let chroma = width.div_ceil(2);
+        let frame = || painted(I420Buffer::with_strides(width, 361, 672, 336, 336));
+        assert!(chroma <= 336);
+        check_on(frame, mask(), None);
+        check_on(
+            frame,
+            mask().into_matte(),
+            Some(&picture_of(width as usize, 361)),
+        );
+    }
+}

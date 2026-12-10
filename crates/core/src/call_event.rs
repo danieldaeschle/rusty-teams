@@ -167,6 +167,11 @@ impl CallEvent {
         user_id.is_some() && self.initiator_id.as_deref() == user_id
     }
 
+    /// Only the end of a call lists who was in it; a started call has no participants yet.
+    pub fn joined_by(&self, user_id: &str) -> bool {
+        self.participant_ids.iter().any(|id| id == user_id)
+    }
+
     pub fn missed(&self, my_user_id: Option<&str>) -> bool {
         my_user_id.is_some()
             && self.phase == CallPhase::Ended

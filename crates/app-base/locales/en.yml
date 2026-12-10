@@ -893,10 +893,12 @@ conversation:
     open_chat: Open chat details
     close_chat: Close chat details
     in_this_chat: In this chat
+    people: People
     pinned: Pinned
     see_all: See all
     see_all_pinned: See all pinned posts
     see_all_shared: See all shared files
+    see_all_people: See everyone in this chat
     back: Back
     pinned_post: Pinned post
   header:

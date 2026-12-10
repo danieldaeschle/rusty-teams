@@ -35,6 +35,13 @@ pub trait Transport: Send + Sync {
         true
     }
 
+    /// Whether `Storage.getCookies` and `Storage.setCookies` work on the tab channel. True for
+    /// CDP; BiDi lacks the methods but translates them to `storage.getCookies` and
+    /// `storage.setCookie`.
+    fn supports_cookie_storage(&self) -> bool {
+        self.supports_cdp()
+    }
+
     /// While held the host must not navigate the app on its own (no parking).
     fn hold(&self, _app: App, _held: bool) {}
 }

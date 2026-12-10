@@ -21,8 +21,8 @@ use teams_core::{ExecuteAction, FileCard, FileKind, ImageRef, WindowDirection, w
 
 mod channel_details;
 pub use channel_details::{
-    CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PINNED_TAG, CHANNEL_DETAILS_SHARED_TAG,
-    CHANNEL_DETAILS_TAG,
+    CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
+    CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,
 };
 pub(crate) mod chat_header_actions;
 mod copilot;
@@ -286,6 +286,7 @@ pub struct ConversationView {
     channel_details_open: bool,
     copilot: copilot::CopilotPane,
     pinned_posts_expanded: bool,
+    details_people_expanded: bool,
     channel_details_scroll: ScrollHandle,
     scroller_watch: Option<(EntityId, Subscription)>,
     pin_previews: HashMap<String, pins::PinPreview>,
@@ -847,6 +848,7 @@ impl ConversationView {
             channel_details_open: false,
             copilot: copilot::CopilotPane::default(),
             pinned_posts_expanded: false,
+            details_people_expanded: false,
             channel_details_scroll: ScrollHandle::new(),
             scroller_watch: None,
             pin_previews: HashMap::new(),
