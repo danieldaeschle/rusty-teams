@@ -8,9 +8,9 @@ use super::UploadEvent;
 use super::UploadHandle;
 
 use super::super::attachment_tray::{
-    DoneFile, JobKind, LoadedFile, MAX_ATTACHMENTS, PasteAction, UploadJob, UploadResult,
-    discard_uploaded, names_of, paste_action, pasted_image_name, prepare_fetched_image,
-    prepare_pasted_image, read_attachment,
+    Destination, DoneFile, JobKind, LoadedFile, MAX_ATTACHMENTS, PasteAction, UploadJob,
+    UploadResult, discard_uploaded, names_of, paste_action, pasted_image_name,
+    prepare_fetched_image, prepare_pasted_image, read_attachment,
 };
 use crate::remote_image::RemoteImage;
 use crate::runtime;
@@ -158,10 +158,8 @@ impl Composer {
         }
         self.previous_value = self.input.read(cx).value().to_string();
     }
-    pub(super) fn files_allowed(&self) -> bool {
-        self.conversation_id
-            .as_deref()
-            .is_some_and(|conversation_id| !conversation_id.is_empty())
+    pub(super) fn destination(&self, cx: &App) -> Destination {
+        Destination::of(self.conversation_id.as_deref(), &self.app.read(cx).store)
     }
     pub(super) fn cancel_uploads(&mut self) {
         for (_, handle) in self.uploads.drain() {
@@ -237,10 +235,11 @@ impl Composer {
         let Some(&id) = ids.first() else {
             return;
         };
+        let destination = self.destination(cx);
         cx.spawn_in(window, async move |this, cx| {
             let loaded = cx
                 .background_executor()
-                .spawn(async move { prepare_pasted_image(pasted) })
+                .spawn(async move { prepare_pasted_image(pasted, destination) })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.finish_reading(id, loaded, window, cx)
@@ -359,6 +358,7 @@ impl Composer {
         let ids = self
             .tray
             .add_pending(&vec![pasted_image_name(); images.len()]);
+        let destination = self.destination(cx);
         let state = self.app.read(cx);
         let engine = state.engine.clone().filter(|_| !state.mode.demo);
         for (id, (offset, source)) in ids.into_iter().zip(images) {
@@ -391,7 +391,7 @@ impl Composer {
                 let loaded = match bytes {
                     Some(bytes) => {
                         cx.background_executor()
-                            .spawn(async move { prepare_fetched_image(bytes) })
+                            .spawn(async move { prepare_fetched_image(bytes, destination) })
                             .await
                     }
                     None => Err(format!("Could not paste {}.", pasted_image_name())),
@@ -415,8 +415,8 @@ impl Composer {
     ) {
         match loaded {
             Ok(loaded) => {
-                let files_allowed = self.files_allowed();
-                let job = self.tray.finish_reading(id, loaded, files_allowed);
+                let destination = self.destination(cx);
+                let job = self.tray.finish_reading(id, loaded, destination);
                 if self.tray.image(id).is_none() {
                     self.pending_anchors.remove(&id);
                 } else if self.editing.is_none() {
