@@ -413,19 +413,25 @@ pub(super) async fn prepare(
             };
             let camera_track = local_video.camera_track();
             let video_answer = match accept_mode {
-                _ if !one_to_one => AnswerVideo::Reject,
                 AcceptMode::Video if local_video.is_available() => AnswerVideo::Send(&camera_track),
                 _ => AnswerVideo::Receive,
             };
             dump_sdp(options, "3-teams-offer.sdp", &teams_offer);
-            let answered = answer_offer(
+            // A group call's mixer offer is answered like an escalation's: every video mid stays
+            // (gallery, screen share). Rejecting them stops their transceivers for good, so no
+            // later renegotiation brings cameras or a shared screen back.
+            let answered = answer_offer_with(
                 &current.peer,
                 Some(&track),
                 &teams_offer,
                 video_answer,
                 None,
+                None,
                 false,
                 one_to_one.then_some(&current.gathered),
+                !one_to_one,
+                !one_to_one,
+                false,
             )
             .await?;
             layout_plan = answered.remote.plan();
