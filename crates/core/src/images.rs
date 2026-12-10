@@ -197,10 +197,16 @@ pub fn data_url_image(src: &str) -> Option<Vec<u8>> {
 }
 
 fn file_extension(content_type: &str, bytes: &[u8]) -> &'static str {
-    let kind = if content_type.is_empty() {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let kind = if media_type.is_empty() {
         sniff(bytes).map_or("", |info| info.content_type)
     } else {
-        content_type
+        media_type.as_str()
     };
     match kind {
         "image/png" => "png",
@@ -212,5 +218,17 @@ fn file_extension(content_type: &str, bytes: &[u8]) -> &'static str {
         "video/quicktime" => "mov",
         "video/webm" => "webm",
         _ => "bin",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_extension;
+
+    #[test]
+    fn file_extension_strips_parameters_and_ignores_case() {
+        assert_eq!(file_extension("video/mp4; codecs=\"avc1\"", &[]), "mp4");
+        assert_eq!(file_extension("Video/MP4", &[]), "mp4");
+        assert_eq!(file_extension("image/jpeg; charset=binary", &[]), "jpg");
     }
 }

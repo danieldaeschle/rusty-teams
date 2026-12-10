@@ -24,6 +24,8 @@ pub(crate) const LINUX_CHROME_NAMES: &[&str] = &[
     "brave-browser-stable",
     "brave-browser-beta",
     "brave-browser-nightly",
+    "brave-origin",
+    "brave-origin-stable",
     "helium",
     "vivaldi",
     "vivaldi-stable",

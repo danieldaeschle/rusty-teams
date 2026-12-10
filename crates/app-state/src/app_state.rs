@@ -1852,7 +1852,7 @@ fn relaunch_into_personal(cx: &mut Context<AppState>) {
 /// the email prompt (ADR 0031), the same cold start a fresh install gets.
 pub fn switch_account(cx: &mut Context<AppState>) {
     app_base::diagnostics::record("connection: switching account, back to the email prompt");
-    app_base::account_context::clear();
+    app_base::account_context::clear_and_skip_profile_detection();
     relaunch_process(cx, "switch account");
 }
 

@@ -77,6 +77,7 @@ fn quit_instead_of_close(cx: &mut App) -> bool {
 
 pub fn bind_keys(cx: &mut App) {
     super::composer::bind_keys(cx);
+    super::text_viewer::bind_keys(cx);
     super::shortcuts::bind_scopes(
         cx,
         &[

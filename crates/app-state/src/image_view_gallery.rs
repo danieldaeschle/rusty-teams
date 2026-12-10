@@ -181,6 +181,39 @@ mod tests {
     }
 
     #[test]
+    fn teams_gateway_clips_show_in_the_message_but_stay_out_of_the_gallery() {
+        let object = |id: &str, view: &str| {
+            format!("https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/{id}/views/{view}")
+        };
+        let body = format!(
+            r#"<img src="{}"><video src="{}" itemtype="http://schema.skype.com/AMSVideo"></video><img src="{}"><video src="{}" itemtype="http://schema.skype.com/AMSVideo"></video>"#,
+            object("p1", "imgo"),
+            object("c1", "video"),
+            object("p2", "imgo"),
+            object("c2", "video"),
+        );
+        let rows = rows(&[record("a", 7, &body)]);
+        let shown: Vec<&str> = rows
+            .iter()
+            .flat_map(Row::messages)
+            .flat_map(|message| &message.images)
+            .map(|image| image.url.as_str())
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                object("p1", "imgo"),
+                object("c1", "thumbnail"),
+                object("p2", "imgo"),
+                object("c2", "thumbnail"),
+            ]
+        );
+        let items = collect_gallery(&rows, today(), offset());
+        let urls: Vec<&str> = items.iter().map(|item| item.image.url.as_str()).collect();
+        assert_eq!(urls, [object("p1", "imgo"), object("p2", "imgo")]);
+    }
+
+    #[test]
     fn position_matches_message_and_url() {
         let records = [
             record("a", 6, "<img src=\"https://x/one\">"),

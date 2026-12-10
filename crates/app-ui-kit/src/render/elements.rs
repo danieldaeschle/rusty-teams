@@ -221,13 +221,15 @@ pub const CODE_ROW_HEIGHT: f32 = CODE_ROW_TEXT * CODE_ROW_LINE;
 
 /// One line of a file for a virtualized list: its number, then the text, which wraps; a
 /// wrapped row has no number of its own. `last_number` sizes the number column, so every row
-/// gets the same width.
+/// gets the same width. The row text is plain, not window-selectable: the caller owns the
+/// selection and passes the `selected` byte range to paint.
 pub fn render_code_row(
-    id: String,
     number: usize,
     last_number: usize,
     text: &str,
     highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    selected: Option<std::ops::Range<usize>>,
+    layout_sink: impl FnOnce(TextLayout) + 'static,
     cx: &App,
 ) -> AnyElement {
     let text_system = cx.text_system();
@@ -239,6 +241,15 @@ pub fn render_code_row(
         )
         .map_or(8., |advance| f32::from(advance.width));
     let digits = last_number.max(1).ilog10() as f32 + 1.;
+    let fill = HighlightStyle {
+        background_color: Some(gpui_kit::base::Theme::global(cx).tokens.colors.selection),
+        ..Default::default()
+    };
+    let selected =
+        selected.map(|range| (range.start.min(text.len())..range.end.min(text.len()), fill));
+    let highlights: Vec<_> = combine_highlights(highlights, selected).collect();
+    let styled = StyledText::new(text.to_owned()).with_highlights(highlights);
+    let layout = styled.layout().clone();
     h_flex()
         .w_full()
         .items_start()
@@ -260,11 +271,13 @@ pub fn render_code_row(
                 .flex_1()
                 .min_w_0()
                 .min_h(px(CODE_ROW_HEIGHT))
-                .child(SelectableRichText::new(
-                    ElementId::Name(id.into()),
-                    text.to_owned(),
-                    highlights,
-                )),
+                .relative()
+                .child(styled)
+                .child(
+                    // Hands the laid out text to the caller once it is prepainted, so a
+                    // pointer position maps to a text index (wrapped rows included).
+                    canvas(move |_, _, _| layout_sink(layout), |_, _, _, _| {}).absolute(),
+                ),
         )
         .into_any_element()
 }
