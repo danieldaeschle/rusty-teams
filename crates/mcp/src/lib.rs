@@ -7,6 +7,7 @@ mod remote;
 mod server;
 mod settings;
 mod source;
+mod speaker_activity;
 mod tools;
 
 pub use hub::{
@@ -25,6 +26,7 @@ pub use source::{
     LinkInfo, Meeting, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, QuoteInfo,
     ReactionInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
+pub use speaker_activity::{ActiveSpeaker, SpeakerActivity, SpeakerChange};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpEndpoint {

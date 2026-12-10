@@ -11,8 +11,9 @@ use store::{
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
 
-use crate::policy::AgentPolicy;
+use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{MeetingDraft, ReactionInfo};
+use crate::speaker_activity::{ActiveSpeaker, SpeakerActivity, SpeakerLog};
 
 const EVENT_CAPACITY: usize = 1000;
 const CAPTION_CAPACITY: usize = 2000;
@@ -286,11 +287,14 @@ struct HubState {
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
     app_sessions: HashSet<String>,
+    speaker_logs: HashMap<String, SpeakerLog>,
+    speaker_seq: u64,
 }
 
 pub struct AgentHub {
     state: Mutex<HubState>,
     wake: Notify,
+    speaker_wake: Notify,
     proposal_permits: Arc<Semaphore>,
     store: Arc<Store>,
     ui: UnboundedSender<UiEvent>,
@@ -304,6 +308,7 @@ impl AgentHub {
                 ..HubState::default()
             }),
             wake: Notify::new(),
+            speaker_wake: Notify::new(),
             proposal_permits: Arc::new(Semaphore::new(PROPOSAL_PERMITS)),
             store,
             ui,
@@ -340,7 +345,13 @@ impl AgentHub {
     }
 
     pub fn set_policy(&self, policy: AgentPolicy) {
-        self.lock().policy = policy;
+        let mut state = self.lock();
+        state
+            .speaker_logs
+            .retain(|meeting_chat_id, _| speakers_allowed(&policy, meeting_chat_id));
+        state.policy = policy;
+        drop(state);
+        self.speaker_wake.notify_waiters();
     }
 
     pub fn policy(&self) -> AgentPolicy {
@@ -641,6 +652,88 @@ impl AgentHub {
         self.lock().captions.remove(conversation_id);
     }
 
+    /// Records who speaks now in the meeting `call_id` of `meeting_chat_id`. A new call in
+    /// the same chat starts a new log.
+    pub fn note_speakers(&self, meeting_chat_id: &str, call_id: u64, speakers: Vec<ActiveSpeaker>) {
+        let now = Utc::now().timestamp_millis();
+        let mut state = self.lock();
+        state.speaker_logs.retain(|_, log| !log.expired(now));
+        if !speakers_allowed(&state.policy, meeting_chat_id) {
+            return;
+        }
+        let seq = state.speaker_seq + 1;
+        let log = state
+            .speaker_logs
+            .entry(meeting_chat_id.to_owned())
+            .or_insert_with(|| SpeakerLog::new(call_id, now));
+        if log.call_id() != call_id {
+            *log = SpeakerLog::new(call_id, now);
+        }
+        if log.record(seq, now, speakers) {
+            state.speaker_seq = seq;
+            drop(state);
+            self.speaker_wake.notify_waiters();
+        }
+    }
+
+    pub fn end_speakers(&self, meeting_chat_id: &str, call_id: u64) {
+        let now = Utc::now().timestamp_millis();
+        let mut state = self.lock();
+        let seq = state.speaker_seq + 1;
+        let Some(log) = state
+            .speaker_logs
+            .get_mut(meeting_chat_id)
+            .filter(|log| log.call_id() == call_id)
+        else {
+            return;
+        };
+        if log.end(seq, now) {
+            state.speaker_seq = seq;
+        }
+        drop(state);
+        self.speaker_wake.notify_waiters();
+    }
+
+    /// The speaker changes after `cursor`, or `None` when the chat has no readable speaker log.
+    pub fn speaker_activity(
+        &self,
+        meeting_chat_id: &str,
+        cursor: Option<u64>,
+    ) -> Option<SpeakerActivity> {
+        let now = Utc::now().timestamp_millis();
+        let state = self.lock();
+        if !speakers_allowed(&state.policy, meeting_chat_id) {
+            return None;
+        }
+        state
+            .speaker_logs
+            .get(meeting_chat_id)
+            .filter(|log| !log.expired(now))
+            .map(|log| log.read(cursor))
+    }
+
+    /// Like `speaker_activity`, but while the call runs it waits up to `timeout` for a change after `cursor`.
+    pub async fn wait_speaker_activity(
+        &self,
+        meeting_chat_id: &str,
+        cursor: Option<u64>,
+        timeout: Duration,
+    ) -> Option<SpeakerActivity> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.speaker_wake.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let activity = self.speaker_activity(meeting_chat_id, cursor);
+            let settled = activity
+                .as_ref()
+                .is_none_or(|activity| !activity.changes.is_empty() || !activity.in_call);
+            if settled || tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return activity;
+            }
+        }
+    }
+
     pub fn user_typing(&self, conversation_id: &str) {
         self.push(EventKind::UserTyping {
             conversation_id: conversation_id.to_owned(),
@@ -842,6 +935,10 @@ impl AgentHub {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+fn speakers_allowed(policy: &AgentPolicy, meeting_chat_id: &str) -> bool {
+    policy.transcripts && policy.can_read(ConversationKind::Meeting, meeting_chat_id)
 }
 
 fn now_millis() -> DateTime<Utc> {
@@ -1137,6 +1234,121 @@ mod tests {
             receiver.try_recv().unwrap(),
             UiEvent::ProposalChanged(proposal)
         );
+    }
+
+    fn transcripts_policy() -> AgentPolicy {
+        AgentPolicy {
+            transcripts: true,
+            ..open_policy()
+        }
+    }
+
+    fn talker(mri: &str) -> ActiveSpeaker {
+        ActiveSpeaker {
+            mri: mri.to_owned(),
+            display_name: None,
+        }
+    }
+
+    fn speaking_mris(activity: &SpeakerActivity) -> Vec<Vec<String>> {
+        activity
+            .changes
+            .iter()
+            .map(|change| {
+                change
+                    .speakers
+                    .iter()
+                    .map(|speaker| speaker.mri.clone())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn speakers_are_kept_only_with_transcripts_allowed() {
+        let (hub, _ui, _store) = hub_with(open_policy());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        assert!(hub.speaker_activity("m1", None).is_none());
+        hub.set_policy(transcripts_policy());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        assert_eq!(
+            speaking_mris(&hub.speaker_activity("m1", None).unwrap()),
+            [["a"]]
+        );
+        hub.set_policy(AgentPolicy {
+            chats: Access::Selected(["other".to_owned()].into()),
+            ..transcripts_policy()
+        });
+        assert!(hub.speaker_activity("m1", None).is_none());
+        hub.set_policy(transcripts_policy());
+        assert!(
+            hub.speaker_activity("m1", None).is_none(),
+            "a revoked meeting loses its speakers"
+        );
+    }
+
+    #[test]
+    fn a_new_call_in_the_same_chat_starts_a_new_log() {
+        let (hub, _ui, _store) = hub_with(transcripts_policy());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        hub.end_speakers("m1", 1);
+        let ended = hub.speaker_activity("m1", None).unwrap();
+        assert!(!ended.in_call);
+        assert_eq!(speaking_mris(&ended), vec![vec!["a".to_owned()], vec![]]);
+        hub.note_speakers("m1", 2, vec![talker("b")]);
+        let rejoined = hub.speaker_activity("m1", Some(ended.next_cursor)).unwrap();
+        assert!(rejoined.in_call);
+        assert_eq!(speaking_mris(&rejoined), [["b"]]);
+        hub.end_speakers("m1", 1);
+        assert!(hub.speaker_activity("m1", None).unwrap().in_call);
+    }
+
+    #[tokio::test]
+    async fn waiting_returns_the_next_change() {
+        let (hub, _ui, _store) = hub_with(transcripts_policy());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        let cursor = hub.speaker_activity("m1", None).unwrap().next_cursor;
+        let waiter = {
+            let hub = hub.clone();
+            tokio::spawn(async move {
+                hub.wait_speaker_activity("m1", Some(cursor), Duration::from_secs(5))
+                    .await
+            })
+        };
+        tokio::time::sleep(SHORT).await;
+        hub.note_speakers("m1", 1, vec![talker("a"), talker("b")]);
+        let activity = waiter.await.unwrap().unwrap();
+        assert_eq!(speaking_mris(&activity), [["a", "b"]]);
+    }
+
+    #[tokio::test]
+    async fn waiting_without_a_change_times_out_empty() {
+        let (hub, _ui, _store) = hub_with(transcripts_policy());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        let cursor = hub.speaker_activity("m1", None).unwrap().next_cursor;
+        let activity = hub
+            .wait_speaker_activity("m1", Some(cursor), SHORT)
+            .await
+            .unwrap();
+        assert!(activity.changes.is_empty());
+        assert_eq!(activity.next_cursor, cursor);
+        assert!(hub.wait_speaker_activity("m2", None, SHORT).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn revoking_during_a_wait_returns_nothing() {
+        let (hub, _ui, _store) = hub_with(transcripts_policy());
+        hub.note_speakers("m1", 1, vec![talker("a")]);
+        let waiter = {
+            let hub = hub.clone();
+            tokio::spawn(async move {
+                hub.wait_speaker_activity("m1", Some(99), Duration::from_secs(5))
+                    .await
+            })
+        };
+        tokio::time::sleep(SHORT).await;
+        hub.set_policy(open_policy());
+        assert!(waiter.await.unwrap().is_none());
     }
 
     #[test]

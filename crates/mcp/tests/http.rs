@@ -5,10 +5,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
-    Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingDraft, MeetingOutcome, MentionInfo,
-    MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo, ServerHandle, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    Access, ActiveSpeaker, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo,
+    ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingDraft, MeetingOutcome,
+    MentionInfo, MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo, ServerHandle,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig};
@@ -466,6 +466,7 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
             "create_meeting",
             "find_availability",
             "get_image",
+            "get_speaker_activity",
             "get_transcript",
             "list_channels",
             "list_chats",
@@ -765,6 +766,95 @@ async fn list_meetings_returns_the_window() {
     .await;
     assert!(is_error);
     assert!(text.contains("end must be after start"), "{text}");
+}
+
+#[tokio::test]
+async fn get_speaker_activity_follows_who_speaks_in_a_live_meeting() {
+    let harness = Harness::start_with(true, false, true).await;
+    let client = harness.client().await;
+    let speaker = |mri: &str, name: &str| ActiveSpeaker {
+        mri: mri.to_owned(),
+        display_name: Some(name.to_owned()),
+    };
+    let (is_error, body) = call(
+        &client,
+        "get_speaker_activity",
+        json!({"meeting_chat_id": LIVE_MEETING_CHAT}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["in_call"], false);
+    assert!(body["changes"].as_array().unwrap().is_empty());
+
+    harness
+        .hub
+        .note_speakers(LIVE_MEETING_CHAT, 7, vec![speaker("8:orgid:a", "Ana")]);
+    harness.hub.note_speakers(
+        LIVE_MEETING_CHAT,
+        7,
+        vec![speaker("8:orgid:b", "Bo"), speaker("8:orgid:a", "Ana")],
+    );
+    let (is_error, body) = call(
+        &client,
+        "get_speaker_activity",
+        json!({"meeting_chat_id": LIVE_MEETING_CHAT}),
+    )
+    .await;
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["in_call"], true);
+    assert_eq!(body["changes"][0]["speakers"][0]["display_name"], "Ana");
+    assert_eq!(body["changes"][1]["speakers"][1]["mri"], "8:orgid:b");
+    assert!(body["changes"][1]["observed_at_unix_ms"].as_i64().unwrap() > 0);
+    let cursor = body["next_cursor"].as_u64().unwrap();
+
+    let waiting = {
+        let client = harness.client().await;
+        tokio::spawn(async move {
+            call(
+                &client,
+                "get_speaker_activity",
+                json!({"meeting_chat_id": LIVE_MEETING_CHAT, "cursor": cursor, "timeout_seconds": 5}),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    harness.hub.note_speakers(LIVE_MEETING_CHAT, 7, Vec::new());
+    let (is_error, body) = waiting.await.unwrap();
+    assert!(!is_error, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["changes"].as_array().unwrap().len(), 1);
+    assert!(
+        body["changes"][0]["speakers"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let (is_error, text) = call(
+        &client,
+        "get_speaker_activity",
+        json!({"meeting_chat_id": HIDDEN_MEETING_CHAT}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("not found or not allowed"), "{text}");
+}
+
+#[tokio::test]
+async fn get_speaker_activity_needs_transcripts_access() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (is_error, text) = call(
+        &client,
+        "get_speaker_activity",
+        json!({"meeting_chat_id": LIVE_MEETING_CHAT}),
+    )
+    .await;
+    assert!(is_error);
+    assert!(text.contains("transcripts are turned off"), "{text}");
 }
 
 #[tokio::test]

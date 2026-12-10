@@ -19,6 +19,7 @@ pub mod remote_command;
 pub mod schedule;
 pub mod share_actions;
 pub mod share_overlay;
+mod speakers;
 pub mod speed_dial;
 pub mod target;
 pub mod view_actions;
