@@ -708,6 +708,19 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
         .map(|candidate| candidate.display_name())
         .collect();
     assert_eq!(names, ["Adam Directory"]);
+
+    // The chat member holds no address locally and stays; a typed address keeps its hit.
+    let member = engine.mention_candidates(CHAT, "ada ex", 10).await.unwrap();
+    assert_eq!(member[0].display_name(), "Ada Example");
+    let by_address = engine
+        .mention_candidates(CHAT, "adm-adam@example.test", 10)
+        .await
+        .unwrap();
+    assert!(
+        by_address
+            .iter()
+            .any(|candidate| candidate.display_name() == "Adam Directory (Admin)")
+    );
 }
 #[tokio::test]
 async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
