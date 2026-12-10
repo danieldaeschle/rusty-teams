@@ -22,7 +22,9 @@ use crate::views::call_notice::RecapActions;
 use crate::views::composer::Composer;
 use crate::views::message_appear::AppearKind;
 use crate::views::message_context_menu::message_context_menu;
-use crate::views::message_row::{DeliveryActions, RowActions, RowSelect, SharedRowAction};
+use crate::views::message_row::{
+    DeliveryActions, RightPress, RowActions, RowSelect, SharedRowAction,
+};
 use crate::views::post_card::{PostAction, PostActions};
 use crate::views::reaction_proposal_pill::ReactionPill;
 use crate::views::toolbar_placement::TimelineBounds;
@@ -38,6 +40,7 @@ pub(super) struct RenderEnv {
     pub agent_runs: Rc<RefCell<HashMap<String, AgentRun>>>,
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
+    pub right_press: RightPress,
     pub appearing: HashMap<String, AppearKind>,
 }
 
@@ -306,7 +309,7 @@ impl RenderEnv {
                 cx.defer(move |cx| {
                     handle
                         .update(cx, move |_, window, cx| {
-                            view.update(cx, |this, cx| this.begin_reply(&key, window, cx))
+                            view.update(cx, |this, cx| this.toggle_reply(&key, window, cx))
                                 .ok();
                         })
                         .ok();
@@ -376,6 +379,7 @@ impl RenderEnv {
             delivery,
             reply: reply.filter(|_| !selecting),
             open_context: open_context.filter(|_| !selecting),
+            right_press: self.right_press.clone(),
             context_menu: context_menu.filter(|_| !selecting),
             hovered: hovered.filter(|_| !selecting),
             menu: menu.filter(|_| !selecting),

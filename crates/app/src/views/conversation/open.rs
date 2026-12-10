@@ -53,6 +53,7 @@ impl ConversationView {
         self.toolbar_pinned = None;
         self.toolbar_suppressed = None;
         self.context_menu = None;
+        self.right_press.clear();
         self.agent_layouts.clear();
         self.agent_runs.borrow_mut().clear();
         self.reaction_proposals.borrow_mut().clear();
@@ -135,6 +136,7 @@ impl ConversationView {
             self.toolbar_pinned = None;
             self.toolbar_suppressed = None;
             self.hovered_message = None;
+            self.right_press.clear();
             self.pointer_on = PointerOn::default();
             self.sync_generation += 1;
             self.draft.update(cx, |draft, cx| draft.reset(window, cx));
