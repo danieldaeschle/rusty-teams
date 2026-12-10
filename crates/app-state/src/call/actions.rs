@@ -405,6 +405,7 @@ impl AppState {
         }
         self.apply_recording_rights();
         self.follow_call(call_id, updates, report, cx);
+        self.follow_system_mic(cx);
         cx.emit(AppEvent::Call);
         cx.notify();
     }
@@ -612,6 +613,9 @@ impl AppState {
             self.apply_held_call_update(update, cx);
             return;
         }
+        if matches!(update, CallUpdate::Muted(false)) {
+            self.system_mic_saw_unmute();
+        }
         let media = self.call_media.clone();
         let mic_level = self.call_mic_level.clone();
         let Some(call) = self.call.as_mut().filter(|call| call.id == call_id) else {
@@ -775,6 +779,7 @@ impl AppState {
         if back_to_held {
             self.call = self.held_call.take();
         }
+        self.stop_system_mic();
         match (next_move, end_screen) {
             (Some(next_move), _) => self.join_moved_call(next_move, cx),
             (None, Some(end_screen)) => self.call_end = Some(end_screen),
