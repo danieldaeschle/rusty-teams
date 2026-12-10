@@ -63,6 +63,14 @@ impl Layout {
         self.data_dir.join("icons").join("hicolor")
     }
 
+    /// Where the tray's one-colour glyphs go, see `notify::platform::linux_tray`.
+    pub fn tray_glyph_file(&self, name: &str) -> PathBuf {
+        self.icons_dir()
+            .join("symbolic")
+            .join("apps")
+            .join(format!("{name}.svg"))
+    }
+
     pub fn icon_file(&self, size: u32) -> PathBuf {
         self.icons_dir()
             .join(format!("{size}x{size}"))
@@ -118,6 +126,12 @@ pub fn ask_again(store: &store::Store) {
     let _ = store.set_meta(DONT_ASK_META_KEY, "0");
 }
 
+/// The tray's one-colour glyphs in the user's `hicolor`: plain, and with the unread dot.
+pub const TRAY_GLYPH_NAMES: [&str; 2] = [
+    "rusty-teams-tray-symbolic",
+    "rusty-teams-tray-unread-symbolic",
+];
+
 /// Removes the menu entry and the installed binary (with a staged update). Sign-in
 /// and cache stay. A running installed copy keeps running.
 pub fn uninstall(layout: &Layout) -> io::Result<()> {
@@ -131,6 +145,9 @@ pub fn uninstall(layout: &Layout) -> io::Result<()> {
     }
     for size in ICON_SIZES {
         remove(layout.icon_file(size))?;
+    }
+    for name in TRAY_GLYPH_NAMES {
+        remove(layout.tray_glyph_file(name))?;
     }
     // Only when empty: anything else in there belongs to the user.
     let _ = fs::remove_dir(&install_dir);
