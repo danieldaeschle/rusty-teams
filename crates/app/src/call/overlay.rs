@@ -835,7 +835,11 @@ impl CallWindows {
                         .into(),
                     Role::Border(_) => cx.new(|_| ShareBorderView).into(),
                 };
-                cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
+                cx.new(|cx| {
+                    base::Root::new(view, window, cx)
+                        .frameless()
+                        .bg(transparent_black())
+                })
             });
             let placed = opened.ok().map(|handle| {
                 let handle = AnyWindowHandle::from(handle);

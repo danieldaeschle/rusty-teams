@@ -93,6 +93,7 @@ pub struct Root {
     view: AnyView,
     style: StyleRefinement,
     plugins: Vec<Plugin>,
+    frameless: bool,
 }
 
 impl Root {
@@ -154,11 +155,25 @@ impl Root {
         Self {
             view: view.into(),
             style: StyleRefinement::default(),
+            frameless: false,
             plugins: factories
                 .into_iter()
                 .map(|(_, build)| build(window, cx))
                 .collect(),
         }
+    }
+
+    /// Marks a window that draws its whole surface itself, such as a toast or an overlay:
+    /// plugins leave out the window frame (client-side border, shadow inset) around it, so the
+    /// content keeps the window's full size.
+    pub fn frameless(mut self) -> Self {
+        self.frameless = true;
+        self
+    }
+
+    /// Whether [`Root::frameless`] was set for this window.
+    pub fn is_frameless(&self) -> bool {
+        self.frameless
     }
 
     /// The original application content entity.
