@@ -186,7 +186,7 @@ impl Composer {
             self.mention_counter,
             candidate_key(candidate)
         );
-        let label = format!("@{}", candidate.mention_text());
+        let label = format!("@{}", candidate.display_name());
         self.mention_inputs
             .insert(token_id.clone(), candidate.to_mention());
         self.input.update(cx, |state, cx| {

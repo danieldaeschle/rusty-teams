@@ -685,6 +685,31 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
     assert!(engine.mention_candidates("unknown", "a", 5).await.is_err());
 }
 #[tokio::test]
+async fn directory_accounts_without_an_email_address_are_not_offered() {
+    let fake = Arc::new(Fake::default());
+    let admin = |mail: serde_json::Value| -> User {
+        serde_json::from_value(json!({
+            "id": format!("user-admin-{mail}"),
+            "displayName": "Adam Directory (Admin)",
+            "mail": mail,
+            "userPrincipalName": "adm-adam@example.test",
+        }))
+        .unwrap()
+    };
+    *fake.directory_users.lock().unwrap() = vec![
+        admin(serde_json::Value::Null),
+        admin(json!(" ")),
+        directory_user("user-adam", "Adam Directory"),
+    ];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let found = engine.mention_candidates(CHAT, "adam", 10).await.unwrap();
+    let names: Vec<&str> = found
+        .iter()
+        .map(|candidate| candidate.display_name())
+        .collect();
+    assert_eq!(names, ["Adam Directory"]);
+}
+#[tokio::test]
 async fn channel_candidates_offer_recent_senders_the_channel_and_its_team() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
