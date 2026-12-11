@@ -163,9 +163,7 @@ fn timezone_name() -> String {
 /// OS local application data root for `RustyTeams`, or `RustyTeams-<account>` for a named
 /// account (`ms-teams-linux` until its folder could move, see `store::account`).
 pub fn local_data_dir() -> Option<PathBuf> {
-    store::account::process()
-        .dirs()
-        .map(|directories| directories.data_local_dir().to_path_buf())
+    store::account::process().data_local_dir()
 }
 
 pub fn diagnostics_log_path() -> Option<PathBuf> {

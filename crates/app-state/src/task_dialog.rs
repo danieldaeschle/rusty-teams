@@ -37,8 +37,13 @@ pub enum UrlDialogNext {
 }
 
 #[cfg(windows)]
-pub fn open_url_dialog(dialog: UrlDialog, engine: Option<Arc<Engine>>, cx: &mut App) {
-    hosted::open(dialog, engine, cx);
+pub fn open_url_dialog(
+    dialog: UrlDialog,
+    host: Option<Arc<webview::WebViewTransport>>,
+    engine: Option<Arc<Engine>>,
+    cx: &mut App,
+) {
+    hosted::open(dialog, host, engine, cx);
 }
 
 #[cfg(not(windows))]

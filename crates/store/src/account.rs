@@ -121,6 +121,12 @@ impl Account {
         named_dirs(base, self.name())
     }
 
+    /// The account's local data folder: its caches, context, orgs and sign-out marker.
+    pub fn data_local_dir(&self) -> Option<PathBuf> {
+        self.dirs()
+            .map(|directories| directories.data_local_dir().to_path_buf())
+    }
+
     pub fn scoped<'a>(&self, base: &'a str) -> Cow<'a, str> {
         scoped_for(base, self.name())
     }
@@ -473,10 +479,8 @@ mod tests {
             .dirs()
             .expect("home directory");
         assert_ne!(work.data_local_dir(), home.data_local_dir());
-        assert_eq!(
-            work.data_local_dir().parent(),
-            home.data_local_dir().parent()
-        );
+        assert!(work.data_local_dir().to_string_lossy().contains("-work"));
+        assert!(home.data_local_dir().to_string_lossy().contains("-home"));
     }
 
     #[test]

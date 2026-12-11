@@ -326,8 +326,8 @@ impl SessionEvents {
 
 fn data_path(account: &Account, name: &str) -> PathBuf {
     account
-        .dirs()
-        .map(|directories| directories.data_local_dir().join(name))
+        .data_local_dir()
+        .map(|folder| folder.join(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
@@ -373,10 +373,13 @@ mod tests {
         };
         let account = Account::named("session-test-demo").unwrap();
         let mut session = AccountSession::open(account.clone(), &arguments);
+        #[cfg(windows)]
+        session.start(&arguments, &user_activity::UserInput::new(), String::new());
+        #[cfg(not(windows))]
         session.start(&arguments, &user_activity::UserInput::new());
         assert_eq!(session.account, account);
         assert!(session.mode.demo && !session.mode.needs_email_prompt);
-        assert!(!account.dirs().unwrap().data_local_dir().exists());
+        assert!(!account.data_local_dir().unwrap().exists());
 
         let mut state = AppState::new(session.store.clone(), session.mode);
         assert!(session.connect(&mut state).is_none());
@@ -398,6 +401,6 @@ mod tests {
         assert_eq!(session.mode.context, TeamsContext::Work);
         assert!(!session.mode.needs_email_prompt);
         assert!(database.is_file());
-        assert!(!account.dirs().unwrap().data_local_dir().exists());
+        assert!(!account.data_local_dir().unwrap().exists());
     }
 }

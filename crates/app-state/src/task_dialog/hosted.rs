@@ -11,12 +11,17 @@ use crate::app_state::{AppHandle, AppState};
 use crate::backend::Engine;
 use crate::{notify, runtime, theme};
 
-pub fn open(dialog: UrlDialog, engine: Option<Arc<Engine>>, cx: &mut App) {
-    let state = cx.global::<AppHandle>().0.clone();
-    let Some(host) = state.read(cx).task_dialog_host.clone() else {
+pub fn open(
+    dialog: UrlDialog,
+    host: Option<Arc<WebViewTransport>>,
+    engine: Option<Arc<Engine>>,
+    cx: &mut App,
+) {
+    let Some(host) = host else {
         app_base::open_link::open_url(cx, &dialog.fallback_url);
         return;
     };
+    let state = cx.global::<AppHandle>().0.clone();
     let owner = cx
         .active_window()
         .and_then(|window| {

@@ -54,8 +54,8 @@ pub fn prepare_banner_image(source: &Path) -> Result<PathBuf, String> {
 
 fn banner_directory() -> Option<PathBuf> {
     store::account::process()
-        .dirs()
-        .map(|directories| directories.data_local_dir().join(BANNER_DIRECTORY))
+        .data_local_dir()
+        .map(|folder| folder.join(BANNER_DIRECTORY))
 }
 
 /// Removes a prepared banner once it is uploaded; files outside the banner folder stay.

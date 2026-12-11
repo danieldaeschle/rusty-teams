@@ -35,8 +35,8 @@ const MCP_CONFIG_FOLDER: &str = "agent-mcp";
 
 fn mcp_config_directory() -> Option<PathBuf> {
     ::store::account::process()
-        .dirs()
-        .map(|directories| directories.data_local_dir().join(MCP_CONFIG_FOLDER))
+        .data_local_dir()
+        .map(|folder| folder.join(MCP_CONFIG_FOLDER))
 }
 
 pub fn runs_handle(cx: &App) -> Option<Entity<AgentRuns>> {

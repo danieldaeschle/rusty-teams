@@ -246,8 +246,8 @@ fn refresh_refused(error: &teams_core::Error) -> bool {
 
 fn image_directory(account: &Account) -> Option<std::path::PathBuf> {
     account
-        .dirs()
-        .map(|directories| directories.data_local_dir().join(IMAGE_DIRECTORY))
+        .data_local_dir()
+        .map(|folder| folder.join(IMAGE_DIRECTORY))
 }
 
 fn shorten(text: &str) -> String {

@@ -44,13 +44,6 @@ fn has_work_profile(profile_root: &Path, account: Option<&str>) -> bool {
         .any(|marker| marker.is_dir())
 }
 
-/// The account's local data folder, where its context and the OS SSO marker live.
-fn data_dir(account: &Account) -> Option<PathBuf> {
-    account
-        .dirs()
-        .map(|directories| directories.data_local_dir().to_path_buf())
-}
-
 fn skip_profile_detection_marker(context_path: &Path) -> PathBuf {
     context_path
         .parent()
@@ -119,7 +112,7 @@ pub struct AccountContext {
 
 impl AccountContext {
     pub fn path(account: &Account) -> Option<PathBuf> {
-        data_dir(account).map(|root| root.join(CONTEXT_FILE))
+        account.data_local_dir().map(|root| root.join(CONTEXT_FILE))
     }
 
     pub fn load(path: &Path) -> AccountContext {
@@ -236,27 +229,33 @@ fn clear_os_sso_refused_in(root: &Path) {
 }
 
 pub fn os_sso_refused(account: &Account) -> bool {
-    data_dir(account).is_some_and(|root| os_sso_refused_in(&root))
+    account
+        .data_local_dir()
+        .is_some_and(|root| os_sso_refused_in(&root))
 }
 
 /// The stale work profile was already dropped for this marker.
 pub fn os_sso_profile_dropped(account: &Account) -> bool {
-    data_dir(account).is_some_and(|root| os_sso_profile_dropped_in(&root))
+    account
+        .data_local_dir()
+        .is_some_and(|root| os_sso_profile_dropped_in(&root))
 }
 
 /// Returns false when the marker cannot be written: the caller must not retry forever.
 pub fn mark_os_sso_refused(account: &Account) -> bool {
-    data_dir(account).is_some_and(|root| mark_os_sso_refused_in(&root))
+    account
+        .data_local_dir()
+        .is_some_and(|root| mark_os_sso_refused_in(&root))
 }
 
 pub fn mark_os_sso_profile_dropped(account: &Account) {
-    if let Some(root) = data_dir(account) {
+    if let Some(root) = account.data_local_dir() {
         mark_os_sso_profile_dropped_in(&root);
     }
 }
 
 pub fn clear_os_sso_refused(account: &Account) {
-    if let Some(root) = data_dir(account) {
+    if let Some(root) = account.data_local_dir() {
         clear_os_sso_refused_in(&root);
     }
 }
@@ -303,7 +302,7 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
 pub fn load_or_detect_existing(account: &Account) -> Option<AccountContext> {
     let context_path = AccountContext::path(account)?;
     #[cfg(windows)]
-    let profile_root = data_dir(account);
+    let profile_root = account.data_local_dir();
     #[cfg(not(windows))]
     let profile_root = directories::BaseDirs::new().map(|dirs| dirs.data_dir().to_path_buf());
     load_or_detect_existing_in(&context_path, profile_root.as_deref(), account.name())

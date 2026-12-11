@@ -164,8 +164,8 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
 
 fn marker_path(account: &Account) -> Option<PathBuf> {
     account
-        .dirs()
-        .map(|directories| directories.data_local_dir().join(MARKER_FILE))
+        .data_local_dir()
+        .map(|folder| folder.join(MARKER_FILE))
 }
 
 /// Runs at start, before the store, the orgs and the sign-in browser open: after a sign-out,

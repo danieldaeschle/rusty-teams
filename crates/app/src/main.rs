@@ -158,8 +158,8 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 fn data_path(name: &str) -> PathBuf {
     store::account::process()
-        .dirs()
-        .map(|directories| directories.data_local_dir().join(name))
+        .data_local_dir()
+        .map(|folder| folder.join(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
