@@ -78,7 +78,7 @@ use crate::channel_files::DownloadSource;
 use crate::demo_library::DemoLibrary;
 use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
 use crate::emoji;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of, video_clip_request};
 use crate::notice::short_error;
 use crate::read_state::ReadTrigger;
@@ -650,8 +650,9 @@ impl ConversationView {
                     Ok(Ok(Some(path))) => path,
                     Ok(Err(error)) => {
                         this.update(cx, |this, cx| {
+                            let detail = short_error(&error);
                             this.show_notice(
-                                &format!("Could not play the video: {}", short_error(&error)),
+                                &tr_with("video_viewer.failed", &[("detail", detail.as_str())]),
                                 cx,
                             )
                         })
