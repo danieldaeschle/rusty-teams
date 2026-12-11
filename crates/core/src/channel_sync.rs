@@ -225,15 +225,24 @@ impl<R: Remote> SyncEngine<R> {
         self.apply_chat_emotions(channel_id, &mut records).await;
         self.ingest(channel_id, records.clone())?;
         let page_oldest = records.iter().map(|record| record.created_at).min();
-        self.store.set_sync_state(
-            channel_id,
-            &SyncState {
-                oldest_loaded: page_oldest.or(state.oldest_loaded),
-                has_more: page.next_link.is_some(),
-                older_cursor: page.next_link,
-                ..state
-            },
-        )?;
+        // A link back to the same page would be asked for again and again.
+        let next_link = page.next_link.filter(|link| link != cursor);
+        // A sync that ran meanwhile may have written newer fields; it wins if it moved the cursor.
+        let latest = self.store.sync_state(channel_id)?.unwrap_or_default();
+        if latest.older_cursor == state.older_cursor {
+            self.store.set_sync_state(
+                channel_id,
+                &SyncState {
+                    oldest_loaded: [page_oldest, state.oldest_loaded]
+                        .into_iter()
+                        .flatten()
+                        .min(),
+                    has_more: next_link.is_some(),
+                    older_cursor: next_link,
+                    ..latest
+                },
+            )?;
+        }
         Ok(sorted(records))
     }
 }

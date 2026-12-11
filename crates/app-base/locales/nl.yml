@@ -648,6 +648,14 @@ agents:
     start: Starten
     message_placeholder: Typ het bericht dat je wilt verzenden
     chat_invisible: Agents kunnen deze chat nog niet zien.
+    extra_placeholder: "bijv. alleen de backend, open een PR als het klaar is"
+    action_default: standaard van de actie
+    from_session: uit de sessie
+    other_distro: Die map staat in een andere WSL-distributie dan de agent
+  panel:
+    empty: Nog geen agent-runs. Wijs een bericht aan en klik op de robotknop.
+    running: Bezig
+    show: Tonen
   settings:
     note: Agents krijgen het bericht, de afzender en maximaal 20 eerdere berichten. Er gaat niets naar Teams zonder jou.
     on_this_computer: OP DEZE COMPUTER
@@ -661,6 +669,9 @@ agents:
     new_action: Nieuwe actie
     custom_agent: Aangepaste agent
     unknown_agent: Onbekende agent
+  toast:
+    open_chat: Chat openen
+    review: Bekijken
 auth:
   sign_in: Aanmelden
   splash:

@@ -49,5 +49,7 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0031](0031-teams-free-path.md) | Separate personal Teams Free path on teams.live.com (#169) |
 | [0032](0032-data-folder-rustyteams.md) | The data folder is named RustyTeams; old folders move at start |
 | [0034](0034-os-sso-retry-after-consumer-refusal.md) | A refused consumer token retries OS single sign-on off once |
+| [0037](0037-linux-call-follows-the-system-microphone-switch.md) | On Linux a call follows the system microphone switch |
+| [0038](0038-in-app-video-clips-use-libmpv.md) | In-app video clips use libmpv, loaded at runtime |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` are proposed. `0027` supersedes `0006`. `0032` replaces the "no rename" line of `0013`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
