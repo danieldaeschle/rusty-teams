@@ -12,6 +12,14 @@ pub enum FontSize {
     Pixels(u16),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Span {
     Text(String),
@@ -53,6 +61,8 @@ pub enum Span {
     },
     Table {
         header_rows: usize,
+        /// Per column, read from the first row; empty when every column is left-aligned.
+        aligns: Vec<Align>,
         rows: Vec<Vec<Vec<Span>>>,
     },
     Image {
@@ -385,6 +395,10 @@ fn convert_unindented(element: ElementRef<'_>, spans: &mut Vec<Span>) {
         "emoji" => push_emoji(element, spans),
         "customemoji" => push_custom_emoji(element, spans),
         "img" => push_image(element, spans),
+        "input" if element.value().attr("type") == Some("checkbox") => {
+            let checked = element.value().attr("checked").is_some();
+            push_text(spans, if checked { "\u{2611} " } else { "\u{2610} " });
+        }
         "video" => push_video(element, spans),
         _ => {
             let mut children = convert_children(element);
@@ -442,9 +456,39 @@ fn table(element: ElementRef<'_>) -> Span {
         })
         .filter(|(_, cells): &(bool, Vec<Vec<Span>>)| !cells.is_empty())
         .collect();
+    let aligns = first_row_aligns(element);
     Span::Table {
         header_rows: rows.iter().take_while(|(header, _)| *header).count(),
+        aligns: if aligns.iter().all(|align| *align == Align::Left) {
+            Vec::new()
+        } else {
+            aligns
+        },
         rows: rows.into_iter().map(|(_, cells)| cells).collect(),
+    }
+}
+
+fn first_row_aligns(table: ElementRef<'_>) -> Vec<Align> {
+    let first = table
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .find(|row| row.value().name() == "tr" && belongs_to(*row, table));
+    first.map_or_else(Vec::new, |row| cells_of(row).map(cell_align).collect())
+}
+
+fn cell_align(cell: ElementRef<'_>) -> Align {
+    let value = cell.value();
+    let named = value
+        .attr("style")
+        .and_then(|style| style_value(style, "text-align"))
+        .or_else(|| value.attr("align"));
+    match named
+        .map(|name| name.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("center") => Align::Center,
+        Some("right") => Align::Right,
+        _ => Align::Left,
     }
 }
 

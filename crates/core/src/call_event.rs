@@ -10,7 +10,7 @@ const UNRESOLVED_NAME_PREFIX: &str = "orgid:";
 const RECORDING_SUFFIX: &str = "-Meeting Recording";
 const GRAPH_SHARES: &str = "https://graph.microsoft.com/v1.0/shares/";
 const THUMBNAIL_PATH: &str = "/driveItem/thumbnails/0/large/content";
-const SHAREPOINT_HOST: &str = ".sharepoint.com/";
+const SHAREPOINT_HOST: &str = ".sharepoint.com";
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 3600;
 const SECONDS_PER_DAY: u64 = 86_400;
@@ -77,7 +77,12 @@ impl Recording {
 }
 
 pub fn sharepoint_thumbnail_url(url: &str) -> Option<String> {
-    url.contains(SHAREPOINT_HOST).then(|| {
+    let parsed = url::Url::parse(url).ok()?;
+    (parsed.scheme() == "https"
+        && parsed
+            .host_str()
+            .is_some_and(|host| host.ends_with(SHAREPOINT_HOST)))
+    .then(|| {
         format!(
             "{GRAPH_SHARES}{}{THUMBNAIL_PATH}",
             chatsvc::transcripts::share_id(url)
@@ -291,6 +296,14 @@ pub fn format_duration(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_sharepoint_host_gets_a_thumbnail() {
+        assert!(sharepoint_thumbnail_url("https://contoso.sharepoint.com/sites/a/b.png").is_some());
+        assert!(sharepoint_thumbnail_url("https://evil.example/x.sharepoint.com/a.png").is_none());
+        assert!(sharepoint_thumbnail_url("https://sharepoint.com.evil.example/a.png").is_none());
+        assert!(sharepoint_thumbnail_url("http://contoso.sharepoint.com/a.png").is_none());
+    }
 
     fn fixture(name: &str) -> Value {
         let path = format!(

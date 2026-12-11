@@ -2523,13 +2523,55 @@ fn shared_channel_messages(
                 false,
             ),
             &format!(
-                "[{},{},{}]",
+                "[{},{},{},{}]",
                 reference("parser.rs", 640),
                 reference("Dockerfile.dev", 380),
+                reference("README.md", 1_200),
                 reference("tool.exe", 5_242_880)
             ),
         ),
     ]
+}
+
+/// The text the viewer shows for the demo file `README.md`.
+pub const DEMO_MARKDOWN_TEXT: &str = r#"# Export service
+
+A small service that turns **reports** into *files*, see [the docs](https://example.com/docs).
+
+## Rollout checklist
+
+- [x] Parser merged
+- [x] Staging deploy
+- [ ] Customer pilot
+  - first with the pilot team
+  - then everyone
+
+## Limits
+
+| Format | Size limit | Speed |
+|:-------|:----------:|------:|
+| CSV    | 50 MB      | fast  |
+| XLSX   | 10 MB      | slow  |
+
+```rust
+fn main() {
+    println!("export started");
+}
+```
+
+```mermaid
+flowchart LR
+  Request --> Parser --> Queue
+  Queue --> Writer --> Storage
+  Parser -->|invalid| Rejected
+```
+
+![Staging dashboard](images/staging.png)
+"#;
+
+/// The picture `README.md` shows; the demo has no SharePoint to fetch it from.
+pub fn demo_markdown_image() -> Vec<u8> {
+    encode_rgb(STAGING_SIZE.0, STAGING_SIZE.1, staging_pixel)
 }
 
 /// The text the viewer shows for the demo file `parser.rs`.
