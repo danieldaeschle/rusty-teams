@@ -19,7 +19,6 @@ const META_TEAMS_AT: &str = "teams_refreshed_at";
 const META_NEW_CHANNEL_AT: &str = "teams_new_channel_refreshed_at";
 const NEW_CHANNEL_REFRESH_GAP: Duration = Duration::minutes(1);
 const META_CHATS_NEXT_LINK: &str = "chats_next_link";
-const KEPT_PREVIEW_MESSAGES: usize = 5;
 const META_CHATS_EXHAUSTED: &str = "chats_exhausted";
 
 #[derive(Default)]
@@ -335,15 +334,18 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    /// A kept line that was never set (Graph sends no text for card-only bodies) comes from the cached messages.
+    /// A line never set behind a kept or unreadable listed message (a call, an event, a card the
+    /// listing has no text for) comes from the cached messages when they reach the listed one; else
+    /// [`Self::fill_unknown_lines`] asks for it.
     fn fill_kept_previews(&self, records: &[ChatRecord]) -> Result<()> {
-        for record in records.iter().filter(|record| record.keeps_stored_preview) {
+        let without_line_time = |record: &&ChatRecord| {
+            record.keeps_stored_preview
+                || (record.preview_at.is_none() && !record.without_last_message)
+        };
+        for record in records.iter().filter(without_line_time) {
             let stored = self.store.chat(&record.id)?;
             if stored.is_some_and(|chat| chat.last_message_preview.is_none()) {
-                let recent = self
-                    .store
-                    .messages(&record.id, None, KEPT_PREVIEW_MESSAGES)?;
-                self.update_chat_preview(&recent, true)?;
+                self.fill_line_from_cache(&record.id)?;
             }
         }
         Ok(())

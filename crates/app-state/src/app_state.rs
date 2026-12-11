@@ -749,6 +749,8 @@ impl AppState {
         let unread = crate::sidebar_load::unread_of(self.engine.as_deref(), &self.sidebar.chats);
         self.directory.unread_counts = unread.counts;
         self.directory.unread_importance = unread.importance;
+        self.directory.lines_loading =
+            crate::sidebar_load::lines_loading_of(self.engine.as_deref());
     }
 
     /// Photos for people known only by email address, such as a calendar event's organizer and
@@ -1593,6 +1595,8 @@ impl AppState {
             presence_changed = self.reload_directory_without_unread();
             self.directory.unread_counts = loaded.unread.counts;
             self.directory.unread_importance = loaded.unread.importance;
+            self.directory.lines_loading =
+                crate::sidebar_load::lines_loading_of(self.engine.as_deref());
             self.load_own_time_zone(cx);
         }
         cx.emit(AppEvent::Sidebar);

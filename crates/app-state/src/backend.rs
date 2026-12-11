@@ -22,6 +22,8 @@ use crate::presence_link::{self, LinkSignal};
 pub type Engine = SyncEngine<Graph>;
 
 const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
+/// Between two chats whose list line is looked up after a sync.
+const LINE_FILL_PAUSE: Duration = Duration::from_millis(500);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 /// Personal accounts stay on the stop message. A later work sign-in in the same browser is picked up without a restart, and without the 8s sign-in loop.
 const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
@@ -524,6 +526,9 @@ async fn refresh_loop(
                     let engine = engine.clone();
                     tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
                 }
+                // Returns at once while a run is going or when no listed line is unknown.
+                let line_engine = engine.clone();
+                tokio::spawn(async move { line_engine.fill_unknown_lines(LINE_FILL_PAUSE).await });
                 // Sidebar success proves the session works; folders can stall on a token wait and must not hold the banner.
                 // Not while live updates are refused: chats can still load on access tokens that
                 // have not expired yet, and calling that online would hide the sign-in the session

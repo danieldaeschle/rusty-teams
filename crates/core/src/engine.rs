@@ -149,6 +149,10 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) chat_paging: Mutex<ChatPaging>,
     pub(crate) locally_hidden_lock: Mutex<()>,
     pub(crate) bot_partners: Mutex<crate::bot_partners::BotPartners>,
+    /// Chats whose unknown list line is being looked up, and every chat asked this session.
+    pub(crate) lines_loading: Mutex<HashSet<String>>,
+    pub(crate) lines_asked: Mutex<HashSet<String>>,
+    pub(crate) line_fill_running: AtomicBool,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -192,6 +196,9 @@ impl<R: Remote> SyncEngine<R> {
             chat_paging,
             locally_hidden_lock: Mutex::new(()),
             bot_partners: Mutex::default(),
+            lines_loading: Mutex::new(HashSet::new()),
+            lines_asked: Mutex::new(HashSet::new()),
+            line_fill_running: AtomicBool::new(false),
         }
     }
 

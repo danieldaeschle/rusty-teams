@@ -147,6 +147,8 @@ pub struct Directory {
     pub external: HashMap<String, Option<String>>,
     /// Directory lookups of email addresses (lowercase), such as a calendar event's people.
     pub address_ids: HashMap<String, AddressLookup>,
+    /// Chats whose unknown list line is being looked up now.
+    pub lines_loading: HashSet<String>,
 }
 
 const IMAGE_RETRY_AFTER: Duration = Duration::from_secs(60);

@@ -58,6 +58,9 @@ const ROW_HEIGHT: f32 = 54.;
 const ROW_MORE_TOP: f32 = 6.;
 const ROW_MORE_RIGHT: f32 = 6.;
 const PROPOSAL_DOT_SIZE: f32 = 8.;
+const LINE_LOADING_WIDTH: f32 = 0.55;
+const LINE_LOADING_HEIGHT: f32 = 8.;
+const LINE_LOADING_PERIOD: std::time::Duration = std::time::Duration::from_millis(1600);
 const PINNED_CHANNEL_HEIGHT: f32 = 48.;
 const SECTION_HEIGHT: f32 = 30.;
 const SECTION_GAP: f32 = 4.;
@@ -385,7 +388,7 @@ pub struct SidebarView {
 
 fn preview_text(preview: &Preview) -> Option<(String, bool)> {
     match preview {
-        Preview::Empty => None,
+        Preview::Empty | Preview::Loading => None,
         Preview::Deleted => Some((deleted_chat_preview(), true)),
         Preview::Event(text) => Some((text.clone(), true)),
         Preview::Typing(text) => Some((text.clone(), true)),
@@ -395,6 +398,29 @@ fn preview_text(preview: &Preview) -> Option<(String, bool)> {
         } => Some((format!("{prefix}: {text}"), false)),
         Preview::Text { prefix: None, text } => Some((text.clone(), false)),
     }
+}
+
+/// A soft bar where the list line goes while it is looked up. It breathes unless motion is reduced.
+fn line_loading(chat_id: &str, still: bool) -> Div {
+    let bar = div()
+        .w(relative(LINE_LOADING_WIDTH))
+        .h(px(LINE_LOADING_HEIGHT))
+        .rounded_full()
+        .bg(theme::text_faint().opacity(0.35));
+    let bar = if still {
+        bar.into_any_element()
+    } else {
+        bar.with_animation(
+            ElementId::Name(format!("chat-line-loading-{chat_id}").into()),
+            Animation::new(LINE_LOADING_PERIOD).repeat(),
+            |bar, delta| {
+                let wave = 1. - (delta * 2. - 1.).abs();
+                bar.opacity(0.45 + 0.55 * wave)
+            },
+        )
+        .into_any_element()
+    };
+    h_flex().flex_1().min_w_0().items_center().child(bar)
 }
 
 fn local_preview_row(preview: &LocalPreview, color: Hsla) -> Div {
@@ -1052,6 +1078,7 @@ impl SidebarView {
         proposal_agent: Option<&'static str>,
         directory: &Directory,
         menu: &MenuContext,
+        still: bool,
     ) -> AnyElement {
         let ring = if selected {
             theme::surface_raised()
@@ -1147,6 +1174,9 @@ impl SidebarView {
                         .child(div().truncate().child(proposal_label(agent))),
                 ),
                 (None, Some(local)) => Some(local_preview_row(local, preview_color)),
+                (None, None) if item.preview == Preview::Loading => {
+                    Some(line_loading(&item.id, still))
+                }
                 (None, None) => preview_text(&item.preview).map(|(text, italic)| {
                     h_flex()
                         .flex_1()
@@ -1329,6 +1359,7 @@ impl SidebarView {
             .section_settings
             .enabled(ChatSection::MessagePreviews);
         let row_height = chat_row_height(compact);
+        let still = cx.reduce_motion();
         let directory_state = self.state.clone();
         if drafting {
             list = list.child(self.draft_row());
@@ -1365,6 +1396,7 @@ impl SidebarView {
                         proposal_agents.get(&item.id).copied(),
                         directory,
                         &menu,
+                        still,
                     ));
                 } else {
                     skipped_height += row_height;

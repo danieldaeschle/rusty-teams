@@ -42,6 +42,8 @@ const GROUP_KIND: &str = "group";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
     Empty,
+    /// The line is not known yet and is being looked up.
+    Loading,
     Deleted,
     Event(String),
     Typing(String),
@@ -216,7 +218,10 @@ pub fn chat_item(chat: &ChatRecord, input: &SectionInput<'_>, folder_id: Option<
         .filter(|user_id| !is_bot_id(user_id));
     let typing_names = input.typing.names(&chat.id);
     let preview = if typing_names.is_empty() {
-        preview_for(chat, me)
+        match preview_for(chat, me) {
+            Preview::Empty if input.directory.lines_loading.contains(&chat.id) => Preview::Loading,
+            preview => preview,
+        }
     } else {
         Preview::Typing(preview_label(&typing_names, is_one_on_one(chat)))
     };
@@ -1358,6 +1363,31 @@ mod tests {
             chat_item(&chats[1], &context, None).importance,
             MessageImportance::Normal
         );
+    }
+
+    #[test]
+    fn a_line_being_looked_up_loads_and_a_known_line_shows() {
+        let mut known = chat("known", "group", false);
+        known.last_message_preview = Some("Hello".into());
+        let chats = vec![
+            chat("loading", "group", false),
+            known,
+            chat("none", "group", false),
+        ];
+        let mut directory = Directory::default();
+        directory.lines_loading.insert("loading".into());
+        directory.lines_loading.insert("known".into());
+        let collapsed = HashSet::new();
+        let context = input(&chats, &directory, &collapsed);
+        assert_eq!(
+            chat_item(&chats[0], &context, None).preview,
+            Preview::Loading
+        );
+        assert!(matches!(
+            chat_item(&chats[1], &context, None).preview,
+            Preview::Text { .. }
+        ));
+        assert_eq!(chat_item(&chats[2], &context, None).preview, Preview::Empty);
     }
 
     #[test]

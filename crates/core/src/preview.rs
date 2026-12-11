@@ -249,7 +249,6 @@ pub(crate) struct OwnedPreview {
     pub deleted: bool,
     pub system: bool,
     pub call: bool,
-    pub attachments_only: bool,
 }
 
 impl OwnedPreview {
@@ -272,10 +271,6 @@ impl OwnedPreview {
         } else {
             detail.and_then(system_event_preview).map(str::to_owned)
         };
-        let attachments_only = text.is_none()
-            && html
-                .as_deref()
-                .is_some_and(|html| html.contains("<attachment"));
         let sender = message.from.as_ref().filter(|_| regular);
         OwnedPreview {
             text,
@@ -288,15 +283,19 @@ impl OwnedPreview {
             deleted,
             system: !regular,
             call,
-            attachments_only,
         }
     }
 
-    /// A list line the chat list cannot fill keeps the stored one: calls, departures, renames and
-    /// other events without a line (Teams leaves them out of it), and bodies whose attachments the
-    /// listing left out.
+    /// Calls, departures, renames and other events without a line keep the stored list line: Teams
+    /// leaves them out of it.
     pub(crate) fn keeps_stored_line(&self) -> bool {
-        self.call || self.attachments_only || (self.system && self.text.is_none() && !self.deleted)
+        self.call || (self.system && self.text.is_none() && !self.deleted)
+    }
+
+    /// A listed message whose line the listing cannot read (attachments Graph left out, an unknown
+    /// body): its line is unknown, not empty, and the chat's newest messages fill it.
+    pub(crate) fn line_unreadable(&self) -> bool {
+        !self.system && self.text.is_none() && !self.deleted
     }
 
     pub(crate) fn from_record(record: &MessageRecord) -> Self {
@@ -319,7 +318,6 @@ impl OwnedPreview {
             deleted: record.deleted,
             system: !sender,
             call: event.is_some_and(|event| event.phase.is_call()),
-            attachments_only: false,
         }
     }
 
@@ -495,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn graph_attachment_only_bodies_keep_the_stored_line() {
+    fn graph_attachment_only_bodies_leave_the_line_unknown() {
         let preview = |content: &str| {
             OwnedPreview::from_graph(&graph_message(serde_json::json!({
                 "id": "1",
@@ -504,9 +502,10 @@ mod tests {
             })))
         };
         let card = preview(r#"<attachment id="1792149081221"></attachment>"#);
-        assert!(card.attachments_only);
+        assert!(card.line_unreadable());
+        assert!(!card.keeps_stored_line());
         assert_eq!(card.text, None);
-        assert!(!preview("<p>hi</p>").attachments_only);
+        assert!(!preview("<p>hi</p>").line_unreadable());
     }
 
     #[test]

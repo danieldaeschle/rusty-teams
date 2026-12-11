@@ -496,6 +496,80 @@ async fn a_chat_listed_with_a_call_last_gets_its_line_when_opened() {
     );
 }
 #[tokio::test]
+async fn a_listed_line_never_known_is_filled_without_opening_the_chat() {
+    let fake = Arc::new(Fake::default());
+    let call = |minute: i64| -> serde_json::Value {
+        json!({
+            "id": format!("call-{minute}"), "messageType": "systemEventMessage",
+            "createdDateTime": (base() + Duration::minutes(minute)).to_rfc3339(),
+            "body": {"contentType": "html", "content": ""},
+            "eventDetail": {
+                "@odata.type": "#microsoft.graph.callEndedEventMessageDetail",
+                "callId": "c1", "callDuration": "PT1M2S", "callEventType": "meeting",
+                "callParticipants": [],
+            },
+        })
+    };
+    let mut listed = chat(CHAT, Some("Planning"), 40, 40, "user-ada", false);
+    listed.last_message_preview = Some(serde_json::from_value(call(40)).unwrap());
+    *fake.chats.lock().unwrap() = vec![listed];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    fake.set_chat_messages(vec![
+        message(4, 30, "<p>before the call</p>"),
+        serde_json::from_value(call(40)).unwrap(),
+    ]);
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    engine.fill_unknown_lines(std::time::Duration::ZERO).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert!(engine.lines_loading().is_empty());
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+    // Read only: opening the chat later still starts from its own sync.
+    assert!(engine.open_conversation(CHAT).unwrap().is_empty());
+
+    engine.fill_unknown_lines(std::time::Duration::ZERO).await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+}
+#[tokio::test]
+async fn a_chat_whose_newest_messages_have_no_line_is_asked_once() {
+    let fake = Arc::new(Fake::default());
+    let call = json!({
+        "id": "call-40", "messageType": "systemEventMessage",
+        "createdDateTime": (base() + Duration::minutes(40)).to_rfc3339(),
+        "body": {"contentType": "html", "content": ""},
+        "eventDetail": {
+            "@odata.type": "#microsoft.graph.callEndedEventMessageDetail",
+            "callId": "c1", "callDuration": "PT1M2S", "callEventType": "meeting",
+            "callParticipants": [],
+        },
+    });
+    let mut listed = chat(CHAT, Some("Planning"), 40, 40, "user-ada", false);
+    listed.last_message_preview = Some(serde_json::from_value(call.clone()).unwrap());
+    *fake.chats.lock().unwrap() = vec![listed];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    fake.set_chat_messages(vec![serde_json::from_value(call).unwrap()]);
+
+    engine.fill_unknown_lines(std::time::Duration::ZERO).await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(40)));
+    assert!(engine.lines_loading().is_empty());
+    assert!(
+        engine
+            .store()
+            .chats_with_unknown_line(20)
+            .unwrap()
+            .is_empty()
+    );
+}
+#[tokio::test]
 async fn a_departed_partner_keeps_their_name_from_the_chat_history() {
     let fake = Arc::new(Fake::default());
     let departed = "19:user-ada_user-me@unq.gbl.spaces";
