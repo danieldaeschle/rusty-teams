@@ -382,7 +382,7 @@ impl AppState {
             } else {
                 ConnectionState::Connecting
             },
-            browser_sign_in: crate::browser_sign_in::current(),
+            browser_sign_in: BrowserSignInState::Idle,
             live: LiveState::Off,
             last_sync: None,
             mode,
@@ -1696,7 +1696,6 @@ impl AppState {
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::BrowserSignIn(sign_in) => {
-                crate::browser_sign_in::set(sign_in.clone());
                 if sign_in != self.browser_sign_in {
                     app_base::diagnostics::record(format!("browser_sign_in: {sign_in:?}"));
                 }

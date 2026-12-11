@@ -110,7 +110,6 @@ impl BrowserHost {
     }
 
     fn publish_sign_in(&self, state: BrowserSignInState) {
-        crate::browser_sign_in::set(state.clone());
         let _ = self.0.ui_events.send(BackendEvent::BrowserSignIn(state));
     }
 
