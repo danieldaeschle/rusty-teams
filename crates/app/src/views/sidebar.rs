@@ -58,6 +58,8 @@ const ROW_HEIGHT: f32 = 54.;
 const ROW_MORE_TOP: f32 = 6.;
 const ROW_MORE_RIGHT: f32 = 6.;
 const PROPOSAL_DOT_SIZE: f32 = 8.;
+const LINE_LOADING_WIDTH: f32 = 0.55;
+const LINE_LOADING_HEIGHT: f32 = 8.;
 const PINNED_CHANNEL_HEIGHT: f32 = 48.;
 const SECTION_HEIGHT: f32 = 30.;
 const SECTION_GAP: f32 = 4.;
@@ -385,7 +387,7 @@ pub struct SidebarView {
 
 fn preview_text(preview: &Preview) -> Option<(String, bool)> {
     match preview {
-        Preview::Empty => None,
+        Preview::Empty | Preview::Loading => None,
         Preview::Deleted => Some((deleted_chat_preview(), true)),
         Preview::Event(text) => Some((text.clone(), true)),
         Preview::Typing(text) => Some((text.clone(), true)),
@@ -395,6 +397,18 @@ fn preview_text(preview: &Preview) -> Option<(String, bool)> {
         } => Some((format!("{prefix}: {text}"), false)),
         Preview::Text { prefix: None, text } => Some((text.clone(), false)),
     }
+}
+
+/// A faint static bar where the list line goes while it is looked up. Teams shows no loading state
+/// for the line; this one was asked for by the user (ADR 0039). It does not animate, so a row
+/// waiting for its line costs no frames.
+fn line_loading() -> Div {
+    let bar = div()
+        .w(relative(LINE_LOADING_WIDTH))
+        .h(px(LINE_LOADING_HEIGHT))
+        .rounded_full()
+        .bg(theme::text_faint().opacity(0.35));
+    h_flex().flex_1().min_w_0().items_center().child(bar)
 }
 
 fn local_preview_row(preview: &LocalPreview, color: Hsla) -> Div {
@@ -1147,6 +1161,7 @@ impl SidebarView {
                         .child(div().truncate().child(proposal_label(agent))),
                 ),
                 (None, Some(local)) => Some(local_preview_row(local, preview_color)),
+                (None, None) if item.preview == Preview::Loading => Some(line_loading()),
                 (None, None) => preview_text(&item.preview).map(|(text, italic)| {
                     h_flex()
                         .flex_1()

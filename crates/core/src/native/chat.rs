@@ -243,6 +243,7 @@ mod tests {
 
     use super::*;
     use crate::mapping::chat_record;
+    use store::ChatRecord;
 
     fn conversation(id: &str, product: &str) -> Value {
         json!({
@@ -343,6 +344,83 @@ mod tests {
         pinned["lastMessage"]["messagetype"] = json!("ThreadActivity/PinnedItemsUpdate");
         let chat = graph_chat(&pinned, Vec::new()).unwrap();
         assert!(chat.last_message_time().is_some());
+    }
+
+    fn meeting_with_last(last_message: Value) -> ChatRecord {
+        let mut meeting = conversation("19:meeting_m@thread.v2", "Meeting");
+        meeting["lastMessage"] = last_message;
+        chat_record(&graph_chat(&meeting, Vec::new()).unwrap(), "me")
+    }
+
+    #[test]
+    fn a_listed_file_or_card_reads_like_the_opened_chat() {
+        let file = meeting_with_last(json!({
+            "id": "1794474789021",
+            "messagetype": "RichText/Html",
+            "content": "",
+            "from": "https://x/contacts/8:orgid:ann",
+            "imdisplayname": "Ann",
+            "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+            "properties": {"files": "[{\"itemid\":\"f1\",\"fileName\":\"Plan.docx\",\"fileInfo\":{\"fileUrl\":\"https://x/Plan.docx\"}}]"},
+        }));
+        assert_eq!(file.last_message_preview.as_deref(), Some("Sent a file"));
+        assert_eq!(file.last_message_sender_name.as_deref(), Some("Ann"));
+        assert!(!file.keeps_stored_preview);
+
+        let card = meeting_with_last(json!({
+            "id": "1794474789022",
+            "messagetype": "RichText/Media_Card",
+            "content": "",
+            "from": "https://x/contacts/28:bot",
+            "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+            "properties": {"cards": [{"cardClientId": "c1", "content": {"type": "AdaptiveCard", "body": [{"type": "TextBlock", "text": "Meeting notes are ready"}]}}]},
+        }));
+        assert_eq!(
+            card.last_message_preview.as_deref(),
+            Some("Meeting notes are ready")
+        );
+    }
+
+    #[test]
+    fn events_without_a_line_keep_the_stored_one() {
+        let event = |message_type: &str, content: &str| {
+            meeting_with_last(json!({
+                "id": "1794474789023",
+                "messagetype": message_type,
+                "content": content,
+                "from": "https://x/contacts/8:orgid:ann",
+                "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+            }))
+        };
+        let left = event(
+            "ThreadActivity/MemberLeft",
+            r#"{"members":[{"id":"8:orgid:ann","friendlyname":"Ann"}],"initiator":"8:orgid:ann"}"#,
+        );
+        let removed = event(
+            "ThreadActivity/DeleteMember",
+            "<deletemember><initiator>8:orgid:me</initiator><target>8:orgid:ann</target></deletemember>",
+        );
+        let renamed = event(
+            "ThreadActivity/TopicUpdate",
+            "<topicupdate><initiator>8:orgid:ann</initiator><value>Daily</value></topicupdate>",
+        );
+        let unknown = event("ThreadActivity/PinnedItemsUpdate", "");
+        for record in [left, removed, renamed, unknown] {
+            assert_eq!(record.last_message_preview, None);
+            assert!(record.keeps_stored_preview, "{}", record.id);
+            assert_eq!(record.preview_at, None);
+        }
+
+        let deleted = meeting_with_last(json!({
+            "id": "1794474789024",
+            "messagetype": "RichText/Html",
+            "content": "",
+            "from": "https://x/contacts/8:orgid:ann",
+            "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+            "properties": {"deletetime": "1794474790000"},
+        }));
+        assert!(deleted.last_message_deleted);
+        assert!(!deleted.keeps_stored_preview);
     }
 
     #[test]

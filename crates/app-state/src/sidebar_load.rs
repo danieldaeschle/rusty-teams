@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::*;
 use store::{ChatRecord, MessageImportance, Sidebar, Store};
@@ -39,6 +39,10 @@ pub fn unread_of(engine: Option<&Engine>, chats: &[ChatRecord]) -> Unread {
         },
         None => Unread::default(),
     }
+}
+
+pub fn lines_loading_of(engine: Option<&Engine>) -> HashSet<String> {
+    engine.map(Engine::lines_loading).unwrap_or_default()
 }
 
 fn load(store: &Store, engine: Option<&Engine>) -> Option<LoadedSidebar> {

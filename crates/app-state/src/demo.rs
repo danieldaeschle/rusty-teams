@@ -44,6 +44,8 @@ const DEMO_CLIP_URL: &str = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-de
 const DEMO_CLIP_THUMBNAIL_KEY: &str =
     "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-democlip/views/thumbnail";
 const PRIORITY_CHAT: &str = "demo-chat-priya";
+/// A chat whose list line is not known yet, to show the loading placeholder.
+const LINE_LOADING_CHAT: &str = "demo-chat-customer-3";
 const BOT_CHAT: &str = "demo-chat-wiki-bot";
 const BOT_NAME: &str = "Wiki Bot";
 const ECHO_CHAT: &str = "demo-chat-echo";
@@ -288,13 +290,14 @@ fn demo_chats() -> Vec<DemoChat> {
             deleted: false,
         },
         DemoChat {
-            id: "demo-chat-customer-3",
+            id: LINE_LOADING_CHAT,
             kind: "group",
             title: "Customer West - Support",
             members: group(&[(TOBIAS_ID, "Tobias Klein"), (LEA_ID, "Lea Schneider")]),
             time: at(1, 16, 0),
             unread: false,
-            preview: Some((TOBIAS_ID, "Tobias Klein", "Ticket is closed")),
+            // A missed call last and never opened: its line is still being looked up.
+            preview: None,
             deleted: false,
         },
         DemoChat {
@@ -1107,6 +1110,7 @@ pub fn seed_directory(state: &mut AppState) {
     state.bot_apps.insert(BOT_CHAT.to_owned(), vec![bot_app()]);
     let directory = &mut state.directory;
     directory.pinned_channels = ids(&["demo-channel-1-1", "demo-channel-3-2"]);
+    directory.lines_loading.insert(LINE_LOADING_CHAT.to_owned());
     directory
         .unread_counts
         .insert("demo-chat-atlas".to_owned(), 5);

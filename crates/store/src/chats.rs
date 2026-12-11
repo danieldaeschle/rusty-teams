@@ -6,17 +6,31 @@ use rusqlite::{Row, params};
 use crate::error::Result;
 use crate::models::{ChatPreview, ChatRecord, MemberRecord};
 use crate::store::{Store, json_ids};
-use crate::time::{optional_from_millis, optional_to_millis, to_millis};
+use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
 const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, last_read_at, unread, \
      last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url";
+
+/// A listing older than the stored line: its line time is older, or it has a line it cannot read
+/// (no line time, not a kept line) and its last message is older than a stored line or deletion.
+const OLDER_LISTING: &str = "(excluded.preview_at < chats.preview_at
+    OR (excluded.preview_at IS NULL AND NOT ?13 AND excluded.last_message_at < chats.preview_at
+        AND (chats.last_message_preview IS NOT NULL OR chats.last_message_deleted)))";
+/// The stored line stays when the listing is older, when a listed line it cannot read is the same
+/// message the stored line or deletion already came from, or when a line is known (also known
+/// empty) and the listing names no newer last message than the stored one.
+const KEEPS_STORED_LINE: &str = "(excluded.preview_at < chats.preview_at
+    OR (excluded.preview_at IS NULL AND excluded.last_message_at <= chats.preview_at
+        AND (chats.last_message_preview IS NOT NULL OR chats.last_message_deleted))
+    OR (excluded.preview_at IS NULL AND chats.preview_at IS NOT NULL
+        AND excluded.last_message_at <= chats.last_message_at))";
 
 impl Store {
     pub fn upsert_chats(&self, chats: &[ChatRecord]) -> Result<()> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
         {
-            let mut upsert = transaction.prepare_cached(
+            let sql = format!(
                 "INSERT INTO chats (id, kind, title, member_summary, last_message_at, last_read_at, unread,
                     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, preview_at, picture_url)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14, ?16)
@@ -30,20 +44,32 @@ impl Store {
                         WHERE conversation_id = excluded.id
                           AND (call_event_json IS NULL OR NOT json_valid(call_event_json)
                                OR COALESCE(json_extract(call_event_json, '$.roster.change'), 'Added') = 'Added')
-                    ), excluded.last_message_at) ELSE excluded.last_message_at END,
+                    ), excluded.last_message_at)
+                        WHEN {older_listing}
+                            THEN MAX(COALESCE(excluded.last_message_at, chats.last_message_at), COALESCE(chats.last_message_at, excluded.last_message_at))
+                        ELSE excluded.last_message_at END,
                     last_read_at = COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at),
-                    unread = CASE WHEN ?12 THEN chats.unread ELSE excluded.unread AND (
+                    unread = CASE WHEN ?12 THEN chats.unread
+                        WHEN {older_listing} THEN chats.unread AND (
+                            chats.last_message_at IS NULL
+                            OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
+                            OR chats.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
+                        )
+                        ELSE excluded.unread AND (
                         excluded.last_message_at IS NULL
                         OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
                         OR excluded.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
                     ) END,
-                    last_message_preview = CASE WHEN ?13 THEN chats.last_message_preview ELSE excluded.last_message_preview END,
-                    last_message_sender_id = CASE WHEN ?13 THEN chats.last_message_sender_id ELSE excluded.last_message_sender_id END,
-                    last_message_sender_name = CASE WHEN ?13 THEN chats.last_message_sender_name ELSE excluded.last_message_sender_name END,
-                    last_message_deleted = CASE WHEN ?13 THEN chats.last_message_deleted ELSE excluded.last_message_deleted END,
-                    preview_at = CASE WHEN ?13 THEN chats.preview_at ELSE excluded.preview_at END,
+                    last_message_preview = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_preview ELSE excluded.last_message_preview END,
+                    last_message_sender_id = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_sender_id ELSE excluded.last_message_sender_id END,
+                    last_message_sender_name = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_sender_name ELSE excluded.last_message_sender_name END,
+                    last_message_deleted = CASE WHEN ?13 OR {keeps_line} THEN chats.last_message_deleted ELSE excluded.last_message_deleted END,
+                    preview_at = CASE WHEN ?13 OR {keeps_line} THEN chats.preview_at ELSE excluded.preview_at END,
                     picture_url = CASE WHEN ?17 THEN excluded.picture_url ELSE chats.picture_url END",
-            )?;
+                older_listing = OLDER_LISTING,
+                keeps_line = KEEPS_STORED_LINE,
+            );
+            let mut upsert = transaction.prepare_cached(&sql)?;
             let mut clear_members =
                 transaction.prepare_cached("DELETE FROM chat_members WHERE chat_id = ?1")?;
             let mut insert_member = transaction.prepare_cached(
@@ -161,27 +187,85 @@ impl Store {
         Ok(())
     }
 
-    /// Applies the preview only when the message is at least as new as the cached last message and differs. Returns whether the row changed.
+    /// Applies the preview when the message is at least as new as the line (a newer call keeps the
+    /// line) or, without a line time, as the chat's last message. With `fill_unknown` it also fills a
+    /// line never known (no line, no line time, not deleted) from an older message; only paths that
+    /// read the newest messages pass it, so an older page never sets it. Moves the chat time only
+    /// forward. Returns whether the row changed.
     pub fn update_chat_preview(
         &self,
         chat_id: &str,
         message_at: DateTime<Utc>,
         preview: &ChatPreview<'_>,
+        fill_unknown: bool,
     ) -> Result<bool> {
         let connection = self.lock()?;
         let changed = connection.execute(
-            "UPDATE chats SET last_message_at = ?2, preview_at = ?2, last_message_preview = ?3, last_message_sender_id = ?4,
-                last_message_sender_name = ?5, last_message_deleted = ?6
-             WHERE id = ?1 AND (last_message_at IS NULL OR last_message_at <= ?2)
-               AND (last_message_at IS NOT ?2 OR preview_at IS NOT ?2 OR last_message_preview IS NOT ?3 OR last_message_sender_id IS NOT ?4
-                    OR last_message_sender_name IS NOT ?5 OR last_message_deleted IS NOT ?6)",
+            "UPDATE chats SET last_message_at = MAX(COALESCE(last_message_at, ?2), ?2), preview_at = ?2, last_message_preview = ?3,
+                last_message_sender_id = ?4, last_message_sender_name = ?5, last_message_deleted = ?6
+             WHERE id = ?1
+               AND (preview_at <= ?2
+                    OR (preview_at IS NULL AND (last_message_at IS NULL OR last_message_at <= ?2))
+                    OR (?7 AND preview_at IS NULL AND last_message_preview IS NULL AND NOT last_message_deleted))
+               AND (last_message_at IS NULL OR last_message_at < ?2 OR preview_at IS NOT ?2 OR last_message_preview IS NOT ?3
+                    OR last_message_sender_id IS NOT ?4 OR last_message_sender_name IS NOT ?5 OR last_message_deleted IS NOT ?6)",
             params![
                 chat_id,
                 to_millis(message_at),
                 preview.text,
                 preview.sender_id,
                 preview.sender_name,
-                preview.deleted
+                preview.deleted,
+                fill_unknown
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Chats whose list line was never known (no line, no line time, not deleted), newest first,
+    /// with the listed last message time.
+    pub fn chats_with_unknown_line(&self) -> Result<Vec<(String, DateTime<Utc>)>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id, last_message_at FROM chats
+             WHERE preview_at IS NULL AND last_message_preview IS NULL AND NOT last_message_deleted
+               AND last_message_at IS NOT NULL
+             ORDER BY last_message_at DESC, id",
+        )?;
+        let chats = statement
+            .query_map([], |row| Ok((row.get(0)?, from_millis(row.get(1)?))))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(chats)
+    }
+
+    /// Writes a list line read from the chat's newest messages, and only the line: the chat time and
+    /// unread stay. `read_until` is the newest message the read saw. The line is stored only when
+    /// that read reaches the chat's last message, the line is not newer than it, and no newer line
+    /// is stored. Returns whether the row changed.
+    pub fn fill_chat_line(
+        &self,
+        chat_id: &str,
+        read_until: DateTime<Utc>,
+        line_at: DateTime<Utc>,
+        preview: &ChatPreview<'_>,
+    ) -> Result<bool> {
+        let connection = self.lock()?;
+        let changed = connection.execute(
+            "UPDATE chats SET preview_at = ?2, last_message_preview = ?3, last_message_sender_id = ?4,
+                last_message_sender_name = ?5, last_message_deleted = ?6
+             WHERE id = ?1
+               AND (last_message_at IS NULL OR (last_message_at <= ?7 AND ?2 <= last_message_at))
+               AND (preview_at IS NULL OR preview_at <= ?2)
+               AND (preview_at IS NOT ?2 OR last_message_preview IS NOT ?3 OR last_message_sender_id IS NOT ?4
+                    OR last_message_sender_name IS NOT ?5 OR last_message_deleted IS NOT ?6)",
+            params![
+                chat_id,
+                to_millis(line_at),
+                preview.text,
+                preview.sender_id,
+                preview.sender_name,
+                preview.deleted,
+                to_millis(read_until)
             ],
         )?;
         Ok(changed > 0)

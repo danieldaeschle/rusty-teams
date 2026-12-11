@@ -149,6 +149,11 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) chat_paging: Mutex<ChatPaging>,
     pub(crate) locally_hidden_lock: Mutex<()>,
     pub(crate) bot_partners: Mutex<crate::bot_partners::BotPartners>,
+    /// Chats whose unknown list line is being looked up, and the listed message each chat was
+    /// asked for this session.
+    pub(crate) lines_loading: Mutex<HashSet<String>>,
+    pub(crate) lines_asked: Mutex<HashMap<String, crate::line_fill::LineAsked>>,
+    pub(crate) line_fill_running: AtomicBool,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -192,6 +197,9 @@ impl<R: Remote> SyncEngine<R> {
             chat_paging,
             locally_hidden_lock: Mutex::new(()),
             bot_partners: Mutex::default(),
+            lines_loading: Mutex::new(HashSet::new()),
+            lines_asked: Mutex::default(),
+            line_fill_running: AtomicBool::new(false),
         }
     }
 
@@ -495,7 +503,7 @@ impl<R: Remote> SyncEngine<R> {
             .await;
         let covered_from = oldest_fetched.filter(|_| has_next);
         collected.extend(self.meeting_activities(conversation_id, covered_from).await);
-        let delta = self.ingest(conversation_id, collected)?;
+        let delta = self.ingest_with(conversation_id, collected, true)?;
         self.store.set_sync_state(conversation_id, &state)?;
         Ok(delta)
     }
@@ -579,7 +587,18 @@ impl<R: Remote> SyncEngine<R> {
     pub(crate) fn ingest(
         &self,
         conversation_id: &str,
+        records: Vec<MessageRecord>,
+    ) -> Result<Delta> {
+        self.ingest_with(conversation_id, records, false)
+    }
+
+    /// `fill_unknown`: the records are the chat's newest, so they may fill a line never known (see
+    /// [`store::Store::update_chat_preview`]); an older page or a window around a message must not.
+    fn ingest_with(
+        &self,
+        conversation_id: &str,
         mut records: Vec<MessageRecord>,
+        fill_unknown: bool,
     ) -> Result<Delta> {
         let ids: Vec<String> = records
             .iter()
@@ -594,7 +613,7 @@ impl<R: Remote> SyncEngine<R> {
             }
         }
         self.store.upsert_messages(&records)?;
-        self.update_chat_preview(&records)?;
+        self.update_chat_preview(&records, fill_unknown)?;
         let mut delta = Delta::default();
         for record in sorted(records) {
             match existing.get(&record.message_id) {
@@ -607,7 +626,11 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// A call keeps the older line but moves the chat time to the call, like Teams.
-    pub(crate) fn update_chat_preview(&self, records: &[MessageRecord]) -> Result<()> {
+    pub(crate) fn update_chat_preview(
+        &self,
+        records: &[MessageRecord],
+        fill_unknown: bool,
+    ) -> Result<()> {
         let (calls, lines): (Vec<&MessageRecord>, Vec<&MessageRecord>) = records
             .iter()
             .filter(|record| crate::preview::moves_the_chat(record))
@@ -619,6 +642,7 @@ impl<R: Remote> SyncEngine<R> {
                 &newest.conversation_id,
                 newest.created_at,
                 &preview.as_store(),
+                fill_unknown,
             )?;
         }
         if let Some(call) = calls.into_iter().max_by_key(|record| record.created_at) {
