@@ -526,9 +526,15 @@ async fn refresh_loop(
                     let engine = engine.clone();
                     tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
                 }
-                // Returns at once while a run is going or when no listed line is unknown.
+                // Returns at once while a run is going or when no listed line is unknown. Stops
+                // when the app no longer listens (sign-out, org switch), like the other loops here.
                 let line_engine = engine.clone();
-                tokio::spawn(async move { line_engine.fill_unknown_lines(LINE_FILL_PAUSE).await });
+                let line_events = events.clone();
+                tokio::spawn(async move {
+                    line_engine
+                        .fill_unknown_lines(LINE_FILL_PAUSE, || !line_events.is_closed())
+                        .await
+                });
                 // Sidebar success proves the session works; folders can stall on a token wait and must not hold the banner.
                 // Not while live updates are refused: chats can still load on access tokens that
                 // have not expired yet, and calling that online would hide the sign-in the session

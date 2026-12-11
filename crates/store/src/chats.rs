@@ -6,7 +6,7 @@ use rusqlite::{Row, params};
 use crate::error::Result;
 use crate::models::{ChatPreview, ChatRecord, MemberRecord};
 use crate::store::{Store, json_ids};
-use crate::time::{optional_from_millis, optional_to_millis, to_millis};
+use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
 const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, last_read_at, unread, \
      last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url";
@@ -16,11 +16,14 @@ const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, la
 const OLDER_LISTING: &str = "(excluded.preview_at < chats.preview_at
     OR (excluded.preview_at IS NULL AND NOT ?13 AND excluded.last_message_at < chats.preview_at
         AND (chats.last_message_preview IS NOT NULL OR chats.last_message_deleted)))";
-/// The stored line stays when the listing is older, or when a listed line it cannot read is the
-/// same message the stored line or deletion already came from.
+/// The stored line stays when the listing is older, when a listed line it cannot read is the same
+/// message the stored line or deletion already came from, or when a line is known (also known
+/// empty) and the listing names no newer last message than the stored one.
 const KEEPS_STORED_LINE: &str = "(excluded.preview_at < chats.preview_at
     OR (excluded.preview_at IS NULL AND excluded.last_message_at <= chats.preview_at
-        AND (chats.last_message_preview IS NOT NULL OR chats.last_message_deleted)))";
+        AND (chats.last_message_preview IS NOT NULL OR chats.last_message_deleted))
+    OR (excluded.preview_at IS NULL AND chats.preview_at IS NOT NULL
+        AND excluded.last_message_at <= chats.last_message_at))";
 
 impl Store {
     pub fn upsert_chats(&self, chats: &[ChatRecord]) -> Result<()> {
@@ -219,19 +222,53 @@ impl Store {
         Ok(changed > 0)
     }
 
-    /// Chats whose list line was never known (no line, no line time, not deleted), newest first.
-    pub fn chats_with_unknown_line(&self, limit: usize) -> Result<Vec<String>> {
+    /// Chats whose list line was never known (no line, no line time, not deleted), newest first,
+    /// with the listed last message time.
+    pub fn chats_with_unknown_line(&self) -> Result<Vec<(String, DateTime<Utc>)>> {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(
-            "SELECT id FROM chats
+            "SELECT id, last_message_at FROM chats
              WHERE preview_at IS NULL AND last_message_preview IS NULL AND NOT last_message_deleted
                AND last_message_at IS NOT NULL
-             ORDER BY last_message_at DESC, id LIMIT ?1",
+             ORDER BY last_message_at DESC, id",
         )?;
-        let ids = statement
-            .query_map([limit as i64], |row| row.get(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        Ok(ids)
+        let chats = statement
+            .query_map([], |row| Ok((row.get(0)?, from_millis(row.get(1)?))))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(chats)
+    }
+
+    /// Writes a list line read from the chat's newest messages, and only the line: the chat time and
+    /// unread stay. `read_until` is the newest message the read saw. The line is stored only when
+    /// that read reaches the chat's last message, the line is not newer than it, and no newer line
+    /// is stored. Returns whether the row changed.
+    pub fn fill_chat_line(
+        &self,
+        chat_id: &str,
+        read_until: DateTime<Utc>,
+        line_at: DateTime<Utc>,
+        preview: &ChatPreview<'_>,
+    ) -> Result<bool> {
+        let connection = self.lock()?;
+        let changed = connection.execute(
+            "UPDATE chats SET preview_at = ?2, last_message_preview = ?3, last_message_sender_id = ?4,
+                last_message_sender_name = ?5, last_message_deleted = ?6
+             WHERE id = ?1
+               AND (last_message_at IS NULL OR (last_message_at <= ?7 AND ?2 <= last_message_at))
+               AND (preview_at IS NULL OR preview_at <= ?2)
+               AND (preview_at IS NOT ?2 OR last_message_preview IS NOT ?3 OR last_message_sender_id IS NOT ?4
+                    OR last_message_sender_name IS NOT ?5 OR last_message_deleted IS NOT ?6)",
+            params![
+                chat_id,
+                to_millis(line_at),
+                preview.text,
+                preview.sender_id,
+                preview.sender_name,
+                preview.deleted,
+                to_millis(read_until)
+            ],
+        )?;
+        Ok(changed > 0)
     }
 
     /// The newest messages have no line: the line is known to be empty from the chat time on, so a
