@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use app_base::account_context::TeamsContext;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use store::account::Account;
 
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -420,30 +421,38 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
 
 fn account_config(
     config: browser::Config,
-    account: Option<&str>,
+    account: &Account,
     context: TeamsContext,
 ) -> browser::Config {
     let name = match config.engine {
         browser::Engine::Chromium => context.chrome_profile_name(),
         browser::Engine::Firefox => context.firefox_profile_name(),
     };
-    config.with_profile_name(&store::account::scoped_for(name, account))
+    config.with_profile_name(&account.scoped(name))
 }
 
-fn with_own_port(config: browser::Config, candidates: &[u16]) -> browser::Config {
+fn with_own_port(
+    account: &Account,
+    config: browser::Config,
+    candidates: &[u16],
+) -> browser::Config {
     let launcher = browser::SystemLauncher::new(config.clone());
-    let fallbacks = store::account::fallback_ports(browser::DEFAULT_PORT);
+    let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
         .unwrap_or(candidates[0]);
     config.with_port(port)
 }
 
 /// This account's sign-in browser for `context`: its own profile and the port it runs on.
-pub(crate) fn account_browser_config(context: TeamsContext) -> Option<browser::Config> {
+pub(crate) fn account_browser_config(
+    account: &Account,
+    context: TeamsContext,
+) -> Option<browser::Config> {
     let config = browser::Config::detect().ok()?;
-    let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
+    let candidates = account.port_candidates(browser::DEFAULT_PORT);
     Some(with_own_port(
-        account_config(config, store::account::current(), context),
+        account,
+        account_config(config, account, context),
         &candidates,
     ))
 }
@@ -454,13 +463,17 @@ fn endpoint(port: u16) -> String {
 
 /// The work or personal Teams Free browser, with account- and context-scoped profile names.
 /// Personal opens `teams.live.com` and never parks: it has no MSAL cache to check (ADR 0031).
-pub fn start(store: Arc<store::Store>, context: TeamsContext) -> Arc<dyn session::Transport> {
+pub fn start(
+    account: &Account,
+    store: Arc<store::Store>,
+    context: TeamsContext,
+) -> Arc<dyn session::Transport> {
     let personal = context == TeamsContext::Personal;
-    let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
+    let candidates = account.port_candidates(browser::DEFAULT_PORT);
     let browser = match browser::Config::detect() {
         Ok(config) => {
-            let config = account_config(config, store::account::current(), context);
-            let config = with_own_port(config, &candidates);
+            let config = account_config(config, account, context);
+            let config = with_own_port(account, config, &candidates);
             if personal {
                 browser::Browser::with_apps(config, &browser::PERSONAL_APPS)
             } else {
@@ -853,7 +866,11 @@ mod tests {
                 "/data/rusty-teams-firefox-personal-work",
             ),
         ] {
-            let config = account_config(config.clone(), account, context);
+            let account = match account {
+                Some(name) => Account::named(name).unwrap(),
+                None => Account::default(),
+            };
+            let config = account_config(config.clone(), &account, context);
             assert_eq!(config.profile, profile);
             assert_eq!(
                 config.mode_file,

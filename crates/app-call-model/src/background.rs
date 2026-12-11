@@ -83,7 +83,8 @@ pub fn save_custom_backgrounds(store: &store::Store, customs: &[PathBuf]) {
 }
 
 pub fn default_cache_directory() -> PathBuf {
-    store::account::project_dirs()
+    store::account::process()
+        .dirs()
         .map(|directories| directories.data_local_dir().join(CACHE_DIR))
         .unwrap_or_else(|| PathBuf::from(CACHE_DIR))
 }

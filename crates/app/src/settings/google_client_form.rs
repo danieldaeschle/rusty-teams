@@ -29,9 +29,12 @@ impl GoogleClientForm {
         let secret = cx.new(|cx| InputState::new(window, cx));
         secret.update(cx, |input, cx| input.toggle_masked(window, cx));
         if !saved_id.is_empty() {
+            let teams_account = app.read(cx).account.clone();
             cx.spawn_in(window, async move |form, cx| {
-                let present =
-                    crate::runtime::spawn(crate::google_oauth_client::secret_is_stored()).await;
+                let present = crate::runtime::spawn(async move {
+                    crate::google_oauth_client::secret_is_stored(&teams_account).await
+                })
+                .await;
                 if !matches!(present, Ok(true)) {
                     return;
                 }
@@ -90,6 +93,7 @@ impl GoogleClientForm {
         } else {
             self.secret.read(cx).value().to_string()
         };
+        let teams_account = self.app.read(cx).account.clone();
         let store = self.app.read(cx).store.clone();
         let connected = self.app.read(cx).calendar_accounts().has_google();
         let app = self.app.clone();
@@ -98,7 +102,7 @@ impl GoogleClientForm {
         let saved_label = client_id.trim().to_owned();
         cx.spawn_in(window, async move |form, cx| {
             let result = crate::runtime::spawn(async move {
-                crate::google_oauth_client::save(&store, &client_id, &secret).await
+                crate::google_oauth_client::save(&teams_account, &store, &client_id, &secret).await
             })
             .await;
             form.update_in(cx, |form, window, cx| {

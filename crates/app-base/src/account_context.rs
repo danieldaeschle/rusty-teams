@@ -300,7 +300,7 @@ pub fn load_or_detect_existing() -> Option<AccountContext> {
     load_or_detect_existing_in(
         &context_path,
         profile_root.as_deref(),
-        store::account::current(),
+        store::account::process().name(),
     )
 }
 

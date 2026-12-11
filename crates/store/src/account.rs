@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use directories::ProjectDirs;
 
@@ -16,7 +16,7 @@ const PORT_SPAN: u32 = 1000;
 const PORT_PROBES: u32 = 8;
 
 static SELECTION: Selection = Selection::new();
-static BASE_NAME: OnceLock<&'static str> = OnceLock::new();
+static PROCESS: OnceLock<Account> = OnceLock::new();
 
 /// Once anything has read the account, selecting one would leave names already derived from
 /// the default behind, so `select` refuses.
@@ -34,11 +34,7 @@ impl Selection {
     }
 
     fn select(&self, name: &str) -> Result<(), String> {
-        if !is_valid_name(name) {
-            return Err(format!(
-                "invalid account name {name:?}: use 1 to {MAX_NAME_LENGTH} characters from a-z, 0-9, - and _"
-            ));
-        }
+        validate(name)?;
         if self.read.load(Ordering::SeqCst) {
             return Err("the account was read before it was selected".to_owned());
         }
@@ -50,6 +46,16 @@ impl Selection {
     fn current(&self) -> Option<&str> {
         self.read.store(true, Ordering::SeqCst);
         self.name.get().map(String::as_str)
+    }
+}
+
+fn validate(name: &str) -> Result<(), String> {
+    if is_valid_name(name) {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid account name {name:?}: use 1 to {MAX_NAME_LENGTH} characters from a-z, 0-9, - and _"
+        ))
     }
 }
 
@@ -67,48 +73,87 @@ pub fn select(name: &str) -> Result<(), String> {
     SELECTION.select(name)
 }
 
-pub fn current() -> Option<&'static str> {
-    SELECTION.current()
+/// The account this process was started for. Names that belong to the process (the single
+/// instance socket, the window class, the tray, autostart, logs) derive from it. A session uses
+/// its own [`Account`].
+pub fn process() -> &'static Account {
+    PROCESS.get_or_init(|| Account::unchecked(SELECTION.current()))
 }
 
-pub fn scoped(base: &str) -> Cow<'_, str> {
-    scoped_for(base, current())
+/// The default account (no name) or a named one. Clones share the folder name, which is
+/// resolved on the first `dirs` and then kept, so it never changes under a running session.
+#[derive(Debug, Clone, Default)]
+pub struct Account(Arc<Inner>);
+
+#[derive(Debug, Default)]
+struct Inner {
+    name: Option<String>,
+    base: OnceLock<&'static str>,
 }
 
-/// The ports this account's sign-in browser may use, in the order to try them.
-pub fn port_candidates(base: u16) -> Vec<u16> {
-    ports_for(base, current())
+impl PartialEq for Account {
+    fn eq(&self, other: &Account) -> bool {
+        self.name() == other.name()
+    }
 }
 
-/// Ports the sign-in browser falls back to when another browser holds every candidate.
-pub fn fallback_ports(base: u16) -> Vec<u16> {
-    fallback_ports_for(base, current())
-}
+impl Eq for Account {}
 
-/// The flags that start this same account again.
-pub fn arguments() -> Vec<String> {
-    arguments_for(current())
-}
+impl Account {
+    pub fn named(name: &str) -> Result<Account, String> {
+        validate(name)?;
+        Ok(Account::unchecked(Some(name)))
+    }
 
-pub fn project_dirs() -> Option<ProjectDirs> {
-    let account = current();
-    let base = *BASE_NAME.get_or_init(|| base_name(account));
-    named_dirs(base, account)
-}
+    fn unchecked(name: Option<&str>) -> Account {
+        Account(Arc::new(Inner {
+            name: name.map(str::to_owned),
+            base: OnceLock::new(),
+        }))
+    }
 
-/// Moves this account's folders from the old product name (`ms-teams-linux`) to `RustyTeams`.
-/// Runs before anything resolves a path, and only while no other instance of the account runs.
-/// A folder that cannot move (another process holds a file in it) keeps the old name for this
-/// run; the next start tries again.
-pub fn move_legacy_folders() -> Result<bool, String> {
-    let account = current();
-    let (Some(legacy), Some(new)) = (
-        named_dirs(LEGACY_DATA_DIR_NAME, account),
-        named_dirs(DATA_DIR_NAME, account),
-    ) else {
-        return Ok(false);
-    };
-    move_folders(&folder_pairs(&legacy, &new, account))
+    pub fn name(&self) -> Option<&str> {
+        self.0.name.as_deref()
+    }
+
+    pub fn dirs(&self) -> Option<ProjectDirs> {
+        let base = *self.0.base.get_or_init(|| base_name(self.name()));
+        named_dirs(base, self.name())
+    }
+
+    pub fn scoped<'a>(&self, base: &'a str) -> Cow<'a, str> {
+        scoped_for(base, self.name())
+    }
+
+    /// The ports this account's sign-in browser may use, in the order to try them.
+    pub fn port_candidates(&self, base: u16) -> Vec<u16> {
+        ports_for(base, self.name())
+    }
+
+    /// Ports the sign-in browser falls back to when another browser holds every candidate.
+    pub fn fallback_ports(&self, base: u16) -> Vec<u16> {
+        fallback_ports_for(base, self.name())
+    }
+
+    /// The flags that start this same account again.
+    pub fn arguments(&self) -> Vec<String> {
+        arguments_for(self.name())
+    }
+
+    /// Moves this account's folders from the old product name (`ms-teams-linux`) to
+    /// `RustyTeams`. Runs before anything resolves a path, and only while no other instance of
+    /// the account runs. A folder that cannot move (another process holds a file in it) keeps
+    /// the old name for this run; the next start tries again.
+    pub fn move_legacy_folders(&self) -> Result<bool, String> {
+        let account = self.name();
+        let (Some(legacy), Some(new)) = (
+            named_dirs(LEGACY_DATA_DIR_NAME, account),
+            named_dirs(DATA_DIR_NAME, account),
+        ) else {
+            return Ok(false);
+        };
+        move_folders(&folder_pairs(&legacy, &new, account))
+    }
 }
 
 fn base_name(account: Option<&str>) -> &'static str {
@@ -395,6 +440,43 @@ mod tests {
         }
         assert!(arguments_for(None).is_empty());
         assert_eq!(arguments_for(Some("work")), ["--account", "work"]);
+    }
+
+    #[test]
+    fn an_account_answers_for_its_own_name() {
+        assert!(Account::named("Work").is_err());
+        let work = Account::named("work").unwrap();
+        assert_eq!(work.name(), Some("work"));
+        assert_eq!(work.scoped("rusty-teams"), "rusty-teams-work");
+        assert_eq!(work.port_candidates(9222), ports_for(9222, Some("work")));
+        assert!(work.fallback_ports(9222).is_empty());
+        assert_eq!(work.arguments(), ["--account", "work"]);
+        assert_eq!(work, work.clone());
+        assert_ne!(work, Account::default());
+
+        let default = Account::default();
+        assert_eq!(default.name(), None);
+        assert_eq!(default.scoped("rusty-teams"), "rusty-teams");
+        assert_eq!(default.port_candidates(9222), [9222]);
+        assert_eq!(default.fallback_ports(9222), fallback_ports_for(9222, None));
+        assert!(default.arguments().is_empty());
+    }
+
+    #[test]
+    fn two_accounts_in_one_process_keep_their_own_folders() {
+        let work = Account::named("work")
+            .unwrap()
+            .dirs()
+            .expect("home directory");
+        let home = Account::named("home")
+            .unwrap()
+            .dirs()
+            .expect("home directory");
+        assert_ne!(work.data_local_dir(), home.data_local_dir());
+        assert_eq!(
+            work.data_local_dir().parent(),
+            home.data_local_dir().parent()
+        );
     }
 
     #[test]

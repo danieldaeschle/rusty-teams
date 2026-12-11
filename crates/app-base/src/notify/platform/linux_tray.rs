@@ -116,7 +116,7 @@ fn status_submenu(item: &Item) -> MenuItem<Item> {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        store::account::scoped(DESKTOP_ID).into_owned()
+        store::account::process().scoped(DESKTOP_ID).into_owned()
     }
 
     fn title(&self) -> String {

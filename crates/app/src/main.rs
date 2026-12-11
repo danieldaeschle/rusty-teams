@@ -159,7 +159,8 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 fn data_path(name: &str) -> PathBuf {
-    store::account::project_dirs()
+    store::account::process()
+        .dirs()
         .map(|directories| directories.data_local_dir().join(name))
         .unwrap_or_else(|| PathBuf::from(name))
 }
@@ -220,7 +221,7 @@ fn transport(
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if endpoint.is_none() {
-        return linux_browser::start(store.clone(), account.context);
+        return linux_browser::start(store::account::process(), store.clone(), account.context);
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
@@ -238,7 +239,11 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
         cx,
     );
     options.window_min_size = Some(min_size);
-    options.app_id = Some(::store::account::scoped(LINUX_APP_ID).into_owned());
+    options.app_id = Some(
+        ::store::account::process()
+            .scoped(LINUX_APP_ID)
+            .into_owned(),
+    );
     if let Some(titlebar) = options.titlebar.as_mut() {
         titlebar.title = Some(app_base::app_name().into());
     }
@@ -281,8 +286,8 @@ fn main() {
     let folder_move = (!arguments.demo
         && arguments.database.is_none()
         && std::env::var_os(updater::RELAUNCH_ENV).is_none()
-        && !single_instance::is_running(&store::account::scoped(SINGLE_INSTANCE_NAME)))
-    .then(store::account::move_legacy_folders);
+        && !single_instance::is_running(&store::account::process().scoped(SINGLE_INSTANCE_NAME)))
+    .then(|| store::account::process().move_legacy_folders());
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
     if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty()) {
@@ -326,14 +331,14 @@ fn main() {
             .map(RemoteCommand::encode)
             .unwrap_or_default();
         if single_instance::claim(
-            &store::account::scoped(SINGLE_INSTANCE_NAME),
+            &store::account::process().scoped(SINGLE_INSTANCE_NAME),
             relaunched,
             &command,
         ) == single_instance::Claim::Forwarded
         {
             return;
         }
-        sign_out_notice = sign_out::finish_pending();
+        sign_out_notice = sign_out::finish_pending(store::account::process());
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
@@ -395,7 +400,7 @@ fn main() {
     #[cfg(windows)]
     if arguments.demo {
         inline_video::configure(
-            std::env::temp_dir().join(&*store::account::scoped(DEMO_WEBVIEW_FOLDER)),
+            std::env::temp_dir().join(&*store::account::process().scoped(DEMO_WEBVIEW_FOLDER)),
             true,
         );
     }
@@ -489,6 +494,7 @@ fn main() {
         let activity = user_activity::track(user_input.clone());
         let guest_tenant = orgs.active_guest().map(|org| org.id.clone());
         let mut backend_events = backend::start_with_context(
+            store::account::process().clone(),
             store.clone(),
             transport,
             !arguments.read_only && mode.capabilities().work_presence,
@@ -511,7 +517,9 @@ fn main() {
     let platform = zoom::wrap(
         gpui_kit::platform::current_platform(false),
         startup_zoom,
-        ::store::account::scoped(LINUX_APP_ID).into_owned(),
+        ::store::account::process()
+            .scoped(LINUX_APP_ID)
+            .into_owned(),
     );
     let mut application = Application::with_platform(platform);
     if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(HTTP_USER_AGENT) {
@@ -570,6 +578,7 @@ fn main() {
             let state = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
                 state.start_on_channels = arguments.channels_tab;
+                state.account = store::account::process().clone();
                 state.orgs = orgs;
                 state.refused_org = arguments.refused_org.clone();
                 state

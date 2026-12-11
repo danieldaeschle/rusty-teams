@@ -12,6 +12,7 @@ use chrono::{DateTime, Local, Offset, Utc};
 use graph::Graph;
 use session::{Session, SessionConfig, Transport};
 use store::Store;
+use store::account::Account;
 use teams_core::{ChatsvcFolderSource, CoreEvent, SyncEngine};
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -238,8 +239,9 @@ fn refresh_refused(error: &teams_core::Error) -> bool {
     matches!(error, teams_core::Error::Graph(graph::Error::Session(inner)) if inner.refresh_refused())
 }
 
-fn image_directory() -> Option<std::path::PathBuf> {
-    store::account::project_dirs()
+fn image_directory(account: &Account) -> Option<std::path::PathBuf> {
+    account
+        .dirs()
         .map(|directories| directories.data_local_dir().join(IMAGE_DIRECTORY))
 }
 
@@ -265,6 +267,7 @@ fn link_signal_for(kind: StatusKind) -> Option<LinkSignal> {
 }
 
 pub fn start(
+    account: Account,
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     ringable: bool,
@@ -273,6 +276,7 @@ pub fn start(
     refused_org: Option<String>,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
     start_with_context(
+        account,
         store,
         transport,
         ringable,
@@ -284,6 +288,7 @@ pub fn start(
 }
 
 pub fn start_with_context(
+    account: Account,
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     ringable: bool,
@@ -294,6 +299,7 @@ pub fn start_with_context(
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
     crate::runtime::handle().spawn(supervise(
+        account,
         store,
         transport,
         ringable,
@@ -307,6 +313,7 @@ pub fn start_with_context(
 }
 
 async fn supervise(
+    account: Account,
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     ringable: bool,
@@ -359,7 +366,7 @@ async fn supervise(
         SyncEngine::new(graph, store.clone())
             .with_folder_source(Arc::new(ChatsvcFolderSource::new(&session)))
     };
-    let engine = image_directory()
+    let engine = image_directory(&account)
         .and_then(|directory| {
             build()
                 .with_image_dir(&directory, IMAGE_CACHE_MAX_BYTES)
@@ -393,7 +400,7 @@ async fn supervise(
     ));
     // A guest has no mailbox in the org it visits, so Outlook is read from the home tenant.
     let open_guest = guest_tenant.map(|tenant| (tenant, home.clone()));
-    tokio::spawn(calendar_loop(home, store.clone(), events.clone()));
+    tokio::spawn(calendar_loop(account, home, store.clone(), events.clone()));
     tokio::spawn(pins_loop(session, events.clone()));
     tokio::spawn(presence_resubscribe_loop(engine.clone()));
     refresh_loop(engine, events, nudges, open_guest, live_refused).await;
@@ -810,7 +817,7 @@ fn arrival_previews(record: &store::MessageRecord) -> Vec<teams_core::ImageRef> 
         .collect()
 }
 
-async fn calendar_loop(session: Session, store: Arc<Store>, events: EventSender) {
+async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, events: EventSender) {
     let calendar = Calendar::new(&session);
     let (nudge, mut nudges) = mpsc::unbounded_channel();
     let _ = events.send(BackendEvent::CalendarNudge(nudge));
@@ -870,6 +877,7 @@ async fn calendar_loop(session: Session, store: Arc<Store>, events: EventSender)
             }
         }
         match crate::google_calendar_sync::fetch_google_events(
+            &account,
             &store,
             &mut fetched_accounts,
             start,

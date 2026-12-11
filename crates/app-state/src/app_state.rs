@@ -6,6 +6,7 @@ use std::time::Instant;
 use chatsvc::{PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
+use store::account::Account;
 use store::{ChatRecord, Sidebar, Store};
 use teams_core::{
     Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
@@ -142,6 +143,8 @@ impl Mode {
 }
 
 pub struct AppState {
+    /// The account whose session this state shows: its folders, browser and keyring entries.
+    pub account: Account,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
@@ -355,6 +358,7 @@ impl AppState {
         let calendar_prefs = crate::call::calendar_prefs::load_calendar_prefs(&store);
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
         let mut state = AppState {
+            account: Account::default(),
             store,
             engine: None,
             personal_session: None,
@@ -1949,7 +1953,7 @@ fn relaunch_process(cx: &mut Context<AppState>, reason: &'static str) {
     };
     crate::browser_control::stop_browser();
     let mut command = std::process::Command::new(executable);
-    command.args(store::account::arguments()).env(
+    command.args(store::account::process().arguments()).env(
         app_base::updater::RELAUNCH_ENV,
         std::process::id().to_string(),
     );

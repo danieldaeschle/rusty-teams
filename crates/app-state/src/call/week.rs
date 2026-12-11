@@ -258,6 +258,7 @@ impl AppState {
         let request = self.calendar_week.request;
         self.calendar_week.loading = true;
         self.calendar_changed(cx);
+        let teams_account = self.account.clone();
         let store = self.store.clone();
         let receiver = crate::runtime::spawn(async move {
             let started = Instant::now();
@@ -285,6 +286,7 @@ impl AppState {
             let mut google_count = None;
             if accounts.has_google() {
                 match crate::google_calendar_sync::fetch_google_events(
+                    &teams_account,
                     &store,
                     &mut fetched_accounts,
                     from,

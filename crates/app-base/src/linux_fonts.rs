@@ -37,7 +37,7 @@ pub fn hide_system_color_emoji() {
         log::info!("FONTCONFIG_FILE is already set, leaving the system emoji font alone");
         return;
     }
-    let Some(cache) = store::account::project_dirs() else {
+    let Some(cache) = store::account::process().dirs() else {
         return;
     };
     let staging = cache.cache_dir().join("fontconfig-emoji");
