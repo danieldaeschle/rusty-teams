@@ -481,6 +481,9 @@ pub(super) async fn on_callback(
                 };
                 match applied {
                     Ok(()) => {
+                        if let Err(error) = s.local_video.apply_pending_share_parameters() {
+                            timeline.record("share parameters failed", error.to_string());
+                        }
                         if let Some(url) = answer.links.get("mediaAcknowledgement") {
                             let _ = s
                                 .remote

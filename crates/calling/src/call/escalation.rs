@@ -784,7 +784,7 @@ pub(super) fn camera_switch_failed(
 
 pub(super) fn stop_unanswered_share(local_video: &mut LocalVideo) {
     local_video.stop_share();
-    local_video.forget_unnegotiated_share_line();
+    local_video.forget_stopped_share_line();
 }
 
 pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control: &CallControl) {

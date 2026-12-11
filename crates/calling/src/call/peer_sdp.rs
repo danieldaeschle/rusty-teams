@@ -1269,4 +1269,106 @@ mod re_offer_tests {
         );
         call.peer.close();
     }
+
+    /// The caller's sharing line, on and then off (synthetic values).
+    const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
+
+    impl IncomingDirectCall {
+        async fn receive(&mut self, offer: &str) {
+            let answered = answer_offer_with(
+                &self.peer,
+                None,
+                offer,
+                AnswerVideo::Receive,
+                None,
+                None,
+                false,
+                None,
+                false,
+                false,
+                false,
+            )
+            .await
+            .unwrap();
+            self.plan = answered.remote.plan();
+        }
+
+        async fn accept(&mut self, browser_offer: &str, signaled: &SignaledOffer) {
+            let mut answer = crate::sdp::parse(&signaled.sdp).unwrap();
+            for media in &mut answer.media {
+                for attribute in &mut media.attributes {
+                    match attribute.name.as_str() {
+                        "setup" => attribute.value = Some("passive".into()),
+                        "recvonly" => attribute.name = "sendonly".into(),
+                        "sendonly" => attribute.name = "recvonly".into(),
+                        _ => {}
+                    }
+                }
+            }
+            apply_answer(
+                &self.peer,
+                &crate::sdp::write(&answer),
+                signaled,
+                browser_offer,
+            )
+            .await
+            .unwrap();
+            self.local_video.apply_pending_share_parameters().unwrap();
+        }
+
+        async fn reject_share(&mut self) {
+            rollback_offer(&self.peer).await;
+            undo_change(Change::Share(true), &mut self.local_video, &self.control);
+        }
+
+        fn assert_sharing(&self, case: &str) {
+            assert!(self.local_video.share_sending(), "{case}: sending");
+            let mid = self.local_video.share_mid().expect("a negotiated line");
+            let parameters = peer_transceiver(&self.peer, &mid)
+                .unwrap()
+                .sender()
+                .parameters();
+            assert_eq!(
+                parameters.degradation_preference(),
+                Some(libwebrtc::rtp_parameters::DegradationPreference::MaintainResolution),
+                "{case}: share parameters"
+            );
+            assert!(
+                parameters
+                    .encodings
+                    .iter()
+                    .all(|encoding| encoding.active && encoding.max_framerate.is_some()),
+                "{case}: share encodings"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_share_teams_rejected_sends_when_teams_accepts_the_next_one() {
+        let mut call = IncomingDirectCall::answered().await;
+        call.share().await;
+        call.reject_share().await;
+        let (browser_offer, signaled) = call.share().await;
+        call.accept(&browser_offer, &signaled).await;
+        call.assert_sharing("added line");
+        call.peer.close();
+
+        let mut call = IncomingDirectCall::answered().await;
+        let base = with_line(OFFER, "data_2", DATA_LINE);
+        call.receive(&with_line(&base, "video_2", REMOTE_SHARE))
+            .await;
+        call.receive(&with_line(
+            &base,
+            "video_2",
+            &REMOTE_SHARE.replace("a=sendonly", "a=inactive"),
+        ))
+        .await;
+        call.share().await;
+        assert_eq!(call.local_video.share_mid().as_deref(), Some("video_2"));
+        call.reject_share().await;
+        let (browser_offer, signaled) = call.share().await;
+        call.accept(&browser_offer, &signaled).await;
+        call.assert_sharing("caller's stopped sharing line");
+        call.peer.close();
+    }
 }
