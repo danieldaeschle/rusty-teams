@@ -10,6 +10,7 @@ base64.workspace = true
 chrono.workspace = true
 chrono-tz = "0.10"
 iana-time-zone = "0.1"
+log = "0.4"
 futures-util.workspace = true
 percent-encoding.workspace = true
 quick-xml = "0.37"

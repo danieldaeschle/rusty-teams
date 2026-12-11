@@ -107,12 +107,21 @@ pub fn jump_plan(
     }
 }
 
+/// The stored messages the loaded history reaches: those that arrived at or after
+/// `oldest_loaded`, and old messages edited since. A chat lists by last change, so an edit at or
+/// after the boundary was read with the loaded pages; any other older row (from a window around a
+/// pinned message, or read by id) is an island until older pages reach it.
 pub fn without_islands(
     mut records: Vec<MessageRecord>,
     oldest_loaded: Option<DateTime<Utc>>,
 ) -> Vec<MessageRecord> {
     if let Some(oldest_loaded) = oldest_loaded {
-        records.retain(|record| record.created_at >= oldest_loaded);
+        records.retain(|record| {
+            record.created_at >= oldest_loaded
+                || record
+                    .edited_at
+                    .is_some_and(|edited| edited >= oldest_loaded)
+        });
     }
     records
 }
@@ -167,5 +176,15 @@ mod tests {
             .collect();
         assert_eq!(ids, ["5", "6"]);
         assert_eq!(without_islands(vec![record(1)], None).len(), 1);
+        let edited = |minute, edit_minute| MessageRecord {
+            edited_at: Some(at(edit_minute)),
+            ..record(minute)
+        };
+        let kept = without_islands(vec![edited(1, 7), edited(2, 4), record(6)], Some(at(5)));
+        let ids: Vec<&str> = kept
+            .iter()
+            .map(|record| record.message_id.as_str())
+            .collect();
+        assert_eq!(ids, ["1", "6"]);
     }
 }
