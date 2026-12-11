@@ -653,6 +653,7 @@ pub(super) async fn on_callback(
                 s.same_peer_grace_until = None;
                 s.negotiator.same_peer_offer_failed();
                 rollback_offer(&s.current.peer).await;
+                s.local_video.share_offer_rolled_back();
                 timeline.record(
                     "glare",
                     "the remote offer is answered first, ours goes out again after",
@@ -1258,6 +1259,7 @@ pub(super) async fn on_callback(
                 if let Some(pending) = s.same_peer.take() {
                     rollback_offer(&s.current.peer).await;
                     if is_glare_rejection(&body) {
+                        s.local_video.share_offer_rolled_back();
                         timeline.record("glare", "our offer met theirs, it goes out again");
                         s.glare_resend = Some(GlareResend {
                             change: pending.change,

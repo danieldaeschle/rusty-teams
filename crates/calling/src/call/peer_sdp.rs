@@ -1234,7 +1234,17 @@ mod re_offer_tests {
 
     #[tokio::test]
     async fn a_share_refused_in_the_answer_can_start_again() {
+        for rejected_before in [false, true] {
+            a_share_refused_in_the_answer(rejected_before).await;
+        }
+    }
+
+    async fn a_share_refused_in_the_answer(rejected_before: bool) {
         let mut call = IncomingDirectCall::answered().await;
+        if rejected_before {
+            call.share().await;
+            call.reject_share().await;
+        }
         let (browser_offer, signaled) = call.share().await;
         let mut answer = crate::sdp::parse(&signaled.sdp).unwrap();
         for media in &mut answer.media {
@@ -1259,6 +1269,7 @@ mod re_offer_tests {
         .await
         .unwrap();
         assert!(!call.local_video.share_sending());
+        call.local_video.apply_pending_share_parameters().unwrap();
         super::super::stop_unanswered_share(&mut call.local_video);
 
         let (_, signaled) = call.share().await;
@@ -1369,6 +1380,30 @@ mod re_offer_tests {
         let (browser_offer, signaled) = call.share().await;
         call.accept(&browser_offer, &signaled).await;
         call.assert_sharing("caller's stopped sharing line");
+        call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_share_offer_sent_again_after_glare_keeps_its_share_parameters() {
+        let mut call = IncomingDirectCall::answered().await;
+        call.share().await;
+        rollback_offer(&call.peer).await;
+        call.local_video.share_offer_rolled_back();
+        let (browser_offer, signaled) = build_same_peer_offer(
+            &call.peer,
+            &call.plan,
+            Layout::OneToOne,
+            false,
+            false,
+            true,
+            &call.camera_mid,
+            call.local_video.share_mid(),
+            None,
+        )
+        .await
+        .unwrap();
+        call.accept(&browser_offer, &signaled).await;
+        call.assert_sharing("glare resend");
         call.peer.close();
     }
 }

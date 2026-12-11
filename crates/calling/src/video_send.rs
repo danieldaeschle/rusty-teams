@@ -775,12 +775,23 @@ impl LocalVideo {
         Ok(configured)
     }
 
+    /// A rolled-back offer that goes out again (glare) must bring the share
+    /// parameters back too.
+    pub fn share_offer_rolled_back(&mut self) {
+        self.share_parameters_pending |= self.share_live();
+    }
+
     /// Applies share parameters libwebrtc refused before this negotiation.
     pub fn apply_pending_share_parameters(&mut self) -> Result<()> {
         if !std::mem::take(&mut self.share_parameters_pending) {
             return Ok(());
         }
-        let Some(share) = self.lines.as_ref().and_then(|lines| lines.share.as_ref()) else {
+        let Some(share) = self
+            .lines
+            .as_ref()
+            .and_then(|lines| lines.share.as_ref())
+            .filter(|share| share.direction() != RtpTransceiverDirection::Stopped)
+        else {
             return Ok(());
         };
         if self.share_live() {
