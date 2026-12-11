@@ -209,6 +209,12 @@ pub(crate) fn start_urls_ignored(tabs: &[Tab]) -> bool {
     !tabs.is_empty() && tabs.iter().all(|tab| !tab.web && tab.host.is_some())
 }
 
+/// The browser shows something other than undecided tabs: a web page or one of its own pages.
+/// `about:blank` and an empty list are still undecided, the start tab may not have navigated yet.
+pub(crate) fn start_tabs_settled(tabs: &[Tab]) -> bool {
+    tabs.iter().any(|tab| tab.web || tab.host.is_some())
+}
+
 pub(crate) fn login_state(tabs: &[Tab]) -> LoginState {
     if tabs.iter().any(|tab| tab.login) {
         LoginState::Required
@@ -379,6 +385,13 @@ mod tests {
             "chrome://brave-origin-startup/"
         )]));
         assert!(start_urls_ignored(&[page("n", "chrome://newtab/")]));
+        assert!(start_tabs_settled(&[page("n", "chrome://newtab/")]));
+        assert!(start_tabs_settled(&[page(
+            "t",
+            "https://teams.microsoft.com/v2/"
+        )]));
+        assert!(!start_tabs_settled(&[]));
+        assert!(!start_tabs_settled(&[page("b", "about:blank")]));
         for tabs in [
             vec![],
             vec![page("b", "about:blank")],

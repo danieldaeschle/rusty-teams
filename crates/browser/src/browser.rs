@@ -905,21 +905,38 @@ impl Browser {
     }
 
     /// Opens the start URLs as tabs when the browser showed its own startup page instead.
+    /// Best effort: the browser is already up, so a failure here only logs; `ensure_tabs` and the
+    /// watchdog open a missing app tab later.
     async fn open_ignored_start_urls(&self, start_urls: &[String]) -> Result<(), BrowserError> {
+        if let Err(error) = self.try_open_ignored_start_urls(start_urls).await {
+            log::warn!("could not check the browser's start tabs: {error}");
+        }
+        Ok(())
+    }
+
+    async fn try_open_ignored_start_urls(&self, start_urls: &[String]) -> Result<(), BrowserError> {
         let deadline = tokio::time::Instant::now() + START_TAB_WAIT;
+        let poll = self.inner.timeouts.poll;
         let tabs = loop {
             let tabs = self.tabs().await?;
-            if !tabs.is_empty() || tokio::time::Instant::now() >= deadline {
+            if targets::start_tabs_settled(&tabs) || tokio::time::Instant::now() >= deadline {
                 break tabs;
             }
-            tokio::time::sleep(self.inner.timeouts.poll).await;
+            tokio::time::sleep(poll).await;
         };
         if !targets::start_urls_ignored(&tabs) {
             return Ok(());
         }
+        // A browser may list its own page a moment before the command-line tabs: look again.
+        tokio::time::sleep(poll * 2).await;
+        if !targets::start_urls_ignored(&self.tabs().await?) {
+            return Ok(());
+        }
         log::info!("the browser ignored its start URLs: opening them as tabs");
         for url in start_urls {
-            self.open_url(url).await?;
+            if let Err(error) = self.open_url(url).await {
+                log::warn!("could not open a start URL as a tab: {error}");
+            }
         }
         Ok(())
     }
