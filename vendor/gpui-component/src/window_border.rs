@@ -112,7 +112,7 @@ impl WindowBorder {
 }
 
 /// Per-side inset of the visible frame from the outer window bounds.
-fn client_frame_insets(shadow_size: Pixels, tiling: &Tiling) -> Edges<Pixels> {
+pub(crate) fn client_frame_insets(shadow_size: Pixels, tiling: &Tiling) -> Edges<Pixels> {
     let mut insets = Edges::all(shadow_size);
     if tiling.top {
         insets.top = px(0.0);

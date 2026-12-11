@@ -837,7 +837,7 @@ impl CallWindows {
                 };
                 cx.new(|cx| {
                     base::Root::new(view, window, cx)
-                        .frameless()
+                        .content_sized()
                         .bg(transparent_black())
                 })
             });

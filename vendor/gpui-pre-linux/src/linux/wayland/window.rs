@@ -120,6 +120,9 @@ pub struct WaylandWindowState {
     input_handler: Option<PlatformInputHandler>,
     decorations: WindowDecorations,
     background_appearance: WindowBackgroundAppearance,
+    /// A window the user cannot resize keeps its own size: the compositor's configure size is
+    /// only a hint for it, and following it would undo a size the app set after mapping.
+    resizable: bool,
     fullscreen: bool,
     maximized: bool,
     /// `Hidden` while the `xdg_toplevel` `suspended` state (xdg-shell v6) is set.
@@ -257,7 +260,11 @@ impl WaylandSurfaceState {
             .get_xdg_surface(&surface, &globals.qh, surface.id());
 
         let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
-        if let Some(title) = params.titlebar.as_ref().and_then(|titlebar| titlebar.title.as_ref()) {
+        if let Some(title) = params
+            .titlebar
+            .as_ref()
+            .and_then(|titlebar| titlebar.title.as_ref())
+        {
             toplevel.set_title(title.to_string());
         }
         if let Some(app_id) = params.app_id.as_ref() {
@@ -618,6 +625,7 @@ impl WaylandWindowState {
             input_handler: None,
             decorations: WindowDecorations::Client,
             background_appearance: WindowBackgroundAppearance::Opaque,
+            resizable: options.is_resizable,
             fullscreen: false,
             maximized: false,
             visibility: WindowVisibility::Visible,
@@ -1112,6 +1120,8 @@ impl WaylandWindowStatePtr {
                         if !configure.fullscreen && !configure.maximized {
                             configure.size = if got_unmaximized {
                                 Some(state.window_bounds.size)
+                            } else if !state.resizable {
+                                None
                             } else {
                                 compute_outer_size(state.inset(), configure.size, state.tiling)
                             };
@@ -1750,7 +1760,25 @@ impl PlatformWindow for WaylandWindow {
         state
             .globals
             .executor
-            .spawn(async move { state_ptr.resize(size) })
+            .spawn(async move {
+                state_ptr.resize(size);
+                // A configure acked before this ran set the geometry from the old size; set it
+                // again now that the bounds hold the new one.
+                let state = state_ptr.state.borrow();
+                let window_geometry = inset_by_tiling(
+                    state.bounds.map_origin(|_| px(0.0)),
+                    state.inset(),
+                    state.tiling,
+                )
+                .map(|v| f32::from(v) as i32)
+                .map_size(|v| if v <= 0 { 1 } else { v });
+                state.surface_state.set_geometry(
+                    window_geometry.origin.x,
+                    window_geometry.origin.y,
+                    window_geometry.size.width,
+                    window_geometry.size.height,
+                );
+            })
             .detach();
     }
 

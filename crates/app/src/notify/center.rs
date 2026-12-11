@@ -2088,7 +2088,7 @@ fn open_popup<V: Into<AnyView>>(
             let view = build(view_center, window, cx);
             cx.new(|cx| {
                 base::Root::new(view, window, cx)
-                    .frameless()
+                    .content_sized()
                     .bg(transparent_black())
             })
         }) else {

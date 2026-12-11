@@ -93,7 +93,7 @@ pub struct Root {
     view: AnyView,
     style: StyleRefinement,
     plugins: Vec<Plugin>,
-    frameless: bool,
+    content_sized: bool,
 }
 
 impl Root {
@@ -155,7 +155,7 @@ impl Root {
         Self {
             view: view.into(),
             style: StyleRefinement::default(),
-            frameless: false,
+            content_sized: false,
             plugins: factories
                 .into_iter()
                 .map(|(_, build)| build(window, cx))
@@ -163,19 +163,17 @@ impl Root {
         }
     }
 
-    /// Marks a window that draws its whole surface itself, such as a toast or an overlay:
-    /// plugins leave out the window frame (client-side border, shadow inset) around it, so the
-    /// content keeps the window's full size. No client inset is set for such a window, so
-    /// gpui-component's `window_paddings` falls back to the shadow size: a Dialog or Sheet opened
-    /// inside one would sit 20 px off on Linux with client-side decorations.
-    pub fn frameless(mut self) -> Self {
-        self.frameless = true;
+    /// Marks a window opened at its content's size, such as a toast or an overlay. Where a
+    /// plugin draws a client-side frame (border, shadow) inside the window, it grows the window
+    /// by that frame instead of taking the room from the content.
+    pub fn content_sized(mut self) -> Self {
+        self.content_sized = true;
         self
     }
 
-    /// Whether [`Root::frameless`] was set for this window.
-    pub fn is_frameless(&self) -> bool {
-        self.frameless
+    /// Whether [`Root::content_sized`] was set for this window.
+    pub fn is_content_sized(&self) -> bool {
+        self.content_sized
     }
 
     /// The original application content entity.

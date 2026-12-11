@@ -34,6 +34,8 @@ pub(crate) struct WindowState {
     pending_focus_restore: Option<WeakFocusHandle>,
     /// Redraws the title bar when the desktop moves its window buttons.
     _button_layout: gpui::Subscription,
+    /// A content-sized window already grew by its client-side frame.
+    grown_for_frame: std::cell::Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -85,6 +87,7 @@ impl WindowState {
             sheet_size: None,
             pending_focus_restore: None,
             _button_layout: window.observe_button_layout_changed(|window, _| window.refresh()),
+            grown_for_frame: std::cell::Cell::new(false),
         }
     }
 
@@ -460,11 +463,30 @@ impl gpui_base::RootPlugin for WindowState {
         &self,
         surface: gpui::AnyElement,
         root: &gpui_base::Root,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) -> impl IntoElement {
-        if root.is_frameless() {
-            return surface;
+        // A window opened at its content's size grows by the client-side frame once, so the
+        // frame and its shadow sit around the content instead of cutting into it.
+        if root.is_content_sized()
+            && let gpui::Decorations::Client { tiling } = window.window_decorations()
+            && !self.grown_for_frame.replace(true)
+        {
+            let insets = crate::window_border::client_frame_insets(
+                crate::window_border::SHADOW_SIZE,
+                &tiling,
+            );
+            // After the first frame is shown: growing before it lets the compositor clip the new
+            // window geometry to the first, smaller buffer and configure the window to that.
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, _| {
+                    let current = window.window_bounds().get_bounds().size;
+                    window.resize(gpui::size(
+                        current.width + insets.left + insets.right,
+                        current.height + insets.top + insets.bottom,
+                    ));
+                });
+            });
         }
         window_border().child(surface).into_any_element()
     }
