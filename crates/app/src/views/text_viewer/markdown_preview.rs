@@ -34,6 +34,10 @@ const MAX_PICTURES: usize = 10;
 const MAX_DIAGRAMS: usize = 8;
 /// A code block, table or list longer than this is not drawn.
 const MAX_BLOCK_ROWS: usize = 500;
+/// A block whose text, nested blocks included, is longer than this is not drawn.
+const MAX_BLOCK_BYTES: usize = 64 * 1024;
+/// A table with more cells than this is not drawn.
+const MAX_TABLE_CELLS: usize = 10_000;
 
 /// Where a Markdown file's pictures come from.
 #[derive(Clone)]
@@ -75,14 +79,42 @@ struct PreviewInput {
 /// Stands in for the URL of a picture Teams would block, so `items` can tell it from a failed download.
 const BLOCKED_URL: &str = "blocked:";
 
-/// shortcut: counts only a block at the top level, not one nested in a quote or list; upgrade if that bites.
+/// Whether a block, with everything nested in it, is too big to lay out without freezing the window.
 fn too_large(block: &Block) -> bool {
-    match block {
-        Block::Code { code, .. } => code.lines().count() > MAX_BLOCK_ROWS,
-        Block::Table { rows, .. } => rows.len() > MAX_BLOCK_ROWS,
-        Block::List { items, .. } => items.len() > MAX_BLOCK_ROWS,
-        _ => false,
-    }
+    oversize(block, &mut 0)
+}
+
+/// Adds the block's text to `bytes`; true once the rows or the bytes pass their caps.
+fn oversize(block: &Block, bytes: &mut usize) -> bool {
+    let nested = |blocks: &[Block], bytes: &mut usize| blocks.iter().any(|b| oversize(b, bytes));
+    let over = match block {
+        Block::Paragraph(inline) | Block::Heading { inline, .. } => {
+            *bytes += inline.text.len();
+            false
+        }
+        Block::Code { code, .. } | Block::CodeLine { code } => {
+            *bytes += code.len();
+            code.lines().count() > MAX_BLOCK_ROWS
+        }
+        Block::Table { rows, .. } => {
+            *bytes += rows
+                .iter()
+                .flatten()
+                .map(|cell| cell.inline.text.len())
+                .sum::<usize>();
+            // Cells too: a wide table of one-letter cells stays under the byte cap.
+            rows.len() > MAX_BLOCK_ROWS
+                || rows.iter().map(Vec::len).sum::<usize>() > MAX_TABLE_CELLS
+        }
+        Block::List { items, .. } => {
+            items.len() > MAX_BLOCK_ROWS || items.iter().any(|item| nested(item, bytes))
+        }
+        Block::Quote(children) | Block::Reply { children, .. } | Block::Indent { children, .. } => {
+            nested(children, bytes)
+        }
+        Block::Rule | Block::Image { .. } => false,
+    };
+    over || *bytes > MAX_BLOCK_BYTES
 }
 
 impl PreviewInput {
@@ -105,11 +137,11 @@ impl PreviewInput {
     }
 
     /// Lays the file out as rows; a picture or diagram that cannot be shown becomes its alt text or an error row.
-    fn items(&self, pictures: &HashMap<String, Picture>) -> Vec<Item> {
+    fn items(&self, pictures: &HashMap<String, Picture>, urls: &[String]) -> Vec<Item> {
         let mut items = Vec::new();
         let mut diagrams = 0;
         // Pictures past the limit were not fetched; they stay as image blocks to show a notice.
-        let skipped: Vec<_> = self.picture_urls().into_iter().skip(MAX_PICTURES).collect();
+        let skipped = urls.get(MAX_PICTURES..).unwrap_or_default();
         let parts = markdown_preview(&self.text, &|src| match self.source.image_url(src) {
             Some(url) => (pictures.contains_key(&url) || skipped.contains(&url)).then_some(url),
             None => Some(BLOCKED_URL.to_owned()),
@@ -202,7 +234,7 @@ enum Item {
     Block(Block),
     Picture(Picture),
     Diagram(Result<Picture, DiagramError>),
-    /// A code block, table or list over `MAX_BLOCK_ROWS`.
+    /// A block over `MAX_BLOCK_ROWS` rows or `MAX_BLOCK_BYTES` bytes of text, nested blocks included.
     TooLarge,
     /// A remote picture, which Teams blocks.
     ExternalImage,
@@ -292,19 +324,20 @@ impl MarkdownPreview {
         let wanted = input.clone();
         let (fetched, abort) = runtime::spawn_abortable(async move {
             let mut pictures = HashMap::new();
-            for url in wanted.picture_urls().into_iter().take(MAX_PICTURES) {
-                let bytes = wanted.source.fetch(&url).await;
+            let urls = wanted.picture_urls();
+            for url in urls.iter().take(MAX_PICTURES) {
+                let bytes = wanted.source.fetch(url).await;
                 if let Some(picture) = bytes.as_deref().and_then(decode_picture) {
-                    pictures.insert(url, picture);
+                    pictures.insert(url.clone(), picture);
                 }
             }
-            pictures
+            (pictures, urls)
         });
         self.abort = Some(abort);
         self.task = Some(cx.spawn(async move |this, cx| {
-            let pictures = fetched.await.unwrap_or_default();
+            let (pictures, urls) = fetched.await.unwrap_or_default();
             let items = cx
-                .background_spawn(async move { input.items(&pictures) })
+                .background_spawn(async move { input.items(&pictures, &urls) })
                 .await;
             this.update(cx, |this, cx| {
                 this.preview.list.reset(items.len());
@@ -456,8 +489,8 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::{
-        DiagramError, Item, MAX_BLOCK_ROWS, MAX_DIAGRAMS, MAX_PICTURES, PICTURE_MAX_SIDE,
-        PreviewInput, Source, decode_picture,
+        DiagramError, Item, MAX_BLOCK_BYTES, MAX_BLOCK_ROWS, MAX_DIAGRAMS, MAX_PICTURES,
+        PICTURE_MAX_SIDE, PreviewInput, Source, decode_picture,
     };
 
     fn png(width: u32, height: u32) -> Vec<u8> {
@@ -497,7 +530,8 @@ mod tests {
         let text = (0..MAX_PICTURES + 1)
             .map(|n| format!("![a](p{n}.png)\n\n"))
             .collect::<String>();
-        let items = input(text).items(&Default::default());
+        let pictures = input(text);
+        let items = pictures.items(&Default::default(), &pictures.picture_urls());
         // The pictures within the limit were not fetched, so they stand as alt text; only the last is over.
         assert!(matches!(items[0], Item::Block(_)));
         assert!(matches!(items[1..], [Item::OverLimit]));
@@ -505,7 +539,7 @@ mod tests {
         let text = "```mermaid\nflowchart LR\n  A-->B\n```\n".repeat(MAX_DIAGRAMS + 1);
         let input = input(text);
         input.cancel.store(true, Ordering::Relaxed);
-        let items = input.items(&Default::default());
+        let items = input.items(&Default::default(), &[]);
         assert!(matches!(items[MAX_DIAGRAMS - 1], Item::Diagram(Err(_))));
         assert!(matches!(items[MAX_DIAGRAMS], Item::OverLimit));
     }
@@ -522,7 +556,7 @@ mod tests {
         let input = input("# T\n\n![alt one](a.png)\n\n![alt two](https://x.example/b.png)\n");
         assert_eq!(input.picture_urls(), ["a.png"]);
         // Nothing fetched: the local picture turns into its alt text, the remote one is blocked.
-        let items = input.items(&Default::default());
+        let items = input.items(&Default::default(), &[]);
         assert_eq!(items.len(), 3);
         assert!(matches!(items[1], Item::Block(_)));
         assert!(matches!(items[2], Item::ExternalImage));
@@ -532,20 +566,45 @@ mod tests {
     fn a_block_over_the_limit_becomes_a_notice() {
         let list = |n| (0..n).map(|i| format!("- item {i}\n")).collect::<String>();
         let table = |n| format!("| h |\n|---|\n{}", "| c |\n".repeat(n));
+        let code_text = |text: &str| format!("```\n{text}\n```\n");
         let code = |n| format!("```\n{}```\n", "line\n".repeat(n));
         for (over, at) in [
             (list(MAX_BLOCK_ROWS + 1), list(MAX_BLOCK_ROWS)),
             (table(MAX_BLOCK_ROWS), table(MAX_BLOCK_ROWS - 1)),
             (code(MAX_BLOCK_ROWS + 1), code(MAX_BLOCK_ROWS)),
+            // One huge line, a wide table, a huge paragraph, a big list inside a quote.
+            (code_text(&"x".repeat(MAX_BLOCK_BYTES + 1)), code_text("x")),
+            // Many one-letter cells: under the byte cap, over the cell cap.
+            (
+                format!("{}|\n{}|\n", "|h".repeat(101), "|-".repeat(101))
+                    + &format!("{}|\n", "|a".repeat(101)).repeat(100),
+                format!("{}|\n{}|\n", "|h".repeat(99), "|-".repeat(99))
+                    + &format!("{}|\n", "|a".repeat(99)).repeat(100),
+            ),
+            ("p ".repeat(MAX_BLOCK_BYTES), "p".into()),
+            (
+                list(MAX_BLOCK_ROWS + 1)
+                    .lines()
+                    .map(|l| format!("> {l}\n"))
+                    .collect(),
+                "> - a\n".into(),
+            ),
         ] {
-            assert!(matches!(
-                input(over).items(&Default::default())[..],
-                [Item::TooLarge]
-            ));
-            assert!(matches!(
-                input(at).items(&Default::default())[..],
-                [Item::Block(_)]
-            ));
+            let head = &over[..over.len().min(30)];
+            assert!(
+                matches!(
+                    input(over.clone()).items(&Default::default(), &[])[..],
+                    [Item::TooLarge]
+                ),
+                "{head}"
+            );
+            assert!(
+                matches!(
+                    input(at).items(&Default::default(), &[])[..],
+                    [Item::Block(_)]
+                ),
+                "{head}"
+            );
         }
     }
 
@@ -554,7 +613,7 @@ mod tests {
         let input = input("```mermaid\nflowchart LR\n  A-->B\n```\n");
         input.cancel.store(true, Ordering::Relaxed);
         assert!(matches!(
-            input.items(&Default::default())[..],
+            input.items(&Default::default(), &[])[..],
             [Item::Diagram(Err(DiagramError::Failed))]
         ));
     }
@@ -568,7 +627,7 @@ mod tests {
             ("- ", 2_000),
             ("1. ", 2_000),
         ] {
-            input(format!("{}x", opener.repeat(levels))).items(&Default::default());
+            input(format!("{}x", opener.repeat(levels))).items(&Default::default(), &[]);
         }
     }
 }

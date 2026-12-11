@@ -131,7 +131,8 @@ fn rewrite_images(html: &str, images: &dyn Fn(&str) -> Option<String>) -> String
                     alt = value;
                 }
             }
-            match images(&src) {
+            // No source would resolve to the file itself, so it stays alt text.
+            match (!src.trim().is_empty()).then(|| images(&src)).flatten() {
                 Some(url) => format!(
                     r#"<img src="{}" alt="{}">"#,
                     escape_html(&url),
@@ -155,6 +156,14 @@ mod tests {
         match markdown_preview(markdown, &keep).remove(0) {
             PreviewPart::Spans(spans) => spans,
             other => panic!("not spans: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_picture_without_a_source_is_not_looked_up() {
+        for text in ["![alt text]()\n", "<img alt=\"alt text\">\n"] {
+            let parts = markdown_preview(text, &|_| panic!("asked for a picture"));
+            assert!(format!("{parts:?}").contains("alt text"), "{text}");
         }
     }
 

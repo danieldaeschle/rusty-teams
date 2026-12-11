@@ -44,7 +44,7 @@ fn run_child(
 }
 
 #[test]
-fn a_child_over_its_memory_limit_aborts_instead_of_hanging() {
+fn a_child_over_its_memory_limit_exits_instead_of_hanging() {
     // 300 MB of source: reading it takes the child past its 256 MB limit.
     let (code, _) = run_child(None, |stdin| {
         let chunk = vec![b'a'; 1 << 20];
@@ -54,9 +54,8 @@ fn a_child_over_its_memory_limit_aborts_instead_of_hanging() {
             }
         }
     });
-    // `None` is the abort signal on Unix; 3 would be read as a refused diagram.
-    assert_ne!(code, Some(0));
-    assert_ne!(code, Some(3));
+    // Its own exit code, not an abort (a crash report) and not 3 (a refused diagram).
+    assert_eq!(code, Some(4));
 }
 
 #[test]

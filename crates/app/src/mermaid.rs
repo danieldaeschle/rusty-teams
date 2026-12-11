@@ -22,6 +22,8 @@ pub const RENDER_FLAG: &str = "--render-mermaid";
 pub const DARK_ARGUMENT: &str = "dark";
 /// The child's exit code for a diagram the renderer refused; its message is on stderr.
 const REFUSED_CODE: i32 = 3;
+/// The child's exit code when it hits its memory limit.
+const MEMORY_CODE: i32 = 4;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(20);
 const FONT_FAMILY: &str = "Google Sans Flex";
@@ -60,8 +62,8 @@ pub struct Picture {
 }
 
 /// The system allocator, plus a cap on the bytes in use once `limit_memory` turns it on. The parent
-/// never does, so it pays one atomic load per call. Past the cap an allocation fails, which aborts the
-/// child, and `interpret` reads that as a failed diagram.
+/// never does, so it pays one atomic load per call. Past the cap the child exits with `MEMORY_CODE` right
+/// in the allocator (an abort could open the OS crash reporter), and `interpret` reads that as a failed diagram.
 pub struct LimitedAlloc {
     limited: AtomicBool,
     /// Signed: memory allocated before the limit turned on is freed after it.
@@ -96,11 +98,29 @@ impl LimitedAlloc {
     }
 }
 
+/// Ends the process at once: `std::process::exit` would run cleanup that allocates, from inside the allocator.
+fn exit_over_memory() -> ! {
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(MEMORY_CODE)
+    }
+    #[cfg(windows)]
+    unsafe {
+        unsafe extern "system" {
+            fn TerminateProcess(process: isize, code: u32) -> i32;
+        }
+        // -1 is the pseudo handle of the current process.
+        TerminateProcess(-1, MEMORY_CODE as u32);
+        // The call does not return on success.
+        loop {}
+    }
+}
+
 // SAFETY: every call delegates to `System` with the arguments it was given.
 unsafe impl GlobalAlloc for LimitedAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if !self.count(layout.size() as isize) {
-            return std::ptr::null_mut();
+            exit_over_memory();
         }
         let pointer = unsafe { System.alloc(layout) };
         if pointer.is_null() {
@@ -111,7 +131,7 @@ unsafe impl GlobalAlloc for LimitedAlloc {
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         if !self.count(layout.size() as isize) {
-            return std::ptr::null_mut();
+            exit_over_memory();
         }
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if pointer.is_null() {
@@ -128,7 +148,7 @@ unsafe impl GlobalAlloc for LimitedAlloc {
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let change = new_size as isize - layout.size() as isize;
         if !self.count(change) {
-            return std::ptr::null_mut();
+            exit_over_memory();
         }
         let moved = unsafe { System.realloc(pointer, layout, new_size) };
         if moved.is_null() {
@@ -154,9 +174,13 @@ fn seed_font_cache(cache_home: &Path) {
         (format!("{hash:x}.font"), FONTS[0]),
         (format!("{hash:x}.meta"), b"0"),
     ] {
-        let path = folder.join(name);
+        let path = folder.join(&name);
         if !path.exists() {
-            let _ = std::fs::write(path, content);
+            // Written aside and renamed, so a child killed mid-write leaves no half font behind.
+            let part = folder.join(format!("{name}.{}.part", std::process::id()));
+            if std::fs::write(&part, content).is_err() || std::fs::rename(&part, &path).is_err() {
+                let _ = std::fs::remove_file(part);
+            }
         }
     }
 }
@@ -382,26 +406,18 @@ mod tests {
 
     #[test]
     fn allocations_past_the_limit_fail_only_once_it_is_on() {
+        // `count` decides; the exit past the limit is covered by the child test in tests/mermaid_child.rs.
         let alloc = LimitedAlloc::new(1000);
-        let layout = |size| Layout::from_size_align(size, 1).unwrap();
-        unsafe {
-            let before = alloc.alloc(layout(5000));
-            assert!(!before.is_null(), "no limit yet");
-            alloc.limit_memory();
-            let first = alloc.alloc(layout(600));
-            assert!(!first.is_null());
-            assert!(alloc.alloc(layout(600)).is_null());
-            assert!(alloc.alloc_zeroed(layout(600)).is_null());
-            assert!(alloc.realloc(first, layout(600), 1200).is_null());
-            let grown = alloc.realloc(first, layout(600), 900);
-            assert!(!grown.is_null());
-            alloc.dealloc(grown, layout(900));
-            let again = alloc.alloc(layout(1000));
-            assert!(!again.is_null(), "freeing gives the room back");
-            alloc.dealloc(again, layout(1000));
-            // Freed after the limit turned on, so the count goes negative rather than wrapping.
-            alloc.dealloc(before, layout(5000));
-        }
+        assert!(alloc.count(5000), "no limit yet");
+        alloc.limit_memory();
+        assert!(alloc.count(600));
+        assert!(!alloc.count(600));
+        assert!(alloc.count(300), "a refused count is not kept");
+        assert!(alloc.count(-900));
+        assert!(alloc.count(1000), "freeing gives the room back");
+        assert!(alloc.count(-1000));
+        // Freed after the limit turned on, so the count goes negative rather than wrapping.
+        assert!(alloc.count(-5000));
     }
 
     /// Dark pixels exist only if the labels were drawn: the node fill is light and the
