@@ -487,6 +487,23 @@ fn placements(blocks: &[Block], images: &[ImageRef], local_count: usize) -> Vec<
         .collect()
 }
 
+/// The width an image in a table cell is drawn at, as `message_body` places it.
+pub fn table_image_width(
+    url: &str,
+    images: &[ImageRef],
+    local_images: &[LocalImage],
+    sent_previews: &[LocalImage],
+    directory: &Directory,
+) -> Option<f32> {
+    Some(match placement(url, images, local_images.len())? {
+        Placement::Remote(position) => {
+            let preview = sent_preview(images, position, sent_previews);
+            image_size(&images[position], directory, preview).0
+        }
+        Placement::Local(position) => fit_image(local_images[position].size).0,
+    })
+}
+
 fn draws_images(block: &Block) -> bool {
     matches!(block, Block::Image { .. }) || !table_images(block).is_empty()
 }
@@ -539,7 +556,9 @@ pub fn message_body(
             Block::Table { header, rows } => {
                 let table_id = format!("{id}-table-{index}");
                 elements.push(render_table(*header, rows, &table_id, own, cx, &|url| {
-                    placed_view(url, &table_id)
+                    let width =
+                        table_image_width(url, images, local_images, sent_previews, directory)?;
+                    Some((placed_view(url, &table_id)?, width))
                 }));
             }
             _ => {}

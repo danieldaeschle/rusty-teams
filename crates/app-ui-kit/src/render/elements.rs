@@ -572,24 +572,54 @@ fn render_list_item(blocks: &[Block], id: &str, own: bool, depth: usize, cx: &Ap
         .into_any_element()
 }
 
-/// `image` draws an image of a cell; cells without a drawn image show only their text.
+/// `image` draws an image of a cell and gives its width; cells without a drawn image show only
+/// their text.
 pub fn render_table(
     header: bool,
     rows: &[Vec<TableCell>],
     id: &str,
     own: bool,
     cx: &App,
-    image: &dyn Fn(&str) -> Option<AnyElement>,
+    image: &dyn Fn(&str) -> Option<(AnyElement, f32)>,
 ) -> AnyElement {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    v_flex()
-        .w_full()
+    let mut images: Vec<Vec<Vec<(AnyElement, f32)>>> = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| cell.images.iter().filter_map(|url| image(url)).collect())
+                .collect()
+        })
+        .collect();
+    let image_widths: Vec<Vec<f32>> = images
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| cell.iter().map(|(_, width)| *width).fold(0., f32::max))
+                .collect()
+        })
+        .collect();
+    let widths = table_column_widths(header, rows, columns, &image_widths, cx);
+    let shrink = shrink_factors(&widths);
+    // The table asks for the width of every column's longest line, so the message grows with it
+    // up to its widest; a narrower message shrinks the columns as `ColumnWidth::shrink_weight` says.
+    // Below every column's floor it stops shrinking and scrolls sideways, as in a browser.
+    let min_width = widths
+        .iter()
+        .map(|width| width.floor() + CELL_EDGE)
+        .sum::<f32>()
+        + 1.;
+    let table = v_flex()
+        .w(px(table_width(&widths)))
+        .max_w_full()
+        .min_w(px(min_width))
         .border_t_1()
         .border_l_1()
         .border_color(theme::border_strong())
-        .text_size(px(13.))
+        .text_size(px(TABLE_TEXT_SIZE))
         .children(rows.iter().enumerate().map(|(row_index, row)| {
             let is_header = header && row_index == 0;
+            let mut row_images = std::mem::take(&mut images[row_index]);
             h_flex()
                 .w_full()
                 .items_stretch()
@@ -598,21 +628,26 @@ pub fn render_table(
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
                 })
-                .children((0..columns).map(|column| {
+                .children(widths.iter().enumerate().map(|(column, width)| {
                     let cell = div()
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(8.))
+                        .flex_basis(px(width.preferred + CELL_EDGE))
+                        .flex_shrink(shrink[column])
+                        .min_w(px(width.floor() + CELL_EDGE))
+                        .px(px(CELL_PADDING_X))
                         .py(px(4.))
                         .border_r_1()
                         .border_b_1()
                         .border_color(theme::border_strong());
+                    let cell_images = row_images
+                        .get_mut(column)
+                        .map(std::mem::take)
+                        .unwrap_or_default();
                     match row.get(column) {
                         Some(content) => cell
                             .flex()
                             .flex_col()
                             .gap(px(6.))
-                            .children(content.images.iter().filter_map(|url| image(url)))
+                            .children(cell_images.into_iter().map(|(element, _)| element))
                             .when(!content.inline.is_blank(), |cell| {
                                 cell.child(render_inline(
                                     &content.inline,
@@ -624,8 +659,293 @@ pub fn render_table(
                         None => cell,
                     }
                 }))
-        }))
+        }));
+    // Only a horizontal delta (shift and wheel, or a trackpad) moves the table: a plain wheel
+    // scrolls the chat.
+    let scroll_id = SharedString::from(format!("{id}-scroll"));
+    div()
+        .id(scroll_id.clone())
+        .max_w_full()
+        .min_w_0()
+        .restrict_scroll_to_axis()
+        .child(table)
+        .overflow_x_scrollbar()
+        .id(scroll_id)
         .into_any_element()
+}
+
+/// The width a table asks for: every column at its longest line, plus the borders.
+pub fn table_preferred_width(
+    header: bool,
+    rows: &[Vec<TableCell>],
+    cx: &App,
+    image_width: &dyn Fn(&str) -> Option<f32>,
+) -> f32 {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let image_widths: Vec<Vec<f32>> = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| {
+                    cell.images
+                        .iter()
+                        .filter_map(|url| image_width(url))
+                        .fold(0., f32::max)
+                })
+                .collect()
+        })
+        .collect();
+    table_width(&table_column_widths(
+        header,
+        rows,
+        columns,
+        &image_widths,
+        cx,
+    ))
+}
+
+fn table_width(widths: &[ColumnWidth]) -> f32 {
+    1. + widths
+        .iter()
+        .map(|width| width.preferred + CELL_EDGE)
+        .sum::<f32>()
+}
+
+const TABLE_TEXT_SIZE: f32 = 13.;
+const CELL_PADDING_X: f32 = 8.;
+/// Both paddings and the right border of a cell.
+const CELL_EDGE: f32 = 2. * CELL_PADDING_X + 1.;
+/// The least room a cell with an image keeps; the image fits itself into what it gets.
+const IMAGE_CELL_MIN: f32 = 48.;
+/// A column never gets narrower than its longest word, up to this width: a table that does not
+/// fit scrolls sideways instead, and only a longer word, like a link, breaks.
+const COLUMN_FLOOR: f32 = 200.;
+
+/// The text width of one column, as a browser lays out a table with automatic widths:
+/// `preferred` fits the longest line without wrapping, `min` the longest word, so text only
+/// wraps between words.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ColumnWidth {
+    preferred: f32,
+    min: f32,
+}
+
+impl ColumnWidth {
+    /// Flex scales shrinking by the cell's content width (its flex basis without padding and
+    /// border), so this weight makes each column give up room in proportion to its slack
+    /// (`preferred - min`): every column reaches its longest word at the same table width, as
+    /// in a browser.
+    fn shrink_weight(&self) -> f32 {
+        (self.preferred - self.min).max(1.) / self.preferred.max(1.)
+    }
+
+    /// A column keeps its longest word whole, unless that word is wider than `COLUMN_FLOOR`.
+    fn floor(&self) -> f32 {
+        self.min.min(COLUMN_FLOOR)
+    }
+}
+
+/// The flex-shrink factor of each column. Flex hands out only part of the missing room when the
+/// factors add up to less than one, so they are scaled to make the smallest one 1.
+fn shrink_factors(widths: &[ColumnWidth]) -> Vec<f32> {
+    let weights: Vec<f32> = widths.iter().map(ColumnWidth::shrink_weight).collect();
+    let smallest = weights.iter().copied().fold(f32::INFINITY, f32::min);
+    weights.iter().map(|weight| weight / smallest).collect()
+}
+
+/// The widths of a table's columns, measured once per table content and font.
+fn table_column_widths(
+    header: bool,
+    rows: &[Vec<TableCell>],
+    columns: usize,
+    image_widths: &[Vec<f32>],
+    cx: &App,
+) -> Vec<ColumnWidth> {
+    use std::hash::{Hash as _, Hasher as _};
+    const CACHE_LIMIT: usize = 256;
+    static CACHE: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<u64, Vec<ColumnWidth>>>,
+    > = std::sync::LazyLock::new(Default::default);
+
+    let fonts = CellFonts::new(cx);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (header, columns, &fonts.body, &fonts.mono).hash(&mut hasher);
+    for (row, widths) in rows.iter().zip(image_widths) {
+        row.len().hash(&mut hasher);
+        for (cell, width) in row.iter().zip(widths) {
+            cell.inline.text.hash(&mut hasher);
+            for segment in &cell.inline.segments {
+                (segment.range.clone(), segment.emoji.is_some()).hash(&mut hasher);
+                format!("{:?}", segment.style).hash(&mut hasher);
+            }
+            width.to_bits().hash(&mut hasher);
+        }
+    }
+    let key = hasher.finish();
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(widths) = cache.get(&key) {
+        return widths.clone();
+    }
+    let widths = column_widths(rows, columns, image_widths, &mut |cell, row_index| {
+        fonts.advances(&cell.inline, header && row_index == 0)
+    });
+    if cache.len() >= CACHE_LIMIT {
+        cache.clear();
+    }
+    cache.insert(key, widths.clone());
+    widths
+}
+
+/// `advances` gives every character of a cell's text with the width it is drawn at.
+fn column_widths(
+    rows: &[Vec<TableCell>],
+    columns: usize,
+    image_widths: &[Vec<f32>],
+    advances: &mut dyn FnMut(&TableCell, usize) -> Vec<(char, f32)>,
+) -> Vec<ColumnWidth> {
+    let mut widths = vec![ColumnWidth::default(); columns];
+    for (row_index, row) in rows.iter().enumerate() {
+        for (column, cell) in row.iter().enumerate() {
+            let (mut preferred, mut min) = line_and_word_width(&advances(cell, row_index));
+            let image = image_widths
+                .get(row_index)
+                .and_then(|row| row.get(column))
+                .copied()
+                .unwrap_or(0.);
+            if image > 0. {
+                preferred = preferred.max(image);
+                min = min.max(image.min(IMAGE_CELL_MIN));
+            }
+            let known = &mut widths[column];
+            known.preferred = known.preferred.max(preferred);
+            known.min = known.min.max(min);
+        }
+    }
+    widths
+}
+
+/// The longest line and the longest piece the line wrapper keeps whole, by the rule of GPUI's
+/// `LineLayout::compute_wrap_boundaries`: a line may break before a word character that follows
+/// a space, and before any other character but a space, never before the first character that
+/// is not a space. So `-` and no-break spaces stay inside a word, a break comes before `/`, `?`
+/// and each CJK character, and the spaces after a word count with it. Rounded up by a pixel so
+/// a measured line never wraps by a rounding error.
+fn line_and_word_width(advances: &[(char, f32)]) -> (f32, f32) {
+    let (mut line, mut piece, mut longest_line, mut longest_piece) = (0., 0., 0f32, 0f32);
+    let (mut previous, mut started) = ('\n', false);
+    for &(ch, advance) in advances {
+        if ch == '\n' {
+            longest_line = longest_line.max(line);
+            longest_piece = longest_piece.max(piece);
+            (line, piece, previous, started) = (0., 0., '\n', false);
+            continue;
+        }
+        line += advance;
+        let breaks = started && ch != ' ' && (!is_word_char(ch) || previous == ' ');
+        if breaks {
+            longest_piece = longest_piece.max(piece);
+            piece = 0.;
+        }
+        piece += advance;
+        started |= ch != ' ';
+        previous = ch;
+    }
+    let longest_line = longest_line.max(line);
+    let longest_piece = longest_piece.max(piece);
+    let round = |width: f32| if width > 0. { width.ceil() + 1. } else { 0. };
+    (round(longest_line), round(longest_piece))
+}
+
+/// A copy of `LineWrapper::is_word_char` in `vendor/gpui-pre`, which is not public: the
+/// characters a line never breaks before, unless a space comes before them.
+fn is_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(c, '\u{00C0}'..='\u{00FF}')
+        || matches!(c, '\u{0100}'..='\u{017F}')
+        || matches!(c, '\u{0180}'..='\u{024F}')
+        || matches!(c, '\u{0400}'..='\u{04FF}')
+        || matches!(c, '\u{1E00}'..='\u{1EFF}')
+        || matches!(c, '\u{0300}'..='\u{036F}')
+        || matches!(c, '\u{0980}'..='\u{09FF}')
+        || matches!(
+            c,
+            '-' | '_'
+                | '.'
+                | '\''
+                | '’'
+                | '‘'
+                | '$'
+                | '%'
+                | '@'
+                | '#'
+                | '^'
+                | '~'
+                | ','
+                | '='
+                | ':'
+                | ';'
+        )
+        || matches!(c, '!' | ')' | ']' | '}' | '"' | '”' | '»' | '…')
+        || matches!(c, '⋯')
+        || matches!(c, '\u{202F}' | '\u{00A0}' | '\u{2011}')
+}
+
+/// The fonts a table cell is drawn with (`render_inline`): the body font, monospace for inline
+/// code, the emoji font for Teams pictures and emoji, bold for bold text and mentions.
+struct CellFonts {
+    system: std::sync::Arc<TextSystem>,
+    body: SharedString,
+    mono: SharedString,
+}
+
+impl CellFonts {
+    fn new(cx: &App) -> Self {
+        Self {
+            system: cx.text_system().clone(),
+            body: theme::font_family(),
+            mono: code_font(cx),
+        }
+    }
+
+    fn advances(&self, inline: &Inline, header: bool) -> Vec<(char, f32)> {
+        let emoji_glyphs = emoji_glyph_ranges(&inline.text);
+        inline
+            .text
+            .char_indices()
+            .map(|(at, ch)| {
+                let segment = inline
+                    .segments
+                    .iter()
+                    .find(|segment| segment.range.contains(&at));
+                let style = segment.map(|segment| segment.style).unwrap_or_default();
+                let emoji = segment.is_some_and(|segment| segment.emoji.is_some())
+                    || emoji_glyphs.iter().any(|range| range.contains(&at));
+                let family = if emoji {
+                    SharedString::from(theme::EMOJI_FONT_FAMILY)
+                } else if style.code {
+                    self.mono.clone()
+                } else {
+                    self.body.clone()
+                };
+                let mut chosen = font(family);
+                chosen.weight = if style.bold || style.mention {
+                    FontWeight::BOLD
+                } else if header {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                };
+                if style.italic {
+                    chosen.style = FontStyle::Italic;
+                }
+                let size = px(TABLE_TEXT_SIZE * style.font_scale());
+                let id = self.system.resolve_font(&chosen);
+                (ch, f32::from(self.system.layout_width(id, size, ch)))
+            })
+            .collect()
+    }
 }
 
 fn code_font(cx: &App) -> SharedString {
@@ -1050,9 +1370,86 @@ mod tests {
     use gpui_kit::{Rgba, rgb, transparent_black};
 
     use super::{
-        MIN_CONTRAST, contrast, emoji_glyph_ranges, hide_ranges, keycap_ranges, readable,
+        ColumnWidth, IMAGE_CELL_MIN, MIN_CONTRAST, column_widths, contrast, emoji_glyph_ranges,
+        hide_ranges, keycap_ranges, line_and_word_width, readable, shrink_factors,
         split_highlights,
     };
+    use crate::render::TableCell;
+
+    /// Ten pixels a character.
+    fn tens(text: &str) -> Vec<(char, f32)> {
+        text.chars().map(|ch| (ch, 10.)).collect()
+    }
+
+    #[test]
+    fn a_cell_wants_its_longest_line_and_keeps_its_longest_word() {
+        // One pixel more than measured, so rounding never wraps.
+        // The space after a word wraps with it.
+        assert_eq!(line_and_word_width(&tens("Example processor")), (171., 91.));
+        assert_eq!(line_and_word_width(&tens("processor unit")).1, 101.);
+        assert_eq!(line_and_word_width(&tens("ab\nlonger line")), (111., 71.));
+        // The line wrapper keeps `-` and no-break spaces inside a word, and breaks before `/`
+        // and before a CJK character, but not after it.
+        assert_eq!(line_and_word_width(&tens("DEMO-CPU-14700K")).1, 151.);
+        assert_eq!(line_and_word_width(&tens("10\u{a0}kg")).1, 51.);
+        assert_eq!(line_and_word_width(&tens("3.40/LGA1700")).1, 81.);
+        assert_eq!(line_and_word_width(&tens("好world")).1, 61.);
+        assert_eq!(line_and_word_width(&tens("ab (cd)")).1, 41.);
+        assert_eq!(line_and_word_width(&[]), (0., 0.));
+    }
+
+    #[test]
+    fn a_column_takes_its_widest_cell_and_an_image_its_width() {
+        let cell = |text: &str| TableCell {
+            inline: crate::render::blocks::Inline::plain(text),
+            images: Vec::new(),
+        };
+        let rows = vec![
+            vec![cell("SKU"), cell("Description")],
+            vec![
+                cell("DEMO-CPU-14700K-BOX"),
+                cell("Example processor, boxed"),
+            ],
+            vec![cell("X")],
+        ];
+        let images = vec![vec![0., 0.], vec![0., 0.], vec![300.]];
+        let widths = column_widths(&rows, 2, &images, &mut |cell, _| tens(&cell.inline.text));
+        let column = |preferred, min| ColumnWidth { preferred, min };
+        assert_eq!(widths, [column(300., 191.), column(241., 111.)]);
+        assert_eq!(
+            column_widths(&rows[2..], 1, &[vec![30.]], &mut |_, _| Vec::new()),
+            [column(30., 30_f32.min(IMAGE_CELL_MIN))]
+        );
+    }
+
+    #[test]
+    fn every_column_reaches_its_longest_word_at_the_same_table_width() {
+        let widths = [
+            ColumnWidth {
+                preferred: 40.,
+                min: 20.,
+            },
+            ColumnWidth {
+                preferred: 400.,
+                min: 200.,
+            },
+            ColumnWidth {
+                preferred: 190.,
+                min: 190.,
+            },
+        ];
+        let factors = shrink_factors(&widths);
+        assert!(factors.iter().all(|factor| *factor >= 1.));
+        // Flex takes room in proportion to factor × content basis: that must follow the slack.
+        let taken: Vec<f32> = widths
+            .iter()
+            .zip(&factors)
+            .map(|(width, factor)| factor * width.preferred)
+            .collect();
+        let ratio = taken[1] / taken[0];
+        assert!((ratio - 200. / 20.).abs() < 1e-3, "{ratio}");
+        assert!(taken[2] < taken[0], "a column without slack barely shrinks");
+    }
 
     #[test]
     fn digits_beside_emoji_stay_text() {
