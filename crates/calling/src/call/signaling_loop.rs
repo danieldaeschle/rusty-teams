@@ -481,6 +481,9 @@ pub(super) async fn on_callback(
                 };
                 match applied {
                     Ok(()) => {
+                        if let Err(error) = s.local_video.apply_pending_share_parameters() {
+                            timeline.record("share parameters failed", error.to_string());
+                        }
                         if let Some(url) = answer.links.get("mediaAcknowledgement") {
                             let _ = s
                                 .remote
@@ -650,6 +653,7 @@ pub(super) async fn on_callback(
                 s.same_peer_grace_until = None;
                 s.negotiator.same_peer_offer_failed();
                 rollback_offer(&s.current.peer).await;
+                s.local_video.share_offer_rolled_back();
                 timeline.record(
                     "glare",
                     "the remote offer is answered first, ours goes out again after",
@@ -859,9 +863,7 @@ pub(super) async fn on_callback(
                                     s.direct_video_mid.as_deref(),
                                     answered.camera_mid.as_deref(),
                                 ) {
-                                    let share = s.local_video.share_mid().and_then(|share| {
-                                        peer_transceiver(&s.current.peer, &share)
-                                    });
+                                    let share = s.local_video.share_line();
                                     if let Some(old) = &s.direct_video_mid {
                                         let key = s.video.router().key_for(old);
                                         s.video.router().set(old, None);
@@ -1255,6 +1257,7 @@ pub(super) async fn on_callback(
                 if let Some(pending) = s.same_peer.take() {
                     rollback_offer(&s.current.peer).await;
                     if is_glare_rejection(&body) {
+                        s.local_video.share_offer_rolled_back();
                         timeline.record("glare", "our offer met theirs, it goes out again");
                         s.glare_resend = Some(GlareResend {
                             change: pending.change,
