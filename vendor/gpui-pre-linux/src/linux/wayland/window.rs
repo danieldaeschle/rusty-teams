@@ -564,6 +564,24 @@ pub struct WaylandWindowStatePtr {
 }
 
 impl WaylandWindowState {
+    /// Sets the xdg window geometry from the current bounds, client inset and tiling. It is
+    /// double-buffered: the next commit applies it.
+    fn set_geometry_from_bounds(&self) {
+        let window_geometry = inset_by_tiling(
+            self.bounds.map_origin(|_| px(0.0)),
+            self.inset(),
+            self.tiling,
+        )
+        .map(|v| f32::from(v) as i32)
+        .map_size(|v| if v <= 0 { 1 } else { v });
+        self.surface_state.set_geometry(
+            window_geometry.origin.x,
+            window_geometry.origin.y,
+            window_geometry.size.width,
+            window_geometry.size.height,
+        );
+    }
+
     pub(crate) fn new(
         handle: AnyWindowHandle,
         surface: wl_surface::WlSurface,
@@ -1118,10 +1136,11 @@ impl WaylandWindowStatePtr {
                             state.resize_throttle = true;
                         }
                         if !configure.fullscreen && !configure.maximized {
-                            configure.size = if got_unmaximized {
-                                Some(state.window_bounds.size)
-                            } else if !state.resizable {
+                            configure.size = if !state.resizable && !configure.tiling.is_tiled() {
+                                // Also after unmaximize: `window_bounds` does not follow app resizes.
                                 None
+                            } else if got_unmaximized {
+                                Some(state.window_bounds.size)
                             } else {
                                 compute_outer_size(state.inset(), configure.size, state.tiling)
                             };
@@ -1147,21 +1166,7 @@ impl WaylandWindowStatePtr {
             }
             let state = self.state.borrow_mut();
             state.surface_state.ack_configure(serial);
-
-            let window_geometry = inset_by_tiling(
-                state.bounds.map_origin(|_| px(0.0)),
-                state.inset(),
-                state.tiling,
-            )
-            .map(|v| f32::from(v) as i32)
-            .map_size(|v| if v <= 0 { 1 } else { v });
-
-            state.surface_state.set_geometry(
-                window_geometry.origin.x,
-                window_geometry.origin.y,
-                window_geometry.size.width,
-                window_geometry.size.height,
-            );
+            state.set_geometry_from_bounds();
 
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
             drop(state);
@@ -1764,20 +1769,7 @@ impl PlatformWindow for WaylandWindow {
                 state_ptr.resize(size);
                 // A configure acked before this ran set the geometry from the old size; set it
                 // again now that the bounds hold the new one.
-                let state = state_ptr.state.borrow();
-                let window_geometry = inset_by_tiling(
-                    state.bounds.map_origin(|_| px(0.0)),
-                    state.inset(),
-                    state.tiling,
-                )
-                .map(|v| f32::from(v) as i32)
-                .map_size(|v| if v <= 0 { 1 } else { v });
-                state.surface_state.set_geometry(
-                    window_geometry.origin.x,
-                    window_geometry.origin.y,
-                    window_geometry.size.width,
-                    window_geometry.size.height,
-                );
+                state_ptr.state.borrow().set_geometry_from_bounds();
             })
             .detach();
     }

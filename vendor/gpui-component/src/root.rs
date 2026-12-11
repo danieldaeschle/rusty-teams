@@ -469,17 +469,18 @@ impl gpui_base::RootPlugin for WindowState {
         // A window opened at its content's size grows by the client-side frame once, so the
         // frame and its shadow sit around the content instead of cutting into it.
         if root.is_content_sized()
-            && let gpui::Decorations::Client { tiling } = window.window_decorations()
+            && matches!(
+                window.window_decorations(),
+                gpui::Decorations::Client { .. }
+            )
             && !self.grown_for_frame.replace(true)
         {
-            let insets = crate::window_border::client_frame_insets(
-                crate::window_border::SHADOW_SIZE,
-                &tiling,
-            );
             // After the first frame is shown: growing before it lets the compositor clip the new
             // window geometry to the first, smaller buffer and configure the window to that.
             window.on_next_frame(move |window, _| {
                 window.on_next_frame(move |window, _| {
+                    // Shadow and border, as the frame draws them now.
+                    let insets = crate::window_border::window_content_insets(window);
                     let current = window.window_bounds().get_bounds().size;
                     window.resize(gpui::size(
                         current.width + insets.left + insets.right,
