@@ -18,6 +18,7 @@ use super::image_menu::{ImageMenuActions, fill_image_menu};
 use super::shortcuts::{ZoomIn, ZoomOut, ZoomReset};
 use super::widgets::symbol;
 use crate::app_state::AppState;
+use crate::data::Directory;
 use crate::downloads;
 use crate::image_clipboard::ClipboardImage;
 use crate::image_view_gallery::{GalleryItem, ViewerRequest};
@@ -30,7 +31,7 @@ use crate::theme;
 use crate::views::title_bar::TRAFFIC_LIGHTS_INSET;
 use crate::window_corners::WindowCorners as _;
 
-const HEADER_HEIGHT: f32 = 52.;
+pub(super) const HEADER_HEIGHT: f32 = 52.;
 const FOOTER_HEIGHT: f32 = 120.;
 const BUTTON_SIZE: f32 = 36.;
 const BUTTON_RADIUS: f32 = 8.;
@@ -40,7 +41,7 @@ const ZOOM_LABEL_WIDTH: f32 = 52.;
 const NAV_SIZE: f32 = 44.;
 const NAV_MARGIN: f32 = 16.;
 const AVATAR_SIZE: f32 = 32.;
-const SIDE_PADDING: f32 = 16.;
+pub(super) const SIDE_PADDING: f32 = 16.;
 const THUMBNAIL_SIZE: f32 = 48.;
 const THUMBNAIL_GAP: f32 = 8.;
 const THUMBNAIL_RADIUS: f32 = 6.;
@@ -50,7 +51,7 @@ const CAPTION_HEIGHT: f32 = 22.;
 const STATUS_HEIGHT: f32 = 18.;
 const STRIP_HEIGHT: f32 = THUMBNAIL_SIZE + 2. * THUMBNAIL_BORDER;
 const WHEEL_LINE_HEIGHT: f32 = 20.;
-const BACKDROP: u32 = 0x080809fc;
+pub(super) const BACKDROP: u32 = 0x080809fc;
 const DISABLED_OPACITY: f32 = 0.35;
 const NOTICE_DURATION: Duration = Duration::from_secs(2);
 
@@ -188,7 +189,7 @@ pub(super) fn write_image(source: &Path, target: &Path, quarter_turns: u8) -> st
 }
 
 /// Left padding of the header: on macOS it clears the traffic lights, which go away in full screen.
-fn header_left_padding(under_traffic_lights: bool, fullscreen: bool) -> f32 {
+pub(super) fn header_left_padding(under_traffic_lights: bool, fullscreen: bool) -> f32 {
     if under_traffic_lights && !fullscreen {
         TRAFFIC_LIGHTS_INSET
     } else {
@@ -196,13 +197,14 @@ fn header_left_padding(under_traffic_lights: bool, fullscreen: bool) -> f32 {
     }
 }
 
-fn control_button(
+pub(super) fn control_button(
     id: &'static str,
     glyph: &'static str,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let tooltip: SharedString = tooltip.into();
     div()
         .id(id)
         .size(px(BUTTON_SIZE))
@@ -218,7 +220,7 @@ fn control_button(
                 .hover(|button| button.bg(white().opacity(0.12)))
         })
         .when(!enabled, |button| button.opacity(DISABLED_OPACITY))
-        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .child(symbol(glyph, BUTTON_ICON_SIZE, white()))
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
@@ -226,6 +228,45 @@ fn control_button(
                 on_click(event, window, cx);
             }
         })
+}
+
+pub(super) fn sender_heading(
+    directory: &Directory,
+    sender_id: Option<&str>,
+    author: String,
+    subtitle: String,
+) -> Div {
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(10.))
+        .items_center()
+        .child(div().size(px(AVATAR_SIZE)).flex_none().child(person_avatar(
+            directory,
+            sender_id,
+            &author,
+            AVATAR_SIZE,
+        )))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(white())
+                        .child(author),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(white().opacity(0.6))
+                        .child(subtitle),
+                ),
+        )
 }
 
 impl ImageViewer {
@@ -279,6 +320,10 @@ impl ImageViewer {
 
     pub fn focus_handle(&self) -> FocusHandle {
         self.focus_handle.clone()
+    }
+
+    pub fn disarm_fullscreen(&mut self) {
+        self.entered_fullscreen = false;
     }
 
     fn preload(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -785,39 +830,12 @@ impl ImageViewer {
             .pr(px(SIDE_PADDING))
             .gap(px(12.))
             .items_center()
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(10.))
-                    .items_center()
-                    .child(div().size(px(AVATAR_SIZE)).flex_none().child(person_avatar(
-                        &self.app.read(cx).directory,
-                        sender_id.as_deref(),
-                        &author,
-                        AVATAR_SIZE,
-                    )))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(white())
-                                    .child(author),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .text_color(white().opacity(0.6))
-                                    .child(subtitle),
-                            ),
-                    ),
-            )
+            .child(sender_heading(
+                &self.app.read(cx).directory,
+                sender_id.as_deref(),
+                author,
+                subtitle,
+            ))
             .child(
                 h_flex()
                     .flex_none()

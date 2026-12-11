@@ -18,7 +18,7 @@ use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
 use crate::data::{self, Directory, PresenceKind};
 use crate::forward_selection::ForwardSelection;
-use crate::image_view_gallery::ViewerRequest;
+use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
 use crate::message_actions::{ForwardSource, SavedSet};
 use crate::notice::Notice;
@@ -91,7 +91,10 @@ pub enum AppEvent {
     Translation,
     Forward,
     ForwardSelection,
-    ImageViewer,
+    MediaViewer {
+        window: WindowId,
+        video: bool,
+    },
     StatusMessage,
     CalendarEventPeek,
     Settings(crate::settings_section::SettingsSection),
@@ -214,7 +217,7 @@ pub struct AppState {
     pub forward_request: Option<ForwardSource>,
     pub forward_selection: Option<ForwardSelection>,
     // the window that asked, so the viewer opens there and not behind a call window
-    pub image_viewer_request: Option<(WindowId, ViewerRequest)>,
+    pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub own_email: String,
@@ -417,7 +420,7 @@ impl AppState {
             post_follows: Default::default(),
             forward_request: None,
             forward_selection: None,
-            image_viewer_request: None,
+            media_viewer_request: None,
             own_status: PresenceStatus::default(),
             notifications_paused_until,
             own_email: String::new(),

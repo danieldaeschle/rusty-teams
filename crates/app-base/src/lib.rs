@@ -11,6 +11,7 @@ pub mod channel_files;
 pub mod crash_log;
 pub mod demo_cards;
 pub mod demo_chart_cards;
+pub mod demo_clip;
 pub mod demo_gifs;
 pub mod demo_input_cards;
 pub mod demo_library;

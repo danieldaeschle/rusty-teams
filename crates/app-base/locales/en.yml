@@ -869,6 +869,16 @@ text_viewer:
   open_in_browser: Open in browser
   cant_preview: This file can't be previewed.
   failed: "Could not load the file: %{detail}"
+video_viewer:
+  open_externally: Open externally
+  full_screen: "Full screen (F11)"
+  close: "Close (Esc)"
+  play: "Play (Space)"
+  pause: "Pause (Space)"
+  replay: "Replay (Space)"
+  mute: "Mute (M)"
+  unmute: "Unmute (M)"
+  failed: "Could not play the video: %{detail}"
 group_picture:
   change_picture: Change picture
   wrong_type: Choose a PNG or JPEG picture.

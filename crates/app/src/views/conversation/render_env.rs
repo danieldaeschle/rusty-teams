@@ -331,7 +331,7 @@ impl RenderEnv {
                 open: Rc::new(move |image: &ImageRef, cx: &mut App| {
                     open_view
                         .update(cx, |this, cx| match image.video_url() {
-                            Some(clip) => this.play_clip(clip, cx),
+                            Some(clip) => this.play_clip(&open_key, image, clip, cx),
                             None => this.open_image_viewer(&open_key, &image.url, cx),
                         })
                         .ok();

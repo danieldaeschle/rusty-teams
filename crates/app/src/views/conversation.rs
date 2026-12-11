@@ -79,7 +79,7 @@ use crate::demo_library::DemoLibrary;
 use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
 use crate::emoji;
 use crate::i18n::tr;
-use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of};
+use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of, video_clip_request};
 use crate::notice::short_error;
 use crate::read_state::ReadTrigger;
 use crate::rows::{
@@ -92,6 +92,7 @@ use crate::sidebar_model::Face;
 use crate::theme;
 use crate::translation::TranslationLine;
 use crate::typing::typing_tooltip;
+use crate::video_player;
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP};
 use detached::DetachedWindow;
 use feed::{FeedStash, subject_input};
@@ -325,6 +326,7 @@ pub struct ConversationView {
     find_panel: Option<Entity<FindPanel>>,
     find_subscription: Option<Subscription>,
     group_name: GroupNameSlot,
+    clip_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -599,34 +601,85 @@ impl ConversationView {
         });
     }
 
-    /// Downloads a Teams video clip into the image cache, then opens it in the system player.
-    fn play_clip(&mut self, url: String, cx: &mut Context<Self>) {
-        let Some(engine) = self.app.read(cx).engine.clone() else {
-            return;
-        };
-        let clip = ImageRef {
-            id: url.clone(),
-            url,
-            width: None,
-            height: None,
-            alt: None,
-        };
-        let fetched = runtime::spawn(async move { engine.fetch_image(&clip).await });
-        cx.spawn(async move |this, cx| {
-            let Ok(outcome) = fetched.await else {
+    fn play_clip(
+        &mut self,
+        message_key: &str,
+        image: &ImageRef,
+        clip_url: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cached = self
+            .app
+            .read(cx)
+            .directory
+            .image(&clip_url)
+            .map(|entry| entry.path.clone());
+        let download = if cached.is_some() {
+            None
+        } else {
+            let Some(engine) = self.app.read(cx).engine.clone() else {
                 return;
             };
-            this.update(cx, |this, cx| match outcome {
-                Ok(Some(path)) => cx.open_with_system(&path),
-                Ok(None) => {}
-                Err(error) => this.show_notice(
-                    &format!("Could not play the video: {}", short_error(&error)),
-                    cx,
-                ),
+            let clip = ImageRef {
+                id: clip_url.clone(),
+                url: clip_url,
+                width: None,
+                height: None,
+                alt: None,
+            };
+            Some(runtime::spawn(
+                async move { engine.fetch_image(&clip).await },
+            ))
+        };
+        let mut request = self.current.as_ref().and_then(|current| {
+            video_clip_request(
+                &self.rows.borrow(),
+                message_key,
+                image,
+                PathBuf::new(),
+                selection_title(&self.app.read(cx).sidebar, &current.selection),
+                Local::now().date_naive(),
+                app_base::format::Zone::Local,
+            )
+        });
+        let window = self.window_id;
+        self.clip_task = Some(cx.spawn(async move |this, cx| {
+            let path = match (cached, download) {
+                (Some(path), _) => path,
+                (None, Some(download)) => match download.await {
+                    Ok(Ok(Some(path))) => path,
+                    Ok(Err(error)) => {
+                        this.update(cx, |this, cx| {
+                            this.show_notice(
+                                &format!("Could not play the video: {}", short_error(&error)),
+                                cx,
+                            )
+                        })
+                        .ok();
+                        return;
+                    }
+                    _ => return,
+                },
+                (None, None) => return,
+            };
+            let in_app = cx
+                .background_executor()
+                .spawn(async { video_player::available() })
+                .await;
+            this.update(cx, |this, cx| {
+                this.clip_task = None;
+                if in_app && let Some(request) = request.as_mut() {
+                    request.path = path;
+                    let request = request.clone();
+                    this.app.update(cx, |state, cx| {
+                        state.request_video_viewer(window, request, cx)
+                    });
+                } else {
+                    cx.open_with_system(&path);
+                }
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     fn activate_file(
@@ -815,7 +868,6 @@ impl ConversationView {
             }
         });
         let mut view = ConversationView {
-            group_name: GroupNameSlot::default(),
             app,
             pinned: pinned.is_some(),
             popped_out: false,
@@ -896,6 +948,8 @@ impl ConversationView {
             appear_tracker: appear_tracker::AppearTracker::default(),
             find_panel: None,
             find_subscription: None,
+            group_name: GroupNameSlot::default(),
+            clip_task: None,
             _subscriptions: subscriptions,
         };
         if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
@@ -1004,7 +1058,7 @@ impl ConversationView {
             AppEvent::TaskDialog
             | AppEvent::LocalPreviews
             | AppEvent::Forward
-            | AppEvent::ImageViewer
+            | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
             | AppEvent::CalendarEventPeek
             | AppEvent::Settings(_)
@@ -2343,6 +2397,7 @@ mod tests {
 
     use super::ConversationView;
     use crate::app_state::{AppState, Mode, Selection};
+    use crate::image_view_gallery::MediaViewerRequest;
     use crate::rows::Row;
 
     #[test]
@@ -2530,6 +2585,70 @@ mod tests {
         hover(cx, HoverSlot::Row, "c", false);
         cx.executor().advance_clock(HOVER_LEAVE_GRACE * 2);
         assert_eq!(shown(cx).1.as_deref(), Some("c"));
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_clip_opens_in_the_in_app_player(cx: &mut TestAppContext) {
+        if crate::video_player::libmpv_missing() {
+            return;
+        }
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                crate::demo::seed_directory(&mut state);
+                state.selection = Some(crate::demo::first_selection());
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (app, view)
+        });
+        cx.run_until_parked();
+        let (key, clip) = cx.update(|cx| {
+            view.read(cx)
+                .rows
+                .borrow()
+                .iter()
+                .find_map(|row| match row {
+                    Row::Message(message) => message
+                        .images
+                        .iter()
+                        .find(|image| image.video_url().is_some())
+                        .map(|image| (message.key.clone(), image.clone())),
+                    _ => None,
+                })
+                .expect("the demo chat has a video clip")
+        });
+        let clip_url = clip.video_url().unwrap();
+        let file = cx.update(|cx| {
+            app.read(cx)
+                .directory
+                .image(&clip_url)
+                .unwrap()
+                .path
+                .clone()
+        });
+
+        view.update(cx, |this, cx| this.play_clip(&key, &clip, clip_url, cx));
+        cx.run_until_parked();
+
+        let window = cx.update(|cx| view.read(cx).window_id);
+        let request = app.update(cx, |state, _| state.take_media_viewer_request(window));
+        let Some(MediaViewerRequest::Video(request)) = request else {
+            panic!("expected the in-app player, got {request:?}");
+        };
+        assert_eq!(request.path, file);
+        assert_eq!(request.declared_size, Some((720, 1280)));
+        assert!(
+            request.thumbnail_url.is_some(),
+            "the poster shows while it loads"
+        );
     }
 
     #[gpui_kit::test]
