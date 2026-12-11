@@ -1407,7 +1407,9 @@ pub(super) async fn on_callback(
         // The admit request was accepted and the server refused it later, for example a
         // presenter where only organizers may admit. Without a word the guest would just wait.
         Ok(CallEvent::AdmitFailure(_)) => {
-            control.send(CallUpdate::Notice(ADMIT_FAILED_NOTICE.to_owned()));
+            if let Some(notice) = s.admit_notices.refused(Instant::now()) {
+                control.send(CallUpdate::Notice(notice.to_owned()));
+            }
         }
         Ok(_) => {}
         Err(error) => {
