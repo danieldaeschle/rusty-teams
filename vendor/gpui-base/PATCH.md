@@ -38,6 +38,7 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 | `src/input/base/inline_tokens.rs`, `src/input/editor/display_map/text_wrapper.rs`, `src/input/base/element.rs`, `src/input/base/token_presentation.rs` | `InlineToken::header()` / `is_header()` (a block token), `InlineMetric.opens_row`; a header at a line end gets an empty row after it; a header is placed without the line indent and is offered the width up to `RIGHT_MARGIN` | a code block's header row in the composer, with the caret on the row below it even when the line has no text yet |
 | `src/input/base/state.rs`, `src/input/base/element.rs` | `set_line_labels(Vec<(offset, SharedString)>, color)`; `paint_line_labels()` paints each label right-aligned before its offset, on the row that shows it | code line numbers in the line indent, without characters in the text |
 | `src/tooltip.rs` | `TooltipRequest::while_alive(Weak<()>)`; the overlay drops content whose trigger token is gone, checked on render and on the next frame | the trigger's element state is dropped only after a frame without it, so the check runs one frame later |
+| `src/root.rs` | `Root::content_sized()` / `is_content_sized()` | marks a window opened at its content's size (toasts, call cards), so a plugin's client-side frame grows the window instead of cutting the content |
 
 ## Limits
 

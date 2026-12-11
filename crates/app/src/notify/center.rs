@@ -2086,7 +2086,11 @@ fn open_popup<V: Into<AnyView>>(
         let view_center = center.clone();
         let Ok(handle) = cx.open_window(options, move |window, cx| {
             let view = build(view_center, window, cx);
-            cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
+            cx.new(|cx| {
+                base::Root::new(view, window, cx)
+                    .content_sized()
+                    .bg(transparent_black())
+            })
         }) else {
             center.update(cx, |this, _| opened(this, None));
             return;
