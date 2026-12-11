@@ -869,6 +869,8 @@ text_viewer:
   open_in_browser: Im Browser öffnen
   cant_preview: Für diese Datei gibt es keine Vorschau.
   failed: "Die Datei konnte nicht geladen werden: %{detail}"
+  preview: Vorschau
+  diagram_failed: Das Diagramm konnte nicht dargestellt werden
 video_viewer:
   open_externally: Extern öffnen
   full_screen: "Vollbild (F11)"
@@ -879,8 +881,6 @@ video_viewer:
   mute: "Stummschalten (M)"
   unmute: "Stummschaltung aufheben (M)"
   failed: "Das Video konnte nicht wiedergegeben werden: %{detail}"
-  preview: Vorschau
-  diagram_failed: Das Diagramm konnte nicht dargestellt werden
 group_picture:
   change_picture: Bild ändern
   wrong_type: Wähle ein PNG- oder JPEG-Bild.

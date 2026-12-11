@@ -869,6 +869,8 @@ text_viewer:
   open_in_browser: Open in browser
   cant_preview: This file can't be previewed.
   failed: "Could not load the file: %{detail}"
+  preview: Preview
+  diagram_failed: Diagram could not be rendered
 video_viewer:
   open_externally: Open externally
   full_screen: "Full screen (F11)"
@@ -879,8 +881,6 @@ video_viewer:
   mute: "Mute (M)"
   unmute: "Unmute (M)"
   failed: "Could not play the video: %{detail}"
-  preview: Preview
-  diagram_failed: Diagram could not be rendered
 group_picture:
   change_picture: Change picture
   wrong_type: Choose a PNG or JPEG picture.
