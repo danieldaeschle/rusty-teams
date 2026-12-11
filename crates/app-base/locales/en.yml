@@ -746,6 +746,7 @@ shell:
   restarting: Restarting...
 status_menu:
   guest_org: "%{name} (Guest)"
+  org_sign_in: There was a problem with this organization. Switch to learn more.
   view_account: View account
   sign_out: "Sign out"
   switch_account: Switch account

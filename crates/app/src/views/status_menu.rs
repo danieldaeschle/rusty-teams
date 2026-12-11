@@ -12,7 +12,7 @@ use gpui_kit::*;
 use teams_core::{ForcedAvailability, ForcedKind, PresenceStatus, WorkLocationKind};
 
 use super::avatar::{person_avatar, status_glyph, with_presence, with_presence_badge};
-use super::widgets::{count_badge, menu_icon, symbol};
+use super::widgets::{count_badge, icon, menu_icon, symbol};
 use crate::app_state::AppState;
 use crate::data::{Person, PresenceKind};
 use crate::i18n::tr;
@@ -39,6 +39,40 @@ const OWN_STATUS_BUTTON_SIZE: f32 =
 const PRESENCE_ICON_SIZE: f32 = 14.;
 const ICON_COLUMN: f32 = 16.;
 const HEADER_INSET: f32 = 24.;
+const SIGN_IN_ICON_SIZE: f32 = 14.;
+const SIGN_IN_BADGE_SIZE: f32 = 14.;
+const SIGN_IN_BADGE_ICON_SIZE: f32 = 10.;
+const ORG_SIGN_IN_TAG: &str = "shell/title-bar/own-status/org-sign-in";
+
+/// The warning sign Teams puts on an org that needs the user to sign in again, with its tooltip.
+fn sign_in_sign(id: &'static str) -> Stateful<Div> {
+    sign_in_icon(id, SIGN_IN_ICON_SIZE)
+}
+
+/// The same sign as a badge on the top-left corner of the title-bar picture.
+fn sign_in_badge() -> Stateful<Div> {
+    sign_in_icon("title-org-sign-in", SIGN_IN_BADGE_ICON_SIZE)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size(px(SIGN_IN_BADGE_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(theme::background())
+}
+
+fn sign_in_icon(id: &'static str, size: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .tooltip(|window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tr("status_menu.org_sign_in"))
+                .build(window, cx)
+        })
+        .child(icon(IconName::TriangleAlert, size, theme::amber()))
+}
 
 #[derive(Clone)]
 struct MenuContext {
@@ -76,6 +110,7 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
     )
     .debug_selector(|| OWN_AVATAR_DISC.into());
     let toggle = app.clone();
+    let org_sign_in = state.any_org_needs_sign_in();
     Some(
         div()
             .debug_selector(|| "shell/title-bar/own-status".into())
@@ -89,9 +124,18 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
                     .rounded_full()
                     .child(
                         div()
+                            .relative()
                             .debug_selector(|| "shell/title-bar/own-status/avatar".into())
                             .p(px(PRESENCE_OVERHANG))
-                            .child(avatar),
+                            .child(avatar)
+                            // Teams shows the sign by the org name next to the picture; this title
+                            // bar has no org name, so it sits on the picture's corner like the
+                            // presence dot and the title bar keeps its layout.
+                            .when(org_sign_in, |avatar| {
+                                avatar.child(
+                                    sign_in_badge().debug_selector(|| ORG_SIGN_IN_TAG.into()),
+                                )
+                            }),
                     )
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
                         status_menu(popup, window, cx, &context)
@@ -265,6 +309,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
                 label,
                 state.orgs.is_active(org),
                 state.org_unread_count(org),
+                state.org_needs_sign_in(org),
             )
         })
         .collect();
@@ -272,7 +317,7 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
         return popup;
     }
     rows.into_iter()
-        .fold(popup, |popup, (org, label, active, unread)| {
+        .fold(popup, |popup, (org, label, active, unread, sign_in)| {
             let app = app.clone();
             popup.item(
                 PopupMenuItem::element(move |_, _| {
@@ -280,7 +325,10 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
                         .w_full()
                         .gap(px(8.))
                         .items_center()
-                        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                        .child(div().min_w_0().truncate().child(label.clone()))
+                        // Teams puts the sign right after the name.
+                        .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
+                        .child(div().flex_1())
                         .when(unread > 0, |row| {
                             row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
                         })

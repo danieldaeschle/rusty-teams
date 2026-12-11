@@ -703,9 +703,31 @@ pub fn read_message_ids(records: &[MessageRecord]) -> std::collections::HashSet<
 pub fn start_session(state: &Entity<AppState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         seed_directory(state);
+        seed_orgs(state);
         state.demo_live_meetings();
         state.select(first_selection(), cx);
     });
+}
+
+/// Three orgs for the account menu: the home org, a guest org with a new chat message and
+/// one that asks to sign in again.
+fn seed_orgs(state: &mut AppState) {
+    let org = |id: &str, name: &str, guest: bool| app_base::orgs::Org {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        guest,
+    };
+    state.orgs.replace_list(vec![
+        org("demo-org-home", "Contoso", false),
+        org("demo-org-fabrikam", "Fabrikam", true),
+        org("demo-org-northwind", "Northwind Traders", true),
+    ]);
+    state
+        .org_unread
+        .entry("demo-org-fabrikam".to_owned())
+        .or_default()
+        .insert("demo-fabrikam-chat".to_owned());
+    state.org_sign_in.insert("demo-org-northwind".to_owned());
 }
 
 pub fn first_selection() -> Selection {
