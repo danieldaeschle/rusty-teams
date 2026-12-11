@@ -317,6 +317,9 @@ pub(super) async fn prepare(
     let mut layout_plan: OfferPlan;
     let mut direct_video_mid: Option<String> = None;
     let mut initial_share_mid: Option<String> = None;
+    // An incoming group call's mixer offer: its video lines are negotiated once the receive
+    // side exists, like an escalation's (offer, signaled lines, from the mixer).
+    let mut group_offer: Option<(String, Vec<crate::sdp::SignaledLine>, bool)> = None;
     let mut sending_camera = false;
     let mut media_links: BTreeMap<String, String> = BTreeMap::new();
 
@@ -413,24 +416,40 @@ pub(super) async fn prepare(
             };
             let camera_track = local_video.camera_track();
             let video_answer = match accept_mode {
-                _ if !one_to_one => AnswerVideo::Reject,
                 AcceptMode::Video if local_video.is_available() => AnswerVideo::Send(&camera_track),
                 _ => AnswerVideo::Receive,
             };
             dump_sdp(options, "3-teams-offer.sdp", &teams_offer);
-            let answered = answer_offer(
+            // A group call's mixer offer is answered like an escalation's: every video mid stays
+            // (gallery, screen share). Rejecting them stops their transceivers for good, so no
+            // later renegotiation brings cameras or a shared screen back.
+            let answered = answer_offer_with(
                 &current.peer,
                 Some(&track),
                 &teams_offer,
                 video_answer,
                 None,
+                None,
                 false,
                 one_to_one.then_some(&current.gathered),
+                !one_to_one,
+                !one_to_one && attached.from_mixer,
+                false,
             )
             .await?;
             layout_plan = answered.remote.plan();
-            direct_video_mid = answered.camera_mid.clone();
-            initial_share_mid = answered.receiving_share_mid.clone();
+            // The direct camera and share routing is one-to-one only; a group call routes its
+            // video through the slot table that negotiate_video_lines builds.
+            if one_to_one {
+                direct_video_mid = answered.camera_mid.clone();
+                initial_share_mid = answered.receiving_share_mid.clone();
+            } else {
+                group_offer = Some((
+                    answered.offer_sdp.clone(),
+                    answered.remote.lines.clone(),
+                    attached.from_mixer,
+                ));
+            }
             timeline.record(
                 "setRemoteDescription",
                 format!(
@@ -468,29 +487,43 @@ pub(super) async fn prepare(
             remote_set = true;
             media_links.extend(attached.links.clone());
             media_links.extend(acknowledged);
-            if let (AnswerVideo::Send(_), Some(mid)) = (video_answer, &answered.camera_mid) {
-                let camera = peer_transceiver(&current.peer, mid);
-                match camera.map(|camera| {
-                    local_video.set_lines(VideoLines {
-                        camera,
-                        share: None,
-                    })
-                }) {
-                    Some(Ok(())) => match local_video.start_camera(&camera_choice) {
-                        Ok(()) => sending_camera = true,
-                        Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
-                            CAMERA_START_NOTICE,
-                            error,
-                        ))),
-                    },
-                    Some(Err(error)) => {
-                        timeline.record("video lines not attached", error.to_string())
-                    }
-                    None => timeline.record(
-                        "video lines not attached",
-                        "no transceiver for the camera line",
+            // A group call binds the camera and share lines like an escalation, so a camera
+            // or a share started later finds its line; a one-to-one call binds the camera only
+            // when it is sent.
+            let lines = if one_to_one {
+                match (video_answer, &answered.camera_mid) {
+                    (AnswerVideo::Send(_), Some(mid)) => Some(
+                        peer_transceiver(&current.peer, mid)
+                            .map(|camera| VideoLines {
+                                camera,
+                                share: None,
+                            })
+                            .ok_or("no transceiver for the camera line"),
                     ),
+                    _ => None,
                 }
+            } else {
+                Some(
+                    video_lines_from_answer(&current.peer, &answered)
+                        .ok_or("no transceiver for the answered camera line"),
+                )
+            };
+            match lines {
+                Some(Ok(lines)) => match local_video.set_lines(lines) {
+                    Ok(()) if matches!(video_answer, AnswerVideo::Send(_)) => {
+                        match local_video.start_camera(&camera_choice) {
+                            Ok(()) => sending_camera = true,
+                            Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
+                                CAMERA_START_NOTICE,
+                                error,
+                            ))),
+                        }
+                    }
+                    Ok(()) => {}
+                    Err(error) => timeline.record("video lines not attached", error.to_string()),
+                },
+                Some(Err(reason)) => timeline.record("video lines not attached", reason),
+                None => {}
             }
             keep_alive_link = media_links.get("callLeg").cloned();
             remember_call_leg(live, keep_alive_link.as_deref());
@@ -573,6 +606,19 @@ pub(super) async fn prepare(
     if let Some(mid) = &initial_share_mid {
         video.router().set(mid, Some(VideoKey::Screen));
         control.send(CallUpdate::ScreenShare(peer_mri.clone()));
+    }
+    if let Some((offer_sdp, lines, from_mixer)) = &group_offer {
+        negotiate_video_lines(
+            &mut video,
+            &signaling,
+            control,
+            timeline,
+            offer_sdp,
+            lines,
+            *from_mixer,
+            &media_links,
+            &roster,
+        );
     }
     if sending_camera {
         control.send(CallUpdate::Camera(true));
