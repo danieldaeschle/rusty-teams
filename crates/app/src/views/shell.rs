@@ -1453,7 +1453,9 @@ impl Render for AppShell {
                                     crate::browser_sign_in::BrowserSignInState::AwaitingSignIn
                                 );
                                 if signing_in {
-                                    crate::linux_browser::request_login_window(true);
+                                    if let Some(browser) = &state.browser {
+                                        browser.open_login_window(true);
+                                    }
                                     return;
                                 }
                             }

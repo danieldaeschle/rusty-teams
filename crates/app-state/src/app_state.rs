@@ -14,6 +14,7 @@ use teams_core::{
 };
 
 use crate::backend::{BackendEvent, ConnectionState, Engine, LiveState};
+use crate::browser_control::BrowserControl;
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
@@ -145,6 +146,8 @@ impl Mode {
 pub struct AppState {
     /// The account whose session this state shows: its folders, browser and keyring entries.
     pub account: Account,
+    /// The session's managed sign-in browser on Linux and macOS.
+    pub browser: Option<Arc<dyn BrowserControl>>,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
@@ -359,6 +362,7 @@ impl AppState {
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
         let mut state = AppState {
             account: Account::default(),
+            browser: None,
             store,
             engine: None,
             personal_session: None,
@@ -1858,13 +1862,13 @@ impl AppState {
                 app_base::diagnostics::record(
                     "connection: switching to the personal Teams Free path",
                 );
-                relaunch_into_personal(cx);
+                self.relaunch_once(cx, "personal path");
             }
             BackendEvent::RetryWithoutOsSso => {
                 app_base::diagnostics::record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
-                relaunch_once(cx, "os sso refused");
+                self.relaunch_once(cx, "os sso refused");
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
@@ -1917,7 +1921,7 @@ impl AppState {
                 app_base::account_context::adopt_work(email.to_owned());
             }
         }
-        relaunch_process(cx, "cold start email");
+        self.relaunch_process(cx, "cold start email");
     }
 }
 
@@ -1925,42 +1929,43 @@ impl AppState {
 /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
 static ACCOUNT_RELAUNCH: AtomicBool = AtomicBool::new(false);
 
-fn relaunch_once(cx: &mut Context<AppState>, reason: &'static str) {
-    if ACCOUNT_RELAUNCH.swap(true, Ordering::SeqCst) {
-        return;
+impl AppState {
+    fn relaunch_once(&self, cx: &mut Context<Self>, reason: &'static str) {
+        if ACCOUNT_RELAUNCH.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.relaunch_process(cx, reason);
     }
-    relaunch_process(cx, reason);
-}
 
-fn relaunch_into_personal(cx: &mut Context<AppState>) {
-    relaunch_once(cx, "personal path");
-}
+    /// «Switch account» (banner/settings action): clears the persisted context and relaunches
+    /// onto the email prompt (ADR 0031), the same cold start a fresh install gets.
+    pub fn switch_account(&mut self, cx: &mut Context<Self>) {
+        app_base::diagnostics::record("connection: switching account, back to the email prompt");
+        app_base::account_context::clear_and_skip_profile_detection();
+        self.relaunch_process(cx, "switch account");
+    }
 
-/// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
-/// the email prompt (ADR 0031), the same cold start a fresh install gets.
-pub fn switch_account(cx: &mut Context<AppState>) {
-    app_base::diagnostics::record("connection: switching account, back to the email prompt");
-    app_base::account_context::clear_and_skip_profile_detection();
-    relaunch_process(cx, "switch account");
-}
-
-/// Stops the managed browser, then re-execs this binary. The next process reads whatever
-/// [`app_base::account_context::AccountContext`] is on disk now (already updated by the caller
-/// before this runs). Argv keeps only the account flag instead of threading the target context through it.
-fn relaunch_process(cx: &mut Context<AppState>, reason: &'static str) {
-    let Ok(executable) = std::env::current_exe() else {
-        return;
-    };
-    crate::browser_control::stop_browser();
-    let mut command = std::process::Command::new(executable);
-    command.args(store::account::process().arguments()).env(
-        app_base::updater::RELAUNCH_ENV,
-        std::process::id().to_string(),
-    );
-    match command.spawn() {
-        Ok(_) => cx.quit(),
-        Err(error) => {
-            app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"))
+    /// Stops the managed browser, then re-execs this binary. The next process reads whatever
+    /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
+    /// caller before this runs). Argv keeps only the account flag instead of threading the
+    /// target context through it.
+    fn relaunch_process(&self, cx: &mut Context<Self>, reason: &'static str) {
+        let Ok(executable) = std::env::current_exe() else {
+            return;
+        };
+        if let Some(browser) = &self.browser {
+            browser.stop();
+        }
+        let mut command = std::process::Command::new(executable);
+        command.args(store::account::process().arguments()).env(
+            app_base::updater::RELAUNCH_ENV,
+            std::process::id().to_string(),
+        );
+        match command.spawn() {
+            Ok(_) => cx.quit(),
+            Err(error) => {
+                app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"))
+            }
         }
     }
 }

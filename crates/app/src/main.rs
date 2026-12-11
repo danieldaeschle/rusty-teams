@@ -188,10 +188,13 @@ fn drop_work_profile() {
 fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
-    account: &app_base::account_context::AccountContext,
+    #[cfg(windows)] account: &app_base::account_context::AccountContext,
     #[cfg(windows)] sign_in_title: String,
     #[cfg(windows)] os_sso: bool,
     #[cfg(not(windows))] store: &Arc<Store>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))] browser: Option<
+        &linux_browser::BrowserHost,
+    >,
 ) -> Arc<dyn session::Transport> {
     #[cfg(windows)]
     if endpoint.is_none() {
@@ -220,8 +223,8 @@ fn transport(
     #[cfg(not(windows))]
     let _ = database;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if endpoint.is_none() {
-        return linux_browser::start(store::account::process(), store.clone(), account.context);
+    if let Some(browser) = browser {
+        return browser.start(store.clone());
     }
     Arc::new(session::CdpTransport::new(
         endpoint.unwrap_or(session::DEFAULT_ENDPOINT),
@@ -457,25 +460,27 @@ fn main() {
     let user_input = user_activity::UserInput::new();
     // No browser/backend while the cold-start email prompt is up: nothing is known yet about
     // which path (work/personal) to even try (ADR 0031).
-    let receiver = (!arguments.demo && !needs_email_prompt).then(|| {
-        let (ui_events, ui_receiver) = tokio::sync::mpsc::unbounded_channel();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if orgs.active_guest().is_none() {
-            linux_browser::close_guest_logins_on_start(
-                orgs.list
-                    .iter()
-                    .filter(|org| org.guest)
-                    .map(|org| org.id.clone())
-                    .collect(),
-            );
-        }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            linux_browser::attach_ui_events(ui_events.clone());
-            // Lets app-state's relaunch (switch to personal, switch account) stop Chrome/Firefox
-            // first, without app-state depending on this platform-only module (ADR 0031).
-            state::browser_control::set_stop_hook(linux_browser::stop);
-        }
+    let backend_runs = !arguments.demo && !needs_email_prompt;
+    let (ui_events, ui_receiver) = tokio::sync::mpsc::unbounded_channel();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let browser = (backend_runs && arguments.endpoint.is_none()).then(|| {
+        let stale_guest_logins = match orgs.active_guest() {
+            Some(_) => Vec::new(),
+            None => orgs
+                .list
+                .iter()
+                .filter(|org| org.guest)
+                .map(|org| org.id.clone())
+                .collect(),
+        };
+        linux_browser::BrowserHost::new(
+            store::account::process().clone(),
+            account.context,
+            ui_events.clone(),
+            stale_guest_logins,
+        )
+    });
+    let receiver = backend_runs.then(|| {
         #[cfg(windows)]
         let transport = transport(
             arguments.endpoint.as_deref(),
@@ -488,8 +493,8 @@ fn main() {
         let transport = transport(
             arguments.endpoint.as_deref(),
             arguments.database.as_deref(),
-            &account,
             &store,
+            browser.as_ref(),
         );
         let activity = user_activity::track(user_input.clone());
         let guest_tenant = orgs.active_guest().map(|org| org.id.clone());
@@ -513,6 +518,8 @@ fn main() {
         ui_receiver
     });
 
+    #[cfg(target_os = "linux")]
+    let browser_on_exit = browser.clone();
     let startup_zoom = appearance::load(&store).zoom;
     let platform = zoom::wrap(
         gpui_kit::platform::current_platform(false),
@@ -541,7 +548,9 @@ fn main() {
         .with_assets(app_base::assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            cx.on_app_quit(|cx| {
+            #[cfg(target_os = "macos")]
+            let browser_on_quit = browser.clone();
+            cx.on_app_quit(move |cx| {
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
                 if let Some(state) = cx.try_global::<crate::app_state::AppHandle>() {
@@ -551,7 +560,9 @@ fn main() {
                 // On macOS `run` never returns (NSApp terminates the process), so the
                 // cleanup after it never runs. Stop the managed Chrome here instead.
                 #[cfg(target_os = "macos")]
-                linux_browser::stop();
+                if let Some(browser) = &browser_on_quit {
+                    browser.stop();
+                }
                 updater::exit_after_grace();
                 async {}
             })
@@ -580,6 +591,12 @@ fn main() {
                 state.start_on_channels = arguments.channels_tab;
                 state.account = store::account::process().clone();
                 state.orgs = orgs;
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    state.browser = browser.clone().map(|browser| {
+                        Arc::new(browser) as Arc<dyn browser_control::BrowserControl>
+                    });
+                }
                 state.refused_org = arguments.refused_org.clone();
                 state
             });
@@ -603,16 +620,21 @@ fn main() {
             }
             if let Some(mut receiver) = receiver {
                 let state = state.clone();
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                let browser = browser.clone();
                 cx.spawn(async move |cx| {
                     while let Some(event) = receiver.recv().await {
                         let kind = event.kind();
                         let started = std::time::Instant::now();
                         #[cfg(any(target_os = "linux", target_os = "macos"))]
-                        linux_browser::note_backend_event(&event);
+                        if let Some(browser) = &browser {
+                            browser.note_backend_event(&event);
+                        }
                         #[cfg(any(target_os = "linux", target_os = "macos"))]
                         if let backend::BackendEvent::GuestOrgRefused(tenant_id) = &event
+                            && let Some(browser) = &browser
                             && !state.read_with(cx, |state, _| state.call.is_some())
-                            && linux_browser::request_guest_sign_in(tenant_id)
+                            && browser.request_guest_sign_in(tenant_id)
                         {
                             continue;
                         }
@@ -684,8 +706,10 @@ fn main() {
             .detach();
         });
     presence_link::unregister_on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    linux_browser::stop();
+    #[cfg(target_os = "linux")]
+    if let Some(browser) = browser_on_exit {
+        browser.stop();
+    }
     #[cfg(windows)]
     updater::exit_now();
 }
