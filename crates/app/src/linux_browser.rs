@@ -750,6 +750,7 @@ mod tests {
             host: Some("teams.cloud.microsoft".into()),
             login,
             parked,
+            web: true,
         }
     }
 
