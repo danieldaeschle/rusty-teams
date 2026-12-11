@@ -381,8 +381,8 @@ impl Roster {
 }
 
 /// The roster line of the call report. Teams sends roster updates for changes
-/// the line does not show (versions, hands, roles), so it skips a line that
-/// repeats the last one.
+/// the line does not show (versions, hands), so it skips a line that repeats
+/// the last one.
 #[derive(Debug, Default)]
 pub struct RosterReport {
     last: Option<String>,
@@ -814,14 +814,16 @@ mod tests {
     #[test]
     fn the_diagnostic_summary_names_nobody() {
         let mut roster = Roster::default();
+        let mut me = sending(participant("Me", 1, "active", false, 201), Some(250), None);
+        me["meetingRole"] = json!("presenter");
         roster.apply(&delta(json!({
-            "8:orgid:me": sending(participant("Me", 1, "active", false, 201), Some(250), None),
+            "8:orgid:me": me,
             "8:orgid:a": sending(participant("Ana", 1, "active", true, 301), None, Some(311)),
         })));
         let summary = roster.diagnostic_summary("8:orgid:me");
         assert_eq!(
             summary,
-            "self: role=- muted=false server_muted=false lobby=false streams=[audio sendrecv, video sendonly, applicationsharing-video recvonly]; \
+            "self: role=presenter muted=false server_muted=false lobby=false streams=[audio sendrecv, video sendonly, applicationsharing-video recvonly]; \
              peer 1: role=- muted=true server_muted=false lobby=false streams=[audio sendrecv, video inactive, applicationsharing-video sendrecv]"
         );
         for private in ["orgid", "Me", "Ana", "201", "250", "301", "311"] {

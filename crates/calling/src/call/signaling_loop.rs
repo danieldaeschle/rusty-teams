@@ -1404,6 +1404,11 @@ pub(super) async fn on_callback(
             advance(state, CallSignal::RemoteEnd(kind), control);
             return Ok(DriveStep::Stop);
         }
+        // The admit request was accepted and the server refused it later, for example a
+        // presenter where only organizers may admit. Without a word the guest would just wait.
+        Ok(CallEvent::AdmitFailure(_)) => {
+            control.send(CallUpdate::Notice(ADMIT_FAILED_NOTICE.to_owned()));
+        }
         Ok(_) => {}
         Err(error) => {
             timeline.record("callback not understood", error.to_string());

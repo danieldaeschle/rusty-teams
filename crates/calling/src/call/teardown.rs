@@ -179,6 +179,7 @@ pub(super) fn handle_callback(
         CallEvent::ConversationEnd(body)
         | CallEvent::Rejection(body)
         | CallEvent::AddParticipantFailure(body)
+        | CallEvent::AdmitFailure(body)
         | CallEvent::RetargetCompletion(body) => outcome_summary(body),
         CallEvent::ControlVideoStreaming(body) => parse_request(body)
             .map_or_else(|| "body not understood".to_owned(), |request| request.shape),
