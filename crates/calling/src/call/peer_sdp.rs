@@ -206,17 +206,46 @@ pub(super) fn one_to_one_directions<'a>(
     share: bool,
     camera_mid: &'a str,
     share_mid: Option<&'a str>,
-    remote_shares: bool,
+    remote: RemoteSends,
 ) -> impl Fn(MediaLine<'_>) -> Option<&'static str> + 'a {
     move |line| match line.kind {
-        "video" if line.mid == camera_mid => Some(if camera { "sendrecv" } else { INACTIVE }),
-        "video" if Some(line.mid) == share_mid => Some(match (share, remote_shares) {
+        "video" if line.mid == camera_mid => Some(match (camera, remote.camera) {
+            (true, _) => "sendrecv",
+            (false, true) => "recvonly",
+            (false, false) => INACTIVE,
+        }),
+        "video" if Some(line.mid) == share_mid => Some(match (share, remote.share) {
             (true, true) => "sendrecv",
             (true, false) => "sendonly",
             (false, true) => "recvonly",
             (false, false) => INACTIVE,
         }),
         _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct RemoteSends {
+    pub(super) camera: bool,
+    pub(super) share: bool,
+}
+
+impl RemoteSends {
+    fn of(peer: &PeerConnection, camera_mid: &str, share_mid: Option<&str>) -> Self {
+        let Some(remote) = peer
+            .current_remote_description()
+            .map(|remote| remote.to_string())
+        else {
+            return RemoteSends::default();
+        };
+        let sends = |mid: &str| {
+            direction_of(&remote, mid)
+                .is_some_and(|direction| matches!(direction.as_str(), "sendonly" | "sendrecv"))
+        };
+        RemoteSends {
+            camera: sends(camera_mid),
+            share: share_mid.is_some_and(sends),
+        }
     }
 }
 
@@ -242,14 +271,14 @@ pub(super) fn directions_for(
     share: bool,
     camera_mid: &str,
     share_mid: Option<&str>,
-    remote_shares: bool,
+    remote: RemoteSends,
     text: &str,
 ) -> String {
     match (hold, layout) {
         (true, _) => rewrite_directions(text, |_| Some(INACTIVE)),
         (false, Layout::OneToOne) => rewrite_directions(
             text,
-            one_to_one_directions(camera, share, camera_mid, share_mid, remote_shares),
+            one_to_one_directions(camera, share, camera_mid, share_mid, remote),
         ),
         (false, Layout::Conference) => text.to_owned(),
     }
@@ -288,7 +317,7 @@ pub(super) async fn create_offer(
         false,
         CAMERA_MID,
         Some(ONE_TO_ONE_SHARE_MID),
-        false,
+        RemoteSends::default(),
         &offer.to_string(),
     );
     let description = parse_sdp(&browser_offer, SdpType::Offer)?;
@@ -639,11 +668,7 @@ pub(super) async fn build_same_peer_offer(
         .map_err(|error| Error::Webrtc(error.to_string()))?;
     let offer_text = offer.to_string();
     let share_mid = own_share_mid.or_else(|| share_mid_in(&offer_text));
-    let remote_shares = share_mid.as_deref().is_some_and(|mid| {
-        peer.current_remote_description()
-            .and_then(|remote| direction_of(&remote.to_string(), mid))
-            .is_some_and(|direction| matches!(direction.as_str(), "sendonly" | "sendrecv"))
-    });
+    let remote = RemoteSends::of(peer, camera_mid, share_mid.as_deref());
     let text = directions_for(
         layout,
         false,
@@ -651,7 +676,7 @@ pub(super) async fn build_same_peer_offer(
         share,
         camera_mid,
         share_mid.as_deref(),
-        remote_shares,
+        remote,
         &offer_text,
     );
     let description = parse_sdp(&text, SdpType::Offer)?;
@@ -674,7 +699,7 @@ pub(super) async fn build_same_peer_offer(
             share,
             camera_mid,
             share_mid.as_deref(),
-            remote_shares,
+            remote,
             &text,
         ),
         &plan,
@@ -1141,6 +1166,14 @@ mod re_offer_tests {
         .unwrap();
         local_video.start_share(&screen).unwrap();
         let (_, signaled) = offer_share(&local_video).await.unwrap();
+        let camera = crate::sdp::parse(&signaled.sdp)
+            .unwrap()
+            .media
+            .iter()
+            .filter(|line| line.value("label") == Some("main-video"))
+            .map(|line| line.direction().unwrap_or("none").to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(camera, ["recvonly"], "the caller's camera keeps coming");
         let codecs = video_codecs(&signaled.sdp);
         assert_eq!(codecs.len(), 2, "camera and sharing lines: {codecs:?}");
         for (mid, codecs) in &codecs {
