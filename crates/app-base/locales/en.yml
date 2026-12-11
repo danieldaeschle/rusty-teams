@@ -872,6 +872,8 @@ text_viewer:
   failed: "Could not load the file: %{detail}"
   preview: Preview
   diagram_failed: Diagram could not be rendered
+  block_too_large: This block is too large to preview.
+  external_image_blocked: External image blocked. Please use an image from the same tenant.
 video_viewer:
   open_externally: Open externally
   full_screen: "Full screen (F11)"

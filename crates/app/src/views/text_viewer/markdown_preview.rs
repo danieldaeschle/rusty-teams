@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use app_ui_kit::render::{Block, layout_blocks, render_blocks};
 use app_ui_kit::spinner::spinner;
@@ -31,6 +32,8 @@ const PICTURE_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 const PICTURE_RADIUS: f32 = 6.;
 const MAX_PICTURES: usize = 10;
 const MAX_DIAGRAMS: usize = 8;
+/// A code block, table or list longer than this is not drawn.
+const MAX_BLOCK_ROWS: usize = 500;
 
 /// Where a Markdown file's pictures come from.
 #[derive(Clone)]
@@ -65,20 +68,39 @@ struct PreviewInput {
     text: String,
     source: Source,
     dark: bool,
+    /// Set when the viewer closes, so the diagrams still waiting are not rendered.
+    cancel: Arc<AtomicBool>,
+}
+
+/// Stands in for the URL of a picture Teams would block, so `items` can tell it from a failed download.
+const BLOCKED_URL: &str = "blocked:";
+
+/// shortcut: counts only a block at the top level, not one nested in a quote or list; upgrade if that bites.
+fn too_large(block: &Block) -> bool {
+    match block {
+        Block::Code { code, .. } => code.lines().count() > MAX_BLOCK_ROWS,
+        Block::Table { rows, .. } => rows.len() > MAX_BLOCK_ROWS,
+        Block::List { items, .. } => items.len() > MAX_BLOCK_ROWS,
+        _ => false,
+    }
 }
 
 impl PreviewInput {
+    /// The pictures that stand alone as a block; one inside a table, list or quote is not drawn.
     fn picture_urls(&self) -> Vec<String> {
-        let urls = std::cell::RefCell::new(Vec::<String>::new());
-        markdown_preview(&self.text, &|src| {
-            let url = self.source.image_url(src)?;
-            let mut urls = urls.borrow_mut();
-            if !urls.contains(&url) {
-                urls.push(url.clone());
+        let mut urls = Vec::new();
+        for part in markdown_preview(&self.text, &|src| self.source.image_url(src)) {
+            let PreviewPart::Spans(spans) = part else {
+                continue;
+            };
+            for block in layout_blocks(&spans) {
+                if let Block::Image { url } = block
+                    && !urls.contains(&url)
+                {
+                    urls.push(url);
+                }
             }
-            Some(url)
-        });
-        let mut urls = urls.into_inner();
+        }
         urls.truncate(MAX_PICTURES);
         urls
     }
@@ -87,30 +109,35 @@ impl PreviewInput {
     fn items(&self, pictures: &HashMap<String, Picture>) -> Vec<Item> {
         let mut items = Vec::new();
         let mut diagrams = 0;
-        let parts = markdown_preview(&self.text, &|src| {
-            self.source
-                .image_url(src)
-                .filter(|url| pictures.contains_key(url))
+        let parts = markdown_preview(&self.text, &|src| match self.source.image_url(src) {
+            Some(url) => pictures.contains_key(&url).then_some(url),
+            None => Some(BLOCKED_URL.to_owned()),
         });
         for part in parts {
             match part {
                 PreviewPart::Spans(spans) => {
                     for block in layout_blocks(&spans) {
                         match block {
+                            Block::Image { url } if url == BLOCKED_URL => {
+                                items.push(Item::ExternalImage)
+                            }
                             Block::Image { url } => {
                                 items.extend(pictures.get(&url).cloned().map(Item::Picture))
                             }
+                            block if too_large(&block) => items.push(Item::TooLarge),
                             block => items.push(Item::Block(block)),
                         }
                     }
                 }
                 PreviewPart::Mermaid(source) => {
                     diagrams += 1;
-                    items.push(Item::Diagram(if diagrams > MAX_DIAGRAMS {
-                        Err(DiagramError::Failed)
-                    } else {
-                        mermaid::render(&source, self.dark)
-                    }));
+                    items.push(Item::Diagram(
+                        if diagrams > MAX_DIAGRAMS || self.cancel.load(Ordering::Relaxed) {
+                            Err(DiagramError::Failed)
+                        } else {
+                            mermaid::render(&source, self.dark)
+                        },
+                    ));
                 }
             }
         }
@@ -173,6 +200,10 @@ enum Item {
     Block(Block),
     Picture(Picture),
     Diagram(Result<Picture, DiagramError>),
+    /// A code block, table or list over `MAX_BLOCK_ROWS`.
+    TooLarge,
+    /// A remote picture, which Teams blocks.
+    ExternalImage,
 }
 
 enum Content {
@@ -193,6 +224,7 @@ pub(super) struct MarkdownPreview {
     dark: bool,
     list: ListState,
     abort: Option<tokio::task::AbortHandle>,
+    cancel: Arc<AtomicBool>,
     task: Option<Task<()>>,
 }
 
@@ -209,12 +241,18 @@ impl MarkdownPreview {
             dark: false,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             abort: None,
+            cancel: Arc::default(),
             task: None,
         }
     }
 
     pub(super) fn abort(&self) -> Option<&tokio::task::AbortHandle> {
         self.abort.as_ref()
+    }
+
+    /// Stops the diagrams not yet started; one already running ends on its own timeout.
+    pub(super) fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
 
     /// Shows the rendered file; the render starts on the first call, and again only when the
@@ -234,6 +272,7 @@ impl MarkdownPreview {
                 text: file_text(),
                 source: self.source.clone(),
                 dark,
+                cancel: self.cancel.clone(),
             };
             self.start(input, cx);
         }
@@ -356,11 +395,8 @@ fn draw_picture(shown: &Picture, available: f32, id: String) -> AnyElement {
         .into_any_element()
 }
 
-fn diagram_failure(error: &DiagramError) -> AnyElement {
-    let detail = match error {
-        DiagramError::Refused(detail) if !detail.is_empty() => Some(detail),
-        _ => None,
-    };
+/// A grey box in place of a row that cannot be shown, with an optional second line.
+fn notice(text: String, detail: Option<&String>) -> AnyElement {
     v_flex()
         .w_full()
         .gap(px(4.))
@@ -371,7 +407,7 @@ fn diagram_failure(error: &DiagramError) -> AnyElement {
             div()
                 .text_size(px(13.))
                 .text_color(theme::text_soft())
-                .child(tr("text_viewer.diagram_failed")),
+                .child(text),
         )
         .children(detail.map(|detail| {
             div()
@@ -387,7 +423,15 @@ fn preview_row(item: &Item, index: usize, available: f32, cx: &App) -> AnyElemen
     let content = match item {
         Item::Block(block) => render_blocks(std::slice::from_ref(block), &id, false, cx),
         Item::Picture(shown) | Item::Diagram(Ok(shown)) => draw_picture(shown, available, id),
-        Item::Diagram(Err(error)) => diagram_failure(error),
+        Item::Diagram(Err(error)) => notice(
+            tr("text_viewer.diagram_failed"),
+            match error {
+                DiagramError::Refused(detail) if !detail.is_empty() => Some(detail),
+                _ => None,
+            },
+        ),
+        Item::TooLarge => notice(tr("text_viewer.block_too_large"), None),
+        Item::ExternalImage => notice(tr("text_viewer.external_image_blocked"), None),
     };
     div()
         .w_full()
@@ -401,7 +445,12 @@ fn preview_row(item: &Item, index: usize, available: f32, cx: &App) -> AnyElemen
 
 #[cfg(test)]
 mod tests {
-    use super::{Item, MAX_PICTURES, PICTURE_MAX_SIDE, PreviewInput, Source, decode_picture};
+    use std::sync::atomic::Ordering;
+
+    use super::{
+        DiagramError, Item, MAX_BLOCK_ROWS, MAX_PICTURES, PICTURE_MAX_SIDE, PreviewInput, Source,
+        decode_picture,
+    };
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut png = Vec::new();
@@ -426,30 +475,82 @@ mod tests {
         assert!(w < 2200. && w * h <= 4e6, "{w} x {h}");
     }
 
+    fn input(text: impl Into<String>) -> PreviewInput {
+        PreviewInput {
+            text: text.into(),
+            source: Source::Demo,
+            dark: false,
+            cancel: Default::default(),
+        }
+    }
+
     #[test]
     fn only_the_first_pictures_are_listed() {
         let text = (0..MAX_PICTURES + 5)
             .map(|n| format!("![a](p{n}.png)\n\n"))
             .collect::<String>();
-        let input = PreviewInput {
-            text,
-            source: Source::Demo,
-            dark: false,
-        };
-        assert_eq!(input.picture_urls().len(), MAX_PICTURES);
+        assert_eq!(input(text).picture_urls().len(), MAX_PICTURES);
     }
 
     #[test]
-    fn the_preview_lists_the_demo_picture_and_keeps_alt_text_for_a_missing_one() {
-        let input = PreviewInput {
-            text: "# T\n\n![alt one](a.png)\n\n![alt two](https://x.example/b.png)\n".to_owned(),
-            source: Source::Demo,
-            dark: false,
-        };
+    fn only_standalone_pictures_are_listed() {
+        let text =
+            "![a](a.png)\n\n| h |\n|---|\n| ![b](b.png) |\n\n- ![c](c.png)\n\n> ![d](d.png)\n";
+        assert_eq!(input(text).picture_urls(), ["a.png"]);
+    }
+
+    #[test]
+    fn a_remote_picture_becomes_a_notice_and_a_missing_one_its_alt_text() {
+        let input = input("# T\n\n![alt one](a.png)\n\n![alt two](https://x.example/b.png)\n");
         assert_eq!(input.picture_urls(), ["a.png"]);
-        // Nothing fetched: both pictures turn into their alt text.
+        // Nothing fetched: the local picture turns into its alt text, the remote one is blocked.
         let items = input.items(&Default::default());
-        assert_eq!(items.len(), 2);
-        assert!(items.iter().all(|item| matches!(item, Item::Block(_))));
+        assert_eq!(items.len(), 3);
+        assert!(matches!(items[1], Item::Block(_)));
+        assert!(matches!(items[2], Item::ExternalImage));
+    }
+
+    #[test]
+    fn a_block_over_the_limit_becomes_a_notice() {
+        let list = |n| (0..n).map(|i| format!("- item {i}\n")).collect::<String>();
+        let table = |n| format!("| h |\n|---|\n{}", "| c |\n".repeat(n));
+        let code = |n| format!("```\n{}```\n", "line\n".repeat(n));
+        for (over, at) in [
+            (list(MAX_BLOCK_ROWS + 1), list(MAX_BLOCK_ROWS)),
+            (table(MAX_BLOCK_ROWS), table(MAX_BLOCK_ROWS - 1)),
+            (code(MAX_BLOCK_ROWS + 1), code(MAX_BLOCK_ROWS)),
+        ] {
+            assert!(matches!(
+                input(over).items(&Default::default())[..],
+                [Item::TooLarge]
+            ));
+            assert!(matches!(
+                input(at).items(&Default::default())[..],
+                [Item::Block(_)]
+            ));
+        }
+    }
+
+    #[test]
+    fn a_cancelled_preview_renders_no_diagram() {
+        let input = input("```mermaid\nflowchart LR\n  A-->B\n```\n");
+        input.cancel.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            input.items(&Default::default())[..],
+            [Item::Diagram(Err(DiagramError::Failed))]
+        ));
+    }
+
+    #[test]
+    fn thousands_of_nested_levels_do_not_overflow_the_stack() {
+        // Lists take the Markdown parser quadratic time (10 000 levels: a minute in a debug build), so fewer.
+        for (opener, levels) in [
+            ("> ", 10_000),
+            ("<div>", 10_000),
+            ("- ", 2_000),
+            ("1. ", 2_000),
+        ] {
+            input(format!("{}x", opener.repeat(levels))).items(&Default::default());
+        }
     }
 }

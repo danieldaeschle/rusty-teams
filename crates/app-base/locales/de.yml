@@ -872,6 +872,8 @@ text_viewer:
   failed: "Die Datei konnte nicht geladen werden: %{detail}"
   preview: Vorschau
   diagram_failed: Das Diagramm konnte nicht dargestellt werden
+  block_too_large: Dieser Block ist zu gross für die Vorschau.
+  external_image_blocked: Externes Bild blockiert. Bitte verwende ein Bild aus demselben Mandanten.
 video_viewer:
   open_externally: Extern öffnen
   full_screen: "Vollbild (F11)"

@@ -5,13 +5,14 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::call_event::sharepoint_thumbnail_url;
-use crate::external_image::external_image_url;
 use crate::markdown::escape_html;
 use crate::spans::{Span, html_to_spans};
 
-static IMG_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<img\s[^>]*>").expect("valid"));
-static ATTRIBUTE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(src|alt)=(?:"([^"]*)"|'([^']*)')"#).expect("valid"));
+static IMG_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<img[\s/][^>]*>").expect("valid"));
+static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)(src|alt)=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#).expect("valid")
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewPart {
@@ -42,11 +43,10 @@ pub fn markdown_preview(text: &str, images: &dyn Fn(&str) -> Option<String>) -> 
 }
 
 /// Where the picture `src` of a Markdown file at `file_url` can be fetched: a SharePoint file
-/// through its Graph thumbnail, a picture on a host the app fetches for chat (Giphy, the Teams CDN)
-/// as is; `None` for any other host.
+/// through its Graph thumbnail; `None` for any other host, as Teams blocks remote pictures.
 pub fn preview_image_url(file_url: &str, src: &str) -> Option<String> {
     let url = url::Url::parse(file_url).ok()?.join(src).ok()?;
-    sharepoint_thumbnail_url(url.as_str()).or_else(|| external_image_url(url.as_str()))
+    sharepoint_thumbnail_url(url.as_str())
 }
 
 enum Segment {
@@ -121,9 +121,10 @@ fn rewrite_images(html: &str, images: &dyn Fn(&str) -> Option<String>) -> String
                     attribute
                         .get(2)
                         .or(attribute.get(3))
+                        .or(attribute.get(4))
                         .map_or("", |m| m.as_str()),
                 );
-                if &attribute[1] == "src" {
+                if attribute[1].eq_ignore_ascii_case("src") {
                     src = value;
                 } else {
                     alt = value;
@@ -228,6 +229,15 @@ mod tests {
         assert_eq!(Some(thumbnail("./img/a.png")), expected);
         assert_ne!(thumbnail("../img/a.png"), thumbnail("img/a.png"));
         assert_eq!(preview_image_url(file, "https://evil.example/a.png"), None);
+        // Teams blocks every remote picture, Giphy and its own CDN included.
+        assert_eq!(
+            preview_image_url(file, "https://media0.giphy.com/a.gif"),
+            None
+        );
+        assert_eq!(
+            preview_image_url(file, "https://statics.teams.cdn.office.net/a.png"),
+            None
+        );
         assert_eq!(preview_image_url(file, "data:image/png;base64,AAAA"), None);
     }
 
@@ -240,6 +250,22 @@ mod tests {
                 hosted_content_url: "h/x.png".to_owned()
             }])]
         );
+    }
+
+    #[test]
+    fn img_tags_in_any_case_and_with_unquoted_values_are_read() {
+        // Markdown does not pass `<img/src=...>` through as a tag, but the HTML parser after it reads one.
+        for (html, alt) in [
+            ("<IMG SRC=\"x.png\">", ""),
+            ("<img/src=x.png>", ""),
+            ("<img src=x.png alt=a>", "a"),
+        ] {
+            assert_eq!(
+                rewrite_images(html, &|src| Some(format!("h/{src}"))),
+                format!(r#"<img src="h/x.png" alt="{alt}">"#),
+                "{html}"
+            );
+        }
     }
 
     #[test]

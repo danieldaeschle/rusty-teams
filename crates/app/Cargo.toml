@@ -35,7 +35,7 @@ reqwest_client.workspace = true
 graph.workspace = true
 libloading = "0.8"
 log = "0.4"
-mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 resvg = { version = "0.46", default-features = false, features = ["text"] }
 mcp.workspace = true
 serde.workspace = true

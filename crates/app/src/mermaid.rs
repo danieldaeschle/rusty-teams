@@ -4,8 +4,12 @@
 //! which no `catch_unwind` stops, so the app renders in a child process of itself and treats any
 //! crash or hang as a failed diagram.
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -27,6 +31,11 @@ const FONTS: [&[u8]; 2] = [
 ];
 /// Drawn at twice the size for sharp text on a dense screen.
 const PIXEL_SCALE: f32 = 2.;
+/// The child may hold this much memory; the largest diagram measured (~300 nodes) needed 16 MB.
+const CHILD_MEMORY: isize = 256 * 1024 * 1024;
+/// The SVG the child may write; the largest measured was 0.5 MB.
+const MAX_SVG: u64 = 4 * 1024 * 1024;
+const MAX_STDERR: u64 = 64 * 1024;
 /// The preview shows at most ~1100 points wide; twice that.
 const MAX_WIDTH: f32 = 2200.;
 /// About 16 MB of pixels per diagram or picture.
@@ -50,8 +59,114 @@ pub struct Picture {
     pub height: f32,
 }
 
+/// The system allocator, plus a cap on the bytes in use once `limit_memory` turns it on. The parent
+/// never does, so it pays one atomic load per call. Past the cap an allocation fails, which aborts the
+/// child, and `interpret` reads that as a failed diagram.
+pub struct LimitedAlloc {
+    limited: AtomicBool,
+    /// Signed: memory allocated before the limit turned on is freed after it.
+    used: AtomicIsize,
+    limit: isize,
+}
+
+impl LimitedAlloc {
+    pub const fn new(limit: isize) -> Self {
+        LimitedAlloc {
+            limited: AtomicBool::new(false),
+            used: AtomicIsize::new(0),
+            limit,
+        }
+    }
+
+    pub fn limit_memory(&self) {
+        self.limited.store(true, Ordering::Relaxed);
+    }
+
+    /// Counts `change` bytes more (or fewer, when negative); false when that passes the limit.
+    fn count(&self, change: isize) -> bool {
+        if !self.limited.load(Ordering::Relaxed) {
+            return true;
+        }
+        let used = self.used.fetch_add(change, Ordering::Relaxed) + change;
+        if change > 0 && used > self.limit {
+            self.used.fetch_sub(change, Ordering::Relaxed);
+            return false;
+        }
+        true
+    }
+}
+
+// SAFETY: every call delegates to `System` with the arguments it was given.
+unsafe impl GlobalAlloc for LimitedAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if !self.count(layout.size() as isize) {
+            return std::ptr::null_mut();
+        }
+        let pointer = unsafe { System.alloc(layout) };
+        if pointer.is_null() {
+            self.count(-(layout.size() as isize));
+        }
+        pointer
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if !self.count(layout.size() as isize) {
+            return std::ptr::null_mut();
+        }
+        let pointer = unsafe { System.alloc_zeroed(layout) };
+        if pointer.is_null() {
+            self.count(-(layout.size() as isize));
+        }
+        pointer
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        self.count(-(layout.size() as isize));
+        unsafe { System.dealloc(pointer, layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let change = new_size as isize - layout.size() as isize;
+        if !self.count(change) {
+            return std::ptr::null_mut();
+        }
+        let moved = unsafe { System.realloc(pointer, layout, new_size) };
+        if moved.is_null() {
+            self.count(-change);
+        }
+        moved
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: LimitedAlloc = LimitedAlloc::new(CHILD_MEMORY);
+
+/// Where the renderer keeps the font it measures text with, under `cache_home`. Without a file there
+/// it searches the system's fonts for `FONT_FAMILY`, and a machine without it measures with another font.
+/// shortcut: copies the renderer's private font-cache layout; switch to a font API if the crate adds one.
+fn seed_font_cache(cache_home: &Path) {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("v2-font-family-case:{FONT_FAMILY}").hash(&mut hasher);
+    let hash = hasher.finish();
+    let folder = cache_home.join("mmdr").join("font-cache");
+    let _ = std::fs::create_dir_all(&folder);
+    for (name, content) in [
+        (format!("{hash:x}.font"), FONTS[0]),
+        (format!("{hash:x}.meta"), b"0"),
+    ] {
+        let path = folder.join(name);
+        if !path.exists() {
+            let _ = std::fs::write(path, content);
+        }
+    }
+}
+
 /// Entry of the child process: Mermaid source on stdin, SVG on stdout.
 pub fn run_child(dark: bool) -> ! {
+    ALLOCATOR.limit_memory();
+    if let Some(cache_home) = std::env::var_os("XDG_CACHE_HOME") {
+        seed_font_cache(Path::new(&cache_home));
+    }
     let mut source = String::new();
     if std::io::stdin().read_to_string(&mut source).is_err() {
         std::process::exit(1);
@@ -107,6 +222,9 @@ fn render_svg_in_child(source: &str, dark: bool) -> Result<String, DiagramError>
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(dirs) = store::account::project_dirs() {
+        command.env("XDG_CACHE_HOME", dirs.cache_dir().join("mermaid"));
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -122,8 +240,9 @@ fn render_svg_in_child(source: &str, dark: bool) -> Result<String, DiagramError>
     let source = source.to_owned();
     // On their own threads so a child stuck before reading or after writing cannot block the wait below.
     std::thread::spawn(move || stdin.write_all(source.as_bytes()));
-    let out = std::thread::spawn(move || read_all(&mut stdout));
-    let err = std::thread::spawn(move || read_all(&mut stderr));
+    // One byte past the cap, so `interpret` can tell an SVG that is too big from one that just fits.
+    let out = std::thread::spawn(move || read_all(&mut stdout, MAX_SVG + 1));
+    let err = std::thread::spawn(move || read_all(&mut stderr, MAX_STDERR));
     let deadline = Instant::now() + TIMEOUT;
     let code = loop {
         match child.try_wait() {
@@ -143,9 +262,9 @@ fn render_svg_in_child(source: &str, dark: bool) -> Result<String, DiagramError>
     )
 }
 
-fn read_all(reader: &mut impl Read) -> Vec<u8> {
+fn read_all(reader: &mut impl Read, limit: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
-    let _ = reader.read_to_end(&mut bytes);
+    let _ = reader.take(limit).read_to_end(&mut bytes);
     bytes
 }
 
@@ -155,7 +274,7 @@ fn interpret(code: Option<i32>, stdout: Vec<u8>, stderr: Vec<u8>) -> Result<Stri
     match code {
         Some(0) => String::from_utf8(stdout)
             .ok()
-            .filter(|svg| !svg.is_empty())
+            .filter(|svg| !svg.is_empty() && svg.len() as u64 <= MAX_SVG)
             .ok_or(DiagramError::Failed),
         Some(REFUSED_CODE) => Err(DiagramError::Refused(
             String::from_utf8_lossy(&stderr).trim().to_owned(),
@@ -246,6 +365,41 @@ mod tests {
         );
         for code in [Some(1), Some(-1073741571), None] {
             assert_eq!(interpret(code, vec![], vec![]), Err(DiagramError::Failed));
+        }
+    }
+
+    #[test]
+    fn an_svg_over_the_cap_fails_and_one_at_the_cap_passes() {
+        let svg = |size: u64| vec![b'a'; size as usize];
+        assert!(interpret(Some(0), svg(MAX_SVG), vec![]).is_ok());
+        assert_eq!(
+            interpret(Some(0), svg(MAX_SVG + 1), vec![]),
+            Err(DiagramError::Failed)
+        );
+        assert_eq!(read_all(&mut std::io::repeat(b'a'), 5).len(), 5);
+    }
+
+    #[test]
+    fn allocations_past_the_limit_fail_only_once_it_is_on() {
+        let alloc = LimitedAlloc::new(1000);
+        let layout = |size| Layout::from_size_align(size, 1).unwrap();
+        unsafe {
+            let before = alloc.alloc(layout(5000));
+            assert!(!before.is_null(), "no limit yet");
+            alloc.limit_memory();
+            let first = alloc.alloc(layout(600));
+            assert!(!first.is_null());
+            assert!(alloc.alloc(layout(600)).is_null());
+            assert!(alloc.alloc_zeroed(layout(600)).is_null());
+            assert!(alloc.realloc(first, layout(600), 1200).is_null());
+            let grown = alloc.realloc(first, layout(600), 900);
+            assert!(!grown.is_null());
+            alloc.dealloc(grown, layout(900));
+            let again = alloc.alloc(layout(1000));
+            assert!(!again.is_null(), "freeing gives the room back");
+            alloc.dealloc(again, layout(1000));
+            // Freed after the limit turned on, so the count goes negative rather than wrapping.
+            alloc.dealloc(before, layout(5000));
         }
     }
 
