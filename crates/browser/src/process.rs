@@ -126,7 +126,8 @@ fn profile_lock_pid(profile: &str) -> Option<u32> {
 
 /// Whether the browser listening on `port` runs `profile`. `None` when nothing listens or that
 /// cannot be told: Windows, WSL, `ss`/`lsof` failed, or a Firefox whose command line cannot be
-/// read. Chromium is told by the pid in its profile lock, Firefox by its `--profile` argument.
+/// read. Chromium is told by the pid in its profile lock or its `--user-data-dir` argument,
+/// Firefox by its `--profile` argument.
 pub(crate) fn listener_runs_profile(
     platform: Platform,
     port: u16,
@@ -139,7 +140,9 @@ pub(crate) fn listener_runs_profile(
         Listener::Pid(pid) => pid,
     };
     match engine {
-        Engine::Chromium => Some(profile_lock_pid(profile) == Some(pid)),
+        Engine::Chromium => Some(
+            profile_lock_pid(profile) == Some(pid) || chromium_runs_profile(platform, pid, profile),
+        ),
         Engine::Firefox => firefox_runs_profile(platform, pid, profile),
     }
 }
@@ -167,6 +170,25 @@ fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
 fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
     let flag = format!("--profile {profile}");
     command.ends_with(&flag) || command.contains(&format!("{flag} "))
+}
+
+/// Whether `pid` was started with `--user-data-dir=<profile>`. A Flatpak browser writes the PID
+/// of its own namespace into `SingletonLock`, the same small number in every sandbox, so only
+/// its command line tells it apart from another sandboxed browser.
+fn chromium_runs_profile(platform: Platform, pid: u32, profile: &str) -> bool {
+    process_command_line(platform, &pid.to_string())
+        .is_some_and(|command| command_runs_chromium_profile(&command, profile))
+}
+
+/// `ps` joins the arguments with spaces, so the argument must end at a space or the end.
+fn command_runs_chromium_profile(command: &str, profile: &str) -> bool {
+    let wanted = format!("--user-data-dir={profile}");
+    command.match_indices(&wanted).any(|(start, _)| {
+        let before = command[..start].chars().next_back();
+        let after = command[start + wanted.len()..].chars().next();
+        before.is_none_or(|separator| separator == ' ')
+            && after.is_none_or(|separator| separator == ' ')
+    })
 }
 
 /// Lowercased basename: macOS `ps -o comm=` may return a full path.
@@ -364,6 +386,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(profile_lock_pid(profile), Some(363277));
+    }
+
+    #[test]
+    fn a_chromium_runs_the_profile_its_command_line_names() {
+        let profile = "/home/joe/.var/app/org.chromium.Chromium/data/rusty-teams-chrome";
+        let own = format!(
+            "/app/chromium/chrome --remote-debugging-port=9222 --user-data-dir={profile} --headless=new"
+        );
+        assert!(command_runs_chromium_profile(&own, profile));
+        assert!(command_runs_chromium_profile(
+            &format!("chrome --user-data-dir={profile}"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            &own.replace("rusty-teams-chrome", "rusty-teams-chrome-personal"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            &format!("chrome --user-data-dir={profile}-2 --headless=new"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            "/app/chromium/chrome --remote-debugging-port=9222",
+            profile
+        ));
     }
 
     #[test]

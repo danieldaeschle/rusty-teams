@@ -8,8 +8,8 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::config::{
-    Engine, LINUX_CHROME_NAMES, LINUX_FIREFOX_NAMES, MACOS_CHROME_APP_PATHS,
-    MACOS_FIREFOX_APP_PATHS, Platform, application_roots,
+    Engine, FLATPAK_BROWSERS, LINUX_CHROME_NAMES, LINUX_FIREFOX_NAMES, MACOS_CHROME_APP_PATHS,
+    MACOS_FIREFOX_APP_PATHS, Platform, application_roots, flatpak_browser, flatpak_export_dirs,
 };
 
 const CHOICE_FILE: &str = "rusty-teams-sign-in-browser";
@@ -65,10 +65,12 @@ impl SignInBrowser {
 
 /// Chromium and Firefox browsers on this machine, Chromium first.
 pub fn installed_browsers() -> Vec<InstalledBrowser> {
-    let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
+    let base = directories::BaseDirs::new();
+    let home = base.as_ref().map(|dirs| dirs.home_dir());
     installed_in(
         Platform::detect(),
-        home.as_deref(),
+        home,
+        &flatpak_export_dirs(base.as_ref().map(|dirs| dirs.data_dir())),
         &crate::host::path_variable(),
         &crate::host::is_file,
     )
@@ -88,14 +90,21 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
     if !platform.uses_unix_paths() {
         return None;
     }
+    let exports = flatpak_export_dirs(
+        directories::BaseDirs::new()
+            .as_ref()
+            .map(|dirs| dirs.data_dir()),
+    );
     if let SignInBrowser::Program(path) = SignInBrowser::load()
         && crate::host::is_file(&path)
+        && (flatpak_browser(&path).is_none() || !exports.is_empty())
     {
         return Some(path);
     }
     let installed = installed_in(
         platform,
         home,
+        &exports,
         &crate::host::path_variable(),
         &crate::host::is_file,
     );
@@ -105,6 +114,7 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
 pub(crate) fn installed_in(
     platform: Platform,
     home: Option<&Path>,
+    flatpak_exports: &[PathBuf],
     path_variable: &std::ffi::OsStr,
     exists: &dyn Fn(&Path) -> bool,
 ) -> Vec<InstalledBrowser> {
@@ -137,18 +147,29 @@ pub(crate) fn installed_in(
                 seen.push(key);
                 found.push(((*name).to_owned(), path));
             }
+            for (app_id, _) in FLATPAK_BROWSERS {
+                if let Some(path) = flatpak_exports
+                    .iter()
+                    .map(|directory| directory.join(app_id))
+                    .find(|path| exists(path))
+                {
+                    found.push((app_id.to_owned(), path));
+                }
+            }
             found
         }
         Platform::Windows | Platform::Wsl => Vec::new(),
     };
-    found
+    let mut browsers: Vec<InstalledBrowser> = found
         .into_iter()
         .map(|(name, path)| InstalledBrowser {
             engine: Engine::of_executable(&path),
             name,
             path,
         })
-        .collect()
+        .collect();
+    browsers.sort_by_key(|browser| browser.engine == Engine::Firefox);
+    browsers
 }
 
 fn system_default(platform: Platform, installed: &[InstalledBrowser]) -> Option<&InstalledBrowser> {
@@ -246,6 +267,7 @@ mod tests {
         let found = installed_in(
             Platform::Macos,
             Some(Path::new("/Users/joe")),
+            &[],
             &OsString::new(),
             &|path| installed.iter().any(|known| path == Path::new(known)),
         );
@@ -279,6 +301,7 @@ mod tests {
         let installed = installed_in(
             Platform::Linux,
             None,
+            &[],
             &std::env::join_paths(["/usr/bin"]).unwrap(),
             &|path| path == Path::new("/usr/bin/chromium") || path == Path::new("/usr/bin/firefox"),
         );
@@ -293,6 +316,7 @@ mod tests {
         let installed = installed_in(
             Platform::Linux,
             None,
+            &[],
             &std::env::join_paths([root]).unwrap(),
             &|path| {
                 path == root.join("microsoft-edge-stable")
@@ -321,6 +345,7 @@ mod tests {
         let vivaldi = installed_in(
             Platform::Linux,
             None,
+            &[],
             &std::env::join_paths([root]).unwrap(),
             &|path| path == root.join("vivaldi"),
         );
@@ -333,6 +358,7 @@ mod tests {
         let channels = installed_in(
             Platform::Linux,
             None,
+            &[],
             &std::env::join_paths([root]).unwrap(),
             &|path| {
                 path == root.join("microsoft-edge-beta")
@@ -353,7 +379,7 @@ mod tests {
         let root = Path::new("/test/bin");
         let path_variable = std::env::join_paths([root]).unwrap();
         for executable in ["brave-origin", "brave-origin-stable"] {
-            let installed = installed_in(Platform::Linux, None, &path_variable, &|path| {
+            let installed = installed_in(Platform::Linux, None, &[], &path_variable, &|path| {
                 path == root.join(executable) || path == root.join("firefox")
             });
             let origin = desktop_entry_match("brave-origin.desktop\n", &installed)
@@ -363,6 +389,44 @@ mod tests {
             assert_eq!(installed.first(), Some(origin));
             assert!(desktop_entry_match("brave-browser.desktop", &installed).is_none());
         }
+    }
+
+    #[test]
+    fn lists_flatpak_browsers_chromium_first_and_matches_their_desktop_entry() {
+        let root = Path::new("/usr/bin");
+        let system = Path::new("/var/lib/flatpak/exports/bin");
+        let user = Path::new("/home/joe/.local/share/flatpak/exports/bin");
+        let installed = installed_in(
+            Platform::Linux,
+            None,
+            &[user.to_path_buf(), system.to_path_buf()],
+            &std::env::join_paths([root]).unwrap(),
+            &|path| {
+                path == root.join("firefox")
+                    || path == system.join("org.chromium.Chromium")
+                    || path == system.join("org.mozilla.firefox")
+                    || path == user.join("org.mozilla.firefox")
+                    || path == system.join("org.gnome.Epiphany")
+            },
+        );
+        let listed: Vec<(&str, Engine)> = installed
+            .iter()
+            .map(|browser| (browser.name.as_str(), browser.engine))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("org.chromium.Chromium", Engine::Chromium),
+                ("firefox", Engine::Firefox),
+                ("org.mozilla.firefox", Engine::Firefox),
+            ]
+        );
+        assert_eq!(installed[2].path, user.join("org.mozilla.firefox"));
+        assert_eq!(
+            desktop_entry_match("org.mozilla.firefox.desktop\n", &installed)
+                .map(|browser| browser.name.as_str()),
+            Some("org.mozilla.firefox")
+        );
     }
 
     #[test]
