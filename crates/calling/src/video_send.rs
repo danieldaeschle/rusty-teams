@@ -623,6 +623,15 @@ impl LocalVideo {
         Ok(())
     }
 
+    pub fn forget_unnegotiated_share_line(&mut self) {
+        if self.share_mid().is_some() {
+            return;
+        }
+        if let Some(share) = self.lines.as_mut().and_then(|lines| lines.share.take()) {
+            let _ = share.stop();
+        }
+    }
+
     pub fn share_sending(&self) -> bool {
         self.lines
             .as_ref()

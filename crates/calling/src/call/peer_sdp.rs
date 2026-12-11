@@ -206,17 +206,46 @@ pub(super) fn one_to_one_directions<'a>(
     share: bool,
     camera_mid: &'a str,
     share_mid: Option<&'a str>,
-    remote_shares: bool,
+    remote: RemoteSends,
 ) -> impl Fn(MediaLine<'_>) -> Option<&'static str> + 'a {
     move |line| match line.kind {
-        "video" if line.mid == camera_mid => Some(if camera { "sendrecv" } else { INACTIVE }),
-        "video" if Some(line.mid) == share_mid => Some(match (share, remote_shares) {
+        "video" if line.mid == camera_mid => Some(match (camera, remote.camera) {
+            (true, _) => "sendrecv",
+            (false, true) => "recvonly",
+            (false, false) => INACTIVE,
+        }),
+        "video" if Some(line.mid) == share_mid => Some(match (share, remote.share) {
             (true, true) => "sendrecv",
             (true, false) => "sendonly",
             (false, true) => "recvonly",
             (false, false) => INACTIVE,
         }),
         _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct RemoteSends {
+    pub(super) camera: bool,
+    pub(super) share: bool,
+}
+
+impl RemoteSends {
+    fn of(peer: &PeerConnection, camera_mid: &str, share_mid: Option<&str>) -> Self {
+        let Some(remote) = peer
+            .current_remote_description()
+            .map(|remote| remote.to_string())
+        else {
+            return RemoteSends::default();
+        };
+        let sends = |mid: &str| {
+            direction_of(&remote, mid)
+                .is_some_and(|direction| matches!(direction.as_str(), "sendonly" | "sendrecv"))
+        };
+        RemoteSends {
+            camera: sends(camera_mid),
+            share: share_mid.is_some_and(sends),
+        }
     }
 }
 
@@ -242,14 +271,14 @@ pub(super) fn directions_for(
     share: bool,
     camera_mid: &str,
     share_mid: Option<&str>,
-    remote_shares: bool,
+    remote: RemoteSends,
     text: &str,
 ) -> String {
     match (hold, layout) {
         (true, _) => rewrite_directions(text, |_| Some(INACTIVE)),
         (false, Layout::OneToOne) => rewrite_directions(
             text,
-            one_to_one_directions(camera, share, camera_mid, share_mid, remote_shares),
+            one_to_one_directions(camera, share, camera_mid, share_mid, remote),
         ),
         (false, Layout::Conference) => text.to_owned(),
     }
@@ -288,7 +317,7 @@ pub(super) async fn create_offer(
         false,
         CAMERA_MID,
         Some(ONE_TO_ONE_SHARE_MID),
-        false,
+        RemoteSends::default(),
         &offer.to_string(),
     );
     let description = parse_sdp(&browser_offer, SdpType::Offer)?;
@@ -639,11 +668,7 @@ pub(super) async fn build_same_peer_offer(
         .map_err(|error| Error::Webrtc(error.to_string()))?;
     let offer_text = offer.to_string();
     let share_mid = own_share_mid.or_else(|| share_mid_in(&offer_text));
-    let remote_shares = share_mid.as_deref().is_some_and(|mid| {
-        peer.current_remote_description()
-            .and_then(|remote| direction_of(&remote.to_string(), mid))
-            .is_some_and(|direction| matches!(direction.as_str(), "sendonly" | "sendrecv"))
-    });
+    let remote = RemoteSends::of(peer, camera_mid, share_mid.as_deref());
     let text = directions_for(
         layout,
         false,
@@ -651,7 +676,7 @@ pub(super) async fn build_same_peer_offer(
         share,
         camera_mid,
         share_mid.as_deref(),
-        remote_shares,
+        remote,
         &offer_text,
     );
     let description = parse_sdp(&text, SdpType::Offer)?;
@@ -674,7 +699,7 @@ pub(super) async fn build_same_peer_offer(
             share,
             camera_mid,
             share_mid.as_deref(),
-            remote_shares,
+            remote,
             &text,
         ),
         &plan,
@@ -1051,5 +1076,197 @@ mod re_offer_tests {
                     .all(|(_, direction)| direction == "inactive"),
             "answer to Teams during hold: {signaled:?}"
         );
+    }
+
+    fn video_codecs(sdp: &str) -> Vec<(String, Vec<String>)> {
+        crate::sdp::parse(sdp)
+            .unwrap()
+            .media
+            .iter()
+            .filter(|line| line.kind == "video")
+            .map(|line| {
+                let mut codecs: Vec<String> = line
+                    .values("rtpmap")
+                    .filter_map(|value| value.split(' ').nth(1)?.split('/').next())
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+                codecs.sort();
+                codecs.dedup();
+                (line.mid().unwrap_or_default().to_owned(), codecs)
+            })
+            .collect()
+    }
+
+    struct IncomingDirectCall {
+        factory: PeerConnectionFactory,
+        peer: PeerConnection,
+        plan: OfferPlan,
+        camera_mid: String,
+        local_video: crate::video_send::LocalVideo,
+        control: CallControl,
+    }
+
+    impl IncomingDirectCall {
+        async fn answered() -> Self {
+            let factory = devices::shared_factory();
+            let peer = factory
+                .create_peer_connection(RtcConfiguration::default())
+                .unwrap();
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+            let microphone = factory.create_audio_track("microphone", source);
+            let mut answered = None;
+            for (offer, microphone) in [
+                (OFFER.to_owned(), Some(&microphone)),
+                (with_line(OFFER, "data_2", DATA_LINE), None),
+            ] {
+                answered = Some(
+                    answer_offer_with(
+                        &peer,
+                        microphone,
+                        &offer,
+                        AnswerVideo::Receive,
+                        None,
+                        None,
+                        false,
+                        None,
+                        true,
+                        false,
+                        false,
+                    )
+                    .await
+                    .unwrap(),
+                );
+            }
+            let answered = answered.unwrap();
+            let (handle, control) = crate::control::call_channel();
+            let local_video = crate::video_send::LocalVideo::new(
+                &factory,
+                crate::video_send::VideoMode::Pattern,
+                handle.video.clone(),
+                control.updates(),
+            );
+            Self {
+                plan: answered.remote.plan(),
+                camera_mid: answered.camera_mid.unwrap_or_else(|| "video_1".to_owned()),
+                factory,
+                peer,
+                local_video,
+                control,
+            }
+        }
+
+        async fn share(&mut self) -> (String, SignaledOffer) {
+            if !self.local_video.has_share_line() {
+                super::super::attach_share_line(
+                    &self.peer,
+                    &self.factory,
+                    &mut self.local_video,
+                    &self.plan,
+                    Some(&self.camera_mid),
+                )
+                .unwrap();
+            }
+            let screen = crate::screen::ShareSource {
+                id: 1,
+                kind: crate::screen::ShareKind::Screen,
+                title: "Synthetic screen".into(),
+            };
+            self.local_video.start_share(&screen).unwrap();
+            build_same_peer_offer(
+                &self.peer,
+                &self.plan,
+                Layout::OneToOne,
+                false,
+                false,
+                true,
+                &self.camera_mid,
+                self.local_video.share_mid(),
+                None,
+            )
+            .await
+            .unwrap()
+        }
+    }
+
+    fn directions_labelled(sdp: &str, label: &str) -> Vec<String> {
+        crate::sdp::parse(sdp)
+            .unwrap()
+            .media
+            .iter()
+            .filter(|line| line.value("label") == Some(label))
+            .map(|line| line.direction().unwrap_or("none").to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_share_on_an_incoming_direct_call_offers_teams_codecs_and_can_retry_after_a_rejection()
+     {
+        let mut call = IncomingDirectCall::answered().await;
+        let (_, signaled) = call.share().await;
+        assert_eq!(
+            directions_labelled(&signaled.sdp, "main-video"),
+            ["recvonly"],
+            "the caller's camera keeps coming"
+        );
+        let codecs = video_codecs(&signaled.sdp);
+        assert_eq!(codecs.len(), 2, "camera and sharing lines: {codecs:?}");
+        for (mid, codecs) in &codecs {
+            assert!(
+                codecs.contains(&"h264".to_owned())
+                    && codecs
+                        .iter()
+                        .all(|codec| ["h264", "av1", "rtx"].contains(&codec.as_str())),
+                "video codecs offered on {mid}: {codecs:?}"
+            );
+        }
+
+        rollback_offer(&call.peer).await;
+        undo_change(Change::Share(true), &mut call.local_video, &call.control);
+
+        let (_, signaled) = call.share().await;
+        assert_eq!(
+            directions_labelled(&signaled.sdp, "applicationsharing-video"),
+            ["sendonly"],
+            "one sharing line in the retried offer"
+        );
+        call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_share_refused_in_the_answer_can_start_again() {
+        let mut call = IncomingDirectCall::answered().await;
+        let (browser_offer, signaled) = call.share().await;
+        let mut answer = crate::sdp::parse(&signaled.sdp).unwrap();
+        for media in &mut answer.media {
+            for attribute in &mut media.attributes {
+                match attribute.name.as_str() {
+                    "setup" => attribute.value = Some("passive".into()),
+                    "recvonly" => attribute.name = "sendonly".into(),
+                    "sendonly" => attribute.name = "inactive".into(),
+                    _ => {}
+                }
+            }
+            if media.value("label") == Some("applicationsharing-video") {
+                media.port = "0".into();
+            }
+        }
+        apply_answer(
+            &call.peer,
+            &crate::sdp::write(&answer),
+            &signaled,
+            &browser_offer,
+        )
+        .await
+        .unwrap();
+        assert!(!call.local_video.share_sending());
+        super::super::stop_unanswered_share(&mut call.local_video);
+
+        let (_, signaled) = call.share().await;
+        assert_eq!(
+            directions_labelled(&signaled.sdp, "applicationsharing-video"),
+            ["sendonly"],
+            "one live sharing line in the new offer"
+        );
+        call.peer.close();
     }
 }
