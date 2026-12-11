@@ -104,6 +104,7 @@ settings:
     app_icon: APP-SYMBOL
     appearance_and_sound: DARSTELLUNG UND TON
     sound: TON
+    spellcheck: RECHTSCHREIBPRÜFUNG
   calendar:
     section_google: GOOGLE
     section_caldav: CALDAV
@@ -220,6 +221,12 @@ settings:
     behavior_auto: Alle Nachrichten automatisch übersetzen
     behavior_never: Nie übersetzen
     never_translate: Nachrichten in diesen Sprachen nie übersetzen
+    spellcheck: Rechtschreibprüfung
+    spellcheck_detail: Falsch geschriebene Wörter im Eingabefeld unterstreichen
+    spellcheck_languages: Sprachen
+    spellcheck_languages_detail: Wörterbücher, die das System nicht hat, werden von GitHub (wooorm/dictionaries) geladen
+    spellcheck_download_failed: "Download fehlgeschlagen: %{languages}"
+    spellcheck_downloading: "%{language} (wird geladen...)"
   notifications:
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
@@ -953,6 +960,14 @@ composer:
   placeholder: Nachricht eingeben
   message_to: "Nachricht an %{name}"
   reply_in_thread: Im Thread antworten
+  spelling:
+    no_suggestions: Keine Vorschläge
+    add_to_dictionary: Zum Wörterbuch hinzufügen
+  menu:
+    cut: Ausschneiden
+    copy: Kopieren
+    paste: Einfügen
+    select_all: Alles auswählen
 typing:
   one_on_one: schreibt...
   named: "%{name} schreibt..."

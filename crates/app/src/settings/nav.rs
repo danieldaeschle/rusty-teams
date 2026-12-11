@@ -63,6 +63,8 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.ask_where_to_save"),
             tr("settings.general.external_browser"),
             tr("settings.general.up_arrow"),
+            tr("settings.general.spellcheck"),
+            tr("settings.general.spellcheck_languages"),
             tr("settings.general.translate_into"),
             tr("settings.general.behavior_title"),
             tr("settings.general.never_translate"),

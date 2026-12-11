@@ -68,6 +68,8 @@ pub mod share_outlook;
 mod sidebar_load;
 pub mod sidebar_model;
 pub mod sound_actions;
+pub mod spellcheck;
+mod spellcheck_actions;
 pub mod stored_outgoing;
 pub mod support_actions;
 pub mod support_bundle;
