@@ -707,6 +707,11 @@ impl AppState {
                 chatsvc::sounds::CallTone::MeetingReminder,
             ));
         }
+        // The banner goes when nobody waits or the user may no longer admit; its guest list
+        // closes with it, so it does not open by itself when the next guest knocks.
+        if !call.model.can_admit() || call.model.lobby_guests().is_empty() {
+            call.lobby_list_open = false;
+        }
         if !local_share_before
             && call.model.local_share_source.is_some()
             && call.chat_thread().is_some()
@@ -2426,6 +2431,69 @@ mod tests {
                 mri: "8:orgid:a".into()
             })
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_presenter_admits_and_denies_but_gets_no_organizer_controls(cx: &mut TestAppContext) {
+        let (presenter, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            presenter.update(cx, |state, cx| {
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Roster(vec![
+                        calling::RosterEntry {
+                            role: Some(calling::MeetingRole::Presenter),
+                            ..guest("8:orgid:me", "Me", false, false)
+                        },
+                        guest("8:orgid:a", "Ana", false, false),
+                        guest("8:orgid:g", "Gast", true, false),
+                    ]),
+                    cx,
+                );
+                state.admit_call_guest("8:orgid:g".into(), cx);
+                state.admit_all_call_guests(cx);
+                state.deny_call_guest("8:orgid:g".into(), cx);
+                state.mute_call_participant("8:orgid:a".into(), cx);
+                state.mute_all_call(cx);
+                state.remove_call_participant("8:orgid:a".into(), cx);
+                state.toggle_call_spotlight("8:orgid:a".into(), cx);
+            })
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Admit {
+                mri: "8:orgid:g".into()
+            })
+        );
+        assert_eq!(control.try_recv_command(), Some(CallCommand::AdmitAll));
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::Deny {
+                mri: "8:orgid:g".into()
+            })
+        );
+        assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn the_lobby_list_closes_when_nobody_waits_any_more(cx: &mut TestAppContext) {
+        let (organizer, _control) = app_with_commands(cx, live_meeting(true), None);
+        cx.update(|cx| {
+            organizer.update(cx, |state, cx| {
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Roster(vec![guest("8:orgid:g", "Gast", true, false)]),
+                    cx,
+                );
+                state.call.as_mut().unwrap().lobby_list_open = true;
+                state.apply_call_update(
+                    7,
+                    CallUpdate::Roster(vec![guest("8:orgid:g", "Gast", false, false)]),
+                    cx,
+                );
+                assert!(!state.call.as_ref().unwrap().lobby_list_open);
+            })
+        });
     }
 
     #[gpui_kit::test]

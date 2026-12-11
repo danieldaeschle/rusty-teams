@@ -754,8 +754,14 @@ impl CallModel {
                 .any(|tile| !before.contains(&tile.mri))
     }
 
+    /// Organizers, co-organizers and presenters admit from the lobby, as Teams does with its
+    /// default meeting option ("Who can admit from the lobby": organizers and presenters).
+    /// Attendees do not. Where the organizer limited it to organizers, the server refuses a
+    /// presenter's admit.
     pub fn can_admit(&self) -> bool {
-        self.can_manage() && self.is_live() && !self.lobby
+        (self.can_manage() || self.own_role == Some(MeetingRole::Presenter))
+            && self.is_live()
+            && !self.lobby
     }
 
     pub fn is_pinned(&self, mri: &str) -> bool {
@@ -2215,6 +2221,29 @@ mod tests {
             true,
         )]));
         assert!(!guest.someone_entered_the_lobby(&empty));
+    }
+
+    #[test]
+    fn a_presenter_admits_from_the_lobby_and_an_attendee_does_not() {
+        for (role, admits) in [
+            (MeetingRole::Presenter, true),
+            (MeetingRole::Attendee, false),
+        ] {
+            let mut model = meeting_with_me();
+            model.apply(CallUpdate::State(CallState::Connected {
+                since: Instant::now(),
+            }));
+            let empty = model.lobby_mris();
+            model.apply(CallUpdate::Roster(vec![
+                RosterEntry {
+                    role: Some(role),
+                    ..entry("8:orgid:me", "Me", false, false)
+                },
+                entry("8:orgid:g1", "Gast Eins", false, true),
+            ]));
+            assert_eq!(model.can_admit(), admits, "{role:?}");
+            assert_eq!(model.someone_entered_the_lobby(&empty), admits, "{role:?}");
+        }
     }
 
     #[test]
