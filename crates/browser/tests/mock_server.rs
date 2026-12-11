@@ -97,6 +97,30 @@ async fn ensure_running_on_a_running_browser_opens_only_missing_tabs() {
 }
 
 #[tokio::test]
+async fn a_browser_that_shows_its_own_page_gets_the_start_urls_as_tabs() {
+    let harness = harness().await;
+    *harness.launcher.foreign.lock().unwrap() = Some(vec!["chrome://brave-origin-startup/"]);
+    harness.browser.ensure_running().await.unwrap();
+    assert_eq!(
+        harness.mock.urls(),
+        ["chrome://brave-origin-startup/", TEAMS]
+    );
+}
+
+#[tokio::test]
+async fn a_start_tab_still_on_about_blank_gets_no_extra_tab() {
+    let harness = harness().await;
+    *harness.launcher.foreign.lock().unwrap() = Some(vec!["about:blank"]);
+    harness.browser.ensure_running().await.unwrap();
+    assert!(
+        !harness
+            .mock
+            .requests()
+            .contains(&"PUT /json/new".to_owned())
+    );
+}
+
+#[tokio::test]
 async fn ensure_tabs_does_not_open_tabs_while_a_login_page_is_open() {
     let harness = harness().await;
     harness.mock.start(&[LOGIN]).await;
