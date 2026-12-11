@@ -648,6 +648,14 @@ agents:
     start: Iniciar
     message_placeholder: Escribe el mensaje que se enviará
     chat_invisible: Los agentes aún no pueden ver este chat.
+    extra_placeholder: "p. ej., solo el backend, abrir un PR al terminar"
+    action_default: valor predeterminado de la acción
+    from_session: de la sesión
+    other_distro: Esa carpeta está en otra distribución de WSL que el agente
+  panel:
+    empty: Aún no hay ejecuciones de agentes. Pasa el cursor sobre un mensaje y haz clic en el botón del robot.
+    running: En curso
+    show: Mostrar
   settings:
     note: Los agentes reciben el mensaje, quién lo envió y hasta 20 mensajes anteriores. No se envía nada a Teams sin ti.
     on_this_computer: EN ESTE EQUIPO
@@ -661,6 +669,9 @@ agents:
     new_action: Nueva acción
     custom_agent: Agente personalizado
     unknown_agent: Agente desconocido
+  toast:
+    open_chat: Abrir chat
+    review: Revisar
 auth:
   sign_in: Iniciar sesión
   splash:

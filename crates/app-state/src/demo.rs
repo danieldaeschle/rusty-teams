@@ -20,8 +20,8 @@ use teams_core::{
 use crate::app_state::{AppState, Selection};
 use crate::card_actions::{CardAnswer, CardTask};
 use crate::data::{AvatarState, FolderInfo, FolderKind, Person, PresenceKind};
-use crate::demo_gifs;
 use crate::message_actions::ForwardSource;
+use crate::{demo_clip, demo_gifs};
 
 static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
 
@@ -1129,7 +1129,10 @@ pub fn seed_directory(state: &mut AppState) {
         if std::fs::write(&path, png).is_ok() {
             state.directory.set_image(STAGING_IMAGE_KEY, &path);
             state.directory.set_image(LINK_IMAGE_KEY, &path);
-            state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, &path);
+        }
+        if let Some((clip, poster)) = demo_clip::write(&directory_path) {
+            state.directory.set_image(DEMO_CLIP_URL, &clip);
+            state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, &poster);
         }
         let _ = SEARCHABLE_GIFS.set(demo_gifs::generate(&directory_path));
         state.directory.set_image(
@@ -1383,7 +1386,7 @@ fn forwarded_clip_attachments(message_id: &str, sender_id: &str) -> String {
     let content = serde_json::json!({
         "originalMessageId": message_id,
         "originalMessageContent": format!(
-            r#"<p><video src="{DEMO_CLIP_URL}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" width="720" height="1280" data-duration="PT12S" alt="Media"></video></p>"#
+            r#"<p><video src="{DEMO_CLIP_URL}" itemscope="" itemtype="http://schema.skype.com/AMSVideo" width="720" height="1280" data-duration="PT3S" alt="Media"></video></p>"#
         ),
         "originalMessageSender": {"user": {"id": sender_id, "displayName": null}},
     });

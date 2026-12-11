@@ -20,6 +20,7 @@ pub mod schedule;
 pub mod share_actions;
 pub mod share_overlay;
 pub mod speed_dial;
+pub mod system_mic;
 pub mod target;
 pub mod view_actions;
 pub mod week;

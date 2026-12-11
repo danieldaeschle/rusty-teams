@@ -2,6 +2,7 @@ pub mod blocks;
 pub mod elements;
 mod flow_text;
 pub mod hooks;
+pub mod link_menu;
 mod link_tooltip;
 mod selectable;
 pub(crate) mod syntax;

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use app_base::format::Zone;
 use chrono::NaiveDate;
 use teams_core::ImageRef;
@@ -21,6 +23,25 @@ pub struct ViewerRequest {
     pub conversation_title: String,
     pub items: Vec<GalleryItem>,
     pub index: usize,
+}
+
+/// A chat video clip that is already on disk, ready for the in-app player.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoClipRequest {
+    pub path: PathBuf,
+    pub thumbnail_url: Option<String>,
+    pub conversation_title: String,
+    pub sender_id: Option<String>,
+    pub author: String,
+    pub time: String,
+    pub caption: String,
+    pub declared_size: Option<(u32, u32)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MediaViewerRequest {
+    Image(ViewerRequest),
+    Video(VideoClipRequest),
 }
 
 pub fn caption_of(row: &MessageRow) -> String {
@@ -76,6 +97,33 @@ pub fn position_of(items: &[GalleryItem], message_key: &str, url: &str) -> Optio
     items
         .iter()
         .position(|item| item.message_key == message_key && item.image.url == url)
+}
+
+/// What the video player shows around the clip `image` of message `message_key`, which is
+/// downloaded to `path`. `None` once the message is gone.
+pub fn video_clip_request(
+    rows: &[Row],
+    message_key: &str,
+    image: &ImageRef,
+    path: PathBuf,
+    conversation_title: String,
+    today: NaiveDate,
+    offset: impl Into<Zone>,
+) -> Option<VideoClipRequest> {
+    let message = rows
+        .iter()
+        .flat_map(Row::messages)
+        .find(|message| message.key == message_key && !message.deleted)?;
+    Some(VideoClipRequest {
+        path,
+        thumbnail_url: Some(image.url.clone()),
+        conversation_title,
+        sender_id: message.sender_id.clone(),
+        author: message.author.clone(),
+        time: viewer_time_label(message, today, offset),
+        caption: caption_of(message),
+        declared_size: image.width.zip(image.height),
+    })
 }
 
 #[cfg(test)]
@@ -223,5 +271,45 @@ mod tests {
         assert_eq!(position_of(&items, "b", "https://x/one"), Some(1));
         assert_eq!(position_of(&items, "a", "https://x/one"), Some(0));
         assert_eq!(position_of(&items, "a", "https://x/other"), None);
+    }
+
+    #[test]
+    fn a_clip_request_carries_its_message_details_and_poster() {
+        let mut deleted = record("d", 7, "<p>gone</p>");
+        deleted.deleted = true;
+        let rows = rows(&[record("a", 6, "<p>Watch   this</p>"), deleted]);
+        let clip = ImageRef {
+            id: "c1".into(),
+            url: "https://x/c1/thumbnail".into(),
+            width: Some(720),
+            height: Some(1280),
+            alt: None,
+        };
+        let request = |key: &str| {
+            video_clip_request(
+                &rows,
+                key,
+                &clip,
+                PathBuf::from("/cache/c1"),
+                "Design".into(),
+                today(),
+                offset(),
+            )
+        };
+        assert_eq!(
+            request("a"),
+            Some(VideoClipRequest {
+                path: PathBuf::from("/cache/c1"),
+                thumbnail_url: Some("https://x/c1/thumbnail".into()),
+                conversation_title: "Design".into(),
+                sender_id: Some("u".into()),
+                author: "Mara".into(),
+                time: "Yesterday 13:40".into(),
+                caption: "Watch this".into(),
+                declared_size: Some((720, 1280)),
+            })
+        );
+        assert_eq!(request("d"), None);
+        assert_eq!(request("missing"), None);
     }
 }

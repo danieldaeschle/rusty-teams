@@ -677,6 +677,14 @@ agents:
     start: Start
     message_placeholder: Type the message to send
     chat_invisible: "Agents can't see this chat yet."
+    extra_placeholder: "e.g. only the backend, open a PR when done"
+    action_default: action default
+    from_session: from session
+    other_distro: That folder is in a different WSL distro than the agent
+  panel:
+    empty: No agent runs yet. Hover a message and click the robot button.
+    running: Running
+    show: Show
   settings:
     note: "Agents get the message, its sender and up to 20 earlier messages. Nothing is sent to Teams without you."
     on_this_computer: ON THIS COMPUTER
@@ -697,6 +705,9 @@ agents:
     stopped: Stopped
     no_output: No output
     no_steps: No steps yet
+  toast:
+    open_chat: Open chat
+    review: Review
 auth:
   sign_in: Sign in
   splash:
@@ -858,6 +869,16 @@ text_viewer:
   open_in_browser: Open in browser
   cant_preview: This file can't be previewed.
   failed: "Could not load the file: %{detail}"
+video_viewer:
+  open_externally: Open externally
+  full_screen: "Full screen (F11)"
+  close: "Close (Esc)"
+  play: "Play (Space)"
+  pause: "Pause (Space)"
+  replay: "Replay (Space)"
+  mute: "Mute (M)"
+  unmute: "Unmute (M)"
+  failed: "Could not play the video: %{detail}"
 group_picture:
   change_picture: Change picture
   wrong_type: Choose a PNG or JPEG picture.
@@ -907,6 +928,7 @@ conversation:
     position: "%{position} of %{total}"
   deleted_tombstone: This message has been deleted.
   undo_delete: Undo
+  older_failed: Could not load older messages
 proposal:
   send_and_allow: Send and allow for
   free_writing: "%{agent} writes here without review until %{time}"

@@ -124,22 +124,49 @@ fn profile_lock_pid(profile: &str) -> Option<u32> {
     target.to_str()?.rsplit('-').next()?.parse().ok()
 }
 
-/// Whether the browser listening on `port` is the Chromium that holds `profile`. `None` when
-/// nothing listens or that cannot be told: Firefox, Windows, WSL, or `ss`/`lsof` failed.
+/// Whether the browser listening on `port` runs `profile`. `None` when nothing listens or that
+/// cannot be told: Windows, WSL, `ss`/`lsof` failed, or a Firefox whose command line cannot be
+/// read. Chromium is told by the pid in its profile lock, Firefox by its `--profile` argument.
 pub(crate) fn listener_runs_profile(
     platform: Platform,
     port: u16,
     engine: Engine,
     profile: &str,
 ) -> Option<bool> {
-    if engine != Engine::Chromium {
+    let pid = match localhost_listener(platform, port).ok()? {
+        Listener::Nobody => return None,
+        Listener::Hidden => return Some(false),
+        Listener::Pid(pid) => pid,
+    };
+    match engine {
+        Engine::Chromium => Some(profile_lock_pid(profile) == Some(pid)),
+        Engine::Firefox => firefox_runs_profile(platform, pid, profile),
+    }
+}
+
+/// A Firefox runs `profile` when its command line has `--profile <profile>`, the way the app
+/// starts it. Without a readable command line a Chromium (the user's Chrome with remote
+/// debugging on) is still known not to; anything else cannot be told.
+fn firefox_runs_profile(platform: Platform, pid: u32, profile: &str) -> Option<bool> {
+    let pid = pid.to_string();
+    if let Some(command) = process_command_line(platform, &pid) {
+        return Some(command_runs_firefox_profile(&command, profile));
+    }
+    is_chrome_image(&process_image_name(platform, &pid).ok()?).then_some(false)
+}
+
+fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
+    if !matches!(platform, Platform::Linux | Platform::Macos) {
         return None;
     }
-    match localhost_listener(platform, port).ok()? {
-        Listener::Nobody => None,
-        Listener::Hidden => Some(false),
-        Listener::Pid(pid) => Some(profile_lock_pid(profile) == Some(pid)),
-    }
+    let command = run("ps", &["-ww", "-p", pid, "-o", "command="]).ok()?;
+    let command = command.trim();
+    (!command.is_empty()).then(|| command.to_owned())
+}
+
+fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
+    let flag = format!("--profile {profile}");
+    command.ends_with(&flag) || command.contains(&format!("{flag} "))
 }
 
 /// Lowercased basename: macOS `ps -o comm=` may return a full path.
@@ -298,6 +325,31 @@ mod tests {
         assert!(is_firefox_image("librewolf"));
         assert!(!is_firefox_image("/usr/bin/chromium"));
         assert!(!is_firefox_image(""));
+    }
+
+    #[test]
+    fn a_firefox_runs_the_profile_its_command_line_names() {
+        let profile = "/Users/joe/Library/Application Support/rusty-teams-firefox";
+        let own = format!(
+            "/Applications/Zen.app/Contents/MacOS/zen --remote-debugging-port=9221 --profile {profile} --no-remote https://teams.cloud.microsoft/"
+        );
+        assert!(command_runs_firefox_profile(&own, profile));
+        assert!(command_runs_firefox_profile(
+            &format!("firefox --profile {profile}"),
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
+            &format!("firefox --profile {profile}-work --no-remote"),
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
+            "/Applications/Zen.app/Contents/MacOS/zen --remote-debugging-port=9222",
+            profile
+        ));
+        assert!(!command_runs_firefox_profile(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-port=9222",
+            profile
+        ));
     }
 
     #[cfg(unix)]

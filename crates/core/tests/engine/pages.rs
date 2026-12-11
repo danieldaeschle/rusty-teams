@@ -184,6 +184,52 @@ async fn load_older_pages_back_to_the_start() {
     assert!(engine.load_older(CHAT).await.unwrap().is_empty());
     assert_eq!(*fake.chat_calls.lock().unwrap(), 0);
 }
+fn hidden_event(minute: u32) -> graph::Message {
+    serde_json::from_value(serde_json::json!({
+        "id": format!("e{minute:04}"), "messageType": "systemEventMessage",
+        "createdDateTime": (base() + Duration::minutes(i64::from(minute))).to_rfc3339(),
+        "body": {"contentType": "html", "content": "<systemEventMessage/>"}
+    }))
+    .unwrap()
+}
+#[tokio::test]
+async fn load_older_walks_past_pages_of_hidden_events() {
+    let fake = Arc::new(Fake::default());
+    let mut all = numbered(3);
+    all.extend((4..=63).map(hidden_event));
+    all.extend((64..=73).map(|index| message(index, i64::from(index), "<p>new</p>")));
+    fake.set_chat_messages(all);
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.chat_calls.lock().unwrap() = 0;
+
+    assert!(engine.load_older(CHAT).await.unwrap().is_empty());
+    assert_eq!(*fake.chat_calls.lock().unwrap(), 5);
+    assert!(engine.store().sync_state(CHAT).unwrap().unwrap().has_more);
+
+    let older = engine.load_older(CHAT).await.unwrap();
+    let ids: Vec<&str> = older
+        .iter()
+        .map(|record| record.message_id.as_str())
+        .collect();
+    assert_eq!(ids, ["m0001", "m0002", "m0003"]);
+    assert!(!engine.store().sync_state(CHAT).unwrap().unwrap().has_more);
+}
+#[tokio::test]
+async fn a_failed_older_page_can_be_retried() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(25));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    *fake.chat_messages_fail.lock().unwrap() = true;
+    assert!(engine.load_older(CHAT).await.is_err());
+    assert!(engine.store().sync_state(CHAT).unwrap().unwrap().has_more);
+
+    *fake.chat_messages_fail.lock().unwrap() = false;
+    let older = engine.load_older(CHAT).await.unwrap();
+    assert_eq!(older.first().unwrap().message_id, "m0006");
+}
 #[tokio::test]
 async fn load_window_ingests_found_messages_oldest_first_and_keeps_cursors() {
     let fake = Arc::new(Fake::default());
