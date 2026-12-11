@@ -38,9 +38,9 @@ const SKELETON_HEIGHT: f32 = 10.;
 const SCHEDULE_MEETING: &str = "Schedule meeting";
 const EMAIL: &str = "Email";
 const COPY_EMAIL: &str = "Copy email";
-/// How long a copied contact row shows its check mark.
 /// Reading order of the first contact row among the card's selectable text.
 const CONTACT_ORDER: u64 = 10;
+/// How long a copied contact row shows its check mark.
 const COPIED_MARK: std::time::Duration = std::time::Duration::from_millis(1500);
 
 pub enum ProfileCardEvent {
@@ -58,8 +58,8 @@ pub struct ProfileCard {
     focus_handle: FocusHandle,
     /// Text selection stays inside the card while it is open.
     selection_scope: TextSelectionScopeId,
-    /// The contact value copied last, shown with a check mark for a moment.
-    copied: Option<String>,
+    /// The contact row copied last, shown with a check mark for a moment.
+    copied: Option<usize>,
     _observation: Subscription,
 }
 
@@ -127,13 +127,28 @@ impl ProfileCard {
         }
     }
 
-    pub fn move_to(&mut self, user_id: String, anchor: Point<Pixels>, cx: &mut Context<Self>) {
+    pub fn move_to(
+        &mut self,
+        user_id: String,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.history.clear();
         self.anchor = anchor;
-        self.show(user_id, false, cx);
+        self.show(user_id, false, window, cx);
     }
 
-    fn show(&mut self, user_id: String, remember: bool, cx: &mut Context<Self>) {
+    fn show(
+        &mut self,
+        user_id: String,
+        remember: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The selection belongs to the person shown; the next person's text reuses its places.
+        gpui_kit::base::TextSelection::clear(window, cx);
+        self.copied = None;
         if remember {
             self.history
                 .push(std::mem::replace(&mut self.user_id, user_id));
@@ -149,9 +164,9 @@ impl ProfileCard {
         cx.notify();
     }
 
-    fn go_back(&mut self, cx: &mut Context<Self>) {
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(previous) = self.history.pop() {
-            self.show(previous, false, cx);
+            self.show(previous, false, window, cx);
         }
     }
 
@@ -461,10 +476,13 @@ impl ProfileCard {
             ContactKind::Office => IconName::MapPin,
         };
         let copyable = !matches!(row.kind, ContactKind::Office);
-        let copied = copyable && self.copied.as_deref() == Some(row.value.as_str());
+        let copied = copyable && self.copied == Some(index);
         let value = row.value.clone();
         h_flex()
-            .id(SharedString::from(format!("profile-contact-{}", row.value)))
+            .id(ElementId::NamedInteger(
+                "profile-contact".into(),
+                index as u64,
+            ))
             .gap(px(8.))
             .px(px(4.))
             .items_center()
@@ -472,10 +490,11 @@ impl ProfileCard {
             .when(copyable, |row| {
                 row.cursor_pointer()
                     .hover(|row| row.bg(theme::popup_hover()))
-                    .on_click(cx.listener(move |card, event: &ClickEvent, _, cx| {
-                        // A drag selects text; only a plain click copies.
-                        if event.click_count() == 1 {
-                            card.copy_contact(value.clone(), cx);
+                    .on_click(cx.listener(move |card, _: &ClickEvent, window, cx| {
+                        // A press and release in the row is a click even after a drag; a drag
+                        // that selected text must not also copy the whole value.
+                        if !gpui_kit::base::TextSelection::has_selection(window, cx) {
+                            card.copy_contact(index, value.clone(), cx);
                         }
                     }))
             })
@@ -498,14 +517,14 @@ impl ProfileCard {
             })
     }
 
-    fn copy_contact(&mut self, value: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-        self.copied = Some(value.clone());
+    fn copy_contact(&mut self, index: usize, value: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(value));
+        self.copied = Some(index);
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_MARK).await;
             let _ = this.update(cx, |card, cx| {
-                if card.copied.as_deref() == Some(value.as_str()) {
+                if card.copied == Some(index) {
                     card.copied = None;
                     cx.notify();
                 }
@@ -553,7 +572,9 @@ impl ProfileCard {
             .children(
                 subtitle.map(|text| div().flex_1().min_w_0().truncate().child(muted_text(text))),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.show(target.clone(), true, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.show(target.clone(), true, window, cx)),
+            )
     }
 
     fn organization_section(&self, profile: &PersonProfile, cx: &mut Context<Self>) -> Div {
@@ -793,7 +814,7 @@ impl Render for ProfileCard {
                 .hover(|button| button.text_color(theme::text()))
                 .child(icon(IconName::ArrowLeft, 14., theme::text_muted()))
                 .child("Back")
-                .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
         });
         let card = v_flex()
             .id("profile-card")

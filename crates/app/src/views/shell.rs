@@ -932,7 +932,7 @@ impl AppShell {
         self.close_lightbox(window, cx);
         if let Some(card) = &self.profile_card {
             card.update(cx, |card, cx| {
-                card.move_to(request.user_id, request.anchor, cx)
+                card.move_to(request.user_id, request.anchor, window, cx)
             });
             return;
         }
