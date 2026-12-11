@@ -28,5 +28,5 @@ Options were: sign out inside the page (Teams' own sign-out or the Microsoft log
 - App settings that live in the cache (theme, zoom, language, chat list options) go with the account. Logs, crash reports, call reports, sounds, call backgrounds, the sign-in browser choice and the Google OAuth client secret (an app setting, not an account) stay.
 - On Windows, WebView2 allows single sign-on with the OS primary account, so on a machine joined to the same tenant the next start may sign in to that account again without asking.
 - A file that stays locked is retried on the next starts; until then the app may still show what is left of the old account.
-- Port 9222 is treated as the app's own browser, as the rest of the browser code already does. A browser there that does not close within 4 seconds is killed, even one the user started with that port.
+- The account's port is the one the rest of the browser code picks (ADR 0030), so a browser of another profile on 9222 is no longer stopped. Where the owner of the port cannot be told, a browser there that does not close within 4 seconds is killed, even one the user started with that port.
 - CalDAV accounts are read by opening each cache, which migrates it first. A cache from a newer app version does not open, and its passwords stay in the keyring, as they do when the keyring does not answer within 5 seconds.

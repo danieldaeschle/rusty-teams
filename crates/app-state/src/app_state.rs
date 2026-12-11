@@ -18,7 +18,7 @@ use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
 use crate::data::{self, Directory, PresenceKind};
 use crate::forward_selection::ForwardSelection;
-use crate::image_view_gallery::ViewerRequest;
+use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
 use crate::message_actions::{ForwardSource, SavedSet};
 use crate::notice::Notice;
@@ -91,7 +91,10 @@ pub enum AppEvent {
     Translation,
     Forward,
     ForwardSelection,
-    ImageViewer,
+    MediaViewer {
+        window: WindowId,
+        video: bool,
+    },
     StatusMessage,
     CalendarEventPeek,
     Settings(crate::settings_section::SettingsSection),
@@ -156,6 +159,8 @@ pub struct AppState {
     pub new_chat_people: Vec<store::MemberRecord>,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
     pub(crate) pictures_in_flight: HashSet<String>,
+    /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
+    pub(crate) outbox_resending: bool,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub live: LiveState,
@@ -212,7 +217,7 @@ pub struct AppState {
     pub forward_request: Option<ForwardSource>,
     pub forward_selection: Option<ForwardSelection>,
     // the window that asked, so the viewer opens there and not behind a call window
-    pub image_viewer_request: Option<(WindowId, ViewerRequest)>,
+    pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub own_email: String,
@@ -230,6 +235,7 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
     pub recording_policy: teams_core::RecordingPolicy,
@@ -360,6 +366,7 @@ impl AppState {
             new_chat: false,
             new_chat_people: Vec::new(),
             pictures_in_flight: HashSet::new(),
+            outbox_resending: false,
             connection: if mode.demo {
                 ConnectionState::Online
             } else {
@@ -413,7 +420,7 @@ impl AppState {
             post_follows: Default::default(),
             forward_request: None,
             forward_selection: None,
-            image_viewer_request: None,
+            media_viewer_request: None,
             own_status: PresenceStatus::default(),
             notifications_paused_until,
             own_email: String::new(),
@@ -429,6 +436,7 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
             recording_policy: teams_core::RecordingPolicy::default(),

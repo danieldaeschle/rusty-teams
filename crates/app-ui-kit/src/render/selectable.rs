@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::blocks::{CODE_PADDING, EMOJI_PLACEHOLDER};
 use super::hooks::{open_link, open_profile_link};
+use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
 
 /// No-break space: it stays on the last word's line (GPUI wraps it as glue), and Google Sans Flex has it,
@@ -350,7 +351,7 @@ impl IntoElement for SelectableRichText {
 
 impl Element for SelectableRichText {
     type RequestLayoutState = Participant;
-    type PrepaintState = (Hitbox, Option<LinkTooltip>);
+    type PrepaintState = (Hitbox, Option<LinkTooltip>, Option<LinkContextMenu>);
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -396,8 +397,11 @@ impl Element for SelectableRichText {
             .with_text_bounds(vec![bounds])
             .with_rendered_element(handle, window, cx);
         handle.register(registration, window, cx);
-        let tooltip = LinkTooltip::prepaint(global_id, !self.links.is_empty(), window);
-        (hitbox, tooltip)
+        let has_links = !self.links.is_empty();
+        let menu = LinkContextMenu::prepaint(global_id, has_links, window, cx);
+        let menu_open = menu.as_ref().is_some_and(LinkContextMenu::is_open);
+        let tooltip = LinkTooltip::prepaint(global_id, has_links && !menu_open, window);
+        (hitbox, tooltip, menu)
     }
 
     fn paint(
@@ -406,7 +410,7 @@ impl Element for SelectableRichText {
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         participant: &mut Self::RequestLayoutState,
-        (hitbox, tooltip): &mut Self::PrepaintState,
+        (hitbox, tooltip, menu): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -490,6 +494,16 @@ impl Element for SelectableRichText {
                 window,
             );
         }
+        let left_pressed = menu.as_ref().map(|menu| menu.left_pressed());
+        if let Some(menu) = menu {
+            let (menu_layout, menu_links) = (layout.clone(), self.links.clone());
+            menu.paint(
+                hitbox,
+                move |position| link_at(&menu_layout, &menu_links, position),
+                window,
+                cx,
+            );
+        }
         if !self.links.is_empty() {
             let (hover_layout, hover_links, hover_hitbox) =
                 (layout.clone(), self.links.clone(), hitbox.clone());
@@ -513,7 +527,13 @@ impl Element for SelectableRichText {
         let links = std::mem::take(&mut self.links);
         let hitbox = hitbox.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if !phase.bubble() || event.button != MouseButton::Left || !hitbox.is_hovered(window) {
+            if !phase.bubble() || event.button != MouseButton::Left {
+                return;
+            }
+            let pressed_here = left_pressed
+                .as_ref()
+                .is_none_or(|pressed| pressed.replace(false));
+            if !pressed_here || !hitbox.is_hovered(window) {
                 return;
             }
             if !TextSelection::selected_text(window, cx).is_empty() {

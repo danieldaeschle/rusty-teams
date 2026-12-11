@@ -172,7 +172,7 @@ mod frames {
     };
     use gpui_kit::Entity;
 
-    use crate::app_state::{AppHandle, AppState, Mode, Selection};
+    use crate::app_state::{AppHandle, AppState, Mode, QuickView, Selection};
     use crate::call::side_panel::{SIDE_PANEL_WIDTH, SIDE_PANELS_MAX_SHARE};
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::channel_files::DownloadSource;
@@ -1292,6 +1292,10 @@ mod frames {
 
     #[gpui_kit::test]
     fn title_search_is_centered_on_the_window(cx: &mut TestAppContext) {
+        // The update button's label sets how much room the search has. Other tests switch the
+        // process-wide language to German, whose label is wider; hold the language on English.
+        let _locale = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         let shell = visual.update(|window, cx| {
@@ -5131,6 +5135,28 @@ mod frames {
             call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
             "Enter on the blocked noise switch closed the microphone menu"
         );
+    }
+    #[gpui_kit::test]
+    fn collapsed_quick_view_shortcut_opens_without_expanding(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_collapsed("quick-views", cx))
+        });
+        collect(&mut visual, None);
+        let shortcut = visual
+            .debug_bounds("quick-view/Saved")
+            .expect("collapsed Quick views header shows the Saved shortcut");
+        visual.simulate_click(shortcut.center(), Default::default());
+        let (open_view, still_collapsed) = visual.update(|_, cx| {
+            (
+                state.read(cx).quick_view,
+                state.read(cx).collapsed.contains("quick-views"),
+            )
+        });
+        assert_eq!(open_view, Some(QuickView::Saved));
+        assert!(still_collapsed, "the shortcut must not expand Quick views");
     }
 }
 

@@ -124,6 +124,64 @@ impl ConversationView {
             composer.focus(window, cx);
         });
     }
+    /// Right-click reply: on the message already quoted it drops the quote and keeps the text, on any other
+    /// message it quotes that one instead. During an edit the composer shows the edit, not a quote, so a
+    /// right-click always ends the edit (the draft from before it comes back) and quotes the message.
+    pub(super) fn toggle_reply(
+        &mut self,
+        message_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let composer = if self.in_feed() {
+            self.reply_composer
+                .clone()
+                .filter(|_| self.reply_root.is_some())
+        } else {
+            Some(self.composer.clone())
+        };
+        let drops_quote = composer.as_ref().is_some_and(|composer| {
+            let composer = composer.read(cx);
+            right_click_drops_quote(
+                composer.reply_target_id(),
+                composer.is_editing(),
+                message_id,
+            )
+        });
+        match composer {
+            Some(composer) if drops_quote => {
+                composer.update(cx, |composer, cx| composer.set_reply(None, cx));
+            }
+            _ => self.begin_reply(message_id, window, cx),
+        }
+    }
+    /// Escape in the chat composer drops the quote and keeps the text, as in Teams. It comes last: the composer's own
+    /// popups, an edit, forward selection and the view's Escape (feed reply box, new post, thread view) take it
+    /// first. While an IME is composing, Escape belongs to the IME (it cancels the candidate) and the quote stays.
+    pub(super) fn drop_reply_on_escape(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.in_feed() {
+            return false;
+        }
+        let composer = self.composer.clone();
+        let quoted = {
+            let composer = composer.read(cx);
+            composer.reply_target_id().is_some()
+                && !composer.is_editing()
+                && composer.has_focus(window, cx)
+        };
+        quoted
+            && composer.update(cx, |composer, cx| {
+                let composing = composer.is_composing(window, cx);
+                if !composing {
+                    composer.set_reply(None, cx);
+                }
+                !composing
+            })
+    }
     pub(super) fn clear_pending(&mut self) {
         self.pending.clear();
         self.pending_outgoing.clear();
@@ -837,5 +895,33 @@ fn edited_subject(stored: Option<String>, edited: Option<&str>) -> Option<String
     match edited {
         Some(subject) => Some(subject.trim().to_owned()).filter(|subject| !subject.is_empty()),
         None => stored,
+    }
+}
+
+/// Whether a right-click on `clicked` drops the composer's quote instead of quoting it: only when that very
+/// message is quoted and no edit is in progress.
+fn right_click_drops_quote(quoted: Option<&str>, editing: bool, clicked: &str) -> bool {
+    !editing && quoted == Some(clicked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::right_click_drops_quote;
+
+    #[test]
+    fn right_click_on_the_quoted_message_drops_the_quote() {
+        assert!(right_click_drops_quote(Some("a"), false, "a"));
+    }
+
+    #[test]
+    fn right_click_on_another_message_or_without_a_quote_quotes_it() {
+        assert!(!right_click_drops_quote(Some("a"), false, "b"));
+        assert!(!right_click_drops_quote(None, false, "a"));
+    }
+
+    #[test]
+    fn right_click_during_an_edit_always_quotes() {
+        assert!(!right_click_drops_quote(Some("a"), true, "a"));
+        assert!(!right_click_drops_quote(None, true, "a"));
     }
 }

@@ -13,6 +13,7 @@ use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
+    on_right_click,
 };
 use super::profile_card::opens_profile;
 use super::reaction_pills::{PILL_HEIGHT, reaction_pills};
@@ -283,6 +284,7 @@ fn message_block(
         agent_run,
         reaction_proposal,
         open_context,
+        right_press,
         context_menu,
         ..
     } = actions;
@@ -373,18 +375,7 @@ fn message_block(
         .when_some(hovered, |block, hovered| {
             block.on_hover(move |is_hovered, _, cx| hovered(*is_hovered, cx))
         })
-        .map(|block| match (open_context, reply) {
-            (Some(open_context), _) => {
-                block.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                    cx.stop_propagation();
-                    open_context(event.position, cx)
-                })
-            }
-            (None, Some(reply)) => {
-                block.on_mouse_down(MouseButton::Right, move |_, _, cx| reply(cx))
-            }
-            (None, None) => block,
-        })
+        .map(|block| on_right_click(block, &row.key, right_press, open_context, reply))
         .children(context_menu)
         .child(layout)
         .when_some(menu, |block, menu| {
