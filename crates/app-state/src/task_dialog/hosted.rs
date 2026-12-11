@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use gpui_kit::*;
 use serde_json::json;
@@ -11,18 +11,12 @@ use crate::app_state::{AppHandle, AppState};
 use crate::backend::Engine;
 use crate::{notify, runtime, theme};
 
-static HOST: OnceLock<Arc<WebViewTransport>> = OnceLock::new();
-
-pub fn install_host(transport: Arc<WebViewTransport>) {
-    let _ = HOST.set(transport);
-}
-
 pub fn open(dialog: UrlDialog, engine: Option<Arc<Engine>>, cx: &mut App) {
-    let Some(host) = HOST.get().cloned() else {
+    let state = cx.global::<AppHandle>().0.clone();
+    let Some(host) = state.read(cx).task_dialog_host.clone() else {
         app_base::open_link::open_url(cx, &dialog.fallback_url);
         return;
     };
-    let state = cx.global::<AppHandle>().0.clone();
     let owner = cx
         .active_window()
         .and_then(|window| {

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use store::account::Account;
 
 pub const CONTEXT_FILE: &str = "account-context.json";
 /// One-shot flag written by «switch account». Without it the Work browser profile from the
@@ -41,6 +42,13 @@ fn has_work_profile(profile_root: &Path, account: Option<&str>) -> bool {
     work_profile_markers(profile_root, account)
         .iter()
         .any(|marker| marker.is_dir())
+}
+
+/// The account's local data folder, where its context and the OS SSO marker live.
+fn data_dir(account: &Account) -> Option<PathBuf> {
+    account
+        .dirs()
+        .map(|directories| directories.data_local_dir().to_path_buf())
 }
 
 fn skip_profile_detection_marker(context_path: &Path) -> PathBuf {
@@ -110,8 +118,8 @@ pub struct AccountContext {
 }
 
 impl AccountContext {
-    pub fn path() -> Option<PathBuf> {
-        crate::support::local_data_dir().map(|root| root.join(CONTEXT_FILE))
+    pub fn path(account: &Account) -> Option<PathBuf> {
+        data_dir(account).map(|root| root.join(CONTEXT_FILE))
     }
 
     pub fn load(path: &Path) -> AccountContext {
@@ -147,52 +155,53 @@ impl AccountContext {
 
 /// Persist context after login claims are known (consumer tenant → Personal).
 pub fn adopt_from_tenant_id(
+    account: &Account,
     tenant_id: &str,
     account_key: impl Into<String>,
 ) -> Option<AccountContext> {
     let context = TeamsContext::from_tenant_id(tenant_id)?;
-    let account = AccountContext {
+    let adopted = AccountContext {
         context,
         account_key: account_key.into(),
     };
-    if let Some(path) = AccountContext::path() {
-        let _ = account.save(&path);
+    if let Some(path) = AccountContext::path(account) {
+        let _ = adopted.save(&path);
     }
-    Some(account)
+    Some(adopted)
 }
 
 /// Force the next cold start onto the personal path (consumer token refused on work).
-pub fn adopt_personal(account_key: impl Into<String>) -> AccountContext {
-    let account = AccountContext {
+pub fn adopt_personal(account: &Account, account_key: impl Into<String>) -> AccountContext {
+    let adopted = AccountContext {
         context: TeamsContext::Personal,
         account_key: account_key.into(),
     };
-    if let Some(path) = AccountContext::path() {
-        let _ = account.save(&path);
+    if let Some(path) = AccountContext::path(account) {
+        let _ = adopted.save(&path);
     }
-    account
+    adopted
 }
 
 /// Force the next cold start onto the work path (explicit "switch account" choice, or a
 /// `GetUserRealm.srf` answer that is not a consumer domain).
-pub fn adopt_work(account_key: impl Into<String>) -> AccountContext {
-    let account = AccountContext {
+pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountContext {
+    let adopted = AccountContext {
         context: TeamsContext::Work,
         account_key: account_key.into(),
     };
-    if let Some(path) = AccountContext::path() {
-        let _ = account.save(&path);
+    if let Some(path) = AccountContext::path(account) {
+        let _ = adopted.save(&path);
     }
-    account
+    adopted
 }
 
 /// Deletes the persisted context, so the next cold start asks for an email again
 /// ("switch account", ADR 0031).
-pub fn clear() {
-    if let Some(path) = AccountContext::path() {
+pub fn clear(account: &Account) {
+    if let Some(path) = AccountContext::path(account) {
         let _ = std::fs::remove_file(path);
     }
-    clear_os_sso_refused();
+    clear_os_sso_refused(account);
 }
 
 /// Left in the data folder when the work WebView2 sign-in was refused a consumer token
@@ -226,28 +235,28 @@ fn clear_os_sso_refused_in(root: &Path) {
     let _ = std::fs::remove_file(root.join(OS_SSO_REFUSED_FILE));
 }
 
-pub fn os_sso_refused() -> bool {
-    crate::support::local_data_dir().is_some_and(|root| os_sso_refused_in(&root))
+pub fn os_sso_refused(account: &Account) -> bool {
+    data_dir(account).is_some_and(|root| os_sso_refused_in(&root))
 }
 
 /// The stale work profile was already dropped for this marker.
-pub fn os_sso_profile_dropped() -> bool {
-    crate::support::local_data_dir().is_some_and(|root| os_sso_profile_dropped_in(&root))
+pub fn os_sso_profile_dropped(account: &Account) -> bool {
+    data_dir(account).is_some_and(|root| os_sso_profile_dropped_in(&root))
 }
 
 /// Returns false when the marker cannot be written: the caller must not retry forever.
-pub fn mark_os_sso_refused() -> bool {
-    crate::support::local_data_dir().is_some_and(|root| mark_os_sso_refused_in(&root))
+pub fn mark_os_sso_refused(account: &Account) -> bool {
+    data_dir(account).is_some_and(|root| mark_os_sso_refused_in(&root))
 }
 
-pub fn mark_os_sso_profile_dropped() {
-    if let Some(root) = crate::support::local_data_dir() {
+pub fn mark_os_sso_profile_dropped(account: &Account) {
+    if let Some(root) = data_dir(account) {
         mark_os_sso_profile_dropped_in(&root);
     }
 }
 
-pub fn clear_os_sso_refused() {
-    if let Some(root) = crate::support::local_data_dir() {
+pub fn clear_os_sso_refused(account: &Account) {
+    if let Some(root) = data_dir(account) {
         clear_os_sso_refused_in(&root);
     }
 }
@@ -255,8 +264,8 @@ pub fn clear_os_sso_refused() {
 /// Clears the context and suppresses profile detection until a new context is saved. The flag
 /// is written before the context is removed, so a failed write cannot leave the old
 /// auto-adoption path active.
-pub fn clear_and_skip_profile_detection() {
-    if let Some(path) = AccountContext::path() {
+pub fn clear_and_skip_profile_detection(account: &Account) {
+    if let Some(path) = AccountContext::path(account) {
         clear_and_skip_profile_detection_in(&path);
     }
 }
@@ -291,17 +300,13 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
 /// for it silently, so
 /// existing installs keep working without being asked for an email. `None` only when neither is
 /// present, so the caller shows the email prompt.
-pub fn load_or_detect_existing() -> Option<AccountContext> {
-    let context_path = AccountContext::path()?;
+pub fn load_or_detect_existing(account: &Account) -> Option<AccountContext> {
+    let context_path = AccountContext::path(account)?;
     #[cfg(windows)]
-    let profile_root = crate::support::local_data_dir();
+    let profile_root = data_dir(account);
     #[cfg(not(windows))]
     let profile_root = directories::BaseDirs::new().map(|dirs| dirs.data_dir().to_path_buf());
-    load_or_detect_existing_in(
-        &context_path,
-        profile_root.as_deref(),
-        store::account::process().name(),
-    )
+    load_or_detect_existing_in(&context_path, profile_root.as_deref(), account.name())
 }
 
 /// Cold start when the app does not open its own browser (`--endpoint`, ADR 0031).
@@ -309,8 +314,8 @@ pub fn load_or_detect_existing() -> Option<AccountContext> {
 /// There is no managed profile to migrate from, so a missing `account-context.json` assumes the
 /// work path instead of asking for an email that an upgrade cannot answer. A persisted choice
 /// still wins, and nothing is written.
-pub fn load_or_assume_work_for_external_endpoint() -> AccountContext {
-    match AccountContext::path() {
+pub fn load_or_assume_work_for_external_endpoint(account: &Account) -> AccountContext {
+    match AccountContext::path(account) {
         Some(path) => load_or_assume_work_in(&path),
         None => AccountContext::default(),
     }

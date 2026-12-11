@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -148,6 +147,12 @@ pub struct AppState {
     pub account: Account,
     /// The session's managed sign-in browser on Linux and macOS.
     pub browser: Option<Arc<dyn BrowserControl>>,
+    /// The session's WebView2 sign-in host, which also hosts task module dialogs.
+    #[cfg(windows)]
+    pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    /// One relaunch per session: the sync and realtime loops can both ask for one before
+    /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
+    relaunching: bool,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
@@ -363,6 +368,9 @@ impl AppState {
         let mut state = AppState {
             account: Account::default(),
             browser: None,
+            #[cfg(windows)]
+            task_dialog_host: None,
+            relaunching: false,
             store,
             engine: None,
             personal_session: None,
@@ -1681,7 +1689,7 @@ impl AppState {
                 self.connection = connection;
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
-                    app_base::account_context::clear_os_sso_refused();
+                    app_base::account_context::clear_os_sso_refused(&self.account);
                 }
                 // Kept until the org list can name the org.
                 if self.connection == ConnectionState::Online
@@ -1914,23 +1922,19 @@ impl AppState {
     ) {
         match realm {
             session::RealmKind::Personal => {
-                app_base::account_context::adopt_personal(email.to_owned());
+                app_base::account_context::adopt_personal(&self.account, email.to_owned());
             }
             session::RealmKind::Work | session::RealmKind::Unknown => {
-                app_base::account_context::adopt_work(email.to_owned());
+                app_base::account_context::adopt_work(&self.account, email.to_owned());
             }
         }
         self.relaunch_process(cx, "cold start email");
     }
 }
 
-/// One relaunch per process: the sync and realtime loops can both ask for one before
-/// `cx.quit()` runs, and two children would race for the same WebView2 profile.
-static ACCOUNT_RELAUNCH: AtomicBool = AtomicBool::new(false);
-
 impl AppState {
-    fn relaunch_once(&self, cx: &mut Context<Self>, reason: &'static str) {
-        if ACCOUNT_RELAUNCH.swap(true, Ordering::SeqCst) {
+    fn relaunch_once(&mut self, cx: &mut Context<Self>, reason: &'static str) {
+        if std::mem::replace(&mut self.relaunching, true) {
             return;
         }
         self.relaunch_process(cx, reason);
@@ -1940,7 +1944,7 @@ impl AppState {
     /// onto the email prompt (ADR 0031), the same cold start a fresh install gets.
     pub fn switch_account(&mut self, cx: &mut Context<Self>) {
         app_base::diagnostics::record("connection: switching account, back to the email prompt");
-        app_base::account_context::clear_and_skip_profile_detection();
+        app_base::account_context::clear_and_skip_profile_detection(&self.account);
         self.relaunch_process(cx, "switch account");
     }
 

@@ -159,7 +159,11 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
 
 fn data_path(name: &str) -> PathBuf {
-    store::account::process()
+    account_data_path(store::account::process(), name)
+}
+
+fn account_data_path(account: &store::account::Account, name: &str) -> PathBuf {
+    account
         .dirs()
         .map(|directories| directories.data_local_dir().join(name))
         .unwrap_or_else(|| PathBuf::from(name))
@@ -168,8 +172,8 @@ fn data_path(name: &str) -> PathBuf {
 /// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused
 /// consumer token. The previous process may hold it a moment longer, hence the retries.
 #[cfg(windows)]
-fn drop_work_profile() {
-    let folder = data_path(WEBVIEW_FOLDER);
+fn drop_work_profile(account: &store::account::Account) {
+    let folder = account_data_path(account, WEBVIEW_FOLDER);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while folder.exists() && std::time::Instant::now() < deadline {
         if std::fs::remove_dir_all(&folder).is_ok() {
@@ -181,14 +185,16 @@ fn drop_work_profile() {
         app_base::diagnostics::record("os sso: the work profile could not be removed");
     } else {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
-        app_base::account_context::mark_os_sso_profile_dropped();
+        app_base::account_context::mark_os_sso_profile_dropped(account);
     }
 }
 
 fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
-    #[cfg(windows)] account: &app_base::account_context::AccountContext,
+    #[cfg(windows)] account: &store::account::Account,
+    #[cfg(windows)] account_context: &app_base::account_context::AccountContext,
+    #[cfg(windows)] task_dialog_host: &mut Option<Arc<webview::WebViewTransport>>,
     #[cfg(windows)] sign_in_title: String,
     #[cfg(windows)] os_sso: bool,
     #[cfg(not(windows))] store: &Arc<Store>,
@@ -198,13 +204,13 @@ fn transport(
 ) -> Arc<dyn session::Transport> {
     #[cfg(windows)]
     if endpoint.is_none() {
-        let webview_folder = match account.context {
+        let webview_folder = match account_context.context {
             app_base::account_context::TeamsContext::Work => WEBVIEW_FOLDER,
             app_base::account_context::TeamsContext::Personal => "WebView2-personal",
         };
         let user_data_folder = match database.and_then(std::path::Path::parent) {
             Some(directory) => directory.join(webview_folder),
-            None => data_path(webview_folder),
+            None => account_data_path(account, webview_folder),
         };
         inline_video::configure(user_data_folder.clone(), os_sso);
         let transport = webview::start(webview::HostConfig {
@@ -212,12 +218,12 @@ fn transport(
             os_sso,
             window_title: sign_in_title,
             log: |line| app_base::diagnostics::record(line),
-            apps: match account.context {
+            apps: match account_context.context {
                 app_base::account_context::TeamsContext::Work => &session::App::ALL,
                 app_base::account_context::TeamsContext::Personal => &session::App::PERSONAL,
             },
         });
-        task_dialog::install_host(transport.clone());
+        *task_dialog_host = Some(transport.clone());
         return transport;
     }
     #[cfg(not(windows))]
@@ -348,6 +354,7 @@ fn main() {
     // Cold start (ADR 0031): if there is neither a persisted account context nor an existing
     // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
     // for an email before opening any browser/backend.
+    let session_account = store::account::process().clone();
     let mut needs_email_prompt = false;
     let account = if arguments.demo {
         app_base::account_context::AccountContext {
@@ -359,14 +366,14 @@ fn main() {
             account_key: String::new(),
         }
     } else if arguments.personal {
-        app_base::account_context::adopt_personal("")
+        app_base::account_context::adopt_personal(&session_account, "")
     } else if arguments.endpoint.is_some() {
         // `--endpoint` drives a browser the app does not manage, so there is no profile of
         // ours to migrate from: assume work rather than ask for an email an upgrade cannot
         // answer (ADR 0031).
-        app_base::account_context::load_or_assume_work_for_external_endpoint()
+        app_base::account_context::load_or_assume_work_for_external_endpoint(&session_account)
     } else {
-        match app_base::account_context::load_or_detect_existing() {
+        match app_base::account_context::load_or_detect_existing(&session_account) {
             Some(account) => account,
             None => {
                 needs_email_prompt = true;
@@ -381,16 +388,16 @@ fn main() {
     #[cfg(windows)]
     let os_sso = arguments.demo
         || account.context == app_base::account_context::TeamsContext::Personal
-        || !app_base::account_context::os_sso_refused();
+        || !app_base::account_context::os_sso_refused(&session_account);
     #[cfg(windows)]
     if !arguments.demo
         && arguments.database.is_none()
         && arguments.endpoint.is_none()
         && !os_sso
         && account.context == app_base::account_context::TeamsContext::Work
-        && !app_base::account_context::os_sso_profile_dropped()
+        && !app_base::account_context::os_sso_profile_dropped(&session_account)
     {
-        drop_work_profile();
+        drop_work_profile(&session_account);
     }
     let mode = Mode {
         demo: arguments.demo,
@@ -414,7 +421,7 @@ fn main() {
         ) {
         app_base::orgs::Orgs::default()
     } else {
-        app_base::orgs::Orgs::path()
+        app_base::orgs::Orgs::path(&session_account)
             .map(|path| app_base::orgs::Orgs::load(&path))
             .unwrap_or_default()
     };
@@ -432,7 +439,7 @@ fn main() {
                 app_base::account_context::TeamsContext::Personal => account.database_file_name(),
                 app_base::account_context::TeamsContext::Work => orgs.database_file(),
             };
-            data_path(&file)
+            account_data_path(&session_account, &file)
         });
         open_store(&path)
     };
@@ -474,18 +481,23 @@ fn main() {
                 .collect(),
         };
         linux_browser::BrowserHost::new(
-            store::account::process().clone(),
+            session_account.clone(),
             account.context,
             ui_events.clone(),
             stale_guest_logins,
         )
     });
+    #[cfg(windows)]
+    let mut task_dialog_host = None;
+    let presence = presence_link::Unregister::default();
     let receiver = backend_runs.then(|| {
         #[cfg(windows)]
         let transport = transport(
             arguments.endpoint.as_deref(),
             arguments.database.as_deref(),
+            &session_account,
             &account,
+            &mut task_dialog_host,
             sign_in_title.clone(),
             os_sso,
         );
@@ -499,7 +511,7 @@ fn main() {
         let activity = user_activity::track(user_input.clone());
         let guest_tenant = orgs.active_guest().map(|org| org.id.clone());
         let mut backend_events = backend::start_with_context(
-            store::account::process().clone(),
+            session_account.clone(),
             store.clone(),
             transport,
             !arguments.read_only && mode.capabilities().work_presence,
@@ -507,6 +519,7 @@ fn main() {
             guest_tenant,
             arguments.refused_org.clone(),
             account.context,
+            presence.clone(),
         );
         app_base::runtime::handle().spawn(async move {
             while let Some(event) = backend_events.recv().await {
@@ -589,7 +602,11 @@ fn main() {
             let state = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
                 state.start_on_channels = arguments.channels_tab;
-                state.account = store::account::process().clone();
+                state.account = session_account;
+                #[cfg(windows)]
+                {
+                    state.task_dialog_host = task_dialog_host;
+                }
                 state.orgs = orgs;
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
@@ -705,7 +722,7 @@ fn main() {
             })
             .detach();
         });
-    presence_link::unregister_on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
+    presence.on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
     #[cfg(target_os = "linux")]
     if let Some(browser) = browser_on_exit {
         browser.stop();

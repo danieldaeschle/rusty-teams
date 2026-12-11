@@ -28,8 +28,10 @@ pub struct Orgs {
 }
 
 impl Orgs {
-    pub fn path() -> Option<PathBuf> {
-        crate::support::local_data_dir().map(|root| root.join(ORGS_FILE))
+    pub fn path(account: &store::account::Account) -> Option<PathBuf> {
+        account
+            .dirs()
+            .map(|directories| directories.data_local_dir().join(ORGS_FILE))
     }
 
     /// A missing or unreadable file is the home tenant with no known orgs.

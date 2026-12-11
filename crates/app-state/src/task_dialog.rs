@@ -10,9 +10,6 @@ pub mod hosted;
 #[cfg(windows)]
 use app_base::task_dialog::sdk;
 
-#[cfg(windows)]
-pub use hosted::install_host;
-
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct UrlDialog {
