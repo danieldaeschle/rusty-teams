@@ -90,6 +90,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         without_last_message: chat.last_message_preview.is_none(),
         picture_url: chat.picture_url.clone(),
         picture_known: chat.picture_known,
+        read_from_server: true,
     }
 }
 

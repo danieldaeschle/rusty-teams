@@ -132,6 +132,7 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
+    pub(crate) confirmed_reads: Mutex<crate::confirmed_reads::ConfirmedReads>,
     pub(crate) images_in_flight: Mutex<HashSet<String>>,
     pub(crate) image_files: Option<ImageFileCache>,
     pub(crate) directory_cache: Mutex<DirectoryCache>,
@@ -175,6 +176,7 @@ impl<R: Remote> SyncEngine<R> {
             presence_subscribing: tokio::sync::Mutex::new(()),
             avatars_in_flight: Mutex::new(HashSet::new()),
             set_pictures: Mutex::new(HashMap::new()),
+            confirmed_reads: Mutex::default(),
             images_in_flight: Mutex::new(HashSet::new()),
             image_files: None,
             directory_cache: Mutex::new(DirectoryCache::new()),
