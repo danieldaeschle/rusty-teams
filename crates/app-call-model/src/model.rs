@@ -1261,10 +1261,13 @@ impl CallModel {
             .collect()
     }
 
+    /// The latest thumbnail of a screen or window. Matched by id and kind, not title, so an open
+    /// share menu still finds it after the window's title changed.
     pub fn share_thumbnail(&self, source: &ShareSource) -> Option<Arc<gpui_kit::RenderImage>> {
         self.share_thumbnails
             .iter()
-            .find(|(known, _)| known == source)
+            .rev()
+            .find(|(known, _)| known.id == source.id && known.kind == source.kind)
             .map(|(_, image)| image.clone())
     }
 

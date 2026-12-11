@@ -866,6 +866,9 @@ pub(super) async fn on_command(
         Some(CallCommand::RefreshShareSources) => {
             refresh_share_sources(control.updates(), options.video, true)
         }
+        Some(CallCommand::ListShareSources) => {
+            refresh_share_sources(control.updates(), options.video, false)
+        }
         Some(CallCommand::SetHand(true)) => match s
             .remote
             .signaling
