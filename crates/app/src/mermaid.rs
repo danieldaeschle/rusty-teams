@@ -277,7 +277,8 @@ fn interpret(code: Option<i32>, stdout: Vec<u8>, stderr: Vec<u8>) -> Result<Stri
             .filter(|svg| !svg.is_empty() && svg.len() as u64 <= MAX_SVG)
             .ok_or(DiagramError::Failed),
         Some(REFUSED_CODE) => Err(DiagramError::Refused(
-            String::from_utf8_lossy(&stderr).trim().to_owned(),
+            // The message can echo a whole source line; keep the row short.
+            String::from_utf8_lossy(&stderr).trim().chars().take(200).collect(),
         )),
         _ => Err(DiagramError::Failed),
     }

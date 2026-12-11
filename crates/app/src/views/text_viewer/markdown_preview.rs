@@ -86,7 +86,7 @@ fn too_large(block: &Block) -> bool {
 }
 
 impl PreviewInput {
-    /// The pictures that stand alone as a block; one inside a table, list or quote is not drawn.
+    /// The pictures that stand alone as a block, all of them; one inside a table, list or quote is not drawn.
     fn picture_urls(&self) -> Vec<String> {
         let mut urls = Vec::new();
         for part in markdown_preview(&self.text, &|src| self.source.image_url(src)) {
@@ -101,7 +101,6 @@ impl PreviewInput {
                 }
             }
         }
-        urls.truncate(MAX_PICTURES);
         urls
     }
 
@@ -109,8 +108,10 @@ impl PreviewInput {
     fn items(&self, pictures: &HashMap<String, Picture>) -> Vec<Item> {
         let mut items = Vec::new();
         let mut diagrams = 0;
+        // Pictures past the limit were not fetched; they stay as image blocks to show a notice.
+        let skipped: Vec<_> = self.picture_urls().into_iter().skip(MAX_PICTURES).collect();
         let parts = markdown_preview(&self.text, &|src| match self.source.image_url(src) {
-            Some(url) => pictures.contains_key(&url).then_some(url),
+            Some(url) => (pictures.contains_key(&url) || skipped.contains(&url)).then_some(url),
             None => Some(BLOCKED_URL.to_owned()),
         });
         for part in parts {
@@ -121,9 +122,10 @@ impl PreviewInput {
                             Block::Image { url } if url == BLOCKED_URL => {
                                 items.push(Item::ExternalImage)
                             }
-                            Block::Image { url } => {
-                                items.extend(pictures.get(&url).cloned().map(Item::Picture))
-                            }
+                            Block::Image { url } => items.push(match pictures.get(&url) {
+                                Some(picture) => Item::Picture(picture.clone()),
+                                None => Item::OverLimit,
+                            }),
                             block if too_large(&block) => items.push(Item::TooLarge),
                             block => items.push(Item::Block(block)),
                         }
@@ -131,13 +133,13 @@ impl PreviewInput {
                 }
                 PreviewPart::Mermaid(source) => {
                     diagrams += 1;
-                    items.push(Item::Diagram(
-                        if diagrams > MAX_DIAGRAMS || self.cancel.load(Ordering::Relaxed) {
-                            Err(DiagramError::Failed)
-                        } else {
-                            mermaid::render(&source, self.dark)
-                        },
-                    ));
+                    items.push(if diagrams > MAX_DIAGRAMS {
+                        Item::OverLimit
+                    } else if self.cancel.load(Ordering::Relaxed) {
+                        Item::Diagram(Err(DiagramError::Failed))
+                    } else {
+                        Item::Diagram(mermaid::render(&source, self.dark))
+                    });
                 }
             }
         }
@@ -204,6 +206,8 @@ enum Item {
     TooLarge,
     /// A remote picture, which Teams blocks.
     ExternalImage,
+    /// A picture past `MAX_PICTURES` or a diagram past `MAX_DIAGRAMS`.
+    OverLimit,
 }
 
 enum Content {
@@ -268,6 +272,9 @@ impl MarkdownPreview {
             if let Some(abort) = self.abort.take() {
                 abort.abort();
             }
+            // The old render may still be laying out diagrams for the old theme.
+            self.cancel();
+            self.cancel = Arc::default();
             let input = PreviewInput {
                 text: file_text(),
                 source: self.source.clone(),
@@ -285,7 +292,7 @@ impl MarkdownPreview {
         let wanted = input.clone();
         let (fetched, abort) = runtime::spawn_abortable(async move {
             let mut pictures = HashMap::new();
-            for url in wanted.picture_urls() {
+            for url in wanted.picture_urls().into_iter().take(MAX_PICTURES) {
                 let bytes = wanted.source.fetch(&url).await;
                 if let Some(picture) = bytes.as_deref().and_then(decode_picture) {
                     pictures.insert(url, picture);
@@ -432,6 +439,7 @@ fn preview_row(item: &Item, index: usize, available: f32, cx: &App) -> AnyElemen
         ),
         Item::TooLarge => notice(tr("text_viewer.block_too_large"), None),
         Item::ExternalImage => notice(tr("text_viewer.external_image_blocked"), None),
+        Item::OverLimit => notice(tr("text_viewer.over_limit"), None),
     };
     div()
         .w_full()
@@ -448,8 +456,8 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::{
-        DiagramError, Item, MAX_BLOCK_ROWS, MAX_PICTURES, PICTURE_MAX_SIDE, PreviewInput, Source,
-        decode_picture,
+        DiagramError, Item, MAX_BLOCK_ROWS, MAX_DIAGRAMS, MAX_PICTURES, PICTURE_MAX_SIDE,
+        PreviewInput, Source, decode_picture,
     };
 
     fn png(width: u32, height: u32) -> Vec<u8> {
@@ -485,11 +493,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_pictures_are_listed() {
-        let text = (0..MAX_PICTURES + 5)
+    fn pictures_and_diagrams_past_the_limit_become_a_notice() {
+        let text = (0..MAX_PICTURES + 1)
             .map(|n| format!("![a](p{n}.png)\n\n"))
             .collect::<String>();
-        assert_eq!(input(text).picture_urls().len(), MAX_PICTURES);
+        let items = input(text).items(&Default::default());
+        // The pictures within the limit were not fetched, so they stand as alt text; only the last is over.
+        assert!(matches!(items[0], Item::Block(_)));
+        assert!(matches!(items[1..], [Item::OverLimit]));
+
+        let text = "```mermaid\nflowchart LR\n  A-->B\n```\n".repeat(MAX_DIAGRAMS + 1);
+        let input = input(text);
+        input.cancel.store(true, Ordering::Relaxed);
+        let items = input.items(&Default::default());
+        assert!(matches!(items[MAX_DIAGRAMS - 1], Item::Diagram(Err(_))));
+        assert!(matches!(items[MAX_DIAGRAMS], Item::OverLimit));
     }
 
     #[test]

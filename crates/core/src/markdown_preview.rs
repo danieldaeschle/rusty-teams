@@ -9,9 +9,10 @@ use crate::markdown::escape_html;
 use crate::spans::{Span, html_to_spans};
 
 static IMG_TAG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)<img[\s/][^>]*>").expect("valid"));
+    LazyLock::new(|| Regex::new(r"(?i)<im(?:g|age)[\s/][^>]*>").expect("valid"));
 static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(src|alt)=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#).expect("valid")
+    // The leading boundary keeps `data-src=` from matching as `src=`.
+    Regex::new(r#"(?i)[\s/](src|alt)=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#).expect("valid")
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,6 +267,24 @@ mod tests {
                 "{html}"
             );
         }
+    }
+
+    #[test]
+    fn data_attributes_are_not_taken_for_src_or_alt() {
+        assert_eq!(
+            rewrite_images(
+                r#"<img data-src="no.png" src="x.png" data-alt="no" alt="a">"#,
+                &|src| Some(format!("h/{src}"))
+            ),
+            r#"<img src="h/x.png" alt="a">"#
+        );
+    }
+
+    #[test]
+    fn an_image_tag_is_checked_like_img() {
+        // The HTML parser reads `<image>` as `<img>`.
+        let parts = markdown_preview(r#"<image src="https://t/x.png" alt="a">"#, &|_| None);
+        assert!(!format!("{parts:?}").contains("Image"), "{parts:?}");
     }
 
     #[test]
