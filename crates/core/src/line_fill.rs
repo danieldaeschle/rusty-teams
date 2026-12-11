@@ -119,8 +119,10 @@ impl<R: Remote> SyncEngine<R> {
             .remote
             .chat_messages(chat_id, None, self.config.page_size)
             .await?;
+        // An empty page is not stored as "known empty": it may be a passing error or history the
+        // account cannot see, and a stored empty line would hide the real line until a newer message
+        // is listed. The line stays unknown (and asked), so the row shows nothing until the chat opens.
         if page.items.is_empty() {
-            self.store.mark_chat_line_empty(chat_id)?;
             return Ok(true);
         }
         let records: Vec<_> = page

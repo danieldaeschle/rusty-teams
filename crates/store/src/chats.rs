@@ -271,18 +271,6 @@ impl Store {
         Ok(changed > 0)
     }
 
-    /// The newest messages have no line: the line is known to be empty from the chat time on, so a
-    /// later message fills it and it is not looked up again. Returns whether the row changed.
-    pub fn mark_chat_line_empty(&self, chat_id: &str) -> Result<bool> {
-        let connection = self.lock()?;
-        let changed = connection.execute(
-            "UPDATE chats SET preview_at = last_message_at
-             WHERE id = ?1 AND preview_at IS NULL AND last_message_preview IS NULL AND NOT last_message_deleted",
-            [chat_id],
-        )?;
-        Ok(changed > 0)
-    }
-
     pub fn touch_chat_time(&self, chat_id: &str, at: DateTime<Utc>) -> Result<bool> {
         let connection = self.lock()?;
         let changed = connection.execute(

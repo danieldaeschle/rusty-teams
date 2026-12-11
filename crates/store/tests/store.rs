@@ -882,7 +882,7 @@ fn a_listed_line_that_cannot_be_read_keeps_a_known_line_of_the_same_message() {
 }
 
 #[test]
-fn unknown_lines_are_listed_newest_first_until_known_or_marked_empty() {
+fn unknown_lines_are_listed_newest_first_until_known_or_listed_empty() {
     let store = Store::open_in_memory().unwrap();
     let unknown = |id: &str, minute: u32| {
         let mut record = chat(id, id, Some(at(minute)));
@@ -903,9 +903,10 @@ fn unknown_lines_are_listed_newest_first_until_known_or_marked_empty() {
         vec![("newer".to_owned(), at(6)), ("older".to_owned(), at(3))]
     );
 
-    assert!(store.mark_chat_line_empty("newer").unwrap());
-    assert!(!store.mark_chat_line_empty("newer").unwrap());
-    assert!(!store.mark_chat_line_empty("known").unwrap());
+    // The listing names a message known to have no line (its line time set, no text).
+    let mut empty = chat("newer", "newer", Some(at(6)));
+    empty.preview_at = Some(at(6));
+    store.upsert_chats(&[empty]).unwrap();
     let newer = store.chat("newer").unwrap().unwrap();
     assert_eq!(newer.preview_at, Some(at(6)));
     assert_eq!(newer.last_message_preview, None);
