@@ -17,6 +17,8 @@ use teams_core::{
 pub(crate) const ME: &str = "user-me";
 pub(crate) const CHAT: &str = "19:chat@thread.v2";
 pub(crate) const CHANNEL: &str = "19:channel@thread.tacv2";
+/// The fake's older-page link of a chat: the messages that arrived before the time after it.
+pub(crate) const CHAT_LINK_PREFIX: &str = "chat-before:";
 pub(crate) fn base() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 10, 6, 8, 0, 0).unwrap()
 }
@@ -86,6 +88,12 @@ pub(crate) struct Fake {
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
     pub(crate) chat_messages_fail: Mutex<bool>,
+    /// An older-page link the service answers once with HTTP 404, as for an expired link.
+    pub(crate) expired_chat_link: Mutex<Option<String>>,
+    /// The older-page link of every chat page read, `None` for the newest page.
+    pub(crate) chat_links: Mutex<Vec<Option<String>>>,
+    /// Chat pages answered in turn before the pages cut from `chat_messages`.
+    pub(crate) chat_pages: Mutex<std::collections::VecDeque<RemotePage>>,
     pub(crate) channel_link_repeats: Mutex<bool>,
     pub(crate) chat_page_calls: Mutex<usize>,
     pub(crate) team_calls: Mutex<usize>,
@@ -146,6 +154,7 @@ pub(crate) fn page_of(items: Vec<Message>, next_link: Option<String>) -> Result<
     Ok(RemotePage {
         items,
         next_link,
+        older_unfollowed: false,
         oldest_at: None,
     })
 }
@@ -304,9 +313,13 @@ impl Remote for Handle {
     async fn chat_messages(
         &self,
         _chat_id: &str,
-        before: Option<DateTime<Utc>>,
+        older_link: Option<&str>,
         top: usize,
     ) -> Result<RemotePage> {
+        self.chat_links
+            .lock()
+            .unwrap()
+            .push(older_link.map(str::to_owned));
         let calls = {
             let mut calls = self.chat_calls.lock().unwrap();
             *calls += 1;
@@ -324,6 +337,29 @@ impl Remote for Handle {
         if *self.chat_messages_fail.lock().unwrap() {
             return Err(Error::Unsupported("forced failure"));
         }
+        {
+            let mut expired = self.expired_chat_link.lock().unwrap();
+            if older_link.is_some() && expired.as_deref() == older_link {
+                *expired = None;
+                return Err(Error::Graph(graph::Error::Session(session::Error::api(
+                    404,
+                    "https://chatsvc.invalid/messages",
+                    json!({"errorCode": 404}),
+                ))));
+            }
+        }
+        if let Some(page) = self.chat_pages.lock().unwrap().pop_front() {
+            return Ok(page);
+        }
+        // Canned pages above may carry any link; the generated ones carry a time.
+        let before = older_link.map(|link| {
+            let time = link
+                .strip_prefix(CHAT_LINK_PREFIX)
+                .expect("a chat page link");
+            DateTime::parse_from_rfc3339(time)
+                .unwrap()
+                .with_timezone(&Utc)
+        });
         let mut matching: Vec<Message> = self
             .chat_messages
             .lock()
@@ -337,10 +373,12 @@ impl Remote for Handle {
         matching.sort_by_key(|message| std::cmp::Reverse(message.created_date_time));
         let has_more = matching.len() > top;
         matching.truncate(top);
-        page_of(
-            matching,
-            has_more.then(|| "https://graph.microsoft.com/v1.0/next".to_owned()),
-        )
+        let next_link = matching
+            .last()
+            .and_then(|oldest| oldest.created_date_time)
+            .filter(|_| has_more)
+            .map(|oldest| format!("{CHAT_LINK_PREFIX}{}", oldest.to_rfc3339()));
+        page_of(matching, next_link)
     }
 
     async fn chat_message_window(

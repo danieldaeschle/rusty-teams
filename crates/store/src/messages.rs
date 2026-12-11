@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, Row, params, params_from_iter};
@@ -14,9 +14,26 @@ const MESSAGE_COLUMNS: &str = "conversation_id, message_id, reply_to_id, sender_
 
 impl Store {
     pub fn upsert_messages(&self, messages: &[MessageRecord]) -> Result<()> {
+        self.upsert_with(messages, false).map(|_| ())
+    }
+
+    /// Like [`Store::upsert_messages`] for an older page of a list ordered by last change: a row
+    /// stored with a later edit, or deleted since, is newer than the copy on the older page and is
+    /// kept. Returns the ids of the rows kept. The stored rows are read in the write transaction,
+    /// so the comparison cannot miss a write made in between.
+    pub fn upsert_older_messages(&self, messages: &[MessageRecord]) -> Result<HashSet<String>> {
+        self.upsert_with(messages, true)
+    }
+
+    fn upsert_with(&self, messages: &[MessageRecord], keep_newer: bool) -> Result<HashSet<String>> {
+        let mut kept = HashSet::new();
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
         {
+            let mut stored_version = transaction.prepare_cached(
+                "SELECT deleted, edited_at FROM messages
+                 WHERE conversation_id = ?1 AND message_id = ?2",
+            )?;
             let mut upsert = transaction.prepare_cached(&format!(
                 "INSERT INTO messages ({MESSAGE_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
@@ -34,6 +51,20 @@ impl Store {
                         THEN messages.links_json ELSE excluded.links_json END"
             ))?;
             for message in messages {
+                if keep_newer {
+                    let stored: Option<(bool, Option<i64>)> = stored_version
+                        .query_row(
+                            params![message.conversation_id, message.message_id],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .optional()?;
+                    if stored
+                        .is_some_and(|(deleted, edited_at)| newer_than(deleted, edited_at, message))
+                    {
+                        kept.insert(message.message_id.clone());
+                        continue;
+                    }
+                }
                 upsert.execute(params![
                     message.conversation_id,
                     message.message_id,
@@ -56,7 +87,8 @@ impl Store {
                 index_message(&transaction, message)?;
             }
         }
-        Ok(transaction.commit()?)
+        transaction.commit()?;
+        Ok(kept)
     }
 
     pub fn clear_message_subject(&self, conversation_id: &str, message_id: &str) -> Result<()> {
@@ -91,6 +123,29 @@ impl Store {
             params![conversation_id, user_id],
             |row| row.get(0),
         )?)
+    }
+
+    /// How many recording events of the conversation are cached, when the newest arrived, and
+    /// the total size of their event data: it changes when a recording event arrives, and when
+    /// Teams updates one in place (a recording that finishes moves from `initial` to `success`).
+    pub fn recording_events(
+        &self,
+        conversation_id: &str,
+    ) -> Result<(u64, Option<DateTime<Utc>>, u64)> {
+        let connection = self.read()?;
+        let (count, newest, size): (i64, Option<i64>, Option<i64>) = connection.query_row(
+            "SELECT COUNT(*), MAX(created_at), SUM(length(call_event_json)) FROM messages
+             WHERE conversation_id = ?1 AND call_event_json IS NOT NULL
+               AND json_valid(call_event_json)
+               AND json_extract(call_event_json, '$.recording') IS NOT NULL",
+            params![conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        Ok((
+            count.unsigned_abs(),
+            newest.map(from_millis),
+            size.unwrap_or_default().unsigned_abs(),
+        ))
     }
 
     /// The call events of the conversation that name `user_id`, over the whole cached history.
@@ -480,6 +535,13 @@ impl Store {
         )?;
         Ok(count as usize)
     }
+}
+
+/// Whether the stored row (`deleted`, `edited_at` in milliseconds) is a later version than
+/// `listed`: edited later, or deleted while `listed` is not. Without a version column, changes that
+/// touch neither (reactions) cannot be ordered.
+fn newer_than(deleted: bool, edited_at: Option<i64>, listed: &MessageRecord) -> bool {
+    (deleted && !listed.deleted) || edited_at > optional_to_millis(listed.edited_at)
 }
 
 fn message_from_row(row: &Row<'_>) -> rusqlite::Result<MessageRecord> {

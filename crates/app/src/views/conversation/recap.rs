@@ -40,8 +40,51 @@ pub(super) fn search_input(
     cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER))
 }
 
+/// What a meeting chat's cached recording events looked like when its occurrences were listed
+/// (see [`store::Store::recording_events`]).
+type RecordingsKey = (u64, Option<DateTime<Utc>>, u64);
+
+/// Meeting chats whose listing is kept; the one listed longest ago goes first.
+const MAX_LISTED_CHATS: usize = 32;
+
+/// Values kept per conversation id, at most [`MAX_LISTED_CHATS`]: storing one more drops the entry
+/// stored longest ago.
+struct Listed<V> {
+    entries: std::collections::VecDeque<(String, V)>,
+}
+
+impl<V> Default for Listed<V> {
+    fn default() -> Self {
+        Listed {
+            entries: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+impl<V> Listed<V> {
+    fn get(&self, conversation_id: &str) -> Option<&V> {
+        self.entries
+            .iter()
+            .find(|(id, _)| id == conversation_id)
+            .map(|(_, value)| value)
+    }
+
+    fn insert(&mut self, conversation_id: String, value: V) {
+        self.entries.retain(|(id, _)| *id != conversation_id);
+        if self.entries.len() >= MAX_LISTED_CHATS {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((conversation_id, value));
+    }
+}
+
 pub(super) struct RecapState {
     listing: Load<Vec<Occurrence>>,
+    /// The walk listing the occurrences; aborted when the view moves on.
+    listing_task: Option<tokio::task::AbortHandle>,
+    /// Occurrences listed this session per meeting chat, kept until a recording event arrives
+    /// (the last [`MAX_LISTED_CHATS`] chats listed).
+    listed: Listed<(RecordingsKey, Vec<Occurrence>)>,
     selected: usize,
     details: Load<RecordingDetails>,
     transcript: Load<Vec<TranscriptTurn>>,
@@ -56,6 +99,8 @@ impl Default for RecapState {
     fn default() -> Self {
         RecapState {
             listing: Load::Loading,
+            listing_task: None,
+            listed: Listed::default(),
             selected: 0,
             details: Load::Loading,
             transcript: Load::Loading,
@@ -113,9 +158,16 @@ impl ConversationView {
         }
     }
 
+    /// Listing the occurrences walks the chat's message pages (up to 40 of 200), so it runs at
+    /// most once per meeting chat and session until a recording event arrives, and stops when the
+    /// view moves to another conversation.
     pub(super) fn reset_recap(&mut self, cx: &mut Context<Self>) {
+        if let Some(task) = self.recap.listing_task.take() {
+            task.abort();
+        }
         self.recap = RecapState {
             generation: self.recap.generation + 1,
+            listed: std::mem::take(&mut self.recap.listed),
             ..RecapState::default()
         };
         if !self.is_meeting_chat(cx) {
@@ -146,12 +198,27 @@ impl ConversationView {
             return;
         };
         self.recap.expiry_days = expiry_days(&cached_expiry(state, &conversation_id), Utc::now());
+        let recordings = state.store.recording_events(&conversation_id).ok();
+        if let Some((_, occurrences)) = self
+            .recap
+            .listed
+            .get(&conversation_id)
+            .filter(|(listed_with, _)| recordings.as_ref() == Some(listed_with))
+        {
+            self.recap.listing = Load::Ready(occurrences.clone());
+            if self.pane == ChannelPane::Recap {
+                self.select_occurrence(0, cx);
+            }
+            return;
+        }
         let generation = self.recap.generation;
-        let receiver = runtime::spawn(async move {
+        let walked_id = conversation_id.clone();
+        let (receiver, task) = runtime::spawn_abortable(async move {
             Recap::new(engine.remote().session())
-                .occurrences(&conversation_id)
+                .occurrences(&walked_id)
                 .await
         });
+        self.recap.listing_task = Some(task);
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(occurrences)) => Ok(occurrences),
@@ -162,8 +229,14 @@ impl ConversationView {
                 if generation != this.recap.generation {
                     return;
                 }
+                this.recap.listing_task = None;
                 this.recap.listing = match outcome {
                     Ok(occurrences) => {
+                        if let Some(recordings) = recordings {
+                            this.recap
+                                .listed
+                                .insert(conversation_id, (recordings, occurrences.clone()));
+                        }
                         this.load_expiry(&occurrences, cx);
                         Load::Ready(occurrences)
                     }
@@ -722,4 +795,27 @@ fn expiry_days(
         .iter()
         .map(|(message_id, expires_at)| (message_id.clone(), days_until_expiry(*expires_at, now)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Listed, MAX_LISTED_CHATS};
+
+    #[test]
+    fn the_listing_cache_keeps_the_chats_listed_last() {
+        let mut listed = Listed::default();
+        for index in 0..=MAX_LISTED_CHATS {
+            listed.insert(format!("chat-{index}"), index);
+        }
+        assert_eq!(listed.entries.len(), MAX_LISTED_CHATS);
+        assert_eq!(listed.get("chat-0"), None);
+        assert_eq!(listed.get("chat-1"), Some(&1));
+
+        // Listing a chat again makes it the newest entry, so it outlives the ones listed before.
+        listed.insert("chat-1".to_owned(), 100);
+        listed.insert("another".to_owned(), 0);
+        assert_eq!(listed.entries.len(), MAX_LISTED_CHATS);
+        assert_eq!(listed.get("chat-1"), Some(&100));
+        assert_eq!(listed.get("chat-2"), None);
+    }
 }
