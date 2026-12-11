@@ -165,7 +165,9 @@ impl Root {
 
     /// Marks a window that draws its whole surface itself, such as a toast or an overlay:
     /// plugins leave out the window frame (client-side border, shadow inset) around it, so the
-    /// content keeps the window's full size.
+    /// content keeps the window's full size. No client inset is set for such a window, so
+    /// gpui-component's `window_paddings` falls back to the shadow size: a Dialog or Sheet opened
+    /// inside one would sit 20 px off on Linux with client-side decorations.
     pub fn frameless(mut self) -> Self {
         self.frameless = true;
         self
