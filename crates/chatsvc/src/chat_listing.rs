@@ -124,11 +124,18 @@ impl<T: MessageTransport> ChatListing<T> {
     }
 
     /// The older page behind `link`, a [`MessagePage::older_link`] of the same conversation.
+    /// A link this listing no longer follows, or a page without a message list, is
+    /// [`Error::StaleLink`]: asking again cannot help.
     pub async fn messages_at(&self, conversation_id: &str, link: &str) -> Result<MessagePage> {
-        let url = self.older_page_url(conversation_id, link).ok_or_else(|| {
-            Error::UnexpectedAnswer("older page link outside the conversation".into())
-        })?;
-        self.message_page(conversation_id, &url).await
+        let url = self
+            .older_page_url(conversation_id, link)
+            .ok_or_else(|| Error::StaleLink("not a link of this conversation".into()))?;
+        self.message_page(conversation_id, &url)
+            .await
+            .map_err(|error| match error {
+                Error::UnexpectedAnswer(answer) => Error::StaleLink(answer),
+                other => other,
+            })
     }
 
     async fn message_page(&self, conversation_id: &str, url: &str) -> Result<MessagePage> {
@@ -180,10 +187,14 @@ impl<T: MessageTransport> ChatListing<T> {
             self.conversations_url(),
             encode(conversation_id)
         );
-        if let Some(query) = query {
-            url.push('?');
-            url.push_str(&query);
-        }
+        // Older pages come in the same message shape as the newest one.
+        let query = match query {
+            Some(query) if has_view(&query) => query,
+            Some(query) if !query.is_empty() => format!("{query}&{VIEW}"),
+            _ => VIEW.to_owned(),
+        };
+        url.push('?');
+        url.push_str(&query);
         Some(url)
     }
 
@@ -265,6 +276,13 @@ fn older_page_query(
         return Err(shape());
     }
     Ok(parsed.query().map(str::to_owned))
+}
+
+/// `query` names a `view` already.
+fn has_view(query: &str) -> bool {
+    query
+        .split('&')
+        .any(|pair| pair.split('=').next() == Some("view"))
 }
 
 /// The path of `link` as written, between the authority and the query or fragment.
@@ -387,9 +405,10 @@ mod tests {
         assert_eq!(newest.messages.len(), 2);
         assert_eq!(newest.covered_from_ms, Some(2000));
         let link = newest.older_link.unwrap();
+        // The service's query as sent, with the newest page's message shape added.
         assert_eq!(
             link,
-            format!("{NOTES_LIST}?startTime=1&syncState=abc&pageSize=50")
+            format!("{NOTES_LIST}?startTime=1&syncState=abc&pageSize=50&{VIEW}")
         );
 
         let older = listing.messages_at("48:notes", &link).await.unwrap();
@@ -414,7 +433,7 @@ mod tests {
         assert_eq!(
             page.older_link.as_deref(),
             Some(
-                "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/conversations/19%3Aabc%40thread.v2/messages?startTime=1&syncState=xyz"
+                "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/conversations/19%3Aabc%40thread.v2/messages?startTime=1&syncState=xyz&view=msnp24Equivalent"
             )
         );
     }
@@ -453,7 +472,10 @@ mod tests {
             // Not followed is not the end: older messages exist, the link is just not ours.
             assert!(page.older_unfollowed, "{link}");
             assert!(
-                listing.messages_at("48:notes", link).await.is_err(),
+                matches!(
+                    listing.messages_at("48:notes", link).await,
+                    Err(Error::StaleLink(_))
+                ),
                 "{link}"
             );
             assert_eq!(transport.requests.lock().unwrap().len(), 1, "{link}");
@@ -473,13 +495,13 @@ mod tests {
         assert!(!end.older_unfollowed);
         let empty = listing.messages("48:notes", 50).await.unwrap();
         assert!(empty.messages.is_empty());
-        assert_eq!(empty.older_link, Some(link));
+        assert_eq!(empty.older_link, Some(format!("{link}&{VIEW}")));
         assert_eq!(empty.covered_from_ms, None);
     }
 
     #[tokio::test]
     async fn links_on_any_chat_service_host_or_region_are_followed_through_the_listing_url() {
-        let expected = format!("{NOTES_LIST}?startTime=1&syncState=s");
+        let expected = format!("{NOTES_LIST}?startTime=1&syncState=s&{VIEW}");
         let accepted = [
             "https://teams.microsoft.com/api/chatsvc/amer/v1/users/ME/conversations/48%3Anotes/messages?startTime=1&syncState=s",
             "https://TEAMS.Cloud.Microsoft:443/api/chatsvc/apac/v1/users/ME/conversations/48%3anotes/messages?startTime=1&syncState=s",
@@ -536,5 +558,35 @@ mod tests {
             [("1000", Some("edited")), ("4000", None), ("3000", None)]
         );
         assert_eq!(page.covered_from_ms, Some(3000));
+    }
+
+    #[tokio::test]
+    async fn an_older_link_keeps_its_view_and_gets_one_when_it_has_none() {
+        let with_view = format!("{NOTES_LIST}?view=supportsMessageProperties&syncState=v");
+        let transport = canned(vec![
+            json!({"messages": [{"id": "2000"}], "_metadata": {"backwardLink": with_view.clone()}}),
+            json!({"messages": [{"id": "2000"}], "_metadata": {"backwardLink": NOTES_LIST}}),
+        ]);
+        let listing = ChatListing::with_transport(&transport, "emea");
+        let page = listing.messages("48:notes", 50).await.unwrap();
+        assert_eq!(page.older_link, Some(with_view));
+        let page = listing.messages("48:notes", 50).await.unwrap();
+        assert_eq!(page.older_link, Some(format!("{NOTES_LIST}?{VIEW}")));
+    }
+
+    #[tokio::test]
+    async fn an_older_page_without_a_message_list_is_a_stale_link() {
+        let link = format!("{NOTES_LIST}?syncState=gone&{VIEW}");
+        let transport = canned(vec![json!({"errorCode": 0}), json!({"errorCode": 0})]);
+        let listing = ChatListing::with_transport(&transport, "emea");
+        assert!(matches!(
+            listing.messages_at("48:notes", &link).await,
+            Err(Error::StaleLink(_))
+        ));
+        // The newest page without a list stays an unexpected answer.
+        assert!(matches!(
+            listing.messages("48:notes", 50).await,
+            Err(Error::UnexpectedAnswer(_))
+        ));
     }
 }

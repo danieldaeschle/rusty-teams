@@ -156,6 +156,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// link stored when the load ended: a link back to one is a cycle, also when it spans several
     /// scrolls. Dropped on progress, and not used once another sync changed the stored link.
     older_links_read: Mutex<HashMap<String, (Option<String>, HashSet<String>)>>,
+    /// Chats whose stored older-page link was dropped as stale since a page last yielded a
+    /// message: a link refused again is an error, not another drop and walk from the newest page.
+    older_links_dropped: Mutex<HashSet<String>>,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -200,6 +203,7 @@ impl<R: Remote> SyncEngine<R> {
             locally_hidden_lock: Mutex::new(()),
             bot_partners: Mutex::default(),
             older_links_read: Mutex::default(),
+            older_links_dropped: Mutex::default(),
         }
     }
 
@@ -310,6 +314,12 @@ impl<R: Remote> SyncEngine<R> {
             .load_older_rounds(conversation_id, &conversation, &mut seen_links)
             .await;
         let progressed = result.as_ref().is_ok_and(|records| !records.is_empty());
+        if progressed {
+            self.older_links_dropped
+                .lock()
+                .unwrap()
+                .remove(conversation_id);
+        }
         if !progressed
             && !seen_links.is_empty()
             && let Ok(left_at) = cursor(self)
@@ -504,14 +514,19 @@ impl<R: Remote> SyncEngine<R> {
         let mut link: Option<String> = None;
         let mut seen_links = HashSet::new();
         let mut unfollowed = false;
+        // Two boundaries: `oldest_fetched` is the display cutoff, in arrival time (an old message
+        // edited since is listed on a newer page and must stay in view); `covered_fetched` is
+        // where the pages' coverage ends, in last-change time, for the catch-up and the walk.
         let mut oldest_fetched: Option<DateTime<Utc>> = None;
+        let mut covered_fetched: Option<DateTime<Utc>> = None;
         let mut reached_known = false;
+        let mut cycled = false;
         for _ in 0..self.config.max_catch_up_pages.max(1) {
             let page = self
                 .remote
                 .chat_messages(conversation_id, link.as_deref(), self.config.page_size)
                 .await?;
-            let page_oldest = oldest_created(&page);
+            let page_covered = covered_from(&page);
             // The list is ordered by last change: an edited message can show up on two pages, the
             // newer page has its newer version.
             collected.extend(
@@ -520,32 +535,45 @@ impl<R: Remote> SyncEngine<R> {
                     .filter_map(|message| message_record(conversation_id, message))
                     .filter(|record| collected_ids.insert(record.message_id.clone())),
             );
-            oldest_fetched = [oldest_fetched, page_oldest].into_iter().flatten().min();
+            oldest_fetched = [oldest_fetched, oldest_arrival(&page.items, page.oldest_at)]
+                .into_iter()
+                .flatten()
+                .min();
+            covered_fetched = [covered_fetched, page_covered].into_iter().flatten().min();
             // A link back to a page read in this catch-up would be asked for again and again.
             unfollowed = page.older_unfollowed;
-            link = page
+            let ends = page.next_link.is_none() && !unfollowed;
+            cycled = page
                 .next_link
-                .filter(|next| seen_links.insert(next.clone()));
+                .as_ref()
+                .is_some_and(|next| !seen_links.insert(next.clone()));
+            link = page.next_link.filter(|_| !cycled);
             let Some(known) = previous.newest_seen else {
                 break;
             };
-            reached_known =
-                (link.is_none() && !unfollowed) || page_oldest.is_none_or(|oldest| oldest <= known);
+            // An empty page has no boundary: unknown, so the catch-up follows its link. A cycle
+            // ends the walk without reaching the known messages: the gap stays open.
+            reached_known = ends || page_covered.is_some_and(|covered| covered <= known);
             if reached_known || link.is_none() {
                 break;
             }
         }
-        // A link this client does not follow is not the end of the history.
-        let has_next = link.is_some() || unfollowed;
+        // A link this client does not follow is not the end of the history, nor is a cycle: with
+        // no link stored, the next older load walks from the newest page.
+        let has_next = link.is_some() || unfollowed || cycled;
         let newest_fetched = collected.iter().map(|record| record.created_at).max();
         let state = match previous.newest_seen {
             Some(known) if reached_known => SyncState {
                 newest_seen: Some(known.max(newest_fetched.unwrap_or(known))),
+                // An old message edited since arrives on the newest page: keep it in view.
+                oldest_loaded: previous
+                    .oldest_loaded
+                    .map(|loaded| oldest_fetched.map_or(loaded, |fetched| loaded.min(fetched))),
                 ..previous
             },
             known => SyncState {
                 newest_seen: [known, newest_fetched].into_iter().flatten().max(),
-                oldest_loaded: oldest_fetched,
+                oldest_loaded: oldest_fetched.or(previous.oldest_loaded),
                 has_more: has_next,
                 older_cursor: link,
                 delta_link: None,
@@ -554,8 +582,8 @@ impl<R: Remote> SyncEngine<R> {
         let mut collected = collected;
         self.apply_chat_emotions(conversation_id, &mut collected)
             .await;
-        let covered_from = oldest_fetched.filter(|_| has_next);
-        collected.extend(self.meeting_activities(conversation_id, covered_from).await);
+        let covered = covered_fetched.filter(|_| has_next);
+        collected.extend(self.meeting_activities(conversation_id, covered).await);
         let delta = self.ingest(conversation_id, collected)?;
         self.store.set_sync_state(conversation_id, &state)?;
         Ok(delta)
@@ -573,7 +601,17 @@ impl<R: Remote> SyncEngine<R> {
             .await
         {
             Ok(found) => found,
-            Err(error) if state.older_cursor.is_some() && is_stale_link(&error) => {
+            // One drop until a page yields a message: a service that refuses every link would
+            // otherwise cost a walk from the newest page on every round of every scroll.
+            Err(error)
+                if state.older_cursor.is_some()
+                    && is_stale_link(&error)
+                    && self
+                        .older_links_dropped
+                        .lock()
+                        .unwrap()
+                        .insert(conversation_id.to_owned()) =>
+            {
                 self.drop_older_link(conversation_id, &state, &error)?;
                 seen_links.clear();
                 return Ok(Vec::new());
@@ -583,7 +621,7 @@ impl<R: Remote> SyncEngine<R> {
         if let Some(link) = &state.older_cursor {
             seen_links.insert(link.clone());
         }
-        let page_oldest = oldest_created(&page);
+        let page_covered = covered_from(&page);
         // A link back to a page read in this load would be asked for again and again.
         let next_link = page
             .next_link
@@ -607,9 +645,12 @@ impl<R: Remote> SyncEngine<R> {
             .collect();
         self.apply_chat_emotions(conversation_id, &mut records)
             .await;
-        let covered_from = page_oldest.filter(|_| has_more);
+        // The display cutoff moves back to the oldest arrival read: an old message edited since
+        // (listed on a newer page) is stored and stays in view.
+        let oldest_read = oldest_arrival(walked.iter().chain(&page.items), page.oldest_at);
+        let covered = page_covered.filter(|_| has_more);
         records.extend(
-            self.meeting_activities(conversation_id, covered_from)
+            self.meeting_activities(conversation_id, covered)
                 .await
                 .into_iter()
                 .filter(|record| {
@@ -627,7 +668,7 @@ impl<R: Remote> SyncEngine<R> {
             self.store.set_sync_state(
                 conversation_id,
                 &SyncState {
-                    oldest_loaded: [page_oldest, state.oldest_loaded]
+                    oldest_loaded: [oldest_read, state.oldest_loaded]
                         .into_iter()
                         .flatten()
                         .min(),
@@ -638,20 +679,16 @@ impl<R: Remote> SyncEngine<R> {
             )?;
         }
         // The view already shows every stored message (it reads the cache before asking for a
-        // page): return only what this load added, at or before the boundary (two messages can
-        // share a time). Pages walked from the newest, rows kept as newer and rows a catch-up
-        // stored before are not new to it.
+        // page): return only what this load added. Pages walked from the newest, rows kept as
+        // newer and rows a catch-up stored before are not new to it. An added row can be newer
+        // than the boundary: an old message edited since pulled the boundary back past the
+        // messages between, which the older pages now fill in.
         let added: HashSet<&str> = delta
             .added
             .iter()
             .map(|record| record.message_id.as_str())
             .collect();
-        records.retain(|record| {
-            added.contains(record.message_id.as_str())
-                && state
-                    .oldest_loaded
-                    .is_none_or(|oldest| record.created_at <= oldest)
-        });
+        records.retain(|record| added.contains(record.message_id.as_str()));
         Ok(sorted(records))
     }
 
@@ -707,7 +744,7 @@ impl<R: Remote> SyncEngine<R> {
             .chat_messages(conversation_id, None, self.config.page_size)
             .await?;
         for _ in 1..MAX_RESUME_PAGES {
-            let reaches_back = oldest_created(&page)
+            let reaches_back = covered_from(&page)
                 .is_some_and(|oldest| state.oldest_loaded.is_none_or(|known| oldest < known));
             let Some(link) = page
                 .next_link
@@ -853,11 +890,12 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
-/// A client error (4xx) for an older-page link: the service no longer answers it, so asking again
-/// cannot help. Not sign-in (401), throttling (429) or a timeout (408), nor a network failure.
+/// The service no longer answers an older-page link, so asking again cannot help: a link this
+/// client no longer follows, a page without messages, or 400, 404 or 410. Not other client errors
+/// (a 403 can pass, and must not throw a good link away), nor a network failure.
 fn is_stale_link(error: &Error) -> bool {
-    error_status(error)
-        .is_some_and(|status| (400..500).contains(&status) && !matches!(status, 401 | 408 | 429))
+    matches!(error, Error::StaleOlderLink)
+        || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }
 
 fn error_status(error: &Error) -> Option<u16> {
@@ -867,15 +905,29 @@ fn error_status(error: &Error) -> Option<u16> {
     }
 }
 
-/// Where the page's coverage ends: the page's own boundary when it has one (a chat page lists by
-/// last change, so an edited old message must not pull it back), else its oldest item.
-fn oldest_created(page: &RemotePage) -> Option<DateTime<Utc>> {
+/// Where the page's coverage ends, the paging boundary: the page's own boundary when it has one
+/// (a chat page lists by last change, so an edited old message must not pull it back), else its
+/// oldest item. Every message that arrived at or after it is in this page or a newer one.
+fn covered_from(page: &RemotePage) -> Option<DateTime<Utc>> {
     page.oldest_at.or_else(|| {
         page.items
             .iter()
             .filter_map(|message| message.created_date_time)
             .min()
     })
+}
+
+/// The display cutoff a page extends to, in arrival time: its oldest arrival, an old message
+/// edited since included, and at most its coverage boundary (`oldest_at`).
+fn oldest_arrival<'a>(
+    items: impl IntoIterator<Item = &'a Message>,
+    oldest_at: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    items
+        .into_iter()
+        .filter_map(|message| message.created_date_time)
+        .chain(oldest_at)
+        .min()
 }
 
 pub(crate) fn thread_records(channel_id: &str, threads: &[Message]) -> Vec<MessageRecord> {

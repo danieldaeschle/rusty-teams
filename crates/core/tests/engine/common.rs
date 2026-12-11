@@ -90,6 +90,9 @@ pub(crate) struct Fake {
     pub(crate) chat_messages_fail: Mutex<bool>,
     /// An older-page link the service answers once with HTTP 404, as for an expired link.
     pub(crate) expired_chat_link: Mutex<Option<String>>,
+    /// Every older-page link is refused: with this HTTP status, or with 0 as a link the client
+    /// no longer follows (`Error::StaleOlderLink`).
+    pub(crate) refused_chat_links: Mutex<Option<u16>>,
     /// The older-page link of every chat page read, `None` for the newest page.
     pub(crate) chat_links: Mutex<Vec<Option<String>>>,
     /// Chat pages answered in turn before the pages cut from `chat_messages`.
@@ -336,6 +339,18 @@ impl Remote for Handle {
         drop(lagging);
         if *self.chat_messages_fail.lock().unwrap() {
             return Err(Error::Unsupported("forced failure"));
+        }
+        if older_link.is_some()
+            && let Some(status) = *self.refused_chat_links.lock().unwrap()
+        {
+            return Err(match status {
+                0 => Error::StaleOlderLink,
+                status => Error::Graph(graph::Error::Session(session::Error::api(
+                    status,
+                    "https://chatsvc.invalid/messages",
+                    json!({"errorCode": status}),
+                ))),
+            });
         }
         {
             let mut expired = self.expired_chat_link.lock().unwrap();
