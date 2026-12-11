@@ -782,6 +782,11 @@ pub(super) fn camera_switch_failed(
     }
 }
 
+pub(super) fn stop_unanswered_share(local_video: &mut LocalVideo) {
+    local_video.stop_share();
+    local_video.forget_unnegotiated_share_line();
+}
+
 pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control: &CallControl) {
     match change {
         Change::Camera(true) => {
@@ -790,8 +795,7 @@ pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control:
         }
         Change::Camera(false) => control.send(CallUpdate::Camera(false)),
         Change::Share(true) => {
-            local_video.stop_share();
-            local_video.forget_unnegotiated_share_line();
+            stop_unanswered_share(local_video);
             clear_share(control);
             control.send(CallUpdate::Notice(notice_with_detail(
                 SHARING_START_NOTICE,

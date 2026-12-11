@@ -506,7 +506,7 @@ pub(super) async fn on_callback(
                             Change::Share(true)
                                 if !answer.from_mixer && !s.local_video.share_sending() =>
                             {
-                                s.local_video.stop_share();
+                                stop_unanswered_share(&mut s.local_video);
                                 sync_software_audio(
                                     &s.factory,
                                     options,
@@ -571,6 +571,7 @@ pub(super) async fn on_callback(
                     }
                     Err(error) => {
                         timeline.record("same-peer answer rejected", error.to_string());
+                        rollback_offer(&s.current.peer).await;
                         undo_change(pending.change, &mut s.local_video, control);
                     }
                 }
