@@ -98,6 +98,7 @@ pub use crate::Disableable;
 pub use element_ext::*;
 pub use global_state::GlobalState;
 pub use gpui_base::Root;
+pub use root::set_overlay_text_selection_scope;
 pub use gpui_base::animation;
 #[doc(hidden)]
 pub(crate) use gpui_base::resize_handle;

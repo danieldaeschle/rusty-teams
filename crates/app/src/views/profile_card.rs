@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use gpui_kit::assets::IconName;
-use gpui_kit::base::GlobalState;
+use gpui_kit::base::{ElementExt as _, SelectableText, TextSelectionScopeId};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -38,6 +38,10 @@ const SKELETON_HEIGHT: f32 = 10.;
 const SCHEDULE_MEETING: &str = "Schedule meeting";
 const EMAIL: &str = "Email";
 const COPY_EMAIL: &str = "Copy email";
+/// How long a copied contact row shows its check mark.
+/// Reading order of the first contact row among the card's selectable text.
+const CONTACT_ORDER: u64 = 10;
+const COPIED_MARK: std::time::Duration = std::time::Duration::from_millis(1500);
 
 pub enum ProfileCardEvent {
     Close,
@@ -52,6 +56,10 @@ pub struct ProfileCard {
     organization_open: bool,
     reports_open: bool,
     focus_handle: FocusHandle,
+    /// Text selection stays inside the card while it is open.
+    selection_scope: TextSelectionScopeId,
+    /// The contact value copied last, shown with a check mark for a moment.
+    copied: Option<String>,
     _observation: Subscription,
 }
 
@@ -102,6 +110,8 @@ impl ProfileCard {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let observation = cx.observe(&app, |_, _, cx| cx.notify());
+        let selection_scope = TextSelectionScopeId::new();
+        gpui_kit::component::set_overlay_text_selection_scope(Some(selection_scope), window, cx);
         ProfileCard {
             app,
             user_id,
@@ -111,6 +121,8 @@ impl ProfileCard {
             organization_open: true,
             reports_open: false,
             focus_handle,
+            selection_scope,
+            copied: None,
             _observation: observation,
         }
     }
@@ -149,6 +161,14 @@ impl ProfileCard {
         }
     }
 
+    /// Card text the user can select and copy. Each run is its own participant (runs sharing
+    /// a handle overwrite each other's registration); `order` is its place in reading order, so
+    /// a drag runs across lines.
+    fn text(&self, id: &str, order: u64, text: impl Into<SharedString>) -> SelectableText {
+        SelectableText::new(ElementId::Name(format!("profile-text-{id}").into()), text)
+            .document_order(order)
+    }
+
     fn display_name(&self, profile: Option<&PersonProfile>, cx: &App) -> String {
         profile
             .and_then(|profile| profile.display_name.clone())
@@ -184,12 +204,15 @@ impl ProfileCard {
         let details = v_flex()
             .gap(px(1.))
             .children(profile.into_iter().flat_map(|profile| {
-                [&profile.job_title, &profile.department]
-                    .into_iter()
-                    .flatten()
-                    .filter(|text| !text.trim().is_empty())
-                    .map(|text| muted_line(text.clone()))
-                    .collect::<Vec<_>>()
+                [
+                    ("job", 4, &profile.job_title),
+                    ("department", 5, &profile.department),
+                ]
+                .into_iter()
+                .filter_map(|(id, order, text)| Some((id, order, text.as_ref()?)))
+                .filter(|(_, _, text)| !text.trim().is_empty())
+                .map(|(id, order, text)| muted_line(self.text(id, order, text.clone())))
+                .collect::<Vec<_>>()
             }));
         let work_location = profile
             .and_then(|profile| profile.work_location)
@@ -202,7 +225,11 @@ impl ProfileCard {
                     .gap(px(5.))
                     .items_center()
                     .child(icon(glyph, 13., theme::text_muted()))
-                    .child(muted_line(work_location_label(location).to_owned()))
+                    .child(muted_line(self.text(
+                        "location",
+                        3,
+                        work_location_label(location),
+                    )))
             });
         let loading = profile.is_none() && !failed;
         h_flex().gap(px(12.)).items_center().child(photo).child(
@@ -216,10 +243,10 @@ impl ProfileCard {
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
-                        .child(name),
+                        .child(self.text("name", 1, name)),
                 )
                 .when(!subline.is_empty(), |column| {
-                    column.child(muted_line(subline))
+                    column.child(muted_line(self.text("status", 2, subline)))
                 })
                 .children(work_location)
                 .child(details)
@@ -248,7 +275,7 @@ impl ProfileCard {
                 div()
                     .line_clamp(STATUS_LINES)
                     .text_ellipsis()
-                    .child(status.text.clone()),
+                    .child(self.text("note", 6, status.text.clone())),
             )
             .tooltip(move |window, cx| Tooltip::new(full_text.clone()).build(window, cx))
             .into_any_element()
@@ -416,8 +443,75 @@ impl ProfileCard {
             .gap(px(6.))
             .child(self.section_header("profile-contact-header", "Contact", open, cx))
             .when(open, |section| {
-                section.children(rows.into_iter().map(contact_row))
+                section.children(
+                    rows.into_iter()
+                        .enumerate()
+                        .map(|(index, row)| self.contact_row(index, row, cx)),
+                )
             })
+    }
+
+    /// A contact detail; a click on an email or phone number copies it, as Teams does, with a
+    /// check mark on the row for a moment.
+    fn contact_row(&self, index: usize, row: ContactRow, cx: &mut Context<Self>) -> Stateful<Div> {
+        let glyph = match row.kind {
+            ContactKind::Email => IconName::Mail,
+            ContactKind::WorkPhone => IconName::Phone,
+            ContactKind::MobilePhone => IconName::Smartphone,
+            ContactKind::Office => IconName::MapPin,
+        };
+        let copyable = !matches!(row.kind, ContactKind::Office);
+        let copied = copyable && self.copied.as_deref() == Some(row.value.as_str());
+        let value = row.value.clone();
+        h_flex()
+            .id(SharedString::from(format!("profile-contact-{}", row.value)))
+            .gap(px(8.))
+            .px(px(4.))
+            .items_center()
+            .rounded(px(4.))
+            .when(copyable, |row| {
+                row.cursor_pointer()
+                    .hover(|row| row.bg(theme::popup_hover()))
+                    .on_click(cx.listener(move |card, event: &ClickEvent, _, cx| {
+                        // A drag selects text; only a plain click copies.
+                        if event.click_count() == 1 {
+                            card.copy_contact(value.clone(), cx);
+                        }
+                    }))
+            })
+            .child(icon(glyph, 14., theme::text_muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(theme::text())
+                    .child(self.text(
+                        &format!("contact-{index}"),
+                        CONTACT_ORDER + index as u64,
+                        row.value,
+                    )),
+            )
+            .when(copied, |row| {
+                row.child(icon(IconName::Check, 14., theme::accent_text()))
+            })
+    }
+
+    fn copy_contact(&mut self, value: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+        self.copied = Some(value.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_MARK).await;
+            let _ = this.update(cx, |card, cx| {
+                if card.copied.as_deref() == Some(value.as_str()) {
+                    card.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn person_row(
@@ -598,14 +692,14 @@ struct EntryState {
     failed: bool,
 }
 
-fn muted_text(text: String) -> Div {
+fn muted_text(text: impl IntoElement) -> Div {
     div()
         .text_size(px(12.))
         .text_color(theme::text_muted())
         .child(text)
 }
 
-fn muted_line(text: String) -> Div {
+fn muted_line(text: impl IntoElement) -> Div {
     muted_text(text).truncate()
 }
 
@@ -615,29 +709,6 @@ fn skeleton(width_ratio: f32) -> Div {
         .w(relative(width_ratio))
         .rounded(px(4.))
         .bg(theme::popup_hover())
-}
-
-fn contact_row(row: ContactRow) -> Div {
-    let glyph = match row.kind {
-        ContactKind::Email => IconName::Mail,
-        ContactKind::WorkPhone => IconName::Phone,
-        ContactKind::MobilePhone => IconName::Smartphone,
-        ContactKind::Office => IconName::MapPin,
-    };
-    h_flex()
-        .gap(px(8.))
-        .px(px(4.))
-        .items_center()
-        .child(icon(glyph, 14., theme::text_muted()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.5))
-                .text_color(theme::text())
-                .child(row.value),
-        )
 }
 
 pub fn video_call_tooltip(name: &str) -> String {
@@ -735,14 +806,13 @@ impl Render for ProfileCard {
             .text_color(theme::text())
             .occlude()
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                GlobalState::suppress_text_selection(cx);
-                cx.stop_propagation();
-            })
+            // No stop on a left press: the window's text selection handles it, and the card
+            // occludes the layer that closes it.
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .children(back)
             .child(header)
-            .children(body);
+            .children(body)
+            .text_selection_scope(self.selection_scope);
         let offset = point(px(CLICK_OFFSET), px(CLICK_OFFSET));
         div()
             .id("profile-layer")

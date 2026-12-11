@@ -943,6 +943,7 @@ impl AppShell {
             window,
             |this, _, _: &ProfileCardEvent, window, cx| {
                 this.profile_card = None;
+                gpui_kit::component::set_overlay_text_selection_scope(None, window, cx);
                 this.restore_focus(window, cx);
                 cx.notify();
             },
