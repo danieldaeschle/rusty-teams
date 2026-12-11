@@ -863,9 +863,7 @@ pub(super) async fn on_callback(
                                     s.direct_video_mid.as_deref(),
                                     answered.camera_mid.as_deref(),
                                 ) {
-                                    let share = s.local_video.share_mid().and_then(|share| {
-                                        peer_transceiver(&s.current.peer, &share)
-                                    });
+                                    let share = s.local_video.share_line();
                                     if let Some(old) = &s.direct_video_mid {
                                         let key = s.video.router().key_for(old);
                                         s.video.router().set(old, None);

@@ -590,6 +590,7 @@ impl LocalVideo {
     }
 
     pub fn clear_lines(&mut self) {
+        self.share_parameters_pending = false;
         if let Some(lines) = self.lines.take() {
             let _ = lines.camera.sender().set_track(None);
             let _ = Self::set_active(&lines.camera.sender(), false);
@@ -611,10 +612,17 @@ impl LocalVideo {
             .and_then(|share| share.mid())
     }
 
-    pub fn has_share_line(&self) -> bool {
+    /// The sharing line a share can start on. A line the far side stopped
+    /// with port 0 does not count: a share needs a new one.
+    pub fn share_line(&self) -> Option<RtpTransceiver> {
         self.lines
             .as_ref()
-            .is_some_and(|lines| lines.share.is_some())
+            .and_then(|lines| lines.share.clone())
+            .filter(|share| share.direction() != RtpTransceiverDirection::Stopped)
+    }
+
+    pub fn has_share_line(&self) -> bool {
+        self.share_line().is_some()
     }
 
     pub fn add_share_line(
@@ -646,6 +654,7 @@ impl LocalVideo {
             .is_some_and(|share| share.direction() == RtpTransceiverDirection::Stopped);
         if stopped && let Some(lines) = self.lines.as_mut() {
             lines.share = None;
+            self.share_parameters_pending = false;
         }
     }
 
@@ -781,17 +790,13 @@ impl LocalVideo {
         self.share_parameters_pending |= self.share_live();
     }
 
-    /// Applies share parameters libwebrtc refused before this negotiation.
+    /// Applies share parameters libwebrtc refused until our next offer was
+    /// set. Call it right after that offer, before the answer starts sending.
     pub fn apply_pending_share_parameters(&mut self) -> Result<()> {
         if !std::mem::take(&mut self.share_parameters_pending) {
             return Ok(());
         }
-        let Some(share) = self
-            .lines
-            .as_ref()
-            .and_then(|lines| lines.share.as_ref())
-            .filter(|share| share.direction() != RtpTransceiverDirection::Stopped)
-        else {
+        let Some(share) = self.share_line() else {
             return Ok(());
         };
         if self.share_live() {
@@ -1245,7 +1250,7 @@ impl LocalVideo {
         self.portal_bound = false;
         self.screen.capture = None;
         self.hub.forget(&VideoKey::LocalScreen);
-        if let Some(share) = self.lines.as_ref().and_then(|lines| lines.share.as_ref()) {
+        if let Some(share) = self.share_line() {
             self.share_parameters_pending = Self::set_active(&share.sender(), false).is_err();
         }
     }

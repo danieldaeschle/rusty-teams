@@ -603,6 +603,9 @@ pub(super) async fn on_command(
                         {
                             Ok((browser_offer, signaled, reply_tags)) => {
                                 timeline.record_sdp("local offer", &signaled.sdp);
+                                if let Err(error) = s.local_video.apply_pending_share_parameters() {
+                                    timeline.record("share parameters failed", error.to_string());
+                                }
                                 s.same_peer = Some(SamePeerOffer {
                                     browser_offer,
                                     signaled,
