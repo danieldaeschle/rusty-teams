@@ -32,6 +32,19 @@ impl AppState {
         self.org_unread.get(&org.id).map_or(0, |chats| chats.len())
     }
 
+    /// Teams marks an org that needs the user to sign in again with a warning sign.
+    pub fn org_needs_sign_in(&self, org: &Org) -> bool {
+        !self.orgs.is_active(org)
+            && (self.org_sign_in.contains(&org.id) || self.refused_org.as_deref() == Some(&org.id))
+    }
+
+    /// Whether any org in the switcher needs the user to sign in again.
+    pub fn any_org_needs_sign_in(&self) -> bool {
+        self.switchable_orgs()
+            .iter()
+            .any(|org| self.org_needs_sign_in(org))
+    }
+
     /// Restarts the app on `org`: its own cache opens at once and the backend signs in to its tenant.
     /// `open_conversation` opens that chat once the org has loaded.
     pub fn switch_org(
@@ -140,5 +153,65 @@ impl AppState {
             ));
         }
         matches!(saved, Some(Ok(())))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use store::Store;
+
+    use crate::app_state::{AppState, Mode};
+    use crate::backend::BackendEvent;
+    use crate::backend::ConnectionState;
+
+    const GUEST: &str = "11111111-2222-3333-4444-555555555555";
+
+    #[gpui_kit::test]
+    fn an_org_that_refuses_its_session_is_marked_until_it_works_again(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let org = |id: &str, guest| app_base::orgs::Org {
+                    id: id.into(),
+                    name: id.into(),
+                    guest,
+                };
+                state.orgs.list = vec![org("home", false), org(GUEST, true)];
+                let guest = state.orgs.list[1].clone();
+                assert!(!state.any_org_needs_sign_in());
+                state.apply(
+                    BackendEvent::OrgSignIn {
+                        org_id: GUEST.into(),
+                        needed: true,
+                    },
+                    cx,
+                );
+                assert!(state.org_needs_sign_in(&guest));
+                assert!(state.any_org_needs_sign_in());
+                state.apply(
+                    BackendEvent::OrgSignIn {
+                        org_id: GUEST.into(),
+                        needed: false,
+                    },
+                    cx,
+                );
+                assert!(!state.any_org_needs_sign_in());
+                // The guest org this start left because its sign-in was refused counts too,
+                // and still does once the notice about it has been shown.
+                state.refused_org = Some(GUEST.into());
+                assert!(state.org_needs_sign_in(&guest));
+                state.apply(BackendEvent::Connection(ConnectionState::Online), cx);
+                assert!(state.refused_org.is_none());
+                assert!(state.org_needs_sign_in(&guest));
+                // The open org is never marked.
+                state.orgs.active = Some(GUEST.into());
+                assert!(!state.org_needs_sign_in(&guest));
+            })
+        });
     }
 }

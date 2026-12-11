@@ -284,11 +284,46 @@ fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
     spans
 }
 
+/// How deep elements nest before the rest becomes plain text. Conversion and everything that
+/// walks the spans afterwards recurse per level, so a message or file of a few thousand nested
+/// tags would overflow a thread's stack and abort the app. Real messages nest a few levels.
+const MAX_NESTING: usize = 64;
+
+thread_local! {
+    static NESTING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one level of nesting for as long as it lives.
+struct NestingLevel;
+
+impl NestingLevel {
+    /// `None` once `MAX_NESTING` is reached.
+    fn enter() -> Option<Self> {
+        NESTING.with(|depth| {
+            (depth.get() < MAX_NESTING).then(|| {
+                depth.set(depth.get() + 1);
+                NestingLevel
+            })
+        })
+    }
+}
+
+impl Drop for NestingLevel {
+    fn drop(&mut self) {
+        NESTING.with(|depth| depth.set(depth.get() - 1));
+    }
+}
+
 fn convert_element(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let name = element.value().name();
     if SKIPPED_ELEMENTS.contains(&name) {
         return;
     }
+    let Some(_level) = NestingLevel::enter() else {
+        // `text()` walks the tree without recursion.
+        push_text(spans, &raw_text(element));
+        return;
+    };
     match block_indent(element) {
         Some(level) => {
             let mut children = Vec::new();
@@ -936,5 +971,40 @@ mod tests {
                 Span::Text("text".into())
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod nesting_tests {
+    use super::{MAX_NESTING, Span, html_to_spans};
+
+    fn depth(spans: &[Span]) -> usize {
+        spans
+            .iter()
+            .map(|span| match span {
+                Span::Bold(children)
+                | Span::Italic(children)
+                | Span::BlockQuote(children)
+                | Span::Indent { children, .. } => 1 + depth(children),
+                _ => 1,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn deeply_nested_html_keeps_its_text_without_overflowing_the_stack() {
+        for tag in ["div", "blockquote", "b"] {
+            let html = format!("<{tag}>").repeat(5_000) + "deep text";
+            // A small stack, like a background thread's: before the cap, 1,000 levels aborted.
+            let spans = std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || html_to_spans(&html))
+                .unwrap()
+                .join()
+                .expect("conversion does not overflow the stack");
+            assert!(depth(&spans) <= MAX_NESTING + 1, "{tag}: {}", depth(&spans));
+            assert!(format!("{spans:?}").contains("deep text"), "{tag}");
+        }
     }
 }
