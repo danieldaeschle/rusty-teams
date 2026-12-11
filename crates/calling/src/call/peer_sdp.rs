@@ -1052,4 +1052,134 @@ mod re_offer_tests {
             "answer to Teams during hold: {signaled:?}"
         );
     }
+
+    fn video_codecs(sdp: &str) -> Vec<(String, Vec<String>)> {
+        crate::sdp::parse(sdp)
+            .unwrap()
+            .media
+            .iter()
+            .filter(|line| line.kind == "video")
+            .map(|line| {
+                let mut codecs: Vec<String> = line
+                    .values("rtpmap")
+                    .filter_map(|value| value.split(' ').nth(1)?.split('/').next())
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+                codecs.sort();
+                codecs.dedup();
+                (line.mid().unwrap_or_default().to_owned(), codecs)
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_share_on_an_incoming_direct_call_offers_teams_codecs_and_can_retry_after_a_rejection()
+     {
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let microphone = factory.create_audio_track("microphone", source);
+        let answer = |offer: String, microphone| {
+            let peer = &peer;
+            async move {
+                answer_offer_with(
+                    peer,
+                    microphone,
+                    &offer,
+                    AnswerVideo::Receive,
+                    None,
+                    None,
+                    false,
+                    None,
+                    true,
+                    false,
+                    false,
+                )
+                .await
+                .unwrap()
+            }
+        };
+        answer(OFFER.to_owned(), Some(&microphone)).await;
+        let answered = answer(with_line(OFFER, "data_2", DATA_LINE), None).await;
+        let plan = answered.remote.plan();
+        let camera_mid = answered.camera_mid.unwrap_or_else(|| "video_1".to_owned());
+        let (handle, control) = crate::control::call_channel();
+        let mut local_video = crate::video_send::LocalVideo::new(
+            &factory,
+            crate::video_send::VideoMode::Pattern,
+            handle.video.clone(),
+            control.updates(),
+        );
+        let screen = crate::screen::ShareSource {
+            id: 1,
+            kind: crate::screen::ShareKind::Screen,
+            title: "Synthetic screen".into(),
+        };
+        let offer_share = |local_video: &crate::video_send::LocalVideo| {
+            build_same_peer_offer(
+                &peer,
+                &plan,
+                Layout::OneToOne,
+                false,
+                false,
+                true,
+                &camera_mid,
+                local_video.share_mid(),
+                None,
+            )
+        };
+
+        super::super::attach_share_line(
+            &peer,
+            &factory,
+            &mut local_video,
+            &plan,
+            Some(&camera_mid),
+        )
+        .unwrap();
+        local_video.start_share(&screen).unwrap();
+        let (_, signaled) = offer_share(&local_video).await.unwrap();
+        let codecs = video_codecs(&signaled.sdp);
+        assert_eq!(codecs.len(), 2, "camera and sharing lines: {codecs:?}");
+        for (mid, codecs) in &codecs {
+            assert!(
+                codecs.contains(&"h264".to_owned())
+                    && codecs
+                        .iter()
+                        .all(|codec| ["h264", "av1", "rtx"].contains(&codec.as_str())),
+                "video codecs offered on {mid}: {codecs:?}"
+            );
+        }
+
+        rollback_offer(&peer).await;
+        undo_change(Change::Share(true), &mut local_video, &control);
+
+        if !local_video.has_share_line() {
+            super::super::attach_share_line(
+                &peer,
+                &factory,
+                &mut local_video,
+                &plan,
+                Some(&camera_mid),
+            )
+            .unwrap();
+        }
+        local_video.start_share(&screen).unwrap();
+        let (_, signaled) = offer_share(&local_video).await.unwrap();
+        let sharing = crate::sdp::parse(&signaled.sdp)
+            .unwrap()
+            .media
+            .iter()
+            .filter(|line| line.value("label") == Some("applicationsharing-video"))
+            .map(|line| line.direction().unwrap_or("none").to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sharing,
+            ["sendonly"],
+            "one sharing line in the retried offer"
+        );
+        peer.close();
+    }
 }
