@@ -1351,6 +1351,10 @@ impl AppState {
             EngineEvent::RingEnded { ring_id, kind, .. } => {
                 self.signal_ring(ring_id, RingSignal::Remote(kind), cx);
             }
+            EngineEvent::CallbackSocket(status) => crate::diagnostics::record(format!(
+                "calls: trouter {:?} {}",
+                status.kind, status.detail
+            )),
         }
     }
 

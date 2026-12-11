@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use chatsvc::{
     CallbackReplier, Confirmed, InstanceNames, Liveness, Realtime, RealtimeConfig, RealtimeEvent,
-    TrouterCallback, TrouterEndpoint,
+    StatusEvent, TrouterCallback, TrouterEndpoint,
 };
 use session::Session;
 use tokio::sync::{mpsc, oneshot};
@@ -133,6 +133,9 @@ pub enum EngineEvent {
         kind: EndKind,
         answered_by: Option<String>,
     },
+    /// The calling Trouter socket changed state, with the reason it gave, for the diagnostics
+    /// log: a dead callback socket leaves a join on "Joining" (#363).
+    CallbackSocket(StatusEvent),
 }
 
 enum RingCommand {
@@ -511,7 +514,7 @@ async fn pump_realtime(mut realtime: Realtime, inner: Arc<Inner>, mut stop: ones
                 Some(RealtimeEvent::Endpoint(endpoint)) => *inner.endpoint.lock().expect("endpoint lock") = endpoint,
                 Some(RealtimeEvent::Status(status)) => {
                     if last_status.as_ref() != Some(&status) {
-                        eprintln!("calls: trouter {:?} {}", status.kind, status.detail);
+                        let _ = inner.events.send(EngineEvent::CallbackSocket(status.clone()));
                         last_status = Some(status);
                     }
                 }

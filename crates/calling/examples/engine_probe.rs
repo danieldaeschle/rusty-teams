@@ -103,6 +103,9 @@ async fn main() {
                 EngineEvent::RingEnded { ring_id, kind, .. } => {
                     println!("# evt: ring {ring_id} ended {kind:?}")
                 }
+                EngineEvent::CallbackSocket(status) => {
+                    println!("# evt: trouter {:?} {}", status.kind, status.detail)
+                }
             }
         }
     })
