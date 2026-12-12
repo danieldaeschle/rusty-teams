@@ -10,6 +10,7 @@ pub(super) enum PeerEvent {
 
 pub(super) struct PeerSession {
     pub(super) peer: PeerConnection,
+    pub(super) held_camera_mid: Option<String>,
     pub(super) events: mpsc::UnboundedReceiver<PeerEvent>,
     pub(super) _data_channel: Option<DataChannel>,
     pub(super) gathered: Gathered,
@@ -182,6 +183,7 @@ pub(super) fn open_peer(
     })));
     Ok(PeerSession {
         peer,
+        held_camera_mid: None,
         events,
         _data_channel: data_channel,
         gathered,
@@ -231,20 +233,24 @@ pub(super) struct RemoteSends {
 }
 
 impl RemoteSends {
-    fn of(peer: &PeerConnection, camera_mid: &str, share_mid: Option<&str>) -> Self {
+    fn of(
+        peer: &PeerConnection,
+        camera_mid: &str,
+        share_mid: Option<&str>,
+        held_camera_mid: Option<&str>,
+    ) -> Self {
         let Some(remote) = peer
             .current_remote_description()
             .map(|remote| remote.to_string())
         else {
             return RemoteSends::default();
         };
-        let sends = |mid: &str| {
-            direction_of(&remote, mid)
-                .is_some_and(|direction| matches!(direction.as_str(), "sendonly" | "sendrecv"))
-        };
+        let sends = |direction: Option<&str>| matches!(direction, Some("sendonly" | "sendrecv"));
+        let camera = direction_of(&remote, camera_mid);
         RemoteSends {
-            camera: sends(camera_mid),
-            share: share_mid.is_some_and(sends),
+            camera: sends(camera.as_deref())
+                || (camera.as_deref() == Some(INACTIVE) && held_camera_mid == Some(camera_mid)),
+            share: share_mid.is_some_and(|mid| sends(direction_of(&remote, mid).as_deref())),
         }
     }
 }
@@ -576,8 +582,7 @@ pub(super) fn peer_transceiver(peer: &PeerConnection, mid: &str) -> Option<RtpTr
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn offer_same_peer(
-    peer: &PeerConnection,
-    gathered: &Gathered,
+    session: &PeerSession,
     own_share_mid: Option<String>,
     plan: &OfferPlan,
     layout: Layout,
@@ -602,15 +607,16 @@ pub(super) async fn offer_same_peer(
         ));
     }
     let offered = build_same_peer_offer(
-        peer,
+        &session.peer,
         plan,
         layout,
         hold,
         camera,
         share,
         camera_mid,
+        session.held_camera_mid.as_deref(),
         own_share_mid,
-        direct.then_some(gathered),
+        direct.then_some(&session.gathered),
     )
     .await;
     let (text, signaled) = match offered {
@@ -640,7 +646,7 @@ pub(super) async fn offer_same_peer(
         .await
     {
         negotiator.same_peer_offer_failed();
-        rollback_offer(peer).await;
+        rollback_offer(&session.peer).await;
         return Err(error);
     }
     Ok((text, signaled, reply_tags))
@@ -655,6 +661,7 @@ pub(super) async fn build_same_peer_offer(
     camera: bool,
     share: bool,
     camera_mid: &str,
+    held_camera_mid: Option<&str>,
     own_share_mid: Option<String>,
     gathered: Option<&Gathered>,
 ) -> Result<(String, SignaledOffer)> {
@@ -668,7 +675,7 @@ pub(super) async fn build_same_peer_offer(
         .map_err(|error| Error::Webrtc(error.to_string()))?;
     let offer_text = offer.to_string();
     let share_mid = own_share_mid.or_else(|| share_mid_in(&offer_text));
-    let remote = RemoteSends::of(peer, camera_mid, share_mid.as_deref());
+    let remote = RemoteSends::of(peer, camera_mid, share_mid.as_deref(), held_camera_mid);
     let text = directions_for(
         layout,
         false,
@@ -808,9 +815,19 @@ pub(super) async fn apply_hold_answer(
     teams_answer: &str,
     signaled: &SignaledOffer,
     browser_offer: &str,
+    change: Change,
+    direct_camera_mid: Option<&str>,
+    held_camera_mid: &mut Option<String>,
 ) -> Result<()> {
     let answer = to_browser_answer(teams_answer, signaled, browser_offer)?;
-    set_browser_answer(peer, &keep_media_running(&answer, browser_offer)).await
+    set_browser_answer(peer, &keep_media_running(&answer, browser_offer)).await?;
+    // Only the browser offer retains the pre-hold direction. Teams sees every line inactive.
+    if let Change::Hold(hold) = change {
+        *held_camera_mid = direct_camera_mid
+            .filter(|mid| hold && direction_of(browser_offer, mid).as_deref() == Some("recvonly"))
+            .map(str::to_owned);
+    }
+    Ok(())
 }
 
 pub(super) async fn set_browser_answer(peer: &PeerConnection, answer: &str) -> Result<()> {
@@ -1180,6 +1197,7 @@ mod re_offer_tests {
                 false,
                 true,
                 &self.camera_mid,
+                None,
                 self.local_video.share_mid(),
                 None,
             )
@@ -1288,6 +1306,10 @@ mod re_offer_tests {
 
     impl IncomingDirectCall {
         async fn receive(&mut self, offer: &str) {
+            self.receive_with_hold(offer, false).await;
+        }
+
+        async fn receive_with_hold(&mut self, offer: &str, hold: bool) {
             let answered = answer_offer_with(
                 &self.peer,
                 None,
@@ -1299,11 +1321,28 @@ mod re_offer_tests {
                 None,
                 false,
                 false,
-                false,
+                hold,
             )
             .await
             .unwrap();
             self.plan = answered.remote.plan();
+        }
+
+        async fn hold_offer(&self, hold: bool, held_mid: Option<&str>) -> (String, SignaledOffer) {
+            build_same_peer_offer(
+                &self.peer,
+                &self.plan,
+                Layout::OneToOne,
+                hold,
+                false,
+                false,
+                &self.camera_mid,
+                held_mid,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
         }
 
         async fn accept(&mut self, browser_offer: &str, signaled: &SignaledOffer) {
@@ -1385,6 +1424,59 @@ mod re_offer_tests {
     }
 
     #[tokio::test]
+    async fn resume_after_an_inactive_re_offer_restores_only_a_previously_sending_camera() {
+        for (before, expected) in [("sendrecv", "recvonly"), ("inactive", "inactive")] {
+            let mut call = IncomingDirectCall::answered().await;
+            let offer = with_line(OFFER, "data_2", DATA_LINE);
+            let camera = |direction: &str| {
+                offer.replace("a=mid:video_1", &format!("a=mid:video_1\na={direction}"))
+            };
+            call.receive(&camera(before)).await;
+            let mut held_mid = None;
+            let (browser, held) = call.hold_offer(true, held_mid.as_deref()).await;
+            assert_eq!(directions_labelled(&held.sdp, "main-video"), ["inactive"]);
+            let answer = held.sdp.replace("a=setup:actpass", "a=setup:passive");
+            apply_hold_answer(
+                &call.peer,
+                &answer,
+                &held,
+                &browser,
+                Change::Hold(true),
+                Some(&call.camera_mid),
+                &mut held_mid,
+            )
+            .await
+            .unwrap();
+            call.receive_with_hold(&camera("inactive"), true).await;
+            let (browser, resumed) = call.hold_offer(false, held_mid.as_deref()).await;
+            assert_eq!(directions_labelled(&resumed.sdp, "main-video"), [expected]);
+            assert_eq!(
+                direction_of(&browser, &call.camera_mid).as_deref(),
+                Some(expected)
+            );
+            let answer = resumed
+                .sdp
+                .replace("a=setup:actpass", "a=setup:passive")
+                .replace("a=recvonly", "a=sendonly");
+            apply_hold_answer(
+                &call.peer,
+                &answer,
+                &resumed,
+                &browser,
+                Change::Hold(false),
+                Some(&call.camera_mid),
+                &mut held_mid,
+            )
+            .await
+            .unwrap();
+            call.receive(&camera("inactive")).await;
+            let (_, next) = call.hold_offer(false, held_mid.as_deref()).await;
+            assert_eq!(directions_labelled(&next.sdp, "main-video"), ["inactive"]);
+            call.peer.close();
+        }
+    }
+
+    #[tokio::test]
     async fn a_share_offer_sent_again_after_glare_keeps_its_share_parameters() {
         let mut call = IncomingDirectCall::answered().await;
         call.share().await;
@@ -1398,6 +1490,7 @@ mod re_offer_tests {
             false,
             true,
             &call.camera_mid,
+            None,
             call.local_video.share_mid(),
             None,
         )
@@ -1429,6 +1522,7 @@ mod re_offer_tests {
             true,
             false,
             &call.camera_mid,
+            None,
             call.local_video.share_mid(),
             None,
         )

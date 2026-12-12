@@ -468,6 +468,10 @@ pub(super) async fn on_callback(
                         &answer.sdp,
                         &pending.signaled,
                         &pending.browser_offer,
+                        pending.change,
+                        (s.layout == Layout::OneToOne)
+                            .then_some(s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID)),
+                        &mut s.current.held_camera_mid,
                     )
                     .await
                 } else {
