@@ -390,6 +390,38 @@ pub(super) fn share_carrier_mid(remote: &RemoteOffer) -> Option<String> {
         .and_then(|line| line.browser_mids.last().cloned())
 }
 
+pub(super) fn adopt_negotiated_share(
+    peer: &PeerConnection,
+    remote: &RemoteOffer,
+    video: &mut LocalVideo,
+) -> Result<()> {
+    let Some(kept) = video.share_line().filter(|line| line.mid().is_none()) else {
+        return Ok(());
+    };
+    if video.share_live() {
+        return Ok(());
+    }
+    let mids = share_mids(remote);
+    let [mid] = mids.as_slice() else {
+        return Ok(());
+    };
+    // Only retire the rolled-back line once the caller's line owns a negotiated
+    // slot. Otherwise libwebrtc can assign the next offer to the stopped line.
+    if let Some(line) = peer_transceiver(peer, mid)
+        && matches!(
+            line.current_direction(),
+            Some(RtpTransceiverDirection::RecvOnly | RtpTransceiverDirection::Inactive)
+        )
+        && line.direction() != RtpTransceiverDirection::Stopped
+    {
+        kept.stop()
+            .map_err(|error| Error::Webrtc(error.to_string()))?;
+        video.forget_stopped_share_line();
+        video.add_share_line(line, None)?;
+    }
+    Ok(())
+}
+
 pub(super) async fn answer_offer(
     peer: &PeerConnection,
     track: Option<&RtcAudioTrack>,
@@ -1155,7 +1187,7 @@ mod re_offer_tests {
             }
         }
 
-        async fn share(&mut self) -> (String, SignaledOffer) {
+        fn start_share(&mut self) {
             if !self.local_video.has_share_line() {
                 super::super::attach_share_line(
                     &self.peer,
@@ -1172,6 +1204,14 @@ mod re_offer_tests {
                 title: "Synthetic screen".into(),
             };
             self.local_video.start_share(&screen).unwrap();
+        }
+
+        async fn share(&mut self) -> (String, SignaledOffer) {
+            self.start_share();
+            self.offer_share().await
+        }
+
+        async fn offer_share(&mut self) -> (String, SignaledOffer) {
             let offered = build_same_peer_offer(
                 &self.peer,
                 &self.plan,
@@ -1304,6 +1344,7 @@ mod re_offer_tests {
             .await
             .unwrap();
             self.plan = answered.remote.plan();
+            adopt_negotiated_share(&self.peer, &answered.remote, &mut self.local_video).unwrap();
         }
 
         async fn accept(&mut self, browser_offer: &str, signaled: &SignaledOffer) {
@@ -1414,30 +1455,33 @@ mod re_offer_tests {
         let mut call = IncomingDirectCall::answered().await;
         call.share().await;
         call.reject_share().await;
-        call.local_video
-            .start_share(&crate::screen::ShareSource {
-                id: 1,
-                kind: crate::screen::ShareKind::Screen,
-                title: "Synthetic screen".into(),
-            })
-            .unwrap();
+        call.start_share();
         assert!(call.local_video.apply_pending_share_parameters().is_err());
-        let (browser, signaled) = build_same_peer_offer(
-            &call.peer,
-            &call.plan,
-            Layout::OneToOne,
-            false,
-            false,
-            true,
-            &call.camera_mid,
-            call.local_video.share_mid(),
-            None,
-        )
-        .await
-        .unwrap();
-        call.local_video.apply_pending_share_parameters().unwrap();
+        let (browser, signaled) = call.offer_share().await;
         call.accept(&browser, &signaled).await;
         call.assert_sharing("retried parameters");
+        call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_persistent_parameter_failure_stops_the_capture_and_reports_it() {
+        let mut call = IncomingDirectCall::answered().await;
+        call.share().await;
+        call.reject_share().await;
+        call.start_share();
+        assert!(call.local_video.apply_pending_share_parameters().is_err());
+        let notice = finish_share_answer(
+            &mut call.local_video,
+            Change::Camera(true),
+            false,
+            &Timeline::new(false),
+        )
+        .expect("the sender is still locked");
+        assert!(notice.starts_with(SHARING_START_NOTICE));
+        assert!(!call.local_video.sharing());
+        let (browser, signaled) = call.share().await;
+        call.accept(&browser, &signaled).await;
+        call.assert_sharing("new attempt");
         call.peer.close();
     }
 

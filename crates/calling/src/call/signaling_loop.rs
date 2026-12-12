@@ -481,8 +481,34 @@ pub(super) async fn on_callback(
                 };
                 match applied {
                     Ok(()) => {
-                        if let Err(error) = s.local_video.apply_pending_share_parameters() {
-                            timeline.record("share parameters failed", error.to_string());
+                        if let Some(notice) = finish_share_answer(
+                            &mut s.local_video,
+                            pending.change,
+                            answer.from_mixer,
+                            timeline,
+                        ) {
+                            sync_software_audio(
+                                &s.factory,
+                                options,
+                                &s.input,
+                                s.muted || s.local_hold,
+                                s.remote_audio.clone(),
+                                &s.current.peer,
+                                &s.track,
+                                software_wanted(
+                                    s.mic_settings,
+                                    s.share_sound_wanted,
+                                    &s.local_video,
+                                    live.audio.as_ref(),
+                                ),
+                                false,
+                                &mut s.software_audio,
+                                s.mic_settings,
+                                control,
+                                timeline,
+                            );
+                            clear_share(control);
+                            control.send(CallUpdate::Notice(notice));
                         }
                         if let Some(url) = answer.links.get("mediaAcknowledgement") {
                             let _ = s
@@ -506,33 +532,6 @@ pub(super) async fn on_callback(
                                 )));
                             }
                             Change::Camera(on) => control.send(CallUpdate::Camera(on)),
-                            Change::Share(true)
-                                if !answer.from_mixer && !s.local_video.share_sending() =>
-                            {
-                                stop_unanswered_share(&mut s.local_video);
-                                sync_software_audio(
-                                    &s.factory,
-                                    options,
-                                    &s.input,
-                                    s.muted || s.local_hold,
-                                    s.remote_audio.clone(),
-                                    &s.current.peer,
-                                    &s.track,
-                                    software_wanted(
-                                        s.mic_settings,
-                                        s.share_sound_wanted,
-                                        &s.local_video,
-                                        live.audio.as_ref(),
-                                    ),
-                                    false,
-                                    &mut s.software_audio,
-                                    s.mic_settings,
-                                    control,
-                                    timeline,
-                                );
-                                clear_share(control);
-                                control.send(CallUpdate::Notice(SHARE_REFUSED_NOTICE.into()));
-                            }
                             Change::Share(_) | Change::IceRestart => {}
                         }
                         if answer.from_mixer {
@@ -858,6 +857,13 @@ pub(super) async fn on_callback(
                                     &s.roster,
                                 );
                             } else if s.layout == Layout::OneToOne {
+                                if let Err(error) = adopt_negotiated_share(
+                                    &s.current.peer,
+                                    &answered.remote,
+                                    &mut s.local_video,
+                                ) {
+                                    timeline.record("sharing line not attached", error.to_string());
+                                }
                                 if let Some((mid, camera)) = moved_camera_line(
                                     &s.current.peer,
                                     s.direct_video_mid.as_deref(),
