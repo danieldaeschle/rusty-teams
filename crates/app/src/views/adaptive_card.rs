@@ -1,4 +1,4 @@
-use crate::views::image_memory::bounded;
+use crate::views::image_memory::{bounded, cached_image};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -636,7 +636,7 @@ fn aligned_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEleme
 
 fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
     selectable(
-        image_view(image, id, context.share.clone()),
+        image_view(image, id, context),
         image.select_action.as_ref(),
         id,
         true,
@@ -686,7 +686,7 @@ pub(super) fn selectable(
         .into_any_element()
 }
 
-fn image_view(image: &CardImage, id: &str, share: Option<ImageShare>) -> AnyElement {
+fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
     let width = match (image.width, image.height, named_image_width(image.size)) {
         (Some(width), _, _) => width,
         (None, Some(height), _) => height,
@@ -728,7 +728,12 @@ fn image_view(image: &CardImage, id: &str, share: Option<ImageShare>) -> AnyElem
                 .with_loading(move || image_placeholder(radius))
                 .with_fallback(move || image_placeholder(radius)),
         );
-    with_card_image_menu(frame, image.url.clone(), share).into_any_element()
+    match cached_image(&image.url, context.cx) {
+        Some(pixels) => {
+            with_card_image_menu(frame, pixels, context.share.clone()).into_any_element()
+        }
+        None => frame.into_any_element(),
+    }
 }
 
 fn image_placeholder(radius: Pixels) -> AnyElement {
