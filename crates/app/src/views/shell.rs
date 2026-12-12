@@ -932,7 +932,7 @@ impl AppShell {
         self.close_lightbox(window, cx);
         if let Some(card) = &self.profile_card {
             card.update(cx, |card, cx| {
-                card.move_to(request.user_id, request.anchor, cx)
+                card.move_to(request.user_id, request.anchor, window, cx)
             });
             return;
         }
@@ -943,6 +943,7 @@ impl AppShell {
             window,
             |this, _, _: &ProfileCardEvent, window, cx| {
                 this.profile_card = None;
+                gpui_kit::component::set_overlay_text_selection_scope(None, window, cx);
                 this.restore_focus(window, cx);
                 cx.notify();
             },

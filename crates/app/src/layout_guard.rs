@@ -1202,6 +1202,79 @@ mod frames {
         );
     }
     #[gpui_kit::test]
+    fn a_profile_contact_copies_on_click_and_selects_on_drag(cx: &mut TestAppContext) {
+        const PERSON: &str = "profile-test";
+        const PHONE: &str = "+49 30 5550100";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-priya".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, None);
+        let drag = |visual: &mut VisualTestContext,
+                    from: gpui_kit::Point<Pixels>,
+                    to: gpui_kit::Point<Pixels>| {
+            visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+            collect(visual, None);
+            visual.update(gpui_kit::base::TextSelection::selected_text)
+        };
+        let clipboard = |visual: &mut VisualTestContext| {
+            visual.read_from_clipboard().and_then(|item| item.text())
+        };
+        let (from, to) = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .map(|bubble| {
+                (
+                    point(bubble.left() + px(14.), bubble.top() + px(18.)),
+                    point(bubble.right() - px(4.), bubble.top() + px(18.)),
+                )
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .find(|(from, to)| !drag(&mut visual, *from, *to).is_empty())
+            .expect("a message selects");
+
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                // `fetching` keeps the demo loader, which runs on its own thread, out of the test.
+                let entry = state.profiles.entry(PERSON.to_owned()).or_default();
+                entry.fetching = true;
+                let mut profile = crate::demo_profiles::profile("demo-mara").unwrap();
+                profile.email = None;
+                profile.work_phones = vec![format!(" {PHONE} ")];
+                entry.profile = Some(Arc::new(profile));
+                state.open_profile_card(PERSON, point(px(600.), px(200.)), cx);
+            })
+        });
+        visual.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+        collect(&mut visual, None);
+        let row = visual
+            .debug_bounds("profile-contact-0")
+            .expect("contact row rendered");
+
+        // Right of the glyph, where the number starts.
+        let start = point(row.left() + px(27.), row.center().y);
+        let selected = drag(&mut visual, start, point(row.right() - px(5.), start.y));
+        assert_eq!(selected, PHONE);
+        assert_eq!(clipboard(&mut visual).as_deref(), Some("before"));
+
+        visual.simulate_click(row.center(), Default::default());
+        assert_eq!(clipboard(&mut visual).as_deref(), Some(PHONE));
+
+        assert!(visual.debug_bounds("profile-contact-0").is_some());
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("profile-contact-0").is_none());
+        assert!(!drag(&mut visual, from, to).is_empty(), "scope restored");
+    }
+
+    #[gpui_kit::test]
     fn own_avatar_matches_the_teams_me_control(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
