@@ -228,7 +228,7 @@ mod tests {
 
     struct MessageRow {
         right_clicks: Rc<Cell<usize>>,
-        content: fn() -> AnyElement,
+        content: Box<dyn Fn() -> AnyElement>,
     }
 
     impl Render for MessageRow {
@@ -268,7 +268,7 @@ mod tests {
 
     fn open(
         cx: &mut TestAppContext,
-        content: fn() -> AnyElement,
+        content: impl Fn() -> AnyElement + 'static,
     ) -> (VisualTestContext, Rc<Cell<usize>>) {
         cx.update(gpui_kit::init);
         let right_clicks = Rc::new(Cell::new(0));
@@ -284,7 +284,7 @@ mod tests {
             gpui_kit::open_window(options, cx, |_, cx| {
                 cx.new(|_| MessageRow {
                     right_clicks: row_clicks,
-                    content,
+                    content: Box::new(content),
                 })
             })
             .expect("open test window")
@@ -374,6 +374,45 @@ mod tests {
         right_click(&mut visual, FIRST_WORD);
         assert!(menu_labels(&mut visual).is_empty());
         assert_eq!(row_right_clicks.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn removing_link_text_restores_focus_unless_it_moved(cx: &mut TestAppContext) {
+        let visible = Rc::new(Cell::new(true));
+        let show_link = visible.clone();
+        let (mut visual, _) = open(cx, move || {
+            if show_link.get() {
+                selectable("example link", Some((0, URL)))
+            } else {
+                div().into_any_element()
+            }
+        });
+        for move_focus in [false, true] {
+            visible.set(true);
+            let previous = visual.update(|window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                focus
+            });
+            right_click(&mut visual, FIRST_WORD);
+            assert!(!menu_labels(&mut visual).is_empty());
+            let expected = visual.update(|window, cx| {
+                assert!(!previous.is_focused(window));
+                let expected = if move_focus {
+                    let other = cx.focus_handle();
+                    other.focus(window, cx);
+                    other
+                } else {
+                    previous
+                };
+                visible.set(false);
+                window.render_frame(cx);
+                expected
+            });
+            visual.run_until_parked();
+            assert!(menu_labels(&mut visual).is_empty());
+            visual.update(|window, _| assert!(expected.is_focused(window)));
+        }
     }
 
     #[gpui_kit::test]

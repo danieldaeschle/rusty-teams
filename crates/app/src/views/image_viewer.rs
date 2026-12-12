@@ -1303,7 +1303,7 @@ mod tests {
         struct Opened {
             handle: AnyWindowHandle,
             closes: Rc<Cell<usize>>,
-            _viewer: Entity<ImageViewer>,
+            viewer: Entity<ImageViewer>,
             _dir: tempfile::TempDir,
         }
 
@@ -1369,7 +1369,7 @@ mod tests {
             Opened {
                 handle,
                 closes,
-                _viewer: viewer,
+                viewer,
                 _dir: dir,
             }
         }
@@ -1522,6 +1522,30 @@ mod tests {
             cx.run_until_parked();
             assert!(menu_labels(cx, viewer.handle).is_empty());
             assert_eq!(viewer.closes.get(), 0);
+        }
+
+        #[gpui_kit::test]
+        fn zoom_shortcuts_pause_while_the_picture_menu_is_open(cx: &mut TestAppContext) {
+            use crate::views::shortcuts::{Scope, bind_scopes};
+
+            let opened = open(cx, false);
+            cx.update(|cx| bind_scopes(cx, &[Scope::OutsideComposer, Scope::GlobalOverTextFields]));
+            let press = |cx: &mut TestAppContext, key: &str| {
+                cx.update_window(opened.handle, |_, window, cx| {
+                    window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                    window.render_frame(cx);
+                    opened.viewer.read(cx).scale
+                })
+                .unwrap()
+            };
+            let zoomed = press(cx, "ctrl-=").expect("zoom in before opening the menu");
+            right_click_picture(cx, opened.handle);
+            assert!(!menu_labels(cx, opened.handle).is_empty());
+            for key in ["ctrl-=", "ctrl--", "ctrl-0"] {
+                assert_eq!(press(cx, key), Some(zoomed), "{key}");
+            }
+            press_escape_and_settle(cx, opened.handle);
+            assert_eq!(press(cx, "ctrl-0"), None);
         }
 
         #[gpui_kit::test]
