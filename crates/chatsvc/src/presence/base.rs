@@ -39,8 +39,7 @@ static ENDPOINTS: LazyLock<Mutex<HashMap<Option<String>, Known>>> = LazyLock::ne
 /// `/ups/<region>/` proxy) with a token for `regionGtms.unifiedPresence`.
 pub async fn resolve(session: &Session) -> PresenceEndpoint {
     let tenant = session.tenant().map(str::to_owned);
-    let mut endpoints = ENDPOINTS.lock().await;
-    if let Some(known) = endpoints.get(&tenant)
+    if let Some(known) = ENDPOINTS.lock().await.get(&tenant)
         && known
             .retry_at
             .is_none_or(|retry_at| Instant::now() < retry_at)
@@ -55,7 +54,7 @@ pub async fn resolve(session: &Session) -> PresenceEndpoint {
         endpoint: discovered.unwrap_or_default(),
     };
     let endpoint = known.endpoint.clone();
-    endpoints.insert(tenant, known);
+    ENDPOINTS.lock().await.insert(tenant, known);
     endpoint
 }
 
