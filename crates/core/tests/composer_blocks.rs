@@ -794,6 +794,28 @@ fn pasted_paragraph_and_link_styles_end_with_their_elements() {
 }
 
 #[test]
+fn browser_paste_keeps_blank_lines_without_copying_the_page_theme() {
+    let draft = pasted(
+        "<p style='font-style:italic;color:#123;background:#fff'>a<br><br></p>\
+        <p><a href='https://example.com' style='color:#00f;text-decoration:underline'>b</a></p>",
+    );
+    assert_eq!(
+        draft.to_html(),
+        "<i>a</i><br><br><a href=\"https://example.com\"><u>b</u></a>"
+    );
+}
+
+#[test]
+fn word_paragraphs_in_cells_and_native_items_keep_their_markers() {
+    let item = "<p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>· </span>A</p>";
+    let draft = pasted(&format!(
+        "<table><tr><td>{item}</td></tr></table><ul><li>{item}</li></ul>"
+    ));
+    assert_eq!(draft.plain_text(), "· A\n· A");
+    assert!(draft.to_html().ends_with("<ul><li>· A</li></ul>"));
+}
+
+#[test]
 fn word_list_paragraphs_paste_as_nested_lists_without_marker_text() {
     let draft = pasted(
         "<p class=MsoListParagraphCxSpFirst style='mso-list:l0 level1 lfo1;margin-bottom:8pt'>\

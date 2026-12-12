@@ -512,18 +512,31 @@ fn styled_children(element: ElementRef<'_>) -> Vec<Span> {
     if value.name() == "p" && matches!(children.last(), Some(Span::LineBreak)) {
         children.pop();
     }
-    if children.is_empty() {
+    if children.is_empty() || (matches!(value.name(), "p" | "a") && value.attr("style").is_none()) {
         return children;
     }
+    if value.name() != "p" {
+        return apply_styles(element, children);
+    }
+    let mut content = children
+        .iter()
+        .enumerate()
+        .filter_map(|(index, child)| (!matches!(child, Span::LineBreak)).then_some(index));
+    let Some(first) = content.next() else {
+        return children;
+    };
+    let last = content.next_back().unwrap_or(first);
+    if first == 0 && last + 1 == children.len() {
+        return apply_styles(element, children);
+    }
+    let formatted = apply_styles(element, children.drain(first..=last).collect());
+    children.splice(first..first, formatted);
+    children
+}
+
+fn apply_styles(element: ElementRef<'_>, mut children: Vec<Span>) -> Vec<Span> {
+    let value = element.value();
     let style = value.attr("style").unwrap_or_default();
-    let color = style_value(style, "color")
-        .or_else(|| value.attr("color"))
-        .and_then(parse_color);
-    let background = style_value(style, "background-color")
-        .or_else(|| style_value(style, "background"))
-        .and_then(parse_color)
-        .or((value.name() == "mark").then_some(MARK_BACKGROUND));
-    let size = style_value(style, "font-size").and_then(parse_font_size);
     let decoration = style_value(style, "text-decoration").unwrap_or_default();
     let decorated = |keyword| {
         decoration
@@ -542,6 +555,17 @@ fn styled_children(element: ElementRef<'_>) -> Vec<Span> {
     if style_value(style, "font-weight").is_some_and(is_bold_weight) {
         children = vec![Span::Bold(children)];
     }
+    if matches!(value.name(), "p" | "a") {
+        return children;
+    }
+    let color = style_value(style, "color")
+        .or_else(|| value.attr("color"))
+        .and_then(parse_color);
+    let background = style_value(style, "background-color")
+        .or_else(|| style_value(style, "background"))
+        .and_then(parse_color)
+        .or((value.name() == "mark").then_some(MARK_BACKGROUND));
+    let size = style_value(style, "font-size").and_then(parse_font_size);
     if color.is_some() || background.is_some() {
         children = vec![Span::Colored {
             color,

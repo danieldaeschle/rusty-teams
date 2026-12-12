@@ -32,6 +32,13 @@ fn word_item(paragraph: ElementRef<'_>) -> Option<(WordItem, Option<ElementRef<'
         }
         _ => return None,
     };
+    if paragraph
+        .ancestors()
+        .filter_map(ElementRef::wrap)
+        .any(|ancestor| matches!(ancestor.value().name(), "td" | "th" | "li"))
+    {
+        return None;
+    }
     let marker = paragraph
         .descendants()
         .filter_map(ElementRef::wrap)

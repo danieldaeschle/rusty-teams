@@ -26,20 +26,13 @@ fn css_keywords_and_important_ignore_case() {
 fn paragraphs_and_links_keep_inline_styles() {
     assert_eq!(
         html_to_spans(
-            "<p style='font-size:x-large!important;color:#abc'>\
+            "<p style='font-style:Italic;font-size:x-large!important;color:#abc'>\
             <a style='font-weight:bold !Important' href='https://example.com'>label</a><br></p>"
         ),
-        vec![Span::Sized(
-            FontSize::Large,
-            vec![Span::Colored {
-                color: Some(0xaabbcc),
-                background: None,
-                children: vec![Span::Link {
-                    url: "https://example.com".into(),
-                    children: vec![Span::Bold(vec![text("label")])],
-                }],
-            }]
-        )]
+        vec![Span::Italic(vec![Span::Link {
+            url: "https://example.com".into(),
+            children: vec![Span::Bold(vec![text("label")])],
+        }])]
     );
 }
 
