@@ -625,6 +625,20 @@ impl LocalVideo {
         self.share_line().is_some()
     }
 
+    /// Only retire a rolled-back line once the caller's line owns a negotiated
+    /// slot. Otherwise libwebrtc can bind the next offer to the stopped line.
+    pub fn replace_unbound_share(&mut self, line: RtpTransceiver) -> Result<()> {
+        let Some(kept) = self.share_line().filter(|line| line.mid().is_none()) else {
+            return Ok(());
+        };
+        let pending = self.share_live()
+            && !Self::begin_share_on(&line, &self.screen.track, self.effective_share_fps_limit())?;
+        kept.stop()
+            .map_err(|error| Error::Webrtc(error.to_string()))?;
+        self.share_parameters_pending = pending;
+        self.add_share_line(line, None)
+    }
+
     pub fn add_share_line(
         &mut self,
         share: RtpTransceiver,
