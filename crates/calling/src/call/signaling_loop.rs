@@ -481,12 +481,16 @@ pub(super) async fn on_callback(
                 };
                 match applied {
                     Ok(()) => {
-                        if let Some(notice) = finish_share_answer(
+                        let share_error = finish_share_answer(
                             &mut s.local_video,
                             pending.change,
                             answer.from_mixer,
                             timeline,
-                        ) {
+                        );
+                        let needs_stop_offer = share_error.is_some()
+                            && !answer.from_mixer
+                            && s.local_video.share_sending();
+                        if let Some(notice) = share_error {
                             sync_software_audio(
                                 &s.factory,
                                 options,
@@ -533,6 +537,9 @@ pub(super) async fn on_callback(
                             }
                             Change::Camera(on) => control.send(CallUpdate::Camera(on)),
                             Change::Share(_) | Change::IceRestart => {}
+                        }
+                        if needs_stop_offer {
+                            commands::offer_share_stop(s, timeline).await;
                         }
                         if answer.from_mixer {
                             s.media_links.extend(answer.links.clone());

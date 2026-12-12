@@ -5,6 +5,40 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
+    match offer_same_peer(
+        &s.current.peer,
+        &s.current.gathered,
+        s.local_video.share_mid(),
+        &s.layout_plan,
+        s.layout,
+        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+        s.local_hold,
+        s.local_video.camera_on(),
+        false,
+        &s.remote,
+        &s.links,
+        &s.media_leg_id,
+        &s.media_links,
+        &mut s.negotiator,
+    )
+    .await
+    {
+        Ok((browser_offer, signaled, reply_tags)) => {
+            timeline.record_sdp("local offer", &signaled.sdp);
+            s.same_peer = Some(SamePeerOffer {
+                browser_offer,
+                signaled,
+                change: Change::Share(false),
+                reply_tags,
+            });
+            s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
+            s.same_peer_grace_until = None;
+        }
+        Err(error) => timeline.record("share offer failed", error.to_string()),
+    }
+}
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_command(
     s: &mut DriveState,
@@ -775,37 +809,7 @@ pub(super) async fn on_command(
                     control,
                     timeline,
                 );
-                match offer_same_peer(
-                    &s.current.peer,
-                    &s.current.gathered,
-                    s.local_video.share_mid(),
-                    &s.layout_plan,
-                    s.layout,
-                    s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
-                    s.local_hold,
-                    s.local_video.camera_on(),
-                    false,
-                    &s.remote,
-                    &s.links,
-                    &s.media_leg_id,
-                    &s.media_links,
-                    &mut s.negotiator,
-                )
-                .await
-                {
-                    Ok((browser_offer, signaled, reply_tags)) => {
-                        timeline.record_sdp("local offer", &signaled.sdp);
-                        s.same_peer = Some(SamePeerOffer {
-                            browser_offer,
-                            signaled,
-                            change: Change::Share(false),
-                            reply_tags,
-                        });
-                        s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
-                        s.same_peer_grace_until = None;
-                    }
-                    Err(error) => timeline.record("share offer failed", error.to_string()),
-                }
+                offer_share_stop(s, timeline).await;
             } else if s.local_video.sharing() {
                 s.local_video.stop_share();
                 sync_software_audio(

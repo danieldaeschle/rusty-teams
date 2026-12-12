@@ -395,18 +395,10 @@ pub(super) fn adopt_negotiated_share(
     remote: &RemoteOffer,
     video: &mut LocalVideo,
 ) -> Result<()> {
-    let Some(kept) = video.share_line().filter(|line| line.mid().is_none()) else {
-        return Ok(());
-    };
-    if video.share_live() {
-        return Ok(());
-    }
     let mids = share_mids(remote);
     let [mid] = mids.as_slice() else {
         return Ok(());
     };
-    // Only retire the rolled-back line once the caller's line owns a negotiated
-    // slot. Otherwise libwebrtc can assign the next offer to the stopped line.
     if let Some(line) = peer_transceiver(peer, mid)
         && matches!(
             line.current_direction(),
@@ -414,10 +406,7 @@ pub(super) fn adopt_negotiated_share(
         )
         && line.direction() != RtpTransceiverDirection::Stopped
     {
-        kept.stop()
-            .map_err(|error| Error::Webrtc(error.to_string()))?;
-        video.forget_stopped_share_line();
-        video.add_share_line(line, None)?;
+        video.replace_unbound_share(line)?;
     }
     Ok(())
 }
@@ -1448,6 +1437,33 @@ mod re_offer_tests {
             call.assert_sharing("caller's new line");
             call.peer.close();
         }
+    }
+
+    #[tokio::test]
+    async fn a_share_resent_after_glare_uses_the_callers_new_line() {
+        let mut call = IncomingDirectCall::answered().await;
+        call.share().await;
+        rollback_offer(&call.peer).await;
+        call.local_video.share_offer_rolled_back();
+        let base = with_line(OFFER, "data_2", DATA_LINE);
+        call.receive(&with_line(&base, "video_2", REMOTE_SHARE))
+            .await;
+        let (browser, signaled) = call.offer_share().await;
+        assert_eq!(
+            directions_labelled(&signaled.sdp, "applicationsharing-video"),
+            ["sendrecv"]
+        );
+        call.accept(&browser, &signaled).await;
+        call.assert_sharing("glare on caller's line");
+        assert!(
+            call.local_video
+                .share_line()
+                .unwrap()
+                .sender()
+                .track()
+                .is_some()
+        );
+        call.peer.close();
     }
 
     #[tokio::test]
