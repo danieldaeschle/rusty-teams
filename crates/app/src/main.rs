@@ -24,10 +24,13 @@ mod linux_update;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
 mod main_window;
+mod mermaid;
 pub mod notify;
 mod quit;
+mod reopen_view;
 mod settings;
 mod sign_out;
+mod video_player;
 mod views;
 mod window_corners;
 mod window_placement;
@@ -256,6 +259,12 @@ fn open_store(path: &std::path::Path) -> Store {
 }
 
 fn main() {
+    video_player::prepare_locale();
+    // Hidden mode of the Markdown preview: render one diagram and exit, before any app setup.
+    let mut raw = std::env::args().skip(1);
+    if raw.next().as_deref() == Some(mermaid::RENDER_FLAG) {
+        mermaid::run_child(raw.next().as_deref() == Some(mermaid::DARK_ARGUMENT));
+    }
     let arguments = match parse_arguments(std::env::args().skip(1)) {
         Ok(arguments) => arguments,
         Err(error) => {

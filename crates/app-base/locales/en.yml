@@ -195,6 +195,8 @@ settings:
   general:
     auto_start: Auto-start Teams
     open_in_background: Open application in background
+    reopen_last_view: "Reopen where you left off"
+    reopen_last_view_detail: "Opens the last chat, channel or view when the app starts. Off starts on Chat. Applies to this organization only"
     show_in_tray: Show icon in the tray
     show_in_tray_detail: "In the macOS menu bar or the system tray. Without it, closing the window quits the app"
     close_to_tray: "On close, keep the application running"
@@ -677,6 +679,14 @@ agents:
     start: Start
     message_placeholder: Type the message to send
     chat_invisible: "Agents can't see this chat yet."
+    extra_placeholder: "e.g. only the backend, open a PR when done"
+    action_default: action default
+    from_session: from session
+    other_distro: That folder is in a different WSL distro than the agent
+  panel:
+    empty: No agent runs yet. Hover a message and click the robot button.
+    running: Running
+    show: Show
   settings:
     note: "Agents get the message, its sender and up to 20 earlier messages. Nothing is sent to Teams without you."
     on_this_computer: ON THIS COMPUTER
@@ -697,6 +707,9 @@ agents:
     stopped: Stopped
     no_output: No output
     no_steps: No steps yet
+  toast:
+    open_chat: Open chat
+    review: Review
 auth:
   sign_in: Sign in
   splash:
@@ -735,6 +748,7 @@ shell:
   restarting: Restarting...
 status_menu:
   guest_org: "%{name} (Guest)"
+  org_sign_in: There was a problem with this organization. Switch to learn more.
   view_account: View account
   sign_out: "Sign out"
   switch_account: Switch account
@@ -858,6 +872,21 @@ text_viewer:
   open_in_browser: Open in browser
   cant_preview: This file can't be previewed.
   failed: "Could not load the file: %{detail}"
+  preview: Preview
+  diagram_failed: Diagram could not be rendered
+  block_too_large: This block is too large to preview.
+  over_limit: Over the preview limit.
+  external_image_blocked: External image blocked. Please use an image from the same tenant.
+video_viewer:
+  open_externally: Open externally
+  full_screen: "Full screen (F11)"
+  close: "Close (Esc)"
+  play: "Play (Space)"
+  pause: "Pause (Space)"
+  replay: "Replay (Space)"
+  mute: "Mute (M)"
+  unmute: "Unmute (M)"
+  failed: "Could not play the video: %{detail}"
 group_picture:
   change_picture: Change picture
   wrong_type: Choose a PNG or JPEG picture.

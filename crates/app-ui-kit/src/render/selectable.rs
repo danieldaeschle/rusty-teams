@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::blocks::{CODE_PADDING, EMOJI_PLACEHOLDER};
 use super::hooks::{open_link, open_profile_link};
+use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
 
 /// No-break space: it stays on the last word's line (GPUI wraps it as glue), and Google Sans Flex has it,
@@ -350,7 +351,7 @@ impl IntoElement for SelectableRichText {
 
 impl Element for SelectableRichText {
     type RequestLayoutState = Participant;
-    type PrepaintState = (Hitbox, Option<LinkTooltip>);
+    type PrepaintState = (Hitbox, Option<LinkTooltip>, Option<LinkContextMenu>);
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -396,8 +397,11 @@ impl Element for SelectableRichText {
             .with_text_bounds(vec![bounds])
             .with_rendered_element(handle, window, cx);
         handle.register(registration, window, cx);
-        let tooltip = LinkTooltip::prepaint(global_id, !self.links.is_empty(), window);
-        (hitbox, tooltip)
+        let has_links = !self.links.is_empty();
+        let menu = LinkContextMenu::prepaint(global_id, has_links, window, cx);
+        let menu_open = menu.as_ref().is_some_and(LinkContextMenu::is_open);
+        let tooltip = LinkTooltip::prepaint(global_id, has_links && !menu_open, window);
+        (hitbox, tooltip, menu)
     }
 
     fn paint(
@@ -406,7 +410,7 @@ impl Element for SelectableRichText {
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         participant: &mut Self::RequestLayoutState,
-        (hitbox, tooltip): &mut Self::PrepaintState,
+        (hitbox, tooltip, menu): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -482,25 +486,6 @@ impl Element for SelectableRichText {
             CursorStyle::IBeam
         };
         window.set_cursor_style(cursor, hitbox);
-        if let Some(tooltip) = tooltip {
-            let (tooltip_layout, tooltip_links) = (layout.clone(), self.links.clone());
-            tooltip.paint(
-                hitbox,
-                move |position| link_at(&tooltip_layout, &tooltip_links, position),
-                window,
-            );
-        }
-        if !self.links.is_empty() {
-            let (hover_layout, hover_links, hover_hitbox) =
-                (layout.clone(), self.links.clone(), hitbox.clone());
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
-                let over_link = hover_hitbox.is_hovered(window)
-                    && link_at(&hover_layout, &hover_links, event.position).is_some();
-                if phase.bubble() && over_link != hovered_link {
-                    window.refresh();
-                }
-            });
-        }
         // gpui-base updates the selection on drag without notifying a view, so nothing redraws.
         window.on_mouse_event(|event: &MouseMoveEvent, phase, window, _| {
             if phase.bubble() && event.pressed_button == Some(MouseButton::Left) {
@@ -510,16 +495,38 @@ impl Element for SelectableRichText {
         if self.links.is_empty() {
             return;
         }
-        let links = std::mem::take(&mut self.links);
+        let links = Rc::new(std::mem::take(&mut self.links));
+        let url_at = move |position| link_at(&layout, &links, position);
+        if let Some(tooltip) = tooltip {
+            tooltip.paint(hitbox, url_at.clone(), window);
+        }
+        let left_pressed = menu.as_ref().map(|menu| menu.left_pressed());
+        if let Some(menu) = menu {
+            menu.paint(hitbox, url_at.clone(), window, cx);
+        }
+        let hover_hitbox = hitbox.clone();
+        let hover_url = url_at.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+            let over_link = hover_hitbox.is_hovered(window) && hover_url(event.position).is_some();
+            if phase.bubble() && over_link != hovered_link {
+                window.refresh();
+            }
+        });
         let hitbox = hitbox.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if !phase.bubble() || event.button != MouseButton::Left || !hitbox.is_hovered(window) {
+            if !phase.bubble() || event.button != MouseButton::Left {
+                return;
+            }
+            let pressed_here = left_pressed
+                .as_ref()
+                .is_none_or(|pressed| pressed.replace(false));
+            if !pressed_here || !hitbox.is_hovered(window) {
                 return;
             }
             if !TextSelection::selected_text(window, cx).is_empty() {
                 return;
             }
-            if let Some(url) = link_at(&layout, &links, event.position)
+            if let Some(url) = url_at(event.position)
                 && !open_profile_link(&url, event.position, cx)
             {
                 open_link(&url, cx);

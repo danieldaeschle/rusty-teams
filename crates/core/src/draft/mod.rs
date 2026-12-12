@@ -149,11 +149,92 @@ pub enum LineKind {
     Heading(u8),
     Table(Table),
     Rule,
+    /// A bullet or numbered item inside a quote.
+    QuotedList {
+        ordered: bool,
+        depth: u8,
+    },
+    /// A line inside the list item above it, after a soft break: no marker of its own.
+    ListContinuation {
+        ordered: bool,
+        depth: u8,
+        quoted: bool,
+    },
 }
 
 impl LineKind {
+    /// A list item with a marker, inside a quote or not.
     pub fn is_list(&self) -> bool {
-        matches!(self, LineKind::Bullet(_) | LineKind::Numbered(_))
+        matches!(
+            self,
+            LineKind::Bullet(_) | LineKind::Numbered(_) | LineKind::QuotedList { .. }
+        )
+    }
+
+    pub fn is_list_continuation(&self) -> bool {
+        matches!(self, LineKind::ListContinuation { .. })
+    }
+
+    /// A list item or a line inside one.
+    pub fn is_in_list(&self) -> bool {
+        self.is_list() || self.is_list_continuation()
+    }
+
+    /// A line the quote bar covers.
+    pub fn is_quoted(&self) -> bool {
+        matches!(
+            self,
+            LineKind::Quote
+                | LineKind::QuotedList { .. }
+                | LineKind::ListContinuation { quoted: true, .. }
+        )
+    }
+
+    /// Whether the list the line belongs to is numbered, or `None` outside lists.
+    pub fn list_ordered(&self) -> Option<bool> {
+        match self {
+            LineKind::Bullet(_) => Some(false),
+            LineKind::Numbered(_) => Some(true),
+            LineKind::QuotedList { ordered, .. } | LineKind::ListContinuation { ordered, .. } => {
+                Some(*ordered)
+            }
+            _ => None,
+        }
+    }
+
+    /// The item with a marker for a list of this style.
+    pub fn list_item(ordered: bool, depth: u8, quoted: bool) -> LineKind {
+        match (quoted, ordered) {
+            (true, _) => LineKind::QuotedList { ordered, depth },
+            (false, true) => LineKind::Numbered(depth),
+            (false, false) => LineKind::Bullet(depth),
+        }
+    }
+
+    /// The line a soft break inside this list line starts.
+    pub fn as_continuation(&self) -> Option<LineKind> {
+        Some(LineKind::ListContinuation {
+            ordered: self.list_ordered()?,
+            depth: self.depth(),
+            quoted: self.is_quoted(),
+        })
+    }
+
+    /// What a list line becomes when it leaves the list: quoted text in a quote.
+    pub fn exit_list(&self) -> LineKind {
+        if self.is_quoted() {
+            LineKind::Quote
+        } else {
+            LineKind::Text
+        }
+    }
+
+    fn with_list_style(&self, ordered: bool, quoted: bool) -> LineKind {
+        let item = LineKind::list_item(ordered, self.depth(), quoted);
+        match self {
+            LineKind::ListContinuation { .. } => item.as_continuation().unwrap_or(item),
+            _ => item,
+        }
     }
 
     pub fn is_table(&self) -> bool {
@@ -171,19 +252,41 @@ impl LineKind {
 
     pub fn depth(&self) -> u8 {
         match self {
-            LineKind::Bullet(depth) | LineKind::Numbered(depth) => *depth,
+            LineKind::Bullet(depth)
+            | LineKind::Numbered(depth)
+            | LineKind::QuotedList { depth, .. }
+            | LineKind::ListContinuation { depth, .. } => *depth,
             _ => 0,
         }
     }
 
-    pub fn same_format(&self, other: &LineKind) -> bool {
-        std::mem::discriminant(self) == std::mem::discriminant(other)
+    /// Whether this line carries the format of the toolbar's `format`: a quoted list is
+    /// both a quote and a list.
+    pub fn same_format(&self, format: &LineKind) -> bool {
+        match format {
+            LineKind::Quote => self.is_quoted(),
+            LineKind::Bullet(_) | LineKind::Numbered(_) => {
+                self.list_ordered() == format.list_ordered()
+            }
+            _ => std::mem::discriminant(self) == std::mem::discriminant(format),
+        }
     }
 
-    fn with_depth(&self, depth: u8) -> LineKind {
+    pub fn with_depth(&self, depth: u8) -> LineKind {
         match self {
             LineKind::Bullet(_) => LineKind::Bullet(depth),
             LineKind::Numbered(_) => LineKind::Numbered(depth),
+            LineKind::QuotedList { ordered, .. } => LineKind::QuotedList {
+                ordered: *ordered,
+                depth,
+            },
+            LineKind::ListContinuation {
+                ordered, quoted, ..
+            } => LineKind::ListContinuation {
+                ordered: *ordered,
+                depth,
+                quoted: *quoted,
+            },
             other => other.clone(),
         }
     }

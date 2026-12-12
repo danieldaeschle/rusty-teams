@@ -85,6 +85,11 @@ pub enum BackendEvent {
     /// Microsoft refused the open guest org's tokens while the home org still signs in.
     GuestOrgRefused(String),
     OrgMessage(crate::org_watch::OrgMessage),
+    /// Another org refuses to renew its session (`needed`), or works again.
+    OrgSignIn {
+        org_id: String,
+        needed: bool,
+    },
     /// Work path refused a personal MSA; the UI should relaunch into the personal profile.
     SwitchToPersonal,
     /// Work path refused a consumer token once; the UI should relaunch the work window with
@@ -119,6 +124,7 @@ impl BackendEvent {
             BackendEvent::Orgs(_) => "Orgs".into(),
             BackendEvent::GuestOrgRefused(_) => "GuestOrgRefused".into(),
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
+            BackendEvent::OrgSignIn { .. } => "OrgSignIn".into(),
             BackendEvent::SwitchToPersonal => "SwitchToPersonal".into(),
             BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),

@@ -12,6 +12,7 @@ use super::syntax::{self, Token};
 use crate::widgets::symbol;
 use app_base::emoji::fluent;
 use app_base::theme;
+use teams_core::Align;
 
 const LIST_GAP: f32 = 2.;
 const INDENT_STEP: f32 = teams_core::INDENT_PIXELS as f32;
@@ -609,6 +610,8 @@ pub fn render_table(
                         .border_color(theme::border_strong());
                     match row.get(column) {
                         Some(content) => cell
+                            .when(content.align == Align::Center, |cell| cell.text_center())
+                            .when(content.align == Align::Right, |cell| cell.text_right())
                             .flex()
                             .flex_col()
                             .gap(px(6.))

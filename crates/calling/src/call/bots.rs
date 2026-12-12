@@ -54,6 +54,52 @@ pub(super) fn report_organizer_result(
     });
 }
 
+/// Which admit button a click was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AdmitAsk {
+    One,
+    All,
+}
+
+/// Refusals of one "Admit all" arrive together; within this window they show one notice.
+pub(super) const ADMIT_NOTICE_WINDOW: Duration = Duration::from_secs(5);
+
+/// The notice for admits the server refused after accepting them (`admitParticipantFailure`).
+/// The callback does not name its request, so the notice is worded for the last admit button
+/// clicked, and refusals that come close together show it once.
+#[derive(Debug, Default)]
+pub(super) struct AdmitNotices {
+    last: Option<AdmitAsk>,
+    shown_at: Option<Instant>,
+}
+
+impl AdmitNotices {
+    /// A new click gets its own notice, also right after the last one.
+    pub(super) fn clicked(&mut self, ask: AdmitAsk) {
+        self.last = Some(ask);
+        self.shown_at = None;
+    }
+
+    /// The click's request failed at once and its notice is already up.
+    pub(super) fn shown(&mut self, now: Instant) {
+        self.shown_at = Some(now);
+    }
+
+    pub(super) fn refused(&mut self, now: Instant) -> Option<&'static str> {
+        if self
+            .shown_at
+            .is_some_and(|shown| now.duration_since(shown) < ADMIT_NOTICE_WINDOW)
+        {
+            return None;
+        }
+        self.shown_at = Some(now);
+        Some(match self.last {
+            Some(AdmitAsk::All) => ADMIT_ALL_FAILED_NOTICE,
+            Some(AdmitAsk::One) | None => ADMIT_FAILED_NOTICE,
+        })
+    }
+}
+
 pub(super) fn named_caption(mut entry: CaptionEntry, roster: &Roster) -> CaptionEntry {
     if entry.display_name.is_empty() {
         entry.display_name = roster
@@ -246,5 +292,52 @@ pub(super) async fn run_bot_steps(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_admit_all_says_so_once() {
+        let start = Instant::now();
+        let mut notices = AdmitNotices::default();
+        notices.clicked(AdmitAsk::All);
+        assert_eq!(notices.refused(start), Some(ADMIT_ALL_FAILED_NOTICE));
+        // The other guests of the same click are refused right after: no second notice.
+        let soon = start + Duration::from_millis(300);
+        assert_eq!(notices.refused(soon), None);
+        assert_eq!(notices.refused(soon), None);
+    }
+
+    #[test]
+    fn a_later_refusal_shows_again_worded_for_the_last_click() {
+        let start = Instant::now();
+        let mut notices = AdmitNotices::default();
+        notices.clicked(AdmitAsk::One);
+        assert_eq!(notices.refused(start), Some(ADMIT_FAILED_NOTICE));
+        notices.clicked(AdmitAsk::One);
+        let later = start + ADMIT_NOTICE_WINDOW;
+        assert_eq!(notices.refused(later), Some(ADMIT_FAILED_NOTICE));
+        // An "Admit all" whose request already failed shows its notice once, not again
+        // for the guests the server took before the error and refuses later.
+        notices.clicked(AdmitAsk::All);
+        let failed = later + ADMIT_NOTICE_WINDOW;
+        notices.shown(failed);
+        assert_eq!(notices.refused(failed + Duration::from_secs(1)), None);
+        // A new click right after a refusal still gets its own notice, in its own words.
+        notices.clicked(AdmitAsk::One);
+        let next = failed + Duration::from_secs(2);
+        assert_eq!(notices.refused(next), Some(ADMIT_FAILED_NOTICE));
+        notices.clicked(AdmitAsk::All);
+        let all = next + Duration::from_secs(1);
+        assert_eq!(notices.refused(all), Some(ADMIT_ALL_FAILED_NOTICE));
+        assert_eq!(notices.refused(all + Duration::from_millis(200)), None);
+        // Nothing clicked yet: a refusal still says that someone was not let in.
+        assert_eq!(
+            AdmitNotices::default().refused(start),
+            Some(ADMIT_FAILED_NOTICE)
+        );
     }
 }

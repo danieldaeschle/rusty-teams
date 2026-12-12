@@ -190,6 +190,8 @@ impl<R: Remote> SyncEngine<R> {
         {
             let directory = users
                 .into_iter()
+                // A typed address names one account; that hit stays whatever it lacks.
+                .filter(|user| query.contains('@') || has_mail_address(user))
                 .filter(|user| seen.insert(user.id.clone()))
                 .map(directory_person)
                 .map(MentionCandidate::Person);
@@ -278,6 +280,14 @@ fn tag_candidate(tag: Tag) -> MentionCandidate {
         name: tag.display_name,
         member_count: tag.member_count,
     }
+}
+
+/// A directory hit without an email address is left out of a name search: a tenant's separate
+/// admin account "Ada Example (Admin)" has none, and Teams lists only the person's own account.
+fn has_mail_address(user: &User) -> bool {
+    user.mail
+        .as_deref()
+        .is_some_and(|mail| !mail.trim().is_empty())
 }
 
 fn directory_person(user: User) -> PersonCandidate {

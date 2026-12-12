@@ -134,7 +134,7 @@ fn frame_image(demo: &DemoGif, index: u32) -> RgbaImage {
     })
 }
 
-fn hsv(hue: f32, saturation: f32, value: f32) -> [u8; 3] {
+pub(crate) fn hsv(hue: f32, saturation: f32, value: f32) -> [u8; 3] {
     let hue = hue.rem_euclid(360.) / 60.;
     let chroma = value * saturation;
     let second = chroma * (1. - (hue % 2. - 1.).abs());

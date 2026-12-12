@@ -120,6 +120,12 @@ pub struct WaylandWindowState {
     input_handler: Option<PlatformInputHandler>,
     decorations: WindowDecorations,
     background_appearance: WindowBackgroundAppearance,
+    /// A window the user cannot resize keeps its own size: the compositor's configure size is
+    /// only a hint for it, and following it would undo a size the app set after mapping.
+    resizable: bool,
+    /// The size the app chose for a non-resizable window (outer, inset included), restored when
+    /// it leaves a maximized or tiled state.
+    own_size: Size<Pixels>,
     fullscreen: bool,
     maximized: bool,
     /// `Hidden` while the `xdg_toplevel` `suspended` state (xdg-shell v6) is set.
@@ -557,6 +563,24 @@ pub struct WaylandWindowStatePtr {
 }
 
 impl WaylandWindowState {
+    /// Sets the xdg window geometry from the current bounds, client inset and tiling. It is
+    /// double-buffered: the next commit applies it.
+    fn set_geometry_from_bounds(&self) {
+        let window_geometry = inset_by_tiling(
+            self.bounds.map_origin(|_| px(0.0)),
+            self.inset(),
+            self.tiling,
+        )
+        .map(|v| f32::from(v) as i32)
+        .map_size(|v| if v <= 0 { 1 } else { v });
+        self.surface_state.set_geometry(
+            window_geometry.origin.x,
+            window_geometry.origin.y,
+            window_geometry.size.width,
+            window_geometry.size.height,
+        );
+    }
+
     pub(crate) fn new(
         handle: AnyWindowHandle,
         surface: wl_surface::WlSurface,
@@ -618,6 +642,8 @@ impl WaylandWindowState {
             input_handler: None,
             decorations: WindowDecorations::Client,
             background_appearance: WindowBackgroundAppearance::Opaque,
+            resizable: options.is_resizable,
+            own_size: options.bounds.size,
             fullscreen: false,
             maximized: false,
             visibility: WindowVisibility::Visible,
@@ -1096,6 +1122,7 @@ impl WaylandWindowStatePtr {
 
                 if let Some(mut configure) = state.in_progress_configure.take() {
                     let got_unmaximized = state.maximized && !configure.maximized;
+                    let got_untiled = state.tiling.is_tiled() && !configure.tiling.is_tiled();
                     state.fullscreen = configure.fullscreen;
                     state.maximized = configure.maximized;
                     state.tiling = configure.tiling;
@@ -1110,11 +1137,16 @@ impl WaylandWindowStatePtr {
                             state.resize_throttle = true;
                         }
                         if !configure.fullscreen && !configure.maximized {
-                            configure.size = if got_unmaximized {
-                                Some(state.window_bounds.size)
-                            } else {
-                                compute_outer_size(state.inset(), configure.size, state.tiling)
-                            };
+                            configure.size = configure_size(ConfigureSize {
+                                resizable: state.resizable,
+                                got_unmaximized,
+                                got_untiled,
+                                inset: state.inset(),
+                                tiling: state.tiling,
+                                configured: configure.size,
+                                window_bounds: state.window_bounds.size,
+                                own_size: state.own_size,
+                            });
                             if let Some(size) = configure.size {
                                 state.window_bounds = Bounds {
                                     origin: Point::default(),
@@ -1137,21 +1169,7 @@ impl WaylandWindowStatePtr {
             }
             let state = self.state.borrow_mut();
             state.surface_state.ack_configure(serial);
-
-            let window_geometry = inset_by_tiling(
-                state.bounds.map_origin(|_| px(0.0)),
-                state.inset(),
-                state.tiling,
-            )
-            .map(|v| f32::from(v) as i32)
-            .map_size(|v| if v <= 0 { 1 } else { v });
-
-            state.surface_state.set_geometry(
-                window_geometry.origin.x,
-                window_geometry.origin.y,
-                window_geometry.size.width,
-                window_geometry.size.height,
-            );
+            state.set_geometry_from_bounds();
 
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
             drop(state);
@@ -1706,6 +1724,13 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn resize(&mut self, size: Size<Pixels>) {
+        {
+            let mut state = self.borrow_mut();
+            let floating = !state.maximized && !state.fullscreen && !state.tiling.is_tiled();
+            if !state.resizable && floating {
+                state.own_size = size;
+            }
+        }
         let state = self.borrow();
         let state_ptr = self.0.clone();
 
@@ -1750,7 +1775,12 @@ impl PlatformWindow for WaylandWindow {
         state
             .globals
             .executor
-            .spawn(async move { state_ptr.resize(size) })
+            .spawn(async move {
+                state_ptr.resize(size);
+                // A configure acked before this ran set the geometry from the old size; set it
+                // again now that the bounds hold the new one.
+                state_ptr.state.borrow().set_geometry_from_bounds();
+            })
             .detach();
     }
 
@@ -2314,6 +2344,95 @@ impl ResizeEdgeWaylandExt for ResizeEdge {
             ResizeEdge::BottomLeft => xdg_toplevel::ResizeEdge::BottomLeft,
             ResizeEdge::Left => xdg_toplevel::ResizeEdge::Left,
             ResizeEdge::TopLeft => xdg_toplevel::ResizeEdge::TopLeft,
+        }
+    }
+}
+
+/// What [`configure_size`] decides from.
+struct ConfigureSize {
+    resizable: bool,
+    got_unmaximized: bool,
+    got_untiled: bool,
+    inset: Pixels,
+    tiling: Tiling,
+    configured: Option<Size<Pixels>>,
+    window_bounds: Size<Pixels>,
+    own_size: Size<Pixels>,
+}
+
+/// The outer size a non-maximized, non-fullscreen configure gives the window, or `None` to keep
+/// the current one. A non-resizable window follows the compositor only while tiled, returns to
+/// the size the app chose when it leaves a maximized or tiled state, and otherwise keeps its own
+/// size (GNOME re-sends the size it saw at mapping on focus changes).
+fn configure_size(input: ConfigureSize) -> Option<Size<Pixels>> {
+    if input.resizable {
+        return if input.got_unmaximized {
+            Some(input.window_bounds)
+        } else {
+            compute_outer_size(input.inset, input.configured, input.tiling)
+        };
+    }
+    if input.tiling.is_tiled() {
+        compute_outer_size(input.inset, input.configured, input.tiling)
+    } else if input.got_unmaximized || input.got_untiled {
+        Some(input.own_size)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod configure_size_tests {
+    use super::{ConfigureSize, Tiling, configure_size};
+    use gpui::{px, size};
+
+    fn input(resizable: bool) -> ConfigureSize {
+        ConfigureSize {
+            resizable,
+            got_unmaximized: false,
+            got_untiled: false,
+            inset: px(20.),
+            tiling: Tiling::default(),
+            configured: Some(size(px(340.), px(92.))),
+            window_bounds: size(px(800.), px(600.)),
+            own_size: size(px(402.), px(154.)),
+        }
+    }
+
+    #[test]
+    fn a_resizable_window_follows_the_compositor_and_restores_its_bounds() {
+        assert_eq!(configure_size(input(true)), Some(size(px(380.), px(132.))));
+        let restored = ConfigureSize {
+            got_unmaximized: true,
+            ..input(true)
+        };
+        assert_eq!(configure_size(restored), Some(size(px(800.), px(600.))));
+    }
+
+    #[test]
+    fn a_non_resizable_window_keeps_its_size_on_a_plain_configure() {
+        assert_eq!(configure_size(input(false)), None);
+    }
+
+    #[test]
+    fn a_non_resizable_window_follows_a_tile_and_returns_to_its_own_size() {
+        let tiled = ConfigureSize {
+            tiling: Tiling::tiled(),
+            configured: Some(size(px(1280.), px(1332.))),
+            ..input(false)
+        };
+        assert_eq!(configure_size(tiled), Some(size(px(1280.), px(1332.))));
+        for left in [
+            ConfigureSize {
+                got_untiled: true,
+                ..input(false)
+            },
+            ConfigureSize {
+                got_unmaximized: true,
+                ..input(false)
+            },
+        ] {
+            assert_eq!(configure_size(left), Some(size(px(402.), px(154.))));
         }
     }
 }

@@ -2,6 +2,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -124,6 +125,7 @@ pub struct RowActions {
     pub delivery: DeliveryActions,
     pub reply: RowAction,
     pub open_context: Option<Rc<dyn Fn(Point<Pixels>, &mut App)>>,
+    pub right_press: RightPress,
     pub context_menu: Option<AnyElement>,
     pub hovered: Option<HoverChange>,
     pub menu: Option<MessageMenu>,
@@ -144,6 +146,97 @@ pub struct RowActions {
     pub undo_delete: SharedRowAction,
     pub compact: bool,
     pub appear: Option<AppearKind>,
+}
+
+/// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
+/// it acts only over that same message, so moving off before releasing cancels it.
+#[derive(Clone, Default)]
+pub struct RightPress(Rc<RefCell<Option<String>>>);
+
+impl RightPress {
+    pub fn clear(&self) {
+        self.0.borrow_mut().take();
+    }
+
+    fn arm(&self, key: &str) {
+        *self.0.borrow_mut() = Some(key.to_owned());
+    }
+
+    fn clear_if(&self, key: &str) {
+        let mut armed = self.0.borrow_mut();
+        if armed.as_deref() == Some(key) {
+            armed.take();
+        }
+    }
+
+    fn take(&self) -> Option<String> {
+        self.0.borrow_mut().take()
+    }
+
+    /// Any press drops an arm a lost release left behind: capture for presses inside the
+    /// timeline (it runs before the pressed row arms itself), out for presses elsewhere.
+    pub fn clear_on_any_press<E: InteractiveElement>(&self, element: E) -> E {
+        let (inside, outside) = (self.clone(), self.clone());
+        element
+            .capture_any_mouse_down(move |_, _, _| inside.clear())
+            .on_mouse_down_out(move |_, _, _| outside.clear())
+    }
+}
+
+pub fn on_right_click<E: InteractiveElement>(
+    element: E,
+    key: &str,
+    press: RightPress,
+    open_context: Option<Rc<dyn Fn(Point<Pixels>, &mut App)>>,
+    reply: RowAction,
+) -> E {
+    let (menu, act): (bool, Box<dyn Fn(Point<Pixels>, &mut App)>) = match (open_context, reply) {
+        (Some(open_context), _) => (
+            true,
+            Box::new(move |position, cx| open_context(position, cx)),
+        ),
+        (None, Some(reply)) => (false, Box::new(move |_, cx| reply(cx))),
+        (None, None) => return element,
+    };
+    // Teams on Windows opens the message menu on the release (the browser's contextmenu event); macOS and Linux
+    // open context menus on the press. A reply acts on the release so moving off cancels it, except on macOS: a
+    // Ctrl-click arrives as a right press but its release may come as a left one, which would leave the reply
+    // armed and never fire, so macOS keeps replying on the press.
+    let on_release = if menu {
+        cfg!(windows)
+    } else {
+        !cfg!(target_os = "macos")
+    };
+    if !on_release {
+        return element.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+            if menu {
+                cx.stop_propagation();
+            }
+            act(event.position, cx)
+        });
+    }
+    let (pressed, released, released_out) = (press.clone(), press.clone(), press);
+    let (armed_key, own_key, out_key) = (key.to_owned(), key.to_owned(), key.to_owned());
+    // Images and reaction pills stop the right press before it bubbles up here, so they
+    // never arm the row. Stale arms are dropped by the timeline (RightPress::clear_on_any_press).
+    element
+        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            if menu {
+                cx.stop_propagation();
+            }
+            pressed.arm(&armed_key);
+        })
+        .on_mouse_up(MouseButton::Right, move |event, _, cx| {
+            if released.take().as_deref() == Some(own_key.as_str()) {
+                if menu {
+                    cx.stop_propagation();
+                }
+                act(event.position, cx);
+            }
+        })
+        .on_mouse_up_out(MouseButton::Right, move |_, _, _| {
+            released_out.clear_if(&out_key)
+        })
 }
 
 pub fn row_spacing(has_previous: bool, compact: bool) -> f32 {
@@ -859,6 +952,7 @@ pub fn render_message_row(
         delivery,
         reply,
         open_context,
+        right_press,
         context_menu,
         hovered,
         menu,
@@ -930,18 +1024,7 @@ pub fn render_message_row(
                 .when(checked && !highlighted, |element| {
                     element.bg(theme::accent().opacity(SELECTED_TINT))
                 })
-                .map(|element| match (open_context, reply) {
-                    (Some(open_context), _) => {
-                        element.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                            cx.stop_propagation();
-                            open_context(event.position, cx)
-                        })
-                    }
-                    (None, Some(reply)) => {
-                        element.on_mouse_down(MouseButton::Right, move |_, _, cx| reply(cx))
-                    }
-                    (None, None) => element,
-                })
+                .map(|element| on_right_click(element, &row.key, right_press, open_context, reply))
                 .children(context_menu)
                 .child(body),
         )
@@ -1025,5 +1108,136 @@ mod density_tests {
         assert_eq!(runway_width(2400., false), 1060.);
         assert_eq!(runway_width(800., false), 800.);
         assert_eq!(runway_width(2400., true), 2400.);
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod right_click_tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::{
+        App, Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+        ParentElement as _, Pixels, Point, Render, Styled as _, TestAppContext, VisualTestContext,
+        Window, div, point, px,
+    };
+
+    use super::{RightPress, on_right_click};
+
+    const ROW_HEIGHT: f32 = 40.;
+    const IMAGE_LEFT: f32 = 100.;
+
+    /// Two message rows in a timeline; row A holds an image that keeps the right press for itself.
+    struct Rows {
+        press: RightPress,
+        replies: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl Rows {
+        fn row(&self, key: &'static str) -> gpui_kit::Div {
+            let replies = self.replies.clone();
+            let reply: super::RowAction =
+                Some(Box::new(move |_: &mut App| replies.borrow_mut().push(key)));
+            on_right_click(
+                div().w(px(200.)).h(px(ROW_HEIGHT)),
+                key,
+                self.press.clone(),
+                None,
+                reply,
+            )
+        }
+    }
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let image = div()
+                .absolute()
+                .left(px(IMAGE_LEFT))
+                .top_0()
+                .size(px(ROW_HEIGHT))
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+            self.press.clear_on_any_press(
+                div()
+                    .size_full()
+                    .child(self.row("a").relative().child(image))
+                    .child(self.row("b")),
+            )
+        }
+    }
+
+    fn on_a() -> Point<Pixels> {
+        point(px(10.), px(ROW_HEIGHT / 2.))
+    }
+
+    fn on_b() -> Point<Pixels> {
+        point(px(10.), px(ROW_HEIGHT * 1.5))
+    }
+
+    fn on_image() -> Point<Pixels> {
+        point(px(IMAGE_LEFT + 10.), px(ROW_HEIGHT / 2.))
+    }
+
+    fn rows(cx: &mut TestAppContext) -> (Rc<RefCell<Vec<&'static str>>>, &mut VisualTestContext) {
+        let replies = Rc::new(RefCell::new(Vec::new()));
+        let (_, cx) = cx.add_window_view({
+            let replies = replies.clone();
+            move |_, _| Rows {
+                press: RightPress::default(),
+                replies,
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (replies, cx)
+    }
+
+    fn press(cx: &mut VisualTestContext, at: Point<Pixels>, button: MouseButton) {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, button, Modifiers::default());
+    }
+
+    fn release(cx: &mut VisualTestContext, at: Point<Pixels>, button: MouseButton) {
+        cx.simulate_mouse_move(at, button, Modifiers::default());
+        cx.simulate_mouse_up(at, button, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn right_press_on_one_row_and_release_on_another_does_nothing(cx: &mut TestAppContext) {
+        let (replies, cx) = rows(cx);
+        press(cx, on_a(), MouseButton::Right);
+        release(cx, on_b(), MouseButton::Right);
+        assert!(replies.borrow().is_empty());
+        // Nothing stays armed: a release on A afterwards does not reply either.
+        release(cx, on_a(), MouseButton::Right);
+        assert!(replies.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn right_release_on_the_pressed_row_replies_once(cx: &mut TestAppContext) {
+        let (replies, cx) = rows(cx);
+        press(cx, on_a(), MouseButton::Right);
+        release(cx, on_a(), MouseButton::Right);
+        assert_eq!(*replies.borrow(), ["a"]);
+        release(cx, on_a(), MouseButton::Right);
+        assert_eq!(*replies.borrow(), ["a"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_lost_release_is_cleared_by_the_next_press(cx: &mut TestAppContext) {
+        let (replies, cx) = rows(cx);
+        // The right release never arrives (e.g. it went to another window).
+        press(cx, on_a(), MouseButton::Right);
+        press(cx, on_b(), MouseButton::Left);
+        release(cx, on_b(), MouseButton::Left);
+        release(cx, on_a(), MouseButton::Right);
+        assert!(replies.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_right_press_on_an_image_does_not_arm_its_row(cx: &mut TestAppContext) {
+        let (replies, cx) = rows(cx);
+        press(cx, on_image(), MouseButton::Right);
+        release(cx, on_a(), MouseButton::Right);
+        assert!(replies.borrow().is_empty());
     }
 }

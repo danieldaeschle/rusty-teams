@@ -317,7 +317,8 @@ impl Roster {
                 })
                 .collect();
             let part = format!(
-                "{tag}: muted={} server_muted={} lobby={} streams=[{}]",
+                "{tag}: role={} muted={} server_muted={} lobby={} streams=[{}]",
+                member.role.map_or("-", MeetingRole::wire),
                 member.muted,
                 member.server_muted,
                 member.in_lobby,
@@ -380,8 +381,8 @@ impl Roster {
 }
 
 /// The roster line of the call report. Teams sends roster updates for changes
-/// the line does not show (versions, hands, roles), so it skips a line that
-/// repeats the last one.
+/// the line does not show (versions, hands), so it skips a line that repeats
+/// the last one.
 #[derive(Debug, Default)]
 pub struct RosterReport {
     last: Option<String>,
@@ -813,15 +814,17 @@ mod tests {
     #[test]
     fn the_diagnostic_summary_names_nobody() {
         let mut roster = Roster::default();
+        let mut me = sending(participant("Me", 1, "active", false, 201), Some(250), None);
+        me["meetingRole"] = json!("presenter");
         roster.apply(&delta(json!({
-            "8:orgid:me": sending(participant("Me", 1, "active", false, 201), Some(250), None),
+            "8:orgid:me": me,
             "8:orgid:a": sending(participant("Ana", 1, "active", true, 301), None, Some(311)),
         })));
         let summary = roster.diagnostic_summary("8:orgid:me");
         assert_eq!(
             summary,
-            "self: muted=false server_muted=false lobby=false streams=[audio sendrecv, video sendonly, applicationsharing-video recvonly]; \
-             peer 1: muted=true server_muted=false lobby=false streams=[audio sendrecv, video inactive, applicationsharing-video sendrecv]"
+            "self: role=presenter muted=false server_muted=false lobby=false streams=[audio sendrecv, video sendonly, applicationsharing-video recvonly]; \
+             peer 1: role=- muted=true server_muted=false lobby=false streams=[audio sendrecv, video inactive, applicationsharing-video sendrecv]"
         );
         for private in ["orgid", "Me", "Ana", "201", "250", "301", "311"] {
             assert!(!summary.contains(private), "{private} in {summary}");
@@ -853,7 +856,7 @@ mod tests {
         let summary = roster_with_peers(300, false).diagnostic_summary("8:orgid:me");
         assert_eq!(
             summary,
-            "self: muted=false server_muted=false lobby=false streams=[audio ?, video ?]; 300 peers"
+            "self: role=- muted=false server_muted=false lobby=false streams=[audio ?, video ?]; 300 peers"
         );
     }
 
@@ -862,7 +865,7 @@ mod tests {
         let summary = roster_with_peers(3, false).diagnostic_summary("8:orgid:me");
         assert!(summary.starts_with("self: "), "{summary}");
         assert_eq!(summary.matches("peer ").count(), 3, "{summary}");
-        assert!(summary.contains("peer 3: muted=false"), "{summary}");
+        assert!(summary.contains("peer 3: role=- muted=false"), "{summary}");
         assert!(!summary.contains("peers"), "{summary}");
     }
 

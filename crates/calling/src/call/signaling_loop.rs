@@ -468,6 +468,10 @@ pub(super) async fn on_callback(
                         &answer.sdp,
                         &pending.signaled,
                         &pending.browser_offer,
+                        pending.change,
+                        (s.layout == Layout::OneToOne)
+                            .then_some(s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID)),
+                        &mut s.current.held_camera_mid,
                     )
                     .await
                 } else {
@@ -481,6 +485,9 @@ pub(super) async fn on_callback(
                 };
                 match applied {
                     Ok(()) => {
+                        if let Err(error) = s.local_video.apply_pending_share_parameters() {
+                            timeline.record("share parameters failed", error.to_string());
+                        }
                         if let Some(url) = answer.links.get("mediaAcknowledgement") {
                             let _ = s
                                 .remote
@@ -506,7 +513,7 @@ pub(super) async fn on_callback(
                             Change::Share(true)
                                 if !answer.from_mixer && !s.local_video.share_sending() =>
                             {
-                                s.local_video.stop_share();
+                                stop_unanswered_share(&mut s.local_video);
                                 sync_software_audio(
                                     &s.factory,
                                     options,
@@ -571,6 +578,7 @@ pub(super) async fn on_callback(
                     }
                     Err(error) => {
                         timeline.record("same-peer answer rejected", error.to_string());
+                        rollback_offer(&s.current.peer).await;
                         undo_change(pending.change, &mut s.local_video, control);
                     }
                 }
@@ -649,6 +657,7 @@ pub(super) async fn on_callback(
                 s.same_peer_grace_until = None;
                 s.negotiator.same_peer_offer_failed();
                 rollback_offer(&s.current.peer).await;
+                s.local_video.share_offer_rolled_back();
                 timeline.record(
                     "glare",
                     "the remote offer is answered first, ours goes out again after",
@@ -858,9 +867,7 @@ pub(super) async fn on_callback(
                                     s.direct_video_mid.as_deref(),
                                     answered.camera_mid.as_deref(),
                                 ) {
-                                    let share = s.local_video.share_mid().and_then(|share| {
-                                        peer_transceiver(&s.current.peer, &share)
-                                    });
+                                    let share = s.local_video.share_line();
                                     if let Some(old) = &s.direct_video_mid {
                                         let key = s.video.router().key_for(old);
                                         s.video.router().set(old, None);
@@ -1254,6 +1261,7 @@ pub(super) async fn on_callback(
                 if let Some(pending) = s.same_peer.take() {
                     rollback_offer(&s.current.peer).await;
                     if is_glare_rejection(&body) {
+                        s.local_video.share_offer_rolled_back();
                         timeline.record("glare", "our offer met theirs, it goes out again");
                         s.glare_resend = Some(GlareResend {
                             change: pending.change,
@@ -1403,6 +1411,13 @@ pub(super) async fn on_callback(
             report.end = Some(end);
             advance(state, CallSignal::RemoteEnd(kind), control);
             return Ok(DriveStep::Stop);
+        }
+        // The admit request was accepted and the server refused it later, for example a
+        // presenter where only organizers may admit. Without a word the guest would just wait.
+        Ok(CallEvent::AdmitFailure(_)) => {
+            if let Some(notice) = s.admit_notices.refused(Instant::now()) {
+                control.send(CallUpdate::Notice(notice.to_owned()));
+            }
         }
         Ok(_) => {}
         Err(error) => {

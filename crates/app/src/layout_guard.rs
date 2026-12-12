@@ -159,7 +159,7 @@ mod frames {
     use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP, ROW_PADDING};
     use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
     use gpui_kit::{
-        AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
+        App, AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
         TestAppContext, VisualTestContext, WindowOptions, point, px, size,
     };
     use store::Store;
@@ -172,12 +172,13 @@ mod frames {
     };
     use gpui_kit::Entity;
 
-    use crate::app_state::{AppHandle, AppState, Mode, Selection};
+    use crate::app_state::{AppHandle, AppState, Mode, QuickView, Selection};
     use crate::call::side_panel::{SIDE_PANEL_WIDTH, SIDE_PANELS_MAX_SHARE};
     use crate::call::{ActiveCall, CallModel, ConsultCall, ZoomStep};
     use crate::channel_files::DownloadSource;
     use crate::demo;
     use crate::render::{CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG};
+    use crate::reopen_view::{self, LastView};
     use crate::settings::select_selector;
     use crate::settings::{item_selector, label, label_selector, metrics};
     use crate::settings_section::SettingsSection;
@@ -225,7 +226,7 @@ mod frames {
     use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
-    use crate::views::shell::{AppShell, Startup, bind_keys, install_globals};
+    use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
         ClearChatFilters, FilterMutedChats, FindInChat, OpenActivity, OpenAgents, OpenCalendar,
         OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenSaved,
@@ -761,6 +762,14 @@ mod frames {
         cx: &mut TestAppContext,
         agent_api: bool,
     ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
+        mount_prepared(cx, agent_api, |_, _| {})
+    }
+
+    fn mount_prepared(
+        cx: &mut TestAppContext,
+        agent_api: bool,
+        prepare: impl FnOnce(&Entity<AppState>, &mut App),
+    ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
         cx.update(gpui_kit::init);
         cx.update(|cx| {
             crate::theme::apply(cx);
@@ -781,6 +790,7 @@ mod frames {
             install_globals(&state, UserInput::new(), cx);
             crate::agents::install(state.clone(), cx);
             demo::start_session(&state, cx);
+            prepare(&state, cx);
             let shared_state = state.clone();
             let startup = Startup {
                 switcher_query: None,
@@ -795,6 +805,147 @@ mod frames {
             .0;
             (window, shared_state)
         })
+    }
+
+    /// Starts with `saved` as the view of the last run and closes the window again. Returns the
+    /// conversation the start opened and the view the close saved.
+    fn reopen(cx: &mut TestAppContext, saved: &LastView) -> (Option<Selection>, Option<LastView>) {
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                // The demo session opens a chat on its own; a real start opens none.
+                state.selection = None;
+                reopen_view::save(&state.store, saved);
+            })
+        });
+        cx.run_until_parked();
+        let (selection, store) = state.read_with(cx, |state, _| {
+            (state.selection.clone(), state.store.clone())
+        });
+        store.set_meta("ui.last_view", "").expect("clear the view");
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("close the window");
+        cx.run_until_parked();
+        (selection, reopen_view::load(&store))
+    }
+
+    /// A start hidden in the tray closes its window before the user saw it. The demo never starts
+    /// hidden, so the wait is set by hand.
+    #[gpui_kit::test]
+    fn a_window_nobody_saw_leaves_the_last_view_to_the_next_one(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let saved = last_view("channels", channel, None);
+        let (first, state) = mount(cx);
+        cx.run_until_parked();
+        let store = state.read_with(cx, |state, _| state.store.clone());
+        reopen_view::save(&store, &saved);
+        cx.update(|cx| cx.set_global(LastViewWaits));
+        first
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("close the window");
+        cx.run_until_parked();
+        assert_eq!(reopen_view::load(&store), Some(saved));
+
+        state.update(cx, |state, _| state.selection = None);
+        let shown = state.clone();
+        cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| AppShell::new(shown, None, Startup::default(), window, cx))
+            })
+            .expect("open the window from the tray");
+        });
+        cx.run_until_parked();
+        let selection = state.read_with(cx, |state, _| state.selection.clone());
+        assert_eq!(selection, Some(Selection::Channel(channel.to_owned())));
+    }
+
+    fn last_view(tab: &str, conversation: &str, thread: Option<&str>) -> LastView {
+        LastView {
+            tab: tab.to_owned(),
+            conversation_id: Some(conversation.to_owned()),
+            thread_root_id: thread.map(str::to_owned),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_start_reopens_the_last_channel_thread(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let root = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            let posts = store.messages(channel, None, 50).expect("demo posts");
+            let root = posts.iter().find(|post| post.reply_to_id.is_none());
+            root.expect("a demo post").message_id.clone()
+        };
+        let saved = last_view("channels", channel, Some(&root));
+        let (selection, kept) = reopen(cx, &saved);
+        assert_eq!(selection, Some(Selection::Channel(channel.to_owned())));
+        assert_eq!(kept, Some(saved));
+    }
+
+    #[gpui_kit::test]
+    fn a_restored_calendar_keeps_the_chat_behind_it_closed(cx: &mut TestAppContext) {
+        let chat = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            store.sidebar().expect("demo sidebar").chats[0].id.clone()
+        };
+        let saved = last_view("calendar", &chat, None);
+        let (selection, kept) = reopen(cx, &saved);
+        assert_eq!(selection, None);
+        assert_eq!(kept, Some(saved));
+    }
+
+    #[gpui_kit::test]
+    fn a_change_of_view_is_saved_while_the_window_stays_open(cx: &mut TestAppContext) {
+        let (_window, state) = mount(cx);
+        cx.run_until_parked();
+        let store = state.read_with(cx, |state, _| state.store.clone());
+        let open = |cx: &mut TestAppContext, selection: Selection| {
+            state.update(cx, |state, cx| state.select(selection, cx));
+            cx.run_until_parked();
+        };
+        let saved = || reopen_view::load(&store).and_then(|view| view.conversation_id);
+        open(cx, Selection::Chat("demo-chat-priya".to_owned()));
+        open(cx, Selection::Channel("demo-channel-1-1".to_owned()));
+        assert_ne!(saved().as_deref(), Some("demo-channel-1-1"));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(saved().as_deref(), Some("demo-channel-1-1"));
+    }
+
+    /// Activity shows the conversation, so a chat only kept behind the calendar must not open there.
+    #[gpui_kit::test]
+    fn leaving_a_restored_calendar_forgets_the_chat_nobody_opened(cx: &mut TestAppContext) {
+        let saved = last_view("calendar", "demo-chat-priya", None);
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                state.selection = None;
+                reopen_view::save(&state.store, &saved);
+            })
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("ctrl-1");
+        visual.executor().advance_clock(Duration::from_secs(1));
+        visual.run_until_parked();
+        let (selection, store) = state.read_with(&visual, |state, _| {
+            (state.selection.clone(), state.store.clone())
+        });
+        assert_eq!(selection, None);
+        let kept = reopen_view::load(&store).expect("saved view");
+        assert_eq!(
+            (kept.tab.as_str(), kept.conversation_id),
+            ("activity", None)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_that_is_gone_leaves_the_default_start(cx: &mut TestAppContext) {
+        let (selection, kept) = reopen(cx, &last_view("chats", "19:gone", None));
+        assert_eq!(selection, None);
+        let kept = kept.expect("saved view");
+        assert_eq!((kept.tab.as_str(), kept.conversation_id), ("chats", None));
     }
 
     fn rectangle(left: f32, top: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -1201,6 +1352,79 @@ mod frames {
                 .join("\n")
         );
     }
+    #[gpui_kit::test]
+    fn a_profile_contact_copies_on_click_and_selects_on_drag(cx: &mut TestAppContext) {
+        const PERSON: &str = "profile-test";
+        const PHONE: &str = "+49 30 5550100";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat("demo-chat-priya".to_owned()), cx)
+            })
+        });
+        collect(&mut visual, None);
+        let drag = |visual: &mut VisualTestContext,
+                    from: gpui_kit::Point<Pixels>,
+                    to: gpui_kit::Point<Pixels>| {
+            visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+            collect(visual, None);
+            visual.update(gpui_kit::base::TextSelection::selected_text)
+        };
+        let clipboard = |visual: &mut VisualTestContext| {
+            visual.read_from_clipboard().and_then(|item| item.text())
+        };
+        let (from, to) = BUBBLE_TAGS
+            .iter()
+            .filter_map(|tag| visual.debug_bounds(tag))
+            .map(|bubble| {
+                (
+                    point(bubble.left() + px(14.), bubble.top() + px(18.)),
+                    point(bubble.right() - px(4.), bubble.top() + px(18.)),
+                )
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .find(|(from, to)| !drag(&mut visual, *from, *to).is_empty())
+            .expect("a message selects");
+
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                // `fetching` keeps the demo loader, which runs on its own thread, out of the test.
+                let entry = state.profiles.entry(PERSON.to_owned()).or_default();
+                entry.fetching = true;
+                let mut profile = crate::demo_profiles::profile("demo-mara").unwrap();
+                profile.email = None;
+                profile.work_phones = vec![format!(" {PHONE} ")];
+                entry.profile = Some(Arc::new(profile));
+                state.open_profile_card(PERSON, point(px(600.), px(200.)), cx);
+            })
+        });
+        visual.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+        collect(&mut visual, None);
+        let row = visual
+            .debug_bounds("profile-contact-0")
+            .expect("contact row rendered");
+
+        // Right of the glyph, where the number starts.
+        let start = point(row.left() + px(27.), row.center().y);
+        let selected = drag(&mut visual, start, point(row.right() - px(5.), start.y));
+        assert_eq!(selected, PHONE);
+        assert_eq!(clipboard(&mut visual).as_deref(), Some("before"));
+
+        visual.simulate_click(row.center(), Default::default());
+        assert_eq!(clipboard(&mut visual).as_deref(), Some(PHONE));
+
+        assert!(visual.debug_bounds("profile-contact-0").is_some());
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds("profile-contact-0").is_none());
+        assert!(!drag(&mut visual, from, to).is_empty(), "scope restored");
+    }
+
     #[gpui_kit::test]
     fn own_avatar_matches_the_teams_me_control(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
@@ -5135,6 +5359,28 @@ mod frames {
             call_window.debug_bounds(MUSIC_MODE_ROW).is_some(),
             "Enter on the blocked noise switch closed the microphone menu"
         );
+    }
+    #[gpui_kit::test]
+    fn collapsed_quick_view_shortcut_opens_without_expanding(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1200.), px(800.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| state.toggle_collapsed("quick-views", cx))
+        });
+        collect(&mut visual, None);
+        let shortcut = visual
+            .debug_bounds("quick-view/Saved")
+            .expect("collapsed Quick views header shows the Saved shortcut");
+        visual.simulate_click(shortcut.center(), Default::default());
+        let (open_view, still_collapsed) = visual.update(|_, cx| {
+            (
+                state.read(cx).quick_view,
+                state.read(cx).collapsed.contains("quick-views"),
+            )
+        });
+        assert_eq!(open_view, Some(QuickView::Saved));
+        assert!(still_collapsed, "the shortcut must not expand Quick views");
     }
 }
 

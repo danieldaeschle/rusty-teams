@@ -17,21 +17,32 @@ pub(super) fn bullet_marker(depth: u8) -> String {
 
 pub(super) fn marker_text(kind: &LineKind, number: u32) -> String {
     match kind {
-        LineKind::Bullet(depth) => bullet_marker(*depth),
-        LineKind::Numbered(_) => format!("{number}. "),
+        LineKind::Bullet(depth)
+        | LineKind::QuotedList {
+            ordered: false,
+            depth,
+        } => bullet_marker(*depth),
+        LineKind::Numbered(_) | LineKind::QuotedList { ordered: true, .. } => {
+            format!("{number}. ")
+        }
         LineKind::Text
         | LineKind::Indent(_)
         | LineKind::Quote
         | LineKind::Code(_)
         | LineKind::Heading(_)
         | LineKind::Table(_)
-        | LineKind::Rule => String::new(),
+        | LineKind::Rule
+        | LineKind::ListContinuation { .. } => String::new(),
     }
 }
 
 pub(super) fn marker_len(kind: &LineKind, line: &str) -> usize {
     match kind {
-        LineKind::Bullet(depth) => {
+        LineKind::Bullet(depth)
+        | LineKind::QuotedList {
+            ordered: false,
+            depth,
+        } => {
             let marker = bullet_marker(*depth);
             if line.starts_with(&marker) {
                 marker.len()
@@ -39,7 +50,9 @@ pub(super) fn marker_len(kind: &LineKind, line: &str) -> usize {
                 0
             }
         }
-        LineKind::Numbered(_) => numbered_marker(line).map_or(0, |(length, _)| length),
+        LineKind::Numbered(_) | LineKind::QuotedList { ordered: true, .. } => {
+            numbered_marker(line).map_or(0, |(length, _)| length)
+        }
         LineKind::Code(_) if line.starts_with(CODE_HEADER_MARK) => CODE_HEADER_MARK.len_utf8(),
         _ => 0,
     }
@@ -158,17 +171,29 @@ impl Draft {
                 self.splice(cursor..cursor, "\n", &[]);
                 Some(cursor + 1)
             }
+            LineKind::ListContinuation { .. } if content.is_empty() && !shift => {
+                let cursor = self.set_line_kind(index, kind.exit_list(), None, cursor);
+                Some(self.repair(cursor))
+            }
+            list if list.is_list() && !shift && self.text[content.clone()].trim().is_empty() => {
+                Some(self.outdent_item(index, cursor))
+            }
             list => {
-                if self.text[content.clone()].trim().is_empty() {
-                    let lifted = match list.depth() {
-                        0 => LineKind::Text,
-                        depth => list.with_depth(depth - 1),
-                    };
-                    let cursor = self.set_line_kind(index, lifted, None, cursor);
-                    return Some(self.repair(cursor));
-                }
+                let next = match (shift, &list) {
+                    (true, _) => list.as_continuation(),
+                    (
+                        false,
+                        LineKind::ListContinuation {
+                            ordered,
+                            depth,
+                            quoted,
+                        },
+                    ) => Some(LineKind::list_item(*ordered, *depth, *quoted)),
+                    (false, _) => Some(list.clone()),
+                }?;
                 self.splice(cursor..cursor, "\n", &[]);
-                self.lines[index + 1] = list;
+                self.lines[index] = list;
+                self.lines[index + 1] = next;
                 let marker = self.expected_marker(index + 1, None);
                 self.splice(cursor + 1..cursor + 1, &marker, &[]);
                 Some(self.repair(cursor + 1 + marker.len()))
@@ -244,7 +269,7 @@ impl Draft {
                 cursor
             }),
             LineKind::Quote
-                if cursor == line.start && (index == 0 || self.lines[index - 1] != kind) =>
+                if cursor == line.start && (index == 0 || !self.lines[index - 1].is_quoted()) =>
             {
                 let joins_previous =
                     index > 0 && !content.is_empty() && !self.lines[index - 1].is_table();
@@ -260,30 +285,24 @@ impl Draft {
                 Some(self.repair(line.start - 1))
             }
             _ if cursor > line.start && cursor <= content.start => {
-                let lifted = match kind.depth() {
-                    depth if depth > 0 => kind.with_depth(depth - 1),
-                    _ => LineKind::Text,
-                };
-                let cursor = self.set_line_kind(index, lifted, None, cursor);
-                Some(self.repair(cursor))
+                Some(self.outdent_item(index, cursor))
             }
             _ => None,
         }
     }
-    /// Tab / Shift+Tab on list lines. `false` when a selected line is not a list item.
+    /// Tab / Shift+Tab on list lines. `false` when a selected line is not in a list. An item
+    /// moves with the lines inside it.
     pub fn indent(&mut self, range: Range<usize>, outdent: bool) -> bool {
         self.journal = Journal::default();
-        let lines = self.selected_lines(&range);
-        if !lines.clone().all(|index| self.lines[index].is_list()) {
+        let lines = self.selected_items(&range);
+        if !lines.clone().all(|index| self.lines[index].is_in_list()) {
             return false;
         }
         for index in lines {
-            let kind = self.lines[index].clone();
-            let depth = kind.depth();
-            let target = match (outdent, depth) {
-                (true, 0) => LineKind::Text,
-                (true, depth) => kind.with_depth(depth - 1),
-                (false, depth) => kind.with_depth((depth + 1).min(MAX_DEPTH)),
+            let target = if outdent {
+                outdent_list(&self.lines[index])
+            } else {
+                indent_list(&self.lines[index])
             };
             self.set_line_kind(index, target, None, 0);
         }
@@ -294,14 +313,11 @@ impl Draft {
     /// block indent step.
     pub fn indent_blocks(&mut self, range: Range<usize>, outdent: bool) {
         self.journal = Journal::default();
-        for index in self.selected_lines(&range) {
+        for index in self.selected_items(&range) {
             let kind = self.lines[index].clone();
             let target = match (&kind, outdent) {
-                (list, _) if list.is_list() => match (outdent, list.depth()) {
-                    (true, 0) => LineKind::Text,
-                    (true, depth) => list.with_depth(depth - 1),
-                    (false, depth) => list.with_depth((depth + 1).min(MAX_DEPTH)),
-                },
+                (list, true) if list.is_in_list() => outdent_list(list),
+                (list, false) if list.is_in_list() => indent_list(list),
                 (LineKind::Text, false) => LineKind::Indent(1),
                 (LineKind::Indent(level), false) => LineKind::Indent((level + 1).min(MAX_INDENT)),
                 (LineKind::Indent(1), true) => LineKind::Text,
@@ -315,7 +331,7 @@ impl Draft {
     /// Decrease indent has something to lift: a list item or an indented paragraph.
     pub fn can_outdent(&self, range: Range<usize>) -> bool {
         self.selected_lines(&range).any(|index| {
-            self.lines[index].is_list() || matches!(self.lines[index], LineKind::Indent(_))
+            self.lines[index].is_in_list() || matches!(self.lines[index], LineKind::Indent(_))
         })
     }
     /// Teams' paragraph style: `None` is Paragraph, otherwise Heading 1 to 3.
@@ -365,10 +381,11 @@ impl Draft {
         }
         self.line_ranges()[rule_index + 1].start
     }
-    /// All selected lines `kind` already: back to text. Otherwise all become `kind`.
+    /// All selected lines `kind` already: back to text. Otherwise all become `kind`. Quote and
+    /// list combine: a list in a quote stays a list when the quote goes, and the other way.
     pub fn toggle_lines(&mut self, range: Range<usize>, kind: LineKind) {
         self.journal = Journal::default();
-        let lines = self.selected_lines(&range);
+        let lines = self.selected_items(&range);
         let all = lines
             .clone()
             .all(|index| self.lines[index].same_format(&kind));
@@ -377,14 +394,18 @@ impl Draft {
             if current.is_table() {
                 continue;
             }
-            let target = if all {
-                LineKind::Text
-            } else if current.same_format(&kind) {
-                current.clone()
-            } else if current.is_list() && kind.is_list() {
-                kind.with_depth(current.depth())
-            } else {
-                kind.clone()
+            let quote = kind == LineKind::Quote;
+            let target = match (current.list_ordered(), kind.list_ordered()) {
+                (Some(ordered), _) if all && quote => current.with_list_style(ordered, false),
+                _ if all && kind.is_list() => current.exit_list(),
+                _ if all => LineKind::Text,
+                _ if current.same_format(&kind) => current.clone(),
+                (Some(ordered), _) if quote => current.with_list_style(ordered, true),
+                (Some(_), Some(ordered)) => current.with_list_style(ordered, current.is_quoted()),
+                (None, Some(ordered)) if current.is_quoted() => {
+                    LineKind::list_item(ordered, 0, true)
+                }
+                _ => kind.clone(),
             };
             if target != current {
                 self.set_line_kind(index, target, None, 0);
@@ -518,7 +539,7 @@ impl Draft {
         self.journal = Journal::default();
         let end = self.text.len();
         let last = self.lines.len() - 1;
-        if cursor != end || self.lines[last] != LineKind::Quote {
+        if cursor != end || !self.lines[last].is_quoted() {
             return None;
         }
         self.splice(end..end, "\n", &[]);
@@ -540,8 +561,8 @@ impl Draft {
             } else {
                 LineKind::Text
             };
-            let number = match kind {
-                LineKind::Numbered(_) => {
+            let number = match kind.list_ordered() {
+                Some(true) if kind.is_list() => {
                     numbered_marker(&self.text[line.clone()]).map(|(_, number)| number)
                 }
                 _ => None,
@@ -699,24 +720,70 @@ impl Draft {
         }
         Draft::from_lines(&lines)
     }
-    pub(super) fn previous_number(&self, index: usize, depth: u8) -> Option<u32> {
-        let ranges = self.line_ranges();
+    fn previous_list_item(&self, index: usize, depth: u8, quoted: bool) -> Option<usize> {
         for previous in (0..index).rev() {
-            match &self.lines[previous] {
-                LineKind::Numbered(previous_depth) if *previous_depth == depth => {
-                    return numbered_marker(&self.text[ranges[previous].clone()])
-                        .map(|(_, number)| number);
-                }
-                kind if kind.is_list() && kind.depth() > depth => continue,
-                _ => return None,
+            let kind = &self.lines[previous];
+            if !kind.is_in_list() || kind.is_quoted() != quoted {
+                return None;
+            }
+            match kind.depth().cmp(&depth) {
+                std::cmp::Ordering::Equal if kind.is_list() => return Some(previous),
+                std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => continue,
+                std::cmp::Ordering::Less => return None,
             }
         }
         None
     }
+    pub(super) fn previous_number(&self, index: usize, depth: u8, quoted: bool) -> Option<u32> {
+        let previous = self.previous_list_item(index, depth, quoted)?;
+        if self.lines[previous].list_ordered() != Some(true) {
+            return None;
+        }
+        let range = self.line_ranges()[previous].clone();
+        numbered_marker(&self.text[range]).map(|(_, number)| number)
+    }
+    fn list_owner(&self, index: usize) -> Option<usize> {
+        let line = &self.lines[index];
+        self.previous_list_item(index, line.depth(), line.is_quoted())
+    }
+    fn outdent_item(&mut self, index: usize, cursor: usize) -> usize {
+        let owned: Vec<usize> = (index + 1..self.lines.len())
+            .filter(|&line| {
+                self.lines[line].is_list_continuation() && self.list_owner(line) == Some(index)
+            })
+            .collect();
+        let mut cursor = self.set_line_kind(index, outdent_list(&self.lines[index]), None, cursor);
+        for line in owned {
+            let target = outdent_list(&self.lines[line]);
+            cursor = self.set_line_kind(line, target, None, cursor);
+        }
+        self.repair(cursor)
+    }
+    pub(super) fn selected_items(&self, range: &Range<usize>) -> std::ops::RangeInclusive<usize> {
+        let lines = self.selected_lines(range);
+        let (mut first, mut last) = (*lines.start(), *lines.end());
+        if self.lines[first].is_list_continuation() {
+            first = self.list_owner(first).unwrap_or(first);
+        }
+        if self.lines[last].is_in_list() {
+            let depth = self.lines[last].depth();
+            let quoted = self.lines[last].is_quoted();
+            while self.lines.get(last + 1).is_some_and(|next| {
+                next.is_list_continuation() && next.is_quoted() == quoted && next.depth() >= depth
+            }) {
+                last += 1;
+            }
+        }
+        first..=last
+    }
     pub(super) fn expected_marker(&self, index: usize, own_number: Option<u32>) -> String {
         let kind = &self.lines[index];
         let number = match kind {
-            LineKind::Numbered(depth) => match self.previous_number(index, *depth) {
+            LineKind::Numbered(depth)
+            | LineKind::QuotedList {
+                ordered: true,
+                depth,
+            } => match self.previous_number(index, *depth, kind.is_quoted()) {
                 Some(previous) => previous + 1,
                 None => own_number
                     .or_else(|| {
@@ -838,12 +905,18 @@ impl Draft {
         }
         cursor
     }
-    /// List items whose marker was edited away become text; numbered items are renumbered.
     pub(super) fn repair(&mut self, cursor: usize) -> usize {
         let mut cursor = self.repair_objects(cursor);
         cursor = self.repair_code_headers(cursor);
         for index in 0..self.lines.len() {
             let kind = self.lines[index].clone();
+            if kind.is_list_continuation() {
+                self.lines[index] = self
+                    .list_owner(index)
+                    .and_then(|owner| self.lines[owner].as_continuation())
+                    .unwrap_or_else(|| kind.exit_list());
+                continue;
+            }
             if !kind.is_list() {
                 continue;
             }
@@ -854,13 +927,24 @@ impl Draft {
                 continue;
             }
             match numbered_marker(current) {
-                Some((length, _)) if matches!(kind, LineKind::Numbered(_)) => {
+                Some((length, _)) if kind.list_ordered() == Some(true) => {
                     cursor =
                         self.replace_marker(line.start..line.start + length, &expected, cursor);
                 }
-                _ => self.lines[index] = LineKind::Text,
+                _ => self.lines[index] = kind.exit_list(),
             }
         }
         cursor
+    }
+}
+
+fn indent_list(kind: &LineKind) -> LineKind {
+    kind.with_depth((kind.depth() + 1).min(MAX_DEPTH))
+}
+
+fn outdent_list(kind: &LineKind) -> LineKind {
+    match kind.depth() {
+        0 => kind.exit_list(),
+        depth => kind.with_depth(depth - 1),
     }
 }

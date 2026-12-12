@@ -195,6 +195,8 @@ settings:
   general:
     auto_start: Teams automatisch starten
     open_in_background: Anwendung im Hintergrund starten
+    reopen_last_view: "Dort weitermachen, wo Sie aufgehört haben"
+    reopen_last_view_detail: "Öffnet beim Start den letzten Chat, Kanal oder die letzte Ansicht. Aus startet im Chat. Gilt nur für diese Organisation"
     show_in_tray: Symbol im Infobereich anzeigen
     show_in_tray_detail: In der macOS-Menüleiste oder im Infobereich der Taskleiste. Ohne Symbol beendet das Schliessen des Fensters die App
     close_to_tray: Beim Schliessen Anwendung weiterlaufen lassen
@@ -677,6 +679,14 @@ agents:
     start: Starten
     message_placeholder: Nachricht zum Senden eingeben
     chat_invisible: Agents sehen diesen Chat noch nicht.
+    extra_placeholder: "z. B. nur das Backend, nach Abschluss einen PR öffnen"
+    action_default: Standard der Aktion
+    from_session: aus der Sitzung
+    other_distro: Dieser Ordner liegt in einer anderen WSL-Distribution als der Agent
+  panel:
+    empty: Noch keine Agent-Läufe. Zeigen Sie auf eine Nachricht und klicken Sie auf die Roboter-Schaltfläche.
+    running: Läuft
+    show: Anzeigen
   settings:
     note: "Agents erhalten die Nachricht, den Absender und bis zu 20 frühere Nachrichten. Ohne Sie wird nichts an Teams gesendet."
     on_this_computer: AUF DIESEM COMPUTER
@@ -697,6 +707,9 @@ agents:
     stopped: Gestoppt
     no_output: Keine Ausgabe
     no_steps: Noch keine Schritte
+  toast:
+    open_chat: Chat öffnen
+    review: Prüfen
 auth:
   sign_in: Anmelden
   splash:
@@ -735,6 +748,7 @@ shell:
   restarting: Wird neu gestartet...
 status_menu:
   guest_org: "%{name} (Gast)"
+  org_sign_in: Bei dieser Organisation ist ein Problem aufgetreten. Wechseln Sie zu dieser Organisation, um weitere Informationen zu erhalten.
   view_account: Konto anzeigen
   sign_out: "Abmelden"
   switch_account: Konto wechseln
@@ -858,6 +872,21 @@ text_viewer:
   open_in_browser: Im Browser öffnen
   cant_preview: Für diese Datei gibt es keine Vorschau.
   failed: "Die Datei konnte nicht geladen werden: %{detail}"
+  preview: Vorschau
+  diagram_failed: Das Diagramm konnte nicht dargestellt werden
+  block_too_large: Dieser Block ist zu gross für die Vorschau.
+  over_limit: Vorschaulimit überschritten.
+  external_image_blocked: Externes Bild blockiert. Bitte verwende ein Bild aus demselben Mandanten.
+video_viewer:
+  open_externally: Extern öffnen
+  full_screen: "Vollbild (F11)"
+  close: "Schliessen (Esc)"
+  play: "Wiedergeben (Leertaste)"
+  pause: "Pausieren (Leertaste)"
+  replay: "Erneut wiedergeben (Leertaste)"
+  mute: "Stummschalten (M)"
+  unmute: "Stummschaltung aufheben (M)"
+  failed: "Das Video konnte nicht wiedergegeben werden: %{detail}"
 group_picture:
   change_picture: Bild ändern
   wrong_type: Wähle ein PNG- oder JPEG-Bild.

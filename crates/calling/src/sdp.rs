@@ -331,12 +331,83 @@ impl<F: FnMut() -> u32> NumberSource for F {
     }
 }
 
+/// Teams web filters the video codecs of every offer it sends to its
+/// `allowedVideoCodecs`: H264, AV1 and rtx (`filterCodecsInSdp`). Lines that a
+/// Teams offer created otherwise list every libwebrtc codec when we re-offer them.
 pub fn to_teams_offer(
     browser_sdp: &str,
     plan: &OfferPlan,
     numbers: &mut impl NumberSource,
 ) -> Result<SignaledOffer> {
-    let browser = parse(browser_sdp)?;
+    let mut browser = parse(browser_sdp)?;
+    browser.media.iter_mut().for_each(keep_offered_video_codecs);
+    signal(browser, plan, numbers)
+}
+
+const OFFERED_VIDEO_CODECS: [&str; 2] = ["h264", "av1"];
+
+fn keep_offered_video_codecs(media: &mut Media) {
+    if media.kind != "video" || media.port == "0" {
+        return;
+    }
+    let rtpmap = media.rtpmap();
+    let codec = |payload: &str| {
+        rtpmap
+            .get(payload)
+            .and_then(|encoding| encoding.split('/').next())
+            .map(str::to_ascii_lowercase)
+    };
+    let primary: HashSet<String> = media
+        .formats
+        .iter()
+        .filter(|payload| {
+            codec(payload).is_some_and(|name| OFFERED_VIDEO_CODECS.contains(&name.as_str()))
+        })
+        .cloned()
+        .collect();
+    if primary.is_empty() {
+        return;
+    }
+    let apt: HashMap<String, String> = media
+        .values("fmtp")
+        .filter_map(|value| {
+            let (payload, parameters) = value.split_once(' ')?;
+            let repaired = parameters
+                .split(';')
+                .find_map(|parameter| parameter.trim().strip_prefix("apt="))?;
+            Some((payload.to_owned(), repaired.to_owned()))
+        })
+        .collect();
+    let kept: HashSet<String> = media
+        .formats
+        .iter()
+        .filter(|payload| {
+            primary.contains(*payload)
+                || (codec(payload).as_deref() == Some("rtx")
+                    && apt
+                        .get(*payload)
+                        .is_some_and(|repaired| primary.contains(repaired)))
+        })
+        .cloned()
+        .collect();
+    media.formats.retain(|payload| kept.contains(payload));
+    media
+        .attributes
+        .retain(|attribute| match attribute.name.as_str() {
+            "rtpmap" | "fmtp" | "rtcp-fb" => attribute
+                .value
+                .as_deref()
+                .and_then(|value| value.split(' ').next())
+                .is_none_or(|payload| payload == "*" || kept.contains(payload)),
+            _ => true,
+        });
+}
+
+fn signal(
+    browser: SessionDescription,
+    plan: &OfferPlan,
+    numbers: &mut impl NumberSource,
+) -> Result<SignaledOffer> {
     let cname = browser
         .media
         .iter()
@@ -1487,7 +1558,7 @@ pub fn to_teams_answer(
     remote: &RemoteOffer,
     numbers: &mut impl NumberSource,
 ) -> Result<SignaledOffer> {
-    to_teams_offer(browser_answer_sdp, &remote.plan(), numbers)
+    signal(parse(browser_answer_sdp)?, &remote.plan(), numbers)
 }
 
 #[cfg(test)]
@@ -1531,6 +1602,30 @@ mod tests {
             ),
             "98 profile-level-id=42e01f"
         );
+    }
+
+    #[test]
+    fn offered_video_lines_keep_only_the_codecs_teams_web_offers() {
+        let video = "m=video 9 UDP/TLS/RTP/SAVPF 96 97 102 103 45 46 114 115\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:96 VP8/90000\r\na=rtcp-fb:96 nack\r\na=rtpmap:97 rtx/90000\r\na=fmtp:97 apt=96\r\na=rtpmap:102 H264/90000\r\na=rtcp-fb:102 nack pli\r\na=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f\r\na=rtpmap:103 rtx/90000\r\na=fmtp:103 apt=102\r\na=rtpmap:45 AV1/90000\r\na=rtpmap:46 rtx/90000\r\na=fmtp:46 apt=45\r\na=rtpmap:114 red/90000\r\na=rtpmap:115 rtx/90000\r\na=fmtp:115 apt=114\r\n";
+        let browser = ONE_TO_ONE_BROWSER_OFFER
+            .split("m=video")
+            .next()
+            .unwrap()
+            .to_owned()
+            + video;
+        let offer = to_teams_offer(&browser, &OfferPlan::default(), &mut counter()).unwrap();
+        let line = parse(&offer.sdp).unwrap().media.remove(1);
+        assert_eq!(line.formats, ["102", "103", "45", "46"]);
+        for name in ["rtpmap", "fmtp", "rtcp-fb"] {
+            assert!(
+                line.values(name)
+                    .all(|value| ["102 ", "103 ", "45 ", "46 ", "* "]
+                        .iter()
+                        .any(|payload| value.starts_with(payload))),
+                "{name}: {:?}",
+                line.values(name).collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
