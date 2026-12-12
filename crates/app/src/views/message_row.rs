@@ -418,7 +418,16 @@ fn bubble(
         extras.files.as_ref(),
         extras.open_image.as_ref(),
     );
-    let cards = cards_view(&row.adaptive_cards, &row.conversation_id, &row.key, cx);
+    let cards = cards_view(
+        &row.adaptive_cards,
+        &row.conversation_id,
+        &row.key,
+        extras
+            .open_image
+            .as_ref()
+            .and_then(|actions| actions.share.clone()),
+        cx,
+    );
     let trailing_content = attachments.is_some()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()

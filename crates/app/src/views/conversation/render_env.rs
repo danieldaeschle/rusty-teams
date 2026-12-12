@@ -324,7 +324,10 @@ impl RenderEnv {
                     .read(cx)
                     .file_actions(&message.key, &message.files, view.clone())
             });
-        let open_image = (is_real && !message.deleted && !message.images.is_empty()).then(|| {
+        let open_image = (is_real
+            && !message.deleted
+            && (!message.images.is_empty() || !message.adaptive_cards.is_empty()))
+        .then(|| {
             let (open_view, open_key) = (view.clone(), message.key.clone());
             let (share_view, share_key) = (view.clone(), message.key.clone());
             ImageActions {
