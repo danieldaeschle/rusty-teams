@@ -1264,12 +1264,10 @@ mod frames {
         assert_eq!(selected, PHONE);
         assert_eq!(clipboard(&mut visual).as_deref(), Some("before"));
 
-        // The first click only clears the selection.
-        visual.simulate_click(row.center(), Default::default());
         visual.simulate_click(row.center(), Default::default());
         assert_eq!(clipboard(&mut visual).as_deref(), Some(PHONE));
 
-        assert!(drag(&mut visual, from, to).is_empty(), "card is open");
+        assert!(visual.debug_bounds("profile-contact-0").is_some());
         visual.simulate_keystrokes("escape");
         collect(&mut visual, None);
         assert!(visual.debug_bounds("profile-contact-0").is_none());
