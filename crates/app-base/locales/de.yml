@@ -195,6 +195,8 @@ settings:
   general:
     auto_start: Teams automatisch starten
     open_in_background: Anwendung im Hintergrund starten
+    reopen_last_view: "Dort weitermachen, wo Sie aufgehört haben"
+    reopen_last_view_detail: "Öffnet beim Start den letzten Chat, Kanal oder die letzte Ansicht. Aus startet im Chat. Gilt nur für diese Organisation"
     show_in_tray: Symbol im Infobereich anzeigen
     show_in_tray_detail: In der macOS-Menüleiste oder im Infobereich der Taskleiste. Ohne Symbol beendet das Schliessen des Fensters die App
     close_to_tray: Beim Schliessen Anwendung weiterlaufen lassen

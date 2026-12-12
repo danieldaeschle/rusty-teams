@@ -129,6 +129,31 @@ impl SidebarTab {
             SidebarTab::Agents => tr("rail.agents"),
         }
     }
+
+    /// The name a saved view uses for this tab.
+    pub fn key(self) -> &'static str {
+        match self {
+            SidebarTab::Activity => "activity",
+            SidebarTab::Chats => "chats",
+            SidebarTab::Channels => "channels",
+            SidebarTab::Calendar => "calendar",
+            SidebarTab::Calls => "calls",
+            SidebarTab::Agents => "agents",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [
+            SidebarTab::Activity,
+            SidebarTab::Chats,
+            SidebarTab::Channels,
+            SidebarTab::Calendar,
+            SidebarTab::Calls,
+            SidebarTab::Agents,
+        ]
+        .into_iter()
+        .find(|tab| tab.key() == key)
+    }
 }
 
 pub fn chat_row_selector(chat_id: &str) -> String {
@@ -546,17 +571,34 @@ impl SidebarView {
         self.open_tab(SidebarTab::Agents, cx);
     }
 
+    pub fn tab_available(&self, tab: SidebarTab, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        match tab {
+            SidebarTab::Agents => crate::agents::agents_enabled(cx),
+            SidebarTab::Calendar => state.calendar_available(),
+            SidebarTab::Channels => state.mode.capabilities().teams_and_channels,
+            SidebarTab::Calls => state.mode.capabilities().calls(),
+            SidebarTab::Activity | SidebarTab::Chats => true,
+        }
+    }
+
+    /// Shows the tab of the last run. [`Self::enter_tab`] follows once the user sees the window.
+    /// `hidden_selection` is the conversation to open when the user goes back to its tab.
+    pub fn restore_tab(
+        &mut self,
+        tab: SidebarTab,
+        hidden_selection: Option<&Selection>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab = tab;
+        if let Some(selection) = hidden_selection {
+            self.last_views.remember(selection);
+        }
+        cx.notify();
+    }
+
     pub fn open_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
-        if tab == SidebarTab::Agents && !crate::agents::agents_enabled(cx) {
-            return;
-        }
-        if tab == SidebarTab::Calendar && !self.state.read(cx).calendar_available() {
-            return;
-        }
-        let caps = self.state.read(cx).mode.capabilities();
-        if (tab == SidebarTab::Channels && !caps.teams_and_channels)
-            || (tab == SidebarTab::Calls && !caps.calls())
-        {
+        if !self.tab_available(tab, cx) {
             return;
         }
         let changed = self.tab != tab;
@@ -568,7 +610,12 @@ impl SidebarView {
             self.restore_last_view(tab, cx);
             cx.emit(SidebarEvent::TabChanged);
         }
-        match tab {
+        self.enter_tab(cx);
+    }
+
+    /// What opening the current tab does besides showing it.
+    pub fn enter_tab(&mut self, cx: &mut Context<Self>) {
+        match self.tab {
             SidebarTab::Calls => self.state.update(cx, |state, cx| {
                 state.refresh_call_history(cx);
                 state.refresh_calendar(cx);

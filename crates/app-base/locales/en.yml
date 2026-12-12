@@ -195,6 +195,8 @@ settings:
   general:
     auto_start: Auto-start Teams
     open_in_background: Open application in background
+    reopen_last_view: "Reopen where you left off"
+    reopen_last_view_detail: "Opens the last chat, channel or view when the app starts. Off starts on Chat. Applies to this organization only"
     show_in_tray: Show icon in the tray
     show_in_tray_detail: "In the macOS menu bar or the system tray. Without it, closing the window quits the app"
     close_to_tray: "On close, keep the application running"
