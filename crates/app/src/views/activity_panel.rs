@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use app_ui_kit::layout::SIDEBAR_WIDTH;
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -882,7 +881,9 @@ impl Render for ActivityPanel {
         let list_width = if measured_width > 1. {
             measured_width
         } else {
-            SIDEBAR_WIDTH
+            state
+                .chat_list_width
+                .shown(f32::from(window.viewport_size().width))
         };
         let text_width = list_width - ROW_CHROME_WIDTH;
         let mut slots: Vec<Slot> = Vec::new();

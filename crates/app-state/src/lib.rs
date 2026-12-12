@@ -21,6 +21,7 @@ pub mod channel_menu;
 pub mod chat_actions;
 pub mod chat_filter;
 pub mod chat_members;
+pub mod chat_list_width;
 pub mod chat_settings_actions;
 pub mod connection_banner;
 pub mod data;

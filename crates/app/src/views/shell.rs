@@ -1,3 +1,4 @@
+pub(crate) mod chat_list_resize;
 mod team_keys;
 
 use std::sync::Arc;
@@ -54,7 +55,7 @@ use crate::theme;
 use crate::updater::{self, IdleInputs, UpdateStatus};
 use crate::user_activity::{self, UserInput};
 use crate::window_corners::WindowCorners as _;
-use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
+use app_ui_kit::layout::ISLAND_GAP;
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
 
@@ -1139,9 +1140,12 @@ impl AppShell {
         quick_view_open: bool,
         calls_open: bool,
         manage_team_open: bool,
-        cx: &App,
+        window: &Window,
+        cx: &mut Context<Self>,
     ) -> Div {
-        h_flex()
+        let window_width = f32::from(window.viewport_size().width);
+        let list_width = self.state.read(cx).chat_list_width.shown(window_width);
+        let islands = h_flex()
             .debug_selector(|| "shell/islands".into())
             .flex_1()
             .min_h_0()
@@ -1155,7 +1159,7 @@ impl AppShell {
                     group.child(
                         self.sidebar.clone().cached(
                             StyleRefinement::default()
-                                .w(px(SIDEBAR_WIDTH))
+                                .w(px(list_width))
                                 .h_full()
                                 .flex_none(),
                         ),
@@ -1184,7 +1188,12 @@ impl AppShell {
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
                 _ => hosted_conversation(self.conversation.clone(), cx).into_any_element(),
-            })
+            });
+        if show_sidebar {
+            self.resizable_list(islands, list_width, cx)
+        } else {
+            islands
+        }
     }
 }
 
@@ -1520,6 +1529,7 @@ impl Render for AppShell {
                             quick_view_open,
                             calls_open,
                             manage_team_open,
+                            window,
                             cx,
                         ),
                         &self.splash,

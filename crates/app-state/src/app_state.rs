@@ -170,6 +170,7 @@ pub struct AppState {
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
     pub start_on_channels: bool,
+    pub chat_list_width: crate::chat_list_width::ChatListWidth,
     /// The account's organizations and the one this window shows.
     pub orgs: app_base::orgs::Orgs,
     /// Chats with new messages per org that is not open, for the account menu badge.
@@ -382,6 +383,7 @@ impl AppState {
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
             start_on_channels: false,
+            chat_list_width: Default::default(),
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
             org_sign_in: HashSet::new(),
