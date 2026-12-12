@@ -226,7 +226,7 @@ mod frames {
     use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
-    use crate::views::shell::{AppShell, Startup, bind_keys, install_globals};
+    use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
         ClearChatFilters, FilterMutedChats, FindInChat, OpenActivity, OpenAgents, OpenCalendar,
         OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab, OpenSaved,
@@ -827,6 +827,36 @@ mod frames {
             .expect("close the window");
         cx.run_until_parked();
         (selection, reopen_view::load(&store))
+    }
+
+    /// A start hidden in the tray closes its window before the user saw it. The demo never starts
+    /// hidden, so the wait is set by hand.
+    #[gpui_kit::test]
+    fn a_window_nobody_saw_leaves_the_last_view_to_the_next_one(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let saved = last_view("channels", channel, None);
+        let (first, state) = mount(cx);
+        cx.run_until_parked();
+        let store = state.read_with(cx, |state, _| state.store.clone());
+        reopen_view::save(&store, &saved);
+        cx.update(|cx| cx.set_global(LastViewWaits));
+        first
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("close the window");
+        cx.run_until_parked();
+        assert_eq!(reopen_view::load(&store), Some(saved));
+
+        state.update(cx, |state, _| state.selection = None);
+        let shown = state.clone();
+        cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| AppShell::new(shown, None, Startup::default(), window, cx))
+            })
+            .expect("open the window from the tray");
+        });
+        cx.run_until_parked();
+        let selection = state.read_with(cx, |state, _| state.selection.clone());
+        assert_eq!(selection, Some(Selection::Channel(channel.to_owned())));
     }
 
     fn last_view(tab: &str, conversation: &str, thread: Option<&str>) -> LastView {

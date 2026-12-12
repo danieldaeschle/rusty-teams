@@ -1650,6 +1650,10 @@ impl AppState {
                 launcher.set_default_mic(self.call_mic);
                 self.call_launcher = Some(launcher);
                 self.load_own_time_zone(cx);
+                // A conversation reopened at start asked before calls were ready.
+                if let Some(selection) = self.selection.clone() {
+                    self.refresh_live_meeting(selection.conversation_id(), cx);
+                }
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);

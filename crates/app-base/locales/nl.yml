@@ -184,7 +184,7 @@ settings:
   general:
     auto_start: Teams automatisch starten
     open_in_background: Toepassing op de achtergrond openen
-    reopen_last_view: "Verdergaan waar u gebleven was"
+    reopen_last_view: "Verdergaan waar je gebleven was"
     reopen_last_view_detail: "Opent bij het starten de laatste chat, het laatste kanaal of de laatste weergave. Uit start in Chat"
     show_in_tray: Pictogram in het systeemvak tonen
     show_in_tray_detail: In de menubalk van macOS of in het systeemvak. Zonder pictogram sluit je de app als je het venster sluit

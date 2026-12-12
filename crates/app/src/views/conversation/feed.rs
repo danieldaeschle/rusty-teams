@@ -467,22 +467,7 @@ impl ConversationView {
         if !cached.is_ok_and(|found| found.contains_key(root_id)) {
             return;
         }
-        if self.app.read(cx).engine.is_none() {
-            self.restored_thread = Some(root_id.to_owned());
-        }
         self.open_thread(root_id.to_owned(), window, cx);
-    }
-
-    /// Opening a thread fetches its replies, which needs a session a restored one does not have yet.
-    pub(super) fn refresh_restored_thread(&mut self, cx: &mut Context<Self>) {
-        if self.app.read(cx).engine.is_none() {
-            return;
-        }
-        if let Some(root_id) = self.restored_thread.take()
-            && self.open_thread_root().as_ref() == Some(&root_id)
-        {
-            self.refresh_thread(root_id, cx);
-        }
     }
 
     pub(super) fn back_to_threads(&mut self, cx: &mut Context<Self>) {

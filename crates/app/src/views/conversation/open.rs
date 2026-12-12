@@ -85,6 +85,8 @@ impl ConversationView {
             detached: None,
             window_request: None,
         });
+        let state = self.app.read(cx);
+        self.opened_offline = state.engine.is_none() && !state.mode.demo;
         self.refresh_agent_runs(cx);
         self.refresh_reaction_pills(cx);
         self.sync_generation += 1;
@@ -501,6 +503,34 @@ impl ConversationView {
             .ok();
         })
         .detach();
+    }
+    /// What [`Self::open`] could not read without a session. Runs before anything marks the
+    /// conversation read, so the unread line still finds its place.
+    pub(super) fn load_after_connect(&mut self, cx: &mut Context<Self>) {
+        if !self.opened_offline || self.app.read(cx).engine.is_none() {
+            return;
+        }
+        self.opened_offline = false;
+        let Some(selection) = self.current.as_ref().map(|c| c.selection.clone()) else {
+            return;
+        };
+        let first_unread = self.first_unread_id(&selection, cx);
+        let posts_new_after = self.channel_read_until(&selection, cx);
+        if let Some(current) = self.current.as_mut() {
+            current.first_unread = first_unread;
+            current.posts_new_after = posts_new_after;
+        }
+        self.reset_recap(cx);
+        let conversation_id = selection.conversation_id().to_owned();
+        self.app.update(cx, |state, cx| {
+            state.refresh_pins(&conversation_id, cx);
+            state.refresh_partner_absence(&conversation_id, cx);
+            state.refresh_language_stamps(&conversation_id, cx);
+        });
+        if let Some(root_id) = self.open_thread_root() {
+            self.refresh_thread(root_id, cx);
+        }
+        self.rebuild(false, cx);
     }
     pub(super) fn channel_read_until(
         &self,

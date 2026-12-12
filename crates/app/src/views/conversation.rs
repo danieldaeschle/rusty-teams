@@ -308,8 +308,8 @@ pub struct ConversationView {
     sync_generation: u64,
     rebuild_generation: u64,
     window_active: bool,
-    /// Thread reopened at start before the session was up; its replies are still to be fetched.
-    restored_thread: Option<String>,
+    /// The conversation opened before the session was up, like the one reopened at start.
+    opened_offline: bool,
     pane: ChannelPane,
     recap: recap::RecapState,
     recap_search: Entity<InputState>,
@@ -934,7 +934,7 @@ impl ConversationView {
             sync_generation: 0,
             rebuild_generation: 0,
             window_active: window.is_window_active(),
-            restored_thread: None,
+            opened_offline: false,
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
             recap_search,
@@ -1047,13 +1047,13 @@ impl ConversationView {
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
+                self.load_after_connect(cx);
                 if let Some(current) = self.current.as_mut()
                     && current.sync.failed
                 {
                     current.fetched = false;
                 }
                 self.start_fetch(cx);
-                self.refresh_restored_thread(cx);
             }
             AppEvent::Directory => {
                 self.refresh_reactor_names(cx);

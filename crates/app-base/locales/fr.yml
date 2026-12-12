@@ -185,7 +185,7 @@ settings:
     auto_start: Démarrer Teams automatiquement
     open_in_background: "Ouvrir l'application en arrière-plan"
     reopen_last_view: "Reprendre là où vous en étiez"
-    reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou la dernière vue au démarrage. Désactivé, l'application démarre sur Conversation"
+    reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou le dernier affichage au démarrage. Désactivé, l'application démarre sur Conversation"
     show_in_tray: "Afficher l'icône dans la zone de notification"
     show_in_tray_detail: "Dans la barre des menus de macOS ou dans la zone de notification. Sans l'icône, fermer la fenêtre quitte l'application"
     close_to_tray: "À la fermeture, laisser l'application en cours d'exécution"

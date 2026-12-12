@@ -212,6 +212,12 @@ struct KeptParts {
 
 impl Global for KeptParts {}
 
+/// Set while a start hidden in the tray has not reopened the last view yet. The user may first
+/// see another window than the one the app started with.
+pub(crate) struct LastViewWaits;
+
+impl Global for LastViewWaits {}
+
 pub struct AppShell {
     state: Entity<AppState>,
     rail: Entity<RailView>,
@@ -239,6 +245,8 @@ pub struct AppShell {
     open_target: Option<OpenTarget>,
     /// The view of the last run this window opened with.
     restored_view: Option<LastView>,
+    /// This window is about to hide: the app was started into the tray.
+    starting_hidden: bool,
     /// The restored tab is on screen, but the user has not seen it yet.
     restored_tab_unseen: bool,
     update: UpdateStatus,
@@ -435,6 +443,7 @@ impl AppShell {
                 }
                 if matches!(event, AppEvent::Selection) {
                     this.leave_calendar_on_selection(cx);
+                    this.reopen_restored_thread(window, cx);
                 }
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);
@@ -502,6 +511,7 @@ impl AppShell {
             if window.is_window_active() {
                 this.state
                     .update(cx, |state, cx| state.refresh_calendar(cx));
+                this.restore_waiting_view(window, cx);
                 this.enter_restored_tab(window, cx);
             } else {
                 this.state
@@ -547,6 +557,7 @@ impl AppShell {
             focus_handle,
             open_target,
             restored_view: None,
+            starting_hidden: false,
             restored_tab_unseen: false,
             update: UpdateStatus::UpToDate,
             splash: Splash::default(),
@@ -562,9 +573,16 @@ impl AppShell {
             _activation_observation: activation_observation,
             _appearance_observation: appearance_observation,
         };
+        shell.starting_hidden = !reopened
+            && shell
+                .notifications
+                .read(cx)
+                .startup()
+                .starts_hidden(startup.launched_by_autostart);
         if !reopened && shell.open_target.is_none() && !shell.state.read(cx).start_on_channels {
-            shell.restore_last_view(window, cx);
+            cx.set_global(LastViewWaits);
         }
+        shell.restore_waiting_view(window, cx);
         shell.apply_open_target(cx);
         // The window can close into the tray long before the app quits.
         cx.on_app_quit(|this, cx| {
@@ -583,19 +601,14 @@ impl AppShell {
             switcher_query,
             composer_text,
             reply_to_last,
-            launched_by_autostart,
+            launched_by_autostart: _,
         } = startup;
-        if !reopened
-            && shell
-                .notifications
-                .read(cx)
-                .startup()
-                .starts_hidden(launched_by_autostart)
-        {
+        if shell.starting_hidden {
             cx.defer_in(window, |this, window, cx| {
                 this.notifications.update(cx, |notifications, cx| {
                     notifications.start_in_background(window, cx)
-                })
+                });
+                this.starting_hidden = false;
             });
         }
         if let Some(query) = switcher_query {
@@ -712,6 +725,10 @@ impl AppShell {
     }
 
     fn save_last_view(&self, cx: &App) {
+        // The user never saw this window; the view of the last run still counts.
+        if cx.has_global::<LastViewWaits>() {
+            return;
+        }
         let state = self.state.read(cx);
         let tab = self.sidebar.read(cx).tab().key();
         let view = match (&state.selection, &self.restored_view) {
@@ -727,6 +744,42 @@ impl AppShell {
             ),
         };
         reopen_view::save(&state.store, &view);
+    }
+
+    /// A start hidden in the tray waits until the user opens the window: a restored chat or the
+    /// activity list would count as seen before that.
+    fn restore_waiting_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.starting_hidden || !cx.has_global::<LastViewWaits>() {
+            return;
+        }
+        cx.remove_global::<LastViewWaits>();
+        // A notification may have opened a conversation meanwhile.
+        if self.state.read(cx).selection.is_none() {
+            self.restore_last_view(window, cx);
+        }
+    }
+
+    /// The first conversation opened after the start: the one of the last run gets its thread
+    /// back, also when the user returns to it from a restored calendar or calls page.
+    fn reopen_restored_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(opened) = self.state.read(cx).selection.clone() else {
+            return;
+        };
+        let Some(view) = self.restored_view.take() else {
+            return;
+        };
+        let Some(root_id) = view.thread_root_id else {
+            return;
+        };
+        if view.conversation_id.as_deref() != Some(opened.conversation_id()) {
+            return;
+        }
+        // The conversation opens the channel when the selection event reaches it.
+        cx.defer_in(window, move |this, window, cx| {
+            this.conversation.update(cx, |conversation, cx| {
+                conversation.restore_thread(opened.conversation_id(), &root_id, window, cx)
+            })
+        });
     }
 
     /// Opens what the last run showed. A chat or channel that is gone leaves the default start.
@@ -753,21 +806,11 @@ impl AppShell {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.restore_tab(tab, hidden, cx));
         self.restored_tab_unseen = true;
-        if let Some(selection) = selection.clone().filter(|_| !covered) {
+        self.restored_view = selection.is_some().then_some(view);
+        if let Some(selection) = selection.filter(|_| !covered) {
             self.state
                 .update(cx, |state, cx| state.select(selection, cx));
-            if let (Some(channel_id), Some(root_id)) =
-                (view.conversation_id.clone(), view.thread_root_id.clone())
-            {
-                // The conversation opens the channel when the selection event reaches it.
-                cx.defer_in(window, move |this, window, cx| {
-                    this.conversation.update(cx, |conversation, cx| {
-                        conversation.restore_thread(&channel_id, &root_id, window, cx)
-                    })
-                });
-            }
         }
-        self.restored_view = selection.is_some().then_some(view);
         self.enter_restored_tab(window, cx);
     }
 
