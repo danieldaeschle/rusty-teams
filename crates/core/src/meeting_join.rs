@@ -18,7 +18,11 @@ const MEET_SEGMENT: &str = "meet";
 const THREAD_PREFIX: &str = "19:";
 const PASSCODE_KEY: &str = "p";
 const CONTEXT_KEY: &str = "context";
-const APP_SCHEME: &str = "msteams";
+/// `msteams:` from Outlook and most launchers; `web+msteams:` from the Teams web launcher on
+/// desktop browsers when Microsoft turns on its `enableWebMsteamsProtocol` flag.
+const APP_SCHEMES: [&str; 2] = ["msteams", "web+msteams"];
+/// The launcher names the web host it came from in this parameter of a host-less link.
+const FQDN_KEY: &str = "fqdn";
 const MAX_OPENED_LINK: usize = 8 * 1024;
 
 static URL_PATTERN: LazyLock<Regex> =
@@ -106,7 +110,7 @@ pub fn parse_meeting_link(text: &str) -> Option<MeetingLink> {
 }
 
 /// The web form of a meeting link another app opened with this one, `None` for any other link.
-/// `msteams:/l/meetup-join/...`, as Outlook and the Teams web launcher open it, becomes
+/// `msteams:/l/meetup-join/...` (or `web+msteams:`), as Outlook and the Teams web launcher open it, becomes
 /// `https://teams.microsoft.com/l/meetup-join/...`; a Teams web meeting link stays as it is.
 pub fn opened_meeting_link(text: &str) -> Option<String> {
     if text.len() > MAX_OPENED_LINK {
@@ -120,8 +124,15 @@ fn teams_web_link(text: &str) -> Option<String> {
     let host = url.host_str().filter(|host| !host.is_empty());
     match url.scheme() {
         "https" if host.is_some_and(|host| MEETING_HOSTS.contains(&host)) => Some(url.into()),
-        APP_SCHEME if host.is_none_or(|host| MEETING_HOSTS.contains(&host)) => {
-            let host = host.unwrap_or_else(|| host_for_path(url.path()));
+        scheme
+            if APP_SCHEMES.contains(&scheme)
+                && host.is_none_or(|host| MEETING_HOSTS.contains(&host)) =>
+        {
+            let named = url
+                .query_pairs()
+                .find(|(key, _)| key == FQDN_KEY)
+                .and_then(|(_, value)| MEETING_HOSTS.into_iter().find(|host| *host == value));
+            let host = host.or(named).unwrap_or_else(|| host_for_path(url.path()));
             let query = url
                 .query()
                 .map(|query| format!("?{query}"))
@@ -260,6 +271,33 @@ mod tests {
         assert_eq!(
             teams_web_link("msteams:/meet/9412345?p=x").as_deref(),
             Some("https://teams.live.com/meet/9412345?p=x")
+        );
+    }
+
+    #[test]
+    fn the_web_launcher_link_opens_on_the_host_it_names() {
+        let launched = "web+msteams:/meet/3123456789012?p=abc&anon=true&deeplinkId=d1&launchAgent=join_launcher&type=meet&fqdn=teams.microsoft.com";
+        let web = opened_meeting_link(launched).unwrap();
+        assert!(web.starts_with("https://teams.microsoft.com/meet/3123456789012?p=abc&"));
+        let live = launched.replace("fqdn=teams.microsoft.com", "fqdn=teams.live.com");
+        assert!(
+            teams_web_link(&live)
+                .unwrap()
+                .starts_with("https://teams.live.com/meet/")
+        );
+        let foreign = launched.replace("fqdn=teams.microsoft.com", "fqdn=evil.example");
+        assert!(
+            teams_web_link(&foreign)
+                .unwrap()
+                .starts_with("https://teams.microsoft.com/meet/")
+        );
+        let web_thread = JOIN_LINK.replace("https://teams.microsoft.com", "web+msteams:");
+        assert_eq!(
+            thread(parse_meeting_link(
+                &opened_meeting_link(&web_thread).unwrap()
+            ))
+            .thread_id,
+            THREAD
         );
     }
 
