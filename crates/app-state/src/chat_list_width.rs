@@ -10,7 +10,7 @@ use crate::app_state::AppState;
 
 pub const CHAT_LIST_MIN_WIDTH: f32 = 240.;
 pub const CHAT_LIST_MAX_WIDTH: f32 = 520.;
-/// The list gives way before the conversation gets narrower than this.
+/// The list gives way before the conversation gets narrower than this, down to its own minimum.
 const MAIN_MIN_WIDTH: f32 = 360.;
 
 #[derive(Debug, Default)]
@@ -49,7 +49,8 @@ fn fit(width: f32, window_width: f32) -> f32 {
 impl AppState {
     pub fn drag_chat_list_width(&mut self, width: f32, window_width: f32, cx: &mut Context<Self>) {
         let width = fit(width.round(), window_width);
-        if self.chat_list_width.chosen != Some(width) {
+        // Unchanged also means held back by a narrow window: the wider choice stays for later.
+        if width != self.chat_list_width.shown(window_width) {
             self.chat_list_width.chosen = Some(width);
             self.chat_list_width.unsaved = true;
             cx.notify();
@@ -80,7 +81,12 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+
     use super::*;
+    use crate::app_state::Mode;
 
     #[test]
     fn the_list_keeps_its_limits_and_leaves_room_for_the_conversation() {
@@ -92,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_width_comes_back() {
+    fn a_saved_width_gives_way_to_a_narrow_window() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("app-settings.json");
         AppSettings::update(&file, |settings| settings.chat_list_width = Some(410.)).unwrap();
@@ -100,5 +106,28 @@ mod tests {
         assert_eq!(width.shown(1920.), 410.);
         assert_eq!(width.shown(700.), 268.);
         assert_eq!(ChatListWidth::load(None).shown(1920.), SIDEBAR_WIDTH);
+    }
+
+    #[gpui_kit::test]
+    fn a_drag_and_a_reset_are_still_there_after_a_restart(cx: &mut TestAppContext) {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("app-settings.json");
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let restarted = || ChatListWidth::load(Some(file.clone())).shown(1920.);
+        app.update(cx, |state, cx| {
+            state.chat_list_width = ChatListWidth::load(Some(file.clone()));
+            state.drag_chat_list_width(450., 1920., cx);
+            state.save_chat_list_width();
+            assert_eq!(restarted(), 450.);
+
+            // A push against the limit of a narrow window is not a new choice.
+            state.drag_chat_list_width(470., 700., cx);
+            state.save_chat_list_width();
+            assert_eq!(restarted(), 450.);
+
+            state.reset_chat_list_width(cx);
+            assert_eq!(restarted(), SIDEBAR_WIDTH);
+        });
     }
 }

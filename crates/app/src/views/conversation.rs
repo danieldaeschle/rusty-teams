@@ -2017,7 +2017,8 @@ impl Render for ConversationView {
         let channel_details = self.render_channel_details(cx);
         let copilot_island = self.render_copilot(cx);
         let find_panel = self.find_panel.clone().filter(|_| !drafting);
-        let find_overlays = self.header_width(window, cx) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
+        let find_overlays =
+            self.header_width(window, cx) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
         let timeline = self.right_press.clear_on_any_press(div());
         let content = v_flex()
             .relative()

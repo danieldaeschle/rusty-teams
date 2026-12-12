@@ -44,10 +44,10 @@ use gpui_kit::*;
 use store::Store;
 
 use crate::app_state::{AppState, Mode};
-use crate::chat_list_width::ChatListWidth;
 use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
+use crate::chat_list_width::ChatListWidth;
 pub use app_base::updater;
 use views::shell::{AppShell, OpenTarget, Startup, bind_keys};
 

@@ -54,6 +54,13 @@ impl AppShell {
             .child(handle(&self.state, list_width))
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<ChatListResize>, window, cx| {
+                    // The button came up where the app could not see it, so the drag is over.
+                    if event.event.pressed_button != Some(MouseButton::Left) {
+                        cx.stop_active_drag(window);
+                        this.state
+                            .update(cx, |state, _| state.save_chat_list_width());
+                        return;
+                    }
                     let pointer = f32::from(event.event.position.x - event.bounds.left());
                     let width = pointer - RAIL_WIDTH - ISLAND_GAP / 2.;
                     let window_width = f32::from(window.viewport_size().width);

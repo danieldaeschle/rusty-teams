@@ -1,7 +1,7 @@
 //! UI preferences of this computer, the same in every org and kept over a sign-out.
 //!
-//! They live in their own small file beside `orgs.json`, because every other local setting sits
-//! in an org's cache.
+//! They live in their own small file beside `orgs.json`, because the local settings in an org's
+//! cache change with the org.
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -34,9 +34,14 @@ impl AppSettings {
     }
 
     /// Changes the file's current content, which another running org or account may have written,
-    /// and replaces it in one step, so a crash never leaves half a file.
+    /// and replaces it in one step, so a crash never leaves half a file. A file that is there but
+    /// cannot be read right now is left alone: writing would drop the other settings.
     pub fn update(path: &Path, change: impl FnOnce(&mut AppSettings)) -> std::io::Result<()> {
-        let mut settings = AppSettings::load(path);
+        let mut settings = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => AppSettings::default(),
+            Err(error) => return Err(error),
+        };
         change(&mut settings);
         let folder = path.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(folder)?;
@@ -65,10 +70,12 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_file_is_the_defaults() {
+    fn an_unreadable_file_is_the_defaults_until_the_next_save() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(APP_SETTINGS_FILE);
         std::fs::write(&path, "{").unwrap();
         assert_eq!(AppSettings::load(&path), AppSettings::default());
+        AppSettings::update(&path, |settings| settings.chat_list_width = Some(410.)).unwrap();
+        assert_eq!(AppSettings::load(&path).chat_list_width, Some(410.));
     }
 }
