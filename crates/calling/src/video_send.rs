@@ -793,10 +793,11 @@ impl LocalVideo {
     /// Applies share parameters libwebrtc refused until our next offer was
     /// set. Call it right after that offer, before the answer starts sending.
     pub fn apply_pending_share_parameters(&mut self) -> Result<()> {
-        if !std::mem::take(&mut self.share_parameters_pending) {
+        if !self.share_parameters_pending {
             return Ok(());
         }
         let Some(share) = self.share_line() else {
+            self.share_parameters_pending = false;
             return Ok(());
         };
         if self.share_live() {
@@ -804,10 +805,12 @@ impl LocalVideo {
                 &share.sender(),
                 self.effective_share_fps_limit(),
                 Some(true),
-            )
+            )?;
         } else {
-            Self::set_active(&share.sender(), false)
+            Self::set_active(&share.sender(), false)?;
         }
+        self.share_parameters_pending = false;
+        Ok(())
     }
 
     fn begin_sending(sender: &RtpSender, track: &RtcVideoTrack) -> Result<()> {
