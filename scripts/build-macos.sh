@@ -120,6 +120,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>msteams</string>
+                <string>web+msteams</string>
             </array>
         </dict>
     </array>
