@@ -43,6 +43,10 @@ const CONTACT_ORDER: u64 = 10;
 /// How long a copied contact row shows its check mark.
 const COPIED_MARK: std::time::Duration = std::time::Duration::from_millis(1500);
 
+pub fn contact_selector(index: usize) -> String {
+    format!("profile-contact-{index}")
+}
+
 pub enum ProfileCardEvent {
     Close,
 }
@@ -176,9 +180,9 @@ impl ProfileCard {
         }
     }
 
-    /// Card text the user can select and copy. Each run is its own participant (runs sharing
-    /// a handle overwrite each other's registration); `order` is its place in reading order, so
-    /// a drag runs across lines.
+    /// Card text the user can select and copy. Each run has its own handle, because runs sharing
+    /// one overwrite each other's registration, so a drag stays inside the run it started in.
+    /// `order` is the run's place in reading order.
     fn text(&self, id: &str, order: u64, text: impl Into<SharedString>) -> SelectableText {
         SelectableText::new(ElementId::Name(format!("profile-text-{id}").into()), text)
             .document_order(order)
@@ -466,8 +470,8 @@ impl ProfileCard {
             })
     }
 
-    /// A contact detail; a click on an email or phone number copies it, as Teams does, with a
-    /// check mark on the row for a moment.
+    /// A contact detail; a click on an email or phone number copies it, with a check mark on the
+    /// row for a moment. This is our addition (#394): in Teams a click on a phone number calls it.
     fn contact_row(&self, index: usize, row: ContactRow, cx: &mut Context<Self>) -> Stateful<Div> {
         let glyph = match row.kind {
             ContactKind::Email => IconName::Mail,
@@ -483,6 +487,7 @@ impl ProfileCard {
                 "profile-contact".into(),
                 index as u64,
             ))
+            .debug_selector(move || contact_selector(index))
             .gap(px(8.))
             .px(px(4.))
             .items_center()
