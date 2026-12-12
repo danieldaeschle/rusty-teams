@@ -418,6 +418,8 @@ fn list(element: ElementRef<'_>) -> Span {
                 let nested = nested_list(child);
                 match items.last_mut() {
                     Some(previous) => previous.extend(nested),
+                    // A capped list without text adds no empty bullet.
+                    None if nested.is_empty() => {}
                     None => items.push(nested),
                 }
             }
