@@ -279,6 +279,8 @@ fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
 /// How deep elements nest before the rest becomes plain text. Conversion and everything that
 /// walks the spans afterwards recurse per level, so a message or file of a few thousand nested
 /// tags would overflow a thread's stack and abort the app. Real messages nest a few levels.
+/// It caps elements, not spans: one styled element can wrap its text in up to six spans
+/// (`apply_styles`), so a span tree can still be a few hundred levels deep.
 const MAX_NESTING: usize = 64;
 
 thread_local! {
