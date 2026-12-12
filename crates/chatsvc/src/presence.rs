@@ -152,7 +152,7 @@ impl<T: CardTransport> PresenceService<T> {
         (format!("{}{path}", endpoint.base), endpoint.resource)
     }
 
-    async fn endpoint(&self) -> PresenceEndpoint {
+    pub async fn endpoint(&self) -> PresenceEndpoint {
         match &self.discover_with {
             Some(session) => base::resolve(session).await,
             None => PresenceEndpoint::default(),
