@@ -232,12 +232,6 @@ pub(super) struct RemoteSends {
     pub(super) share: bool,
 }
 
-// Only the browser offer retains the pre-hold direction. Teams sees every line inactive.
-pub(super) fn held_camera_mid(browser_offer: &str, camera_mid: &str) -> Option<String> {
-    (direction_of(browser_offer, camera_mid).as_deref() == Some("recvonly"))
-        .then(|| camera_mid.to_owned())
-}
-
 impl RemoteSends {
     fn of(
         peer: &PeerConnection,
@@ -821,9 +815,19 @@ pub(super) async fn apply_hold_answer(
     teams_answer: &str,
     signaled: &SignaledOffer,
     browser_offer: &str,
+    change: Change,
+    direct_camera_mid: Option<&str>,
+    held_camera_mid: &mut Option<String>,
 ) -> Result<()> {
     let answer = to_browser_answer(teams_answer, signaled, browser_offer)?;
-    set_browser_answer(peer, &keep_media_running(&answer, browser_offer)).await
+    set_browser_answer(peer, &keep_media_running(&answer, browser_offer)).await?;
+    // Only the browser offer retains the pre-hold direction. Teams sees every line inactive.
+    if let Change::Hold(hold) = change {
+        *held_camera_mid = direct_camera_mid
+            .filter(|mid| hold && direction_of(browser_offer, mid).as_deref() == Some("recvonly"))
+            .map(str::to_owned);
+    }
+    Ok(())
 }
 
 pub(super) async fn set_browser_answer(peer: &PeerConnection, answer: &str) -> Result<()> {
@@ -1428,20 +1432,46 @@ mod re_offer_tests {
                 offer.replace("a=mid:video_1", &format!("a=mid:video_1\na={direction}"))
             };
             call.receive(&camera(before)).await;
-            let (browser, held) = call.hold_offer(true, None).await;
+            let mut held_mid = None;
+            let (browser, held) = call.hold_offer(true, held_mid.as_deref()).await;
             assert_eq!(directions_labelled(&held.sdp, "main-video"), ["inactive"]);
             let answer = held.sdp.replace("a=setup:actpass", "a=setup:passive");
-            apply_hold_answer(&call.peer, &answer, &held, &browser)
-                .await
-                .unwrap();
+            apply_hold_answer(
+                &call.peer,
+                &answer,
+                &held,
+                &browser,
+                Change::Hold(true),
+                Some(&call.camera_mid),
+                &mut held_mid,
+            )
+            .await
+            .unwrap();
             call.receive_with_hold(&camera("inactive"), true).await;
-            let held_mid = held_camera_mid(&browser, &call.camera_mid);
             let (browser, resumed) = call.hold_offer(false, held_mid.as_deref()).await;
             assert_eq!(directions_labelled(&resumed.sdp, "main-video"), [expected]);
             assert_eq!(
                 direction_of(&browser, &call.camera_mid).as_deref(),
                 Some(expected)
             );
+            let answer = resumed
+                .sdp
+                .replace("a=setup:actpass", "a=setup:passive")
+                .replace("a=recvonly", "a=sendonly");
+            apply_hold_answer(
+                &call.peer,
+                &answer,
+                &resumed,
+                &browser,
+                Change::Hold(false),
+                Some(&call.camera_mid),
+                &mut held_mid,
+            )
+            .await
+            .unwrap();
+            call.receive(&camera("inactive")).await;
+            let (_, next) = call.hold_offer(false, held_mid.as_deref()).await;
+            assert_eq!(directions_labelled(&next.sdp, "main-video"), ["inactive"]);
             call.peer.close();
         }
     }
