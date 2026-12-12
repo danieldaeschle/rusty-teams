@@ -1727,6 +1727,7 @@ mod frames {
                     room_name: "Room 1".into(),
                     main: Some(calling::MeetingTarget {
                         thread_id: "19:meeting_guard@thread.v2".into(),
+                        message_id: None,
                         tenant_id: "tenant".into(),
                         organizer_id: "organizer".into(),
                         meeting_data: None,

@@ -32,6 +32,7 @@ pub fn target_from_answer(body: &Value, meeting_data: &Value) -> Result<MeetingT
     let not_found = || Error::Signaling("meeting not found".into());
     Ok(MeetingTarget {
         thread_id: chat_thread_id(body).ok_or_else(not_found)?,
+        message_id: None,
         tenant_id: answer_text(body, "/meetingInfo/tenantId")
             .or_else(|| answer_text(body, "/tenantId"))
             .ok_or_else(not_found)?,

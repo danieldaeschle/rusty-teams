@@ -33,6 +33,7 @@ impl LiveMeeting {
             .map(|code| serde_json::json!({"meetingCode": code, "passcode": self.passcode}));
         Some(MeetingTarget {
             thread_id: self.thread_id.clone(),
+            message_id: None,
             tenant_id: self.tenant_id.clone()?,
             organizer_id: self.organizer_id.clone()?,
             meeting_data,

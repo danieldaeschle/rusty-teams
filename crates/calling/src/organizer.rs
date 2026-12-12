@@ -482,6 +482,7 @@ mod tests {
     fn inviting_into_a_meeting_names_the_organizer_and_asks_for_the_presenter_role() {
         let meeting = MeetingTarget {
             thread_id: "19:meeting_x@thread.v2".into(),
+            message_id: None,
             tenant_id: "tenant-1".into(),
             organizer_id: "organizer-1".into(),
             meeting_data: None,

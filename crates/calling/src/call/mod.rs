@@ -1813,6 +1813,7 @@ mod tests {
     fn a_move_into_the_meeting_you_are_already_in_is_ignored() {
         let target = |thread: &str| MeetingTarget {
             thread_id: thread.into(),
+            message_id: None,
             tenant_id: "t".into(),
             organizer_id: "o".into(),
             meeting_data: None,
@@ -1853,6 +1854,7 @@ mod tests {
         );
         let meeting = CallSpec::Meeting(MeetingTarget {
             thread_id: "19:meeting@thread.v2".into(),
+            message_id: None,
             tenant_id: "t".into(),
             organizer_id: "o".into(),
             meeting_data: None,
