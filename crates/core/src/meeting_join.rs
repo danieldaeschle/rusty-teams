@@ -19,6 +19,7 @@ const THREAD_PREFIX: &str = "19:";
 const PASSCODE_KEY: &str = "p";
 const CONTEXT_KEY: &str = "context";
 const APP_SCHEME: &str = "msteams";
+const MAX_OPENED_LINK: usize = 8 * 1024;
 
 static URL_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https://[^\s<>"'\])]+"#).expect("url pattern"));
@@ -108,6 +109,9 @@ pub fn parse_meeting_link(text: &str) -> Option<MeetingLink> {
 /// `msteams:/l/meetup-join/...`, as Outlook and the Teams web launcher open it, becomes
 /// `https://teams.microsoft.com/l/meetup-join/...`; a Teams web meeting link stays as it is.
 pub fn opened_meeting_link(text: &str) -> Option<String> {
+    if text.len() > MAX_OPENED_LINK {
+        return None;
+    }
     teams_web_link(text).filter(|link| parse_meeting_link(link).is_some())
 }
 
@@ -117,7 +121,7 @@ fn teams_web_link(text: &str) -> Option<String> {
     match url.scheme() {
         "https" if host.is_some_and(|host| MEETING_HOSTS.contains(&host)) => Some(url.into()),
         APP_SCHEME if host.is_none_or(|host| MEETING_HOSTS.contains(&host)) => {
-            let host = host.unwrap_or(WORK_DOMAIN);
+            let host = host.unwrap_or_else(|| host_for_path(url.path()));
             let query = url
                 .query()
                 .map(|query| format!("?{query}"))
@@ -125,6 +129,18 @@ fn teams_web_link(text: &str) -> Option<String> {
             Some(format!("https://{host}{}{query}", url.path()))
         }
         _ => None,
+    }
+}
+
+/// A host-less `msteams:` link gets the host Teams uses for it: a meeting ID from Teams free
+/// (93 to 95) is on teams.live.com, like [`meeting_code_from_id`] picks it.
+fn host_for_path(path: &str) -> &'static str {
+    let code = path
+        .strip_prefix(&format!("/{MEET_SEGMENT}/"))
+        .unwrap_or_default();
+    match code.get(..2).and_then(|prefix| prefix.parse::<u8>().ok()) {
+        Some(93..=95) => LIVE_DOMAIN,
+        _ => WORK_DOMAIN,
     }
 }
 
@@ -241,6 +257,10 @@ mod tests {
             Some("https://teams.microsoft.com/meet/123?p=abc")
         );
         assert_eq!(teams_web_link(JOIN_LINK).as_deref(), Some(JOIN_LINK));
+        assert_eq!(
+            teams_web_link("msteams:/meet/9412345?p=x").as_deref(),
+            Some("https://teams.live.com/meet/9412345?p=x")
+        );
     }
 
     #[test]
@@ -249,6 +269,8 @@ mod tests {
         assert!(opened_meeting_link(&app_link).is_some());
         assert!(opened_meeting_link("msteams:/meet/123?p=abc").is_some());
         assert_eq!(opened_meeting_link("msteams:/l/chat/0/0"), None);
+        let long = format!("{app_link}&x={}", "a".repeat(MAX_OPENED_LINK));
+        assert_eq!(opened_meeting_link(&long), None);
         assert_eq!(
             opened_meeting_link("https://teams.microsoft.com/l/message/19:a@thread.v2/1"),
             None

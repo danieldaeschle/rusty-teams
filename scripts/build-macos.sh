@@ -102,7 +102,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <array>
         <dict>
             <key>CFBundleURLName</key>
-            <string>Microsoft Teams link</string>
+            <string>org.rusty-teams.teams.msteams</string>
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>msteams</string>

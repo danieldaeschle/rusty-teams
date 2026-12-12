@@ -237,8 +237,8 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
-    /// A Teams link opened from another app before calls were ready.
-    pub link_waiting_for_calls: Option<String>,
+    /// A meeting link opened from another app before calls were ready, and since when.
+    pub link_waiting_for_calls: Option<(String, std::time::Instant)>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -1797,13 +1797,13 @@ impl AppState {
                 app_base::diagnostics::record(
                     "connection: switching to the personal Teams Free path",
                 );
-                relaunch_into_personal(cx);
+                relaunch_into_personal(self.waiting_link(), cx);
             }
             BackendEvent::RetryWithoutOsSso => {
                 app_base::diagnostics::record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
-                relaunch_once(cx, "os sso refused");
+                relaunch_once(cx, "os sso refused", self.waiting_link());
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
@@ -1856,7 +1856,7 @@ impl AppState {
                 app_base::account_context::adopt_work(email.to_owned());
             }
         }
-        relaunch_process(cx, "cold start email");
+        relaunch_process(cx, "cold start email", self.waiting_link());
     }
 }
 
@@ -1864,15 +1864,15 @@ impl AppState {
 /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
 static ACCOUNT_RELAUNCH: AtomicBool = AtomicBool::new(false);
 
-fn relaunch_once(cx: &mut Context<AppState>, reason: &'static str) {
+fn relaunch_once(cx: &mut Context<AppState>, reason: &'static str, waiting_link: Option<String>) {
     if ACCOUNT_RELAUNCH.swap(true, Ordering::SeqCst) {
         return;
     }
-    relaunch_process(cx, reason);
+    relaunch_process(cx, reason, waiting_link);
 }
 
-fn relaunch_into_personal(cx: &mut Context<AppState>) {
-    relaunch_once(cx, "personal path");
+fn relaunch_into_personal(waiting_link: Option<String>, cx: &mut Context<AppState>) {
+    relaunch_once(cx, "personal path", waiting_link);
 }
 
 /// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
@@ -1880,19 +1880,26 @@ fn relaunch_into_personal(cx: &mut Context<AppState>) {
 pub fn switch_account(cx: &mut Context<AppState>) {
     app_base::diagnostics::record("connection: switching account, back to the email prompt");
     app_base::account_context::clear_and_skip_profile_detection();
-    relaunch_process(cx, "switch account");
+    relaunch_process(cx, "switch account", None);
 }
 
 /// Stops the managed browser, then re-execs this binary. The next process reads whatever
 /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the caller
-/// before this runs). Argv keeps only the account flag instead of threading the target context through it.
-fn relaunch_process(cx: &mut Context<AppState>, reason: &'static str) {
+/// before this runs). Argv keeps only the account flag instead of threading the target context through it,
+/// plus a meeting link that waits for calls, so it opens in the next process.
+fn relaunch_process(
+    cx: &mut Context<AppState>,
+    reason: &'static str,
+    waiting_link: Option<String>,
+) {
     let Ok(executable) = std::env::current_exe() else {
         return;
     };
     crate::browser_control::stop_browser();
     let mut command = std::process::Command::new(executable);
-    command.args(store::account::arguments()).env(
+    command.args(store::account::arguments());
+    command.args(waiting_link);
+    command.env(
         app_base::updater::RELAUNCH_ENV,
         std::process::id().to_string(),
     );

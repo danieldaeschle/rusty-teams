@@ -149,7 +149,8 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                     .and_then(|value| value.parse().ok())
                     .map(OpenTarget::Channel)
             }
-            // A desktop entry or handler that opens a meeting link passes it as the argument.
+            // A meeting link as the argument opens like one macOS hands over: a handler on other
+            // systems, or the app relaunching itself with a link that waits for calls.
             link if teams_core::opened_meeting_link(link).is_some() => {
                 arguments.remote_command = Some(RemoteCommand::Open(link.to_owned()))
             }

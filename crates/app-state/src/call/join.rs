@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use calling::MeetingTarget;
 use gpui_kit::*;
 use teams_core::{
@@ -18,6 +20,8 @@ const DEMO_CODE_THREAD: &str = "19:meeting_demo@thread.v2";
 const MEETING_TITLE: &str = "Meeting";
 const MEET_NOW_SUBJECT: &str = "Meet now";
 const MEET_NOW_FAILED_NOTICE: &str = "Could not start the meeting";
+/// How long a meeting link opened before sign-in finished still opens once calls are ready.
+const LINK_WAIT: Duration = Duration::from_secs(5 * 60);
 
 pub fn meeting_target(meeting: &ThreadMeeting) -> MeetingTarget {
     MeetingTarget {
@@ -134,23 +138,34 @@ impl AppState {
     }
 
     /// A meeting link another app opened with this one shows the meeting's pre-join screen. Until
-    /// calls are ready (the app is still starting or signing in) the latest link waits. Other
-    /// Teams links only bring the window forward.
+    /// calls are ready (the app is still starting or signing in) the latest link waits, for
+    /// [`LINK_WAIT`] at most. Other Teams links only bring the window forward, and a pre-join
+    /// screen already open stays: a link from a web page never swaps the meeting under the user.
     pub fn open_teams_link(&mut self, link: &str, cx: &mut Context<Self>) {
         let Some(link) = opened_meeting_link(link) else {
             return;
         };
+        if self.prejoin.is_some() {
+            return;
+        }
         if self.call_launcher.is_none() && !self.mode.demo {
-            self.link_waiting_for_calls = Some(link);
+            self.link_waiting_for_calls = Some((link, Instant::now()));
             return;
         }
         self.join_link(&link, JoinMode::Prejoin, cx);
     }
 
     pub(crate) fn open_link_waiting_for_calls(&mut self, cx: &mut Context<Self>) {
-        if let Some(link) = self.link_waiting_for_calls.take() {
-            self.join_link(&link, JoinMode::Prejoin, cx);
+        if let Some(link) = self.waiting_link() {
+            self.link_waiting_for_calls = None;
+            self.open_teams_link(&link, cx);
         }
+    }
+
+    /// The meeting link that waits for calls, unless it waited too long.
+    pub(crate) fn waiting_link(&self) -> Option<String> {
+        let (link, since) = self.link_waiting_for_calls.as_ref()?;
+        (since.elapsed() < LINK_WAIT).then(|| link.clone())
     }
 
     pub(crate) fn join_link(&mut self, text: &str, mode: JoinMode, cx: &mut Context<Self>) {
@@ -243,6 +258,90 @@ mod tests {
         app.read_with(cx, |state, _| {
             assert!(state.prejoin.is_some());
             assert!(state.call.is_none());
+        });
+    }
+}
+
+#[cfg(test)]
+mod opened_link_tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use gpui_kit::{AppContext, Entity, TestAppContext};
+    use store::Store;
+
+    use crate::app_state::{AppState, Mode};
+
+    const LINK: &str = "msteams:/l/meetup-join/19%3ameeting_one%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+
+    fn state(demo: bool, cx: &mut TestAppContext) -> Entity<AppState> {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo,
+            ..Mode::default()
+        };
+        cx.update(|cx| cx.new(|_| AppState::new(store, mode)))
+    }
+
+    fn staged_thread(app: &Entity<AppState>, cx: &mut TestAppContext) -> Option<String> {
+        cx.update(|cx| {
+            app.read(cx)
+                .prejoin
+                .as_ref()
+                .map(|pending| pending.join.target.thread_id.clone())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn an_opened_meeting_link_shows_its_pre_join_screen(cx: &mut TestAppContext) {
+        let app = state(true, cx);
+        cx.update(|cx| app.update(cx, |state, cx| state.open_teams_link(LINK, cx)));
+        assert_eq!(
+            staged_thread(&app, cx).as_deref(),
+            Some("19:meeting_one@thread.v2")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn an_opened_link_never_replaces_an_open_pre_join_screen(cx: &mut TestAppContext) {
+        let app = state(true, cx);
+        let other = LINK.replace("meeting_one", "meeting_two");
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_teams_link(LINK, cx);
+                state.open_teams_link(&other, cx);
+            })
+        });
+        assert_eq!(
+            staged_thread(&app, cx).as_deref(),
+            Some("19:meeting_one@thread.v2")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_link_before_calls_are_ready_waits_and_expires(cx: &mut TestAppContext) {
+        let app = state(false, cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.open_teams_link(LINK, cx);
+                state.open_teams_link("msteams:/l/chat/0/0", cx);
+            })
+        });
+        cx.update(|cx| {
+            let state = app.read(cx);
+            assert!(state.prejoin.is_none());
+            let waiting = state.waiting_link().unwrap();
+            assert!(waiting.starts_with("https://teams.microsoft.com/l/meetup-join/"));
+        });
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                let old = Instant::now()
+                    .checked_sub(Duration::from_secs(6 * 60))
+                    .unwrap();
+                state.link_waiting_for_calls.as_mut().unwrap().1 = old;
+                assert_eq!(state.waiting_link(), None);
+            })
         });
     }
 }
