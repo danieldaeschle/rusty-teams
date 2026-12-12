@@ -1385,6 +1385,63 @@ mod re_offer_tests {
     }
 
     #[tokio::test]
+    async fn a_refused_share_reuses_the_callers_new_sharing_line() {
+        for active in [true, false] {
+            let mut call = IncomingDirectCall::answered().await;
+            call.share().await;
+            call.reject_share().await;
+            let base = with_line(OFFER, "data_2", DATA_LINE);
+            let offer = with_line(&base, "video_2", REMOTE_SHARE);
+            call.receive(&offer).await;
+            if !active {
+                call.receive(&offer.replace("a=sendonly", "a=inactive"))
+                    .await;
+            }
+            let (browser, signaled) = call.share().await;
+            assert_eq!(
+                directions_labelled(&signaled.sdp, "applicationsharing-video"),
+                [if active { "sendrecv" } else { "sendonly" }]
+            );
+            call.accept(&browser, &signaled).await;
+            assert_eq!(call.local_video.share_mid().as_deref(), Some("video_2"));
+            call.assert_sharing("caller's new line");
+            call.peer.close();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_parameter_write_is_retried_when_the_offer_unlocks_the_sender() {
+        let mut call = IncomingDirectCall::answered().await;
+        call.share().await;
+        call.reject_share().await;
+        call.local_video
+            .start_share(&crate::screen::ShareSource {
+                id: 1,
+                kind: crate::screen::ShareKind::Screen,
+                title: "Synthetic screen".into(),
+            })
+            .unwrap();
+        assert!(call.local_video.apply_pending_share_parameters().is_err());
+        let (browser, signaled) = build_same_peer_offer(
+            &call.peer,
+            &call.plan,
+            Layout::OneToOne,
+            false,
+            false,
+            true,
+            &call.camera_mid,
+            call.local_video.share_mid(),
+            None,
+        )
+        .await
+        .unwrap();
+        call.local_video.apply_pending_share_parameters().unwrap();
+        call.accept(&browser, &signaled).await;
+        call.assert_sharing("retried parameters");
+        call.peer.close();
+    }
+
+    #[tokio::test]
     async fn a_share_offer_sent_again_after_glare_keeps_its_share_parameters() {
         let mut call = IncomingDirectCall::answered().await;
         call.share().await;
