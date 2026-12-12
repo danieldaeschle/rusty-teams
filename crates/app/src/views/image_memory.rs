@@ -44,6 +44,15 @@ struct SharedImages(Entity<BoundedImages>);
 
 impl Global for SharedImages {}
 
+pub(super) fn cached_image(url: &str, cx: &App) -> Option<Arc<RenderImage>> {
+    let images = cx.try_global::<SharedImages>()?.0.read(cx);
+    let key = hash(&Resource::Uri(url.to_owned().into()));
+    match &images.entries.get(&key)?.pixels {
+        Pixels::Item(item) => item.get()?.ok(),
+        _ => None,
+    }
+}
+
 fn load(
     request: Request,
     window: &mut Window,
