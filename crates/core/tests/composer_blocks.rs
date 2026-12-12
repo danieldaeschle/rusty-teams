@@ -780,6 +780,51 @@ fn a_br_after_a_quote_code_block_or_table_is_an_empty_line() {
 }
 
 #[test]
+fn pasted_paragraph_and_link_styles_end_with_their_elements() {
+    let draft = pasted(
+        "<p style='font-weight:Bold !IMPORTANT;margin-bottom:12px !Important'>\
+        title<br></p><p><a href='https://example.com' style='font-style:Italic;\
+        text-decoration:Underline!important'>link</a> plain</p>",
+    );
+    assert_eq!(draft.text(), "title\n\nlink plain");
+    assert_eq!(
+        draft.to_html(),
+        "<b>title</b><br><br><a href=\"https://example.com\"><i><u>link</u></i></a> plain"
+    );
+}
+
+#[test]
+fn word_list_paragraphs_paste_as_nested_lists_without_marker_text() {
+    let draft = pasted(
+        "<p class=MsoListParagraphCxSpFirst style='mso-list:l0 level1 lfo1;margin-bottom:8pt'>\
+        <!--[if !supportLists]--><span><span style='mso-list:Ignore'>3.<span>&nbsp; </span></span></span>\
+        <!--[endif]--><b>Parent</b></p>\n\
+        <p style='mso-list:l0 level2 lfo1;margin-left:80px'>\
+        <span style='font-family:Symbol;mso-list:Ignore'>&middot;&nbsp;</span>Child<br>Detail</p>\
+        <p class=MsoListParagraphCxSpLast style='mso-list:l0 level1 lfo1'>\
+        <span style='mso-list:Ignore'>4.&nbsp;</span>Next</p><p>End</p>",
+    );
+    assert_eq!(draft.text(), "3. Parent\n◦ Child\nDetail\n4. Next\nEnd");
+    assert_eq!(
+        draft.to_html(),
+        "<ol start=\"3\"><li><b>Parent</b><ul><li>Child<br>Detail</li></ul></li><li>Next</li></ol>End"
+    );
+}
+
+#[test]
+fn word_list_class_with_a_marker_does_not_capture_ordinary_paragraphs() {
+    let draft = pasted(
+        "<p class=MsoListParagraph><span style='mso-list:Ignore'>•&nbsp;</span>One</p>\
+        <p class=MsoListParagraphCxSpLast><span style='mso-list:Ignore'>•&nbsp;</span>Two</p>\
+        <p style='mso-list:none'>1. Text</p><p>• Text</p>",
+    );
+    assert_eq!(
+        draft.to_html(),
+        "<ul><li>One</li><li>Two</li></ul>1. Text<br>• Text"
+    );
+}
+
+#[test]
 fn styled_spans_keep_their_formats_like_in_teams() {
     let html = "<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><span style=\"font-weight:700\">bold</span> <span style=\"font-style:italic\">it</span> <span style=\"text-decoration:underline\">u</span> <span style=\"text-decoration:line-through\">s</span> <span style=\"font-weight:400\">plain</span></b>";
     let draft = Draft::from_pasted_html(html).unwrap().draft().clone();

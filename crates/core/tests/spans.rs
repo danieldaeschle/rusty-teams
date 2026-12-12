@@ -7,6 +7,43 @@ fn text(value: &str) -> Span {
 }
 
 #[test]
+fn css_keywords_and_important_ignore_case() {
+    assert_eq!(
+        html_to_spans(
+            "<b style='font-weight:Normal!important'>plain</b>\
+            <span style='font-weight:Bold; font-style:Italic !IMPORTANT'>both</span>\
+            <span style='text-decoration:Underline LINE-THROUGH!important'>two</span>"
+        ),
+        vec![
+            text("plain"),
+            Span::Bold(vec![Span::Italic(vec![text("both")])]),
+            Span::Underline(vec![Span::Strike(vec![text("two")])]),
+        ]
+    );
+}
+
+#[test]
+fn paragraphs_and_links_keep_inline_styles() {
+    assert_eq!(
+        html_to_spans(
+            "<p style='font-size:x-large!important;color:#abc'>\
+            <a style='font-weight:bold !Important' href='https://example.com'>label</a><br></p>"
+        ),
+        vec![Span::Sized(
+            FontSize::Large,
+            vec![Span::Colored {
+                color: Some(0xaabbcc),
+                background: None,
+                children: vec![Span::Link {
+                    url: "https://example.com".into(),
+                    children: vec![Span::Bold(vec![text("label")])],
+                }],
+            }]
+        )]
+    );
+}
+
+#[test]
 fn plain_paragraph() {
     assert_eq!(
         html_to_spans("<p>Hello world</p>"),
