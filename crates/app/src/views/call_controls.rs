@@ -20,9 +20,6 @@ const JOIN_HEIGHT: f32 = 30.;
 const CHEVRON_WIDTH: f32 = 18.;
 const CHEVRON_GLYPH: f32 = 12.;
 const PILL_LINE: f32 = 1.5;
-/// Teams outlines the Join pill of a running call from purple to blue.
-const PILL_FROM: u32 = 0x8B5CF6;
-const PILL_TO: u32 = 0x2F80ED;
 pub const HEADER_JOIN_CALL_TAG: &str = "header-join-call";
 pub const HEADER_CALL_TAG: &str = "header-call";
 pub const HEADER_CALL_OPTIONS_TAG: &str = "header-call-options";
@@ -94,16 +91,15 @@ fn join_call_pill(app: &Entity<AppState>, conversation_id: String) -> AnyElement
     let app = app.clone();
     div()
         .id(HEADER_JOIN_CALL_TAG)
+        .role(Role::Button)
+        .aria_label(tr("common.join"))
+        .tab_index(0)
         .debug_selector(|| HEADER_JOIN_CALL_TAG.into())
         .flex_none()
         .h(px(JOIN_HEIGHT))
         .p(px(PILL_LINE))
         .rounded_full()
-        .bg(linear_gradient(
-            90.,
-            linear_color_stop(rgb(PILL_FROM), 0.),
-            linear_color_stop(rgb(PILL_TO), 1.),
-        ))
+        .bg(theme::running_call_outline())
         .cursor_pointer()
         .hover(|pill| pill.opacity(0.85))
         .child(

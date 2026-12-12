@@ -286,7 +286,13 @@ pub struct AppState {
     pub transcript_panel: Option<AnyView>,
     pub rings: Rings,
     pub live_meetings: HashMap<String, LiveMeeting>,
+    /// Chats shown in their own window.
+    pub popped_out_chats: HashSet<String>,
     pub live_refreshing: HashSet<String>,
+    /// Chats that changed while their request ran, so its answer may be old.
+    pub live_changed: HashSet<String>,
+    /// Addresses of running calls that could not be joined.
+    pub refused_calls: HashSet<String>,
     pub translation: TranslationState,
     pub section_changes: crate::section_actions::SectionChanges,
 }
@@ -488,7 +494,10 @@ impl AppState {
             transcript_panel: None,
             rings: Rings::default(),
             live_meetings: HashMap::new(),
+            popped_out_chats: HashSet::new(),
             live_refreshing: HashSet::new(),
+            live_changed: HashSet::new(),
+            refused_calls: HashSet::new(),
             translation: TranslationState::default(),
             section_changes: crate::section_actions::SectionChanges::default(),
         };
@@ -1650,6 +1659,10 @@ impl AppState {
                 launcher.set_default_mic(self.call_mic);
                 self.call_launcher = Some(launcher);
                 self.load_own_time_zone(cx);
+                // A chat opened before calls were ready could not ask yet.
+                if let Some(open) = self.selection.clone() {
+                    self.refresh_live_meeting(open.conversation_id(), cx);
+                }
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);

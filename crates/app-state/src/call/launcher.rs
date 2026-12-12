@@ -353,9 +353,10 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
-    pub async fn live_meeting(&self, thread_id: &str) -> Option<LiveMeeting> {
+    /// `None` when Teams could not be asked, `Some(None)` when nothing runs.
+    pub async fn live_meeting(&self, thread_id: &str) -> Option<Option<LiveMeeting>> {
         let session = self.engine()?.session();
-        fetch_live_meeting(&session, thread_id).await.ok().flatten()
+        fetch_live_meeting(&session, thread_id).await.ok()
     }
 }
 

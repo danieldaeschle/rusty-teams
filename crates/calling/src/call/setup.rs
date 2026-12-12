@@ -383,6 +383,10 @@ pub(super) async fn prepare(
                 }
                 outgoing_deadline = Some(Instant::now() + outgoing_limit);
             }
+            // The state of the chat may be older than the end of the call, then nothing answers.
+            if matches!(spec, CallSpec::Running(_)) {
+                outgoing_deadline = Some(Instant::now() + outgoing_limit);
+            }
             if let Err(error) = local_video.set_lines(media.video.clone()) {
                 timeline.record("video lines not attached", error.to_string());
             }

@@ -183,6 +183,7 @@ mod frames {
     use crate::settings_section::SettingsSection;
     use crate::user_activity::UserInput;
     use crate::views::activity_panel::ACTIVITY_PROPOSALS_TAG;
+    use crate::views::call_controls::{HEADER_CALL_TAG, HEADER_JOIN_CALL_TAG};
     use crate::views::call_mic_meter::MIC_LEVEL_TAG;
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
@@ -1201,6 +1202,31 @@ mod frames {
                 .join("\n")
         );
     }
+    #[gpui_kit::test]
+    fn a_running_group_call_puts_join_in_place_of_meet_now(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-muted-lunch";
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.select(Selection::Chat(CHAT.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(HEADER_CALL_TAG).is_none());
+        assert!(visual.debug_bounds(HEADER_JOIN_CALL_TAG).is_some());
+
+        visual.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.apply_live_meeting(CHAT.to_owned(), None, cx)
+            })
+        });
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(HEADER_CALL_TAG).is_some());
+        assert!(visual.debug_bounds(HEADER_JOIN_CALL_TAG).is_none());
+    }
+
     #[gpui_kit::test]
     fn own_avatar_matches_the_teams_me_control(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);

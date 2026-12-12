@@ -12,6 +12,7 @@ use crate::reaction::{DEFAULT_SKIN_TONE, Reaction, reaction_message};
 use crate::recording::{self, Consent, RecordingCommand, StartDetails};
 use crate::relay::ic3_scope;
 use crate::roster::MeetingRole;
+use crate::state::EndReason;
 use crate::timeline::Timeline;
 use crate::transfer::{self, TransferTarget};
 use crate::trouter_events::{CallbackLinks, acceptance_links, acknowledgement_links};
@@ -200,6 +201,17 @@ pub fn routed_url(url: &str) -> Result<String> {
     }
     let path = &parsed[Position::BeforePath..];
     Ok(format!("{FLIGHTPROXY_EP}/{host}{path}"))
+}
+
+const JOIN_RUNNING_LABEL: &str = "POST join running call";
+
+/// Teams turned the join down, unlike a network or device problem on this side.
+pub fn is_refused_join(reason: &EndReason) -> bool {
+    match reason {
+        EndReason::Remote(_) => true,
+        EndReason::Failed(text) => text.contains(&format!("{JOIN_RUNNING_LABEL} answered HTTP 4")),
+        _ => false,
+    }
 }
 
 const FAILURE_BODY_CHARS: usize = 240;
@@ -473,13 +485,19 @@ impl Signaling {
     ) -> Result<Conversation> {
         let response = self
             .send_traced(
-                "POST join running call",
+                JOIN_RUNNING_LABEL,
                 Method::Post,
                 &call.conversation_url,
                 epconv_body(invitation),
             )
             .await?;
-        conversation_from(&response.body)
+        let known = Conversation {
+            controller: call.conversation_url.clone(),
+            links: BTreeMap::new(),
+            chat_thread: Some(call.thread_id.clone()),
+            roster: None,
+        };
+        Ok(joined_conversation(&known, &response.body))
     }
 
     pub fn next_endpoint_sequence(&self) -> u32 {
