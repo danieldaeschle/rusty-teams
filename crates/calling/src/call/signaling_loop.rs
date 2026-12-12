@@ -493,6 +493,15 @@ pub(super) async fn on_callback(
                         }
                         match pending.change {
                             Change::Hold(hold) => {
+                                s.current.held_camera_mid = if hold && s.layout == Layout::OneToOne
+                                {
+                                    held_camera_mid(
+                                        &pending.browser_offer,
+                                        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+                                    )
+                                } else {
+                                    None
+                                };
                                 s.local_hold = hold;
                                 silence_for_hold(
                                     s.local_hold,
