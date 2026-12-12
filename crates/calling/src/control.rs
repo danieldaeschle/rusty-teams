@@ -50,7 +50,10 @@ pub enum CallCommand {
     SetShareSound(bool),
     SetShareMotion(bool),
     SetShareStandout(bool),
+    /// Lists the screens and windows and takes a thumbnail of each.
     RefreshShareSources,
+    /// Lists the screens and windows without capturing them.
+    ListShareSources,
     SetHand(bool),
     LowerHand {
         mri: String,

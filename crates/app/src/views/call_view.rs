@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, VideoKey};
+use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, ShareSource, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -744,16 +744,12 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
         } else {
             format!("Share screen {}", index + 1)
         };
-        let thumbnail = model.share_thumbnail(source);
+        let item = share_source_item(label, app, source, IconName::Monitor, SCREEN_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(
-            share_source_item(label, thumbnail, IconName::Monitor, SCREEN_THUMBNAIL).on_click(
-                move |_, _, cx| {
-                    app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
-                },
-            ),
-        );
+        popup = popup.item(item.on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
+        }));
     }
     popup = popup
         .separator()
@@ -764,27 +760,33 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
     }
     for source in windows {
         let label = source.label();
-        let thumbnail = model.share_thumbnail(source);
+        let item = share_source_item(label, app, source, IconName::AppWindow, WINDOW_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(
-            share_source_item(label, thumbnail, IconName::AppWindow, WINDOW_THUMBNAIL).on_click(
-                move |_, _, cx| {
-                    app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
-                },
-            ),
-        );
+        popup = popup.item(item.on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
+        }));
     }
     popup
 }
 
+/// The dropdown builds its items once per opening, before the thumbnails taken on opening
+/// arrive, so each item reads its thumbnail from the call when it is drawn.
 fn share_source_item(
     label: String,
-    thumbnail: Option<Arc<RenderImage>>,
+    app: &Entity<AppState>,
+    source: &ShareSource,
     fallback: IconName,
     (width, height): (f32, f32),
 ) -> PopupMenuItem {
-    PopupMenuItem::element(move |_, _| {
+    let app = app.clone();
+    let source = source.clone();
+    PopupMenuItem::element(move |_, cx| {
+        let thumbnail = app
+            .read(cx)
+            .call
+            .as_ref()
+            .and_then(|call| call.model.share_thumbnail(&source));
         let preview = div()
             .debug_selector(|| SHARE_THUMBNAIL_TAG.into())
             .flex_none()
