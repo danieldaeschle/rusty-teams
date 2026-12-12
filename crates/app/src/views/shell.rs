@@ -47,6 +47,7 @@ use crate::call::{CallMedia, CallWindows, ZoomStep};
 use crate::chat_filter::ChatFilterPill;
 use crate::notice::NoticeAction;
 use crate::notify::NotificationCenter;
+use crate::reopen_view::{self, LastView};
 use crate::settings::{SettingsDialog, SettingsDialogEvent};
 use crate::settings_section::SettingsSection;
 use crate::sidebar_model::Step;
@@ -211,6 +212,15 @@ struct KeptParts {
 
 impl Global for KeptParts {}
 
+/// Set while a start hidden in the tray has not reopened the last view yet. The user may first
+/// see another window than the one the app started with.
+pub(crate) struct LastViewWaits;
+
+/// Clicking through chats saves once, at the end.
+const SAVE_VIEW_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl Global for LastViewWaits {}
+
 pub struct AppShell {
     state: Entity<AppState>,
     rail: Entity<RailView>,
@@ -236,6 +246,15 @@ pub struct AppShell {
     profile_card: Option<Entity<ProfileCard>>,
     focus_handle: FocusHandle,
     open_target: Option<OpenTarget>,
+    /// The view of the last run this window opened with.
+    restored_view: Option<LastView>,
+    /// The view the running save will store, or the last save stored.
+    noted_view: Option<LastView>,
+    _save_view: Option<Task<()>>,
+    /// This window is about to hide: the app was started into the tray.
+    starting_hidden: bool,
+    /// The restored tab is on screen, but the user has not seen it yet.
+    restored_tab_unseen: bool,
     update: UpdateStatus,
     splash: Splash,
     /// Cold-start email prompt (ADR 0031); `Some` only while [`Mode::needs_email_prompt`] holds.
@@ -250,6 +269,10 @@ pub struct AppShell {
     _escape_observation: Subscription,
     _activation_observation: Subscription,
     _appearance_observation: Subscription,
+}
+
+fn covers_conversation(tab: SidebarTab) -> bool {
+    matches!(tab, SidebarTab::Calendar | SidebarTab::Calls)
 }
 
 fn shell_event(event: &AppEvent) -> bool {
@@ -403,6 +426,8 @@ impl AppShell {
             |this, _, event: &SidebarEvent, window, cx| match event {
                 SidebarEvent::RestoreFocus => this.restore_focus(window, cx),
                 SidebarEvent::TabChanged => {
+                    this.save_view_soon(cx);
+                    this.restored_tab_unseen = false;
                     if this.sidebar.read(cx).tab() == SidebarTab::Calendar {
                         this.restore_focus(window, cx);
                     }
@@ -421,11 +446,16 @@ impl AppShell {
                 if matches!(event, AppEvent::Sidebar | AppEvent::Status) {
                     this.apply_open_target(cx);
                 }
+                if matches!(event, AppEvent::Status) {
+                    this.enter_restored_tab(window, cx);
+                }
                 if matches!(event, AppEvent::Sidebar) {
                     this.focus_opened_quick_view(window, cx);
                 }
                 if matches!(event, AppEvent::Selection) {
+                    this.save_view_soon(cx);
                     this.leave_calendar_on_selection(cx);
+                    this.reopen_restored_thread(window, cx);
                 }
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);
@@ -493,6 +523,8 @@ impl AppShell {
             if window.is_window_active() {
                 this.state
                     .update(cx, |state, cx| state.refresh_calendar(cx));
+                this.restore_waiting_view(window, cx);
+                this.enter_restored_tab(window, cx);
             } else {
                 this.state
                     .update(cx, |state, cx| state.release_push_to_talk(cx));
@@ -536,6 +568,11 @@ impl AppShell {
             profile_card: None,
             focus_handle,
             open_target,
+            restored_view: None,
+            noted_view: None,
+            _save_view: None,
+            starting_hidden: false,
+            restored_tab_unseen: false,
             update: UpdateStatus::UpToDate,
             splash: Splash::default(),
             email_prompt,
@@ -550,7 +587,31 @@ impl AppShell {
             _activation_observation: activation_observation,
             _appearance_observation: appearance_observation,
         };
+        shell.starting_hidden = !reopened
+            && shell
+                .notifications
+                .read(cx)
+                .startup()
+                .starts_hidden(startup.launched_by_autostart);
+        if !reopened && shell.open_target.is_none() && !shell.state.read(cx).start_on_channels {
+            cx.set_global(LastViewWaits);
+        }
+        shell.restore_waiting_view(window, cx);
         shell.apply_open_target(cx);
+        // A shutdown or log-off may end the app without a quit, so a change is saved soon after it.
+        // The conversation tells when a thread opens, the sidebar when the tab changes.
+        let (conversation, sidebar) = (shell.conversation.clone(), shell.sidebar.clone());
+        cx.observe(&conversation, |this, _, cx| this.save_view_soon(cx))
+            .detach();
+        cx.observe(&sidebar, |this, _, cx| this.save_view_soon(cx))
+            .detach();
+        // The window can close into the tray long before the app quits.
+        cx.on_app_quit(|this, cx| {
+            this.save_last_view(cx);
+            async {}
+        })
+        .detach();
+        cx.on_release(|this, cx| this.save_last_view(cx)).detach();
         shell
             .state
             .update(cx, |state, cx| state.refresh_connection_banner(cx));
@@ -561,19 +622,14 @@ impl AppShell {
             switcher_query,
             composer_text,
             reply_to_last,
-            launched_by_autostart,
+            launched_by_autostart: _,
         } = startup;
-        if !reopened
-            && shell
-                .notifications
-                .read(cx)
-                .startup()
-                .starts_hidden(launched_by_autostart)
-        {
+        if shell.starting_hidden {
             cx.defer_in(window, |this, window, cx| {
                 this.notifications.update(cx, |notifications, cx| {
                     notifications.start_in_background(window, cx)
-                })
+                });
+                this.starting_hidden = false;
             });
         }
         if let Some(query) = switcher_query {
@@ -687,6 +743,136 @@ impl AppShell {
             });
         })
         .detach();
+    }
+
+    fn save_last_view(&self, cx: &App) {
+        if let Some(view) = self.current_view(cx) {
+            reopen_view::save(&self.state.read(cx).store, &view);
+        }
+    }
+
+    fn save_view_soon(&mut self, cx: &mut Context<Self>) {
+        let view = self.current_view(cx);
+        if view.is_none() || view == self.noted_view {
+            return;
+        }
+        self.noted_view = view;
+        self._save_view = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_VIEW_DELAY).await;
+            this.update(cx, |this, cx| this.save_last_view(cx)).ok();
+        }));
+    }
+
+    fn current_view(&self, cx: &App) -> Option<LastView> {
+        // The user never saw this window; the view of the last run still counts.
+        if cx.has_global::<LastViewWaits>() {
+            return None;
+        }
+        let state = self.state.read(cx);
+        let tab = self.sidebar.read(cx).tab();
+        let view = match (&state.selection, &self.restored_view) {
+            // Nothing was opened behind a restored calendar or calls page. Other tabs show the
+            // conversation, so there the chat the user did not open must not come back.
+            (None, Some(restored)) if covers_conversation(tab) => LastView {
+                tab: tab.key().to_owned(),
+                ..restored.clone()
+            },
+            (selection, _) => LastView::new(
+                tab.key(),
+                selection.as_ref(),
+                self.conversation.read(cx).open_thread_root(),
+            ),
+        };
+        Some(view)
+    }
+
+    /// A start hidden in the tray waits until the user opens the window: a restored chat or the
+    /// activity list would count as seen before that.
+    fn restore_waiting_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.starting_hidden || !cx.has_global::<LastViewWaits>() {
+            return;
+        }
+        cx.remove_global::<LastViewWaits>();
+        // A notification may have opened a conversation meanwhile.
+        if self.state.read(cx).selection.is_none() {
+            self.restore_last_view(window, cx);
+        }
+    }
+
+    /// The first conversation opened after the start: the one of the last run gets its thread
+    /// back, also when the user returns to it from a restored calendar or calls page.
+    fn reopen_restored_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(opened) = self.state.read(cx).selection.clone() else {
+            return;
+        };
+        let Some(view) = self.restored_view.take() else {
+            return;
+        };
+        let Some(root_id) = view.thread_root_id else {
+            return;
+        };
+        if view.conversation_id.as_deref() != Some(opened.conversation_id()) {
+            return;
+        }
+        // The conversation opens the channel when the selection event reaches it.
+        cx.defer_in(window, move |this, window, cx| {
+            this.conversation.update(cx, |conversation, cx| {
+                conversation.restore_thread(opened.conversation_id(), &root_id, window, cx)
+            })
+        });
+    }
+
+    /// Opens what the last run showed. A chat or channel that is gone leaves the default start.
+    fn restore_last_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let Some(view) = reopen_view::load(&state.store) else {
+            return;
+        };
+        let selection = view
+            .conversation_id
+            .as_deref()
+            .and_then(|id| crate::app_state::selection_for(&state.sidebar, id));
+        let Some(tab) = SidebarTab::from_key(&view.tab)
+            .filter(|tab| self.sidebar.read(cx).tab_available(*tab, cx))
+        else {
+            return;
+        };
+        if selection.is_none() && matches!(tab, SidebarTab::Chats | SidebarTab::Channels) {
+            return;
+        }
+        // These pages cover the conversation: opening it behind them would mark it read unseen.
+        let covered = covers_conversation(tab);
+        let hidden = selection.as_ref().filter(|_| covered);
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.restore_tab(tab, hidden, cx));
+        self.restored_tab_unseen = true;
+        self.restored_view = selection.is_some().then_some(view);
+        if let Some(selection) = selection.filter(|_| !covered) {
+            self.state
+                .update(cx, |state, cx| state.select(selection, cx));
+        }
+        self.enter_restored_tab(window, cx);
+    }
+
+    /// Marking activity seen and reading the call list wait until the user sees the tab, so a
+    /// start hidden in the tray leaves new activity unseen.
+    fn enter_restored_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.restored_tab_unseen {
+            return;
+        }
+        let state = self.state.read(cx);
+        let ready = match self.sidebar.read(cx).tab() {
+            // Loads its range once the session is up.
+            SidebarTab::Calendar => true,
+            SidebarTab::Calls => {
+                window.is_window_active() && (state.engine.is_some() || state.mode.demo)
+            }
+            _ => window.is_window_active(),
+        };
+        if ready {
+            self.restored_tab_unseen = false;
+            self.sidebar.update(cx, |sidebar, cx| sidebar.enter_tab(cx));
+        }
     }
 
     fn apply_open_target(&mut self, cx: &mut Context<Self>) {
