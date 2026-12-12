@@ -1,16 +1,17 @@
 use chrono::{DateTime, Datelike, SecondsFormat, Utc};
 use serde_json::{Value, json};
-use session::{Method, PRESENCE, Request, Scope, Session};
+use session::{Method, Request, Scope, Session};
 use uuid::Uuid;
 
 use crate::cards::{CardTransport, SessionCardTransport};
 use crate::error::{Error, Result};
 
+mod base;
 mod lookup;
 
+pub use base::{PresenceEndpoint, endpoint_from_answer};
 pub use lookup::{MAX_PRESENCE_IDS, PresenceLookup, UserPresence};
 
-const BASE_URL: &str = "https://presence.teams.microsoft.com/v1";
 const PRESENCE_SCOPE: &str = "user_impersonation";
 const CLIENT_VERSION: &str = "1415/26091712213";
 const ORGID_PREFIX: &str = "8:orgid:";
@@ -126,21 +127,40 @@ pub struct PresenceStatus {
 
 pub struct PresenceService<T: CardTransport = SessionCardTransport> {
     transport: T,
+    discover_with: Option<Session>,
 }
 
 impl PresenceService<SessionCardTransport> {
     pub fn new(session: &Session) -> Self {
-        PresenceService::with_transport(SessionCardTransport::new(session))
+        PresenceService {
+            transport: SessionCardTransport::new(session),
+            discover_with: Some(session.clone()),
+        }
     }
 }
 
 impl<T: CardTransport> PresenceService<T> {
     pub fn with_transport(transport: T) -> Self {
-        PresenceService { transport }
+        PresenceService {
+            transport,
+            discover_with: None,
+        }
+    }
+
+    async fn url(&self, path: &str) -> (String, String) {
+        let endpoint = self.endpoint().await;
+        (format!("{}{path}", endpoint.base), endpoint.resource)
+    }
+
+    pub async fn endpoint(&self) -> PresenceEndpoint {
+        match &self.discover_with {
+            Some(session) => base::resolve(session).await,
+            None => PresenceEndpoint::default(),
+        }
     }
 
     pub async fn set_availability(&self, forced: Option<&ForcedAvailability>) -> Result<()> {
-        let url = format!("{BASE_URL}/me/forceavailability/");
+        let (url, resource) = self.url("/me/forceavailability/").await;
         let request = match forced {
             Some(forced) => Request::with_body(Method::Put, &url, availability_body(forced)),
             None => Request {
@@ -148,7 +168,7 @@ impl<T: CardTransport> PresenceService<T> {
                 ..Request::get(&url)
             },
         };
-        self.send(request, &url).await.map(drop)
+        self.send(request, &url, resource).await.map(drop)
     }
 
     pub async fn register_endpoint(
@@ -156,35 +176,35 @@ impl<T: CardTransport> PresenceService<T> {
         endpoint_id: &str,
         reporting: ActivityReporting,
     ) -> Result<()> {
-        let url = format!("{BASE_URL}/me/endpoints/");
+        let (url, resource) = self.url("/me/endpoints/").await;
         let mut request =
             Request::with_body(Method::Put, &url, endpoint_body(endpoint_id, reporting));
         request.headers = endpoint_headers(endpoint_id);
-        self.send(request, &url).await.map(drop)
+        self.send(request, &url, resource).await.map(drop)
     }
 
     pub async fn unregister_endpoint(&self, endpoint_id: &str) -> Result<()> {
-        let url = format!("{BASE_URL}/me/endpoints/{endpoint_id}");
+        let (url, resource) = self.url(&format!("/me/endpoints/{endpoint_id}")).await;
         let mut request = Request {
             method: Method::Delete,
             ..Request::get(&url)
         };
         request.headers = endpoint_headers(endpoint_id);
-        self.send(request, &url).await.map(drop)
+        self.send(request, &url, resource).await.map(drop)
     }
 
     pub async fn report_activity(&self, endpoint_id: &str, active: bool) -> Result<()> {
-        let url = format!("{BASE_URL}/me/reportmyactivity/");
+        let (url, resource) = self.url("/me/reportmyactivity/").await;
         let body = json!({"endpointId": endpoint_id, "isActive": active});
         let mut request = Request::with_body(Method::Post, &url, body);
         request.headers = endpoint_headers(endpoint_id);
-        self.send(request, &url).await.map(drop)
+        self.send(request, &url, resource).await.map(drop)
     }
 
     pub async fn set_note(&self, note: Option<&StatusNote>) -> Result<()> {
-        let url = format!("{BASE_URL}/me/publishnote");
+        let (url, resource) = self.url("/me/publishnote").await;
         let body = note.map_or_else(|| json!({"message": ""}), note_body);
-        self.send(Request::with_body(Method::Put, &url, body), &url)
+        self.send(Request::with_body(Method::Put, &url, body), &url, resource)
             .await
             .map(drop)
     }
@@ -193,7 +213,7 @@ impl<T: CardTransport> PresenceService<T> {
         &self,
         location: Option<(WorkLocationKind, DateTime<Utc>)>,
     ) -> Result<()> {
-        let url = format!("{BASE_URL}/me/workLocation/");
+        let (url, resource) = self.url("/me/workLocation/").await;
         let body = match location {
             Some((kind, expires_at)) => json!({
                 "location": kind.code(),
@@ -201,28 +221,28 @@ impl<T: CardTransport> PresenceService<T> {
             }),
             None => json!({"location": 0}),
         };
-        self.send(Request::with_body(Method::Put, &url, body), &url)
+        self.send(Request::with_body(Method::Put, &url, body), &url, resource)
             .await
             .map(drop)
     }
 
     pub async fn status(&self, user_id: &str) -> Result<PresenceStatus> {
-        let url = format!("{BASE_URL}/presence/getpresence/");
+        let (url, resource) = self.url("/presence/getpresence/").await;
         let mri = format!("{ORGID_PREFIX}{user_id}");
         let body = json!([{ "mri": mri }]);
         let answer = self
-            .send(Request::with_body(Method::Post, &url, body), &url)
+            .send(Request::with_body(Method::Post, &url, body), &url, resource)
             .await?;
         parse_status(&answer, &mri, Utc::now())
     }
 
-    async fn send(&self, mut request: Request, url: &str) -> Result<Value> {
+    async fn send(&self, mut request: Request, url: &str, resource: String) -> Result<Value> {
         if request.headers.is_empty() {
             request.headers = service_headers(WEB_USER_AGENT);
         }
         let answer = self
             .transport
-            .send(request, Scope::new(PRESENCE, PRESENCE_SCOPE))
+            .send(request, Scope::new(resource, PRESENCE_SCOPE))
             .await?;
         if !answer.is_success() {
             return Err(Error::Session(session::Error::api(
@@ -423,7 +443,7 @@ mod tests {
     use std::sync::Mutex;
 
     use chrono::TimeZone;
-    use session::{ApiResponse, Method};
+    use session::{ApiResponse, Method, PRESENCE};
 
     use super::*;
 

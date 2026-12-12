@@ -302,7 +302,11 @@ fn interpret(code: Option<i32>, stdout: Vec<u8>, stderr: Vec<u8>) -> Result<Stri
             .ok_or(DiagramError::Failed),
         Some(REFUSED_CODE) => Err(DiagramError::Refused(
             // The message can echo a whole source line; keep the row short.
-            String::from_utf8_lossy(&stderr).trim().chars().take(200).collect(),
+            String::from_utf8_lossy(&stderr)
+                .trim()
+                .chars()
+                .take(200)
+                .collect(),
         )),
         _ => Err(DiagramError::Failed),
     }
