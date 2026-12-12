@@ -7,6 +7,7 @@ use crate::app_state::AppState;
 
 pub use app_base::start_flags::{ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, UNMUTE_FLAG};
 const JOIN_COMMAND: &str = "join ";
+const OPEN_COMMAND: &str = "open ";
 const HANG_UP_COMMAND: &str = "hang-up";
 const ADMIT_ALL_COMMAND: &str = "admit-all";
 const UNMUTE_COMMAND: &str = "unmute";
@@ -26,6 +27,8 @@ const DEFAULT_DEVICE: &str = "default";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteCommand {
     Join(String),
+    /// A Teams link another app opened with the app (`msteams:` or a Teams web link).
+    Open(String),
     HangUp,
     AdmitAll,
     Unmute,
@@ -44,6 +47,7 @@ impl RemoteCommand {
     pub fn encode(&self) -> String {
         match self {
             RemoteCommand::Join(link) => format!("{JOIN_COMMAND}{link}"),
+            RemoteCommand::Open(link) => format!("{OPEN_COMMAND}{link}"),
             RemoteCommand::HangUp => HANG_UP_COMMAND.to_owned(),
             RemoteCommand::AdmitAll => ADMIT_ALL_COMMAND.to_owned(),
             RemoteCommand::Unmute => UNMUTE_COMMAND.to_owned(),
@@ -83,18 +87,23 @@ impl RemoteCommand {
         if let Some(path) = text.strip_prefix(STATS_COMMAND).map(str::trim) {
             return (!path.is_empty()).then(|| RemoteCommand::Stats(path.to_owned()));
         }
+        if let Some(link) = text.strip_prefix(OPEN_COMMAND).map(str::trim) {
+            return (!link.is_empty()).then(|| RemoteCommand::Open(link.to_owned()));
+        }
         let link = text.strip_prefix(JOIN_COMMAND)?.trim();
         (!link.is_empty()).then(|| RemoteCommand::Join(link.to_owned()))
     }
 }
 
 impl AppState {
-    /// Commands a second `teams` process forwards, used by the call end-to-end test.
+    /// Commands a second `teams` process forwards, used by the call end-to-end test, and links
+    /// other apps open with the app.
     pub fn run_remote_command(&mut self, text: &str, cx: &mut Context<Self>) {
         match RemoteCommand::decode(text) {
             Some(RemoteCommand::Join(link)) => {
                 self.join_link(&link, JoinMode::Direct, cx);
             }
+            Some(RemoteCommand::Open(link)) => self.open_teams_link(&link, cx),
             Some(RemoteCommand::HangUp) => self.leave_call(cx),
             Some(RemoteCommand::AdmitAll) => self.admit_all_call_guests(cx),
             Some(RemoteCommand::Unmute) => {
@@ -195,6 +204,7 @@ mod tests {
     fn commands_survive_the_trip_through_the_pipe() {
         for command in [
             RemoteCommand::Join("https://teams.microsoft.com/l/meetup-join/x".to_owned()),
+            RemoteCommand::Open("msteams:/l/meetup-join/x?context=%7b%7d".to_owned()),
             RemoteCommand::HangUp,
             RemoteCommand::AdmitAll,
             RemoteCommand::Unmute,
@@ -213,6 +223,7 @@ mod tests {
             assert_eq!(RemoteCommand::decode(&command.encode()), Some(command));
         }
         assert_eq!(RemoteCommand::decode("join  "), None);
+        assert_eq!(RemoteCommand::decode("open "), None);
         assert_eq!(RemoteCommand::decode("reboot"), None);
     }
 }
