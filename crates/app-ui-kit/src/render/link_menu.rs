@@ -41,7 +41,6 @@ pub fn with_link_menu(element: Stateful<Div>, url: String) -> AnyElement {
 #[derive(Default)]
 struct MenuState {
     menu: Option<Entity<PopupMenu>>,
-    previous_focus: Option<FocusHandle>,
     open: bool,
     position: Point<Pixels>,
     _dismissed: Option<Subscription>,
@@ -71,12 +70,7 @@ impl LinkContextMenu {
                 (state.clone(), state)
             });
         if !has_links {
-            let old = std::mem::take(&mut *state.menu.borrow_mut());
-            if let (Some(menu), Some(focus)) = (old.menu, old.previous_focus)
-                && menu.focus_handle(cx).contains_focused(window, cx)
-            {
-                focus.focus(window, cx);
-            }
+            *state.menu.borrow_mut() = MenuState::default();
             return None;
         }
         let shown = {
@@ -166,7 +160,6 @@ impl LinkContextMenu {
             *state.borrow_mut() = MenuState {
                 open: true,
                 position: event.position,
-                previous_focus: previous_focus.clone(),
                 ..MenuState::default()
             };
             let state = state.clone();
@@ -174,14 +167,23 @@ impl LinkContextMenu {
                 if !state.borrow().open {
                     return;
                 }
-                let view = PopupMenu::build(window, cx, move |popup, _, _| {
+                let view = PopupMenu::build(window, cx, |popup, _, _| {
                     let popup = fill_link_menu(popup, url);
-                    // Dismissing the menu gives focus back to where it was.
-                    match previous_focus {
-                        Some(focus) => popup.action_context(focus),
+                    match &previous_focus {
+                        Some(focus) => popup.action_context(focus.clone()),
                         None => popup,
                     }
                 });
+                if let Some(focus) = previous_focus {
+                    // Removing the text drops the popup without a DismissEvent.
+                    window
+                        .observe_release(&view, cx, move |popup, window, cx| {
+                            if popup.focus_handle(cx).is_focused(window) {
+                                focus.focus(window, cx);
+                            }
+                        })
+                        .detach();
+                }
                 let weak = Rc::downgrade(&state);
                 let dismissed =
                     window.subscribe(&view, cx, move |_, _: &DismissEvent, window, _| {

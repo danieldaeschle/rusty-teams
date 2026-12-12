@@ -856,13 +856,16 @@ impl Element for FlowText {
         };
         window.set_cursor_style(cursor, &prepaint.hitbox);
         if !self.links.is_empty() {
-            let hover_layouts: Vec<(TextLayout, usize)> = prepaint
-                .fragments
-                .iter()
-                .map(|painted| (painted.layout.clone(), painted.fragment.range.start))
-                .collect();
+            let hover_layouts = Rc::new(
+                prepaint
+                    .fragments
+                    .iter()
+                    .map(|painted| (painted.layout.clone(), painted.fragment.range.start))
+                    .collect::<Vec<_>>(),
+            );
+            let hover_links = Rc::new(std::mem::take(&mut self.links));
             let url_at = {
-                let (layouts, links) = (hover_layouts.clone(), self.links.clone());
+                let (layouts, links) = (hover_layouts.clone(), hover_links.clone());
                 move |position| {
                     layouts
                         .iter()
@@ -880,9 +883,9 @@ impl Element for FlowText {
             }
             let left_pressed = prepaint.menu.as_ref().map(|menu| menu.left_pressed());
             if let Some(menu) = &mut prepaint.menu {
-                menu.paint(&prepaint.hitbox, url_at, window, cx);
+                menu.paint(&prepaint.hitbox, url_at.clone(), window, cx);
             }
-            let (hover_links, hover_hitbox) = (self.links.clone(), prepaint.hitbox.clone());
+            let hover_hitbox = prepaint.hitbox.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
                 let over_link = hover_hitbox.is_hovered(window)
                     && hover_layouts.iter().any(|(layout, start)| {
@@ -903,13 +906,7 @@ impl Element for FlowText {
                     window.refresh();
                 }
             });
-            let links = std::mem::take(&mut self.links);
             let hitbox = prepaint.hitbox.clone();
-            let layouts: Vec<(TextLayout, usize)> = prepaint
-                .fragments
-                .iter()
-                .map(|painted| (painted.layout.clone(), painted.fragment.range.start))
-                .collect();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if !phase.bubble() || event.button != MouseButton::Left {
                     return;
@@ -923,14 +920,7 @@ impl Element for FlowText {
                 if !TextSelection::selected_text(window, cx).is_empty() {
                     return;
                 }
-                let url = layouts.iter().find_map(|(layout, offset)| {
-                    let index = layout.index_for_position(event.position).ok()?;
-                    links
-                        .iter()
-                        .find(|(range, _)| range.contains(&(offset + index)))
-                        .map(|(_, url)| url.clone())
-                });
-                if let Some(url) = url
+                if let Some(url) = url_at(event.position)
                     && !open_profile_link(&url, event.position, cx)
                 {
                     super::hooks::open_link(&url, cx);

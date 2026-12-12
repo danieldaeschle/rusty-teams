@@ -1215,9 +1215,21 @@ impl Render for ImageViewer {
             .window_corners(window, cx)
             .occlude()
             .on_key_down(cx.listener(Self::on_key_down))
-            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_step(1, window, cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_step(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom_fit(cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| {
+                if this.context_menu.is_none() {
+                    this.zoom_step(1, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
+                if this.context_menu.is_none() {
+                    this.zoom_step(-1, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
+                if this.context_menu.is_none() {
+                    this.zoom_fit(cx);
+                }
+            }))
             .on_scroll_wheel(cx.listener(Self::on_wheel))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(
