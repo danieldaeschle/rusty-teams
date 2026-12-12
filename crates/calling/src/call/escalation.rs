@@ -787,6 +787,27 @@ pub(super) fn stop_unanswered_share(local_video: &mut LocalVideo) {
     local_video.forget_stopped_share_line();
 }
 
+pub(super) fn finish_share_answer(
+    video: &mut LocalVideo,
+    change: Change,
+    from_mixer: bool,
+    timeline: &Timeline,
+) -> Option<String> {
+    let notice = if change == Change::Share(true) && !from_mixer && !video.share_sending() {
+        SHARE_REFUSED_NOTICE.into()
+    } else if let Err(error) = video.apply_pending_share_parameters() {
+        timeline.record("share parameters failed", error.to_string());
+        if !video.share_live() {
+            return None;
+        }
+        notice_with_detail(SHARING_START_NOTICE, error)
+    } else {
+        return None;
+    };
+    stop_unanswered_share(video);
+    Some(notice)
+}
+
 pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control: &CallControl) {
     match change {
         Change::Camera(true) => {
