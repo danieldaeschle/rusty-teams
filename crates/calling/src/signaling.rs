@@ -1143,7 +1143,10 @@ fn group_chat(invitation: &Invitation<'_>) -> Value {
         InviteTarget::Echo => Value::Null,
         InviteTarget::People { thread_id, .. } => json!({"threadId": thread_id, "messageId": null}),
         InviteTarget::Meeting(meeting) => {
-            json!({"threadId": meeting.thread_id, "messageId": MEETING_MESSAGE_ID})
+            json!({
+                "threadId": meeting.thread_id,
+                "messageId": meeting.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID),
+            })
         }
     }
 }

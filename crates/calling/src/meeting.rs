@@ -13,6 +13,7 @@ const MILLISECOND_EPOCH_FLOOR: i64 = 1_000_000_000_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveMeeting {
     pub thread_id: String,
+    pub message_id: Option<String>,
     pub conversation_url: Option<String>,
     pub expiration: Option<i64>,
     pub organizer_id: Option<String>,
@@ -33,7 +34,7 @@ impl LiveMeeting {
             .map(|code| serde_json::json!({"meetingCode": code, "passcode": self.passcode}));
         Some(MeetingTarget {
             thread_id: self.thread_id.clone(),
-            message_id: None,
+            message_id: self.message_id.clone(),
             tenant_id: self.tenant_id.clone()?,
             organizer_id: self.organizer_id.clone()?,
             meeting_data,
@@ -81,17 +82,26 @@ pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Optio
     entries
         .iter()
         .filter(|(key, _)| key.starts_with(LIVE_STATE_PREFIX))
-        .filter_map(|(_, value)| as_object(value))
-        .filter(|state| state["status"].as_str() == Some(ACTIVE_STATUS))
-        .filter_map(|state| {
+        .filter_map(|(key, value)| {
+            let state = as_object(value)?;
+            if state["status"].as_str() != Some(ACTIVE_STATUS) {
+                return None;
+            }
             let expiration = expiration_seconds(&state["expiration"]);
             if expiration.is_some_and(|expires| expires <= now_unix) {
                 return None;
             }
+            let key_message_id = key
+                .strip_prefix(LIVE_STATE_PREFIX)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            let message_id = property_text(&state, "messageId").or(key_message_id);
             let info = &state["meetingInfo"];
             let fallback = meeting.as_ref();
             Some(LiveMeeting {
                 thread_id: thread_id.to_owned(),
+                message_id,
                 conversation_url: property_text(&state, "conversationUrl"),
                 expiration,
                 organizer_id: property_text(info, "organizerId")
