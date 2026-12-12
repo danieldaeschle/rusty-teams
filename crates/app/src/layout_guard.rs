@@ -897,6 +897,50 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn a_change_of_view_is_saved_while_the_window_stays_open(cx: &mut TestAppContext) {
+        let (_window, state) = mount(cx);
+        cx.run_until_parked();
+        let store = state.read_with(cx, |state, _| state.store.clone());
+        let open = |cx: &mut TestAppContext, selection: Selection| {
+            state.update(cx, |state, cx| state.select(selection, cx));
+            cx.run_until_parked();
+        };
+        let saved = || reopen_view::load(&store).and_then(|view| view.conversation_id);
+        open(cx, Selection::Chat("demo-chat-priya".to_owned()));
+        open(cx, Selection::Channel("demo-channel-1-1".to_owned()));
+        assert_ne!(saved().as_deref(), Some("demo-channel-1-1"));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(saved().as_deref(), Some("demo-channel-1-1"));
+    }
+
+    /// Activity shows the conversation, so a chat only kept behind the calendar must not open there.
+    #[gpui_kit::test]
+    fn leaving_a_restored_calendar_forgets_the_chat_nobody_opened(cx: &mut TestAppContext) {
+        let saved = last_view("calendar", "demo-chat-priya", None);
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                state.selection = None;
+                reopen_view::save(&state.store, &saved);
+            })
+        });
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("ctrl-1");
+        visual.executor().advance_clock(Duration::from_secs(1));
+        visual.run_until_parked();
+        let (selection, store) = state.read_with(&visual, |state, _| {
+            (state.selection.clone(), state.store.clone())
+        });
+        assert_eq!(selection, None);
+        let kept = reopen_view::load(&store).expect("saved view");
+        assert_eq!(
+            (kept.tab.as_str(), kept.conversation_id),
+            ("activity", None)
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_chat_that_is_gone_leaves_the_default_start(cx: &mut TestAppContext) {
         let (selection, kept) = reopen(cx, &last_view("chats", "19:gone", None));
         assert_eq!(selection, None);

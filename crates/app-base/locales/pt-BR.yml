@@ -196,7 +196,7 @@ settings:
     auto_start: Iniciar o Teams automaticamente
     open_in_background: Abrir aplicativo em segundo plano
     reopen_last_view: "Continuar de onde parou"
-    reopen_last_view_detail: "Abre o último chat, canal ou visualização ao iniciar o aplicativo. Desativado inicia no Chat"
+    reopen_last_view_detail: "Abre o último chat, canal ou visualização ao iniciar o aplicativo. Desativado inicia no Chat. Vale apenas para esta organização"
     show_in_tray: Mostrar ícone na bandeja
     show_in_tray_detail: "Na barra de menus do macOS ou na bandeja do sistema. Sem isso, fechar a janela encerra o app"
     close_to_tray: "Ao fechar, manter o aplicativo em execução"

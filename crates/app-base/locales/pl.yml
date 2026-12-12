@@ -196,7 +196,7 @@ settings:
     auto_start: Automatycznie uruchamiaj Teams
     open_in_background: Otwieraj aplikację w tle
     reopen_last_view: "Wracaj do ostatniego miejsca"
-    reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie"
+    reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie. Dotyczy tylko tej organizacji"
     show_in_tray: Pokazuj ikonę w zasobniku
     show_in_tray_detail: "Na pasku menu macOS lub w zasobniku systemowym. Bez niej zamknięcie okna kończy aplikację"
     close_to_tray: "Po zamknięciu nie kończ działania aplikacji"

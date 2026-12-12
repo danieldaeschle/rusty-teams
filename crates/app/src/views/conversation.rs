@@ -308,7 +308,8 @@ pub struct ConversationView {
     sync_generation: u64,
     rebuild_generation: u64,
     window_active: bool,
-    /// The conversation opened before the session was up, like the one reopened at start.
+    /// The conversation opened without an engine, like the one reopened at start. Personal
+    /// accounts never get an engine, so there it stays set and nothing waits for it.
     opened_offline: bool,
     pane: ChannelPane,
     recap: recap::RecapState,
