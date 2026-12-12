@@ -113,8 +113,8 @@ impl ConversationView {
             .current
             .as_ref()
             .map_or("", |current| current.title.as_str());
-        let row = self.header_width(window) - 2. * super::HEADER_PADDING;
-        let available = if self.tabs_below_title(window) {
+        let row = self.header_width(window, cx) - 2. * super::HEADER_PADDING;
+        let available = if self.tabs_below_title(window, cx) {
             row
         } else {
             row - super::HEADER_LEAD_SIZE - 2. * super::HEADER_GAP - header_title_width(title)

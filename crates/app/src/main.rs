@@ -47,6 +47,7 @@ use crate::app_state::{AppState, Mode};
 use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
+use crate::chat_list_width::ChatListWidth;
 pub use app_base::updater;
 use views::shell::{AppShell, OpenTarget, Startup, bind_keys};
 
@@ -567,6 +568,10 @@ fn main() {
             let state = cx.new(|_| {
                 let mut state = AppState::new(store, mode);
                 state.start_on_channels = arguments.channels_tab;
+                if !arguments.demo {
+                    state.chat_list_width =
+                        ChatListWidth::load(app_base::app_settings::AppSettings::path());
+                }
                 state.orgs = orgs;
                 state.refused_org = arguments.refused_org.clone();
                 state

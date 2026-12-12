@@ -1,0 +1,88 @@
+use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH};
+use gpui_kit::*;
+
+use super::AppShell;
+use crate::app_state::AppState;
+use crate::theme;
+
+pub const CHAT_LIST_HANDLE_TAG: &str = "shell/islands/chat-list-handle";
+const HANDLE: &str = "chat-list-handle";
+
+struct ChatListResize;
+
+/// The handle in the gap right of the list column. A double click goes back to the default width.
+fn handle(app: &Entity<AppState>, list_width: f32) -> AnyElement {
+    let app = app.clone();
+    div()
+        .id(HANDLE)
+        .debug_selector(|| CHAT_LIST_HANDLE_TAG.into())
+        .group(HANDLE)
+        .absolute()
+        .top_0()
+        .bottom(px(ISLAND_GAP))
+        .left(px(RAIL_WIDTH + list_width))
+        .w(px(ISLAND_GAP))
+        .flex()
+        .justify_center()
+        .cursor(CursorStyle::ResizeLeftRight)
+        .child(
+            div()
+                .w(px(2.))
+                .h_full()
+                .rounded_full()
+                .group_hover(HANDLE, |line| line.bg(theme::accent())),
+        )
+        .on_click(move |event, _, cx| {
+            if event.click_count() == 2 {
+                app.update(cx, |state, cx| state.reset_chat_list_width(cx));
+            }
+        })
+        .on_drag(ChatListResize, |_, _, _, cx| cx.new(|_| EmptyView))
+        .into_any_element()
+}
+
+impl AppShell {
+    /// Lets the user drag the edge between the list column and the main area.
+    pub(super) fn resizable_list(
+        &self,
+        islands: Div,
+        list_width: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        islands
+            .relative()
+            .child(handle(&self.state, list_width))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<ChatListResize>, window, cx| {
+                    // The button came up where the app could not see it, so the drag is over.
+                    if event.event.pressed_button != Some(MouseButton::Left) {
+                        cx.stop_active_drag(window);
+                        this.state
+                            .update(cx, |state, _| state.save_chat_list_width());
+                        return;
+                    }
+                    let pointer = f32::from(event.event.position.x - event.bounds.left());
+                    let width = pointer - RAIL_WIDTH - ISLAND_GAP / 2.;
+                    let window_width = f32::from(window.viewport_size().width);
+                    this.state.update(cx, |state, cx| {
+                        state.drag_chat_list_width(width, window_width, cx)
+                    });
+                    cx.notify();
+                }),
+            )
+            // The drag ends wherever the button comes up, also over a child that stops the event.
+            .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                if event.button == MouseButton::Left {
+                    this.state
+                        .update(cx, |state, _| state.save_chat_list_width());
+                }
+            }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.state
+                        .update(cx, |state, _| state.save_chat_list_width());
+                }),
+            )
+    }
+}

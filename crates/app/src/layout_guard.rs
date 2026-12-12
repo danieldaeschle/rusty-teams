@@ -225,6 +225,7 @@ mod frames {
     use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
+    use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
     use crate::views::shell::{AppShell, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
         ClearChatFilters, FilterMutedChats, FindInChat, OpenActivity, OpenAgents, OpenCalendar,
@@ -245,7 +246,6 @@ mod frames {
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
     };
-    use gpui_kit::MouseButton;
     use gpui_kit::component::fluent::{
         DROPDOWN_OFFSET, MENU_ICON_LABEL_GAP, MENU_LIST_PADDING, OPTION_CHECK_GAP,
         OPTION_CHECK_INSET,
@@ -254,6 +254,7 @@ mod frames {
         ITEMS_SELECTOR, icon_selector, item_selector as menu_item_selector,
         label_selector as menu_label_selector,
     };
+    use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
     use std::rc::Rc;
     use teams_core::{FileCard, FileKind};
 
@@ -1561,6 +1562,61 @@ mod frames {
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn dragging_the_chat_list_edge_resizes_it_and_a_double_click_resets_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let width = |visual: &mut VisualTestContext| {
+            let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+            let main = visual.debug_bounds(MAIN).expect("main area rendered");
+            assert_eq!(f32::from(main.left() - list.right()), ISLAND_GAP);
+            f32::from(list.size.width)
+        };
+        let grip = |visual: &mut VisualTestContext| {
+            visual
+                .debug_bounds(CHAT_LIST_HANDLE_TAG)
+                .expect("chat list handle rendered")
+                .center()
+        };
+        let before = width(&mut visual);
+        let mut found = Vec::new();
+        for (distance, expected) in [(100., before + 100.), (900., 520.), (-900., 240.)] {
+            let from = grip(&mut visual);
+            let to = point(from.x + px(distance), from.y);
+            let start = point(from.x + px(distance.signum() * 10.), from.y);
+            visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(start, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+            let tags = collect(&mut visual, None);
+            assert_eq!(width(&mut visual), expected, "dragged by {distance}");
+            let window = rectangle(0., 0., 1280., 800.);
+            found.extend(violations(&tags, window, &[SIDEBAR, MAIN]));
+        }
+        let messages: Vec<String> = found.into_iter().map(|(_, text)| text).collect();
+        assert!(messages.is_empty(), "{}", messages.join("\n"));
+
+        let at = grip(&mut visual);
+        for click_count in [1, 2] {
+            visual.simulate_event(MouseDownEvent {
+                position: at,
+                click_count,
+                ..Default::default()
+            });
+            visual.simulate_event(MouseUpEvent {
+                position: at,
+                click_count,
+                ..Default::default()
+            });
+        }
+        collect(&mut visual, None);
+        assert_eq!(width(&mut visual), before);
     }
 
     #[gpui_kit::test]
