@@ -1,15 +1,13 @@
 use serde_json::{Value, json};
-use session::{Method, PRESENCE, Request, Scope, Session};
+use session::{Method, Request, Scope, Session};
 use uuid::Uuid;
 
+use super::base;
 use crate::error::Result;
 
 pub const MAX_PRESENCE_IDS: usize = 650;
 pub const MAX_SUBSCRIBE_IDS: usize = 200;
-const PRESENCE_SERVICE_URL: &str = "https://presence.teams.microsoft.com/v1/presence/getpresence/";
 const PRESENCE_SERVICE_SCOPE: &str = "user_impersonation";
-const PRESENCE_SUBSCRIBE_URL: &str =
-    "https://presence.teams.microsoft.com/v1/pubsub/subscriptions/";
 const PRESENCE_CLIENT_VERSION: &str = "1415/26091712213";
 const ORGID_PREFIX: &str = "8:orgid:";
 
@@ -33,7 +31,9 @@ impl PresenceLookup {
 
     /// Graph `Presence.Read.All` is not in the web app tokens.
     pub async fn presences(&self, user_ids: &[String]) -> Result<Vec<UserPresence>> {
-        let scope = Scope::new(PRESENCE, PRESENCE_SERVICE_SCOPE);
+        let endpoint = base::resolve(&self.session).await;
+        let scope = Scope::new(endpoint.resource, PRESENCE_SERVICE_SCOPE);
+        let url = format!("{}/presence/getpresence/", endpoint.base);
         let mut presences = Vec::with_capacity(user_ids.len());
         for chunk in user_ids.chunks(MAX_PRESENCE_IDS) {
             let body: Vec<Value> = chunk
@@ -42,12 +42,7 @@ impl PresenceLookup {
                 .collect();
             let answer = self
                 .session
-                .request(
-                    Method::Post,
-                    PRESENCE_SERVICE_URL,
-                    &scope,
-                    Some(Value::Array(body)),
-                )
+                .request(Method::Post, &url, &scope, Some(Value::Array(body)))
                 .await?;
             presences.extend(parse_service_presences(&answer.body));
         }
@@ -61,8 +56,9 @@ impl PresenceLookup {
         user_ids: &[String],
         purge: bool,
     ) -> Result<()> {
-        let scope = Scope::new(PRESENCE, PRESENCE_SERVICE_SCOPE);
-        let url = format!("{PRESENCE_SUBSCRIBE_URL}{endpoint_id}");
+        let endpoint = base::resolve(&self.session).await;
+        let scope = Scope::new(endpoint.resource, PRESENCE_SERVICE_SCOPE);
+        let url = format!("{}/pubsub/subscriptions/{endpoint_id}", endpoint.base);
         for (index, chunk) in user_ids.chunks(MAX_SUBSCRIBE_IDS).enumerate() {
             let request = Request {
                 method: Method::Post,
