@@ -1,8 +1,12 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::http_client::{FakeHttpClient, Response};
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, VisualTestContext,
-    Window,
+    AppContext as _, ClipboardEntry, Context, Entity, InteractiveElement as _, IntoElement,
+    Modifiers, MouseButton, ParentElement as _, Render, TestAppContext, VisualTestContext, Window,
+    div, point, px,
 };
 use serde_json::json;
 use store::Store;
@@ -25,7 +29,16 @@ impl Render for Harness {
         self.app.update(cx, |state, cx| {
             state.ensure_card_inputs(&self.scope, &self.card, window, cx)
         });
-        card_view(&self.card, &self.scope, cx)
+        let share = (self.scope.surface == Surface::Message).then(|| {
+            Rc::new(|cx: &mut gpui_kit::App| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("shared".into()))
+            }) as super::image_menu::ImageShare
+        });
+        div()
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("row".into()))
+            })
+            .child(card_view(&self.card, &self.scope, share, cx))
     }
 }
 
@@ -102,6 +115,125 @@ fn focus_name_field(cx: &mut VisualTestContext, app: &Entity<AppState>, scope: &
         panic!("name is a single line field");
     };
     cx.update(|window, cx| line.update(cx, |state, cx| state.focus(window, cx)));
+}
+
+fn serve_image(cx: &mut TestAppContext) -> image::RgbaImage {
+    let original = image::RgbaImage::from_pixel(800, 2, image::Rgba([200, 30, 10, 128]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    original
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    cx.update(|cx| {
+        cx.set_http_client(FakeHttpClient::create(move |_| {
+            let bytes = png.get_ref().clone();
+            async move { Ok(Response::new(bytes.into())) }
+        }));
+    });
+    original
+}
+
+fn open_image_menu(visual: &mut VisualTestContext) {
+    visual.run_until_parked();
+    visual.update(|window, cx| window.render_frame(cx));
+    let position = point(px(30.), px(30.));
+    visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+    visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+    visual.update(|window, cx| window.render_frame(cx));
+}
+
+#[gpui_kit::test]
+fn failed_card_image_leaves_the_right_click_to_the_row(cx: &mut TestAppContext) {
+    let card = json!({"body": [{"type": "Image", "url": "https://example.test/missing.png"}]});
+    let (visual, ..) = open_card(
+        cx,
+        Surface::Message,
+        AdaptiveCard::parse(&card.to_string()).unwrap(),
+    );
+    open_image_menu(visual);
+    visual.update(|window, _| assert!(window.try_find("popup-menu").is_none()));
+    assert_eq!(
+        visual.cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("row")
+    );
+}
+
+#[gpui_kit::test]
+fn message_card_image_offers_share_without_triggering_the_row(cx: &mut TestAppContext) {
+    serve_image(cx);
+    let card = json!({"body": [{"type": "Image", "url": "https://example.test/image.png",
+        "selectAction": {"type": "Action.OpenUrl", "url": "https://example.test/"}}]});
+    let (visual, app, ..) = open_card(
+        cx,
+        Surface::Message,
+        AdaptiveCard::parse(&card.to_string()).unwrap(),
+    );
+    open_image_menu(visual);
+    assert!(visual.cx.read_from_clipboard().is_none());
+    visual.update(|window, cx| {
+        let mut menu = window.within("popup-menu");
+        assert_eq!(menu.find(2usize).label(), Some("Share"));
+        menu.click(2usize, cx);
+    });
+    visual.run_until_parked();
+    assert!(visual.cx.opened_url().is_none());
+    assert_eq!(
+        visual.cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("shared")
+    );
+    visual.update(|_, cx| app.update(cx, |state, _| state.mode.read_only = true));
+    open_image_menu(visual);
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert_eq!(menu.find(1usize).label(), Some("Download"));
+        assert!(menu.try_find(2usize).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn card_image_menu_copies_and_downloads_full_size_pixels(cx: &mut TestAppContext) {
+    let original = serve_image(cx);
+    let card = json!({"body": [{"type": "ImageSet", "images": [
+        {"type": "Image", "url": "https://example.test/image.png", "size": "medium"}
+    ]}]});
+    let (visual, ..) = open_card(
+        cx,
+        Surface::Dialog,
+        AdaptiveCard::parse(&card.to_string()).unwrap(),
+    );
+    for index in 0..2usize {
+        open_image_menu(visual);
+        visual.update(|window, cx| {
+            let mut menu = window.within("popup-menu");
+            assert_eq!(menu.find(0usize).label(), Some("Copy image"));
+            assert_eq!(menu.find(1usize).label(), Some("Download"));
+            assert!(menu.try_find(2usize).is_none());
+            menu.click(index, cx);
+        });
+        visual.run_until_parked();
+    }
+    let copied = visual
+        .cx
+        .read_from_clipboard()
+        .unwrap()
+        .into_entries()
+        .find_map(|entry| match entry {
+            ClipboardEntry::Image(image) => Some(image),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        image::load_from_memory(copied.bytes())
+            .unwrap()
+            .into_rgba8(),
+        original
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("saved.png");
+    visual
+        .cx
+        .simulate_new_path_selection(|_| Some(target.clone()));
+    visual.run_until_parked();
+    assert_eq!(image::open(target).unwrap().into_rgba8(), original);
 }
 
 fn task_for(

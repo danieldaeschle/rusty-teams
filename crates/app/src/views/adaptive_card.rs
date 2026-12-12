@@ -1,4 +1,4 @@
-use crate::views::image_memory::bounded;
+use crate::views::image_memory::{bounded, cached_image};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -23,6 +23,7 @@ use super::card_table::table_view;
 use super::card_widgets::{
     badge_view, compound_button_view, leading, progress_bar_view, progress_ring_view,
 };
+use super::image_menu::{ImageShare, with_card_image_menu};
 use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
 use crate::card_state::{ActionPhase, CardScope, CardState};
@@ -68,6 +69,7 @@ pub(super) struct CardContext<'a> {
     pub(super) cx: &'a App,
     pub(super) scope: &'a CardScope,
     pub(super) state: &'a CardState,
+    share: Option<ImageShare>,
     root_key: String,
     initial_visibility: Rc<HashMap<String, bool>>,
     inputs: Vec<CardInput>,
@@ -75,11 +77,18 @@ pub(super) struct CardContext<'a> {
 }
 
 impl<'a> CardContext<'a> {
-    fn new(card: &AdaptiveCard, scope: &'a CardScope, cx: &'a App) -> Self {
+    fn new(
+        card: &AdaptiveCard,
+        scope: &'a CardScope,
+        share: Option<ImageShare>,
+        cx: &'a App,
+    ) -> Self {
+        let app = cx.global::<AppHandle>().0.read(cx);
         CardContext {
             cx,
             scope,
-            state: &cx.global::<AppHandle>().0.read(cx).cards,
+            state: &app.cards,
+            share: share.filter(|_| !app.mode.read_only),
             root_key: scope.card_key(),
             initial_visibility: Rc::new(card.element_visibility()),
             inputs: card.own_inputs(),
@@ -94,6 +103,7 @@ impl<'a> CardContext<'a> {
             cx: self.cx,
             scope: self.scope,
             state: self.state,
+            share: self.share.clone(),
             root_key: self.root_key.clone(),
             initial_visibility: self.initial_visibility.clone(),
             inputs,
@@ -115,6 +125,7 @@ pub fn cards_view(
     cards: &[AdaptiveCard],
     conversation_id: &str,
     message_id: &str,
+    share: Option<ImageShare>,
     cx: &App,
 ) -> Vec<AnyElement> {
     cards
@@ -122,7 +133,7 @@ pub fn cards_view(
         .enumerate()
         .map(|(index, card)| {
             let scope = CardScope::message(conversation_id, message_id, index);
-            card_view(card, &scope, cx)
+            card_view(card, &scope, share.clone(), cx)
         })
         .collect()
 }
@@ -161,8 +172,13 @@ pub fn request_card_refreshes(
     });
 }
 
-pub fn card_view(card: &AdaptiveCard, scope: &CardScope, cx: &App) -> AnyElement {
-    let context = CardContext::new(card, scope, cx);
+pub fn card_view(
+    card: &AdaptiveCard,
+    scope: &CardScope,
+    share: Option<ImageShare>,
+    cx: &App,
+) -> AnyElement {
+    let context = CardContext::new(card, scope, share, cx);
     let id = scope.card_key();
     let note = context.state.note(&id).map(str::to_owned);
     let select_handler = card
@@ -620,7 +636,7 @@ fn aligned_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEleme
 
 fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
     selectable(
-        image_view(image, id),
+        image_view(image, id, context),
         image.select_action.as_ref(),
         id,
         true,
@@ -670,7 +686,7 @@ pub(super) fn selectable(
         .into_any_element()
 }
 
-fn image_view(image: &CardImage, id: &str) -> AnyElement {
+fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
     let width = match (image.width, image.height, named_image_width(image.size)) {
         (Some(width), _, _) => width,
         (None, Some(height), _) => height,
@@ -699,7 +715,7 @@ fn image_view(image: &CardImage, id: &str) -> AnyElement {
         return frame.bg(theme::surface_raised()).into_any_element();
     }
     let alt_text = image.alt_text.clone();
-    frame
+    let frame = frame
         .when_some(image.background_color, |frame, color| frame.bg(rgba(color)))
         .when_some(alt_text, |frame, alt_text| {
             frame.tooltip(move |window, cx| Tooltip::new(alt_text.clone()).build(window, cx))
@@ -711,8 +727,13 @@ fn image_view(image: &CardImage, id: &str) -> AnyElement {
                 .object_fit(ObjectFit::Cover)
                 .with_loading(move || image_placeholder(radius))
                 .with_fallback(move || image_placeholder(radius)),
-        )
-        .into_any_element()
+        );
+    match cached_image(&image.url, context.cx) {
+        Some(pixels) => {
+            with_card_image_menu(frame, pixels, context.share.clone()).into_any_element()
+        }
+        None => frame.into_any_element(),
+    }
 }
 
 fn image_placeholder(radius: Pixels) -> AnyElement {

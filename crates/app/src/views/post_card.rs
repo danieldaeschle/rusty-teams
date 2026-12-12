@@ -156,6 +156,10 @@ fn message_content(
         &row.adaptive_cards,
         &row.conversation_id,
         &row.key,
+        actions
+            .open_image
+            .as_ref()
+            .and_then(|actions| actions.share.clone()),
         cx,
     ));
     if !row.reactions.is_empty() {

@@ -97,7 +97,7 @@ fn panel(dialog: &TaskDialogState, cx: &App) -> Div {
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_y_scrollbar()
-                .child(card_view(&dialog.card, &dialog.scope, cx)),
+                .child(card_view(&dialog.card, &dialog.scope, None, cx)),
         )
 }
 
