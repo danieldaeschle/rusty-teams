@@ -32,6 +32,8 @@ pub(crate) struct WindowState {
     touch_selection_overlay: Entity<WindowTouchSelectionOverlay>,
     sheet_size: Option<DefiniteLength>,
     pending_focus_restore: Option<WeakFocusHandle>,
+    /// The selection scope of an app-drawn overlay (a popover card), below dialogs and sheets.
+    overlay_selection_scope: Option<TextSelectionScopeId>,
     /// Redraws the title bar when the desktop moves its window buttons.
     _button_layout: gpui::Subscription,
     /// A content-sized window already grew by its client-side frame.
@@ -86,6 +88,7 @@ impl WindowState {
             touch_selection_overlay: cx.new(|cx| WindowTouchSelectionOverlay::new(window, cx)),
             sheet_size: None,
             pending_focus_restore: None,
+            overlay_selection_scope: None,
             _button_layout: window.observe_button_layout_changed(|window, _| window.refresh()),
             grown_for_frame: std::cell::Cell::new(false),
         }
@@ -108,6 +111,7 @@ impl WindowState {
                     .as_ref()
                     .map(|sheet| sheet.selection_scope)
             })
+            .or(self.overlay_selection_scope)
             .unwrap_or_default()
     }
 
@@ -436,6 +440,28 @@ impl WindowState {
         let root = Self::entity(window, cx)?;
         Some(root.read(cx).native_menu_overlay.clone())
     }
+}
+
+/// Confines text selection to an app-drawn overlay while it is open, the way an open dialog does:
+/// `Some(scope)` when it opens (its surface marks itself with
+/// [`ElementExt::text_selection_scope`](crate::ElementExt::text_selection_scope)), `None` when it
+/// closes. Dialogs and sheets opened above it still take selection.
+pub fn set_overlay_text_selection_scope(
+    scope: Option<TextSelectionScopeId>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(active) = WindowState::try_update(window, cx, |state, _, _| {
+        state.overlay_selection_scope = scope;
+        state.active_text_selection_scope()
+    }) else {
+        return;
+    };
+    // A selection made outside the overlay must not linger, or be copied, under it.
+    if scope.is_some() {
+        TextSelection::clear(window, cx);
+    }
+    TextSelection::activate_scope(active, window, cx);
 }
 
 impl gpui_base::RootPlugin for WindowState {

@@ -65,7 +65,10 @@ pub fn status_box(profile: &PersonProfile) -> Option<StatusBox> {
 }
 
 pub fn contact_rows(profile: &PersonProfile) -> Vec<ContactRow> {
-    let present = |value: &Option<String>| value.clone().filter(|value| !value.trim().is_empty());
+    let present = |value: &Option<String>| {
+        let value = value.as_deref().map(str::trim)?;
+        (!value.is_empty()).then(|| value.to_owned())
+    };
     let mut rows = Vec::new();
     let mut push = |kind: ContactKind, value: Option<String>| {
         if let Some(value) = value {
