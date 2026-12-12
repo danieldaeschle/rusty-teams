@@ -42,6 +42,17 @@ impl ChatPopOutView {
             forget(&closing_chat_id, cx);
             true
         });
+        app.update(cx, |state, cx| {
+            state.popped_out_chats.insert(chat_id.clone());
+            state.refresh_live_meeting(&chat_id, cx);
+        });
+        let (shown_app, shown_chat_id) = (app.clone(), chat_id.clone());
+        cx.on_release(move |_, cx| {
+            shown_app.update(cx, |state, _| {
+                state.popped_out_chats.remove(&shown_chat_id);
+            });
+        })
+        .detach();
         let selection = Selection::Chat(chat_id);
         let viewer_app = app.clone();
         let conversation = cx.new(|cx| ConversationView::popped_out(app, selection, window, cx));

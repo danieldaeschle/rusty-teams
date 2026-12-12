@@ -12,6 +12,7 @@ use crate::reaction::{DEFAULT_SKIN_TONE, Reaction, reaction_message};
 use crate::recording::{self, Consent, RecordingCommand, StartDetails};
 use crate::relay::ic3_scope;
 use crate::roster::MeetingRole;
+use crate::state::EndReason;
 use crate::timeline::Timeline;
 use crate::transfer::{self, TransferTarget};
 use crate::trouter_events::{CallbackLinks, acceptance_links, acknowledgement_links};
@@ -107,7 +108,16 @@ pub enum InviteTarget {
         callees: Vec<Callee>,
         thread_id: String,
     },
+    /// A call that already runs in a group chat. Nobody is invited, so nobody's phone rings.
+    Running(RunningCall),
     Meeting(MeetingTarget),
+}
+
+/// Where the live state of a group chat says its call runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningCall {
+    pub thread_id: String,
+    pub conversation_url: String,
 }
 
 #[derive(Debug, Clone)]
@@ -191,6 +201,17 @@ pub fn routed_url(url: &str) -> Result<String> {
     }
     let path = &parsed[Position::BeforePath..];
     Ok(format!("{FLIGHTPROXY_EP}/{host}{path}"))
+}
+
+const JOIN_RUNNING_LABEL: &str = "POST join running call";
+
+/// Teams turned the join down, unlike a network or device problem on this side.
+pub fn is_refused_join(reason: &EndReason) -> bool {
+    match reason {
+        EndReason::Remote(_) => true,
+        EndReason::Failed(text) => text.contains(&format!("{JOIN_RUNNING_LABEL} answered HTTP 4")),
+        _ => false,
+    }
 }
 
 const FAILURE_BODY_CHARS: usize = 240;
@@ -454,6 +475,29 @@ impl Signaling {
             )
             .await?;
         Ok(joined_conversation(subscribed, &response.body))
+    }
+
+    /// Joins at the address of the running conversation, like the web client does.
+    pub async fn join_running_call(
+        &self,
+        call: &RunningCall,
+        invitation: &Invitation<'_>,
+    ) -> Result<Conversation> {
+        let response = self
+            .send_traced(
+                JOIN_RUNNING_LABEL,
+                Method::Post,
+                &call.conversation_url,
+                epconv_body(invitation),
+            )
+            .await?;
+        let known = Conversation {
+            controller: call.conversation_url.clone(),
+            links: BTreeMap::new(),
+            chat_thread: Some(call.thread_id.clone()),
+            roster: None,
+        };
+        Ok(joined_conversation(&known, &response.body))
     }
 
     pub fn next_endpoint_sequence(&self) -> u32 {
@@ -1119,7 +1163,7 @@ impl InviteTarget {
             InviteTarget::People { callees, thread_id } => {
                 callees.len() == 1 && thread_id.ends_with(ONE_TO_ONE_THREAD_SUFFIX)
             }
-            InviteTarget::Echo | InviteTarget::Meeting(_) => false,
+            InviteTarget::Echo | InviteTarget::Running(_) | InviteTarget::Meeting(_) => false,
         }
     }
 }
@@ -1140,6 +1184,7 @@ fn group_chat(invitation: &Invitation<'_>) -> Value {
     match invitation.target {
         InviteTarget::Echo => Value::Null,
         InviteTarget::People { thread_id, .. } => json!({"threadId": thread_id, "messageId": null}),
+        InviteTarget::Running(call) => json!({"threadId": call.thread_id, "messageId": null}),
         InviteTarget::Meeting(meeting) => {
             json!({"threadId": meeting.thread_id, "messageId": MEETING_MESSAGE_ID})
         }
@@ -1155,7 +1200,7 @@ pub fn epconv_body(invitation: &Invitation<'_>) -> Value {
     let target = invitation.target;
     let to: Vec<Value> = match target {
         InviteTarget::People { callees, .. } => callees.iter().map(callee_wire).collect(),
-        InviteTarget::Echo | InviteTarget::Meeting(_) => Vec::new(),
+        InviteTarget::Echo | InviteTarget::Running(_) | InviteTarget::Meeting(_) => Vec::new(),
     };
     let mut request = json!({
         "conversationType": null,
@@ -1774,6 +1819,21 @@ mod tests {
         assert!(!body["groupChat"].is_null());
         let without = echo_bot_add_body(&from(), None, &callbacks());
         assert_eq!(without["groupChat"], Value::Null);
+    }
+
+    #[test]
+    fn joining_a_running_group_call_rings_nobody() {
+        let body = body_for(&InviteTarget::Running(RunningCall {
+            thread_id: "19:group@thread.v2".into(),
+            conversation_url: "https://conv/1".into(),
+        }));
+        assert_eq!(body["participants"]["to"], json!([]));
+        assert_eq!(body["conversationRequest"]["suppressDialout"], true);
+        assert_eq!(
+            body["groupChat"],
+            json!({"threadId": "19:group@thread.v2", "messageId": null})
+        );
+        assert_eq!(body["meetingInfo"], Value::Null);
     }
 
     #[test]

@@ -285,6 +285,8 @@ pub struct CallModel {
     pub lobby: bool,
     pub can_end_meeting: bool,
     pub incoming: bool,
+    /// A group call that already ran: nobody is called.
+    pub joined: bool,
     pub input: DeviceChoice,
     pub output: DeviceChoice,
     pub devices: DeviceLists,
@@ -358,6 +360,7 @@ impl CallModel {
             lobby: false,
             can_end_meeting: false,
             incoming: false,
+            joined: false,
             input: DeviceChoice::SystemDefault,
             output: DeviceChoice::SystemDefault,
             devices: DeviceLists::default(),
@@ -446,6 +449,12 @@ impl CallModel {
     pub fn meeting(title: &str, can_end_meeting: bool) -> Self {
         let mut model = Self::base(CallKind::Meeting, title, title, Vec::new());
         model.can_end_meeting = can_end_meeting;
+        model
+    }
+
+    pub fn running(title: &str) -> Self {
+        let mut model = Self::base(CallKind::Group, title, title, Vec::new());
+        model.joined = true;
         model
     }
 
@@ -1184,6 +1193,7 @@ impl CallModel {
     pub fn connecting_text(&self) -> &'static str {
         match (self.kind, self.progress) {
             (CallKind::Meeting, _) => "Joining...",
+            (_, _) if self.joined => "Joining...",
             (_, _) if self.incoming => "Connecting...",
             (_, Some(Progress::Ringing)) => "Ringing",
             _ => "Calling...",
@@ -1602,6 +1612,7 @@ mod tests {
             CallModel::incoming("Bea", "8:orgid:b", "Bea").connecting_text(),
             "Connecting..."
         );
+        assert_eq!(CallModel::running("Crew").connecting_text(), "Joining...");
         assert_eq!(CallModel::test().connecting_text(), "Calling...");
     }
 

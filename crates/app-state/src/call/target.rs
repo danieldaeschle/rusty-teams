@@ -5,7 +5,7 @@ use teams_core::is_notes_chat;
 use crate::data::{Person, is_one_on_one, others};
 
 const ORGID_PREFIX: &str = "8:orgid:";
-const GROUP_KIND: &str = "group";
+pub(super) const GROUP_KIND: &str = "group";
 
 pub struct CallPlan {
     pub title: String,

@@ -6,7 +6,7 @@ use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
     DeviceChoice, EndReason, EngineEvent, MicSettings, MuteCommand, Reaction, RingSignal,
-    ShareKind, ShareSource, VideoKey,
+    RunningCall, ShareKind, ShareSource, VideoKey,
 };
 use gpui_kit::*;
 
@@ -28,7 +28,7 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
-use super::target::{is_echo_chat, is_organizer, plan_for_chat};
+use super::target::{GROUP_KIND, is_echo_chat, is_organizer, plan_for_chat};
 use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for};
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
@@ -43,6 +43,7 @@ const CONSULT_ENDED_NOTICE: &str = "The consultation ended";
 const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega");
 const MEETING_KIND: &str = "meeting";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
+const DEMO_GROUP_CALL: &str = "demo-chat-muted-lunch";
 const DEMO_CROWD: usize = 11;
 const DEMO_SMALL_MEETING: usize = 4;
 const DEMO_LIVE_MINUTES: i64 = 60;
@@ -236,16 +237,47 @@ impl AppState {
             self.start_test_call(cx);
             return;
         }
+        let Some((spec, demo, model)) = self.chat_call_plan(conversation_id) else {
+            self.raise_notice(NOT_CALLABLE_NOTICE.to_owned(), None, cx);
+            return;
+        };
+        let user_ids = match &spec {
+            CallSpec::People { callees, .. } => callees
+                .iter()
+                .filter_map(|callee| callee.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let Some(handle) = self.place_call(spec, demo, with_video, cx) else {
+            return;
+        };
+        self.request_avatars(user_ids, cx);
+        self.begin_call(handle, model, Some(conversation_id.to_owned()), cx);
+        if with_video && self.mode.demo {
+            self.send_call_command(CallCommand::SetCamera(true));
+        }
+    }
+
+    /// Joins the call that runs in a group chat, and calls the members when none does:
+    /// a new call would ring everyone while the others already talk.
+    fn chat_call_plan(&self, conversation_id: &str) -> Option<(CallSpec, DemoCall, CallModel)> {
         let chat = self
             .sidebar
             .chats
             .iter()
-            .find(|chat| chat.id == conversation_id);
-        let plan = chat.and_then(|chat| plan_for_chat(chat, self.directory.me.as_ref()));
-        let Some(plan) = plan else {
-            self.raise_notice(NOT_CALLABLE_NOTICE.to_owned(), None, cx);
-            return;
-        };
+            .find(|chat| chat.id == conversation_id)?;
+        let plan = plan_for_chat(chat, self.directory.me.as_ref());
+        if let Some(call) = self.running_group_call(conversation_id) {
+            // The demo meeting connects without ringing, like a joined call.
+            let demo = DemoCall::Meeting {
+                guests: plan.map(|plan| plan.callees).unwrap_or_default(),
+                lobby: false,
+                organizer: false,
+            };
+            let model = CallModel::running(&chat_title(chat));
+            return Some((CallSpec::Running(call), demo, model));
+        }
+        let plan = plan?;
         let spec = CallSpec::People {
             callees: plan
                 .callees
@@ -257,27 +289,17 @@ impl AppState {
                 .collect(),
             thread_id: conversation_id.to_owned(),
         };
-        let Some(handle) =
-            self.place_call(spec, DemoCall::People(plan.callees.clone()), with_video, cx)
-        else {
-            return;
-        };
-        let user_ids = plan
-            .callees
-            .iter()
-            .filter_map(|(mri, _)| mri.strip_prefix(ORGID_PREFIX).map(str::to_owned))
-            .collect();
-        self.request_avatars(user_ids, cx);
         let model = CallModel::people(&plan.title, &plan.callees);
-        self.begin_call(handle, model, Some(conversation_id.to_owned()), cx);
-        if with_video && self.mode.demo {
-            self.send_call_command(CallCommand::SetCamera(true));
-        }
+        Some((spec, DemoCall::People(plan.callees), model))
     }
 
     pub fn join_meeting_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         if self.call.is_some() {
             self.show_call(true, cx);
+            return;
+        }
+        if self.running_group_call(conversation_id).is_some() {
+            self.start_chat_call(conversation_id, cx);
             return;
         }
         let Some(meeting) = self.running_meeting(conversation_id).cloned() else {
@@ -599,6 +621,29 @@ impl AppState {
             .clone()
     }
 
+    /// A running call that did not let us in is over, only the state of the chat does not know
+    /// yet. Without its address the header offers Meet now again.
+    fn note_refused_join(&mut self, call_id: u64, update: &CallUpdate, cx: &mut Context<Self>) {
+        let CallUpdate::State(CallState::Ended { reason }) = update else {
+            return;
+        };
+        let Some(chat_id) = self
+            .call
+            .as_ref()
+            .filter(|call| call.id == call_id && call.model.joined)
+            .filter(|call| call.model.connected_since.is_none())
+            .filter(|_| calling::signaling::is_refused_join(reason))
+            .and_then(|call| call.conversation_id.clone())
+        else {
+            return;
+        };
+        if let Some(call) = self.running_group_call(&chat_id) {
+            self.refused_calls.insert(call.conversation_url);
+            cx.emit(AppEvent::LiveMeeting);
+        }
+        self.refresh_live_meeting(&chat_id, cx);
+    }
+
     pub(super) fn apply_call_update(
         &mut self,
         call_id: u64,
@@ -606,6 +651,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let update = self.with_known_names(update);
+        self.note_refused_join(call_id, &update, cx);
         if let CallUpdate::Cameras(cameras) = &update {
             self.adopt_camera_list(cameras);
         }
@@ -1558,16 +1604,49 @@ impl AppState {
     pub fn running_meeting(&self, conversation_id: &str) -> Option<&LiveMeeting> {
         self.live_meetings
             .get(conversation_id)
-            .filter(|meeting| meeting.is_running(now_unix()) && meeting.target().is_some())
+            .filter(|meeting| meeting.is_running(now_unix()))
+            .filter(|meeting| {
+                if self.is_group_chat(conversation_id) {
+                    meeting.conversation_url.as_ref().is_some_and(|url| {
+                        calling::signaling::routed_url(url).is_ok()
+                            && !self.refused_calls.contains(url)
+                    })
+                } else {
+                    meeting.target().is_some()
+                }
+            })
+    }
+
+    /// The call that runs in a group chat. Meetings have an organizer and join another way.
+    pub fn running_group_call(&self, conversation_id: &str) -> Option<RunningCall> {
+        let call = self
+            .running_meeting(conversation_id)
+            .filter(|_| self.is_group_chat(conversation_id))?;
+        Some(RunningCall {
+            thread_id: conversation_id.to_owned(),
+            conversation_url: call.conversation_url.clone()?,
+        })
+    }
+
+    fn is_group_chat(&self, conversation_id: &str) -> bool {
+        self.sidebar
+            .chats
+            .iter()
+            .any(|chat| chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(GROUP_KIND))
     }
 
     pub fn demo_live_meetings(&mut self) {
-        for conversation_id in ["demo-chat-meeting-standup", DEMO_LOBBY_MEETING] {
+        for conversation_id in [
+            "demo-chat-meeting-standup",
+            DEMO_LOBBY_MEETING,
+            DEMO_GROUP_CALL,
+        ] {
             self.live_meetings.insert(
                 conversation_id.to_owned(),
                 LiveMeeting {
                     thread_id: conversation_id.to_owned(),
-                    conversation_url: None,
+                    conversation_url: (conversation_id == DEMO_GROUP_CALL)
+                        .then(|| "https://demo.conv.skype.com/conv/1".to_owned()),
                     expiration: Some(now_unix() + DEMO_LIVE_MINUTES * 60),
                     organizer_id: Some("demo-jonas".to_owned()),
                     tenant_id: Some("demo-tenant".to_owned()),
@@ -1583,7 +1662,17 @@ impl AppState {
             self.sidebar.chats.iter().any(|chat| {
                 chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(MEETING_KIND)
             });
+        // Every message asks again, so a group chat asks only while a window shows it
+        // or while its known call may have ended.
+        let open_group = self.is_group_chat(conversation_id)
+            && (self.live_meetings.contains_key(conversation_id)
+                || self.popped_out_chats.contains(conversation_id)
+                || self
+                    .selection
+                    .as_ref()
+                    .is_some_and(|open| open.conversation_id() == conversation_id));
         meeting_chat
+            || open_group
             || matches!(
                 selection_for(&self.sidebar, conversation_id),
                 Some(Selection::Channel(_))
@@ -1604,6 +1693,7 @@ impl AppState {
             return;
         };
         if !self.live_refreshing.insert(conversation_id.to_owned()) {
+            self.live_changed.insert(conversation_id.to_owned());
             return;
         }
         let thread_id = conversation_id.to_owned();
@@ -1611,9 +1701,16 @@ impl AppState {
             crate::runtime::spawn(async move { launcher.live_meeting(&thread_id).await });
         let conversation_id = conversation_id.to_owned();
         cx.spawn(async move |this, cx| {
-            let meeting = receiver.await.ok().flatten();
+            let answer = receiver.await.ok().flatten();
             this.update(cx, |state, cx| {
-                state.apply_live_meeting(conversation_id, meeting, cx)
+                state.live_refreshing.remove(&conversation_id);
+                // A failed request says nothing about the call, so the last known state stays.
+                if let Some(meeting) = answer {
+                    state.apply_live_meeting(conversation_id.clone(), meeting, cx);
+                }
+                if state.live_changed.remove(&conversation_id) {
+                    state.refresh_live_meeting(&conversation_id, cx);
+                }
             })
             .ok();
         })
@@ -3415,6 +3512,82 @@ mod tests {
                 assert!(state.watches_live_meeting("19:meeting@thread.v2"));
                 assert!(!state.watches_live_meeting("19:dm@unq.gbl.spaces"));
                 assert!(!state.watches_live_meeting("19:unknown"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_running_group_call_is_joined_and_not_started_again(cx: &mut TestAppContext) {
+        const GROUP: &str = "19:group@thread.v2";
+        let app = app_with_chats(cx);
+        let state_at = |url: Option<&str>| calling::meeting::LiveMeeting {
+            thread_id: GROUP.into(),
+            conversation_url: url.map(str::to_owned),
+            expiration: Some(chrono::Utc::now().timestamp() + 600),
+            organizer_id: None,
+            tenant_id: None,
+            meeting_code: None,
+            passcode: None,
+        };
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let mut group = state.sidebar.chats[1].clone();
+                group.id = GROUP.into();
+                group.kind = "group".into();
+                state.sidebar.chats.push(group);
+                assert!(!state.watches_live_meeting(GROUP));
+                state.selection = Some(Selection::Chat(GROUP.into()));
+                assert!(state.watches_live_meeting(GROUP));
+                state.selection = None;
+                state.popped_out_chats.insert(GROUP.into());
+                assert!(state.watches_live_meeting(GROUP));
+                state.popped_out_chats.clear();
+
+                state.apply_live_meeting(GROUP.into(), Some(state_at(None)), cx);
+                assert!(state.running_group_call(GROUP).is_none());
+                state.apply_live_meeting(
+                    GROUP.into(),
+                    Some(state_at(Some("https://api.conv.skype.com/conv/1"))),
+                    cx,
+                );
+                let call = state.running_group_call(GROUP).unwrap();
+                assert_eq!(call.conversation_url, "https://api.conv.skype.com/conv/1");
+
+                let (spec, _, model) = state.chat_call_plan(GROUP).unwrap();
+                assert!(
+                    matches!(spec, calling::CallSpec::Running(_)),
+                    "rings everyone"
+                );
+                assert!(model.joined && model.tiles.is_empty());
+
+                // A call that lets nobody in gives Meet now back.
+                let (handle, _control) = call_channel();
+                state.call = Some(ActiveCall::new(
+                    7,
+                    model,
+                    handle.commands,
+                    Some(GROUP.into()),
+                    handle.video,
+                ));
+                let refused = "POST join running call answered HTTP 404";
+                let reason = EndReason::Failed(refused.into());
+                let ended = CallUpdate::State(CallState::Ended { reason });
+                state.apply_call_update(7, ended, cx);
+                assert!(state.running_group_call(GROUP).is_none());
+                let (spec, _, _) = state.chat_call_plan(GROUP).unwrap();
+                assert!(matches!(spec, calling::CallSpec::People { .. }));
+                state.refused_calls.clear();
+                state.apply_live_meeting(
+                    GROUP.into(),
+                    Some(state_at(Some("https://evil.test/1"))),
+                    cx,
+                );
+                assert!(state.running_group_call(GROUP).is_none());
+
+                // The end is noticed although no window shows the chat any more.
+                assert!(state.watches_live_meeting(GROUP));
+                state.apply_live_meeting(GROUP.into(), None, cx);
+                assert!(state.running_group_call(GROUP).is_none());
             })
         });
     }

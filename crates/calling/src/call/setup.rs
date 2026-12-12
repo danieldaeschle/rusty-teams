@@ -290,6 +290,7 @@ pub(super) async fn prepare(
         Some(CallSpec::People { thread_id, .. }) if !thread_id.is_empty() => {
             Some(thread_id.clone())
         }
+        Some(CallSpec::Running(call)) => Some(call.thread_id.clone()),
         _ => incoming_media
             .as_ref()
             .filter(|(notification, _)| !notification.is_multi_party)
@@ -367,6 +368,9 @@ pub(super) async fn prepare(
                         .await??;
                     setup_step(control, signaling.join_meeting(&subscribed, &invitation)).await?
                 }
+                InviteTarget::Running(call) => {
+                    setup_step(control, signaling.join_running_call(call, &invitation)).await?
+                }
                 _ => setup_step(control, signaling.create_conversation(&invitation)).await?,
             };
             // People and the Echo test call share outgoing ringback while connecting.
@@ -377,6 +381,10 @@ pub(super) async fn prepare(
                 if threadless {
                     outgoing_limit = DIRECT_OUTGOING_TIMEOUT;
                 }
+                outgoing_deadline = Some(Instant::now() + outgoing_limit);
+            }
+            // The state of the chat may be older than the end of the call, then nothing answers.
+            if matches!(spec, CallSpec::Running(_)) {
                 outgoing_deadline = Some(Instant::now() + outgoing_limit);
             }
             if let Err(error) = local_video.set_lines(media.video.clone()) {
