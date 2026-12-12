@@ -138,7 +138,7 @@ fn card_png(image: &RenderImage) -> std::io::Result<Vec<u8>> {
         .as_bytes(0)
         .ok_or_else(|| std::io::Error::other("missing image frame"))?
         .to_vec();
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     let mut png = Vec::new();
