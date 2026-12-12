@@ -25,6 +25,8 @@ static URL_PATTERN: LazyLock<Regex> =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMeeting {
     pub thread_id: String,
+    /// The chat message the link points at (`/l/meetup-join/<thread>/<message>`); Teams anchors the meeting to it.
+    pub message_id: Option<String>,
     pub tenant_id: String,
     pub organizer_id: String,
 }
@@ -66,8 +68,14 @@ fn thread_meeting(url: &Url, segments: &[&str]) -> Option<ThreadMeeting> {
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
+    let message_id = segments
+        .get(3)
+        .and_then(|segment| percent_decode_str(segment).decode_utf8().ok())
+        .filter(|message| !message.is_empty())
+        .map(|message| message.into_owned());
     Some(ThreadMeeting {
         thread_id: thread_id.into_owned(),
+        message_id,
         tenant_id: text("Tid")?,
         organizer_id: text("Oid")?,
     })
@@ -182,6 +190,20 @@ mod tests {
     fn a_meetup_join_link_on_the_new_host_parses_too() {
         let link = JOIN_LINK.replace("teams.microsoft.com", "teams.cloud.microsoft");
         assert_eq!(thread(parse_meeting_link(&link)).thread_id, THREAD);
+    }
+
+    #[test]
+    fn a_channel_meeting_link_keeps_the_message_it_is_anchored_to() {
+        let link = "https://teams.microsoft.com/l/meetup-join/19%3a3a7f%40thread.tacv2/1797033417047?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22organizer-1%22%7d";
+        assert_eq!(
+            thread(parse_meeting_link(link)).message_id.as_deref(),
+            Some("1797033417047")
+        );
+        // Meeting links without an anchored message end in "/0", which is also the default.
+        assert_eq!(
+            thread(parse_meeting_link(JOIN_LINK)).message_id.as_deref(),
+            Some("0")
+        );
     }
 
     #[test]

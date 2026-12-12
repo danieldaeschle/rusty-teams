@@ -158,6 +158,7 @@ mod tests {
     fn the_board_request_names_the_meeting() {
         let target = MeetingTarget {
             thread_id: "19:meeting_x@thread.v2".into(),
+            message_id: None,
             tenant_id: "t-1".into(),
             organizer_id: "o-1".into(),
             meeting_data: None,

@@ -22,6 +22,7 @@ const MEET_NOW_FAILED_NOTICE: &str = "Could not start the meeting";
 pub fn meeting_target(meeting: &ThreadMeeting) -> MeetingTarget {
     MeetingTarget {
         thread_id: meeting.thread_id.clone(),
+        message_id: meeting.message_id.clone(),
         tenant_id: meeting.tenant_id.clone(),
         organizer_id: meeting.organizer_id.clone(),
         meeting_data: None,
@@ -82,6 +83,7 @@ impl AppState {
         if self.mode.demo {
             let target = MeetingTarget {
                 thread_id: DEMO_CODE_THREAD.to_owned(),
+                message_id: None,
                 tenant_id: "demo-tenant".to_owned(),
                 organizer_id: "demo-organizer".to_owned(),
                 meeting_data: Some(meeting_data),
@@ -154,6 +156,7 @@ impl AppState {
         if self.mode.demo {
             let target = MeetingTarget {
                 thread_id: DEMO_CODE_THREAD.to_owned(),
+                message_id: None,
                 tenant_id: "demo-tenant".to_owned(),
                 organizer_id: "demo-organizer".to_owned(),
                 meeting_data: None,
