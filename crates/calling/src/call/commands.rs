@@ -265,8 +265,7 @@ pub(super) async fn on_command(
                 match started {
                     Ok(()) if direct => {
                         match offer_same_peer(
-                            &s.current.peer,
-                            &s.current.gathered,
+                            &s.current,
                             s.local_video.share_mid(),
                             &s.layout_plan,
                             s.layout,
@@ -328,8 +327,7 @@ pub(super) async fn on_command(
             } else if direct {
                 s.local_video.stop_camera();
                 match offer_same_peer(
-                    &s.current.peer,
-                    &s.current.gathered,
+                    &s.current,
                     s.local_video.share_mid(),
                     &s.layout_plan,
                     s.layout,
@@ -584,8 +582,7 @@ pub(super) async fn on_command(
                             timeline,
                         );
                         match offer_same_peer(
-                            &s.current.peer,
-                            &s.current.gathered,
+                            &s.current,
                             s.local_video.share_mid(),
                             &s.layout_plan,
                             s.layout,
@@ -776,8 +773,7 @@ pub(super) async fn on_command(
                     timeline,
                 );
                 match offer_same_peer(
-                    &s.current.peer,
-                    &s.current.gathered,
+                    &s.current,
                     s.local_video.share_mid(),
                     &s.layout_plan,
                     s.layout,
@@ -1360,8 +1356,7 @@ pub(super) async fn on_command(
             }
             let camera = !hold && s.local_video.camera_on();
             match offer_same_peer(
-                &s.current.peer,
-                &s.current.gathered,
+                &s.current,
                 s.local_video.share_mid(),
                 &s.layout_plan,
                 s.layout,
