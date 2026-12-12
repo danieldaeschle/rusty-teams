@@ -1288,6 +1288,10 @@ mod re_offer_tests {
 
     impl IncomingDirectCall {
         async fn receive(&mut self, offer: &str) {
+            self.receive_with_hold(offer, false).await;
+        }
+
+        async fn receive_with_hold(&mut self, offer: &str, hold: bool) {
             let answered = answer_offer_with(
                 &self.peer,
                 None,
@@ -1299,11 +1303,27 @@ mod re_offer_tests {
                 None,
                 false,
                 false,
-                false,
+                hold,
             )
             .await
             .unwrap();
             self.plan = answered.remote.plan();
+        }
+
+        async fn hold_offer(&self, hold: bool) -> (String, SignaledOffer) {
+            build_same_peer_offer(
+                &self.peer,
+                &self.plan,
+                Layout::OneToOne,
+                hold,
+                false,
+                false,
+                &self.camera_mid,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
         }
 
         async fn accept(&mut self, browser_offer: &str, signaled: &SignaledOffer) {
@@ -1382,6 +1402,32 @@ mod re_offer_tests {
         call.accept(&browser_offer, &signaled).await;
         call.assert_sharing("caller's stopped sharing line");
         call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn resume_after_an_inactive_re_offer_restores_only_a_previously_sending_camera() {
+        for (before, expected) in [("sendrecv", "recvonly"), ("inactive", "inactive")] {
+            let mut call = IncomingDirectCall::answered().await;
+            let offer = with_line(OFFER, "data_2", DATA_LINE);
+            let camera = |direction: &str| {
+                offer.replace("a=mid:video_1", &format!("a=mid:video_1\na={direction}"))
+            };
+            call.receive(&camera(before)).await;
+            let (browser, held) = call.hold_offer(true).await;
+            assert_eq!(directions_labelled(&held.sdp, "main-video"), ["inactive"]);
+            let answer = held.sdp.replace("a=setup:actpass", "a=setup:passive");
+            apply_hold_answer(&call.peer, &answer, &held, &browser)
+                .await
+                .unwrap();
+            call.receive_with_hold(&camera("inactive"), true).await;
+            let (browser, resumed) = call.hold_offer(false).await;
+            assert_eq!(directions_labelled(&resumed.sdp, "main-video"), [expected]);
+            assert_eq!(
+                direction_of(&browser, &call.camera_mid).as_deref(),
+                Some(expected)
+            );
+            call.peer.close();
+        }
     }
 
     #[tokio::test]
