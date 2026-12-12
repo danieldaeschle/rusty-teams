@@ -486,35 +486,6 @@ impl Element for SelectableRichText {
             CursorStyle::IBeam
         };
         window.set_cursor_style(cursor, hitbox);
-        if let Some(tooltip) = tooltip {
-            let (tooltip_layout, tooltip_links) = (layout.clone(), self.links.clone());
-            tooltip.paint(
-                hitbox,
-                move |position| link_at(&tooltip_layout, &tooltip_links, position),
-                window,
-            );
-        }
-        let left_pressed = menu.as_ref().map(|menu| menu.left_pressed());
-        if let Some(menu) = menu {
-            let (menu_layout, menu_links) = (layout.clone(), self.links.clone());
-            menu.paint(
-                hitbox,
-                move |position| link_at(&menu_layout, &menu_links, position),
-                window,
-                cx,
-            );
-        }
-        if !self.links.is_empty() {
-            let (hover_layout, hover_links, hover_hitbox) =
-                (layout.clone(), self.links.clone(), hitbox.clone());
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
-                let over_link = hover_hitbox.is_hovered(window)
-                    && link_at(&hover_layout, &hover_links, event.position).is_some();
-                if phase.bubble() && over_link != hovered_link {
-                    window.refresh();
-                }
-            });
-        }
         // gpui-base updates the selection on drag without notifying a view, so nothing redraws.
         window.on_mouse_event(|event: &MouseMoveEvent, phase, window, _| {
             if phase.bubble() && event.pressed_button == Some(MouseButton::Left) {
@@ -524,7 +495,23 @@ impl Element for SelectableRichText {
         if self.links.is_empty() {
             return;
         }
-        let links = std::mem::take(&mut self.links);
+        let links = Rc::new(std::mem::take(&mut self.links));
+        let url_at = move |position| link_at(&layout, &links, position);
+        if let Some(tooltip) = tooltip {
+            tooltip.paint(hitbox, url_at.clone(), window);
+        }
+        let left_pressed = menu.as_ref().map(|menu| menu.left_pressed());
+        if let Some(menu) = menu {
+            menu.paint(hitbox, url_at.clone(), window, cx);
+        }
+        let hover_hitbox = hitbox.clone();
+        let hover_url = url_at.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+            let over_link = hover_hitbox.is_hovered(window) && hover_url(event.position).is_some();
+            if phase.bubble() && over_link != hovered_link {
+                window.refresh();
+            }
+        });
         let hitbox = hitbox.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if !phase.bubble() || event.button != MouseButton::Left {
@@ -539,7 +526,7 @@ impl Element for SelectableRichText {
             if !TextSelection::selected_text(window, cx).is_empty() {
                 return;
             }
-            if let Some(url) = link_at(&layout, &links, event.position)
+            if let Some(url) = url_at(event.position)
                 && !open_profile_link(&url, event.position, cx)
             {
                 open_link(&url, cx);
