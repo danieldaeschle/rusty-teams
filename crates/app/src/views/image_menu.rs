@@ -6,7 +6,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
-use super::image_memory::cached_image;
 use super::image_viewer::{suggested_name, write_image};
 use super::widgets::menu_icon;
 use crate::downloads;
@@ -46,7 +45,6 @@ fn download_image(
     .detach();
 }
 
-#[derive(Clone)]
 pub(crate) struct ImageMenuActions {
     pub copy: Rc<dyn Fn(&mut App)>,
     pub download: Rc<dyn Fn(&mut App)>,
@@ -94,30 +92,24 @@ pub fn with_image_menu(
         }),
         share,
     };
-    image_context_menu(frame, move |_| Some(actions.clone()))
+    image_context_menu(frame, actions)
 }
 
-fn image_context_menu(
-    frame: Stateful<Div>,
-    actions: impl Fn(&App) -> Option<ImageMenuActions> + 'static,
-) -> impl IntoElement {
+fn image_context_menu(frame: Stateful<Div>, actions: ImageMenuActions) -> impl IntoElement {
     frame
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .context_menu(move |popup, _, cx| match actions(cx) {
-            Some(actions) => fill_image_menu(popup, &actions),
-            None => popup,
-        })
+        .context_menu(move |popup, _, _| fill_image_menu(popup, &actions))
 }
 
 pub(super) fn with_card_image_menu(
     frame: Stateful<Div>,
-    url: String,
+    image: Arc<RenderImage>,
     share: Option<ImageShare>,
 ) -> impl IntoElement {
-    image_context_menu(frame, move |cx| {
-        let image = cached_image(&url, cx)?;
-        let download = image.clone();
-        Some(ImageMenuActions {
+    let download = image.clone();
+    image_context_menu(
+        frame,
+        ImageMenuActions {
             copy: Rc::new(move |cx| copy_card_image(image.clone(), cx)),
             download: Rc::new(move |cx| {
                 let image = download.clone();
@@ -127,9 +119,9 @@ pub(super) fn with_card_image_menu(
                     cx,
                 );
             }),
-            share: share.clone(),
-        })
-    })
+            share,
+        },
+    )
 }
 
 fn card_png(image: &RenderImage) -> std::io::Result<Vec<u8>> {

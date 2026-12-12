@@ -35,8 +35,8 @@ impl Render for Harness {
             }) as super::image_menu::ImageShare
         });
         div()
-            .on_mouse_down(MouseButton::Right, |_, _, _| {
-                panic!("right-click reached the message row")
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("row".into()))
             })
             .child(card_view(&self.card, &self.scope, share, cx))
     }
@@ -118,7 +118,7 @@ fn focus_name_field(cx: &mut VisualTestContext, app: &Entity<AppState>, scope: &
 }
 
 fn serve_image(cx: &mut TestAppContext) -> image::RgbaImage {
-    let original = image::RgbaImage::from_pixel(3, 2, image::Rgba([200, 30, 10, 128]));
+    let original = image::RgbaImage::from_pixel(800, 2, image::Rgba([200, 30, 10, 128]));
     let mut png = std::io::Cursor::new(Vec::new());
     original
         .write_to(&mut png, image::ImageFormat::Png)
@@ -142,26 +142,51 @@ fn open_image_menu(visual: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-fn message_card_image_offers_share_without_triggering_the_row(cx: &mut TestAppContext) {
-    serve_image(cx);
-    let card = json!({"body": [{"type": "Image", "url": "https://example.test/image.png",
-        "selectAction": {"type": "Action.OpenUrl", "url": "https://example.test/"}}]});
+fn failed_card_image_leaves_the_right_click_to_the_row(cx: &mut TestAppContext) {
+    let card = json!({"body": [{"type": "Image", "url": "https://example.test/missing.png"}]});
     let (visual, ..) = open_card(
         cx,
         Surface::Message,
         AdaptiveCard::parse(&card.to_string()).unwrap(),
     );
     open_image_menu(visual);
+    visual.update(|window, _| assert!(window.try_find("popup-menu").is_none()));
+    assert_eq!(
+        visual.cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("row")
+    );
+}
+
+#[gpui_kit::test]
+fn message_card_image_offers_share_without_triggering_the_row(cx: &mut TestAppContext) {
+    serve_image(cx);
+    let card = json!({"body": [{"type": "Image", "url": "https://example.test/image.png",
+        "selectAction": {"type": "Action.OpenUrl", "url": "https://example.test/"}}]});
+    let (visual, app, ..) = open_card(
+        cx,
+        Surface::Message,
+        AdaptiveCard::parse(&card.to_string()).unwrap(),
+    );
+    open_image_menu(visual);
+    assert!(visual.cx.read_from_clipboard().is_none());
     visual.update(|window, cx| {
         let mut menu = window.within("popup-menu");
         assert_eq!(menu.find(2usize).label(), Some("Share"));
         menu.click(2usize, cx);
     });
     visual.run_until_parked();
+    assert!(visual.cx.opened_url().is_none());
     assert_eq!(
         visual.cx.read_from_clipboard().unwrap().text().as_deref(),
         Some("shared")
     );
+    visual.update(|_, cx| app.update(cx, |state, _| state.mode.read_only = true));
+    open_image_menu(visual);
+    visual.update(|window, _| {
+        let menu = window.within("popup-menu");
+        assert_eq!(menu.find(1usize).label(), Some("Download"));
+        assert!(menu.try_find(2usize).is_none());
+    });
 }
 
 #[gpui_kit::test]

@@ -1,4 +1,4 @@
-use crate::views::image_memory::bounded;
+use crate::views::image_memory::{bounded, cached_image};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -731,13 +731,18 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
             && state.loads_public_images()
             && !state.directory.image_failed(&image.url));
     let (source, natural, height) = match cached {
-        Some(entry) => (bounded(entry.path), entry.size, height),
+        Some(entry) => (ImageSource::from(entry.path), entry.size, height),
         None if engine_loads => return pending(width),
-        None => (bounded(image.url.clone()), None, height.or(Some(width))),
+        None => (
+            ImageSource::from(image.url.clone()),
+            None,
+            height.or(Some(width)),
+        ),
     };
     let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
-    let picture = img(source)
+    let pixels = cached_image(&source, context.cx);
+    let picture = img(bounded(source))
         .rounded(radius)
         .with_loading(move || image_placeholder(radius))
         .with_fallback(move || image_placeholder(radius));
@@ -749,7 +754,12 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
             frame.tooltip(move |window, cx| Tooltip::new(alt_text.clone()).build(window, cx))
         })
         .child(fit.apply(picture));
-    with_card_image_menu(frame, image.url.clone(), context.share.clone()).into_any_element()
+    match pixels {
+        Some(pixels) => {
+            with_card_image_menu(frame, pixels, context.share.clone()).into_any_element()
+        }
+        None => frame.into_any_element(),
+    }
 }
 
 /// How a card picture fills its box.
