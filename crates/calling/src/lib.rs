@@ -114,7 +114,7 @@ pub use renegotiation::MediaPath;
 pub use ring::{RING_TIMEOUT, RingEnd, RingSignal, RingState};
 pub use roster::{AttendeeLimits, MeetingRole, PublishedState, RaisedHand, RosterEntry, Spotlight};
 pub use screen::{ShareKind, SharePicker, ShareSource};
-pub use signaling::{Callee, MeetingTarget};
+pub use signaling::{Callee, MeetingTarget, RunningCall};
 pub use sound_capture::LoopbackKind;
 pub use state::{CallSignal, CallState, EndReason};
 pub use transfer::Replacement;

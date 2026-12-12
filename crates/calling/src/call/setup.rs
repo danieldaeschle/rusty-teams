@@ -290,6 +290,7 @@ pub(super) async fn prepare(
         Some(CallSpec::People { thread_id, .. }) if !thread_id.is_empty() => {
             Some(thread_id.clone())
         }
+        Some(CallSpec::Running(call)) => Some(call.thread_id.clone()),
         _ => incoming_media
             .as_ref()
             .filter(|(notification, _)| !notification.is_multi_party)
@@ -366,6 +367,9 @@ pub(super) async fn prepare(
                         .until_hangup(signaling.subscribe_meeting(&participant, &links, meeting))
                         .await??;
                     setup_step(control, signaling.join_meeting(&subscribed, &invitation)).await?
+                }
+                InviteTarget::Running(call) => {
+                    setup_step(control, signaling.join_running_call(call, &invitation)).await?
                 }
                 _ => setup_step(control, signaling.create_conversation(&invitation)).await?,
             };

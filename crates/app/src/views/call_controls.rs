@@ -19,6 +19,11 @@ const GLYPH_SIZE: f32 = 16.;
 const JOIN_HEIGHT: f32 = 30.;
 const CHEVRON_WIDTH: f32 = 18.;
 const CHEVRON_GLYPH: f32 = 12.;
+const PILL_LINE: f32 = 1.5;
+/// Teams outlines the Join pill of a running call from purple to blue.
+const PILL_FROM: u32 = 0x8B5CF6;
+const PILL_TO: u32 = 0x2F80ED;
+pub const HEADER_JOIN_CALL_TAG: &str = "header-join-call";
 pub const HEADER_CALL_TAG: &str = "header-call";
 pub const HEADER_CALL_OPTIONS_TAG: &str = "header-call-options";
 const GROUP_KIND: &str = "group";
@@ -38,6 +43,9 @@ pub fn header_call_controls(
     };
     let running = state.running_meeting(&conversation_id).is_some();
     let meeting_chat = chat.is_some_and(|chat| chat.kind.eq_ignore_ascii_case(MEETING_KIND));
+    if state.running_group_call(&conversation_id).is_some() {
+        return vec![join_call_pill(app, conversation_id)];
+    }
     if running || meeting_chat {
         let join_app = app.clone();
         let join_id = conversation_id.clone();
@@ -79,6 +87,45 @@ pub fn header_call_controls(
         controls.push(call_split_button(app, meet_now, compact));
     }
     controls
+}
+
+/// Takes the place of "Meet now" while a call runs in a group chat.
+fn join_call_pill(app: &Entity<AppState>, conversation_id: String) -> AnyElement {
+    let app = app.clone();
+    div()
+        .id(HEADER_JOIN_CALL_TAG)
+        .debug_selector(|| HEADER_JOIN_CALL_TAG.into())
+        .flex_none()
+        .h(px(JOIN_HEIGHT))
+        .p(px(PILL_LINE))
+        .rounded_full()
+        .bg(linear_gradient(
+            90.,
+            linear_color_stop(rgb(PILL_FROM), 0.),
+            linear_color_stop(rgb(PILL_TO), 1.),
+        ))
+        .cursor_pointer()
+        .hover(|pill| pill.opacity(0.85))
+        .child(
+            h_flex()
+                .h_full()
+                .px(px(12.))
+                .gap(px(6.))
+                .items_center()
+                .rounded_full()
+                .bg(theme::surface())
+                .text_color(theme::text())
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon(IconName::AudioLines, GLYPH_SIZE, theme::text()))
+                .child(tr("common.join")),
+        )
+        .on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| {
+                state.join_chat_meeting(&conversation_id, cx)
+            });
+        })
+        .into_any_element()
 }
 
 fn start_call(app: &Entity<AppState>, with_video: bool, cx: &mut App) {

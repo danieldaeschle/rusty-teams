@@ -6,7 +6,7 @@ use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
     DeviceChoice, EndReason, EngineEvent, MicSettings, MuteCommand, Reaction, RingSignal,
-    ShareKind, ShareSource, VideoKey,
+    RunningCall, ShareKind, ShareSource, VideoKey,
 };
 use gpui_kit::*;
 
@@ -28,7 +28,7 @@ use super::report::{
     SETTING_META_KEY, SharedFiles, SharedRecorder, missing_diagnostics_notice, shared,
 };
 use super::ring::{MissedCall, RingOutcome};
-use super::target::{is_echo_chat, is_organizer, plan_for_chat};
+use super::target::{GROUP_KIND, is_echo_chat, is_organizer, plan_for_chat};
 use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for};
 
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
@@ -43,6 +43,7 @@ const CONSULT_ENDED_NOTICE: &str = "The consultation ended";
 const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega");
 const MEETING_KIND: &str = "meeting";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
+const DEMO_GROUP_CALL: &str = "demo-chat-muted-lunch";
 const DEMO_CROWD: usize = 11;
 const DEMO_SMALL_MEETING: usize = 4;
 const DEMO_LIVE_MINUTES: i64 = 60;
@@ -227,6 +228,11 @@ impl AppState {
             self.show_call(true, cx);
             return;
         }
+        // A new call would ring everyone while the others already talk.
+        if let Some(call) = self.running_group_call(conversation_id) {
+            self.join_running_call(call, with_video, cx);
+            return;
+        }
         let chat = self
             .sidebar
             .chats
@@ -275,9 +281,37 @@ impl AppState {
         }
     }
 
+    fn join_running_call(&mut self, call: RunningCall, with_video: bool, cx: &mut Context<Self>) {
+        let conversation_id = call.thread_id.clone();
+        let plan = self
+            .sidebar
+            .chats
+            .iter()
+            .find(|chat| chat.id == conversation_id)
+            .and_then(|chat| plan_for_chat(chat, self.directory.me.as_ref()));
+        let Some(plan) = plan else {
+            self.raise_notice(NOT_CALLABLE_NOTICE.to_owned(), None, cx);
+            return;
+        };
+        let demo = DemoCall::People(plan.callees);
+        let Some(handle) = self.place_call(CallSpec::Running(call), demo, with_video, cx) else {
+            return;
+        };
+        // The roster fills in who is in the call. The other members were not called.
+        let model = CallModel::people(&plan.title, &[]);
+        self.begin_call(handle, model, Some(conversation_id), cx);
+        if with_video && self.mode.demo {
+            self.send_call_command(CallCommand::SetCamera(true));
+        }
+    }
+
     pub fn join_meeting_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         if self.call.is_some() {
             self.show_call(true, cx);
+            return;
+        }
+        if let Some(call) = self.running_group_call(conversation_id) {
+            self.join_running_call(call, false, cx);
             return;
         }
         let Some(meeting) = self.running_meeting(conversation_id).cloned() else {
@@ -1558,16 +1592,46 @@ impl AppState {
     pub fn running_meeting(&self, conversation_id: &str) -> Option<&LiveMeeting> {
         self.live_meetings
             .get(conversation_id)
-            .filter(|meeting| meeting.is_running(now_unix()) && meeting.target().is_some())
+            .filter(|meeting| meeting.is_running(now_unix()))
+            .filter(|meeting| {
+                if self.is_group_chat(conversation_id) {
+                    meeting.conversation_url.is_some()
+                } else {
+                    meeting.target().is_some()
+                }
+            })
+    }
+
+    /// The call that runs in a group chat. Meetings have an organizer and join another way.
+    pub fn running_group_call(&self, conversation_id: &str) -> Option<RunningCall> {
+        let call = self
+            .running_meeting(conversation_id)
+            .filter(|_| self.is_group_chat(conversation_id))?;
+        Some(RunningCall {
+            thread_id: conversation_id.to_owned(),
+            conversation_url: call.conversation_url.clone()?,
+        })
+    }
+
+    fn is_group_chat(&self, conversation_id: &str) -> bool {
+        self.sidebar
+            .chats
+            .iter()
+            .any(|chat| chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(GROUP_KIND))
     }
 
     pub fn demo_live_meetings(&mut self) {
-        for conversation_id in ["demo-chat-meeting-standup", DEMO_LOBBY_MEETING] {
+        for conversation_id in [
+            "demo-chat-meeting-standup",
+            DEMO_LOBBY_MEETING,
+            DEMO_GROUP_CALL,
+        ] {
             self.live_meetings.insert(
                 conversation_id.to_owned(),
                 LiveMeeting {
                     thread_id: conversation_id.to_owned(),
-                    conversation_url: None,
+                    conversation_url: (conversation_id == DEMO_GROUP_CALL)
+                        .then(|| "demo-conversation".to_owned()),
                     expiration: Some(now_unix() + DEMO_LIVE_MINUTES * 60),
                     organizer_id: Some("demo-jonas".to_owned()),
                     tenant_id: Some("demo-tenant".to_owned()),
@@ -1583,7 +1647,14 @@ impl AppState {
             self.sidebar.chats.iter().any(|chat| {
                 chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(MEETING_KIND)
             });
+        // A group chat asks only while it is open: its header is the only place that shows the call.
+        let open_group = self.is_group_chat(conversation_id)
+            && self
+                .selection
+                .as_ref()
+                .is_some_and(|open| open.conversation_id() == conversation_id);
         meeting_chat
+            || open_group
             || matches!(
                 selection_for(&self.sidebar, conversation_id),
                 Some(Selection::Channel(_))
@@ -3415,6 +3486,46 @@ mod tests {
                 assert!(state.watches_live_meeting("19:meeting@thread.v2"));
                 assert!(!state.watches_live_meeting("19:dm@unq.gbl.spaces"));
                 assert!(!state.watches_live_meeting("19:unknown"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_running_group_call_is_joined_and_not_started_again(cx: &mut TestAppContext) {
+        const GROUP: &str = "19:group@thread.v2";
+        let app = app_with_chats(cx);
+        let state_at = |url: Option<&str>| calling::meeting::LiveMeeting {
+            thread_id: GROUP.into(),
+            conversation_url: url.map(str::to_owned),
+            expiration: Some(chrono::Utc::now().timestamp() + 600),
+            organizer_id: None,
+            tenant_id: None,
+            meeting_code: None,
+            passcode: None,
+        };
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mode.demo = true;
+                let mut group = state.sidebar.chats[1].clone();
+                group.id = GROUP.into();
+                group.kind = "group".into();
+                state.sidebar.chats.push(group);
+                assert!(!state.watches_live_meeting(GROUP));
+                state.selection = Some(Selection::Chat(GROUP.into()));
+                assert!(state.watches_live_meeting(GROUP));
+
+                state.apply_live_meeting(GROUP.into(), Some(state_at(None)), cx);
+                assert!(state.running_group_call(GROUP).is_none());
+                state.apply_live_meeting(GROUP.into(), Some(state_at(Some("https://c/1"))), cx);
+                let call = state.running_group_call(GROUP).unwrap();
+                assert_eq!(call.conversation_url, "https://c/1");
+
+                // A started call shows every member as called, a joined one does not.
+                state.start_chat_call(GROUP, cx);
+                let model = &state.call.as_ref().unwrap().model;
+                assert_eq!(model.kind, super::CallKind::Group);
+                assert!(model.tiles.is_empty());
+                assert!(state.prejoin.is_none());
             })
         });
     }

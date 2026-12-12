@@ -96,7 +96,7 @@ use crate::sdp::{
 use crate::send_control::{BitrateGovernor, RequestFilter, parse_request};
 use crate::signaling::{
     Answer, Attached, Callee, Conversation, Invitation, InviteTarget, LeaveReason, MeetingTarget,
-    NegotiationFailure, Participant, Signaling, TenantRouting, chat_thread_id,
+    NegotiationFailure, Participant, RunningCall, Signaling, TenantRouting, chat_thread_id,
     ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread, renegotiation_body,
 };
 use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};
@@ -258,6 +258,7 @@ pub enum CallSpec {
         callees: Vec<Callee>,
         thread_id: String,
     },
+    Running(RunningCall),
     Meeting(MeetingTarget),
 }
 
@@ -269,6 +270,7 @@ impl CallSpec {
                 callees: callees.clone(),
                 thread_id: thread_id.clone(),
             },
+            CallSpec::Running(call) => InviteTarget::Running(call.clone()),
             CallSpec::Meeting(meeting) => InviteTarget::Meeting(meeting.clone()),
         }
     }
@@ -285,7 +287,7 @@ impl CallSpec {
         match self {
             CallSpec::People { callees, .. } => callees.len(),
             CallSpec::Echo => 1,
-            CallSpec::Meeting(_) => 0,
+            CallSpec::Running(_) | CallSpec::Meeting(_) => 0,
         }
     }
 }
