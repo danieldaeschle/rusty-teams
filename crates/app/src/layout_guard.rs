@@ -159,7 +159,7 @@ mod frames {
     use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP, ROW_PADDING};
     use gpui_kit::test::{ElementSnapshot, TestWindowExt as _};
     use gpui_kit::{
-        AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
+        App, AppContext as _, Bounds, FocusHandle, Pixels, Role, ScrollDelta, ScrollWheelEvent,
         TestAppContext, VisualTestContext, WindowOptions, point, px, size,
     };
     use store::Store;
@@ -178,6 +178,7 @@ mod frames {
     use crate::channel_files::DownloadSource;
     use crate::demo;
     use crate::render::{CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG};
+    use crate::reopen_view::{self, LastView};
     use crate::settings::select_selector;
     use crate::settings::{item_selector, label, label_selector, metrics};
     use crate::settings_section::SettingsSection;
@@ -761,6 +762,14 @@ mod frames {
         cx: &mut TestAppContext,
         agent_api: bool,
     ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
+        mount_prepared(cx, agent_api, |_, _| {})
+    }
+
+    fn mount_prepared(
+        cx: &mut TestAppContext,
+        agent_api: bool,
+        prepare: impl FnOnce(&Entity<AppState>, &mut App),
+    ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {
         cx.update(gpui_kit::init);
         cx.update(|cx| {
             crate::theme::apply(cx);
@@ -781,6 +790,7 @@ mod frames {
             install_globals(&state, UserInput::new(), cx);
             crate::agents::install(state.clone(), cx);
             demo::start_session(&state, cx);
+            prepare(&state, cx);
             let shared_state = state.clone();
             let startup = Startup {
                 switcher_query: None,
@@ -795,6 +805,73 @@ mod frames {
             .0;
             (window, shared_state)
         })
+    }
+
+    /// Starts with `saved` as the view of the last run and closes the window again. Returns the
+    /// conversation the start opened and the view the close saved.
+    fn reopen(cx: &mut TestAppContext, saved: &LastView) -> (Option<Selection>, Option<LastView>) {
+        let (window, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                // The demo session opens a chat on its own; a real start opens none.
+                state.selection = None;
+                reopen_view::save(&state.store, saved);
+            })
+        });
+        cx.run_until_parked();
+        let (selection, store) = state.read_with(cx, |state, _| {
+            (state.selection.clone(), state.store.clone())
+        });
+        store.set_meta("ui.last_view", "").expect("clear the view");
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("close the window");
+        cx.run_until_parked();
+        (selection, reopen_view::load(&store))
+    }
+
+    fn last_view(tab: &str, conversation: &str, thread: Option<&str>) -> LastView {
+        LastView {
+            tab: tab.to_owned(),
+            conversation_id: Some(conversation.to_owned()),
+            thread_root_id: thread.map(str::to_owned),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_start_reopens_the_last_channel_thread(cx: &mut TestAppContext) {
+        let channel = "demo-channel-1-1";
+        let root = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            let posts = store.messages(channel, None, 50).expect("demo posts");
+            let root = posts.iter().find(|post| post.reply_to_id.is_none());
+            root.expect("a demo post").message_id.clone()
+        };
+        let saved = last_view("channels", channel, Some(&root));
+        let (selection, kept) = reopen(cx, &saved);
+        assert_eq!(selection, Some(Selection::Channel(channel.to_owned())));
+        assert_eq!(kept, Some(saved));
+    }
+
+    #[gpui_kit::test]
+    fn a_restored_calendar_keeps_the_chat_behind_it_closed(cx: &mut TestAppContext) {
+        let chat = {
+            let store = Store::open_in_memory().expect("in-memory store");
+            demo::seed(&store);
+            store.sidebar().expect("demo sidebar").chats[0].id.clone()
+        };
+        let saved = last_view("calendar", &chat, None);
+        let (selection, kept) = reopen(cx, &saved);
+        assert_eq!(selection, None);
+        assert_eq!(kept, Some(saved));
+    }
+
+    #[gpui_kit::test]
+    fn a_chat_that_is_gone_leaves_the_default_start(cx: &mut TestAppContext) {
+        let (selection, kept) = reopen(cx, &last_view("chats", "19:gone", None));
+        assert_eq!(selection, None);
+        let kept = kept.expect("saved view");
+        assert_eq!((kept.tab.as_str(), kept.conversation_id), ("chats", None));
     }
 
     fn rectangle(left: f32, top: f32, width: f32, height: f32) -> Bounds<Pixels> {

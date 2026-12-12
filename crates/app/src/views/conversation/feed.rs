@@ -443,6 +443,48 @@ impl ConversationView {
             .update(cx, |composer, cx| composer.focus(window, cx));
     }
 
+    /// Root post of the channel conversation on screen.
+    pub(in crate::views) fn open_thread_root(&self) -> Option<String> {
+        match &self.current.as_ref()?.mode {
+            ViewMode::Thread(root_id) => Some(root_id.clone()),
+            ViewMode::Flat | ViewMode::ThreadList => None,
+        }
+    }
+
+    /// Reopens a thread of the last run. The channel stays on its posts when the thread is gone.
+    pub(in crate::views) fn restore_thread(
+        &mut self,
+        channel_id: &str,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.in_feed() || self.conversation_id().as_deref() != Some(channel_id) {
+            return;
+        }
+        let ids = [root_id.to_owned()];
+        let cached = self.app.read(cx).store.messages_by_id(channel_id, &ids);
+        if !cached.is_ok_and(|found| found.contains_key(root_id)) {
+            return;
+        }
+        if self.app.read(cx).engine.is_none() {
+            self.restored_thread = Some(root_id.to_owned());
+        }
+        self.open_thread(root_id.to_owned(), window, cx);
+    }
+
+    /// Opening a thread fetches its replies, which needs a session a restored one does not have yet.
+    pub(super) fn refresh_restored_thread(&mut self, cx: &mut Context<Self>) {
+        if self.app.read(cx).engine.is_none() {
+            return;
+        }
+        if let Some(root_id) = self.restored_thread.take()
+            && self.open_thread_root().as_ref() == Some(&root_id)
+        {
+            self.refresh_thread(root_id, cx);
+        }
+    }
+
     pub(super) fn back_to_threads(&mut self, cx: &mut Context<Self>) {
         self.stop_typing(cx);
         let restored = self.enter_feed_mode();

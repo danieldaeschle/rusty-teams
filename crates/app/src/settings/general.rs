@@ -62,6 +62,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         .w_full()
         .child(caption(tr("settings.caption.system")))
         .children(startup_rows(center, cx))
+        .child(reopen_row(app, cx))
         .child(settings_toggle(
             center,
             (
@@ -136,6 +137,23 @@ fn confirm_quit_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     )
     .on_click(move |_, window, _| {
         crate::quit::save_confirm(&store, !enabled);
+        window.refresh();
+    })
+}
+
+/// Local database, per account and org, like the view it brings back.
+fn reopen_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
+    let store = app.read(cx).store.clone();
+    let enabled = crate::reopen_view::load_reopen(&store);
+    toggle_row(
+        "settings-reopen-last-view",
+        tr("settings.general.reopen_last_view"),
+        tr("settings.general.reopen_last_view_detail"),
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, window, _| {
+        crate::reopen_view::save_reopen(&store, !enabled);
         window.refresh();
     })
 }
