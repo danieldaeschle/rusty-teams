@@ -237,6 +237,8 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    /// A Teams link opened from another app before calls were ready.
+    pub link_waiting_for_calls: Option<String>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -439,6 +441,7 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            link_waiting_for_calls: None,
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
@@ -1650,6 +1653,7 @@ impl AppState {
                 launcher.set_default_mic(self.call_mic);
                 self.call_launcher = Some(launcher);
                 self.load_own_time_zone(cx);
+                self.open_link_waiting_for_calls(cx);
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);

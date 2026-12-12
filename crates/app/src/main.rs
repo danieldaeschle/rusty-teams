@@ -149,6 +149,10 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                     .and_then(|value| value.parse().ok())
                     .map(OpenTarget::Channel)
             }
+            // A desktop entry or handler that opens a meeting link passes it as the argument.
+            link if teams_core::opened_meeting_link(link).is_some() => {
+                arguments.remote_command = Some(RemoteCommand::Open(link.to_owned()))
+            }
             _ => return Err(format!("unknown argument {flag:?}")),
         }
     }
@@ -522,6 +526,15 @@ fn main() {
         cx.spawn(async |cx| cx.update(main_window::show)).detach();
     });
 
+    // A Teams link opened from another app (an `msteams:` link from Outlook or the Teams web
+    // launcher) reaches the running app here, also on the launch it caused. It runs like a
+    // forwarded command once the app is ready for it.
+    application.on_open_urls(|urls| {
+        for url in urls {
+            single_instance::deliver(&RemoteCommand::Open(url).encode());
+        }
+    });
+
     // The Dock menu's Quit, a `quit` Apple Event and log out ask or hang up like Cmd+Q.
     #[cfg(target_os = "macos")]
     mac_terminate::install();
@@ -717,6 +730,15 @@ mod tests {
                 "{input:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_meeting_link_as_the_argument_opens_it() {
+        let link = "msteams:/l/meetup-join/19%3ameeting_a%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        assert_eq!(
+            parse(&[link]).unwrap().remote_command,
+            Some(RemoteCommand::Open(link.to_owned()))
+        );
     }
 
     #[test]

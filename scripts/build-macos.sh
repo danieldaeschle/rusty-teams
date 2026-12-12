@@ -98,6 +98,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <string>$MACOSX_DEPLOYMENT_TARGET</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Microsoft Teams link</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>msteams</string>
+            </array>
+        </dict>
+    </array>
     <key>NSMicrophoneUsageDescription</key>
     <string>Rusty Teams uses your microphone for calls.</string>
     <key>NSCameraUsageDescription</key>

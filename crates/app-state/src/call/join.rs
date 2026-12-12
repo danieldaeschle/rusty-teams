@@ -2,7 +2,7 @@ use calling::MeetingTarget;
 use gpui_kit::*;
 use teams_core::{
     MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
-    parse_meeting_link,
+    opened_meeting_link, parse_meeting_link,
 };
 
 use super::actions::{MEETING_UNAVAILABLE_NOTICE, NOT_CONNECTED_NOTICE};
@@ -131,6 +131,26 @@ impl AppState {
 
     pub fn join_meeting_link(&mut self, text: &str, cx: &mut Context<Self>) {
         self.join_link(text, JoinMode::Prejoin, cx);
+    }
+
+    /// A meeting link another app opened with this one shows the meeting's pre-join screen. Until
+    /// calls are ready (the app is still starting or signing in) the latest link waits. Other
+    /// Teams links only bring the window forward.
+    pub fn open_teams_link(&mut self, link: &str, cx: &mut Context<Self>) {
+        let Some(link) = opened_meeting_link(link) else {
+            return;
+        };
+        if self.call_launcher.is_none() && !self.mode.demo {
+            self.link_waiting_for_calls = Some(link);
+            return;
+        }
+        self.join_link(&link, JoinMode::Prejoin, cx);
+    }
+
+    pub(crate) fn open_link_waiting_for_calls(&mut self, cx: &mut Context<Self>) {
+        if let Some(link) = self.link_waiting_for_calls.take() {
+            self.join_link(&link, JoinMode::Prejoin, cx);
+        }
     }
 
     pub(crate) fn join_link(&mut self, text: &str, mode: JoinMode, cx: &mut Context<Self>) {

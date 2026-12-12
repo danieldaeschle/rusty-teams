@@ -29,7 +29,13 @@ pub fn take_commands() -> Vec<String> {
 }
 
 fn received(message: &[u8]) {
-    queue_command(String::from_utf8_lossy(message).trim());
+    deliver(String::from_utf8_lossy(message).trim());
+}
+
+/// Runs `command` in this instance and raises its main window, as if a second process had
+/// forwarded it. macOS hands links opened with the app to the running process this way.
+pub fn deliver(command: &str) {
+    queue_command(command);
     ACTIVATION.store(true, Ordering::Release);
 }
 
