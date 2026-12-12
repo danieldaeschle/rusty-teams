@@ -194,6 +194,7 @@ mod tests {
         assert!(!meeting.can_retry());
         meeting.meeting_target = Some(MeetingTarget {
             thread_id: "19:meeting".to_owned(),
+            message_id: None,
             tenant_id: "tenant".to_owned(),
             organizer_id: "organizer".to_owned(),
             meeting_data: None,

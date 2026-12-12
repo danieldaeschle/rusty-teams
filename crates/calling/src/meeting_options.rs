@@ -244,6 +244,7 @@ mod tests {
     fn target() -> MeetingTarget {
         MeetingTarget {
             thread_id: "19:meeting_abc@thread.v2".into(),
+            message_id: None,
             tenant_id: "00000000-0000-0000-0000-000000000001".into(),
             organizer_id: "00000000-0000-0000-0000-000000000002".into(),
             meeting_data: None,
