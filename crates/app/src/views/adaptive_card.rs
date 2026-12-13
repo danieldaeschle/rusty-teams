@@ -748,6 +748,7 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
         .with_fallback(move || image_placeholder(radius));
     let frame = image_frame(fit.width(), height, fit.unknown_size())
         .id(ElementId::Name(id.to_owned().into()))
+        .debug_selector(|| id.to_owned())
         .rounded(radius)
         .when_some(image.background_color, |frame, color| frame.bg(rgba(color)))
         .when_some(alt_text, |frame, alt_text| {

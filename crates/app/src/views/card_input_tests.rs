@@ -159,14 +159,21 @@ fn failed_card_image_leaves_the_right_click_to_the_row(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn message_card_image_offers_share_without_triggering_the_row(cx: &mut TestAppContext) {
-    serve_image(cx);
-    let card = json!({"body": [{"type": "Image", "url": "https://example.test/image.png",
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("card.png");
+    image::RgbaImage::new(80, 40).save(&path).unwrap();
+    let url = "https://example.test/image.png";
+    let card = json!({"body": [{"type": "Image", "url": url,
         "selectAction": {"type": "Action.OpenUrl", "url": "https://example.test/"}}]});
     let (visual, app, ..) = open_card(
         cx,
         Surface::Message,
         AdaptiveCard::parse(&card.to_string()).unwrap(),
     );
+    visual.update(|window, cx| {
+        app.update(cx, |state, _| state.directory.set_image(url, &path));
+        window.render_frame(cx);
+    });
     open_image_menu(visual);
     assert!(visual.cx.read_from_clipboard().is_none());
     visual.update(|window, cx| {
