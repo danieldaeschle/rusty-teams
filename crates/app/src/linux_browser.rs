@@ -49,7 +49,8 @@ fn close_stale_guest_logins(browser: &browser::Browser) {
         }
     });
 }
-// MSAL key budget (500 ms) + CDP close (up to 3 s) + profile release (2 s) must fit.
+// Chromium: MSAL key budget (500 ms) + CDP close (up to 3 s) + profile release (2 s) must fit.
+// Firefox quits about 2 s after `browser.close`; a hung one still gets SIGTERM at about 5.5 s.
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
 
 static LINUX_BROWSER: OnceLock<browser::Browser> = OnceLock::new();
