@@ -1380,7 +1380,11 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
         let folded = source
             .value("x-multi-stream")
             .and_then(|value| value.split(' ').next()?.parse::<usize>().ok())
-            .filter(|count| *count > 1);
+            .filter(|count| *count > 1)
+            // A folded share arrives on an SSRC out of the line's range, which no browser
+            // m-line can describe, so libwebrtc drops every packet of it. One mid takes the
+            // line and signals its SSRC, the shape the sessions this client offers get.
+            .filter(|_| role != LineRole::ScreenShare);
         let mids = match folded {
             Some(count) => folded_mids(&carrier, count, &taken),
             None => vec![carrier.clone()],
@@ -1942,7 +1946,7 @@ mod tests {
 
     #[test]
     fn a_folded_answer_keeps_one_teams_line_when_carrier_neighbors_are_taken() {
-        for label in ["main-video", "applicationsharing-video"] {
+        for label in ["main-video"] {
             let offer = folded_carrier_neighbor_taken(label);
             let remote = from_teams_offer(&offer).unwrap();
             let folded = remote
@@ -2014,6 +2018,39 @@ mod tests {
                 assert_eq!(carrier.value("label"), Some(label));
             }
         }
+    }
+
+    #[test]
+    fn a_shared_screen_takes_one_mid_and_signals_the_stream_teams_sends() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
+            "a=x-multi-stream:2 1 1 1\r\n",
+            "a=x-multi-stream:2 329915 100 50\r\na=x-ssrc-range:329915-330014\r\na=ssrc-group:FID 329915 329965\r\n",
+        );
+        let remote = from_teams_offer(&offer).unwrap();
+        let share = remote
+            .lines
+            .iter()
+            .find(|line| line.role == LineRole::ScreenShare)
+            .expect("share line");
+        assert_eq!(share.browser_mids, vec!["3".to_owned()]);
+        assert!(remote.plan().fold_groups.is_empty());
+
+        let browser = parse(&remote.browser_sdp).unwrap();
+        let line = browser
+            .media
+            .iter()
+            .find(|line| line.mid() == Some("3"))
+            .expect("share m-line");
+        assert!(
+            line.values("ssrc")
+                .any(|value| value.starts_with("329915 cname:")),
+            "{:?}",
+            line.values("ssrc").collect::<Vec<_>>()
+        );
+        assert_eq!(
+            line.values("ssrc-group").collect::<Vec<_>>(),
+            vec!["FID 329915 329965"]
+        );
     }
 
     #[test]
