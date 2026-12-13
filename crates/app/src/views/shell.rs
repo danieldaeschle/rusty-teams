@@ -125,12 +125,16 @@ fn copy_link(url: &str, cx: &mut App) {
 }
 
 fn open_link(url: &str, cx: &mut App) {
-    if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
+    let app = cx
+        .try_global::<crate::app_state::AppHandle>()
+        .map(|handle| handle.0.clone());
+    if let Some(app) = app {
+        let in_app = app.update(cx, |state, cx| state.open_channel_link(url, cx));
+        if in_app {
+            return;
+        }
         let text = opening_link_text(url);
-        handle
-            .0
-            .clone()
-            .update(cx, |state, cx| state.raise_notice(text, None, cx));
+        app.update(cx, |state, cx| state.raise_notice(text, None, cx));
     }
     app_base::open_link::open_url(cx, url);
 }

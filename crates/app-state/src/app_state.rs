@@ -9,7 +9,7 @@ use gpui_kit::*;
 use store::{ChatRecord, Sidebar, Store};
 use teams_core::{
     Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
-    PinnedMessage, PresenceStatus, ScheduledDraft,
+    PinnedMessage, PresenceStatus, ScheduledDraft, parse_channel_link,
 };
 
 use crate::backend::{BackendEvent, ConnectionState, Engine, LiveState};
@@ -1453,6 +1453,20 @@ impl AppState {
         self.new_chat = false;
         cx.emit(AppEvent::Selection);
         cx.notify();
+    }
+
+    /// Opens a Teams channel link in the app when the channel is already in the sidebar.
+    /// Returns false for anything else, so the caller can hand the link to the browser.
+    pub fn open_channel_link(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(channel_id) = parse_channel_link(text) else {
+            return false;
+        };
+        let Some(selection @ Selection::Channel(_)) = selection_for(&self.sidebar, &channel_id)
+        else {
+            return false;
+        };
+        self.select(selection, cx);
+        true
     }
 
     pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
