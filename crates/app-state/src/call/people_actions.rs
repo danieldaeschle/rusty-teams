@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use calling::{CallCommand, Callee, MeetingOptions, MeetingRole, Modality};
 use gpui_kit::*;
 
@@ -183,9 +185,11 @@ impl AppState {
             display_name: target.name.clone(),
         };
         if !call.model.tiles.iter().any(|tile| tile.mri == callee.mri) {
-            call.model
-                .tiles
-                .push(Tile::invited(&callee.mri, &callee.display_name));
+            call.model.tiles.push(Tile::invited_at(
+                &callee.mri,
+                &callee.display_name,
+                Instant::now(),
+            ));
         }
         let one_to_one = call.model.kind == CallKind::Direct;
         let peer_user_id = call

@@ -111,10 +111,11 @@ impl AppState {
     }
 
     pub fn tick_call_layout(&mut self, cx: &mut Context<Self>) {
-        let changed = self
-            .call
-            .as_mut()
-            .is_some_and(|call| call.model.refresh_layout(Instant::now()));
+        let now = Instant::now();
+        let changed = self.call.as_mut().is_some_and(|call| {
+            let expired = call.model.expire_invites(now);
+            call.model.refresh_layout(now) || expired
+        });
         self.sync_video_wants();
         if changed {
             cx.notify();
