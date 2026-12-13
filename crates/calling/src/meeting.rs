@@ -104,17 +104,59 @@ pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Optio
         .next()
 }
 
-pub async fn fetch_live_meeting(session: &Session, thread_id: &str) -> Result<Option<LiveMeeting>> {
+/// Which fields each live state carries, without their values: enough to tell a running
+/// meeting we can join from one that lacks what a join needs. None when there is no state.
+pub fn live_state_summary(properties: &Value) -> Option<String> {
+    let meeting = properties.get(MEETING_PROPERTY).and_then(as_object);
+    let states: Vec<String> = properties
+        .as_object()?
+        .iter()
+        .filter(|(key, _)| key.starts_with(LIVE_STATE_PREFIX))
+        .filter_map(|(_, value)| as_object(value))
+        .map(|state| {
+            let info = &state["meetingInfo"];
+            let fallback = meeting.as_ref();
+            let organizer = property_text(info, "organizerId")
+                .or_else(|| fallback.and_then(|meeting| property_text(meeting, "organizerId")));
+            let tenant = property_text(info, "tenantId")
+                .or_else(|| fallback.and_then(|meeting| property_text(meeting, "tenantId")));
+            format!(
+                "status={} expiration={} organizerId={} tenantId={} conversationUrl={} meetingData={}",
+                state["status"].as_str().unwrap_or("none"),
+                flag(!state["expiration"].is_null()),
+                flag(organizer.is_some()),
+                flag(tenant.is_some()),
+                flag(!state["conversationUrl"].is_null()),
+                flag(!state["meetingData"].is_null()),
+            )
+        })
+        .collect();
+    (!states.is_empty()).then(|| format!("{} state(s): {}", states.len(), states.join("; ")))
+}
+
+fn flag(present: bool) -> &'static str {
+    ["no", "yes"][usize::from(present)]
+}
+
+/// The running meeting in a thread, and a field summary of its live states for diagnostics.
+pub async fn fetch_live_state(
+    session: &Session,
+    thread_id: &str,
+) -> Result<(Option<LiveMeeting>, Option<String>)> {
     let url = chatsvc::conversations::thread_url(CHATSVC_REGION, thread_id);
     let response = session.send(Request::get(url), &ic3_scope()).await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
-    Ok(live_meeting(
-        thread_id,
-        &thread_properties(&response.body),
-        now,
+    let properties = thread_properties(&response.body);
+    Ok((
+        live_meeting(thread_id, &properties, now),
+        live_state_summary(&properties),
     ))
+}
+
+pub async fn fetch_live_meeting(session: &Session, thread_id: &str) -> Result<Option<LiveMeeting>> {
+    Ok(fetch_live_state(session, thread_id).await?.0)
 }
 
 #[cfg(test)]
@@ -208,6 +250,19 @@ mod tests {
         let properties = json!({"awareness_conversationLiveState:0": state.to_string()});
         let meeting = live_meeting("t", &properties, NOW).unwrap();
         assert!(meeting.target().is_none());
+    }
+
+    #[test]
+    fn the_summary_names_the_fields_a_state_carries_without_their_values() {
+        let state = json!({"status": "Active", "expiration": NOW + 600, "conversationUrl": "https://conv/1"});
+        let properties = json!({"awareness_conversationLiveState:0": state.to_string()});
+        let summary = live_state_summary(&properties).unwrap();
+        assert_eq!(
+            summary,
+            "1 state(s): status=Active expiration=yes organizerId=no tenantId=no conversationUrl=yes meetingData=no"
+        );
+        assert!(!summary.contains("https://conv/1"));
+        assert!(live_state_summary(&json!({"topic": "x"})).is_none());
     }
 
     #[test]
