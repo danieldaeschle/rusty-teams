@@ -51,6 +51,7 @@ impl AppState {
                 conversation_id: Some(DEMO_MEETING_THREAD.to_owned()),
                 meeting_target: Some(calling::MeetingTarget {
                     thread_id: DEMO_MEETING_THREAD.to_owned(),
+                    message_id: None,
                     tenant_id: "demo-tenant".to_owned(),
                     organizer_id: "demo-me".to_owned(),
                     meeting_data: None,

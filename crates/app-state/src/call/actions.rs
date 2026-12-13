@@ -1432,6 +1432,7 @@ impl AppState {
         if let Some(call) = self.call.as_mut().filter(|_| !scene.is_one_to_one()) {
             call.meeting_target = Some(calling::MeetingTarget {
                 thread_id: conversation_id.to_owned(),
+                message_id: None,
                 tenant_id: "demo-tenant".to_owned(),
                 organizer_id: "demo-me".to_owned(),
                 meeting_data: None,
@@ -1587,6 +1588,7 @@ impl AppState {
                 conversation_id.to_owned(),
                 LiveMeeting {
                     thread_id: conversation_id.to_owned(),
+                    message_id: None,
                     conversation_url: None,
                     expiration: Some(now_unix() + DEMO_LIVE_MINUTES * 60),
                     organizer_id: Some("demo-jonas".to_owned()),
@@ -2966,6 +2968,7 @@ mod tests {
             room_name: "Room 1".into(),
             target: calling::MeetingTarget {
                 thread_id: "19:meeting_room@thread.v2".into(),
+                message_id: None,
                 tenant_id: "t".into(),
                 organizer_id: "o".into(),
                 meeting_data: None,
@@ -2977,6 +2980,7 @@ mod tests {
     fn main_target() -> calling::MeetingTarget {
         calling::MeetingTarget {
             thread_id: "19:meeting_main@thread.v2".into(),
+            message_id: None,
             tenant_id: "t".into(),
             organizer_id: "o".into(),
             meeting_data: None,
