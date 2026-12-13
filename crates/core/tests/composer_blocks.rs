@@ -806,13 +806,28 @@ fn browser_paste_keeps_blank_lines_without_copying_the_page_theme() {
 }
 
 #[test]
-fn word_paragraphs_in_cells_and_native_items_keep_their_markers() {
+fn word_paragraphs_in_table_cells_keep_their_markers() {
     let item = "<p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>· </span>A</p>";
     let draft = pasted(&format!(
-        "<table><tr><td>{item}</td></tr></table><ul><li>{item}</li></ul>"
+        "<table><tr><th>{item}</th></tr><tr><td>{item}</td></tr>\
+        <tr><td><ul><li>{item}</li></ul></td></tr></table>"
     ));
-    assert_eq!(draft.plain_text(), "· A\n· A");
-    assert!(draft.to_html().ends_with("<ul><li>· A</li></ul>"));
+    assert_eq!(draft.plain_text(), "· A\n· A\n· A");
+}
+
+#[test]
+fn word_paragraphs_in_native_lists_use_only_the_native_marker() {
+    let draft = pasted(
+        "<ol><li><p style='mso-list:l0 level1 lfo1'>\
+        <span style='mso-list:Ignore'>1.<span>&nbsp; </span></span><b>Parent</b></p>\
+        <p><span style='mso-list:Ignore'>Detail</span></p>\
+        <ul><li><p class=MsoListParagraph><span style='mso-list:Ignore'>•&nbsp;</span>\
+        Child</p></li></ul></li></ol>",
+    );
+    assert_eq!(
+        draft.to_html(),
+        "<ol><li><b>Parent</b><br>Detail<ul><li>Child</li></ul></li></ol>"
+    );
 }
 
 #[test]
