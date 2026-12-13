@@ -39,6 +39,12 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// Cached file of the image, `None` when not downloaded yet or no image directory is set.
+    /// Whether images are kept as files. Without a folder they live in the database, and a view that draws
+    /// images from a file path cannot show a downloaded public picture.
+    pub fn has_image_dir(&self) -> bool {
+        self.image_files.is_some()
+    }
+
     pub fn image_path(&self, image: &ImageRef) -> Option<PathBuf> {
         self.image_files.as_ref()?.path(image.key())
     }
@@ -75,12 +81,10 @@ impl<R: Remote> SyncEngine<R> {
         if self.image_files.is_none() && self.store.has_image(key)? {
             return Ok(None);
         }
-        if !self.claim_image(key) {
+        let Some(_claim) = self.claim_image(key) else {
             return Ok(None);
-        }
-        let outcome = self.download_image(key).await;
-        self.release_image(key);
-        outcome
+        };
+        self.download_image(key).await
     }
 
     /// A public picture (a bot card's hero image, say), downloaded without the account's token so its size
@@ -98,12 +102,10 @@ impl<R: Remote> SyncEngine<R> {
         if self.image_files.is_none() && self.store.has_image(key)? {
             return Ok(None);
         }
-        if !self.claim_image(key) {
+        let Some(_claim) = self.claim_image(key) else {
             return Ok(None);
-        }
-        let outcome = self.download_public_image(key).await;
-        self.release_image(key);
-        outcome
+        };
+        self.download_public_image(key).await
     }
 
     async fn download_public_image(&self, key: &str) -> Result<Option<PathBuf>> {
@@ -208,18 +210,32 @@ impl<R: Remote> SyncEngine<R> {
         Ok(self.remote.hosted_content(&url).await?.bytes)
     }
 
-    fn claim_image(&self, key: &str) -> bool {
-        self.images_in_flight
+    /// Marks the image as being downloaded until the returned claim is dropped, also when the download
+    /// is cancelled halfway, so a later request is not turned away for good. `None` while another runs.
+    fn claim_image(&self, key: &str) -> Option<ImageClaim<'_>> {
+        let claimed = self
+            .images_in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(key.to_owned())
+            .insert(key.to_owned());
+        claimed.then(|| ImageClaim {
+            in_flight: &self.images_in_flight,
+            key: key.to_owned(),
+        })
     }
+}
 
-    fn release_image(&self, key: &str) {
-        self.images_in_flight
+struct ImageClaim<'a> {
+    in_flight: &'a std::sync::Mutex<std::collections::HashSet<String>>,
+    key: String,
+}
+
+impl Drop for ImageClaim<'_> {
+    fn drop(&mut self) {
+        self.in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(key);
+            .remove(&self.key);
     }
 }
 

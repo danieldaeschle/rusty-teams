@@ -776,6 +776,29 @@ pub fn fetch_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
 }
 
 /// A public picture fetched without the account's token, so its size is known before it is drawn.
+/// A card image as the engine fetches it: keyed by its URL.
+pub fn card_image(url: &str) -> teams_core::ImageRef {
+    teams_core::ImageRef {
+        id: format!("card-{url}"),
+        url: url.to_owned(),
+        width: None,
+        height: None,
+        alt: None,
+    }
+}
+
+/// Public https card images: the engine fetches them without a token, so their size is known and the
+/// row is measured again once they are in (a picture without a height would otherwise keep the strip's).
+pub fn public_card_images(
+    cards: &[teams_core::AdaptiveCard],
+) -> impl Iterator<Item = teams_core::ImageRef> + '_ {
+    cards
+        .iter()
+        .flat_map(teams_core::AdaptiveCard::image_urls)
+        .filter(|url| url.starts_with("https://") && !teams_core::is_account_image_url(url))
+        .map(card_image)
+}
+
 pub fn fetch_public_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     let engine = engine.clone();
     run(async move { engine.fetch_public_image(&image).await.map(|_| ()) })
@@ -862,6 +885,25 @@ pub fn remove_from_folder(engine: &Arc<Engine>, conversation_id: &str, folder_id
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn public_https_card_images_are_requested_apart_from_account_ones() {
+        let proxied = "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fbar.png&v=1";
+        let card = teams_core::AdaptiveCard::parse(
+            &serde_json::json!({"body": [
+                {"type": "Image", "url": proxied},
+                {"type": "Image", "url": "https://img.example/public.png"},
+                {"type": "Image", "url": "http://img.example/plain.png"},
+                {"type": "Image", "url": "data:image/png;base64,AAAA"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let requested: Vec<String> = super::public_card_images(&[card])
+            .map(|image| image.url)
+            .collect();
+        assert_eq!(requested, ["https://img.example/public.png"]);
+    }
+
     use super::*;
 
     #[test]

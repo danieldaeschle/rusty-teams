@@ -13,6 +13,7 @@ use super::{ConversationView, HoverSlot, PENDING_KEY_PREFIX};
 use crate::agent_api::agent_label;
 use crate::agents::AgentRun;
 use crate::app_state::AppState;
+use crate::data::{card_image, public_card_images};
 use crate::forward_selection::block_reason;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -107,15 +108,18 @@ impl RenderEnv {
                 app.update(cx, |state, cx| state.request_images(missing_images, cx));
             });
         }
-        let missing_public: Vec<ImageRef> = public_card_images(&message.adaptive_cards)
-            .filter(|image| self.app.read(cx).directory.image(&image.url).is_none())
-            .collect();
-        if !missing_public.is_empty() {
+        let app = self.app.read(cx);
+        let public_missing = app.loads_public_images()
+            && public_card_images(&message.adaptive_cards).any(|image| {
+                app.directory.image(&image.url).is_none()
+                    && !app.directory.images_requested.contains(&image.url)
+                    && !app.directory.image_failed(&image.url)
+            });
+        if public_missing {
             let app = self.app.clone();
+            let cards = message.adaptive_cards.clone();
             cx.defer(move |cx| {
-                app.update(cx, |state, cx| {
-                    state.request_public_images(missing_public, cx)
-                });
+                app.update(cx, |state, cx| state.request_public_card_images(&cards, cx));
             });
         }
     }
@@ -638,31 +642,11 @@ fn account_card_images(cards: &[AdaptiveCard]) -> impl Iterator<Item = ImageRef>
         .map(card_image)
 }
 
-/// Public https card images: the engine fetches them without a token, so their size is known and the
-/// row is measured again once they are in (a picture without a height would otherwise keep the strip's).
-fn public_card_images(cards: &[AdaptiveCard]) -> impl Iterator<Item = ImageRef> + '_ {
-    cards
-        .iter()
-        .flat_map(AdaptiveCard::image_urls)
-        .filter(|url| url.starts_with("https://") && !is_account_image_url(url))
-        .map(card_image)
-}
-
-fn card_image(url: &str) -> ImageRef {
-    ImageRef {
-        id: format!("card-{url}"),
-        url: url.to_owned(),
-        width: None,
-        height: None,
-        alt: None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use teams_core::AdaptiveCard;
 
-    use super::{account_card_images, public_card_images};
+    use super::account_card_images;
 
     #[test]
     fn only_card_images_behind_the_proxy_or_ams_are_requested() {
@@ -681,22 +665,5 @@ mod tests {
             .map(|image| image.url)
             .collect();
         assert_eq!(requested, [proxied, ams]);
-    }
-
-    #[test]
-    fn public_https_card_images_are_requested_apart_from_account_ones() {
-        let proxied = "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fbar.png&v=1";
-        let card = AdaptiveCard::parse(
-            &serde_json::json!({"body": [
-                {"type": "Image", "url": proxied},
-                {"type": "Image", "url": "https://img.example/public.png"},
-                {"type": "Image", "url": "http://img.example/plain.png"},
-                {"type": "Image", "url": "data:image/png;base64,AAAA"}
-            ]})
-            .to_string(),
-        )
-        .unwrap();
-        let requested: Vec<String> = public_card_images(&[card]).map(|image| image.url).collect();
-        assert_eq!(requested, ["https://img.example/public.png"]);
     }
 }

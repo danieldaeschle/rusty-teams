@@ -883,9 +883,28 @@ impl AppState {
 
     /// Public pictures (a card's hero image): fetched without the account's token, so the row knows
     /// their size and is measured again once they are in. Without an engine they load in the view.
-    pub fn request_public_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
-        if self.engine.is_some() {
-            self.request_images_by(images, data::fetch_public_image, cx);
+    /// Whether public card pictures come from the engine: only with an image folder, as the view draws
+    /// them from a file. Otherwise, and once a download failed, the view loads them itself.
+    pub fn loads_public_images(&self) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| engine.has_image_dir())
+    }
+
+    /// Fetches the public pictures of these cards that are not in yet.
+    pub fn request_public_card_images(
+        &mut self,
+        cards: &[teams_core::AdaptiveCard],
+        cx: &mut Context<Self>,
+    ) {
+        if !self.loads_public_images() {
+            return;
+        }
+        let missing: Vec<ImageRef> = data::public_card_images(cards)
+            .filter(|image| self.directory.image(&image.url).is_none())
+            .collect();
+        if !missing.is_empty() {
+            self.request_images_by(missing, data::fetch_public_image, cx);
         }
     }
 

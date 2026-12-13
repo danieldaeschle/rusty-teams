@@ -283,6 +283,7 @@ impl AppState {
                     return;
                 };
                 self.cards.clear_card(&CardScope::dialog_key());
+                self.request_public_card_images(std::slice::from_ref(&card), cx);
                 self.task_dialog = Some(TaskDialogState {
                     title,
                     card,

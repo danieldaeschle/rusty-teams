@@ -704,18 +704,19 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     // The Teams URL proxy and AMS answer only with the account's token: such images come from the engine's cache.
     // A failed download keeps the grey strip, as a failed public image does; message images have no failed look either.
     // A public https picture comes from the engine too, so its size is known and the row is measured
-    // again once it is in. It loads in the view as before without an engine (the demo), after a failed
-    // download (a host the session cannot reach), and for plain http.
+    // again once it is in. It loads in the view without an engine or image folder (the demo), after a
+    // failed download (a host the session cannot reach), and for plain http. Nothing measures the row
+    // again after a load in the view, so such a picture keeps the square box it always had.
     let state = context.cx.global::<AppHandle>().0.read(context.cx);
     let cached = state.directory.image(&image.url).cloned();
     let engine_loads = is_account_image_url(&image.url)
         || (image.url.starts_with("https://")
-            && state.engine.is_some()
+            && state.loads_public_images()
             && !state.directory.image_failed(&image.url));
-    let (source, natural) = match cached {
-        Some(entry) => (bounded(entry.path), entry.size),
+    let (source, natural, height) = match cached {
+        Some(entry) => (bounded(entry.path), entry.size, height),
         None if engine_loads => return pending(width),
-        None => (bounded(image.url.clone()), None),
+        None => (bounded(image.url.clone()), None, height.or(Some(width))),
     };
     let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
