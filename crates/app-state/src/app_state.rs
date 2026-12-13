@@ -1771,6 +1771,10 @@ impl AppState {
                 }
                 if !keys.is_empty() {
                     cx.emit(AppEvent::Images(keys));
+                    // The shell draws an open task dialog and does not listen to image events.
+                    if self.task_dialog.is_some() {
+                        cx.emit(AppEvent::TaskDialog);
+                    }
                 }
             }
             BackendEvent::Core(CoreEvent::PresenceChanged) => {
