@@ -3,7 +3,9 @@ use session::{Method, Request, SPACES, Scope, Session};
 
 use crate::error::{Error, Result};
 use crate::messages::ensure_success;
-use crate::messaging_policy::{messaging_policy_body, parse_allow_priority_messages};
+use crate::messaging_policy::{
+    messaging_policy_body, parse_allow_paste_internet_image, parse_allow_priority_messages,
+};
 use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
 use crate::recording_policy::{RecordingPolicy, parse_recording_policy, recording_policy_body};
 use crate::translate::language_code;
@@ -206,6 +208,18 @@ impl<T: CsaTransport> LanguageSettingsClient<T> {
     }
 
     pub async fn read_allow_priority_messages(&self) -> Result<bool> {
+        Ok(parse_allow_priority_messages(
+            &self.read_messaging_policy().await?,
+        ))
+    }
+
+    pub async fn read_allow_paste_internet_image(&self) -> Result<bool> {
+        Ok(parse_allow_paste_internet_image(
+            &self.read_messaging_policy().await?,
+        ))
+    }
+
+    async fn read_messaging_policy(&self) -> Result<Value> {
         let url = format!("{}/useraggregatesettings", self.base_url);
         let answer = self
             .transport
@@ -216,7 +230,7 @@ impl<T: CsaTransport> LanguageSettingsClient<T> {
             )))
             .await?;
         ensure_success(&answer)?;
-        Ok(parse_allow_priority_messages(&answer.body))
+        Ok(answer.body)
     }
 
     pub async fn patch(&self, patch: Value) -> Result<()> {

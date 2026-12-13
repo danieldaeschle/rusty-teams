@@ -57,6 +57,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::General => vec![
             tr("settings.general.auto_start"),
             tr("settings.general.open_in_background"),
+            tr("settings.general.reopen_last_view"),
             tr("settings.general.show_in_tray"),
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
@@ -416,6 +417,7 @@ mod tests {
             SettingsSection::General => &[
                 "settings.general.auto_start",
                 "settings.general.open_in_background",
+                "settings.general.reopen_last_view",
                 "settings.general.show_in_tray",
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
     Copy, Cut, InlineToken, InputEvent, Paste, Textarea, TextareaState,
 };
@@ -8,14 +9,17 @@ use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
+use teams_core::{
+    Cell, Draft, MarkKind, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit, TypingStyle,
+};
 
-use super::{Composer, StepKind};
+use super::{Composer, DraftDecorations, StepKind};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::actions::{
     DeleteTable, DeleteTableColumn, DeleteTableRow, InsertTableColumnLeft, InsertTableColumnRight,
     InsertTableRowAbove, InsertTableRowBelow,
 };
+use crate::views::draft_style::marks_style;
 
 pub(super) const TOKEN_PREFIX: &str = "table-";
 const CELL_MAX_ROWS: usize = 12;
@@ -32,7 +36,15 @@ pub(super) const SELECTED_TABLE_TAG: &str = "composer/table-selected";
 
 pub(super) struct TableView {
     cells: Vec<Vec<Entity<TextareaState>>>,
+    styles: Vec<Vec<DraftDecorations>>,
+    header_rows: usize,
     _subscriptions: Vec<Subscription>,
+}
+
+pub(super) struct CellFormat {
+    pub(super) draft: Draft,
+    pub(super) selection: Range<usize>,
+    pub(super) pending: Option<TypingStyle>,
 }
 
 impl TableView {
@@ -197,10 +209,14 @@ impl Composer {
                     }
                 }
             }
+            if let Some(view) = self.tables.get_mut(token_id) {
+                view.header_rows = table.header_rows();
+            }
+            self.style_cells(token_id, table, cx);
             return;
         }
         let mut subscriptions = Vec::new();
-        let cells = table
+        let cells: Vec<Vec<Entity<TextareaState>>> = table
             .rows
             .iter()
             .enumerate()
@@ -229,13 +245,113 @@ impl Composer {
                     .collect()
             })
             .collect();
+        let styles = cells
+            .iter()
+            .map(|inputs| {
+                inputs
+                    .iter()
+                    .map(|input| {
+                        input.update(cx, |state, cx| {
+                            (
+                                state.create_decorations_collection(Vec::new(), cx),
+                                state.create_range_decorations_collection(Vec::new(), cx),
+                            )
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
         self.tables.insert(
             token_id.to_owned(),
             TableView {
                 cells,
+                styles,
+                header_rows: table.header_rows(),
                 _subscriptions: subscriptions,
             },
         );
+        self.style_cells(token_id, table, cx);
+    }
+
+    fn style_cells(&self, token_id: &str, table: &Table, cx: &mut App) {
+        let Some(view) = self.tables.get(token_id) else {
+            return;
+        };
+        let mono = cx.theme().mono_font_family.clone();
+        for (row, styles) in view.styles.iter().enumerate() {
+            for (column, (text, ranges)) in styles.iter().enumerate() {
+                let (text_styles, fills) =
+                    marks_style(table.cell_marks(Cell::new(row, column)), mono.clone());
+                text.set(text_styles, cx);
+                ranges.set(fills, cx);
+            }
+        }
+    }
+
+    pub(super) fn cell_format(&self, window: &Window, cx: &App) -> Option<CellFormat> {
+        let (token_id, cell) = self.focused_cell(window, cx)?;
+        let index = self.table_line(&token_id, cx)?;
+        let draft = self.draft.table(index)?.cell_draft(cell);
+        let selection = self.cell_input(&token_id, cell)?.read(cx).selected_range();
+        let pending = self
+            .cell_style
+            .as_ref()
+            .filter(|(id, at, _)| *id == token_id && *at == cell)
+            .map(|(_, _, style)| style.clone());
+        Some(CellFormat {
+            draft,
+            selection,
+            pending,
+        })
+    }
+
+    /// `false` when no table cell has the keyboard, so the composer's text takes the format.
+    pub(super) fn format_cell(
+        &mut self,
+        typing: impl FnOnce(&mut TypingStyle, &[MarkKind]),
+        apply: impl FnOnce(&mut Draft, Range<usize>),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((token_id, cell)) = self.focused_cell(window, cx) else {
+            return false;
+        };
+        let Some(index) = self.table_line(&token_id, cx) else {
+            return true;
+        };
+        let (Some(mut table), Some(input)) = (
+            self.draft.table(index).cloned(),
+            self.cell_input(&token_id, cell),
+        ) else {
+            return true;
+        };
+        let selection = input.read(cx).selected_range();
+        let mut draft = table.cell_draft(cell);
+        if selection.is_empty() {
+            let cursor = selection.start;
+            let mut pending = self
+                .cell_style
+                .take()
+                .filter(|(id, at, style)| *id == token_id && *at == cell && style.at == cursor)
+                .map_or_else(
+                    || TypingStyle {
+                        at: cursor,
+                        ..TypingStyle::default()
+                    },
+                    |(_, _, style)| style,
+                );
+            typing(&mut pending, &draft.style_at(cursor));
+            self.cell_style = (!pending.is_empty()).then_some((token_id, cell, pending));
+        } else {
+            apply(&mut draft, selection);
+            table.set_cell_draft(cell, &draft);
+            self.draft.set_table(index, table.clone());
+            self.record(StepKind::Other, cx);
+            self.style_cells(&token_id, &table, cx);
+            self.schedule_draft_save(cx);
+        }
+        cx.notify();
+        true
     }
 
     fn on_cell_event(
@@ -258,15 +374,26 @@ impl Composer {
                 let Some(input) = self.cell_input(token_id, cell) else {
                     return;
                 };
-                let text = input.read(cx).value().to_string();
+                let (text, cursor) = {
+                    let state = input.read(cx);
+                    (state.value().to_string(), state.cursor())
+                };
                 let Some(mut table) = self.draft.table(index).cloned() else {
                     return;
                 };
                 if table.cell(cell) == Some(text.as_str()) {
                     return;
                 }
-                table.set_cell(cell, &text);
-                self.draft.set_table(index, table);
+                let typing = self
+                    .cell_style
+                    .take()
+                    .filter(|(id, at, _)| id == token_id && *at == cell)
+                    .map(|(_, _, style)| style);
+                let mut draft = table.cell_draft(cell);
+                draft.apply_inline_edit(&text, cursor, typing.as_ref());
+                table.set_cell_draft(cell, &draft);
+                self.draft.set_table(index, table.clone());
+                self.style_cells(token_id, &table, cx);
                 self.record(
                     StepKind::CellTyping {
                         table: token_number(token_id),
@@ -469,6 +596,7 @@ impl Composer {
         };
         match table.apply(edit, cell) {
             Some(target) => {
+                self.cell_style = None;
                 self.draft.set_table(index, table);
                 self.record(StepKind::Other, cx);
                 self.sync_tables(window, cx);
@@ -690,10 +818,15 @@ impl Composer {
         selected: bool,
     ) -> Option<AnyElement> {
         let view = self.tables.get(token_id)?;
-        let rows = view.cells.iter().map(|inputs| {
+        let rows = view.cells.iter().enumerate().map(|(row, inputs)| {
             h_flex()
                 .w_full()
                 .items_stretch()
+                .when(row < view.header_rows, |line| {
+                    line.bg(theme::table_header())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_strong())
+                })
                 .children(inputs.iter().map(|input| {
                     div()
                         .flex_1()

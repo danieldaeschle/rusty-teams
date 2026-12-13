@@ -114,7 +114,7 @@ fn plain_submit_sends_its_data_as_a_message_back() {
         {"type": "Action.Submit", "title": "Unwatch", "data": {"type": "unwatch", "page": "p1"}}
     ]));
     let payload = actions[0].invoke_payload().unwrap();
-    assert_eq!(payload.name, "messageback");
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
     assert_eq!(payload.value, json!({"type": "unwatch", "page": "p1"}));
 }
 
@@ -124,7 +124,7 @@ fn task_fetch_submit_wraps_data_without_the_teams_settings() {
         {"type": "Action.Submit", "title": "Bell", "data": {"cardType": "n", "msteams": {"type": "task/fetch"}}}
     ]));
     let payload = actions[0].invoke_payload().unwrap();
-    assert_eq!(payload.name, "task/fetch");
+    assert_eq!(payload.name.as_deref(), Some("task/fetch"));
     assert_eq!(
         payload.value,
         json!({"data": {"cardType": "n", "type": "task/fetch"}, "context": {"theme": "dark"}})
@@ -139,8 +139,8 @@ fn message_back_and_im_back_send_the_teams_value() {
     ]));
     let first = actions[0].invoke_payload().unwrap();
     assert_eq!(
-        (first.name.as_str(), first.value),
-        ("messageback", json!({"k": 1}))
+        (first.name.as_deref(), first.value),
+        (Some("messageback"), json!({"k": 1}))
     );
     let second = actions[1].invoke_payload().unwrap();
     assert_eq!(second.value, json!({"msteams": {"type": "imBack"}, "k": 2}));
@@ -153,7 +153,7 @@ fn execute_action_carries_verb_id_and_data() {
         {"type": "Action.Execute", "title": "No verb"}
     ]));
     let payload = actions[0].invoke_payload().unwrap();
-    assert_eq!(payload.name, "adaptiveCard/action");
+    assert_eq!(payload.name.as_deref(), Some("adaptiveCard/action"));
     assert_eq!(
         payload.value,
         json!({
@@ -348,7 +348,7 @@ fn execute_payload_carries_the_trigger() {
     let refresh = refresh_card(None).refresh.unwrap();
     assert_eq!(refresh.action.payload().value["trigger"], "manual");
     let automatic = refresh.action.payload_for(ExecuteTrigger::Automatic);
-    assert_eq!(automatic.name, "adaptiveCard/action");
+    assert_eq!(automatic.name.as_deref(), Some("adaptiveCard/action"));
     assert_eq!(automatic.value["trigger"], "automatic");
 }
 
@@ -381,7 +381,7 @@ fn other_invoke_submits_send_the_value_named_by_its_type() {
         {"type": "Action.Submit", "title": "Go", "data": {"msteams": {"type": "invoke", "value": {"type": "custom/thing", "payload": 1}}}}
     ]));
     let payload = actions[0].invoke_payload().unwrap();
-    assert_eq!(payload.name, "custom/thing");
+    assert_eq!(payload.name.as_deref(), Some("custom/thing"));
     assert_eq!(payload.value, json!({"type": "custom/thing", "payload": 1}));
 }
 

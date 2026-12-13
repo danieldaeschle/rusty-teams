@@ -677,6 +677,7 @@ mod tests {
             rows: vec![vec![TableCell {
                 inline: Default::default(),
                 images: vec!["b".into()],
+                align: Default::default(),
             }]],
         };
         assert_eq!(placements(&[table], &images, 0), vec![Placement::Remote(1)]);

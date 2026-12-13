@@ -308,6 +308,7 @@ mod tests {
             host: host.map(str::to_owned),
             login: false,
             parked: false,
+            web: host.is_some(),
         }
     }
 

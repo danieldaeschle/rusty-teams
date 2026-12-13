@@ -67,6 +67,11 @@ pub fn hosted_content_image_url(graph_url: &str) -> Option<String> {
         .map(String::from)
 }
 
+/// Teams web fetches an image pasted from another site through this proxy, then uploads it.
+pub fn image_proxy_url(url: &str) -> String {
+    format!("{URLP_BASE}/image/original?url={}", encode(url))
+}
+
 /// An AMS object view (`https://*.asm.skype.com/v1/objects/...`), the inline images of chat service messages.
 pub fn is_ams_image_url(url: &str) -> bool {
     trusted_ams_image_url(url).is_some()

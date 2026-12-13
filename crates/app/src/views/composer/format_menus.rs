@@ -7,6 +7,7 @@ use teams_core::{Draft, FormatState, LineKind, MarkKind, SizeStep, TypingStyle};
 
 use super::Composer;
 use super::FormatButton;
+use super::table::CellFormat;
 use crate::theme::{self, ElevatedSurface as _};
 
 const SWATCH: f32 = 24.;
@@ -180,9 +181,9 @@ impl Composer {
         self.format_overflow = false;
     }
 
-    fn apply_font_size(&mut self, size: Option<SizeStep>, cx: &mut Context<Self>) {
+    fn apply_font_size(&mut self, size: Option<SizeStep>, window: &Window, cx: &mut Context<Self>) {
         self.close_format_popups();
-        self.set_size(size, cx);
+        self.set_size(size, window, cx);
     }
 
     pub(super) fn render_overflow_surface(&self, menu: Div, cx: &mut Context<Self>) -> AnyElement {
@@ -210,6 +211,10 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.cell_has_focus(window, cx) {
+            self.format_cell(typing, apply, window, cx);
+            return;
+        }
         let selection = self.selection(cx);
         if selection.is_empty() {
             let cursor = selection.start;
@@ -256,7 +261,7 @@ impl Composer {
 
     pub(super) fn clear_formatting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let selection = self.selection(cx);
-        if selection.is_empty() {
+        if selection.is_empty() && !self.cell_has_focus(window, cx) {
             self.draft.clear_formatting(selection.clone());
             self.commit(None, window, cx);
         }
@@ -312,14 +317,22 @@ impl Composer {
         self.toggle_lines(LineKind::Code(None), window, cx);
     }
 
-    fn current_color(&self, popup: FormatPopup, cx: &App) -> Option<u32> {
-        let selection = self.selection(cx);
+    fn current_color(
+        &self,
+        popup: FormatPopup,
+        cell: Option<&CellFormat>,
+        cx: &App,
+    ) -> Option<u32> {
+        let (draft, pending, selection) = match cell {
+            Some(cell) => (&cell.draft, cell.pending.as_ref(), cell.selection.clone()),
+            None => (&self.draft, self.pending_style.as_ref(), self.selection(cx)),
+        };
         let marker = popup.marker();
         if !selection.is_empty() {
-            return self.draft.color_in(selection, &marker);
+            return draft.color_in(selection, &marker);
         }
-        let style = self.draft.style_at(selection.start);
-        let style = match self.pending_style.as_ref() {
+        let style = draft.style_at(selection.start);
+        let style = match pending {
             Some(pending) if pending.at == selection.start => pending.apply(style),
             _ => style,
         };
@@ -333,6 +346,7 @@ impl Composer {
     pub(super) fn render_format_popup(
         &self,
         popup: FormatPopup,
+        cell: Option<&CellFormat>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.format_popup != Some(popup) {
@@ -340,8 +354,8 @@ impl Composer {
         }
         let content = match popup {
             FormatPopup::ParagraphStyle => self.render_paragraph_menu(cx),
-            FormatPopup::FontSize => self.render_font_size_menu(cx),
-            _ => self.render_color_picker(popup, cx),
+            FormatPopup::FontSize => self.render_font_size_menu(cell, cx),
+            _ => self.render_color_picker(popup, cell, cx),
         };
         Some(
             content
@@ -357,8 +371,13 @@ impl Composer {
         )
     }
 
-    fn render_color_picker(&self, popup: FormatPopup, cx: &mut Context<Self>) -> Div {
-        let current = self.current_color(popup, cx);
+    fn render_color_picker(
+        &self,
+        popup: FormatPopup,
+        cell: Option<&CellFormat>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let current = self.current_color(popup, cell, cx);
         let rows = popup.palette().chunks(SWATCH_COLUMNS).map(|row| {
             h_flex()
                 .gap(px(SWATCH_GAP))
@@ -411,12 +430,20 @@ impl Composer {
             .child(clear)
     }
 
-    fn render_font_size_menu(&self, cx: &mut Context<Self>) -> Div {
+    fn render_font_size_menu(&self, cell: Option<&CellFormat>, cx: &mut Context<Self>) -> Div {
         let selection = self.selection(cx);
         let rows = FONT_SIZES.iter().map(|(size, button, label)| {
             let size = *size;
-            let current =
-                size.is_some() && self.format_state(*button, &selection) == FormatState::On;
+            let state = match cell {
+                Some(cell) => self.format_state_in(
+                    &cell.draft,
+                    cell.pending.as_ref(),
+                    *button,
+                    &cell.selection,
+                ),
+                None => self.format_state(*button, &selection),
+            };
+            let current = size.is_some() && state == FormatState::On;
             swallow_mouse_down(
                 div()
                     .id(ElementId::Name(format!("font-size-{label}").into()))
@@ -429,7 +456,9 @@ impl Composer {
                     .cursor_pointer()
                     .hover(|row| row.bg(theme::popup_hover())),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.apply_font_size(size, cx)))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.apply_font_size(size, window, cx)),
+            )
             .child(*label)
         });
         v_flex()
@@ -504,5 +533,75 @@ mod tests {
         );
         assert_eq!(paragraph_label(Some(2)), "Heading 2");
         assert_eq!(paragraph_label(None), "Paragraph");
+    }
+
+    #[gpui_kit::test]
+    fn the_color_and_size_menus_show_the_focused_cell_format(cx: &mut gpui_kit::TestAppContext) {
+        use std::sync::Arc;
+
+        use gpui_kit::{AppContext as _, WindowOptions};
+        use store::Store;
+        use teams_core::{FormatState, SizeStep};
+
+        use super::super::{Composer, FormatButton};
+        use super::FormatPopup;
+        use crate::app_state::{AppState, Mode};
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (handle, composer) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Composer::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| composer.insert_table(1, 2, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let cell = composer
+                    .focused_cell_input(window, cx)
+                    .expect("cell focused");
+                cell.update(cx, |state, cx| {
+                    state.replace("red", window, cx);
+                    state.set_selected_range(0..3, cx);
+                });
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.apply_color(FormatPopup::FontColor, Some(0xB6424C), window, cx);
+                composer.apply_color(FormatPopup::Highlight, Some(0xFFF100), window, cx);
+                composer.apply_font_size(Some(SizeStep::Large), window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        let (color, highlight, large) = cx
+            .update_window(handle, |_, window, cx| {
+                let c = composer.read(cx);
+                let cell = c.cell_format(window, cx).expect("cell still focused");
+                (
+                    c.current_color(FormatPopup::FontColor, Some(&cell), cx),
+                    c.current_color(FormatPopup::Highlight, Some(&cell), cx),
+                    c.format_state_in(
+                        &cell.draft,
+                        cell.pending.as_ref(),
+                        FormatButton::SizeLarge,
+                        &cell.selection,
+                    ),
+                )
+            })
+            .unwrap();
+        assert_eq!(color, Some(0xB6424C));
+        assert_eq!(highlight, Some(0xFFF100));
+        assert_eq!(large, FormatState::On);
     }
 }

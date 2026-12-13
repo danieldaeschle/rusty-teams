@@ -1,4 +1,5 @@
 use super::caption_style::{CaptionPosition, CaptionSize};
+use super::side_panel::SIDE_PANEL_WIDTH;
 
 const LAYOUT_META_KEY: &str = "call_layout";
 const HIDE_NO_VIDEO_META_KEY: &str = "call_hide_no_video";
@@ -6,6 +7,7 @@ const CHAT_BUBBLES_META_KEY: &str = "call_chat_bubbles";
 const HIDE_TIMER_META_KEY: &str = "call_hide_timer";
 const CAPTION_SIZE_META_KEY: &str = "call_caption_size";
 const CAPTION_POSITION_META_KEY: &str = "call_caption_position";
+const SIDE_PANEL_WIDTH_META_KEY: &str = "call_side_panel_width";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CallLayout {
@@ -51,6 +53,8 @@ pub struct ViewSettings {
     pub hide_timer: bool,
     pub caption_size: CaptionSize,
     pub caption_position: CaptionPosition,
+    /// Width the user dragged the side panels to, in whole pixels.
+    pub side_panel_width: u32,
 }
 
 impl Default for ViewSettings {
@@ -64,6 +68,7 @@ impl Default for ViewSettings {
             hide_timer: false,
             caption_size: CaptionSize::Medium,
             caption_position: CaptionPosition::Bottom,
+            side_panel_width: SIDE_PANEL_WIDTH as u32,
         }
     }
 }
@@ -99,6 +104,14 @@ impl ViewSettings {
                 .map_or(CaptionPosition::default(), |value| {
                     CaptionPosition::from_meta(&value)
                 }),
+            side_panel_width: store
+                .meta(SIDE_PANEL_WIDTH_META_KEY)
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse::<u32>().ok())
+                .map_or(SIDE_PANEL_WIDTH as u32, |width| {
+                    width.max(SIDE_PANEL_WIDTH as u32)
+                }),
             ..ViewSettings::default()
         }
     }
@@ -116,6 +129,10 @@ impl ViewSettings {
         let _ = store.set_meta(HIDE_TIMER_META_KEY, if self.hide_timer { "1" } else { "0" });
         let _ = store.set_meta(CAPTION_SIZE_META_KEY, self.caption_size.meta());
         let _ = store.set_meta(CAPTION_POSITION_META_KEY, self.caption_position.meta());
+        let _ = store.set_meta(
+            SIDE_PANEL_WIDTH_META_KEY,
+            &self.side_panel_width.to_string(),
+        );
     }
 
     pub fn choose(&mut self, layout: CallLayout) {
@@ -141,6 +158,7 @@ mod tests {
         assert!(!settings.hide_timer);
         assert_eq!(settings.caption_size, CaptionSize::Medium);
         assert_eq!(settings.caption_position, CaptionPosition::Bottom);
+        assert_eq!(settings.side_panel_width, 320);
     }
 
     #[test]
@@ -154,6 +172,7 @@ mod tests {
         settings.hide_timer = true;
         settings.caption_size = CaptionSize::Large;
         settings.caption_position = CaptionPosition::Top;
+        settings.side_panel_width = 480;
         settings.save(&store);
         let loaded = ViewSettings::load(&store);
         assert_eq!(loaded.layout, CallLayout::Speaker);
@@ -163,6 +182,16 @@ mod tests {
         assert!(loaded.hide_timer);
         assert_eq!(loaded.caption_size, CaptionSize::Large);
         assert_eq!(loaded.caption_position, CaptionPosition::Top);
+        assert_eq!(loaded.side_panel_width, 480);
+    }
+
+    #[test]
+    fn a_stored_panel_width_below_the_default_or_unreadable_falls_back() {
+        let store = store::Store::open_in_memory().unwrap();
+        store.set_meta(SIDE_PANEL_WIDTH_META_KEY, "100").unwrap();
+        assert_eq!(ViewSettings::load(&store).side_panel_width, 320);
+        store.set_meta(SIDE_PANEL_WIDTH_META_KEY, "wide").unwrap();
+        assert_eq!(ViewSettings::load(&store).side_panel_width, 320);
     }
 
     #[test]

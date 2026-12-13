@@ -28,6 +28,7 @@ async fn main() {
     let started = Instant::now();
     let transport = webview::start(webview::HostConfig {
         user_data_folder: folder,
+        os_sso: true,
         window_title: "Rusty Teams engine probe - Sign in".into(),
         log: |line| println!("{line}"),
         apps: &session::App::ALL,
@@ -101,6 +102,9 @@ async fn main() {
                 ),
                 EngineEvent::RingEnded { ring_id, kind, .. } => {
                     println!("# evt: ring {ring_id} ended {kind:?}")
+                }
+                EngineEvent::CallbackSocket(status) => {
+                    println!("# evt: trouter {:?} {}", status.kind, status.detail)
                 }
             }
         }

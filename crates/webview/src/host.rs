@@ -46,6 +46,9 @@ const WINDOW_HEIGHT: i32 = 800;
 #[derive(Debug, Clone)]
 pub struct HostConfig {
     pub user_data_folder: PathBuf,
+    /// OS single sign-on for the sign-in webview. Off once a consumer token was refused, so the
+    /// account picker shows instead of the Windows account signing in again.
+    pub os_sso: bool,
     pub window_title: String,
     pub log: fn(&str),
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
@@ -208,7 +211,7 @@ fn create_views(
     shared: &Rc<Shared>,
     first_url: impl Fn(App) -> &'static str,
 ) -> std::result::Result<(), String> {
-    let environment = create_environment(&shared.config.user_data_folder)?;
+    let environment = create_environment(&shared.config.user_data_folder, shared.config.os_sso)?;
     *shared.environment.borrow_mut() = Some(environment.clone());
     for app in shared.config.apps.iter().copied() {
         let view = create_view(shared, &environment, app, first_url(app))
@@ -218,19 +221,20 @@ fn create_views(
     Ok(())
 }
 
-pub(crate) fn environment_options() -> ICoreWebView2EnvironmentOptions {
+pub(crate) fn environment_options(os_sso: bool) -> ICoreWebView2EnvironmentOptions {
     let options = CoreWebView2EnvironmentOptions::default();
     unsafe {
         options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned());
-        options.set_allow_single_sign_on_using_os_primary_account(true);
+        options.set_allow_single_sign_on_using_os_primary_account(os_sso);
     }
     options.into()
 }
 
 fn create_environment(
     user_data_folder: &std::path::Path,
+    os_sso: bool,
 ) -> std::result::Result<ICoreWebView2Environment, String> {
-    let options = environment_options();
+    let options = environment_options(os_sso);
     let folder = HSTRING::from(user_data_folder.as_os_str());
     let (sender, receiver) = mpsc::channel();
     CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(

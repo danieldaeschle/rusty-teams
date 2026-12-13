@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const CONTEXT_FILE: &str = "account-context.json";
+/// One-shot flag written by «switch account». Without it the Work browser profile from the
+/// previous sign-in is detected on the next cold start and the email prompt never appears.
+const SKIP_PROFILE_DETECTION_FILE: &str = "switch-account-skip-profile-detection";
 const WORK_CHROME_PROFILE: &str = "rusty-teams-chrome";
 const WORK_FIREFOX_PROFILE: &str = "rusty-teams-firefox";
 const PERSONAL_CHROME_PROFILE: &str = "rusty-teams-chrome-personal";
@@ -38,6 +41,13 @@ fn has_work_profile(profile_root: &Path, account: Option<&str>) -> bool {
     work_profile_markers(profile_root, account)
         .iter()
         .any(|marker| marker.is_dir())
+}
+
+fn skip_profile_detection_marker(context_path: &Path) -> PathBuf {
+    context_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(SKIP_PROFILE_DETECTION_FILE)
 }
 
 /// Product path the window is running: work Teams or personal Teams Free.
@@ -116,7 +126,10 @@ impl AccountContext {
             std::fs::create_dir_all(parent)?;
         }
         let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, bytes)
+        std::fs::write(path, bytes)?;
+        // A pending switch-account flag has served its purpose once a context is persisted.
+        let _ = std::fs::remove_file(skip_profile_detection_marker(path));
+        Ok(())
     }
 
     pub fn chrome_profile_name(&self) -> &'static str {
@@ -179,6 +192,97 @@ pub fn clear() {
     if let Some(path) = AccountContext::path() {
         let _ = std::fs::remove_file(path);
     }
+    clear_os_sso_refused();
+}
+
+/// Left in the data folder when the work WebView2 sign-in was refused a consumer token
+/// (`AADSTS9002332`): the next start turns OS single sign-on off and drops the work profile, so
+/// Microsoft's account picker shows instead of silently signing in the Windows account again.
+pub const OS_SSO_REFUSED_FILE: &str = "os-sso-refused";
+/// Content of the marker once the stale work profile was dropped: OS SSO stays off, but the
+/// profile is not removed again on the next start.
+const OS_SSO_PROFILE_DROPPED: &str = "profile dropped";
+
+fn os_sso_refused_in(root: &Path) -> bool {
+    root.join(OS_SSO_REFUSED_FILE).exists()
+}
+
+fn os_sso_profile_dropped_in(root: &Path) -> bool {
+    std::fs::read_to_string(root.join(OS_SSO_REFUSED_FILE))
+        .map(|text| text.trim() == OS_SSO_PROFILE_DROPPED)
+        .unwrap_or(false)
+}
+
+fn mark_os_sso_refused_in(root: &Path) -> bool {
+    let _ = std::fs::create_dir_all(root);
+    std::fs::write(root.join(OS_SSO_REFUSED_FILE), []).is_ok()
+}
+
+fn mark_os_sso_profile_dropped_in(root: &Path) {
+    let _ = std::fs::write(root.join(OS_SSO_REFUSED_FILE), OS_SSO_PROFILE_DROPPED);
+}
+
+fn clear_os_sso_refused_in(root: &Path) {
+    let _ = std::fs::remove_file(root.join(OS_SSO_REFUSED_FILE));
+}
+
+pub fn os_sso_refused() -> bool {
+    crate::support::local_data_dir().is_some_and(|root| os_sso_refused_in(&root))
+}
+
+/// The stale work profile was already dropped for this marker.
+pub fn os_sso_profile_dropped() -> bool {
+    crate::support::local_data_dir().is_some_and(|root| os_sso_profile_dropped_in(&root))
+}
+
+/// Returns false when the marker cannot be written: the caller must not retry forever.
+pub fn mark_os_sso_refused() -> bool {
+    crate::support::local_data_dir().is_some_and(|root| mark_os_sso_refused_in(&root))
+}
+
+pub fn mark_os_sso_profile_dropped() {
+    if let Some(root) = crate::support::local_data_dir() {
+        mark_os_sso_profile_dropped_in(&root);
+    }
+}
+
+pub fn clear_os_sso_refused() {
+    if let Some(root) = crate::support::local_data_dir() {
+        clear_os_sso_refused_in(&root);
+    }
+}
+
+/// Clears the context and suppresses profile detection until a new context is saved. The flag
+/// is written before the context is removed, so a failed write cannot leave the old
+/// auto-adoption path active.
+pub fn clear_and_skip_profile_detection() {
+    if let Some(path) = AccountContext::path() {
+        clear_and_skip_profile_detection_in(&path);
+    }
+}
+
+fn clear_and_skip_profile_detection_in(context_path: &Path) {
+    let marker = skip_profile_detection_marker(context_path);
+    if let Some(parent) = marker.parent()
+        && let Err(error) = std::fs::create_dir_all(parent)
+    {
+        crate::diagnostics::record(format!(
+            "switch account: cannot create state directory: {error}"
+        ));
+        return;
+    }
+    if let Err(error) = std::fs::write(&marker, b"") {
+        crate::diagnostics::record(format!("switch account: cannot mark profile skip: {error}"));
+        return;
+    }
+    match std::fs::remove_file(context_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            let _ = std::fs::remove_file(&marker);
+            crate::diagnostics::record(format!("switch account: cannot clear context: {error}"));
+        }
+    }
 }
 
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
@@ -228,6 +332,9 @@ fn load_or_detect_existing_in(
     if context_path.is_file() {
         return Some(AccountContext::load(context_path));
     }
+    if skip_profile_detection_marker(context_path).is_file() {
+        return None;
+    }
     let has_work_profile = profile_root
         .map(|root| has_work_profile(root, account))
         .unwrap_or(false);
@@ -244,6 +351,22 @@ fn load_or_detect_existing_in(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_os_sso_refusal_marker_round_trips_and_remembers_the_dropped_profile() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert!(!os_sso_refused_in(root));
+        assert!(mark_os_sso_refused_in(root));
+        assert!(os_sso_refused_in(root));
+        assert!(!os_sso_profile_dropped_in(root));
+        mark_os_sso_profile_dropped_in(root);
+        assert!(os_sso_refused_in(root));
+        assert!(os_sso_profile_dropped_in(root));
+        clear_os_sso_refused_in(root);
+        assert!(!os_sso_refused_in(root));
+        assert!(!os_sso_profile_dropped_in(root));
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn a_firefox_only_install_is_an_existing_work_profile_too() {
@@ -391,6 +514,37 @@ mod tests {
         assert_eq!(
             AccountContext::load(&context_path).context,
             TeamsContext::Work
+        );
+    }
+
+    #[test]
+    fn switch_account_skips_profile_detection_until_a_context_is_saved() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        let profile_root = temp.path().join("profiles");
+        std::fs::create_dir_all(&work_profile_markers(&profile_root, None)[0]).unwrap();
+        let skip_marker = skip_profile_detection_marker(&context_path);
+
+        clear_and_skip_profile_detection_in(&context_path);
+        assert!(skip_marker.is_file());
+        assert_eq!(
+            load_or_detect_existing_in(&context_path, Some(&profile_root), None),
+            None
+        );
+        assert!(
+            skip_marker.is_file(),
+            "quitting at the prompt must keep the flag"
+        );
+
+        let account = AccountContext {
+            context: TeamsContext::Work,
+            account_key: "signed-in@example.invalid".to_owned(),
+        };
+        account.save(&context_path).unwrap();
+        assert!(!skip_marker.is_file());
+        assert_eq!(
+            load_or_detect_existing_in(&context_path, Some(&profile_root), None),
+            Some(account)
         );
     }
 }

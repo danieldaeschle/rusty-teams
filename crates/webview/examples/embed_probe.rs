@@ -85,7 +85,7 @@ mod probe {
     fn execute(started: Instant) -> Result<(), String> {
         let parent = create_hidden_parent().map_err(|error| format!("parent window: {error}"))?;
         let folder = std::env::temp_dir().join("rusty-teams-embed-probe-data");
-        let host = EmbedHost::new(folder);
+        let host = EmbedHost::new(folder, true);
         let (embed, events) = host
             .open(EmbedSpec {
                 parent: parent.0 as isize,

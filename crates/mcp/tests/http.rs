@@ -1341,8 +1341,16 @@ async fn a_request_over_the_body_cap_is_rejected() {
             .body(body)
             .send()
     };
-    let status = post(25 * 1024 * 1024).await.unwrap().status();
-    assert_eq!(status, 413);
+    // The server answers 413 once it has read past the cap and closes the connection with the
+    // rest of the upload unread. On Windows that close is a reset, which can reach the client
+    // before the answer does: the request then fails mid-upload. Either way the body is refused.
+    match post(25 * 1024 * 1024).await {
+        Ok(response) => assert_eq!(response.status(), 413),
+        Err(error) => assert!(
+            error.is_request() && !error.is_connect() && !error.is_timeout(),
+            "{error:?}"
+        ),
+    }
     let status = post(20 * 1024 * 1024).await.unwrap().status();
     assert_ne!(status, 413);
 }

@@ -272,12 +272,17 @@ impl Render for CallWindowView {
         let title = call_window_title(state);
         window.set_window_title(&title);
         let window_width = f32::from(window.viewport_size().width);
-        let stage_width = window_width - 2. * ISLAND_GAP;
+        // The row is inset by ISLAND_GAP on both sides except in fullscreen.
+        let call_width = if fullscreen {
+            window_width
+        } else {
+            window_width - 2. * ISLAND_GAP
+        };
         let chat_panel = self
             .call_chat
             .as_ref()
             .map(|(_, view)| hosted_conversation(view.clone(), cx).into_any_element());
-        let stage = render_call_view(&self.app, state, chat_panel, fullscreen, stage_width)
+        let stage = render_call_view(&self.app, state, chat_panel, fullscreen, call_width)
             .or_else(|| render_call_end(&self.app, state))
             .or_else(|| {
                 self.prejoin

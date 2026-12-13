@@ -265,8 +265,7 @@ pub(super) async fn on_command(
                 match started {
                     Ok(()) if direct => {
                         match offer_same_peer(
-                            &s.current.peer,
-                            &s.current.gathered,
+                            &s.current,
                             s.local_video.share_mid(),
                             &s.layout_plan,
                             s.layout,
@@ -328,8 +327,7 @@ pub(super) async fn on_command(
             } else if direct {
                 s.local_video.stop_camera();
                 match offer_same_peer(
-                    &s.current.peer,
-                    &s.current.gathered,
+                    &s.current,
                     s.local_video.share_mid(),
                     &s.layout_plan,
                     s.layout,
@@ -584,8 +582,7 @@ pub(super) async fn on_command(
                             timeline,
                         );
                         match offer_same_peer(
-                            &s.current.peer,
-                            &s.current.gathered,
+                            &s.current,
                             s.local_video.share_mid(),
                             &s.layout_plan,
                             s.layout,
@@ -603,6 +600,9 @@ pub(super) async fn on_command(
                         {
                             Ok((browser_offer, signaled, reply_tags)) => {
                                 timeline.record_sdp("local offer", &signaled.sdp);
+                                if let Err(error) = s.local_video.apply_pending_share_parameters() {
+                                    timeline.record("share parameters failed", error.to_string());
+                                }
                                 s.same_peer = Some(SamePeerOffer {
                                     browser_offer,
                                     signaled,
@@ -773,8 +773,7 @@ pub(super) async fn on_command(
                     timeline,
                 );
                 match offer_same_peer(
-                    &s.current.peer,
-                    &s.current.gathered,
+                    &s.current,
                     s.local_video.share_mid(),
                     &s.layout_plan,
                     s.layout,
@@ -866,6 +865,9 @@ pub(super) async fn on_command(
         Some(CallCommand::RefreshShareSources) => {
             refresh_share_sources(control.updates(), options.video, true)
         }
+        Some(CallCommand::ListShareSources) => {
+            refresh_share_sources(control.updates(), options.video, false)
+        }
         Some(CallCommand::SetHand(true)) => match s
             .remote
             .signaling
@@ -943,6 +945,10 @@ pub(super) async fn on_command(
                     &s.links,
                 )
                 .await;
+            s.admit_notices.clicked(AdmitAsk::One);
+            if result.is_err() {
+                s.admit_notices.shown(Instant::now());
+            }
             report_organizer_result(result, "admit", ADMIT_FAILED_NOTICE, control, timeline);
         }
         Some(CallCommand::AdmitAll) => {
@@ -961,6 +967,10 @@ pub(super) async fn on_command(
                 if result.is_err() {
                     break;
                 }
+            }
+            s.admit_notices.clicked(AdmitAsk::All);
+            if result.is_err() {
+                s.admit_notices.shown(Instant::now());
             }
             report_organizer_result(
                 result,
@@ -1349,8 +1359,7 @@ pub(super) async fn on_command(
             }
             let camera = !hold && s.local_video.camera_on();
             match offer_same_peer(
-                &s.current.peer,
-                &s.current.gathered,
+                &s.current,
                 s.local_video.share_mid(),
                 &s.layout_plan,
                 s.layout,

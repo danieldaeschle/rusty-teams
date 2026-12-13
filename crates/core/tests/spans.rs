@@ -1,9 +1,39 @@
 use serde_json::json;
 use store::MessageRecord;
-use teams_core::{FontSize, Span, card_content_text, html_to_spans, message_spans};
+use teams_core::{Align, FontSize, Span, card_content_text, html_to_spans, message_spans};
 
 fn text(value: &str) -> Span {
     Span::Text(value.to_owned())
+}
+
+#[test]
+fn css_keywords_and_important_ignore_case() {
+    assert_eq!(
+        html_to_spans(
+            "<b style='font-weight:Normal!important'>plain</b>\
+            <span style='font-weight:Bold; font-style:Italic !IMPORTANT'>both</span>\
+            <span style='text-decoration:Underline LINE-THROUGH!important'>two</span>"
+        ),
+        vec![
+            text("plain"),
+            Span::Bold(vec![Span::Italic(vec![text("both")])]),
+            Span::Underline(vec![Span::Strike(vec![text("two")])]),
+        ]
+    );
+}
+
+#[test]
+fn paragraphs_and_links_keep_inline_styles() {
+    assert_eq!(
+        html_to_spans(
+            "<p style='font-style:Italic;font-size:x-large!important;color:#abc'>\
+            <a style='font-weight:bold !Important' href='https://example.com'>label</a><br></p>"
+        ),
+        vec![Span::Italic(vec![Span::Link {
+            url: "https://example.com".into(),
+            children: vec![Span::Bold(vec![text("label")])],
+        }])]
+    );
 }
 
 #[test]
@@ -268,7 +298,8 @@ fn table_rows_and_header() {
             "<table><thead><tr><th>Area</th><th>Owner</th></tr></thead><tbody><tr><td>Sync</td><td>Priya</td></tr></tbody></table>"
         ),
         vec![Span::Table {
-            header: true,
+            header_rows: 1,
+            aligns: vec![],
             rows: vec![
                 vec![vec![text("Area")], vec![text("Owner")]],
                 vec![vec![text("Sync")], vec![text("Priya")]],
@@ -278,9 +309,34 @@ fn table_rows_and_header() {
 }
 
 #[test]
+fn table_column_alignment_comes_from_the_first_row() {
+    let spans = html_to_spans(
+        r#"<table><thead><tr><th>a</th><th align="center">b</th><th style="text-align: right">c</th></tr></thead></table>"#,
+    );
+    let [Span::Table { aligns, .. }] = &spans[..] else {
+        panic!("one table: {spans:?}");
+    };
+    assert_eq!(aligns, &[Align::Left, Align::Center, Align::Right]);
+}
+
+#[test]
+fn a_task_checkbox_is_a_ballot_box() {
+    assert_eq!(
+        html_to_spans(
+            r#"<ul><li><input type="checkbox" disabled="" checked="" /> done</li><li><input type="checkbox" disabled="" /> todo</li></ul>"#
+        ),
+        vec![Span::List {
+            ordered: false,
+            start: 1,
+            items: vec![vec![text("\u{2611} done")], vec![text("\u{2610} todo")]],
+        }]
+    );
+}
+
+#[test]
 fn table_without_header_cells_has_no_header() {
     let spans = html_to_spans("<table><tr><td>a</td></tr></table>");
-    assert!(matches!(&spans[..], [Span::Table { header: false, .. }]));
+    assert!(matches!(&spans[..], [Span::Table { header_rows: 0, .. }]));
 }
 
 #[test]

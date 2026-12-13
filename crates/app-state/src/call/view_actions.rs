@@ -6,6 +6,7 @@ use gpui_kit::*;
 use super::bubbles::{BUBBLE_SHOWN, ChatBubble, push_bubble};
 use super::caption_style::{CaptionPosition, CaptionSize};
 use super::fullscreen::{FullscreenState, HINT_SHOWN};
+use super::side_panel::SIDE_PANEL_WIDTH;
 use super::view_settings::{CallLayout, ViewSettings};
 use super::{gallery_page, measured_stage, video_wants};
 use crate::app_state::{AppEvent, AppState};
@@ -67,6 +68,30 @@ impl AppState {
 
     pub fn set_call_caption_position(&mut self, position: CaptionPosition, cx: &mut Context<Self>) {
         self.change_call_view(|view| view.caption_position = position, cx);
+    }
+
+    /// Sets the width of the call side panels while the user drags their
+    /// edge. [`AppState::save_call_side_panel_width`] stores it once the
+    /// drag ends.
+    pub fn set_call_side_panel_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let width = width.round().max(SIDE_PANEL_WIDTH) as u32;
+        if self.call_view.side_panel_width == width {
+            return;
+        }
+        self.call_view.side_panel_width = width;
+        self.call_side_panel_unsaved = true;
+        if let Some(call) = self.call.as_mut() {
+            call.model.view.side_panel_width = width;
+        }
+        cx.notify();
+    }
+
+    /// Stores a dragged side panel width for the next call. Does nothing
+    /// when no drag changed it.
+    pub fn save_call_side_panel_width(&mut self) {
+        if std::mem::take(&mut self.call_side_panel_unsaved) {
+            self.call_view.save(&self.store);
+        }
     }
 
     pub fn toggle_call_chat_bubbles(&mut self, cx: &mut Context<Self>) {
@@ -257,10 +282,16 @@ impl AppState {
     }
 
     pub fn set_call_share_menu(&mut self, open: bool, cx: &mut Context<Self>) {
-        if let Some(call) = self.call.as_mut() {
-            call.share_menu_open = open;
-            cx.notify();
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let opened = open && !call.share_menu_open;
+        call.share_menu_open = open;
+        // The menu's thumbnails are taken while it is open (`refresh_share_sources`).
+        if opened {
+            self.refresh_share_sources();
         }
+        cx.notify();
     }
 
     pub fn set_call_lobby_list(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -317,5 +348,68 @@ impl AppState {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod share_menu_tests {
+    use std::sync::Arc;
+
+    use calling::{CallCommand, call_channel};
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use store::Store;
+
+    use crate::app_state::{AppState, Mode};
+    use crate::call::{ActiveCall, CallModel};
+
+    #[gpui_kit::test]
+    fn share_thumbnails_are_taken_when_the_share_menu_opens(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let (handle, mut control) = call_channel();
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                state.call = Some(ActiveCall::new(
+                    7,
+                    CallModel::meeting("Standup", true),
+                    handle.commands,
+                    None,
+                    handle.video,
+                ));
+            })
+        });
+        let set_menu = |open, cx: &mut TestAppContext| {
+            cx.update(|cx| app.update(cx, |state, cx| state.set_call_share_menu(open, cx)));
+        };
+
+        set_menu(true, cx);
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::RefreshShareSources)
+        );
+        // Opening an open menu again or closing it takes no new captures.
+        set_menu(true, cx);
+        set_menu(false, cx);
+        assert_eq!(control.try_recv_command(), None);
+
+        // With nothing listed, the poll only lists; once a source is known it stops.
+        cx.update(|cx| app.read(cx).list_share_sources_while_empty());
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::ListShareSources)
+        );
+        cx.update(|cx| {
+            app.update(cx, |state, _| {
+                let call = state.call.as_mut().unwrap();
+                call.model.share_sources = vec![calling::ShareSource {
+                    id: 1,
+                    kind: calling::ShareKind::Screen,
+                    title: String::new(),
+                }];
+            })
+        });
+        cx.update(|cx| app.read(cx).list_share_sources_while_empty());
+        assert_eq!(control.try_recv_command(), None);
     }
 }

@@ -10,13 +10,15 @@ use crate::notify::platform;
 use crate::theme;
 
 static USER_DATA_FOLDER: OnceLock<PathBuf> = OnceLock::new();
+static USER_OS_SSO: OnceLock<bool> = OnceLock::new();
 
 thread_local! {
     static HOST: OnceCell<EmbedHost> = const { OnceCell::new() };
 }
 
-pub fn configure(user_data_folder: PathBuf) {
+pub fn configure(user_data_folder: PathBuf, os_sso: bool) {
     let _ = USER_DATA_FOLDER.set(user_data_folder);
+    let _ = USER_OS_SSO.set(os_sso);
 }
 
 pub fn available() -> bool {
@@ -25,7 +27,13 @@ pub fn available() -> bool {
 
 fn host() -> Option<EmbedHost> {
     let folder = USER_DATA_FOLDER.get()?;
-    Some(HOST.with(|host| host.get_or_init(|| EmbedHost::new(folder.clone())).clone()))
+    // Same options as the sign-in host: WebView2 refuses a second environment with other
+    // options on the same user data folder.
+    let os_sso = USER_OS_SSO.get().copied().unwrap_or(true);
+    Some(HOST.with(|host| {
+        host.get_or_init(|| EmbedHost::new(folder.clone(), os_sso))
+            .clone()
+    }))
 }
 
 fn physical(bounds: Bounds<Pixels>, scale: f32) -> EmbedBounds {

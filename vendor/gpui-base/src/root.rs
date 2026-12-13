@@ -93,6 +93,7 @@ pub struct Root {
     view: AnyView,
     style: StyleRefinement,
     plugins: Vec<Plugin>,
+    content_sized: bool,
 }
 
 impl Root {
@@ -154,11 +155,25 @@ impl Root {
         Self {
             view: view.into(),
             style: StyleRefinement::default(),
+            content_sized: false,
             plugins: factories
                 .into_iter()
                 .map(|(_, build)| build(window, cx))
                 .collect(),
         }
+    }
+
+    /// Marks a window opened at its content's size, such as a toast or an overlay. Where a
+    /// plugin draws a client-side frame (border, shadow) inside the window, it grows the window
+    /// by that frame instead of taking the room from the content.
+    pub fn content_sized(mut self) -> Self {
+        self.content_sized = true;
+        self
+    }
+
+    /// Whether [`Root::content_sized`] was set for this window.
+    pub fn is_content_sized(&self) -> bool {
+        self.content_sized
     }
 
     /// The original application content entity.

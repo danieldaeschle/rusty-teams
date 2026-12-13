@@ -85,6 +85,8 @@ pub(crate) struct Fake {
     pub(crate) failing_team: Mutex<Option<String>>,
     pub(crate) failing_cards: Mutex<bool>,
     pub(crate) chat_calls: Mutex<usize>,
+    pub(crate) chat_messages_fail: Mutex<bool>,
+    pub(crate) channel_link_repeats: Mutex<bool>,
     pub(crate) chat_page_calls: Mutex<usize>,
     pub(crate) team_calls: Mutex<usize>,
     pub(crate) team_threads: Mutex<Vec<String>>,
@@ -133,6 +135,7 @@ pub(crate) struct Fake {
     pub(crate) activity_feed: Mutex<chatsvc::ActivitySnapshot>,
     pub(crate) app_channel_horizon_ms: Mutex<i64>,
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
+    pub(crate) allow_paste_internet_image: Mutex<Option<bool>>,
 }
 impl Fake {
     pub(crate) fn set_chat_messages(&self, messages: Vec<Message>) {
@@ -318,6 +321,9 @@ impl Remote for Handle {
             self.chat_messages.lock().unwrap().push(message);
         }
         drop(lagging);
+        if *self.chat_messages_fail.lock().unwrap() {
+            return Err(Error::Unsupported("forced failure"));
+        }
         let mut matching: Vec<Message> = self
             .chat_messages
             .lock()
@@ -394,6 +400,9 @@ impl Remote for Handle {
     async fn channel_messages_at(&self, next_link: &str) -> Result<RemotePage> {
         let index: usize = next_link.trim_start_matches("page:").parse().unwrap();
         let pages = self.channel_pages.lock().unwrap();
+        if *self.channel_link_repeats.lock().unwrap() {
+            return page_of(pages[index].clone(), Some(next_link.to_owned()));
+        }
         page_of(
             pages[index].clone(),
             (pages.len() > index + 1).then(|| format!("page:{}", index + 1)),
@@ -883,6 +892,14 @@ impl Remote for Handle {
             bytes,
             content_type: String::new(),
         })
+    }
+
+    async fn allow_paste_internet_image(&self) -> Result<bool> {
+        Ok(self
+            .allow_paste_internet_image
+            .lock()
+            .unwrap()
+            .unwrap_or(true))
     }
 
     async fn user_photos(&self, user_ids: &[String]) -> Result<Vec<Result<Option<Photo>>>> {

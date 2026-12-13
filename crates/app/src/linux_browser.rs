@@ -431,7 +431,9 @@ fn account_config(
 
 fn with_own_port(config: browser::Config, candidates: &[u16]) -> browser::Config {
     let launcher = browser::SystemLauncher::new(config.clone());
-    let port = browser::own_port(&launcher, candidates).unwrap_or(candidates[0]);
+    let fallbacks = store::account::fallback_ports(browser::DEFAULT_PORT);
+    let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
+        .unwrap_or(candidates[0]);
     config.with_port(port)
 }
 
@@ -652,6 +654,14 @@ impl LinuxTransport {
 }
 
 impl session::Transport for LinuxTransport {
+    fn supports_cdp(&self) -> bool {
+        self.inner.supports_cdp()
+    }
+
+    fn supports_cookie_storage(&self) -> bool {
+        self.inner.supports_cookie_storage()
+    }
+
     fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
         Box::pin(async move {
             let mut init_done = self.init_done.clone();
@@ -740,6 +750,7 @@ mod tests {
             host: Some("teams.cloud.microsoft".into()),
             login,
             parked,
+            web: true,
         }
     }
 

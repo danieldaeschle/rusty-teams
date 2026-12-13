@@ -331,6 +331,8 @@ fn main() {
         "blur compose i420 {SEND_WIDTH}x{SEND_HEIGHT} (incl. frame fill): {:.2} ms/frame",
         milliseconds_per_frame(started)
     );
+    #[cfg(target_os = "linux")]
+    gpu_against_cpu(&oval, &backdrop);
     let source = send_frame();
     let crop = Crop {
         center_x: 0.5,
@@ -345,4 +347,58 @@ fn main() {
         "crop and scale {SEND_WIDTH}x{SEND_HEIGHT}: {:.2} ms/frame",
         milliseconds_per_frame(started)
     );
+}
+
+/// CPU time of the whole process, so the CPU path's band threads count too.
+#[cfg(target_os = "linux")]
+fn process_cpu() -> std::time::Duration {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is a valid timespec for the call to fill.
+    unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut time) };
+    std::time::Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+}
+
+/// Background replacement in the call path: matte refinement and composite, CPU and GPU.
+#[cfg(target_os = "linux")]
+fn gpu_against_cpu(mask: &calling::mask::Mask, picture: &PicturePlanes) {
+    let report = |label: &str, run: &mut dyn FnMut()| {
+        run();
+        let (started, cpu) = (Instant::now(), process_cpu());
+        for _ in 0..FRAMES {
+            run();
+        }
+        let cpu = (process_cpu() - cpu).as_secs_f64() * 1000. / FRAMES as f64;
+        println!(
+            "{label} {SEND_WIDTH}x{SEND_HEIGHT}: {:.2} ms/frame, {cpu:.2} ms CPU/frame",
+            milliseconds_per_frame(started)
+        );
+    };
+    let mut frame = send_frame();
+    for (name, backdrop) in [("blur", None), ("picture", Some(picture))] {
+        report(&format!("cpu {name} refine + composite"), &mut || {
+            let matte = refine(mask, Planes::of(&frame));
+            composite(
+                &mut frame,
+                &matte,
+                backdrop.map_or(Backdrop::Blur, Backdrop::Picture),
+            );
+        });
+    }
+    let mut gpu = match calling::gpu_effects::GpuEffects::new() {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            println!("gpu: {error}");
+            return;
+        }
+    };
+    println!("gpu adapter: {}", gpu.adapter_name());
+    for (name, backdrop) in [("blur", None), ("picture", Some(picture))] {
+        report(&format!("gpu {name} refine + composite"), &mut || {
+            gpu.compose(&mut frame, mask, backdrop)
+                .expect("GPU compose");
+        });
+    }
 }

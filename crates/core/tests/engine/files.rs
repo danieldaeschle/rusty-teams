@@ -465,3 +465,55 @@ async fn images_land_as_lru_files_and_are_served_by_path() {
     assert_eq!((stored.width, stored.height), (Some(40), Some(20)));
     assert!(engine.store().image(HOSTED).unwrap().is_none());
 }
+
+#[tokio::test]
+async fn a_pasted_teams_image_from_graph_is_fetched_without_the_internet_proxy() {
+    let fake = Arc::new(Fake::default());
+    *fake.allow_paste_internet_image.lock().unwrap() = Some(false);
+    let engine = chat_engine(&fake, small_pages()).await;
+    // The id encodes `id=..,type=1,url=<AMS url>`.
+    let graph = "https://graph.microsoft.com/v1.0/chats/19:chat@thread.v2/messages/1727/hostedContents/aWQ9MC1ldXdlLWQzLWEsdHlwZT0xLHVybD1odHRwczovL2V1LWFwaS5hc20uc2t5cGUuY29tL3YxL29iamVjdHMvMC1ldXdlLWQzLWEvdmlld3MvaW1ncHNoX2Z1bGxzaXpl/$value";
+    engine.pasted_image(graph).await.unwrap();
+    assert_eq!(*fake.hosted_requests.lock().unwrap(), [graph]);
+}
+
+#[tokio::test]
+async fn a_pasted_proxied_internet_image_follows_the_paste_policy() {
+    let fake = Arc::new(Fake::default());
+    *fake.allow_paste_internet_image.lock().unwrap() = Some(false);
+    let engine = chat_engine(&fake, small_pages()).await;
+    let proxied = chatsvc::image_proxy_url("https://example.com/a.png");
+    let result = engine.pasted_image(&proxied).await;
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    assert!(fake.hosted_requests.lock().unwrap().is_empty());
+
+    *fake.allow_paste_internet_image.lock().unwrap() = Some(true);
+    engine.pasted_image(&proxied).await.unwrap();
+    assert_eq!(*fake.hosted_requests.lock().unwrap(), [proxied]);
+}
+
+#[tokio::test]
+async fn a_pasted_teams_object_on_asyncgw_is_not_an_internet_image() {
+    let fake = Arc::new(Fake::default());
+    *fake.allow_paste_internet_image.lock().unwrap() = Some(false);
+    let engine = chat_engine(&fake, small_pages()).await;
+    let object = "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-abc/views/imgo";
+    engine.pasted_image(object).await.unwrap();
+    assert_eq!(*fake.hosted_requests.lock().unwrap(), [object]);
+}
+
+#[tokio::test]
+async fn a_hosted_contents_link_around_an_internet_image_follows_the_paste_policy() {
+    use base64::Engine as _;
+
+    let fake = Arc::new(Fake::default());
+    *fake.allow_paste_internet_image.lock().unwrap() = Some(false);
+    let engine = chat_engine(&fake, small_pages()).await;
+    let proxied = chatsvc::image_proxy_url("https://example.com/track.png");
+    let encoded =
+        base64::engine::general_purpose::STANDARD.encode(format!("id=x,type=1,url={proxied}"));
+    let wrapped = format!("https://example.com/hostedContents/{encoded}/$value");
+    let result = engine.pasted_image(&wrapped).await;
+    assert!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+    assert!(fake.hosted_requests.lock().unwrap().is_empty());
+}

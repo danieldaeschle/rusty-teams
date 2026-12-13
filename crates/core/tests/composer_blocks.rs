@@ -1,6 +1,6 @@
 use teams_core::{
-    Draft, DraftLine, LineKind, Mark, MarkKind, RULE_MARK, TABLE_MARK, Table, TypingStyle,
-    html_to_spans,
+    Cell, Draft, DraftLine, FormatState, LineKind, Mark, MarkKind, RULE_MARK, TABLE_MARK, Table,
+    TableEdit, TypingStyle, data_url_image, html_to_spans,
 };
 
 fn typed(draft: &mut Draft, text: &str) {
@@ -284,7 +284,22 @@ fn pasted_markdown_becomes_headings_lists_quotes_code_and_tables() {
             LineKind::Bullet(1),
             LineKind::Quote,
             LineKind::Code(Some("rust".into())),
-            LineKind::Table(table_of(&[&["A", "B"], &["1", "2"]])),
+            LineKind::Table(
+                Table::from_rich_rows(vec![
+                    vec![("A".into(), vec![]), ("B".into(), vec![])],
+                    vec![
+                        (
+                            "1".into(),
+                            vec![Mark {
+                                range: 0..1,
+                                kind: MarkKind::Bold,
+                            }]
+                        ),
+                        ("2".into(), vec![])
+                    ],
+                ])
+                .with_header_rows(1)
+            ),
         ]
     );
     let html = draft.trimmed().to_html();
@@ -294,7 +309,7 @@ fn pasted_markdown_becomes_headings_lists_quotes_code_and_tables() {
     assert!(html.contains("<blockquote>quoted</blockquote>"));
     assert!(html.contains("<pre class=\"language-rust skipProofing\" spellcheck=\"false\"><code>fn x() {}</code></pre>"));
     assert!(
-        html.ends_with("<td>1</td><td>2</td></tr></tbody></table></figure>"),
+        html.ends_with("<td><b>1</b></td><td>2</td></tr></tbody></table></figure>"),
         "{html}"
     );
 }
@@ -304,6 +319,163 @@ fn text_with_pipes_but_no_delimiter_row_stays_text() {
     assert!(!teams_core::has_markdown("a | b\nc | d"));
     assert!(teams_core::has_markdown("| a | b |\n| - | - |"));
     assert!(teams_core::has_markdown("## Heading"));
+}
+
+#[test]
+fn pasted_html_tables_keep_inline_formats_in_their_cells() {
+    let html = "<table><thead><tr><th>Check</th><th>Note</th></tr></thead><tbody><tr>\
+                <td>Agent</td><td>Run <code>AI__MCP</code> <strong>now</strong></td>\
+                </tr></tbody></table>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    let draft = pasted.draft();
+    let table = draft.table(0).unwrap();
+    let cell = teams_core::Cell::new(1, 1);
+    assert_eq!(table.cell(cell), Some("Run AI__MCP now"));
+    assert_eq!(
+        table.to_html(),
+        "<figure class=\"table\"><table class=\"copy-paste-table\"><thead>\
+         <tr><th>Check</th><th>Note</th></tr></thead><tbody>\
+         <tr><td>Agent</td><td>Run <code>AI__MCP</code> <b>now</b></td></tr>\
+         </tbody></table></figure>"
+    );
+}
+
+#[test]
+fn deleting_the_header_row_leaves_a_body_only_table() {
+    let html = "<table><tr><th>A</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table>";
+    let mut table = Draft::from_pasted_html(html)
+        .unwrap()
+        .draft()
+        .table(0)
+        .unwrap()
+        .clone();
+    assert!(table.has_header());
+    table.apply(
+        teams_core::TableEdit::DeleteRow,
+        teams_core::Cell::new(1, 0),
+    );
+    assert!(table.has_header());
+    table.apply(
+        teams_core::TableEdit::DeleteRow,
+        teams_core::Cell::new(0, 0),
+    );
+    assert!(!table.has_header());
+    assert!(!table.to_html().contains("<th>"));
+}
+
+#[test]
+fn pasted_html_images_get_their_place_in_the_draft() {
+    let html = "<p>see <img src=\"https://example.com/a.png\"> <b>here</b></p>\
+                <p><img src=\"data:image/png;base64,AAAA\"></p><p>end</p>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(pasted.images.len(), 2);
+    let mut draft = Draft::plain("xy");
+    let (cursor, images) = draft.insert_pasted(1..1, &pasted);
+    assert_eq!(draft.text(), "xsee  here\n\nendy");
+    assert_eq!(cursor, draft.text().len() - 1);
+    assert_eq!(
+        images,
+        [
+            (5, "https://example.com/a.png".to_owned()),
+            (11, "data:image/png;base64,AAAA".to_owned()),
+        ]
+    );
+    assert_eq!(draft.marks()[0].range, 6..10);
+}
+
+#[test]
+fn pasted_html_with_only_an_image_is_still_a_rich_paste() {
+    let pasted = Draft::from_pasted_html("<img src=\"https://example.com/a.png\">").unwrap();
+    assert_eq!(pasted.images, ["https://example.com/a.png"]);
+}
+
+#[test]
+fn a_paste_leaves_the_draft_text_around_it_alone() {
+    let mut draft = Draft::plain("a \u{FFF8} b ");
+    let end = draft.text().len();
+    let pasted =
+        Draft::from_pasted_html("<p>&#65528;one <img src=\"https://example.com/1.png\"> two</p>")
+            .unwrap();
+    let (_, images) = draft.insert_pasted(end..end, &pasted);
+    assert_eq!(draft.text(), "a \u{FFF8} b one  two");
+    assert_eq!(
+        images,
+        [(
+            "a \u{FFF8} b one ".len(),
+            "https://example.com/1.png".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn pasted_images_that_cannot_be_sent_are_left_out() {
+    let html = "<p><img src=\"/static/icon.png\"><img src=\"blob:https://x/1\">\
+                <img src=\"data:image/svg+xml;base64,AAAA\">\
+                <img src=\"DATA:IMAGE/PNG;BASE64,AAAA\"></p>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(pasted.images, ["DATA:IMAGE/PNG;BASE64,AAAA"]);
+}
+
+#[test]
+fn a_data_url_image_decodes_in_any_valid_form() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let bytes = data_url_image(&format!("data:image/png;base64,{png}")).unwrap();
+    for src in [
+        format!("data:image/png;base64,{}\r\n{}", &png[..40], &png[40..]),
+        format!("data:image/png;charset=utf-8;base64,{png}"),
+        format!("DATA:IMAGE/PNG;BASE64,{png}"),
+        format!("data:image/png;base64,{}", png.trim_end_matches('=')),
+    ] {
+        assert_eq!(data_url_image(&src).as_ref(), Some(&bytes), "{src}");
+    }
+    assert!(data_url_image(&format!("data:text/plain;base64,{png}")).is_none());
+    assert!(data_url_image("data:image/png,raw").is_none());
+}
+
+#[test]
+fn pasted_html_keeps_a_link_the_plain_text_lacks() {
+    let url = "https://dev.azure.com/org/project/_git/repo/pullrequest/2469";
+    let html = format!("<a href=\"{url}\">Pull Request 2469</a><span>: Fix regex</span>");
+    let pasted = Draft::from_pasted_html(&html).unwrap();
+    let draft = pasted.draft();
+    assert_eq!(draft.text(), "Pull Request 2469: Fix regex");
+    assert_eq!(
+        draft.marks(),
+        [Mark {
+            range: 0..17,
+            kind: MarkKind::Link(url.to_owned())
+        }]
+    );
+}
+
+#[test]
+fn pasted_html_keeps_every_empty_paragraph() {
+    let html = "<ul><li>a</li></ul><p>&nbsp;</p><p>&nbsp;</p><p>b</p>\
+                <p>&nbsp;</p><p>&nbsp;</p><p>&nbsp;</p><p>c</p>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    let draft = pasted.draft();
+    assert_eq!(draft.text(), "• a\n\n\nb\n\n\n\nc");
+}
+
+#[test]
+fn cell_formats_follow_typing_and_column_edits() {
+    let mut table = table_of(&[&["ab", "x"]]);
+    let cell = teams_core::Cell::new(0, 0);
+    let mut draft = table.cell_draft(cell);
+    draft.toggle(0..2, MarkKind::Bold);
+    table.set_cell_draft(cell, &draft);
+    table.set_cell(cell, "zab");
+    table.apply(teams_core::TableEdit::InsertColumnLeft, cell);
+    assert_eq!(
+        table.cell_marks(teams_core::Cell::new(0, 1)),
+        [Mark {
+            range: 1..3,
+            kind: MarkKind::Bold
+        }]
+    );
+    assert!(table.cell_marks(teams_core::Cell::new(0, 0)).is_empty());
+    table.set_cell(teams_core::Cell::new(0, 1), "z");
+    assert_eq!(table, table_of(&[&["", "z", "x"]]));
 }
 
 #[test]
@@ -536,4 +708,891 @@ fn code_blocks_send_the_teams_pre_code_shape_and_read_back_line_breaks() {
     let back = Draft::from_spans(&html_to_spans(&html));
     assert_eq!(back.lines(), [LineKind::Code(None), LineKind::Code(None)]);
     assert_eq!(back.text(), "\u{FFF9}a < b\n  c");
+}
+
+#[test]
+fn a_paste_that_ends_in_a_table_leaves_the_caret_below_it() {
+    let html =
+        "<p>Results</p><table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>";
+    let lines = Draft::from_pasted_html(html)
+        .unwrap()
+        .draft()
+        .slice(0..usize::MAX);
+
+    let mut at_end = Draft::plain("Hi ");
+    let cursor = at_end.paste_lines(3..3, &lines);
+    assert_eq!(at_end.table_at(cursor), None);
+    assert_eq!(at_end.line_at(cursor), at_end.lines().len() - 1);
+
+    let mut in_text = Draft::plain("Hi there");
+    let cursor = in_text.paste_lines(3..3, &lines);
+    assert_eq!(in_text.table_at(cursor), None);
+    let tail = in_text.line_ranges()[in_text.line_at(cursor)].clone();
+    assert_eq!(&in_text.text()[tail], "there");
+}
+
+#[test]
+fn a_google_docs_paste_is_not_all_bold() {
+    let html = "<meta charset=\"utf-8\"><b style=\"font-weight:normal;\" id=\"docs-internal-guid-1234\"><p dir=\"ltr\"><span style=\"font-size:11pt;font-weight:400;\">Plain words and </span><a href=\"https://example.com\"><span style=\"font-size:11pt;font-weight:400;\">a link</span></a></p></b>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(
+        pasted.draft().to_html(),
+        "Plain words and <a href=\"https://example.com\">a link</a>"
+    );
+}
+
+#[test]
+fn a_br_filled_paragraph_pastes_as_one_empty_line() {
+    for html in [
+        "<p><b>a</b></p><p><br></p><p>b</p>",
+        "<div><b>a</b></div><div><br></div><div>b</div>",
+    ] {
+        let pasted = Draft::from_pasted_html(html).unwrap();
+        assert_eq!(pasted.draft().text(), "a\n\nb", "{html}");
+    }
+}
+
+#[test]
+fn a_trailing_br_in_a_paragraph_adds_no_empty_line() {
+    let pasted = Draft::from_pasted_html("<p><b>a</b><br></p><p>b</p>").unwrap();
+    assert_eq!(pasted.draft().text(), "a\nb");
+}
+
+#[test]
+fn a_br_after_a_quote_code_block_or_table_is_an_empty_line() {
+    let table = "<table><tr><td>t</td></tr></table>";
+    for (block, first) in [
+        ("<blockquote><b>q</b></blockquote>", "q"),
+        ("<pre><code>c</code></pre>", "\u{fff9}c"),
+        (table, "\u{fffb}"),
+    ] {
+        let spaced = Draft::from_pasted_html(&format!("{block}<br>b"))
+            .unwrap()
+            .draft()
+            .clone();
+        assert_eq!(spaced.text(), format!("{first}\n\nb"), "{block}");
+        let next = Draft::from_pasted_html(&format!("{block}<p>b</p>"))
+            .unwrap()
+            .draft()
+            .clone();
+        assert_eq!(next.text(), format!("{first}\nb"), "{block}");
+    }
+}
+
+#[test]
+fn pasted_paragraph_and_link_styles_end_with_their_elements() {
+    let draft = pasted(
+        "<p style='font-weight:Bold !IMPORTANT;margin-bottom:12px !Important'>\
+        title<br></p><p><a href='https://example.com' style='font-style:Italic;\
+        text-decoration:Underline!important'>link</a> plain</p>",
+    );
+    assert_eq!(draft.text(), "title\n\nlink plain");
+    assert_eq!(
+        draft.to_html(),
+        "<b>title</b><br><br><a href=\"https://example.com\"><i><u>link</u></i></a> plain"
+    );
+}
+
+#[test]
+fn browser_paste_keeps_blank_lines_without_copying_the_page_theme() {
+    let draft = pasted(
+        "<p style='font-style:italic;color:#123;background:#fff'>a<br><br></p>\
+        <p><a href='https://example.com' style='color:#00f;text-decoration:underline'>b</a></p>",
+    );
+    assert_eq!(
+        draft.to_html(),
+        "<i>a</i><br><br><a href=\"https://example.com\"><u>b</u></a>"
+    );
+}
+
+#[test]
+fn word_paragraphs_in_cells_and_native_items_keep_their_markers() {
+    let item = "<p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>· </span>A</p>";
+    let draft = pasted(&format!(
+        "<table><tr><td>{item}</td></tr></table><ul><li>{item}</li></ul>"
+    ));
+    assert_eq!(draft.plain_text(), "· A\n· A");
+    assert!(draft.to_html().ends_with("<ul><li>· A</li></ul>"));
+}
+
+#[test]
+fn word_list_paragraphs_paste_as_nested_lists_without_marker_text() {
+    let draft = pasted(
+        "<p class=MsoListParagraphCxSpFirst style='mso-list:l0 level1 lfo1;margin-bottom:8pt'>\
+        <!--[if !supportLists]--><span><span style='mso-list:Ignore'>3.<span>&nbsp; </span></span></span>\
+        <!--[endif]--><b>Parent</b></p>\n\
+        <p style='mso-list:l0 level2 lfo1;margin-left:80px'>\
+        <span style='font-family:Symbol;mso-list:Ignore'>&middot;&nbsp;</span>Child<br>Detail</p>\
+        <p class=MsoListParagraphCxSpLast style='mso-list:l0 level1 lfo1'>\
+        <span style='mso-list:Ignore'>4.&nbsp;</span>Next</p><p>End</p>",
+    );
+    assert_eq!(draft.text(), "3. Parent\n◦ Child\nDetail\n4. Next\nEnd");
+    assert_eq!(
+        draft.to_html(),
+        "<ol start=\"3\"><li><b>Parent</b><ul><li>Child<br>Detail</li></ul></li><li>Next</li></ol>End"
+    );
+}
+
+#[test]
+fn word_list_class_with_a_marker_does_not_capture_ordinary_paragraphs() {
+    let draft = pasted(
+        "<p class=MsoListParagraph><span style='mso-list:Ignore'>•&nbsp;</span>One</p>\
+        <p class=MsoListParagraphCxSpLast><span style='mso-list:Ignore'>•&nbsp;</span>Two</p>\
+        <p style='mso-list:none'>1. Text</p><p>• Text</p>",
+    );
+    assert_eq!(
+        draft.to_html(),
+        "<ul><li>One</li><li>Two</li></ul>1. Text<br>• Text"
+    );
+}
+
+#[test]
+fn styled_spans_keep_their_formats_like_in_teams() {
+    let html = "<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><span style=\"font-weight:700\">bold</span> <span style=\"font-style:italic\">it</span> <span style=\"text-decoration:underline\">u</span> <span style=\"text-decoration:line-through\">s</span> <span style=\"font-weight:400\">plain</span></b>";
+    let draft = Draft::from_pasted_html(html).unwrap().draft().clone();
+    assert_eq!(
+        draft.to_html(),
+        "<b>bold</b> <i>it</i> <u>u</u> <s>s</s> plain"
+    );
+}
+
+#[test]
+fn every_pasted_header_row_stays_a_header_row() {
+    let html = "<table><thead><tr><th>A</th></tr><tr><th>B</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>";
+    let draft = Draft::from_pasted_html(html).unwrap().draft().clone();
+    assert_eq!(draft.table(0).unwrap().header_rows(), 2);
+}
+
+#[test]
+fn a_row_inserted_above_the_header_row_is_a_header_row() {
+    let html = "<table><thead><tr><th>Check</th></tr></thead><tbody><tr><td>Sync</td></tr></tbody></table>";
+    let mut table = Draft::from_pasted_html(html)
+        .unwrap()
+        .draft()
+        .table(0)
+        .unwrap()
+        .clone();
+    table.apply(TableEdit::InsertRowAbove, teams_core::Cell::new(0, 0));
+    assert_eq!(table.header_rows(), 2);
+    assert!(
+        table
+            .to_html()
+            .contains("<th>Check</th></tr></thead><tbody><tr><td>Sync</td>")
+    );
+    table.apply(TableEdit::InsertRowBelow, teams_core::Cell::new(1, 0));
+    assert_eq!(table.header_rows(), 2);
+    table.apply(TableEdit::DeleteRow, teams_core::Cell::new(0, 0));
+    assert_eq!(table.header_rows(), 1);
+}
+
+#[test]
+fn a_plain_table_saves_like_older_builds_read_it() {
+    let table = table_of(&[&["a", "b"]]);
+    assert_eq!(
+        serde_json::to_string(&table).unwrap(),
+        r#"{"rows":[["a","b"]]}"#
+    );
+    let old: Table = serde_json::from_str(r#"{"rows":[["a","b"]]}"#).unwrap();
+    assert_eq!(old, table);
+}
+
+#[test]
+fn a_table_pasted_at_the_start_of_a_heading_leaves_the_heading_below_it() {
+    let mut draft = Draft::from_markdown("# Title");
+    let pasted = Draft::from_pasted_html("<table><tr><td>A</td></tr></table>").unwrap();
+    draft.paste_lines(0..0, &pasted.draft().slice(0..usize::MAX));
+    assert_eq!(draft.lines().last(), Some(&LineKind::Heading(1)));
+    assert!(draft.text().ends_with("Title"));
+}
+
+#[test]
+fn the_caret_after_a_pasted_table_stays_off_the_next_table() {
+    let mut draft = Draft::from_markdown("hi\n| Old |\n|---|\n| 1 |");
+    let pasted = Draft::from_markdown("| New |\n|---|\n| 2 |");
+    let cursor = draft.paste_lines(2..2, &pasted.slice(0..usize::MAX));
+    assert_eq!(draft.table_at(cursor), None, "{:?}", draft.text());
+}
+
+#[test]
+fn the_caret_after_a_pasted_table_stays_out_of_the_next_bullet() {
+    let mut draft = Draft::from_markdown("hi\n- item");
+    let pasted = Draft::from_markdown("| A |\n|---|\n| 1 |");
+    let cursor = draft.paste_lines(2..2, &pasted.slice(0..usize::MAX));
+    let line = draft.line_at(cursor);
+    assert!(
+        cursor >= draft.content_range(line).start,
+        "{cursor} in {:?}",
+        draft.text()
+    );
+    assert!(draft.lines().contains(&LineKind::Bullet(0)));
+}
+
+#[test]
+fn a_table_of_header_rows_only_sends_no_empty_body() {
+    let mut table =
+        Table::from_rows(vec![vec!["H".into()], vec!["body".into()]]).with_header_rows(1);
+    table.apply(TableEdit::DeleteRow, Cell::new(1, 0));
+    let html = table.to_html();
+    assert!(html.contains("<thead>"), "{html}");
+    assert!(!html.contains("<tbody>"), "{html}");
+}
+
+#[test]
+fn an_empty_google_docs_line_pastes_as_one_blank_line() {
+    let html = "<b style=\"font-weight:normal;\" id=\"docs-internal-guid-1\"><p><span style=\"font-weight:700\">a</span></p><br /><p><span>b</span></p></b>";
+    let pasted = Draft::from_pasted_html(html).unwrap();
+    assert_eq!(pasted.draft().text(), "a\n\nb");
+    let html = "<blockquote>q</blockquote><br><p>b</p>";
+    assert_eq!(
+        Draft::from_pasted_html(html).unwrap().draft().text(),
+        "q\n\nb"
+    );
+    let html = "<p><b>x</b><br><p>b</p></p>";
+    assert_eq!(
+        Draft::from_pasted_html(html).unwrap().draft().text(),
+        "x\nb"
+    );
+}
+
+#[test]
+fn pasted_pictures_that_cannot_be_fetched_take_no_attachment_slot() {
+    let html = format!(
+        r#"<p><img src="data:image/png,raw"><img src="https://"><img src="data:text/html;base64,PGI+"><img src=" https://example.com/a.png "><img src="data:image/png;base64,{}"></p>"#,
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    );
+    let pasted = Draft::from_pasted_html(&html).unwrap();
+    assert_eq!(pasted.images.len(), 2, "{:?}", pasted.images);
+    assert_eq!(pasted.images[0], "https://example.com/a.png");
+}
+
+fn pasted(html: &str) -> Draft {
+    Draft::from_pasted_html(html)
+        .unwrap_or_else(|| panic!("no rich paste for {html}"))
+        .draft()
+        .clone()
+}
+
+fn draft_line(kind: LineKind, content: &str) -> DraftLine {
+    DraftLine {
+        kind,
+        number: None,
+        content: content.into(),
+        marks: Vec::new(),
+    }
+}
+
+fn assert_round_trip(draft: &Draft) {
+    let html = draft.to_html();
+    for (source, back) in [
+        ("message", Draft::from_spans(&html_to_spans(&html))),
+        ("paste", pasted(&html)),
+    ] {
+        assert_eq!(
+            (back.text(), back.lines()),
+            (draft.text(), draft.lines()),
+            "{source}: {html}"
+        );
+    }
+}
+
+const NUMBERED_CONTINUATION: LineKind = LineKind::ListContinuation {
+    ordered: true,
+    depth: 0,
+    quoted: false,
+};
+const BULLET_CONTINUATION: LineKind = LineKind::ListContinuation {
+    ordered: false,
+    depth: 0,
+    quoted: false,
+};
+
+fn quoted_bullet(depth: u8) -> LineKind {
+    LineKind::QuotedList {
+        ordered: false,
+        depth,
+    }
+}
+
+#[test]
+fn a_br_inside_a_pasted_numbered_item_stays_in_that_item() {
+    let html = "<ol><li><b><a href=\"https://example.com/a\">Step one</a>: Check</b><br>Alpha</li>\
+                <li><b><a href=\"https://example.com/b\">Step two</a>: Check</b><br>Beta</li></ol>";
+    let draft = pasted(html);
+    assert_eq!(
+        draft.text(),
+        "1. Step one: Check\nAlpha\n2. Step two: Check\nBeta"
+    );
+    assert_eq!(
+        draft.lines(),
+        [
+            LineKind::Numbered(0),
+            NUMBERED_CONTINUATION,
+            LineKind::Numbered(0),
+            NUMBERED_CONTINUATION
+        ]
+    );
+    let sent = draft.to_html();
+    assert_eq!(sent.matches("<ol>").count(), 1, "{sent}");
+    assert!(sent.contains("</b><br>Alpha</li><li>"), "{sent}");
+    assert!(sent.ends_with("</b><br>Beta</li></ol>"), "{sent}");
+    assert_round_trip(&draft);
+}
+
+#[test]
+fn a_pasted_quote_keeps_its_spaced_intro_and_nested_list_inside() {
+    let html = "<blockquote><p style=\"margin: 0px 0px 16px\">Intro</p>\
+                <ul><li>Alpha<ul><li>Beta</li></ul></li></ul></blockquote>";
+    let draft = pasted(html);
+    assert_eq!(draft.text(), "Intro\n\n• Alpha\n◦ Beta");
+    assert_eq!(
+        draft.lines(),
+        [
+            LineKind::Quote,
+            LineKind::Quote,
+            quoted_bullet(0),
+            quoted_bullet(1)
+        ]
+    );
+    assert_eq!(
+        draft.to_html(),
+        "<blockquote>Intro<p>&nbsp;</p><ul><li>Alpha<ul><li>Beta</li></ul></li></ul></blockquote>"
+    );
+    assert_round_trip(&draft);
+}
+
+#[test]
+fn a_quote_that_starts_with_a_list_has_no_empty_line_before_it() {
+    let draft = pasted("<blockquote><ul><li><b>a</b></li></ul></blockquote><p>b</p>");
+    assert_eq!(draft.text(), "• a\nb");
+    assert_eq!(draft.lines(), [quoted_bullet(0), LineKind::Text]);
+    assert_eq!(
+        draft.to_html(),
+        "<blockquote><ul><li><b>a</b></li></ul></blockquote>b"
+    );
+}
+
+#[test]
+fn spaced_paragraphs_keep_a_blank_line_up_to_the_next_block() {
+    let html = "<p style=\"margin: 0px 0px 16px\"><b>a</b></p><p style=\"margin: 0px 0px 16px\">b</p>\
+                <ol><li>one</li></ol>";
+    let draft = pasted(html);
+    assert_eq!(draft.text(), "a\n\nb\n\n1. one");
+    assert_eq!(
+        draft.to_html(),
+        "<b>a</b><br><br>b<p>&nbsp;</p><ol><li>one</li></ol>"
+    );
+    assert_round_trip(&draft);
+}
+
+#[test]
+fn only_a_bottom_margin_of_a_paragraph_followed_by_content_adds_a_blank_line() {
+    for (source, html, text) in [
+        (
+            "google docs zero margin",
+            "<p style=\"margin-top:0pt;margin-bottom:0pt\"><b>a</b></p><p style=\"margin-top:0pt;margin-bottom:0pt\">b</p>",
+            "a\nb",
+        ),
+        ("plain teams paragraphs", "<p><b>a</b></p><p>b</p>", "a\nb"),
+        (
+            "sub-threshold margin",
+            "<p style=\"margin-bottom:4px\"><b>a</b></p><p>b</p>",
+            "a\nb",
+        ),
+        (
+            "word 8pt margin",
+            "<p class=\"MsoNormal\" style=\"margin-bottom:8pt\"><b>a</b></p>\n<p class=\"MsoNormal\" style=\"margin-bottom:10pt\">b</p>",
+            "a\n\nb",
+        ),
+        (
+            "em with !important",
+            "<p style=\"margin-bottom: 1em !important\"><b>a</b></p><p>b</p>",
+            "a\n\nb",
+        ),
+        (
+            "margin-block shorthand",
+            "<p style=\"margin: 0px; margin-block: 0px 16px\"><b>a</b></p><p>b</p>",
+            "a\n\nb",
+        ),
+        (
+            "later zero override",
+            "<p style=\"margin: 0px 0px 16px; margin-bottom: 0\"><b>a</b></p><p>b</p>",
+            "a\nb",
+        ),
+        (
+            "later auto override",
+            "<p style=\"margin: 0px 0px 16px; margin-bottom: auto\"><b>a</b></p><p>b</p>",
+            "a\nb",
+        ),
+        (
+            "later unknown unit override",
+            "<p style=\"margin: 0px 0px 16px; margin-bottom: 0cm\"><b>a</b></p><p>b</p>",
+            "a\nb",
+        ),
+        (
+            "multibyte utf-8 style value",
+            "<p class=\"MsoNormal\" style=\"margin-bottom: 微软雅黑; font-family: 微软雅黑\"><span style='font-family:\"ＭＳ 明朝\"'><b>テキスト</b></span></p><div style=\"font-family: 游ゴシック\">文字</div>",
+            "テキスト\n文字",
+        ),
+        (
+            "followed by empty nbsp paragraph",
+            "<p style=\"margin-bottom:16px\"><b>a</b></p><p>&nbsp;</p><p>b</p>",
+            "a\n\nb",
+        ),
+        (
+            "followed by empty br paragraph",
+            "<p style=\"margin-bottom:16px\"><b>a</b></p><p><br></p><p>b</p>",
+            "a\n\nb",
+        ),
+        (
+            "followed by br",
+            "<p style=\"margin-bottom:16px\"><b>a</b></p><br><p>b</p>",
+            "a\n\nb",
+        ),
+        (
+            "trailing spaced paragraph",
+            "<p style=\"margin: 0px; margin-block: 0px 16px\"><b>a</b></p>",
+            "a",
+        ),
+        (
+            "sole paragraph inside blockquote",
+            "<blockquote><p style=\"margin-bottom:16px\"><b>q</b></p></blockquote><p>b</p>",
+            "q\nb",
+        ),
+        (
+            "list item margin",
+            "<ul><li style=\"margin: 4px 0px\"><b>a</b></li><li style=\"margin: 4px 0px\">b</li></ul>",
+            "• a\n• b",
+        ),
+    ] {
+        assert_eq!(pasted(html).text(), text, "{source}: {html}");
+    }
+}
+
+#[test]
+fn received_paragraph_margins_add_no_blank_line() {
+    let html = "<p style=\"margin: 0px 0px 16px\">a</p><p>b</p>";
+    assert_eq!(Draft::from_spans(&html_to_spans(html)).text(), "a\nb");
+}
+
+#[test]
+fn blank_lines_next_to_blocks_are_sent_as_empty_paragraphs() {
+    let between = Draft::from_lines(&[
+        draft_line(LineKind::Bullet(0), "a"),
+        draft_line(LineKind::Text, ""),
+        draft_line(LineKind::Numbered(0), "b"),
+    ]);
+    assert_eq!(
+        between.to_html(),
+        "<ul><li>a</li></ul><p>&nbsp;</p><ol><li>b</li></ol>"
+    );
+    assert_round_trip(&between);
+
+    let after = Draft::from_lines(&[
+        draft_line(LineKind::Quote, "q"),
+        draft_line(LineKind::Text, ""),
+        draft_line(LineKind::Text, "x"),
+        draft_line(LineKind::Text, ""),
+        draft_line(LineKind::Bullet(0), "y"),
+    ]);
+    assert_eq!(
+        after.to_html(),
+        "<blockquote>q</blockquote><p>&nbsp;</p>x<p>&nbsp;</p><ul><li>y</li></ul>"
+    );
+    assert_round_trip(&after);
+
+    let inline = Draft::from_lines(&[
+        draft_line(LineKind::Text, "a"),
+        draft_line(LineKind::Text, ""),
+        draft_line(LineKind::Text, "b"),
+    ]);
+    assert_eq!(inline.to_html(), "a<br><br>b");
+}
+
+#[test]
+fn shift_enter_in_an_item_breaks_inside_it_and_enter_starts_the_next_item() {
+    let mut draft = typed_draft("1. one");
+    let end = draft.text().len();
+    let cursor = enter(&mut draft, end, true).unwrap();
+    assert_eq!(draft.text(), "1. one\n");
+    assert_eq!(cursor, draft.text().len());
+    typed(&mut draft, "more");
+    assert_eq!(
+        draft.lines(),
+        [LineKind::Numbered(0), NUMBERED_CONTINUATION]
+    );
+    assert_eq!(draft.to_html(), "<ol><li>one<br>more</li></ol>");
+
+    let end = draft.text().len();
+    let cursor = enter(&mut draft, end, true).unwrap();
+    assert_eq!(draft.lines()[2], NUMBERED_CONTINUATION);
+    enter(&mut draft, cursor, false).unwrap();
+    assert_eq!(
+        draft.text(),
+        "1. one\nmore\n",
+        "Enter on an empty continuation leaves"
+    );
+    assert_eq!(draft.lines()[2], LineKind::Text);
+
+    let mut next = Draft::from_lines(&[
+        draft_line(LineKind::Numbered(0), "one"),
+        draft_line(NUMBERED_CONTINUATION, "more"),
+        draft_line(LineKind::Numbered(0), "two"),
+    ]);
+    assert_eq!(next.text(), "1. one\nmore\n2. two");
+    let end_of_more = next.line_ranges()[1].end;
+    let cursor = enter(&mut next, end_of_more, false).unwrap();
+    assert_eq!(next.text(), "1. one\nmore\n2. \n3. two");
+    assert_eq!(cursor, next.line_ranges()[2].end);
+}
+
+#[test]
+fn backspace_joins_a_continuation_and_lifts_a_quoted_item_into_the_quote() {
+    let mut joined = Draft::from_lines(&[
+        draft_line(LineKind::Bullet(0), "a"),
+        draft_line(BULLET_CONTINUATION, "b"),
+    ]);
+    let start = joined.line_ranges()[1].start;
+    assert_eq!(joined.backspace_at_start(start), Some(start - 1));
+    assert_eq!(
+        (joined.text(), joined.lines()),
+        ("• ab", &[LineKind::Bullet(0)][..])
+    );
+
+    let mut lifted = Draft::from_lines(&[
+        draft_line(LineKind::Quote, "q"),
+        draft_line(quoted_bullet(0), "a"),
+    ]);
+    let after_marker = lifted.content_range(1).start;
+    lifted.backspace_at_start(after_marker).unwrap();
+    assert_eq!(lifted.text(), "q\na");
+    assert_eq!(lifted.lines(), [LineKind::Quote, LineKind::Quote]);
+    assert_eq!(lifted.to_html(), "<blockquote>q<br>a</blockquote>");
+
+    let mut orphaned = Draft::from_lines(&[
+        draft_line(LineKind::Text, "p"),
+        draft_line(LineKind::Bullet(0), "a"),
+        draft_line(BULLET_CONTINUATION, "b"),
+    ]);
+    let start = orphaned.line_ranges()[1].start;
+    orphaned.backspace_at_start(start).unwrap();
+    assert_eq!(orphaned.text(), "pa\nb");
+    assert_eq!(orphaned.lines(), [LineKind::Text, LineKind::Text]);
+}
+
+#[test]
+fn enter_in_a_quoted_list_continues_it_and_an_empty_item_returns_to_the_quote() {
+    let mut draft = Draft::from_lines(&[draft_line(quoted_bullet(0), "a")]);
+    let end = draft.text().len();
+    let cursor = enter(&mut draft, end, false).unwrap();
+    assert_eq!(draft.text(), "• a\n• ");
+    assert_eq!(draft.lines(), [quoted_bullet(0), quoted_bullet(0)]);
+    enter(&mut draft, cursor, false).unwrap();
+    assert_eq!(draft.lines(), [quoted_bullet(0), LineKind::Quote]);
+
+    let mut ending = Draft::from_lines(&[draft_line(quoted_bullet(0), "a")]);
+    let end = ending.text().len();
+    assert_eq!(ending.leave_quote_at_end(end), Some(end + 1));
+    assert_eq!(ending.lines(), [quoted_bullet(0), LineKind::Text]);
+}
+
+#[test]
+fn quoted_numbers_count_inside_the_quote_and_skip_continuations() {
+    let numbered = LineKind::QuotedList {
+        ordered: true,
+        depth: 0,
+    };
+    let draft = Draft::from_lines(&[
+        draft_line(LineKind::Numbered(0), "out"),
+        draft_line(numbered.clone(), "a"),
+        draft_line(
+            LineKind::ListContinuation {
+                ordered: true,
+                depth: 0,
+                quoted: true,
+            },
+            "more",
+        ),
+        draft_line(numbered.clone(), "b"),
+    ]);
+    assert_eq!(draft.text(), "1. out\n1. a\nmore\n2. b");
+    assert_eq!(
+        draft.to_html(),
+        "<ol><li>out</li></ol><blockquote><ol><li>a<br>more</li><li>b</li></ol></blockquote>"
+    );
+    assert_round_trip(&draft);
+}
+
+#[test]
+fn tab_moves_an_item_with_its_continuation_and_shift_tab_lifts_a_quoted_item_to_the_quote() {
+    let mut draft = Draft::from_lines(&[
+        draft_line(LineKind::Bullet(0), "a"),
+        draft_line(LineKind::Bullet(0), "b"),
+        draft_line(BULLET_CONTINUATION, "c"),
+    ]);
+    let b = draft.content_range(1).start;
+    assert!(draft.indent(b..b, false));
+    assert_eq!(
+        draft.lines(),
+        [
+            LineKind::Bullet(0),
+            LineKind::Bullet(1),
+            LineKind::ListContinuation {
+                ordered: false,
+                depth: 1,
+                quoted: false
+            }
+        ]
+    );
+    assert_eq!(
+        draft.to_html(),
+        "<ul><li>a<ul><li>b<br>c</li></ul></li></ul>"
+    );
+    let c = draft.line_ranges()[2].end;
+    assert!(draft.can_outdent(c..c));
+    assert!(draft.indent(c..c, true));
+    assert_eq!(draft.lines()[1], LineKind::Bullet(0));
+    assert_eq!(draft.lines()[2], BULLET_CONTINUATION);
+
+    let mut quoted = Draft::from_lines(&[draft_line(quoted_bullet(0), "a")]);
+    assert!(quoted.indent(0..0, false));
+    assert_eq!(quoted.lines(), [quoted_bullet(1)]);
+    assert!(quoted.indent(0..0, true));
+    assert!(quoted.indent(0..0, true));
+    assert_eq!(
+        (quoted.text(), quoted.lines()),
+        ("a", &[LineKind::Quote][..])
+    );
+}
+
+#[test]
+fn quote_and_list_buttons_combine_on_the_same_lines() {
+    let mut draft = Draft::from_lines(&[
+        draft_line(LineKind::Numbered(0), "a"),
+        draft_line(NUMBERED_CONTINUATION, "b"),
+    ]);
+    let all = 0..draft.text().len();
+    draft.toggle_lines(all.clone(), LineKind::Quote);
+    let quoted_numbered = LineKind::QuotedList {
+        ordered: true,
+        depth: 0,
+    };
+    let quoted_continuation = LineKind::ListContinuation {
+        ordered: true,
+        depth: 0,
+        quoted: true,
+    };
+    assert_eq!(
+        draft.lines(),
+        [quoted_numbered.clone(), quoted_continuation.clone()]
+    );
+    let all = 0..draft.text().len();
+    assert_eq!(
+        draft.line_state(all.clone(), &LineKind::Quote),
+        FormatState::On
+    );
+    assert_eq!(
+        draft.line_state(all.clone(), &LineKind::Numbered(0)),
+        FormatState::On
+    );
+    assert_eq!(
+        draft.line_state(all.clone(), &LineKind::Bullet(0)),
+        FormatState::Off
+    );
+
+    draft.toggle_lines(all.clone(), LineKind::Bullet(0));
+    assert_eq!(
+        draft.lines(),
+        [
+            quoted_bullet(0),
+            LineKind::ListContinuation {
+                ordered: false,
+                depth: 0,
+                quoted: true
+            }
+        ]
+    );
+    let all = 0..draft.text().len();
+    draft.toggle_lines(all.clone(), LineKind::Bullet(0));
+    assert_eq!(draft.lines(), [LineKind::Quote, LineKind::Quote]);
+    assert_eq!(draft.text(), "a\nb");
+    let all = 0..draft.text().len();
+    draft.toggle_lines(all.clone(), LineKind::Numbered(0));
+    assert_eq!(draft.lines(), [quoted_numbered.clone(), quoted_numbered]);
+    let all = 0..draft.text().len();
+    draft.toggle_lines(all, LineKind::Quote);
+    assert_eq!(
+        draft.lines(),
+        [LineKind::Numbered(0), LineKind::Numbered(0)]
+    );
+    assert_eq!(draft.text(), "1. a\n2. b");
+
+    let mut one_line = Draft::from_lines(&[
+        draft_line(LineKind::Bullet(0), "a"),
+        draft_line(BULLET_CONTINUATION, "b"),
+    ]);
+    let b = one_line.line_ranges()[1].end;
+    one_line.toggle_lines(b..b, LineKind::Numbered(0));
+    assert_eq!(
+        one_line.lines(),
+        [LineKind::Numbered(0), NUMBERED_CONTINUATION],
+        "a list button acts on the whole item"
+    );
+}
+
+#[test]
+fn drafts_saved_before_quoted_lists_still_load() {
+    let saved = r#"[{"kind":{"Bullet":1},"number":null,"content":"a","marks":[]},{"kind":"Quote","number":null,"content":"q","marks":[]},{"kind":{"Numbered":0},"number":3,"content":"n","marks":[]}]"#;
+    let lines: Vec<DraftLine> = serde_json::from_str(saved).unwrap();
+    assert_eq!(
+        lines
+            .iter()
+            .map(|line| line.kind.clone())
+            .collect::<Vec<_>>(),
+        [LineKind::Bullet(1), LineKind::Quote, LineKind::Numbered(0)]
+    );
+    assert_eq!(serde_json::to_string(&lines).unwrap(), saved);
+    let current = vec![
+        draft_line(quoted_bullet(1), "a"),
+        draft_line(NUMBERED_CONTINUATION, "b"),
+    ];
+    let json = serde_json::to_string(&current).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<DraftLine>>(&json).unwrap(),
+        current
+    );
+}
+
+#[test]
+fn structured_paste_keeps_paragraph_gaps_numbered_continuations_and_quoted_lists() {
+    let html = concat!(
+        "<p style=\"margin: 0px 0px 16px; margin-block: 0px 16px;\">Intro with <code>tag</code>.</p>",
+        "<ol style=\"padding-inline-start: 28px;\">",
+        "<li style=\"margin: 4px 0px;\"><strong><a href=\"https://example.com/1\">Item 1</a> summary</strong><br>First detail line.</li>",
+        "<li style=\"margin: 4px 0px;\"><strong><a href=\"https://example.com/2\">Item 2</a> summary</strong><br>Second detail line.</li>",
+        "</ol>",
+        "<p style=\"margin: 0px 0px 16px; margin-block: 0px 16px;\">First follow-up paragraph.</p>",
+        "<p style=\"margin: 0px 0px 16px; margin-block: 0px 16px;\">Second follow-up paragraph.</p>",
+        "<p style=\"margin: 0px 0px 16px; margin-block: 0px 16px;\"><strong>Draft A:</strong></p>",
+        "<blockquote style=\"margin: 0px;\">",
+        "<p style=\"margin: 0px 0px 16px\">Quote intro A.</p>",
+        "<ul style=\"padding-inline-start: 24px\">",
+        "<li><strong>Point:</strong> details<ul><li>Sub A</li><li>Sub B</li></ul></li>",
+        "<li><strong>End:</strong> summary</li>",
+        "</ul>",
+        "</blockquote>",
+        "<p style=\"margin: 0px 0px 16px; margin-block: 0px 16px;\"><strong>Draft B:</strong></p>",
+        "<blockquote style=\"margin: 0px;\">",
+        "<p style=\"margin: 0px 0px 16px\">Quote intro B.</p>",
+        "<ul style=\"padding-inline-start: 24px\"><li>Only item</li></ul>",
+        "</blockquote>",
+        "<p style=\"margin: 0px; margin-block: 0px 16px;\">Closing line.</p>",
+    );
+    let draft = pasted(html);
+    assert_eq!(
+        draft.text(),
+        concat!(
+            "Intro with tag.\n\n",
+            "1. Item 1 summary\n",
+            "First detail line.\n",
+            "2. Item 2 summary\n",
+            "Second detail line.\n",
+            "First follow-up paragraph.\n\n",
+            "Second follow-up paragraph.\n\n",
+            "Draft A:\n\n",
+            "Quote intro A.\n\n",
+            "• Point: details\n",
+            "◦ Sub A\n",
+            "◦ Sub B\n",
+            "• End: summary\n",
+            "Draft B:\n\n",
+            "Quote intro B.\n\n",
+            "• Only item\n",
+            "Closing line."
+        )
+    );
+    let sent = draft.to_html();
+    assert_eq!(
+        sent,
+        concat!(
+            "Intro with <code>tag</code>.<p>&nbsp;</p>",
+            "<ol>",
+            "<li><a href=\"https://example.com/1\"><b>Item 1</b></a><b> summary</b><br>First detail line.</li>",
+            "<li><a href=\"https://example.com/2\"><b>Item 2</b></a><b> summary</b><br>Second detail line.</li>",
+            "</ol>",
+            "First follow-up paragraph.<br><br>",
+            "Second follow-up paragraph.<br><br>",
+            "<b>Draft A:</b><p>&nbsp;</p>",
+            "<blockquote>Quote intro A.<p>&nbsp;</p><ul><li><b>Point:</b> details<ul><li>Sub A</li><li>Sub B</li></ul></li><li><b>End:</b> summary</li></ul></blockquote>",
+            "<b>Draft B:</b><p>&nbsp;</p>",
+            "<blockquote>Quote intro B.<p>&nbsp;</p><ul><li>Only item</li></ul></blockquote>",
+            "Closing line."
+        )
+    );
+    assert_round_trip(&draft);
+}
+
+#[test]
+fn backspace_or_enter_outdent_keeps_continuations_attached_and_shift_enter_breaks_empty_item() {
+    let mut draft = Draft::from_lines(&[
+        draft_line(LineKind::Numbered(0), "a"),
+        draft_line(LineKind::Numbered(1), "b"),
+        draft_line(
+            LineKind::ListContinuation {
+                ordered: true,
+                depth: 1,
+                quoted: false,
+            },
+            "more",
+        ),
+        draft_line(LineKind::Numbered(0), "c"),
+    ]);
+    let after_marker = draft.content_range(1).start;
+    draft.backspace_at_start(after_marker).unwrap();
+    assert_eq!(draft.text(), "1. a\n2. b\nmore\n3. c");
+    assert_eq!(
+        draft.lines(),
+        [
+            LineKind::Numbered(0),
+            LineKind::Numbered(0),
+            NUMBERED_CONTINUATION,
+            LineKind::Numbered(0),
+        ]
+    );
+
+    let mut empty_item = Draft::from_lines(&[
+        draft_line(LineKind::Numbered(0), "a"),
+        draft_line(LineKind::Numbered(1), ""),
+        draft_line(
+            LineKind::ListContinuation {
+                ordered: true,
+                depth: 1,
+                quoted: false,
+            },
+            "more",
+        ),
+        draft_line(LineKind::Numbered(0), "c"),
+    ]);
+    let at_empty = empty_item.content_range(1).start;
+    enter(&mut empty_item, at_empty, false).unwrap();
+    assert_eq!(empty_item.text(), "1. a\n2. \nmore\n3. c");
+    assert_eq!(empty_item.lines()[2], NUMBERED_CONTINUATION);
+
+    let mut shift_empty = typed_draft("1. ");
+    let end = shift_empty.text().len();
+    enter(&mut shift_empty, end, true).unwrap();
+    assert_eq!(
+        shift_empty.lines(),
+        [LineKind::Numbered(0), NUMBERED_CONTINUATION]
+    );
+}
+
+#[test]
+fn indented_list_continuation_closes_nested_children_by_raw_depth() {
+    let mut draft = pasted("<ul><li>parent<ul><li>child</li></ul>after</li></ul>");
+    let end = draft.text().len();
+    assert!(draft.indent(0..end, false));
+    assert_eq!(
+        draft.to_html(),
+        "<ul><li>parent<ul><li>child</li></ul>after</li></ul>"
+    );
 }

@@ -28,7 +28,7 @@ pub use config::{
 pub use error::BrowserError;
 pub use launch::{
     ArgumentSpec, LaunchRequest, Launcher, SystemLauncher, chrome_arguments, firefox_arguments,
-    own_port, user_agent,
+    own_port, own_port_with_fallbacks, user_agent,
 };
 pub use sign_in_choice::{InstalledBrowser, SignInBrowser, automatic_browser, installed_browsers};
 pub use targets::{APPS, App, LoginState, Mode, PERSONAL_APPS, Tab};

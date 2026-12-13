@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::draft::{Draft, Mark};
 use crate::markdown::escape_html;
 
 pub const TABLE_MARK: char = '\u{FFFB}';
@@ -19,10 +20,17 @@ impl Cell {
     }
 }
 
-/// A composer table: plain text cells, every row as wide as the first.
+/// A composer table: text cells with inline formats, every row as wide as the first.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Table {
     pub rows: Vec<Vec<String>>,
+    /// Each cell's formats, offsets into its text; empty while no cell has any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<Vec<Vec<Mark>>>,
+    /// How many rows at the top are header rows: pasted `<thead>`/`<th>` or a markdown table's
+    /// header. CKEditor's `headingRows`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    header_rows: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +74,29 @@ impl Table {
     pub fn new(rows: usize, columns: usize) -> Table {
         Table {
             rows: vec![vec![String::new(); columns.max(1)]; rows.max(1)],
+            marks: Vec::new(),
+            header_rows: 0,
         }
+    }
+
+    /// `from_rows` with each cell's formats.
+    pub fn from_rich_rows(rows: Vec<Vec<(String, Vec<Mark>)>>) -> Table {
+        let (texts, marks): (Vec<Vec<String>>, Vec<Vec<Vec<Mark>>>) = rows
+            .into_iter()
+            .filter(|row| !row.is_empty())
+            .map(|row| row.into_iter().unzip())
+            .unzip();
+        let mut table = Table::from_rows(texts);
+        if table.rows.len() == marks.len() {
+            for (row, cells) in marks.into_iter().enumerate() {
+                for (column, cell_marks) in cells.into_iter().enumerate() {
+                    let cell = Cell::new(row, column);
+                    let text = table.cell(cell).unwrap_or_default().to_owned();
+                    table.set_cell_draft(cell, &Draft::inline(&text, &cell_marks));
+                }
+            }
+        }
+        table
     }
 
     /// Short rows are filled up to the widest one.
@@ -79,7 +109,24 @@ impl Table {
         if rows.is_empty() {
             return Table::new(1, 1);
         }
-        Table { rows }
+        Table {
+            rows,
+            marks: Vec::new(),
+            header_rows: 0,
+        }
+    }
+
+    pub fn with_header_rows(mut self, header_rows: usize) -> Table {
+        self.header_rows = header_rows.min(self.rows.len());
+        self
+    }
+
+    pub fn has_header(&self) -> bool {
+        self.header_rows > 0
+    }
+
+    pub fn header_rows(&self) -> usize {
+        self.header_rows
     }
 
     pub fn row_count(&self) -> usize {
@@ -97,13 +144,76 @@ impl Table {
             .map(String::as_str)
     }
 
+    pub fn cell_marks(&self, cell: Cell) -> &[Mark] {
+        self.marks
+            .get(cell.row)
+            .and_then(|row| row.get(cell.column))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The cell as an inline draft, to format or edit it like composer text.
+    pub fn cell_draft(&self, cell: Cell) -> Draft {
+        Draft::inline(self.cell(cell).unwrap_or_default(), self.cell_marks(cell))
+    }
+
+    /// New text for a cell; its formats follow the edit.
     pub fn set_cell(&mut self, cell: Cell, text: &str) {
-        if let Some(slot) = self
+        let mut draft = self.cell_draft(cell);
+        draft.apply_inline_edit(text, text.len(), None);
+        self.set_cell_draft(cell, &draft);
+    }
+
+    pub fn set_cell_draft(&mut self, cell: Cell, draft: &Draft) {
+        let Some(slot) = self
             .rows
             .get_mut(cell.row)
             .and_then(|row| row.get_mut(cell.column))
-        {
-            *slot = text.to_owned();
+        else {
+            return;
+        };
+        *slot = draft.text().to_owned();
+        if draft.marks().is_empty() && self.marks.is_empty() {
+            return;
+        }
+        self.shape_marks();
+        self.marks[cell.row][cell.column] = draft.marks().to_vec();
+        self.tidy_marks();
+    }
+
+    fn shape_marks(&mut self) {
+        let columns = self.column_count();
+        self.marks.resize_with(self.rows.len(), Vec::new);
+        for row in &mut self.marks {
+            row.resize_with(columns, Vec::new);
+        }
+    }
+
+    /// No formats left: back to no marks at all, so equal tables compare equal.
+    fn tidy_marks(&mut self) {
+        if self.marks.iter().flatten().all(Vec::is_empty) {
+            self.marks.clear();
+        }
+    }
+
+    /// A row inserted among the header rows is a header row too, as in CKEditor.
+    fn insert_row(&mut self, at: usize) {
+        if at < self.header_rows {
+            self.header_rows += 1;
+        }
+        self.rows
+            .insert(at, vec![String::new(); self.column_count()]);
+        if !self.marks.is_empty() {
+            let columns = self.column_count();
+            self.marks.insert(at, vec![Vec::new(); columns]);
+        }
+    }
+
+    fn insert_column(&mut self, at: usize) {
+        for row in &mut self.rows {
+            row.insert(at, String::new());
+        }
+        for row in &mut self.marks {
+            row.insert(at, Vec::new());
         }
     }
 
@@ -119,7 +229,7 @@ impl Table {
         if cell.row + 1 < self.row_count() {
             return (Cell::new(cell.row + 1, 0), false);
         }
-        self.rows.push(vec![String::new(); self.column_count()]);
+        self.insert_row(self.row_count());
         (Cell::new(cell.row + 1, 0), true)
     }
 
@@ -135,34 +245,41 @@ impl Table {
     /// The cell to focus afterwards; `None` when the table is gone.
     pub fn apply(&mut self, edit: TableEdit, cell: Cell) -> Option<Cell> {
         let columns = self.column_count();
-        match edit {
+        let target = match edit {
             TableEdit::InsertRowAbove => {
-                self.rows.insert(cell.row, vec![String::new(); columns]);
+                self.insert_row(cell.row);
                 Some(Cell::new(cell.row, cell.column))
             }
             TableEdit::InsertRowBelow => {
-                self.rows.insert(cell.row + 1, vec![String::new(); columns]);
+                self.insert_row(cell.row + 1);
                 Some(Cell::new(cell.row + 1, cell.column))
             }
             TableEdit::InsertColumnLeft => {
-                for row in &mut self.rows {
-                    row.insert(cell.column, String::new());
-                }
+                self.insert_column(cell.column);
                 Some(Cell::new(cell.row, cell.column))
             }
             TableEdit::InsertColumnRight => {
-                for row in &mut self.rows {
-                    row.insert(cell.column + 1, String::new());
-                }
+                self.insert_column(cell.column + 1);
                 Some(Cell::new(cell.row, cell.column + 1))
             }
             TableEdit::DeleteRow if self.row_count() > 1 => {
+                if cell.row < self.header_rows {
+                    self.header_rows -= 1;
+                }
                 self.rows.remove(cell.row);
+                if cell.row < self.marks.len() {
+                    self.marks.remove(cell.row);
+                }
                 Some(Cell::new(cell.row.min(self.row_count() - 1), cell.column))
             }
             TableEdit::DeleteColumn if columns > 1 => {
                 for row in &mut self.rows {
                     row.remove(cell.column);
+                }
+                for row in &mut self.marks {
+                    if cell.column < row.len() {
+                        row.remove(cell.column);
+                    }
                 }
                 Some(Cell::new(
                     cell.row,
@@ -170,7 +287,9 @@ impl Table {
                 ))
             }
             TableEdit::DeleteRow | TableEdit::DeleteColumn | TableEdit::DeleteTable => None,
-        }
+        };
+        self.tidy_marks();
+        target
     }
 
     pub fn is_blank(&self) -> bool {
@@ -191,35 +310,60 @@ impl Table {
 
     /// The table Teams sends: CKEditor's `figure.table`, `copy-paste-table` on the table, a one
     /// line cell without `<p>`, every line of a longer cell in its own `<p>`, empty `&nbsp;`.
+    /// A header row goes in `<thead>` with `<th>` cells, as Teams sends a pasted one.
     pub fn to_html(&self) -> String {
-        let mut html =
-            String::from("<figure class=\"table\"><table class=\"copy-paste-table\"><tbody>");
-        for row in &self.rows {
+        let mut html = String::from("<figure class=\"table\"><table class=\"copy-paste-table\">");
+        html.push_str(if self.has_header() {
+            "<thead>"
+        } else {
+            "<tbody>"
+        });
+        for (row_index, row) in self.rows.iter().enumerate() {
+            let head = row_index < self.header_rows;
             html.push_str("<tr>");
-            for cell in row {
-                html.push_str("<td>");
-                if cell.trim().is_empty() {
+            for (column, text) in row.iter().enumerate() {
+                html.push_str(if head { "<th>" } else { "<td>" });
+                let marks = self.cell_marks(Cell::new(row_index, column));
+                if text.trim().is_empty() {
                     html.push_str(EMPTY_CELL);
-                } else if !cell.contains('\n') {
-                    html.push_str(&escape_html(cell));
+                } else if marks.is_empty() && !text.contains('\n') {
+                    html.push_str(&escape_html(text));
                 } else {
-                    for line in cell.split('\n') {
-                        html.push_str("<p>");
-                        if line.trim().is_empty() {
-                            html.push_str(EMPTY_CELL);
-                        } else {
-                            html.push_str(&escape_html(line));
+                    let lines = Draft::inline(text, marks).inline_lines_html();
+                    if let [line] = lines.as_slice() {
+                        html.push_str(line);
+                    } else {
+                        for line in lines {
+                            html.push_str("<p>");
+                            html.push_str(if line.trim().is_empty() {
+                                EMPTY_CELL
+                            } else {
+                                &line
+                            });
+                            html.push_str("</p>");
                         }
-                        html.push_str("</p>");
                     }
                 }
-                html.push_str("</td>");
+                html.push_str(if head { "</th>" } else { "</td>" });
             }
             html.push_str("</tr>");
+            if head && row_index + 1 == self.header_rows {
+                html.push_str("</thead>");
+                if row_index + 1 < self.rows.len() {
+                    html.push_str("<tbody>");
+                }
+            }
         }
-        html.push_str("</tbody></table></figure>");
+        if !self.has_header() || self.header_rows < self.rows.len() {
+            html.push_str("</tbody>");
+        }
+        html.push_str("</table></figure>");
         html
     }
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 fn split_row(line: &str) -> Option<Vec<String>> {

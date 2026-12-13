@@ -274,7 +274,7 @@ fn submit_payload_carries_the_merged_inputs() {
         .with_inputs(&values(json!({"name": "Ada"})))
         .invoke_payload()
         .unwrap();
-    assert_eq!(payload.name, "messageback");
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
     assert_eq!(payload.value, json!({"action": "save", "name": "Ada"}));
 }
 
@@ -334,7 +334,7 @@ fn task_fetch_merges_inputs_and_drops_the_settings() {
         .with_inputs(&values(json!({"name": "Ada"})))
         .invoke_payload()
         .unwrap();
-    assert_eq!(payload.name, "task/fetch");
+    assert_eq!(payload.name.as_deref(), Some("task/fetch"));
     assert_eq!(
         payload.value,
         json!({"data": {"k": 1, "name": "Ada", "type": "task/fetch"}, "context": {"theme": "dark"}})
@@ -359,4 +359,173 @@ fn execute_merges_inputs_into_the_action_data() {
         payload.value["action"]["data"],
         json!({"k": 1, "name": "Ada"})
     );
+}
+
+fn poll_data() -> Value {
+    json!({"Type": "QuickPoll.SubmitVote", "Options": ["o1", "o2"], "FormId": "f1", "QuestionId": "q1"})
+}
+
+fn sent(action: CardAction, inputs: Value) -> teams_core::InvokePayload {
+    action
+        .with_inputs(&values(inputs))
+        .invoke_payload()
+        .unwrap()
+}
+
+#[test]
+fn a_forms_vote_via_message_back_goes_out_unnamed_with_the_choice() {
+    let action = submit(
+        json!({
+            "data": poll_data(),
+            "msteams": {"type": "messageBack", "text": "vote", "displayText": "vote"}
+        }),
+        None,
+    );
+    let payload = sent(action, json!({"choice": "o1"}));
+    assert_eq!(payload.name, None);
+    assert_eq!(payload.value, json!({"data": poll_data(), "choice": "o1"}));
+}
+
+#[test]
+fn a_forms_vote_via_message_back_with_a_null_value_is_not_null() {
+    let data = json!({"data": poll_data(), "msteams": {"type": "messageBack", "value": null}});
+    let payload = submit(data, None).invoke_payload().unwrap();
+    assert_eq!(payload.name, None);
+    assert_eq!(payload.value, json!({"data": poll_data()}));
+}
+
+#[test]
+fn a_forms_vote_via_invoke_with_a_null_value_goes_out_unnamed_with_the_choice() {
+    let action = submit(
+        json!({"data": poll_data(), "msteams": {"type": "invoke", "title": "Vote", "value": null}}),
+        None,
+    );
+    let payload = sent(action, json!({"choice": "o1"}));
+    assert_eq!(payload.name, None);
+    assert_eq!(payload.value, json!({"data": poll_data(), "choice": "o1"}));
+    assert!(payload.value.get("msteams").is_none());
+}
+
+#[test]
+fn a_forms_vote_via_invoke_takes_the_missing_keys_from_the_teams_value() {
+    let action = submit(
+        json!({"data": poll_data(), "msteams": {"type": "invoke", "value": {"extra": 1}}}),
+        None,
+    );
+    let payload = sent(action, json!({"choice": "o2"}));
+    assert_eq!(payload.name, None);
+    assert_eq!(
+        payload.value,
+        json!({"data": poll_data(), "choice": "o2", "extra": 1})
+    );
+}
+
+#[test]
+fn a_message_back_bot_command_with_text_and_value_keeps_its_name() {
+    let action = submit(
+        json!({"msteams": {"type": "messageBack", "text": "help", "value": {"k": 1}}}),
+        None,
+    );
+    let payload = action.invoke_payload().unwrap();
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
+    assert_eq!(payload.value, json!({"k": 1}));
+}
+
+#[test]
+fn a_message_back_bot_command_without_a_value_keeps_its_name_and_data() {
+    let data = json!({"msteams": {"type": "messageBack", "text": "help"}});
+    let payload = submit(data.clone(), None).invoke_payload().unwrap();
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
+    assert_eq!(payload.value, data);
+}
+
+#[test]
+fn a_message_back_with_object_data_but_no_poll_type_keeps_its_name() {
+    let data = json!({"data": {"Type": "Other.Thing", "k": 1}, "msteams": {"type": "messageBack", "text": "go"}});
+    let payload = submit(data.clone(), None).invoke_payload().unwrap();
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
+    assert_eq!(payload.value, data);
+    let untyped = json!({"data": {"k": 1}, "msteams": {"type": "messageBack", "text": "go"}});
+    let payload = submit(untyped.clone(), None).invoke_payload().unwrap();
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
+    assert_eq!(payload.value, untyped);
+}
+
+#[test]
+fn an_im_back_button_keeps_its_name_and_value() {
+    let action = submit(
+        json!({"data": poll_data(), "msteams": {"type": "imBack", "value": "hello"}}),
+        None,
+    );
+    let payload = action.invoke_payload().unwrap();
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
+    assert_eq!(payload.value, json!("hello"));
+}
+
+#[test]
+fn an_invoke_without_a_value_type_that_is_not_a_forms_vote_keeps_its_name() {
+    let data = json!({"k": 1, "msteams": {"type": "invoke", "value": null}});
+    let payload = submit(data.clone(), None).invoke_payload().unwrap();
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
+    assert_eq!(payload.value, data);
+    let with_value = json!({"msteams": {"type": "invoke", "value": {"x": 1}}});
+    let payload = submit(with_value.clone(), None).invoke_payload().unwrap();
+    assert_eq!(payload.name.as_deref(), Some("messageback"));
+    assert_eq!(payload.value, with_value);
+}
+
+#[test]
+fn a_named_invoke_keeps_its_name_and_value() {
+    let action = submit(
+        json!({"msteams": {"type": "invoke", "value": {"type": "composeExtension/x", "k": 1}}}),
+        None,
+    );
+    let payload = sent(action, json!({"choice": "o1"}));
+    assert_eq!(payload.name.as_deref(), Some("composeExtension/x"));
+    assert_eq!(payload.value, json!({"type": "composeExtension/x", "k": 1}));
+}
+
+#[test]
+fn a_forms_vote_via_message_back_takes_the_missing_keys_from_the_teams_value() {
+    let action = submit(
+        json!({"msteams": {"type": "messageBack", "value": {"data": poll_data(), "choice": "o1"}}, "data": poll_data()}),
+        None,
+    );
+    let payload = action.invoke_payload().unwrap();
+    assert_eq!(payload.name, None);
+    assert_eq!(payload.value, json!({"data": poll_data(), "choice": "o1"}));
+    let only_in_value = submit(
+        json!({"data": poll_data(), "msteams": {"type": "messageBack", "value": {"choice": "o2"}}}),
+        None,
+    );
+    let payload = only_in_value.invoke_payload().unwrap();
+    assert_eq!(payload.name, None);
+    assert_eq!(payload.value, json!({"data": poll_data(), "choice": "o2"}));
+}
+
+#[test]
+fn a_named_invoke_with_forms_poll_data_keeps_its_name_and_value() {
+    let value = json!({"type": "composeExtension/x", "k": 1});
+    let action = submit(
+        json!({"data": poll_data(), "msteams": {"type": "invoke", "value": value}}),
+        None,
+    );
+    let payload = sent(action, json!({"choice": "o1"}));
+    assert_eq!(payload.name.as_deref(), Some("composeExtension/x"));
+    assert_eq!(payload.value, value);
+}
+
+#[test]
+fn a_task_fetch_with_forms_poll_data_keeps_its_name() {
+    let action = submit(
+        json!({"data": poll_data(), "msteams": {"type": "task/fetch"}}),
+        None,
+    );
+    let payload = sent(action, json!({"choice": "o1"}));
+    assert_eq!(payload.name.as_deref(), Some("task/fetch"));
+    assert_eq!(
+        payload.value["data"]["data"]["Type"],
+        "QuickPoll.SubmitVote"
+    );
+    assert_eq!(payload.value["data"]["type"], "task/fetch");
 }

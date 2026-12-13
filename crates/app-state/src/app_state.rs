@@ -18,7 +18,7 @@ use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
 use crate::data::{self, Directory, PresenceKind};
 use crate::forward_selection::ForwardSelection;
-use crate::image_view_gallery::ViewerRequest;
+use crate::image_view_gallery::MediaViewerRequest;
 use crate::local_previews::{LocalPreview, load_local_previews};
 use crate::message_actions::{ForwardSource, SavedSet};
 use crate::notice::Notice;
@@ -91,7 +91,10 @@ pub enum AppEvent {
     Translation,
     Forward,
     ForwardSelection,
-    ImageViewer,
+    MediaViewer {
+        window: WindowId,
+        video: bool,
+    },
     StatusMessage,
     CalendarEventPeek,
     Settings(crate::settings_section::SettingsSection),
@@ -156,6 +159,8 @@ pub struct AppState {
     pub new_chat_people: Vec<store::MemberRecord>,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
     pub(crate) pictures_in_flight: HashSet<String>,
+    /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
+    pub(crate) outbox_resending: bool,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub live: LiveState,
@@ -169,6 +174,8 @@ pub struct AppState {
     pub orgs: app_base::orgs::Orgs,
     /// Chats with new messages per org that is not open, for the account menu badge.
     pub org_unread: HashMap<String, HashSet<String>>,
+    /// Tenant ids of the other orgs that refuse to renew their session until the user signs in.
+    pub org_sign_in: HashSet<String>,
     /// Tenant id of the guest org this start left because Microsoft refused its sign-in; told once online.
     pub refused_org: Option<String>,
     /// A failed org restart is told once; the refused guest org asks for it again on every retry.
@@ -212,7 +219,7 @@ pub struct AppState {
     pub forward_request: Option<ForwardSource>,
     pub forward_selection: Option<ForwardSelection>,
     // the window that asked, so the viewer opens there and not behind a call window
-    pub image_viewer_request: Option<(WindowId, ViewerRequest)>,
+    pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
     pub own_email: String,
@@ -230,6 +237,7 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
     pub recording_policy: teams_core::RecordingPolicy,
@@ -246,6 +254,8 @@ pub struct AppState {
     /// Call reports a quit may still have to write.
     pub(crate) call_reports: Vec<crate::call::report::PendingReport>,
     pub call_view: crate::call::ViewSettings,
+    /// A dragged side panel width that the store does not have yet.
+    pub(crate) call_side_panel_unsaved: bool,
     pub call_background: crate::call::BackgroundPick,
     pub call_camera: calling::DeviceChoice,
     pub call_input: calling::DeviceChoice,
@@ -358,6 +368,7 @@ impl AppState {
             new_chat: false,
             new_chat_people: Vec::new(),
             pictures_in_flight: HashSet::new(),
+            outbox_resending: false,
             connection: if mode.demo {
                 ConnectionState::Online
             } else {
@@ -373,6 +384,7 @@ impl AppState {
             start_on_channels: false,
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
+            org_sign_in: HashSet::new(),
             refused_org: None,
             org_restart_failure_shown: false,
             pending_jump: None,
@@ -411,7 +423,7 @@ impl AppState {
             post_follows: Default::default(),
             forward_request: None,
             forward_selection: None,
-            image_viewer_request: None,
+            media_viewer_request: None,
             own_status: PresenceStatus::default(),
             notifications_paused_until,
             own_email: String::new(),
@@ -427,6 +439,7 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,
             recording_policy: teams_core::RecordingPolicy::default(),
@@ -442,6 +455,7 @@ impl AppState {
             call_report_dir: crate::call::actions::default_report_directory(),
             call_reports: Vec::new(),
             call_view: crate::call::ViewSettings::default(),
+            call_side_panel_unsaved: false,
             call_background: crate::call::BackgroundPick::None,
             call_camera: calling::DeviceChoice::SystemDefault,
             call_input: calling::DeviceChoice::SystemDefault,
@@ -1604,11 +1618,17 @@ impl AppState {
                 }
                 app_base::diagnostics::record(format!("connection: {connection:?}"));
                 self.connection = connection;
+                if self.connection == ConnectionState::Online {
+                    // The account that signed in works: the next refusal may retry SSO off again.
+                    app_base::account_context::clear_os_sso_refused();
+                }
                 // Kept until the org list can name the org.
                 if self.connection == ConnectionState::Online
                     && let Some(tenant_id) = self.refused_org.clone()
                     && self.announce_refused_org(&tenant_id, cx)
                 {
+                    // It gets no live watch this start, so nothing would mark it later.
+                    self.org_sign_in.insert(tenant_id);
                     self.refused_org = None;
                 }
                 self.refresh_connection_banner(cx);
@@ -1630,6 +1650,10 @@ impl AppState {
                 launcher.set_default_mic(self.call_mic);
                 self.call_launcher = Some(launcher);
                 self.load_own_time_zone(cx);
+                // A conversation reopened at start asked before calls were ready.
+                if let Some(selection) = self.selection.clone() {
+                    self.refresh_live_meeting(selection.conversation_id(), cx);
+                }
             }
             BackendEvent::Calendar(events) => {
                 self.apply_calendar(events, cx);
@@ -1732,6 +1756,16 @@ impl AppState {
             BackendEvent::GuestOrgRefused(tenant_id) => {
                 self.leave_refused_guest_org(&tenant_id, cx)
             }
+            BackendEvent::OrgSignIn { org_id, needed } => {
+                let changed = if needed {
+                    self.org_sign_in.insert(org_id)
+                } else {
+                    self.org_sign_in.remove(&org_id)
+                };
+                if changed {
+                    cx.notify();
+                }
+            }
             BackendEvent::OrgMessage(message) => {
                 self.org_unread
                     .entry(message.org.id.clone())
@@ -1764,6 +1798,12 @@ impl AppState {
                     "connection: switching to the personal Teams Free path",
                 );
                 relaunch_into_personal(cx);
+            }
+            BackendEvent::RetryWithoutOsSso => {
+                app_base::diagnostics::record(
+                    "connection: consumer token refused, retrying without OS single sign-on",
+                );
+                relaunch_once(cx, "os sso refused");
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
@@ -1820,21 +1860,26 @@ impl AppState {
     }
 }
 
-static PERSONAL_RELAUNCH: AtomicBool = AtomicBool::new(false);
+/// One relaunch per process: the sync and realtime loops can both ask for one before
+/// `cx.quit()` runs, and two children would race for the same WebView2 profile.
+static ACCOUNT_RELAUNCH: AtomicBool = AtomicBool::new(false);
 
-fn relaunch_into_personal(cx: &mut Context<AppState>) {
-    // refresh_loop and realtime_loop can both emit SwitchToPersonal before cx.quit().
-    if PERSONAL_RELAUNCH.swap(true, Ordering::SeqCst) {
+fn relaunch_once(cx: &mut Context<AppState>, reason: &'static str) {
+    if ACCOUNT_RELAUNCH.swap(true, Ordering::SeqCst) {
         return;
     }
-    relaunch_process(cx, "personal path");
+    relaunch_process(cx, reason);
+}
+
+fn relaunch_into_personal(cx: &mut Context<AppState>) {
+    relaunch_once(cx, "personal path");
 }
 
 /// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
 /// the email prompt (ADR 0031), the same cold start a fresh install gets.
 pub fn switch_account(cx: &mut Context<AppState>) {
     app_base::diagnostics::record("connection: switching account, back to the email prompt");
-    app_base::account_context::clear();
+    app_base::account_context::clear_and_skip_profile_detection();
     relaunch_process(cx, "switch account");
 }
 

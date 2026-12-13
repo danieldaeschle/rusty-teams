@@ -48,6 +48,9 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
     std::unique_ptr<webrtc::VideoEncoder> Create(
         const webrtc::Environment& env, const webrtc::SdpVideoFormat& format) override;
 
+    // Whether a hardware backend encodes `format`'s codec.
+    bool HasHardwareEncoder(const webrtc::SdpVideoFormat& format) const;
+
    private:
     std::vector<VideoEncoderBackendFactory> factories_;
   };
@@ -68,5 +71,8 @@ class VideoEncoderFactory : public webrtc::VideoEncoderFactory {
 
  private:
   std::unique_ptr<InternalFactory> internal_factory_;
+  // The built-in software encoders only, the simulcast adapter's per-layer
+  // fallback. Owns nothing and points at nothing.
+  std::unique_ptr<webrtc::VideoEncoderFactory> software_fallback_factory_;
 };
 }  // namespace livekit_ffi

@@ -66,7 +66,7 @@ async fn card_submit_invokes_the_matching_bot_and_caches_the_apps() {
     let invokes = fake.invokes.lock().unwrap();
     assert_eq!(invokes[0].app_id, "app-wiki");
     assert_eq!(invokes[0].bot_id, BOT_GUID);
-    assert_eq!(invokes[0].name, "messageback");
+    assert_eq!(invokes[0].name.as_deref(), Some("messageback"));
     assert_eq!(invokes[0].value, json!({"type": "unwatch"}));
     assert_eq!(invokes[0].server_message_id, "m0001");
     assert_eq!(invokes[0].conversation_id, CHAT);
@@ -173,7 +173,10 @@ async fn card_answers_map_to_outcomes() {
             expected
         );
     }
-    assert_eq!(fake.invokes.lock().unwrap()[0].name, "task/fetch");
+    assert_eq!(
+        fake.invokes.lock().unwrap()[0].name.as_deref(),
+        Some("task/fetch")
+    );
 }
 #[tokio::test]
 async fn task_submit_wraps_the_data_for_the_dialog() {
@@ -185,7 +188,7 @@ async fn task_submit_wraps_the_data_for_the_dialog() {
         .await
         .unwrap();
     let invokes = fake.invokes.lock().unwrap();
-    assert_eq!(invokes[0].name, "task/submit");
+    assert_eq!(invokes[0].name.as_deref(), Some("task/submit"));
     assert_eq!(
         invokes[0].value,
         json!({"data": {"choice": "a"}, "context": {"theme": "dark"}})

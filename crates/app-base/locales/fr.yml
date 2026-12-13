@@ -184,6 +184,8 @@ settings:
   general:
     auto_start: Démarrer Teams automatiquement
     open_in_background: "Ouvrir l'application en arrière-plan"
+    reopen_last_view: "Reprendre là où vous en étiez"
+    reopen_last_view_detail: "Ouvre la dernière conversation, le dernier canal ou le dernier affichage au démarrage. Désactivé, l'application démarre sur Conversation. S'applique uniquement à cette organisation"
     show_in_tray: "Afficher l'icône dans la zone de notification"
     show_in_tray_detail: "Dans la barre des menus de macOS ou dans la zone de notification. Sans l'icône, fermer la fenêtre quitte l'application"
     close_to_tray: "À la fermeture, laisser l'application en cours d'exécution"
@@ -648,6 +650,14 @@ agents:
     start: Démarrer
     message_placeholder: Saisissez le message à envoyer
     chat_invisible: Les agents ne peuvent pas encore voir cette conversation.
+    extra_placeholder: "p. ex. seulement le backend, ouvrir une PR une fois terminé"
+    action_default: "valeur par défaut de l'action"
+    from_session: de la session
+    other_distro: "Ce dossier se trouve dans une autre distribution WSL que l'agent"
+  panel:
+    empty: "Aucune exécution d'agent pour l'instant. Survolez un message et cliquez sur le bouton robot."
+    running: En cours
+    show: Afficher
   settings:
     note: "Les agents reçoivent le message, son expéditeur et jusqu'à 20 messages précédents. Rien n'est envoyé à Teams sans vous."
     on_this_computer: SUR CET ORDINATEUR
@@ -661,6 +671,9 @@ agents:
     new_action: Nouvelle action
     custom_agent: Agent personnalisé
     unknown_agent: Agent inconnu
+  toast:
+    open_chat: Ouvrir la conversation
+    review: Vérifier
 auth:
   sign_in: Se connecter
   splash:

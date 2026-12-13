@@ -33,14 +33,31 @@ const LISTEN_PROBE: Duration = Duration::from_millis(200);
 /// nothing listens on. A port held by a browser of another profile is never chosen; one whose
 /// owner cannot be told is taken as this profile's.
 pub fn own_port(launcher: &dyn Launcher, candidates: &[u16]) -> Option<u16> {
-    let listening = |port: u16| {
-        TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
-    };
     candidates
         .iter()
         .copied()
         .find(|port| listening(*port) && launcher.runs_own_profile(*port) != Some(false))
         .or_else(|| candidates.iter().copied().find(|port| !listening(*port)))
+}
+
+/// [`own_port`] of `candidates`, but this profile's browser already running on a `fallbacks`
+/// port wins, and when every candidate is held by another profile the first free fallback is
+/// taken. A fallback port is adopted only when its listener is known to run this profile.
+pub fn own_port_with_fallbacks(
+    launcher: &dyn Launcher,
+    candidates: &[u16],
+    fallbacks: &[u16],
+) -> Option<u16> {
+    fallbacks
+        .iter()
+        .copied()
+        .find(|port| listening(*port) && launcher.runs_own_profile(*port) == Some(true))
+        .or_else(|| own_port(launcher, candidates))
+        .or_else(|| fallbacks.iter().copied().find(|port| !listening(*port)))
+}
+
+fn listening(port: u16) -> bool {
+    TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
 }
 
 pub struct ArgumentSpec<'a> {
@@ -99,7 +116,7 @@ pub fn firefox_arguments(spec: &ArgumentSpec) -> Vec<String> {
 }
 
 /// Prefs for the app's own Firefox profile: no first-run pages, no restored tabs, no quit prompts,
-/// no Safe Mode.
+/// no Safe Mode, and no shutdown clearing.
 const FIREFOX_PREFS: &str = r#"user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.startup.page", 0);
@@ -112,6 +129,13 @@ user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
 // A browser the app stopped hard counts as a startup crash; Safe Mode would hang a headless start.
 user_pref("toolkit.startup.max_resumed_crashes", -1);
 user_pref("zen.welcome-screen.seen", true);
+// The profile is the app's session store: Teams keeps its MSAL token cache in localStorage and
+// the cache key in a cookie. LibreWolf and other hardened Firefox builds clear cookies and site
+// storage on shutdown by default, which throws that cache away and asks for sign-in on every run.
+user_pref("privacy.sanitize.sanitizeOnShutdown", false);
+user_pref("privacy.clearOnShutdown_v2.cookiesAndStorage", false);
+user_pref("privacy.clearOnShutdown.cookies", false);
+user_pref("privacy.clearOnShutdown.offlineApps", false);
 "#;
 
 fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
@@ -347,6 +371,39 @@ mod tests {
     }
 
     #[test]
+    fn a_fallback_is_used_only_when_another_profile_holds_the_port() {
+        let held = listeners(2);
+        let primary = held[0].local_addr().unwrap().port();
+        let unknown = held[1].local_addr().unwrap().port();
+        let free = free_port();
+        let launcher = Owners(vec![(primary, false)]);
+        assert_eq!(
+            own_port_with_fallbacks(&launcher, &[primary], &[unknown, free]),
+            Some(free)
+        );
+        assert_eq!(
+            own_port_with_fallbacks(&Owners(Vec::new()), &[free], &[unknown]),
+            Some(free)
+        );
+        assert_eq!(
+            own_port_with_fallbacks(&launcher, &[primary], &[unknown]),
+            None
+        );
+    }
+
+    #[test]
+    fn its_browser_on_a_fallback_wins_over_a_free_port() {
+        let held = listeners(1);
+        let own = held[0].local_addr().unwrap().port();
+        let free = free_port();
+        let launcher = Owners(vec![(own, true)]);
+        assert_eq!(
+            own_port_with_fallbacks(&launcher, &[free], &[own]),
+            Some(own)
+        );
+    }
+
+    #[test]
     fn own_port_keeps_a_browser_whose_owner_cannot_be_told() {
         let held = listeners(1);
         let unknown = held[0].local_addr().unwrap().port();
@@ -422,6 +479,17 @@ mod tests {
         );
         let visible = firefox_arguments(&spec(false, &urls));
         assert!(!visible.iter().any(|argument| argument.contains("headless")));
+    }
+
+    #[test]
+    fn the_firefox_profile_keeps_cookies_and_storage_on_shutdown() {
+        for pref in [
+            r#"user_pref("privacy.sanitize.sanitizeOnShutdown", false);"#,
+            r#"user_pref("privacy.clearOnShutdown_v2.cookiesAndStorage", false);"#,
+            r#"user_pref("privacy.clearOnShutdown.cookies", false);"#,
+        ] {
+            assert!(FIREFOX_PREFS.contains(pref), "missing {pref}");
+        }
     }
 
     #[test]

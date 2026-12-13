@@ -9,7 +9,7 @@ use crate::app_state::{AppEvent, AppState, Selection, selection_for};
 use crate::channel_menu::{post_pin_failure, post_pin_notice};
 use crate::format;
 use crate::forward_selection::FORWARD_SELECTION_LIMIT;
-use crate::image_view_gallery::ViewerRequest;
+use crate::image_view_gallery::{MediaViewerRequest, VideoClipRequest, ViewerRequest};
 use crate::notice::short_error;
 use crate::rows::{message_text, reply_excerpt};
 use crate::runtime;
@@ -396,14 +396,33 @@ impl AppState {
         request: ViewerRequest,
         cx: &mut Context<Self>,
     ) {
-        self.image_viewer_request = Some((window, request));
-        cx.emit(AppEvent::ImageViewer);
+        self.request_media_viewer(window, MediaViewerRequest::Image(request), cx);
+    }
+
+    pub fn request_video_viewer(
+        &mut self,
+        window: WindowId,
+        request: VideoClipRequest,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_media_viewer(window, MediaViewerRequest::Video(request), cx);
+    }
+
+    fn request_media_viewer(
+        &mut self,
+        window: WindowId,
+        request: MediaViewerRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let video = matches!(request, MediaViewerRequest::Video(_));
+        self.media_viewer_request = Some((window, request));
+        cx.emit(AppEvent::MediaViewer { window, video });
         cx.notify();
     }
 
     /// Only the window that asked gets the request, the others leave it alone.
-    pub fn take_image_viewer_request(&mut self, window: WindowId) -> Option<ViewerRequest> {
-        take_for_window(&mut self.image_viewer_request, window)
+    pub fn take_media_viewer_request(&mut self, window: WindowId) -> Option<MediaViewerRequest> {
+        take_for_window(&mut self.media_viewer_request, window)
     }
 
     pub fn take_forward_request(&mut self) -> Option<ForwardSource> {

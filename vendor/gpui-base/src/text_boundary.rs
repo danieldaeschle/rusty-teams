@@ -52,7 +52,7 @@ pub(crate) fn word_range_from_chars(
     start..end
 }
 
-pub(crate) fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
+pub fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
     let offset = clip_offset_left(text, offset);
     let character = text[offset..].chars().next()?;
     let end = offset + character.len_utf8();

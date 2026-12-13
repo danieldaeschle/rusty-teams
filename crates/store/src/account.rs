@@ -80,6 +80,11 @@ pub fn port_candidates(base: u16) -> Vec<u16> {
     ports_for(base, current())
 }
 
+/// Ports the sign-in browser falls back to when another browser holds every candidate.
+pub fn fallback_ports(base: u16) -> Vec<u16> {
+    fallback_ports_for(base, current())
+}
+
 /// The flags that start this same account again.
 pub fn arguments() -> Vec<String> {
     arguments_for(current())
@@ -215,6 +220,19 @@ fn ports_for(base: u16, account: Option<&str>) -> Vec<u16> {
         .collect()
 }
 
+/// The default account falls back to the seven ports just below `base`, so a browser of another
+/// profile on `base` (the user's Chrome with remote debugging on) does not block its sign-in.
+/// Accounts only use ports above `base` and need no fallback.
+fn fallback_ports_for(base: u16, account: Option<&str>) -> Vec<u16> {
+    if account.is_some() {
+        return Vec::new();
+    }
+    (1..PORT_PROBES as u16)
+        .filter_map(|offset| base.checked_sub(offset))
+        .filter(|port| *port > 0)
+        .collect()
+}
+
 fn fnv1a(bytes: &[u8]) -> u32 {
     bytes.iter().fold(0x811c_9dc5, |hash, byte| {
         (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193)
@@ -229,6 +247,16 @@ mod tests {
     fn without_an_account_names_and_ports_stay_the_default() {
         assert_eq!(scoped_for("rusty-teams", None), "rusty-teams");
         assert_eq!(ports_for(9222, None), [9222]);
+    }
+
+    #[test]
+    fn only_the_default_account_falls_back_below_its_port() {
+        assert_eq!(
+            fallback_ports_for(9222, None),
+            [9221, 9220, 9219, 9218, 9217, 9216, 9215]
+        );
+        assert_eq!(fallback_ports_for(3, None), [2, 1]);
+        assert!(fallback_ports_for(9222, Some("work")).is_empty());
     }
 
     #[test]

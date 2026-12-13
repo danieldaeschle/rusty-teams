@@ -6,8 +6,9 @@ use std::time::Duration;
 use futures_util::{SinkExt, Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
-use tokio_tungstenite::connect_async;
+use tokio_tungstenite::connect_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::error::{Error, Result};
 
@@ -175,12 +176,21 @@ pub(crate) async fn open(
     websocket_url: &str,
     with_events: bool,
 ) -> Result<(TabControl, Option<TabEvents>)> {
-    let (stream, _) = connect_async(websocket_url)
+    let (stream, _) = connect_async_with_config(websocket_url, Some(websocket_config()), false)
         .await
         .map_err(|error| Error::Cdp(format!("websocket connect failed: {error}")))?;
     let channel = TabChannel::new(with_events);
     tokio::spawn(pump(stream, channel.commands, channel.event_sink));
     Ok((channel.control, channel.events))
+}
+
+/// A downloaded picture arrives as one base64 frame, up to the 60 MiB download cap.
+const MAX_ANSWER_BYTES: usize = 128 * 1024 * 1024;
+
+fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_ANSWER_BYTES))
+        .max_frame_size(Some(MAX_ANSWER_BYTES))
 }
 
 async fn events_closed(events: &Option<mpsc::UnboundedSender<TabEvent>>) {
@@ -268,6 +278,32 @@ fn answer_of(frame: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_answer_larger_than_sixteen_megabytes_arrives() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let picture = "A".repeat(27 * 1024 * 1024);
+        let expected = picture.clone();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = stream.next().await {
+                let id = serde_json::from_str::<Value>(&text).unwrap()["id"].clone();
+                let answer = json!({"id": id, "result": {"base64": picture}});
+                stream
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let (control, _) = open(&format!("ws://{address}"), false).await.unwrap();
+        let answer = control.call("Runtime.evaluate", json!({})).await.unwrap();
+        assert_eq!(
+            answer["base64"].as_str().map(str::len),
+            Some(expected.len())
+        );
+    }
 
     #[test]
     fn binding_payload_matches_name_only() {

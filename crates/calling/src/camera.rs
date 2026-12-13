@@ -141,10 +141,49 @@ fn camera_device(info: nokhwa::utils::CameraInfo) -> CameraDevice {
     let key = stable_key(&info.misc()).unwrap_or(fallback_key);
     #[cfg(not(any(windows, target_os = "macos")))]
     let key = fallback_key;
-    CameraDevice {
-        key,
-        name: info.human_name(),
+    #[cfg(target_os = "linux")]
+    let name = match info.index() {
+        CameraIndex::Index(number) => {
+            full_name(&info.human_name(), usb_interface_name(*number).as_deref())
+        }
+        CameraIndex::String(_) => info.human_name(),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let name = info.human_name();
+    CameraDevice { key, name }
+}
+
+/// The longest V4L2 card name: the kernel cuts longer ones, such as
+/// "Integrated Camera: Integrated C" for "Integrated Camera" and its IR twin.
+#[cfg(any(target_os = "linux", test))]
+const V4L2_NAME_LIMIT: usize = 31;
+
+/// A cut V4L2 name gives way to the USB interface string, which is whole, when that string is
+/// the one the cut name ends in ("Integrated Camera: Integrated I" and "Integrated IR Camera").
+/// A generic interface string ("Video Control") leaves the cut name. The name arrives trimmed,
+/// so a cut that ended on a space is one byte shorter.
+#[cfg(any(target_os = "linux", test))]
+fn full_name(card: &str, interface: Option<&str>) -> String {
+    let cut_tail = card.rsplit_once(": ").map_or(card, |(_, tail)| tail);
+    match interface.map(str::trim) {
+        Some(interface)
+            if card.len() + 1 >= V4L2_NAME_LIMIT
+                && !cut_tail.is_empty()
+                && interface.len() > cut_tail.len()
+                && interface.starts_with(cut_tail) =>
+        {
+            interface.to_owned()
+        }
+        _ => card.to_owned(),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn usb_interface_name(index: u32) -> Option<String> {
+    std::fs::read_to_string(format!(
+        "/sys/class/video4linux/video{index}/device/interface"
+    ))
+    .ok()
 }
 
 /// The AVFoundation `uniqueID` stays the same when cameras come and go; the
@@ -294,7 +333,7 @@ fn query_camera_infos() -> Vec<nokhwa::utils::CameraInfo> {
 }
 
 /// Keep a node unless we know it cannot capture video. Unknown stays listed.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
 fn keeps_when_capture_known(captures: Option<bool>) -> bool {
     captures.unwrap_or(true)
 }
@@ -312,10 +351,10 @@ fn captures_from_querycap(capabilities: u32, device_caps: u32) -> bool {
 }
 
 #[cfg(test)]
-fn first_listed_index(nodes: &[(u32, Option<bool>)]) -> u32 {
+fn first_listed_index(nodes: &[(u32, Option<NodeProfile>)]) -> u32 {
     nodes
         .iter()
-        .find(|(_, captures)| keeps_when_capture_known(*captures))
+        .find(|(_, profile)| keeps_node(profile.as_ref()))
         .map(|(index, _)| *index)
         .unwrap_or(0)
 }
@@ -325,11 +364,41 @@ fn linux_keeps_camera(info: &nokhwa::utils::CameraInfo) -> bool {
     let CameraIndex::Index(number) = info.index() else {
         return true;
     };
-    keeps_when_capture_known(node_captures_video(*number))
+    keeps_node(node_profile(*number).as_ref())
 }
 
+/// What a V4L2 node says about itself.
+#[cfg(any(target_os = "linux", test))]
+struct NodeProfile {
+    captures: bool,
+    /// Capture pixel formats as V4L2 fourcc codes; empty when the node did not list them.
+    formats: Vec<u32>,
+}
+
+/// Keep a node unless we know it gives no picture the capture can open: a metadata node, or a
+/// face sign-in IR sensor that only offers greyscale. Unknown stays listed.
+#[cfg(any(target_os = "linux", test))]
+fn keeps_node(profile: Option<&NodeProfile>) -> bool {
+    profile.is_none_or(|profile| profile.captures && opens_a_format(&profile.formats))
+}
+
+/// The fourcc codes of `USABLE_FORMATS`.
+#[cfg(any(target_os = "linux", test))]
+const OPENABLE: [&[u8; 4]; 3] = [b"NV12", b"YUYV", b"MJPG"];
+
+#[cfg(any(target_os = "linux", test))]
+fn opens_a_format(formats: &[u32]) -> bool {
+    formats.is_empty()
+        || formats.iter().any(|format| {
+            OPENABLE
+                .iter()
+                .any(|code| u32::from_le_bytes(**code) == *format)
+        })
+}
+
+/// Reads `/dev/video{index}` once for its capabilities and capture formats.
 #[cfg(target_os = "linux")]
-fn node_captures_video(index: u32) -> Option<bool> {
+fn node_profile(index: u32) -> Option<NodeProfile> {
     let path = std::ffi::CString::new(format!("/dev/video{index}")).ok()?;
     // QUERYCAP does not need write access. O_RDWR hides a metadata node the
     // user can read but not write, and that node then stays in the list.
@@ -338,12 +407,46 @@ fn node_captures_video(index: u32) -> Option<bool> {
         return None;
     }
     let mut caps = V4l2Capability::default();
-    let rc = unsafe { libc::ioctl(fd, V4L2_QUERYCAP, &mut caps) };
+    let profile = (unsafe { libc::ioctl(fd, V4L2_QUERYCAP, &mut caps) } >= 0).then(|| {
+        let captures = captures_from_querycap(caps.capabilities, caps.device_caps);
+        let mut formats = Vec::new();
+        // A node that does not capture has no capture formats to list.
+        let listed = if captures { V4L2_MAX_FORMATS } else { 0 };
+        for position in 0..listed {
+            let mut description = V4l2FormatDescription {
+                index: position,
+                kind: V4L2_BUF_TYPE_VIDEO_CAPTURE,
+                ..V4l2FormatDescription::default()
+            };
+            if unsafe { libc::ioctl(fd, V4L2_ENUM_FMT, &mut description) } < 0 {
+                break;
+            }
+            formats.push(description.pixel_format);
+        }
+        NodeProfile { captures, formats }
+    });
     unsafe { libc::close(fd) };
-    if rc < 0 {
-        return None;
-    }
-    Some(captures_from_querycap(caps.capabilities, caps.device_caps))
+    profile
+}
+
+#[cfg(target_os = "linux")]
+const V4L2_ENUM_FMT: libc::c_ulong = 0xc040_5602;
+#[cfg(target_os = "linux")]
+const V4L2_BUF_TYPE_VIDEO_CAPTURE: u32 = 1;
+#[cfg(target_os = "linux")]
+const V4L2_MAX_FORMATS: u32 = 64;
+
+#[cfg(target_os = "linux")]
+#[repr(C)]
+#[derive(Default)]
+struct V4l2FormatDescription {
+    index: u32,
+    kind: u32,
+    flags: u32,
+    description: [u8; 32],
+    pixel_format: u32,
+    mbus_code: u32,
+    reserved: [u32; 3],
 }
 
 #[cfg(target_os = "linux")]
@@ -1186,6 +1289,78 @@ mod tests {
         assert_eq!(entries[1].choice, DeviceChoice::Device("0".into()));
     }
 
+    fn node(captures: bool, codes: &[&[u8; 4]]) -> Option<NodeProfile> {
+        Some(NodeProfile {
+            captures,
+            formats: codes
+                .iter()
+                .map(|code| u32::from_le_bytes(**code))
+                .collect(),
+        })
+    }
+
+    #[test]
+    fn a_face_sign_in_sensor_is_not_a_call_camera() {
+        // An integrated webcam's IR twin offers greyscale only, which the capture cannot open.
+        assert!(!keeps_node(node(true, &[b"GREY"]).as_ref()));
+        assert!(!keeps_node(node(true, &[b"Y8I ", b"Z16 "]).as_ref()));
+        assert!(keeps_node(node(true, &[b"MJPG", b"YUYV"]).as_ref()));
+        // A camera that also offers greyscale stays.
+        assert!(keeps_node(node(true, &[b"GREY", b"YUYV"]).as_ref()));
+        // A metadata node, whatever it lists.
+        assert!(!keeps_node(node(false, &[]).as_ref()));
+        // Formats unknown, or the node unreadable: kept.
+        assert!(keeps_node(node(true, &[]).as_ref()));
+        assert!(keeps_node(None));
+    }
+
+    #[test]
+    fn with_the_ir_sensor_listed_first_the_default_is_the_colour_camera() {
+        let nodes = [
+            (2, node(true, &[b"GREY"])),
+            (3, node(false, &[])),
+            (0, node(true, &[b"MJPG", b"YUYV"])),
+            (1, node(false, &[])),
+        ];
+        assert_eq!(first_listed_index(&nodes), 0);
+    }
+
+    #[test]
+    fn a_name_the_kernel_cut_shows_the_usb_name() {
+        assert_eq!(
+            full_name(
+                "Integrated Camera: Integrated I",
+                Some("Integrated IR Camera\n")
+            ),
+            "Integrated IR Camera"
+        );
+        assert_eq!(
+            full_name("HD Pro Webcam C920", Some("Video Interface")),
+            "HD Pro Webcam C920"
+        );
+        // A generic interface string does not replace a cut but meaningful name.
+        assert_eq!(
+            full_name("Some Long Vendor Webcam: Front C", Some("Video Control")),
+            "Some Long Vendor Webcam: Front C"
+        );
+        // A cut that ended on a space arrives trimmed, one byte short.
+        assert_eq!(
+            full_name(
+                "Integrated Cameras: Integrated",
+                Some("Integrated RGB Camera")
+            ),
+            "Integrated RGB Camera"
+        );
+        assert_eq!(
+            full_name("Integrated Camera: Integrated C", None),
+            "Integrated Camera: Integrated C"
+        );
+        assert_eq!(
+            full_name("Integrated Camera: Integrated C", Some(" ")),
+            "Integrated Camera: Integrated C"
+        );
+    }
+
     #[test]
     fn linux_metadata_node_is_dropped_and_same_name_capture_stays() {
         let devices = [
@@ -1566,7 +1741,10 @@ mod tests {
 
     #[test]
     fn system_default_uses_the_first_remaining_capture_node() {
-        assert_eq!(first_listed_index(&[(0, Some(false)), (1, Some(true))]), 1);
+        assert_eq!(
+            first_listed_index(&[(0, node(false, &[])), (1, node(true, &[b"YUYV"]))]),
+            1
+        );
         // macOS opens the camera macOS prefers instead (camera_default).
         if cfg!(target_os = "macos") {
             return;

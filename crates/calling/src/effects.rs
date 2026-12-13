@@ -95,6 +95,24 @@ pub struct EffectsStage {
     previous_frame: Option<Instant>,
     processed: u64,
     average_ms: f64,
+    #[cfg(target_os = "linux")]
+    gpu: GpuState,
+}
+
+/// The GPU compositor, opened off the camera thread on the first background that needs it;
+/// the CPU composes until it is ready.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+enum GpuState {
+    #[default]
+    Untried,
+    Opening(
+        std::thread::JoinHandle<
+            Result<crate::gpu_effects::GpuEffects, crate::gpu_effects::GpuError>,
+        >,
+    ),
+    Ready(Box<crate::gpu_effects::GpuEffects>),
+    Off,
 }
 
 impl EffectsStage {
@@ -111,6 +129,8 @@ impl EffectsStage {
             previous_frame: None,
             processed: 0,
             average_ms: 0.,
+            #[cfg(target_os = "linux")]
+            gpu: GpuState::default(),
         }
     }
 
@@ -118,6 +138,9 @@ impl EffectsStage {
         let effects = self.settings.effects();
         let blur = self.settings.enabled();
         let standout = self.settings.standout();
+        if !blur {
+            self.settings.set_composed_on_gpu(false);
+        }
         if !blur && !standout && !effects.alters_frame() {
             self.previous_frame = None;
             return buffer;
@@ -218,11 +241,74 @@ impl EffectsStage {
 
     fn compose_background(&mut self, mut buffer: I420Buffer) -> I420Buffer {
         if self.shown.is_empty() {
+            self.settings.set_composed_on_gpu(false);
+            return buffer;
+        }
+        #[cfg(target_os = "linux")]
+        if self.compose_on_gpu(&mut buffer) {
             return buffer;
         }
         let matte = refine(&self.shown, Planes::of(&buffer));
         self.blur.compose(&mut buffer, &matte);
         buffer
+    }
+
+    /// `false` leaves `buffer` untouched for the CPU path.
+    #[cfg(target_os = "linux")]
+    fn compose_on_gpu(&mut self, buffer: &mut I420Buffer) -> bool {
+        use crate::gpu_effects::{GpuEffects, GpuError, handles};
+        if !handles(buffer) {
+            self.settings.set_composed_on_gpu(false);
+            return false;
+        }
+        if matches!(self.gpu, GpuState::Untried) {
+            self.gpu = match std::thread::Builder::new()
+                .name("camera effects gpu".to_owned())
+                .spawn(GpuEffects::new)
+            {
+                Ok(opening) => GpuState::Opening(opening),
+                Err(error) => {
+                    eprintln!("camera effects: composing on the CPU, {error}");
+                    GpuState::Off
+                }
+            };
+        }
+        if matches!(&self.gpu, GpuState::Opening(opening) if opening.is_finished()) {
+            let GpuState::Opening(opening) = std::mem::replace(&mut self.gpu, GpuState::Off) else {
+                unreachable!("checked above");
+            };
+            self.gpu = match opening.join() {
+                Ok(Ok(gpu)) => {
+                    eprintln!("camera effects: composing on {}", gpu.adapter_name());
+                    GpuState::Ready(Box::new(gpu))
+                }
+                Ok(Err(error)) => {
+                    eprintln!("camera effects: composing on the CPU, {error}");
+                    GpuState::Off
+                }
+                Err(_) => {
+                    eprintln!("camera effects: composing on the CPU, opening the GPU panicked");
+                    GpuState::Off
+                }
+            };
+        }
+        let GpuState::Ready(gpu) = &mut self.gpu else {
+            self.settings.set_composed_on_gpu(false);
+            return false;
+        };
+        let (width, height) = (buffer.width() as usize, buffer.height() as usize);
+        let picture = self.blur.picture_planes(width, height);
+        let composed = match gpu.compose(buffer, &self.shown, picture) {
+            Ok(()) => true,
+            Err(GpuError::Layout) => false,
+            Err(error) => {
+                eprintln!("camera effects: GPU compositor off, back on the CPU: {error}");
+                self.gpu = GpuState::Off;
+                false
+            }
+        };
+        self.settings.set_composed_on_gpu(composed);
+        composed
     }
 
     fn frame(&mut self, buffer: I420Buffer, auto_framing: bool, elapsed: Duration) -> I420Buffer {

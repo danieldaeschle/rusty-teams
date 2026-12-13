@@ -76,6 +76,7 @@ pub struct BlurSettings {
     cutout: Mutex<Option<Arc<Cutout>>>,
     model: Mutex<&'static str>,
     unavailable: AtomicBool,
+    composed_on_gpu: AtomicBool,
 }
 
 impl BlurSettings {
@@ -146,6 +147,15 @@ impl BlurSettings {
         *self.model.lock().expect("model lock")
     }
 
+    pub fn set_composed_on_gpu(&self, on_gpu: bool) {
+        self.composed_on_gpu.store(on_gpu, Ordering::Relaxed);
+    }
+
+    /// Whether the last background was composed by `gpu_effects`.
+    pub fn composed_on_gpu(&self) -> bool {
+        self.composed_on_gpu.load(Ordering::Relaxed)
+    }
+
     pub fn set_average_ms(&self, average_ms: f64) {
         self.average_micros
             .store((average_ms * 1000.) as u32, Ordering::Relaxed);
@@ -185,12 +195,16 @@ impl BlurStage {
         }
     }
 
+    /// The chosen picture covered to `width` x `height`; `None` blurs the background.
+    pub(crate) fn picture_planes(&mut self, width: usize, height: usize) -> Option<&PicturePlanes> {
+        self.refresh_covered(width, height);
+        self.covered.as_ref().map(|covered| &covered.planes)
+    }
+
     pub fn compose(&mut self, buffer: &mut I420Buffer, matte: &Matte) {
-        self.refresh_covered(buffer.width() as usize, buffer.height() as usize);
         let backdrop = self
-            .covered
-            .as_ref()
-            .map_or(Backdrop::Blur, |covered| Backdrop::Picture(&covered.planes));
+            .picture_planes(buffer.width() as usize, buffer.height() as usize)
+            .map_or(Backdrop::Blur, Backdrop::Picture);
         composite(buffer, matte, backdrop);
     }
 }

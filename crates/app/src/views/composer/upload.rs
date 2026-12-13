@@ -8,16 +8,37 @@ use super::UploadEvent;
 use super::UploadHandle;
 
 use super::super::attachment_tray::{
-    DoneFile, JobKind, LoadedFile, MAX_ATTACHMENTS, PasteAction, UploadJob, UploadResult,
-    discard_uploaded, names_of, paste_action, pasted_image_name, prepare_pasted_image,
-    read_attachment,
+    Destination, DoneFile, JobKind, LoadedFile, MAX_ATTACHMENTS, PasteAction, UploadJob,
+    UploadResult, discard_uploaded, names_of, paste_action, pasted_image_name,
+    prepare_fetched_image, prepare_pasted_image, read_attachment,
 };
 use crate::remote_image::RemoteImage;
 use crate::runtime;
 use gpui_kit::component::input::InlineToken;
 use std::ops::Range;
 use std::path::PathBuf;
-use teams_core::{Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, has_markdown};
+use teams_core::{
+    Edit, FileReference, OBJECT_MARK, TABLE_MARK, UploadedFile, data_url_image, has_markdown,
+};
+
+#[cfg(not(test))]
+fn clipboard_html() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get().html().ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_CLIPBOARD_HTML: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+use arboard as _;
+
+#[cfg(test)]
+fn clipboard_html() -> Option<String> {
+    TEST_CLIPBOARD_HTML.with(|html| html.borrow().clone())
+}
 
 pub(super) fn image_token(id: u64) -> InlineToken {
     InlineToken::new(format!("{IMAGE_TOKEN_PREFIX}{id}"), OBJECT_MARK.to_string()).block()
@@ -137,10 +158,8 @@ impl Composer {
         }
         self.previous_value = self.input.read(cx).value().to_string();
     }
-    pub(super) fn files_allowed(&self) -> bool {
-        self.conversation_id
-            .as_deref()
-            .is_some_and(|conversation_id| !conversation_id.is_empty())
+    pub(super) fn destination(&self, cx: &App) -> Destination {
+        Destination::of(self.conversation_id.as_deref(), &self.app.read(cx).store)
     }
     pub(super) fn cancel_uploads(&mut self) {
         for (_, handle) in self.uploads.drain() {
@@ -216,10 +235,11 @@ impl Composer {
         let Some(&id) = ids.first() else {
             return;
         };
+        let destination = self.destination(cx);
         cx.spawn_in(window, async move |this, cx| {
             let loaded = cx
                 .background_executor()
-                .spawn(async move { prepare_pasted_image(pasted) })
+                .spawn(async move { prepare_pasted_image(pasted, destination) })
                 .await;
             this.update_in(cx, |this, window, cx| {
                 this.finish_reading(id, loaded, window, cx)
@@ -273,13 +293,119 @@ impl Composer {
             return false;
         }
         if let Some(lines) = self.copied_lines(item, &text) {
-            let cursor = self.draft.insert_lines(self.selection(cx), &lines);
+            let cursor = self.draft.paste_lines(self.selection(cx), &lines);
             self.commit(Some(cursor), window, cx);
             return true;
         }
-        self.pasted_markdown = has_markdown(&text).then_some(text);
-        false
+        if self.in_table(window, cx) || self.app.read(cx).markdown_mode {
+            return false;
+        }
+        self.paste_rich(text, window, cx);
+        true
     }
+
+    /// Reads the clipboard's HTML off the UI thread, so gpui can still answer when it owns the
+    /// clipboard.
+    fn paste_rich(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let earlier = self.paste.take();
+        self.paste = Some(cx.spawn_in(window, async move |this, cx| {
+            if let Some(earlier) = earlier {
+                earlier.await;
+            }
+            let html = cx
+                .background_executor()
+                .spawn(async { clipboard_html() })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                // An edit takes no images: a paste of images alone falls back to its plain text.
+                let markdown_mode = this.app.read(cx).markdown_mode;
+                let pasted = html
+                    .as_deref()
+                    .filter(|_| !markdown_mode)
+                    .and_then(Draft::from_pasted_html)
+                    .filter(|pasted| this.editing.is_none() || pasted.has_text());
+                if let Some(pasted) = pasted {
+                    let (cursor, images) = this.draft.insert_pasted(this.selection(cx), &pasted);
+                    this.commit(Some(cursor), window, cx);
+                    if !images.is_empty() {
+                        this.paste_step = Some(this.history_index);
+                    }
+                    this.add_pasted_sources(images, window, cx);
+                    return;
+                }
+                let text = text.replace("\r\n", "\n");
+                this.pasted_markdown =
+                    (!markdown_mode && has_markdown(&text)).then(|| text.clone());
+                this.input
+                    .update(cx, |state, cx| state.replace(text, window, cx));
+            })
+            .ok();
+        }));
+    }
+
+    /// Each image of a rich paste goes in at its place once fetched, then uploads like a pasted
+    /// screenshot, as Teams web uploads every pasted image it does not host itself.
+    fn add_pasted_sources(
+        &mut self,
+        images: Vec<(usize, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing.is_some() || images.is_empty() {
+            return;
+        }
+        self.make_room(images.len(), cx);
+        let ids = self
+            .tray
+            .add_pending(&vec![pasted_image_name(); images.len()]);
+        let destination = self.destination(cx);
+        let state = self.app.read(cx);
+        let engine = state.engine.clone().filter(|_| !state.mode.demo);
+        for (id, (offset, source)) in ids.into_iter().zip(images) {
+            self.pending_anchors.insert(id, offset);
+            let local = data_url_image(&source);
+            let fetched = match (&local, &engine) {
+                (None, Some(engine)) => {
+                    let engine = engine.clone();
+                    Some(runtime::spawn(
+                        async move { engine.pasted_image(&source).await },
+                    ))
+                }
+                _ => None,
+            };
+            cx.spawn_in(window, async move |this, cx| {
+                let bytes = match (local, fetched) {
+                    (Some(bytes), _) => Some(bytes),
+                    (None, Some(receiver)) => match receiver.await {
+                        Ok(Ok(bytes)) => Some(bytes),
+                        Ok(Err(error)) => {
+                            app_base::diagnostics::record(format!(
+                                "attachments: pasted image failed: {error}"
+                            ));
+                            None
+                        }
+                        Err(_) => None,
+                    },
+                    (None, None) => None,
+                };
+                let loaded = match bytes {
+                    Some(bytes) => {
+                        cx.background_executor()
+                            .spawn(async move { prepare_fetched_image(bytes, destination) })
+                            .await
+                    }
+                    None => Err(format!("Could not paste {}.", pasted_image_name())),
+                };
+                this.update_in(cx, |this, window, cx| {
+                    this.finish_reading(id, loaded, window, cx)
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
     pub(super) fn finish_reading(
         &mut self,
         id: u64,
@@ -289,12 +415,12 @@ impl Composer {
     ) {
         match loaded {
             Ok(loaded) => {
-                let files_allowed = self.files_allowed();
-                let job = self.tray.finish_reading(id, loaded, files_allowed);
-                if self.tray.image(id).is_some() {
-                    self.insert_image_token(id, window, cx);
-                } else {
+                let destination = self.destination(cx);
+                let job = self.tray.finish_reading(id, loaded, destination);
+                if self.tray.image(id).is_none() {
                     self.pending_anchors.remove(&id);
+                } else if self.editing.is_none() {
+                    self.insert_image_token(id, window, cx);
                 }
                 if let Some(job) = job {
                     self.start_upload(job, cx);
