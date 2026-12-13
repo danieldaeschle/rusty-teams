@@ -396,6 +396,14 @@ pub(super) fn share_carrier_mid(remote: &RemoteOffer) -> Option<String> {
         .and_then(|line| line.browser_mids.last().cloned())
 }
 
+pub(super) fn remember_share_mids(plan: &mut OfferPlan, remote: &RemoteOffer) {
+    for mid in share_mids(remote) {
+        if !plan.screen_share_mids.contains(&mid) {
+            plan.screen_share_mids.push(mid);
+        }
+    }
+}
+
 pub(super) fn adopt_negotiated_share(
     peer: &PeerConnection,
     remote: &RemoteOffer,
@@ -1370,7 +1378,7 @@ mod re_offer_tests {
             )
             .await
             .unwrap();
-            self.plan = answered.remote.plan();
+            remember_share_mids(&mut self.plan, &answered.remote);
             adopt_negotiated_share(&self.peer, &answered.remote, &mut self.local_video).unwrap();
         }
 
@@ -1546,6 +1554,36 @@ mod re_offer_tests {
         call.accept(&browser, &signaled).await;
         assert_eq!(call.local_video.share_mid().as_deref(), Some("video_2"));
         call.assert_sharing("active caller");
+        call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn removing_the_shared_line_stops_capture_and_notifies_once() {
+        let mut call = IncomingDirectCall::answered().await;
+        let base = with_line(OFFER, "data_2", DATA_LINE);
+        let offer = with_line(&base, "video_2", REMOTE_SHARE);
+        call.receive(&offer).await;
+        let (browser, signaled) = call.share().await;
+        call.accept(&browser, &signaled).await;
+        call.assert_sharing("before removal");
+        assert!(stop_removed_share(&mut call.local_video).is_none());
+        call.receive(&offer.replace("m=video 1234 ", "m=video 0 "))
+            .await;
+        assert_eq!(
+            stop_removed_share(&mut call.local_video).as_deref(),
+            Some(SHARE_REFUSED_NOTICE)
+        );
+        assert!(!call.local_video.sharing());
+        assert!(stop_removed_share(&mut call.local_video).is_none());
+        let next = offer.replace("video_2", "video_3");
+        call.receive(&next).await;
+        let (browser, signaled) = call.share().await;
+        assert_eq!(
+            directions_labelled(&signaled.sdp, "applicationsharing-video"),
+            ["sendrecv"]
+        );
+        call.accept(&browser, &signaled).await;
+        call.assert_sharing("replacement line");
         call.peer.close();
     }
 

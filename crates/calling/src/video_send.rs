@@ -631,12 +631,12 @@ impl LocalVideo {
         let Some(kept) = self.share_line().filter(|line| line.mid().is_none()) else {
             return Ok(());
         };
-        let pending = self.share_live()
-            && !Self::begin_share_on(&line, &self.screen.track, self.effective_share_fps_limit())?;
         kept.stop()
             .map_err(|error| Error::Webrtc(error.to_string()))?;
-        self.share_parameters_pending = pending;
-        self.add_share_line(line, None)
+        self.add_share_line(line.clone(), None)?;
+        self.share_parameters_pending = self.share_live()
+            && !Self::begin_share_on(&line, &self.screen.track, self.effective_share_fps_limit())?;
+        Ok(())
     }
 
     pub fn add_share_line(
@@ -783,7 +783,6 @@ impl LocalVideo {
         track: &RtcVideoTrack,
         framerate_limit: f64,
     ) -> Result<bool> {
-        Self::ensure_send_direction(transceiver)?;
         let sender = transceiver.sender();
         // Configure share parameters before attaching the track so the first
         // frame never encodes under another degradation preference.
@@ -795,6 +794,10 @@ impl LocalVideo {
         sender
             .set_track(Some(MediaStreamTrack::Video(track.clone())))
             .map_err(|error| Error::Webrtc(error.to_string()))?;
+        if let Err(error) = Self::ensure_send_direction(transceiver) {
+            let _ = sender.set_track(None);
+            return Err(error);
+        }
         Ok(configured)
     }
 

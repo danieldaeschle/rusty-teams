@@ -5,6 +5,38 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+fn report_stopped_share(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+    notice: String,
+) {
+    sync_software_audio(
+        &s.factory,
+        options,
+        &s.input,
+        s.muted || s.local_hold,
+        s.remote_audio.clone(),
+        &s.current.peer,
+        &s.track,
+        software_wanted(
+            s.mic_settings,
+            s.share_sound_wanted,
+            &s.local_video,
+            live.audio.as_ref(),
+        ),
+        false,
+        &mut s.software_audio,
+        s.mic_settings,
+        control,
+        timeline,
+    );
+    clear_share(control);
+    control.send(CallUpdate::Notice(notice));
+}
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn promote_escalation(
     s: &mut DriveState,
@@ -495,28 +527,7 @@ pub(super) async fn on_callback(
                             && !answer.from_mixer
                             && s.local_video.share_sending();
                         if let Some(notice) = share_error {
-                            sync_software_audio(
-                                &s.factory,
-                                options,
-                                &s.input,
-                                s.muted || s.local_hold,
-                                s.remote_audio.clone(),
-                                &s.current.peer,
-                                &s.track,
-                                software_wanted(
-                                    s.mic_settings,
-                                    s.share_sound_wanted,
-                                    &s.local_video,
-                                    live.audio.as_ref(),
-                                ),
-                                false,
-                                &mut s.software_audio,
-                                s.mic_settings,
-                                control,
-                                timeline,
-                            );
-                            clear_share(control);
-                            control.send(CallUpdate::Notice(notice));
+                            report_stopped_share(s, options, live, control, timeline, notice);
                         }
                         if let Some(url) = answer.links.get("mediaAcknowledgement") {
                             let _ = s
@@ -846,11 +857,7 @@ pub(super) async fn on_callback(
                                     );
                                 }
                             }
-                            for mid in answered.remote.plan().screen_share_mids {
-                                if !s.layout_plan.screen_share_mids.contains(&mid) {
-                                    s.layout_plan.screen_share_mids.push(mid);
-                                }
-                            }
+                            remember_share_mids(&mut s.layout_plan, &answered.remote);
                             if on_pending {
                                 if let Some(pending) = s.next.as_mut() {
                                     pending.answered = Some(answered);
@@ -868,12 +875,29 @@ pub(super) async fn on_callback(
                                     &s.roster,
                                 );
                             } else if s.layout == Layout::OneToOne {
+                                let mut stopped = stop_removed_share(&mut s.local_video);
                                 if let Err(error) = adopt_negotiated_share(
                                     &s.current.peer,
                                     &answered.remote,
                                     &mut s.local_video,
                                 ) {
                                     timeline.record("sharing line not attached", error.to_string());
+                                    if s.local_video.share_live() {
+                                        stop_unanswered_share(&mut s.local_video);
+                                        stopped =
+                                            Some(notice_with_detail(SHARING_START_NOTICE, error));
+                                    }
+                                }
+                                if let Some(notice) = stopped {
+                                    if s.glare_resend
+                                        .as_ref()
+                                        .is_some_and(|retry| retry.change == Change::Share(true))
+                                    {
+                                        s.glare_resend = None;
+                                    }
+                                    report_stopped_share(
+                                        s, options, live, control, timeline, notice,
+                                    );
                                 }
                                 if let Some((mid, camera)) = moved_camera_line(
                                     &s.current.peer,
