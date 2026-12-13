@@ -151,6 +151,12 @@ impl Roster {
         let Some(participants) = body["participants"].as_object() else {
             return self.lobby_count != old_lobby_count;
         };
+        // A delta the server numbered above the snapshot reports a change that happened
+        // after it, whatever the participant's own version counter says.
+        let after_snapshot = matches!(
+            (body["sequenceNumber"].as_u64(), self.snapshot_sequence),
+            (Some(delta), Some(snapshot)) if delta > snapshot
+        );
         for (mri, participant) in participants {
             let state = participant["state"].as_str();
             let departed = participant.is_null() || state == Some("inactive");
@@ -175,7 +181,10 @@ impl Roster {
             let known = self.members.iter().position(|member| &member.mri == mri);
             // An omitted participant was absent at the full snapshot, even if a
             // queued delta naming them only arrives after the conversation answer.
-            if known.is_none() && self.snapshot_sequence.is_some_and(|seq| version <= seq) {
+            if known.is_none()
+                && !after_snapshot
+                && self.snapshot_sequence.is_some_and(|seq| version <= seq)
+            {
                 continue;
             }
             if known.is_some_and(|index| self.members[index].version > version) {
@@ -707,6 +716,21 @@ mod tests {
             json!({"guest": participant("Guest", 6, "active", false, 201)})
         )));
         assert_eq!(roster.entries().len(), 1);
+    }
+
+    /// A meeting numbers participants per person, so a late joiner's version starts well
+    /// below the sequence number the join answer carried.
+    #[test]
+    fn a_late_joiner_arrives_even_when_their_own_version_is_below_the_join_answer() {
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&json!({"sequenceNumber": 1156, "participants": {}}));
+        let joined = json!({
+            "type": "Delta",
+            "sequenceNumber": 1157,
+            "participants": {"guest": participant("Guest", 3, ACTIVE, false, 201)},
+        });
+        assert!(roster.apply(&joined));
+        assert_eq!(roster.members().len(), 1);
     }
 
     #[test]
