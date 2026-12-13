@@ -822,14 +822,22 @@ pub(super) async fn apply_hold_answer(
     let answer = to_browser_answer(teams_answer, signaled, browser_offer)?;
     let mut running = keep_media_running(&answer, browser_offer);
     let mut sending_camera = None;
-    if change == Change::Hold(true)
+    if let Change::Hold(hold) = change
         && let Some(mid) = direct_camera_mid
     {
-        if RemoteSends::of(peer, mid, None, None).camera {
-            sending_camera = Some(mid.to_owned());
+        // A hold answer is always inactive. On resume the answer is authoritative again.
+        let sends = if hold {
+            RemoteSends::of(peer, mid, None, None).camera
         } else {
-            // Mirroring our sendrecv offer would make a receive-only peer appear to send.
+            !matches!(
+                direction_of(&answer, mid).as_deref(),
+                Some("recvonly" | INACTIVE)
+            )
+        };
+        if !sends {
             running = stop_sending_on(&running, mid);
+        } else if hold {
+            sending_camera = Some(mid.to_owned());
         }
     }
     set_browser_answer(peer, &running).await?;
@@ -1440,8 +1448,8 @@ mod re_offer_tests {
     #[tokio::test]
     async fn resume_restores_only_a_previously_sending_camera() {
         let cases = [
-            ("sendrecv", true, false, "recvonly"),
             ("sendrecv", false, false, "recvonly"),
+            ("sendrecv", true, false, "recvonly"),
             ("sendonly", false, false, "recvonly"),
             ("recvonly", true, false, "inactive"),
             ("inactive", false, false, "inactive"),
@@ -1487,10 +1495,18 @@ mod re_offer_tests {
                 direction_of(&browser, &call.camera_mid).as_deref(),
                 Some(expected)
             );
-            let answer = resumed
-                .sdp
-                .replace("a=setup:actpass", "a=setup:passive")
-                .replace("a=recvonly", "a=sendonly");
+            let answer = resumed.sdp.replace("a=setup:actpass", "a=setup:passive");
+            let answer = if re_offer {
+                answer.replace("a=recvonly", "a=sendonly")
+            } else {
+                rewrite_directions(&answer, |line| {
+                    (line.kind == "video").then_some(if camera_after {
+                        "recvonly"
+                    } else {
+                        INACTIVE
+                    })
+                })
+            };
             apply_hold_answer(
                 &call.peer,
                 &answer,
@@ -1502,9 +1518,15 @@ mod re_offer_tests {
             )
             .await
             .unwrap();
-            call.receive(&camera("inactive")).await;
+            if re_offer {
+                call.receive(&camera("inactive")).await;
+            }
             let (_, next) = call.hold_offer(false, false, held_mid.as_deref()).await;
-            assert_eq!(directions_labelled(&next.sdp, "main-video"), ["inactive"]);
+            assert_eq!(
+                directions_labelled(&next.sdp, "main-video"),
+                ["inactive"],
+                "after resume: {remote}, camera {camera_before} -> {camera_after}, re-offer {re_offer}"
+            );
             call.peer.close();
         }
     }
