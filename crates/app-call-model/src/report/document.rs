@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use calling::{EndKind, EndReason, MediaPath};
 use serde::Serialize;
@@ -64,6 +65,7 @@ pub struct Report {
 pub struct AppInfo {
     pub version: &'static str,
     pub build: &'static str,
+    pub runtime: String,
     pub os: &'static str,
     pub arch: &'static str,
     pub demo: bool,
@@ -219,6 +221,33 @@ fn kind_slug(kind: CallKind) -> &'static str {
     }
 }
 
+/// Which binary ran the call: the AppImage the runtime started from, else the executable.
+/// The home folder is shortened to `~` so a report can be shared as it is.
+fn runtime_path() -> String {
+    let appimage = std::env::var_os("APPIMAGE").filter(|path| !path.is_empty());
+    let Some(path) = appimage
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+    else {
+        return "unknown".to_owned();
+    };
+    shorten_home(&path.to_string_lossy(), home_dir().as_deref())
+}
+
+fn home_dir() -> Option<String> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .find_map(|name| std::env::var(name).ok())
+        .map(|home| home.trim_end_matches(['/', '\\']).to_owned())
+        .filter(|home| !home.is_empty())
+}
+
+fn shorten_home(path: &str, home: Option<&str>) -> String {
+    home.and_then(|home| path.strip_prefix(home))
+        .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+        .map_or_else(|| path.to_owned(), |rest| format!("~{rest}"))
+}
+
 fn path_name(path: MediaPath) -> &'static str {
     match path {
         MediaPath::Pending => "pending",
@@ -334,6 +363,7 @@ impl CallRecorder {
             app: AppInfo {
                 version: env!("CARGO_PKG_VERSION"),
                 build: app_base::version::build_version(),
+                runtime: runtime_path(),
                 os: std::env::consts::OS,
                 arch: std::env::consts::ARCH,
                 demo: self.demo,
@@ -634,6 +664,24 @@ mod tests {
             label: label.to_owned(),
             detail: detail.to_owned(),
         }
+    }
+
+    #[test]
+    fn the_runtime_path_hides_the_home_folder() {
+        assert_eq!(
+            shorten_home("/home/mara/.local/bin/teams", Some("/home/mara")),
+            "~/.local/bin/teams"
+        );
+        assert_eq!(shorten_home("/home/mara", Some("/home/mara")), "~");
+        assert_eq!(
+            shorten_home("/home/maravel/teams", Some("/home/mara")),
+            "/home/maravel/teams"
+        );
+        assert_eq!(
+            shorten_home("/usr/bin/teams", Some("/home/mara")),
+            "/usr/bin/teams"
+        );
+        assert_eq!(shorten_home("/usr/bin/teams", None), "/usr/bin/teams");
     }
 
     #[test]
