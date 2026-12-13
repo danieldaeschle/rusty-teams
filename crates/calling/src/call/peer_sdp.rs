@@ -87,7 +87,6 @@ pub(super) struct OfferedMedia {
 
 #[derive(Clone, Copy)]
 pub(super) enum AnswerVideo<'a> {
-    Reject,
     Receive,
     Send(&'a RtcVideoTrack),
 }
@@ -425,6 +424,7 @@ pub(super) fn adopt_negotiated_share(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) async fn answer_offer(
     peer: &PeerConnection,
     track: Option<&RtcAudioTrack>,
@@ -476,12 +476,8 @@ pub(super) async fn answer_offer_with(
                 .collect();
             Error::Webrtc(format!("{error} (offer lines: {})", lines.join(" ")))
         })?;
-    let camera_mid = main_video_mid(&remote).filter(|_| !matches!(video, AnswerVideo::Reject));
-    let kept_share_mids = if matches!(video, AnswerVideo::Reject) {
-        Vec::new()
-    } else {
-        share_mids(&remote)
-    };
+    let camera_mid = main_video_mid(&remote);
+    let kept_share_mids = share_mids(&remote);
     if !keep_receive_slots {
         for transceiver in peer.transceivers() {
             let is_video = matches!(
