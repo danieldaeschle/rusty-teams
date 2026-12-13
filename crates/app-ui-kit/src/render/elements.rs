@@ -1406,6 +1406,7 @@ mod tests {
         let cell = |text: &str| TableCell {
             inline: crate::render::blocks::Inline::plain(text),
             images: Vec::new(),
+            align: Default::default(),
         };
         let rows = vec![
             vec![cell("SKU"), cell("Description")],
