@@ -705,8 +705,9 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     // A failed download keeps the grey strip, as a failed public image does; message images have no failed look either.
     // A public https picture comes from the engine too, so its size is known and the row is measured
     // again once it is in. It loads in the view without an engine or image folder (the demo), after a
-    // failed download (a host the session cannot reach), and for plain http. Nothing measures the row
-    // again after a load in the view, so such a picture keeps the square box it always had.
+    // failed download (a host the session cannot reach), and for plain http. Its size is known only once
+    // decoded and nothing measures the row again then, so it keeps the square box such pictures had
+    // before; a bar image wants the engine path.
     let state = context.cx.global::<AppHandle>().0.read(context.cx);
     let cached = state.directory.image(&image.url).cloned();
     let engine_loads = is_account_image_url(&image.url)

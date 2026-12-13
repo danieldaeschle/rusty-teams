@@ -38,13 +38,13 @@ impl<R: Remote> SyncEngine<R> {
         Ok(self)
     }
 
-    /// Cached file of the image, `None` when not downloaded yet or no image directory is set.
     /// Whether images are kept as files. Without a folder they live in the database, and a view that draws
     /// images from a file path cannot show a downloaded public picture.
     pub fn has_image_dir(&self) -> bool {
         self.image_files.is_some()
     }
 
+    /// Cached file of the image, `None` when not downloaded yet or no image directory is set.
     pub fn image_path(&self, image: &ImageRef) -> Option<PathBuf> {
         self.image_files.as_ref()?.path(image.key())
     }

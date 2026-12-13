@@ -881,8 +881,6 @@ impl AppState {
         self.request_images_by(images, data::fetch_image, cx);
     }
 
-    /// Public pictures (a card's hero image): fetched without the account's token, so the row knows
-    /// their size and is measured again once they are in. Without an engine they load in the view.
     /// Whether public card pictures come from the engine: only with an image folder, as the view draws
     /// them from a file. Otherwise, and once a download failed, the view loads them itself.
     pub fn loads_public_images(&self) -> bool {
@@ -891,7 +889,24 @@ impl AppState {
             .is_some_and(|engine| engine.has_image_dir())
     }
 
-    /// Fetches the public pictures of these cards that are not in yet.
+    /// Fetches the pictures of a card outside a message row (a task dialog): the account's ones and,
+    /// see [`Self::request_public_card_images`], the public ones.
+    pub fn request_card_images(
+        &mut self,
+        cards: &[teams_core::AdaptiveCard],
+        cx: &mut Context<Self>,
+    ) {
+        let account: Vec<ImageRef> = data::account_card_images(cards)
+            .filter(|image| self.directory.image(&image.url).is_none())
+            .collect();
+        if !account.is_empty() {
+            self.request_images(account, cx);
+        }
+        self.request_public_card_images(cards, cx);
+    }
+
+    /// Public pictures (a card's hero image) that are not in yet: fetched without the account's token,
+    /// so the row knows their size and is measured again once they are in.
     pub fn request_public_card_images(
         &mut self,
         cards: &[teams_core::AdaptiveCard],
@@ -960,6 +975,8 @@ impl AppState {
                             log::warn!("image from {host} not loaded: {failure}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
+                                // A failed public picture now loads in the view in another box: measure again.
+                                cx.emit(AppEvent::Images(vec![image.url.clone()]));
                                 state.changed(cx);
                             })
                             .ok();
