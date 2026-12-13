@@ -1395,7 +1395,6 @@ impl NotificationCenter {
         // events as desktop notifications produced two alerts: a shell banner and a
         // floating card. This keeps the persistent card used by GNOME and Hyprland
         // (#104) while messages continue to use desktop notifications.
-        let (ring_payloads, meeting_payloads) = (Vec::new(), Vec::new());
         if !message_toasts.is_empty() || !self.desktop_history.is_empty() {
             let state = self.app.read(cx);
             let unread = unread_conversation_ids(&state.sidebar);
@@ -1440,18 +1439,6 @@ impl NotificationCenter {
             let payload = desktop_payload::message_payload(toast, preview_on, &message_labels);
             visible_logical.insert(payload.key.replace_token());
             visible.push(Self::to_bus(payload, image));
-        }
-        for (payload, caller_id) in ring_payloads {
-            if let Some(user_id) = caller_id.as_deref() {
-                used_avatars.insert(user_id.to_owned());
-            }
-            let image = self.avatar_notification_image(self.app.read(cx), caller_id.as_deref());
-            visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image));
-        }
-        for payload in meeting_payloads {
-            visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, None));
         }
         self.desktop_avatar_cache
             .retain(|user_id, _| used_avatars.contains(user_id));
