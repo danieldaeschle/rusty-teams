@@ -32,6 +32,13 @@ fn word_item(paragraph: ElementRef<'_>) -> Option<(WordItem, Option<ElementRef<'
         }
         _ => return None,
     };
+    if paragraph
+        .ancestors()
+        .filter_map(ElementRef::wrap)
+        .any(|ancestor| matches!(ancestor.value().name(), "td" | "th"))
+    {
+        return None;
+    }
     let marker = paragraph
         .descendants()
         .filter_map(ElementRef::wrap)
@@ -77,18 +84,14 @@ pub(super) fn normalize(fragment: &mut Html) {
         let Some((item, marker)) = word_item(paragraph) else {
             continue;
         };
-        let container = paragraph
-            .ancestors()
-            .filter_map(ElementRef::wrap)
-            .map(|ancestor| ancestor.value().name())
-            .find(|name| matches!(*name, "td" | "th" | "li"));
-        if matches!(container, Some("td" | "th")) {
-            continue;
-        }
         if let Some(marker) = marker {
             markers.push(marker.id());
         }
-        if container == Some("li") {
+        if paragraph
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|ancestor| ancestor.value().name() == "li")
+        {
             continue;
         }
         let previous = paragraph.prev_siblings().find(|node| match node.value() {

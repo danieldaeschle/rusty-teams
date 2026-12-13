@@ -809,9 +809,10 @@ fn browser_paste_keeps_blank_lines_without_copying_the_page_theme() {
 fn word_paragraphs_in_table_cells_keep_their_markers() {
     let item = "<p style='mso-list:l0 level1 lfo1'><span style='mso-list:Ignore'>· </span>A</p>";
     let draft = pasted(&format!(
-        "<table><tr><th>{item}</th></tr><tr><td>{item}</td></tr></table>"
+        "<table><tr><th>{item}</th></tr><tr><td>{item}</td></tr>\
+        <tr><td><ul><li>{item}</li></ul></td></tr></table>"
     ));
-    assert_eq!(draft.plain_text(), "· A\n· A");
+    assert_eq!(draft.plain_text(), "· A\n· A\n· A");
 }
 
 #[test]
