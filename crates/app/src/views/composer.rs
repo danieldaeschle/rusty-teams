@@ -41,7 +41,7 @@ mod slash;
 mod table;
 
 mod history;
-mod mentions;
+pub(crate) mod mentions;
 mod render;
 #[cfg(test)]
 mod tests;
