@@ -1294,6 +1294,17 @@ mod re_offer_tests {
             call.share().await;
             call.reject_share().await;
         }
+        refuse_with_port_zero(&mut call).await;
+        let (_, signaled) = call.share().await;
+        assert_eq!(
+            directions_labelled(&signaled.sdp, "applicationsharing-video"),
+            ["sendonly"],
+            "one live sharing line in the new offer"
+        );
+        call.peer.close();
+    }
+
+    async fn refuse_with_port_zero(call: &mut IncomingDirectCall) {
         let (browser_offer, signaled) = call.share().await;
         let mut answer = crate::sdp::parse(&signaled.sdp).unwrap();
         for media in &mut answer.media {
@@ -1318,16 +1329,16 @@ mod re_offer_tests {
         .await
         .unwrap();
         assert!(!call.local_video.share_sending());
-        call.local_video.apply_pending_share_parameters().unwrap();
-        super::super::stop_unanswered_share(&mut call.local_video);
-
-        let (_, signaled) = call.share().await;
         assert_eq!(
-            directions_labelled(&signaled.sdp, "applicationsharing-video"),
-            ["sendonly"],
-            "one live sharing line in the new offer"
+            finish_share_answer(
+                &mut call.local_video,
+                Change::Share(true),
+                false,
+                &Timeline::new(false)
+            )
+            .as_deref(),
+            Some(SHARE_REFUSED_NOTICE)
         );
-        call.peer.close();
     }
 
     /// The caller's sharing line, on and then off (synthetic values).
@@ -1344,8 +1355,13 @@ mod re_offer_tests {
                 None,
                 offer,
                 AnswerVideo::Receive,
-                None,
-                None,
+                self.local_video
+                    .share_live()
+                    .then(|| self.local_video.share_mid())
+                    .flatten(),
+                self.local_video
+                    .share_live()
+                    .then_some(&self.local_video.share_track()),
                 false,
                 None,
                 false,
@@ -1504,6 +1520,56 @@ mod re_offer_tests {
             assert_eq!(directions_labelled(&next.sdp, "main-video"), ["inactive"]);
             call.peer.close();
         }
+    }
+
+    #[tokio::test]
+    async fn a_first_share_reuses_the_callers_active_line() {
+        assert_active_share_reused(IncomingDirectCall::answered().await).await;
+    }
+
+    #[tokio::test]
+    async fn a_share_after_port_zero_reuses_the_callers_active_line() {
+        let mut call = IncomingDirectCall::answered().await;
+        refuse_with_port_zero(&mut call).await;
+        assert_active_share_reused(call).await;
+    }
+
+    async fn assert_active_share_reused(mut call: IncomingDirectCall) {
+        let base = with_line(OFFER, "data_2", DATA_LINE);
+        call.receive(&with_line(&base, "video_2", REMOTE_SHARE))
+            .await;
+        let (browser, signaled) = call.share().await;
+        assert_eq!(
+            directions_labelled(&signaled.sdp, "applicationsharing-video"),
+            ["sendrecv"]
+        );
+        call.accept(&browser, &signaled).await;
+        assert_eq!(call.local_video.share_mid().as_deref(), Some("video_2"));
+        call.assert_sharing("active caller");
+        call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_mixer_parameter_failure_keeps_the_share_live_for_retry() {
+        let mut call = IncomingDirectCall::answered().await;
+        call.share().await;
+        call.reject_share().await;
+        call.start_share();
+        assert!(call.local_video.apply_pending_share_parameters().is_err());
+        assert!(
+            finish_share_answer(
+                &mut call.local_video,
+                Change::IceRestart,
+                true,
+                &Timeline::new(false)
+            )
+            .is_none()
+        );
+        assert!(call.local_video.share_live());
+        let (browser, signaled) = call.offer_share().await;
+        call.accept(&browser, &signaled).await;
+        call.assert_sharing("mixer retry");
+        call.peer.close();
     }
 
     #[tokio::test]
