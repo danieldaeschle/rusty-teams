@@ -251,7 +251,7 @@ fn badge(badge: RailBadge) -> Option<Div> {
 }
 
 fn quit_button() -> AnyElement {
-    let label = tr("quit.quit");
+    let label = tr("Quit");
     let tooltip: SharedString = label.clone().into();
     let color = theme::text_muted();
     div()
