@@ -820,12 +820,21 @@ pub(super) async fn apply_hold_answer(
     held_camera_mid: &mut Option<String>,
 ) -> Result<()> {
     let answer = to_browser_answer(teams_answer, signaled, browser_offer)?;
-    set_browser_answer(peer, &keep_media_running(&answer, browser_offer)).await?;
-    // Only the browser offer retains the pre-hold direction. Teams sees every line inactive.
-    if let Change::Hold(hold) = change {
-        *held_camera_mid = direct_camera_mid
-            .filter(|mid| hold && direction_of(browser_offer, mid).as_deref() == Some("recvonly"))
-            .map(str::to_owned);
+    let mut running = keep_media_running(&answer, browser_offer);
+    let mut sending_camera = None;
+    if change == Change::Hold(true)
+        && let Some(mid) = direct_camera_mid
+    {
+        if RemoteSends::of(peer, mid, None, None).camera {
+            sending_camera = Some(mid.to_owned());
+        } else {
+            // Mirroring our sendrecv offer would make a receive-only peer appear to send.
+            running = stop_sending_on(&running, mid);
+        }
+    }
+    set_browser_answer(peer, &running).await?;
+    if let Change::Hold(_) = change {
+        *held_camera_mid = sending_camera;
     }
     Ok(())
 }
