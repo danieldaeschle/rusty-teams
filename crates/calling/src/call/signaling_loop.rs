@@ -962,6 +962,10 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
+            // Diagnostic: keep the raw payload so a roster that fails to parse can be diagnosed.
+            let raw = body.to_string();
+            let preview: String = raw.chars().take(4000).collect();
+            timeline.record("roster raw", format!("{} bytes: {preview}", raw.len()));
             if s.roster.apply(&body) {
                 let entries = s.roster.entries();
                 if let Some(line) = s.roster_report.line(&s.roster, &s.own_mri) {
