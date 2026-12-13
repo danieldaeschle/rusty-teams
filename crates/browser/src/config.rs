@@ -857,8 +857,8 @@ mod tests {
         let chromium = select_on_linux("/var/lib/flatpak/exports/bin/org.chromium.Chromium");
         assert_eq!(chromium.engine, Engine::Chromium);
         assert_eq!(
-            chromium.profile,
-            "/home/joe/.var/app/org.chromium.Chromium/data/rusty-teams-chrome"
+            Path::new(&chromium.profile),
+            Path::new("/home/joe/.var/app/org.chromium.Chromium/data/rusty-teams-chrome")
         );
         assert_eq!(
             chromium.mode_file,
@@ -869,13 +869,13 @@ mod tests {
             select_on_linux("/home/joe/.local/share/flatpak/exports/bin/org.mozilla.firefox");
         assert_eq!(firefox.engine, Engine::Firefox);
         assert_eq!(
-            firefox.profile,
-            "/home/joe/.var/app/org.mozilla.firefox/data/rusty-teams-firefox"
+            Path::new(&firefox.profile),
+            Path::new("/home/joe/.var/app/org.mozilla.firefox/data/rusty-teams-firefox")
         );
         let second_account = firefox.with_profile_name("rusty-teams-firefox-2");
         assert_eq!(
-            second_account.profile,
-            "/home/joe/.var/app/org.mozilla.firefox/data/rusty-teams-firefox-2"
+            Path::new(&second_account.profile),
+            Path::new("/home/joe/.var/app/org.mozilla.firefox/data/rusty-teams-firefox-2")
         );
     }
 
