@@ -31,6 +31,10 @@ const WEBRTC_KEPT_MARKERS: [&str; 6] = [
     "webrtc_voice_engine",
 ];
 const WEBRTC_SKIPPED: [&str; 3] = ["audio_device_buffer", "requesting data", "will write"];
+const DEMUX_FAILURE: &str = "Failed to demux RTP packet: ";
+const UNPARSED_PACKET: &str = "Failed to parse the incoming RTP packet before demuxing";
+const UNDELIVERED_PACKET_SHAPES: usize = 32;
+static UNDELIVERED_PACKETS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 const ENDPOINT_DUMP_LINES: std::ops::Range<u32> = 4040..4170;
 
 pub fn install(path: PathBuf) {
@@ -259,6 +263,9 @@ fn is_own_crate(target: &str) -> bool {
 }
 
 fn keeps_webrtc_line(level: log::Level, text: &str) -> bool {
+    if text.contains(DEMUX_FAILURE) || text.contains(UNPARSED_PACKET) {
+        return keeps_undelivered_packet(text);
+    }
     if level <= log::Level::Warn
         && (text.contains("peer_connection")
             || text.contains("PeerConnection")
@@ -273,6 +280,23 @@ fn keeps_webrtc_line(level: log::Level, text: &str) -> bool {
         && !WEBRTC_SKIPPED.iter().any(|skipped| text.contains(skipped))
         && !is_endpoint_dump(text)
         && !is_adm_enumeration_dump(text)
+}
+
+/// Media that reached the transport but no receiver, with the payload type, SSRC,
+/// MID and RSID libwebrtc demuxes on. A stream nobody claims repeats the same line
+/// for every packet, so each distinct shape is kept once.
+fn keeps_undelivered_packet(text: &str) -> bool {
+    let shape = text
+        .split_once(DEMUX_FAILURE)
+        .map_or(UNPARSED_PACKET, |(_, packet)| packet);
+    let Ok(mut seen) = UNDELIVERED_PACKETS.lock() else {
+        return false;
+    };
+    if seen.len() >= UNDELIVERED_PACKET_SHAPES || seen.iter().any(|known| known == shape) {
+        return false;
+    }
+    seen.push(shape.to_owned());
+    true
 }
 
 /// Device-name lines from each `list_devices` poll. Linux prints the function
@@ -432,6 +456,18 @@ mod tests {
             log::Level::Warn,
             "(peer_connection.cc:55): ICE failed"
         ));
+    }
+
+    #[test]
+    fn a_packet_no_receiver_claims_is_reported_once_per_shape() {
+        let share = "(rtp_transport.cc:150): Failed to demux RTP packet: PT=107, SSRC=417919";
+        let camera = "(rtp_transport.cc:150): Failed to demux RTP packet: PT=107, SSRC=397019";
+        assert!(keeps_webrtc_line(log::Level::Debug, share));
+        assert!(
+            !keeps_webrtc_line(log::Level::Debug, share),
+            "the same stream repeats this line for every packet"
+        );
+        assert!(keeps_webrtc_line(log::Level::Debug, camera));
     }
 
     #[test]
