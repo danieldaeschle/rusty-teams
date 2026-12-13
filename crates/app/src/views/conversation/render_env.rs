@@ -107,6 +107,17 @@ impl RenderEnv {
                 app.update(cx, |state, cx| state.request_images(missing_images, cx));
             });
         }
+        let missing_public: Vec<ImageRef> = public_card_images(&message.adaptive_cards)
+            .filter(|image| self.app.read(cx).directory.image(&image.url).is_none())
+            .collect();
+        if !missing_public.is_empty() {
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                app.update(cx, |state, cx| {
+                    state.request_public_images(missing_public, cx)
+                });
+            });
+        }
     }
 
     fn reaction_pill(&self, message: &MessageRow) -> Option<ReactionPill> {
@@ -619,12 +630,21 @@ fn inline_emoji_image(url: String) -> ImageRef {
 }
 
 /// Card images behind the Teams URL proxy or AMS: they need the account's token, so the engine fetches them.
-/// Public card images load on their own.
 fn account_card_images(cards: &[AdaptiveCard]) -> impl Iterator<Item = ImageRef> + '_ {
     cards
         .iter()
         .flat_map(AdaptiveCard::image_urls)
         .filter(|url| is_account_image_url(url))
+        .map(card_image)
+}
+
+/// Public https card images: the engine fetches them without a token, so their size is known and the
+/// row is measured again once they are in (a picture without a height would otherwise keep the strip's).
+fn public_card_images(cards: &[AdaptiveCard]) -> impl Iterator<Item = ImageRef> + '_ {
+    cards
+        .iter()
+        .flat_map(AdaptiveCard::image_urls)
+        .filter(|url| url.starts_with("https://") && !is_account_image_url(url))
         .map(card_image)
 }
 
@@ -642,7 +662,7 @@ fn card_image(url: &str) -> ImageRef {
 mod tests {
     use teams_core::AdaptiveCard;
 
-    use super::account_card_images;
+    use super::{account_card_images, public_card_images};
 
     #[test]
     fn only_card_images_behind_the_proxy_or_ams_are_requested() {
@@ -661,5 +681,22 @@ mod tests {
             .map(|image| image.url)
             .collect();
         assert_eq!(requested, [proxied, ams]);
+    }
+
+    #[test]
+    fn public_https_card_images_are_requested_apart_from_account_ones() {
+        let proxied = "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fbar.png&v=1";
+        let card = AdaptiveCard::parse(
+            &serde_json::json!({"body": [
+                {"type": "Image", "url": proxied},
+                {"type": "Image", "url": "https://img.example/public.png"},
+                {"type": "Image", "url": "http://img.example/plain.png"},
+                {"type": "Image", "url": "data:image/png;base64,AAAA"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let requested: Vec<String> = public_card_images(&[card]).map(|image| image.url).collect();
+        assert_eq!(requested, ["https://img.example/public.png"]);
     }
 }

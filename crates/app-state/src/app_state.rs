@@ -878,6 +878,23 @@ impl AppState {
     }
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        self.request_images_by(images, data::fetch_image, cx);
+    }
+
+    /// Public pictures (a card's hero image): fetched without the account's token, so the row knows
+    /// their size and is measured again once they are in. Without an engine they load in the view.
+    pub fn request_public_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        if self.engine.is_some() {
+            self.request_images_by(images, data::fetch_public_image, cx);
+        }
+    }
+
+    fn request_images_by(
+        &mut self,
+        images: Vec<ImageRef>,
+        fetch: fn(&Arc<Engine>, ImageRef) -> data::Done,
+        cx: &mut Context<Self>,
+    ) {
         let Some(engine) = self.engine.clone() else {
             if self.mode.demo {
                 self.request_demo_emoticons(images, cx);
@@ -899,7 +916,7 @@ impl AppState {
                 }
                 None => {
                     let started = Instant::now();
-                    let done = data::fetch_image(&engine, image.clone());
+                    let done = fetch(&engine, image.clone());
                     cx.spawn(async move |this, cx| {
                         let failure = match done.await {
                             Ok(Ok(())) => None,

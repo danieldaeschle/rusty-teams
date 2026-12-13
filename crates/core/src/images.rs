@@ -83,6 +83,39 @@ impl<R: Remote> SyncEngine<R> {
         outcome
     }
 
+    /// A public picture (a bot card's hero image, say), downloaded without the account's token so its size
+    /// is known before it is drawn. Refused for anything but https and for images only the account can load.
+    /// Emits `ImagesChanged` once stored, like [`Self::fetch_image`].
+    pub async fn fetch_public_image(&self, image: &ImageRef) -> Result<Option<PathBuf>> {
+        let key = image.key();
+        let public = Url::parse(key).is_ok_and(|url| url.scheme() == "https");
+        if !public || is_account_image_url(key) {
+            return Err(Error::Unsupported("public images"));
+        }
+        if let Some(path) = self.image_path(image) {
+            return Ok(Some(path));
+        }
+        if self.image_files.is_none() && self.store.has_image(key)? {
+            return Ok(None);
+        }
+        if !self.claim_image(key) {
+            return Ok(None);
+        }
+        let outcome = self.download_public_image(key).await;
+        self.release_image(key);
+        outcome
+    }
+
+    async fn download_public_image(&self, key: &str) -> Result<Option<PathBuf>> {
+        // `external_image` sends the request without a token, whatever the host.
+        let photo = self.remote.external_image(key).await?;
+        let path = self.store_image(key, photo.bytes, photo.content_type)?;
+        let _ = self.events.send(CoreEvent::ImagesChanged {
+            keys: vec![key.to_owned()],
+        });
+        Ok(path)
+    }
+
     async fn download_image(&self, key: &str) -> Result<Option<PathBuf>> {
         let photo = match external_image_url(key) {
             Some(url) => self.remote.external_image(&url).await?,

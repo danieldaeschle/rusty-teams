@@ -775,6 +775,12 @@ pub fn fetch_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     run(async move { engine.fetch_image(&image).await.map(|_| ()) })
 }
 
+/// A public picture fetched without the account's token, so its size is known before it is drawn.
+pub fn fetch_public_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
+    let engine = engine.clone();
+    run(async move { engine.fetch_public_image(&image).await.map(|_| ()) })
+}
+
 /// A public Teams emoticon image for the demo, saved in the user's cache folder; `None` when it cannot
 /// be fetched (offline).
 pub async fn download_demo_emoticon(url: String) -> Option<std::path::PathBuf> {

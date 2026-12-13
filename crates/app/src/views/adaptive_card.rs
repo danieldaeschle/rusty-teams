@@ -703,21 +703,19 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     }
     // The Teams URL proxy and AMS answer only with the account's token: such images come from the engine's cache.
     // A failed download keeps the grey strip, as a failed public image does; message images have no failed look either.
-    let (source, natural) = if is_account_image_url(&image.url) {
-        let cached = context
-            .cx
-            .global::<AppHandle>()
-            .0
-            .read(context.cx)
-            .directory
-            .image(&image.url)
-            .cloned();
-        match cached {
-            Some(entry) => (bounded(entry.path), entry.size),
-            None => return pending(width),
-        }
-    } else {
-        (bounded(image.url.clone()), None)
+    // A public https picture comes from the engine too, so its size is known and the row is measured
+    // again once it is in. It loads in the view as before without an engine (the demo), after a failed
+    // download (a host the session cannot reach), and for plain http.
+    let state = context.cx.global::<AppHandle>().0.read(context.cx);
+    let cached = state.directory.image(&image.url).cloned();
+    let engine_loads = is_account_image_url(&image.url)
+        || (image.url.starts_with("https://")
+            && state.engine.is_some()
+            && !state.directory.image_failed(&image.url));
+    let (source, natural) = match cached {
+        Some(entry) => (bounded(entry.path), entry.size),
+        None if engine_loads => return pending(width),
+        None => (bounded(image.url.clone()), None),
     };
     let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
@@ -1123,9 +1121,8 @@ mod picture_layout_tests {
     use std::sync::Arc;
 
     use gpui_kit::{
-        Context, ImageSource, InteractiveElement as _, IntoElement,
-        ParentElement as _, Render, RenderImage, Size, Styled as _, TestAppContext,
-        VisualTestContext, Window, div, img, px,
+        Context, ImageSource, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+        RenderImage, Size, Styled as _, TestAppContext, VisualTestContext, Window, div, img, px,
     };
 
     use super::{IMAGE_MAX_AUTO_HEIGHT, PictureFit, image_frame};
