@@ -86,6 +86,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             ))
         })
         .child(confirm_quit_row(app, cx))
+        .child(mention_first_name_row(app, cx))
         .child(ask_where_row(app, cx))
         .children(external_browser_rows(app, cx))
         .children(install_rows(cx))
@@ -120,6 +121,22 @@ fn settings_toggle(
 
 /// The same setting as "Always ask before quitting" in the quit question. Kept in the
 /// local database: Teams has no such setting.
+fn mention_first_name_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
+    let store = app.read(cx).store.clone();
+    let enabled = crate::views::composer::mentions::load_mention_first_name(&store);
+    toggle_row(
+        "settings-mention-first-name",
+        "Truncate last name in @mentions",
+        "Insert only the first name when @mentioning people (Backspace also trims the last name)",
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, window, _| {
+        crate::views::composer::mentions::save_mention_first_name(&store, !enabled);
+        window.refresh();
+    })
+}
+
 fn confirm_quit_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     let store = app.read(cx).store.clone();
     let enabled = crate::quit::load_confirm(&store);
