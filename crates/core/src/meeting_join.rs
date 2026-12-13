@@ -103,6 +103,26 @@ pub fn parse_meeting_link(text: &str) -> Option<MeetingLink> {
     }
 }
 
+const CHANNEL_SEGMENT: &str = "channel";
+const CHANNEL_PREFIX: &str = "19:";
+
+/// The channel id of a Teams channel link, `https://teams.microsoft.com/l/channel/<id>/<name>?...`.
+pub fn parse_channel_link(text: &str) -> Option<String> {
+    let url = Url::parse(text.trim()).ok()?;
+    if url.scheme() != "https" || !MEETING_HOSTS.contains(&url.host_str()?) {
+        return None;
+    }
+    let segments: Vec<&str> = url.path_segments()?.collect();
+    match segments.as_slice() {
+        ["l", CHANNEL_SEGMENT, id, ..] => percent_decode_str(id)
+            .decode_utf8()
+            .ok()
+            .filter(|id| id.starts_with(CHANNEL_PREFIX))
+            .map(|id| id.into_owned()),
+        _ => None,
+    }
+}
+
 pub fn find_meeting_link(text: &str) -> Option<(String, MeetingLink)> {
     URL_PATTERN.find_iter(text).find_map(|candidate| {
         let url = candidate
@@ -176,6 +196,35 @@ mod tests {
         assert_eq!(meeting.thread_id, THREAD);
         assert_eq!(meeting.tenant_id, "tenant-1");
         assert_eq!(meeting.organizer_id, "organizer-1");
+    }
+
+    #[test]
+    fn a_channel_link_gives_the_channel_id_with_its_colon_and_at_sign_decoded() {
+        let link = "https://teams.microsoft.com/l/channel/19%3Aff71d7adbcf44413a03b72a9c0ed3bb2%40thread.tacv2/Security-Alerts?groupId=9ecac2b5&tenantId=38c7432b";
+        assert_eq!(
+            parse_channel_link(link).as_deref(),
+            Some("19:ff71d7adbcf44413a03b72a9c0ed3bb2@thread.tacv2")
+        );
+        let new_host = link.replace("teams.microsoft.com", "teams.cloud.microsoft");
+        assert!(parse_channel_link(&new_host).is_some());
+    }
+
+    #[test]
+    fn only_channel_links_on_teams_hosts_are_channel_links() {
+        assert!(
+            parse_channel_link("https://evil.example/l/channel/19%3Aa%40thread.tacv2/x").is_none()
+        );
+        assert!(
+            parse_channel_link("http://teams.microsoft.com/l/channel/19%3Aa%40thread.tacv2/x")
+                .is_none()
+        );
+        assert!(
+            parse_channel_link(
+                "https://teams.microsoft.com/l/chat/19%3Aa%40thread.v2/conversations"
+            )
+            .is_none()
+        );
+        assert!(parse_channel_link("https://teams.microsoft.com/l/channel/abc/x").is_none());
     }
 
     #[test]
