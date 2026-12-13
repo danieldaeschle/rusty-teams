@@ -849,12 +849,29 @@ pub(super) async fn apply_hold_answer(
     held_camera_mid: &mut Option<String>,
 ) -> Result<()> {
     let answer = to_browser_answer(teams_answer, signaled, browser_offer)?;
-    set_browser_answer(peer, &keep_media_running(&answer, browser_offer)).await?;
-    // Only the browser offer retains the pre-hold direction. Teams sees every line inactive.
-    if let Change::Hold(hold) = change {
-        *held_camera_mid = direct_camera_mid
-            .filter(|mid| hold && direction_of(browser_offer, mid).as_deref() == Some("recvonly"))
-            .map(str::to_owned);
+    let mut running = keep_media_running(&answer, browser_offer);
+    let mut sending_camera = None;
+    if let Change::Hold(hold) = change
+        && let Some(mid) = direct_camera_mid
+    {
+        // A hold answer is always inactive. On resume the answer is authoritative again.
+        let sends = if hold {
+            RemoteSends::of(peer, mid, None, None).camera
+        } else {
+            !matches!(
+                direction_of(&answer, mid).as_deref(),
+                Some("recvonly" | INACTIVE)
+            )
+        };
+        if !sends {
+            running = stop_sending_on(&running, mid);
+        } else if hold {
+            sending_camera = Some(mid.to_owned());
+        }
+    }
+    set_browser_answer(peer, &running).await?;
+    if let Change::Hold(_) = change {
+        *held_camera_mid = sending_camera;
     }
     Ok(())
 }
@@ -1382,13 +1399,18 @@ mod re_offer_tests {
             adopt_negotiated_share(&self.peer, &answered.remote, &mut self.local_video).unwrap();
         }
 
-        async fn hold_offer(&self, hold: bool, held_mid: Option<&str>) -> (String, SignaledOffer) {
+        async fn hold_offer(
+            &self,
+            hold: bool,
+            camera: bool,
+            held_mid: Option<&str>,
+        ) -> (String, SignaledOffer) {
             build_same_peer_offer(
                 &self.peer,
                 &self.plan,
                 Layout::OneToOne,
                 hold,
-                false,
+                camera,
                 false,
                 &self.camera_mid,
                 held_mid,
@@ -1478,16 +1500,27 @@ mod re_offer_tests {
     }
 
     #[tokio::test]
-    async fn resume_after_an_inactive_re_offer_restores_only_a_previously_sending_camera() {
-        for (before, expected) in [("sendrecv", "recvonly"), ("inactive", "inactive")] {
+    async fn resume_restores_only_a_previously_sending_camera() {
+        let cases = [
+            ("sendrecv", false, false, "recvonly"),
+            ("sendrecv", true, false, "recvonly"),
+            ("sendonly", false, false, "recvonly"),
+            ("recvonly", true, false, "inactive"),
+            ("inactive", false, false, "inactive"),
+            ("sendrecv", true, true, "sendrecv"),
+        ];
+        for ((remote, camera_before, camera_after, expected), re_offer) in cases
+            .into_iter()
+            .flat_map(|case| [(case, true), (case, false)])
+        {
             let mut call = IncomingDirectCall::answered().await;
             let offer = with_line(OFFER, "data_2", DATA_LINE);
             let camera = |direction: &str| {
                 offer.replace("a=mid:video_1", &format!("a=mid:video_1\na={direction}"))
             };
-            call.receive(&camera(before)).await;
+            call.receive(&camera(remote)).await;
             let mut held_mid = None;
-            let (browser, held) = call.hold_offer(true, held_mid.as_deref()).await;
+            let (browser, held) = call.hold_offer(true, camera_before, None).await;
             assert_eq!(directions_labelled(&held.sdp, "main-video"), ["inactive"]);
             let answer = held.sdp.replace("a=setup:actpass", "a=setup:passive");
             apply_hold_answer(
@@ -1501,17 +1534,33 @@ mod re_offer_tests {
             )
             .await
             .unwrap();
-            call.receive_with_hold(&camera("inactive"), true).await;
-            let (browser, resumed) = call.hold_offer(false, held_mid.as_deref()).await;
-            assert_eq!(directions_labelled(&resumed.sdp, "main-video"), [expected]);
+            if re_offer {
+                call.receive_with_hold(&camera("inactive"), true).await;
+            }
+            let (browser, resumed) = call
+                .hold_offer(false, camera_after, held_mid.as_deref())
+                .await;
+            assert_eq!(
+                directions_labelled(&resumed.sdp, "main-video"),
+                [expected],
+                "{remote}, camera {camera_before} -> {camera_after}, re-offer {re_offer}"
+            );
             assert_eq!(
                 direction_of(&browser, &call.camera_mid).as_deref(),
                 Some(expected)
             );
-            let answer = resumed
-                .sdp
-                .replace("a=setup:actpass", "a=setup:passive")
-                .replace("a=recvonly", "a=sendonly");
+            let answer = resumed.sdp.replace("a=setup:actpass", "a=setup:passive");
+            let answer = if re_offer {
+                answer.replace("a=recvonly", "a=sendonly")
+            } else {
+                rewrite_directions(&answer, |line| {
+                    (line.kind == "video").then_some(if camera_after {
+                        "recvonly"
+                    } else {
+                        INACTIVE
+                    })
+                })
+            };
             apply_hold_answer(
                 &call.peer,
                 &answer,
@@ -1523,9 +1572,15 @@ mod re_offer_tests {
             )
             .await
             .unwrap();
-            call.receive(&camera("inactive")).await;
-            let (_, next) = call.hold_offer(false, held_mid.as_deref()).await;
-            assert_eq!(directions_labelled(&next.sdp, "main-video"), ["inactive"]);
+            if re_offer {
+                call.receive(&camera("inactive")).await;
+            }
+            let (_, next) = call.hold_offer(false, false, held_mid.as_deref()).await;
+            assert_eq!(
+                directions_labelled(&next.sdp, "main-video"),
+                ["inactive"],
+                "after resume: {remote}, camera {camera_before} -> {camera_after}, re-offer {re_offer}"
+            );
             call.peer.close();
         }
     }
