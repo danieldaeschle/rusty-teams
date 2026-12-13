@@ -878,6 +878,57 @@ impl AppState {
     }
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
+        self.request_images_by(images, data::fetch_image, cx);
+    }
+
+    /// Whether public card pictures come from the engine: only with an image folder, as the view draws
+    /// them from a file. Otherwise, and once a download failed, the view loads them itself.
+    pub fn loads_public_images(&self) -> bool {
+        self.engine
+            .as_ref()
+            .is_some_and(|engine| engine.has_image_dir())
+    }
+
+    /// Fetches the pictures of a card outside a message row (a task dialog): the account's ones and,
+    /// see [`Self::request_public_card_images`], the public ones.
+    pub fn request_card_images(
+        &mut self,
+        cards: &[teams_core::AdaptiveCard],
+        cx: &mut Context<Self>,
+    ) {
+        let account: Vec<ImageRef> = data::account_card_images(cards)
+            .filter(|image| self.directory.image(&image.url).is_none())
+            .collect();
+        if !account.is_empty() {
+            self.request_images(account, cx);
+        }
+        self.request_public_card_images(cards, cx);
+    }
+
+    /// Public pictures (a card's hero image) that are not in yet: fetched without the account's token,
+    /// so the row knows their size and is measured again once they are in.
+    pub fn request_public_card_images(
+        &mut self,
+        cards: &[teams_core::AdaptiveCard],
+        cx: &mut Context<Self>,
+    ) {
+        if !self.loads_public_images() {
+            return;
+        }
+        let missing: Vec<ImageRef> = data::public_card_images(cards)
+            .filter(|image| self.directory.image(&image.url).is_none())
+            .collect();
+        if !missing.is_empty() {
+            self.request_images_by(missing, data::fetch_public_image, cx);
+        }
+    }
+
+    fn request_images_by(
+        &mut self,
+        images: Vec<ImageRef>,
+        fetch: fn(&Arc<Engine>, ImageRef) -> data::Done,
+        cx: &mut Context<Self>,
+    ) {
         let Some(engine) = self.engine.clone() else {
             if self.mode.demo {
                 self.request_demo_emoticons(images, cx);
@@ -899,7 +950,7 @@ impl AppState {
                 }
                 None => {
                     let started = Instant::now();
-                    let done = data::fetch_image(&engine, image.clone());
+                    let done = fetch(&engine, image.clone());
                     cx.spawn(async move |this, cx| {
                         let failure = match done.await {
                             Ok(Ok(())) => None,
@@ -924,6 +975,8 @@ impl AppState {
                             log::warn!("image from {host} not loaded: {failure}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
+                                // A failed public picture now loads in the view in another box: measure again.
+                                cx.emit(AppEvent::Images(vec![image.url.clone()]));
                                 state.changed(cx);
                             })
                             .ok();
@@ -1718,6 +1771,10 @@ impl AppState {
                 }
                 if !keys.is_empty() {
                     cx.emit(AppEvent::Images(keys));
+                    // The shell draws an open task dialog and does not listen to image events.
+                    if self.task_dialog.is_some() {
+                        cx.emit(AppEvent::TaskDialog);
+                    }
                 }
             }
             BackendEvent::Core(CoreEvent::PresenceChanged) => {

@@ -233,6 +233,9 @@ impl AppState {
         };
         self.cards.clear_card(&scope.card_key());
         if scope.surface == Surface::Dialog {
+            if self.task_dialog.is_some() {
+                self.request_card_images(std::slice::from_ref(&card), cx);
+            }
             if let Some(dialog) = self.task_dialog.as_mut() {
                 dialog.card = card;
             }
@@ -283,6 +286,7 @@ impl AppState {
                     return;
                 };
                 self.cards.clear_card(&CardScope::dialog_key());
+                self.request_card_images(std::slice::from_ref(&card), cx);
                 self.task_dialog = Some(TaskDialogState {
                     title,
                     card,
