@@ -88,10 +88,12 @@ impl<R: Remote> SyncEngine<R> {
             (Conversation::Chat, Some(_)) => {
                 return Err(Error::Unsupported("a thread reply in a chat"));
             }
-            (Conversation::Channel { .. }, None) => {
-                return Err(Error::Unsupported(
-                    "a channel send without a thread root; use post_to_channel",
-                ));
+            // A flat send in a channel (the main view, or the meeting chat) is a root post:
+            // Teams has no thread to attach it to, so send it as a channel message.
+            (Conversation::Channel { team_id }, None) => {
+                self.remote
+                    .send_channel_message(&team_id, conversation_id, &html, None, &mentions, extras)
+                    .await?
             }
         };
         self.cache_sent(conversation_id, &sent, &html, extras)
