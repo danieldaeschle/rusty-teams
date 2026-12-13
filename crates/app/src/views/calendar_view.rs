@@ -47,6 +47,7 @@ const NOW_ELSEWHERE_OPACITY: f32 = 0.4;
 pub const CALENDAR_HEADER_TAG: &str = "shell/islands/calendar/header";
 pub const CALENDAR_DAY_HEADERS_TAG: &str = "shell/islands/calendar/day-headers";
 pub const CALENDAR_NEW_MEETING_TAG: &str = "shell/islands/calendar/header/new-meeting";
+pub const CALENDAR_SPAN_BUTTON_TAG: &str = "shell/islands/calendar/header/span";
 pub const COMPACT_HEADER_WIDTH: f32 = 960.;
 /// Header widths below which button labels give way to icons (German labels are longest).
 const SECONDARY_LABELS_WIDTH: f32 = 1080.;
@@ -591,10 +592,19 @@ impl CalendarView {
             )))
             .child(
                 Button::new("calendar-span")
+                    .debug_selector(|| CALENDAR_SPAN_BUTTON_TAG.into())
                     .small()
                     .ghost()
                     .icon(IconName::LayoutGrid)
-                    .when(labels.primary, |button| button.label(span.label()))
+                    .map(|button| {
+                        if labels.primary {
+                            button.label(span.label())
+                        } else {
+                            // An icon-only button is a square, which cuts the arrow off.
+                            // It gets the width and padding it has with a label.
+                            button.w_auto().px_2()
+                        }
+                    })
                     .dropdown_caret(true)
                     .dropdown_menu(move |menu, _, _| {
                         CalendarSpan::ALL.iter().fold(menu, |menu, &choice| {

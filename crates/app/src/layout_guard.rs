@@ -248,8 +248,8 @@ mod frames {
         badge_text_selector, count_badge,
     };
     use gpui_kit::component::fluent::{
-        DROPDOWN_OFFSET, MENU_ICON_LABEL_GAP, MENU_LIST_PADDING, OPTION_CHECK_GAP,
-        OPTION_CHECK_INSET,
+        BUTTON_ICON_GAP_SMALL, DROPDOWN_OFFSET, MENU_ICON_LABEL_GAP, MENU_LIST_PADDING,
+        OPTION_CHECK_GAP, OPTION_CHECK_INSET,
     };
     use gpui_kit::component::menu::selectors::{
         ITEMS_SELECTOR, icon_selector, item_selector as menu_item_selector,
@@ -287,6 +287,7 @@ mod frames {
     use crate::views::calendar_picker::{CALENDAR_PANE_TAG, MINI_MONTH_TAG};
     use crate::views::calendar_view::{
         CALENDAR_DAY_HEADERS_TAG, CALENDAR_HEADER_TAG, CALENDAR_NEW_MEETING_TAG,
+        CALENDAR_SPAN_BUTTON_TAG,
     };
     const CHAT_FILTER_TAGS: &[&str] = &[FILTER_TAG, FILTER_PILLS_TAG];
     const CHAT_FILTER_OPEN_TAGS: &[&str] = &[FILTER_INPUT_TAG, FILTER_EMPTY_TAG];
@@ -4236,6 +4237,45 @@ mod frames {
             .map(|(key, message)| format!("{key}: {message}"))
             .collect();
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// Side of a small button's icon and of its dropdown arrow, in rems.
+    const SMALL_ICON_REMS: f32 = 0.875;
+
+    /// Without its label the view button still has room for the icon and the arrow.
+    #[gpui_kit::test]
+    fn the_icon_only_view_button_keeps_room_for_its_arrow(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (width, height) = SIZES[0];
+        visual.simulate_resize(size(px(width), px(height)));
+        visual.dispatch_action(OpenCalendar);
+        collect(&mut visual, Some(CALENDAR_SPAN_BUTTON_TAG));
+        let button = visual
+            .debug_bounds(CALENDAR_SPAN_BUTTON_TAG)
+            .expect("view button");
+        let header = visual.debug_bounds(CALENDAR_HEADER_TAG).expect("header");
+        assert!(
+            !crate::views::calendar_view::header_labels(f32::from(header.size.width)).primary,
+            "the view button must be icon-only at {width} px for this test"
+        );
+        // An icon-only small button is a 1.5 rem square, too narrow for the icon, the gap
+        // and the arrow.
+        let rem = visual.update(|window, _| f32::from(window.rem_size()));
+        // Layout rounds an icon to whole pixels.
+        let icon = (SMALL_ICON_REMS * rem).round();
+        let content = 2. * icon + f32::from(BUTTON_ICON_GAP_SMALL);
+        assert!(
+            f32::from(button.size.height) < content,
+            "a square of {:?} must be too narrow for this test",
+            button.size.height
+        );
+        // The button's padding is half a rem on each side.
+        let needed = content + rem - TOLERANCE;
+        assert!(
+            f32::from(button.size.width) >= needed,
+            "view button {button:?} has no room for its icon, arrow and padding ({needed} px)"
+        );
     }
 
     const PINNED_CHAT: &str = "demo-chat-release";
