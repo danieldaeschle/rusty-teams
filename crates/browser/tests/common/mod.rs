@@ -1,8 +1,9 @@
 #![allow(dead_code)]
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use browser::{
@@ -31,6 +32,11 @@ fn numbered(urls: &[&str]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Ports handed to a mock in this process. A mock binds its port only in `start`, so a stopped
+/// browser refuses connections; until then the OS may hand the same free port to a parallel test.
+/// The set never shrinks: a mock that `kill` stopped binds the same port again in `start`.
+static HANDED_OUT: LazyLock<Mutex<HashSet<u16>>> = LazyLock::new(Mutex::default);
+
 pub struct MockChrome {
     pub port: u16,
     pub state: Arc<Mutex<MockState>>,
@@ -42,9 +48,13 @@ pub struct MockChrome {
 
 impl MockChrome {
     pub async fn new() -> Arc<MockChrome> {
-        let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = probe.local_addr().unwrap().port();
-        drop(probe);
+        let port = loop {
+            let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = probe.local_addr().unwrap().port();
+            if HANDED_OUT.lock().unwrap().insert(port) {
+                break port;
+            }
+        };
         Arc::new(MockChrome {
             port,
             state: Arc::default(),
