@@ -44,7 +44,7 @@ use crate::active_locale::ActiveLocale;
 use crate::activity::ActivityCenter;
 use crate::agent_api::{self, pending::PendingProposal};
 use crate::agents::{AgentRun, AgentRunsEvent, RunState};
-use crate::app_state::{AppEvent, AppState, selection_for};
+use crate::app_state::{AppEvent, AppState, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
@@ -1995,13 +1995,19 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         self.raise_main_window(cx);
-        let selection = selection_for(&self.app.read(cx).sidebar, conversation_id);
+        let state = self.app.read(cx);
+        let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
+        drop(state);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
-                if message_id.is_empty() {
-                    state.select(selection, cx)
+                if !message_id.is_empty() {
+                    state.jump_to_message(selection, message_id, cx);
+                } else if state.selection.as_ref() == Some(&selection) {
+                    // Conversation already open — still emit so the view scrolls/refreshes.
+                    cx.emit(crate::app_state::AppEvent::Selection);
+                    cx.notify();
                 } else {
-                    state.jump_to_message(selection, message_id, cx)
+                    state.select(selection, cx);
                 }
             });
         }
