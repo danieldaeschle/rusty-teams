@@ -13,7 +13,7 @@ use crate::config::{Config, Engine};
 use crate::error::BrowserError;
 use crate::http;
 use crate::launch::{LaunchRequest, Launcher, Owner, SystemLauncher};
-use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, VersionInfo};
+use crate::targets::{self, APPS, App, LoginState, Mode, Tab, VersionInfo};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
@@ -217,17 +217,6 @@ impl Browser {
         )?))
     }
 
-    /// Like [`detect_with_profile_names`], launching `teams.live.com` for personal context.
-    pub fn detect_personal(
-        chrome_profile: &str,
-        firefox_profile: &str,
-    ) -> Result<Browser, BrowserError> {
-        Ok(Browser::with_apps(
-            Config::detect_with_profile_names(chrome_profile, firefox_profile)?,
-            &PERSONAL_APPS,
-        ))
-    }
-
     pub fn new(config: Config) -> Browser {
         Browser::with_apps(config, &APPS)
     }
@@ -282,9 +271,9 @@ impl Browser {
         let _ = self.inner.login_hint.set(Box::new(hint));
     }
 
-    /// The app this profile is managing: `Personal` for a `detect_personal` browser, `Teams`
-    /// otherwise. `probe_renderer`/`teams_sign_in_ready` use this instead of hardcoding Teams,
-    /// so one browser can serve either surface (ADR 0031).
+    /// The app this profile is managing: `Personal` for a browser built with `PERSONAL_APPS`,
+    /// `Teams` otherwise. `probe_renderer`/`teams_sign_in_ready` use this instead of hardcoding
+    /// Teams, so one browser can serve either surface (ADR 0031).
     fn primary_app(&self) -> App {
         self.inner.apps.first().copied().unwrap_or(App::Teams)
     }

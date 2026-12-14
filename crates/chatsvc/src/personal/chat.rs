@@ -117,22 +117,6 @@ pub async fn fetch_messages<T: MessageTransport>(
     Ok(native_messages_from_list(&answer.body))
 }
 
-pub async fn post_html_message(
-    messages: &PersonalMessages,
-    conversation_id: &str,
-    html: &str,
-    display_name: &str,
-) -> ChatResult<String> {
-    post_html_message_with_properties(
-        messages,
-        conversation_id,
-        html,
-        display_name,
-        &Value::Object(Default::default()),
-    )
-    .await
-}
-
 /// Quoted replies use the same chatsvc `qtdMsgs` property the work client writes.
 pub async fn post_html_message_with_properties(
     messages: &PersonalMessages,

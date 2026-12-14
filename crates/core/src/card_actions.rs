@@ -56,10 +56,6 @@ impl<R: Remote> SyncEngine<R> {
         Ok(apps)
     }
 
-    pub fn cached_chat_apps(&self, conversation_id: &str) -> Option<Vec<ChatApp>> {
-        locked(&self.chat_apps).get(conversation_id).cloned()
-    }
-
     pub async fn dialog_identity(&self) -> Result<DialogIdentity> {
         let user_id = self.my_user_id().await?;
         self.ensure_display_name().await?;

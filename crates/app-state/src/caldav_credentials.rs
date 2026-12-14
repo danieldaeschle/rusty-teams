@@ -33,12 +33,6 @@ pub async fn load_password_async(account_id: String) -> Result<String, String> {
         .map_err(|error| error.to_string())?
 }
 
-pub async fn delete_password_async(account_id: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || delete_password(&account_id))
-        .await
-        .map_err(|error| error.to_string())?
-}
-
 /// Redact credentials that must never appear in diagnostics or support bundles.
 pub fn redact_secret_text(text: &str) -> String {
     let mut out = text.to_owned();
