@@ -55,6 +55,7 @@ const PIXEL_SUFFIX: &str = "px";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdaptiveCard {
+    pub teams_app_id: Option<String>,
     pub full_width: bool,
     pub items: Vec<CardItem>,
     pub actions: Vec<CardAction>,
@@ -557,6 +558,7 @@ impl AdaptiveCard {
             .and_then(|settings| string_field(settings, "width"))
             .is_some_and(|width| width.eq_ignore_ascii_case("full"));
         Some(AdaptiveCard {
+            teams_app_id: None,
             full_width,
             items,
             actions,
@@ -620,6 +622,11 @@ fn collect_image_urls<'card>(
             CardElement::Image(image) => urls.push(&image.url),
             CardElement::ImageSet(images) => urls.extend(images.iter().map(|image| &*image.url)),
             CardElement::Actions(set) => collect_image_urls(&[], set, urls),
+            CardElement::Carousel(carousel) => {
+                for page in &carousel.pages {
+                    urls.extend(page.layout.background_image.as_deref());
+                }
+            }
             CardElement::Container { layout, .. } => {
                 urls.extend(layout.background_image.as_deref());
             }

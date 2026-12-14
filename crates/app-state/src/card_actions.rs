@@ -28,38 +28,12 @@ pub enum CardTask {
 pub type CardAnswer = Result<(CardActionOutcome, Option<(ChatApp, String)>), String>;
 
 impl AppState {
-    pub fn card_source_name(&self, scope: &CardScope) -> Option<String> {
-        let record = self
-            .store
-            .messages_by_id(&scope.conversation_id, &[scope.message_id.clone()])
-            .ok()?
-            .remove(&scope.message_id)?;
-        if record
-            .sender_application_id
-            .as_deref()
-            .is_some_and(|sender| {
-                self.bot_apps
-                    .get(&scope.conversation_id)
-                    .is_some_and(|apps| {
-                        apps.iter().any(|app| {
-                            app.has_bot(sender) || app.app_id.eq_ignore_ascii_case(sender)
-                        })
-                    })
-            })
-        {
-            return None;
-        }
-        let cards = teams_core::attachments(&record);
-        let id = cards
-            .iter()
-            .filter(|card| card.is_card())
-            .nth(scope.card_index)?
-            .teams_app_id
-            .as_deref()?;
+    pub fn card_source_name(&self, conversation_id: &str, card: &AdaptiveCard) -> Option<String> {
+        let apps = self.bot_apps.get(conversation_id)?;
+        let id = card.teams_app_id.as_deref()?;
         Some(
-            self.bot_apps
-                .get(&scope.conversation_id)
-                .and_then(|apps| apps.iter().find(|app| app.app_id.eq_ignore_ascii_case(id)))
+            apps.iter()
+                .find(|app| app.app_id.eq_ignore_ascii_case(id))
                 .map(|app| app.name.clone())
                 .unwrap_or_else(|| "Unknown app".to_owned()),
         )
@@ -74,12 +48,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.cards.is_busy(&action_key) {
-            return;
-        }
-        if self.card_source_name(&scope).is_some()
-            && !self.bot_apps.contains_key(&scope.conversation_id)
-        {
-            self.note_card(&scope, "App identity is not available".to_owned(), cx);
             return;
         }
         let Some(task) = self.card_task(&scope, action, &inputs, cx) else {
@@ -116,21 +84,25 @@ impl AppState {
         let engine = self.engine.clone()?;
         let (conversation_id, message_id) =
             (scope.conversation_id.clone(), scope.message_id.clone());
+        let card_index = scope.card_index;
         Some(runtime::spawn(async move {
             let outcome = match task {
                 CardTask::Action(action) => {
                     engine
-                        .card_action(&conversation_id, &message_id, &action)
+                        .card_action(&conversation_id, &message_id, card_index, &action)
                         .await
                 }
                 CardTask::Submit(data) => {
                     engine
-                        .task_submit(&conversation_id, &message_id, data)
+                        .task_submit(&conversation_id, &message_id, card_index, data)
                         .await
                 }
             }
             .map_err(|error| short_reason(&error.to_string()))?;
-            let app = engine.card_app(&conversation_id, &message_id).await.ok();
+            let app = engine
+                .card_app(&conversation_id, &message_id, card_index)
+                .await
+                .ok();
             Ok((outcome, app))
         }))
     }
@@ -280,7 +252,7 @@ impl AppState {
     }
 
     pub fn replace_card(&mut self, scope: &CardScope, json: &str, cx: &mut Context<Self>) -> bool {
-        let Some(card) = AdaptiveCard::parse(json) else {
+        let Some(mut card) = AdaptiveCard::parse(json) else {
             return false;
         };
         self.cards.clear_card(&scope.card_key());
@@ -289,6 +261,7 @@ impl AppState {
                 self.request_card_images(std::slice::from_ref(&card), cx);
             }
             if let Some(dialog) = self.task_dialog.as_mut() {
+                card.teams_app_id = dialog.card.teams_app_id.clone();
                 dialog.card = card;
             }
             self.announce_cards(scope, cx);
@@ -307,7 +280,10 @@ impl AppState {
         };
         let mut cards = adaptive_cards(&record);
         match cards.get_mut(scope.card_index) {
-            Some(slot) => *slot = card,
+            Some(slot) => {
+                card.teams_app_id = slot.teams_app_id.clone();
+                *slot = card;
+            }
             None => cards.push(card),
         }
         self.cards.set_override(
@@ -334,16 +310,16 @@ impl AppState {
         let in_dialog = scope.surface == Surface::Dialog;
         match dialog.kind {
             TaskDialogKind::Card(json) => {
-                let Some(card) = AdaptiveCard::parse(&json) else {
+                let Some(mut card) = AdaptiveCard::parse(&json) else {
                     return;
                 };
+                card.teams_app_id = app.as_ref().map(|(app, _)| app.app_id.clone());
                 self.cards.clear_card(&CardScope::dialog_key());
                 self.request_card_images(std::slice::from_ref(&card), cx);
                 self.task_dialog = Some(TaskDialogState {
                     title,
                     card,
                     scope: CardScope {
-                        card_index: 0,
                         surface: Surface::Dialog,
                         ..scope.clone()
                     },
@@ -533,6 +509,34 @@ mod tests {
             height: 300,
             kind,
         })
+    }
+
+    #[test]
+    fn card_sources_use_row_metadata_and_wait_for_the_apps_to_load() {
+        let mut state = AppState::new(Arc::new(Store::open_in_memory().unwrap()), Mode::default());
+        let mut card =
+            teams_core::AdaptiveCard::parse(r#"{"body":[{"type":"TextBlock","text":"Card"}]}"#)
+                .unwrap();
+        card.teams_app_id = Some("APP-WIKI".to_owned());
+        assert_eq!(state.card_source_name("chat", &card), None);
+        state.bot_apps.insert(
+            "chat".to_owned(),
+            vec![chatsvc::ChatApp {
+                app_id: "app-wiki".into(),
+                name: "Wiki".into(),
+                bot_ids: vec!["bot".into()],
+                small_image_url: None,
+                accent_color: None,
+                web_application_resource: None,
+                valid_domains: Vec::new(),
+            }],
+        );
+        assert_eq!(
+            state.card_source_name("chat", &card).as_deref(),
+            Some("Wiki")
+        );
+        card.teams_app_id = None;
+        assert_eq!(state.card_source_name("chat", &card), None);
     }
 
     #[gpui_kit::test]

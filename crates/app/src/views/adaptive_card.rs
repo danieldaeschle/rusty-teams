@@ -89,7 +89,11 @@ impl<'a> CardContext<'a> {
             initial_visibility: Rc::new(card.element_visibility()),
             inputs: card.own_inputs(),
             width_class: WidthClass::from_pixels(card_width(card)),
-            source_name: cx.global::<AppHandle>().0.read(cx).card_source_name(scope),
+            source_name: cx
+                .global::<AppHandle>()
+                .0
+                .read(cx)
+                .card_source_name(&scope.conversation_id, card),
         }
     }
 
@@ -403,6 +407,7 @@ fn element_view(
             context.state,
             &context.inputs,
             context.cx,
+            context.source_name.as_deref(),
         ),
         CardElement::Rating(display) => rating_display_view(display),
         CardElement::Chart(chart) => chart_view(chart),

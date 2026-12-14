@@ -598,6 +598,9 @@ fn image_urls_include_backgrounds_and_action_icons() {
                     {"type": "TextBlock", "text": "Column"}
                 ]}
             ]},
+            {"type": "Carousel", "pages": [{"type": "CarouselPage", "backgroundImage": "https://img.example/page.png", "items": [
+                {"type": "TextBlock", "text": "Page"}
+            ]}]},
             {"type": "Input.Text", "id": "text", "inlineAction": {
                 "type": "Action.Submit", "title": "Go", "iconUrl": "https://img.example/inline.png"
             }}
@@ -611,6 +614,7 @@ fn image_urls_include_backgrounds_and_action_icons() {
             "https://img.example/container.png",
             "https://img.example/columns.png",
             "https://img.example/column.png",
+            "https://img.example/page.png",
             "https://img.example/inline.png",
             "https://img.example/action.png",
         ]

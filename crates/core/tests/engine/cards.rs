@@ -57,8 +57,8 @@ async fn card_submit_invokes_the_matching_bot_and_caches_the_apps() {
     let engine = card_engine(&fake, BOT_GUID).await;
     let action = submit_action(json!({"type": "unwatch"}));
 
-    let first = engine.card_action(CHAT, "m0001", &action).await.unwrap();
-    let second = engine.card_action(CHAT, "m0001", &action).await.unwrap();
+    let first = engine.card_action(CHAT, "m0001", 0, &action).await.unwrap();
+    let second = engine.card_action(CHAT, "m0001", 0, &action).await.unwrap();
 
     assert_eq!(first, teams_core::CardActionOutcome::Sent);
     assert_eq!(second, first);
@@ -82,7 +82,7 @@ async fn card_action_never_falls_back_to_the_only_bot_app() {
     let engine = card_engine(&fake, "unrelated-id").await;
     assert!(
         engine
-            .card_action(CHAT, "m0001", &submit_action(json!({})))
+            .card_action(CHAT, "m0001", 0, &submit_action(json!({})))
             .await
             .is_err()
     );
@@ -102,6 +102,7 @@ async fn a_matching_sender_app_can_refresh_automatically() {
         .card_refresh(
             CHAT,
             "m0001",
+            0,
             &action,
             teams_core::ExecuteTrigger::Automatic,
         )
@@ -125,12 +126,12 @@ async fn message_extension_card_routes_by_its_persisted_app_id() {
     value["from"] = json!({"user": {"id": "user-author", "displayName": "Author"}});
     value["attachments"] = json!([{
         "id": "a1", "contentType": "application/vnd.microsoft.card.adaptive",
-        "teamsAppId": "APP-WIKI", "content": "{\"type\":\"AdaptiveCard\",\"body\":[]}"
+        "teamsAppId": "APP-WIKI", "content": "{\"type\":\"AdaptiveCard\",\"body\":[{\"type\":\"TextBlock\",\"text\":\"Card\"}]}"
     }]);
     fake.set_chat_messages(vec![serde_json::from_value(value).unwrap()]);
     engine.fetch_newer(CHAT).await.unwrap();
     engine
-        .card_action(CHAT, "m0001", &submit_action(json!({})))
+        .card_action(CHAT, "m0001", 0, &submit_action(json!({})))
         .await
         .unwrap();
     let action = teams_core::ExecuteAction {
@@ -143,6 +144,7 @@ async fn message_extension_card_routes_by_its_persisted_app_id() {
             .card_refresh(
                 CHAT,
                 "m0001",
+                0,
                 &action,
                 teams_core::ExecuteTrigger::Automatic
             )
@@ -151,7 +153,13 @@ async fn message_extension_card_routes_by_its_persisted_app_id() {
     );
     assert_eq!(fake.invokes.lock().unwrap().len(), 1);
     engine
-        .card_refresh(CHAT, "m0001", &action, teams_core::ExecuteTrigger::Manual)
+        .card_refresh(
+            CHAT,
+            "m0001",
+            0,
+            &action,
+            teams_core::ExecuteTrigger::Manual,
+        )
         .await
         .unwrap();
     let invokes = fake.invokes.lock().unwrap();
@@ -160,30 +168,49 @@ async fn message_extension_card_routes_by_its_persisted_app_id() {
     assert_eq!(invokes[0].bot_id, BOT_GUID);
 }
 #[tokio::test]
-async fn a_user_card_without_an_app_and_conflicting_card_apps_are_refused() {
-    for ids in [vec![], vec!["app-wiki", "app-other"]] {
+async fn user_card_routing_uses_only_the_clicked_parsed_card() {
+    for first_app in [None, Some("app-other")] {
         let fake = Arc::new(Fake::default());
         *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &[BOT_GUID])];
+        if first_app.is_some() {
+            fake.apps
+                .lock()
+                .unwrap()
+                .push(chat_app("app-other", "Other", &["other-bot"]));
+        }
         let engine = chat_engine(&fake, small_pages()).await;
+        let content =
+            "{\"type\":\"AdaptiveCard\",\"body\":[{\"type\":\"TextBlock\",\"text\":\"Card\"}]}";
         let message: Message = serde_json::from_value(json!({
             "id": "m0001", "messageType": "message", "createdDateTime": base().to_rfc3339(),
             "from": {"user": {"id": "user-author"}},
-            "body": {"contentType": "html", "content": "card"},
-            "attachments": ids.iter().enumerate().map(|(i,id)| json!({
-                "id": format!("a{i}"), "contentType": "application/vnd.microsoft.card.adaptive",
-                "teamsAppId": id, "content": "{\"type\":\"AdaptiveCard\",\"body\":[]}"
-            })).collect::<Vec<_>>()
-        }))
-        .unwrap();
+            "body": {"contentType": "html", "content": "cards"},
+            "attachments": [
+                {"id":"invalid", "contentType":"application/vnd.microsoft.card.adaptive", "teamsAppId":"app-wiki", "content":"invalid"},
+                {"id":"a", "contentType":"application/vnd.microsoft.card.adaptive", "teamsAppId":first_app, "content":content},
+                {"id":"b", "contentType":"application/vnd.microsoft.card.adaptive", "teamsAppId":"app-wiki", "content":content}
+            ]
+        })).unwrap();
         fake.set_chat_messages(vec![message]);
         engine.fetch_newer(CHAT).await.unwrap();
-        assert!(
-            engine
-                .card_action(CHAT, "m0001", &submit_action(json!({})))
-                .await
-                .is_err()
+        let first = engine
+            .card_action(CHAT, "m0001", 0, &submit_action(json!({})))
+            .await;
+        if first_app.is_none() {
+            assert!(first.is_err());
+            assert!(fake.invokes.lock().unwrap().is_empty());
+        } else {
+            first.unwrap();
+            assert_eq!(fake.invokes.lock().unwrap()[0].app_id, "app-other");
+        }
+        engine
+            .card_action(CHAT, "m0001", 1, &submit_action(json!({})))
+            .await
+            .unwrap();
+        assert_eq!(
+            fake.invokes.lock().unwrap().last().unwrap().app_id,
+            "app-wiki"
         );
-        assert!(fake.invokes.lock().unwrap().is_empty());
     }
 }
 #[tokio::test]
@@ -195,7 +222,7 @@ async fn card_action_with_several_unmatched_bot_apps_is_an_error() {
     ];
     let engine = card_engine(&fake, "unrelated-id").await;
     let outcome = engine
-        .card_action(CHAT, "m0001", &submit_action(json!({})))
+        .card_action(CHAT, "m0001", 0, &submit_action(json!({})))
         .await;
     assert!(outcome.is_err());
     assert!(fake.invokes.lock().unwrap().is_empty());
@@ -267,7 +294,7 @@ async fn card_answers_map_to_outcomes() {
     for (answer, expected) in answers {
         *fake.invoke_answer.lock().unwrap() = Some(answer);
         assert_eq!(
-            engine.card_action(CHAT, "m0001", &action).await.unwrap(),
+            engine.card_action(CHAT, "m0001", 0, &action).await.unwrap(),
             expected
         );
     }
@@ -282,7 +309,7 @@ async fn task_submit_wraps_the_data_for_the_dialog() {
     *fake.apps.lock().unwrap() = vec![chat_app("app-wiki", "Wiki", &[BOT_GUID])];
     let engine = card_engine(&fake, BOT_GUID).await;
     engine
-        .task_submit(CHAT, "m0001", json!({"choice": "a"}))
+        .task_submit(CHAT, "m0001", 0, json!({"choice": "a"}))
         .await
         .unwrap();
     let invokes = fake.invokes.lock().unwrap();
@@ -312,7 +339,7 @@ async fn card_actions_without_a_payload_are_rejected() {
         .unwrap()
         .actions
         .remove(0);
-    assert!(engine.card_action(CHAT, "m0001", &action).await.is_err());
+    assert!(engine.card_action(CHAT, "m0001", 0, &action).await.is_err());
 }
 #[tokio::test]
 async fn bot_messages_remember_their_application() {

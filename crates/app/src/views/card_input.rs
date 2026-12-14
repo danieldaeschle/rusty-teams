@@ -41,6 +41,7 @@ pub fn input_view(
     state: &CardState,
     inputs: &[CardInput],
     cx: &App,
+    source_name: Option<&str>,
 ) -> AnyElement {
     let key = scope.input_key(&input.id);
     let error = state.input_error(&key).map(str::to_owned);
@@ -76,7 +77,15 @@ pub fn input_view(
                 } else {
                     transparent_black()
                 })
-                .child(control_view(input, &key, scope, state, inputs, cx)),
+                .child(control_view(
+                    input,
+                    &key,
+                    scope,
+                    state,
+                    inputs,
+                    cx,
+                    source_name,
+                )),
         )
         .when_some(error, |column, error| {
             column.child(
@@ -96,6 +105,7 @@ fn control_view(
     state: &CardState,
     inputs: &[CardInput],
     cx: &App,
+    source_name: Option<&str>,
 ) -> AnyElement {
     let current = state.input_value(key).to_owned();
     match &input.kind {
@@ -112,7 +122,15 @@ fn control_view(
                 };
                 Input::new(field)
                     .when_some(inline, |line, inline| {
-                        line.suffix(inline_action_view(inline, key, scope, state, inputs, cx))
+                        line.suffix(inline_action_view(
+                            inline,
+                            key,
+                            scope,
+                            state,
+                            inputs,
+                            cx,
+                            source_name,
+                        ))
                     })
                     .into_any_element()
             }
@@ -148,6 +166,7 @@ fn inline_action_view(
     state: &CardState,
     inputs: &[CardInput],
     cx: &App,
+    source_name: Option<&str>,
 ) -> AnyElement {
     let action_key = inline_action_key(key);
     let phase = state.phase(&action_key).cloned();
@@ -188,10 +207,7 @@ fn inline_action_view(
             button.opacity(INLINE_BUSY_OPACITY)
         })
         .child(glyph)
-        .when_some(
-            cx.global::<AppHandle>().0.read(cx).card_source_name(&scope),
-            |button, name| button.child(name),
-        )
+        .when_some(source_name, |button, name| button.child(name.to_owned()))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             let (scope, action, action_key, inputs) = (
