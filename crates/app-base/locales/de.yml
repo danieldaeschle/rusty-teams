@@ -959,6 +959,21 @@ composer:
   placeholder: Nachricht eingeben
   message_to: "Nachricht an %{name}"
   reply_in_thread: Im Thread antworten
+fun_picker:
+  popular: Beliebt
+  recent: Zuletzt verwendet
+  all_emojis: Alle Emojis
+  search_emoji: Emoji suchen
+  search_gifs: GIFs suchen
+  search_stickers: Sticker suchen
+  results: Ergebnisse
+  no_emoji_found: Keine Emojis gefunden
+  no_emoji_results: "Keine Emojis zu \"%{query}\""
+  no_gifs: Keine GIFs gefunden
+  no_gifs_results: "Keine GIFs zu \"%{query}\""
+  gifs_failed: GIFs konnten nicht geladen werden.
+  gifs_disabled: GIFs sind in Ihrer Organisation deaktiviert.
+  no_stickers_results: "Keine Sticker zu \"%{query}\""
 typing:
   one_on_one: schreibt...
   named: "%{name} schreibt..."
