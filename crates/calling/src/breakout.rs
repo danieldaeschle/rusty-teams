@@ -234,6 +234,9 @@ mod tests {
         );
         assert!(target_from_coordinates("tenant-1/org-1").is_none());
         assert!(target_from_coordinates("t/o/nonsense/0").is_none());
+        let channel = target_from_coordinates("t/o/19_c@thread.tacv2/1700000000123").unwrap();
+        assert_eq!(channel.message_id.as_deref(), Some("1700000000123"));
+        assert_eq!(target.message_id, None);
     }
 
     #[test]

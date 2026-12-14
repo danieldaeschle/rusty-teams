@@ -128,7 +128,8 @@ pub fn live_meetings(thread_id: &str, properties: &Value, now_unix: i64) -> Vec<
 }
 
 /// The newest running meeting of the thread.
-pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Option<LiveMeeting> {
+#[cfg(test)]
+fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Option<LiveMeeting> {
     live_meetings(thread_id, properties, now_unix)
         .into_iter()
         .next()

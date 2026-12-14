@@ -22,7 +22,8 @@ const CHAT_MESSAGE_ID: &str = "0";
 
 fn channel_message_id(id: &str) -> Option<String> {
     let id = id.trim();
-    (!id.is_empty() && id != CHAT_MESSAGE_ID).then(|| id.to_owned())
+    let digits = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+    (digits && id != CHAT_MESSAGE_ID).then(|| id.to_owned())
 }
 
 static URL_PATTERN: LazyLock<Regex> =

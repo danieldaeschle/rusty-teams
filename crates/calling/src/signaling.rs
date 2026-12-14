@@ -103,11 +103,12 @@ pub struct MeetingTarget {
     pub message_id: Option<String>,
 }
 
-/// A message id read from a join link, a live state key or an answer. `"0"` and blanks are the
-/// meeting chat default, so they come back as `None`.
+/// A message id read from a join link, a live state key or an answer. Teams message ids are
+/// digits; `"0"` is the meeting chat default and comes back as `None`, like anything else.
 pub fn meeting_message(id: &str) -> Option<String> {
     let id = id.trim();
-    (!id.is_empty() && id != MEETING_MESSAGE_ID).then(|| id.to_owned())
+    let digits = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+    (digits && id != MEETING_MESSAGE_ID).then(|| id.to_owned())
 }
 
 impl MeetingTarget {
@@ -1959,6 +1960,7 @@ mod tests {
     fn a_zero_or_blank_message_id_is_the_meeting_chat_default() {
         assert_eq!(meeting_message("0"), None);
         assert_eq!(meeting_message(" "), None);
+        assert_eq!(meeting_message("context={\"Tid\":\"t\"}"), None);
         assert_eq!(meeting_message("17").as_deref(), Some("17"));
     }
 

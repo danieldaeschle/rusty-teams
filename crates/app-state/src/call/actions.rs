@@ -1598,8 +1598,8 @@ impl AppState {
     }
 
     /// The running meeting of a channel post. A channel meeting hangs on its root post: Teams
-    /// joins it with that post as `messageId`, and `"0"` opens a new, empty meeting. Falls back
-    /// to the newest running meeting when no live state names the post.
+    /// joins it with that post as `messageId`, and `"0"` opens a new, empty meeting. A live
+    /// state that names no post can stand for any post; one that names another post cannot.
     pub fn running_post_meeting(
         &self,
         conversation_id: &str,
@@ -1607,7 +1607,10 @@ impl AppState {
     ) -> Option<&LiveMeeting> {
         self.running_meetings(conversation_id)
             .find(|meeting| meeting.message_id.as_deref() == Some(post_id))
-            .or_else(|| self.running_meeting(conversation_id))
+            .or_else(|| {
+                self.running_meetings(conversation_id)
+                    .find(|meeting| meeting.message_id.is_none())
+            })
     }
 
     fn meeting_to_join(
@@ -1615,20 +1618,15 @@ impl AppState {
         conversation_id: &str,
         post_id: Option<&str>,
     ) -> Option<(LiveMeeting, calling::MeetingTarget)> {
-        let channel_post = post_id.filter(|_| {
-            matches!(
-                selection_for(&self.sidebar, conversation_id),
-                Some(Selection::Channel(_))
-            )
-        });
+        let channel_post = post_id.filter(|_| is_channel(&self.sidebar, conversation_id));
         let meeting = match channel_post {
             Some(post_id) => self.running_post_meeting(conversation_id, post_id),
             None => self.running_meeting(conversation_id),
         }?
         .clone();
         let mut target = meeting.target()?;
-        if let Some(post_id) = channel_post {
-            target.message_id = Some(post_id.to_owned());
+        if target.message_id.is_none() {
+            target.message_id = channel_post.map(str::to_owned);
         }
         Some((meeting, target))
     }
@@ -1716,6 +1714,17 @@ impl AppState {
     pub fn on_thread_changed(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         self.refresh_live_meeting(conversation_id, cx);
     }
+}
+
+/// Channel threads end in `@thread.tacv2` (or `@thread.skype` for old teams); the sidebar
+/// knows the rest, such as a channel that is not listed yet.
+fn is_channel(sidebar: &store::Sidebar, conversation_id: &str) -> bool {
+    conversation_id.ends_with("@thread.tacv2")
+        || conversation_id.ends_with("@thread.skype")
+        || matches!(
+            selection_for(sidebar, conversation_id),
+            Some(Selection::Channel(_))
+        )
 }
 
 #[cfg(test)]
@@ -3563,6 +3572,25 @@ mod tests {
                 state.apply_live_meetings("19:channel@thread.tacv2".into(), vec![meeting], cx);
                 state.join_post_meeting("19:channel@thread.tacv2", Some("300"), cx);
                 assert_eq!(staged_message_id(state).as_deref(), Some("300"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_post_whose_meeting_is_not_running_is_not_joined_on_another(cx: &mut TestAppContext) {
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                with_channel(state);
+                let meetings = vec![channel_meeting("200")];
+                state.apply_live_meetings("19:channel@thread.tacv2".into(), meetings, cx);
+                assert!(
+                    state
+                        .running_post_meeting("19:channel@thread.tacv2", "100")
+                        .is_none()
+                );
+                state.join_post_meeting("19:channel@thread.tacv2", Some("100"), cx);
+                assert_eq!(staged_message_id(state), None);
             })
         });
     }

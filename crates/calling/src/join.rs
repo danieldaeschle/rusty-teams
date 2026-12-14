@@ -110,6 +110,26 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_answer_keeps_its_message() {
+        let body = json!({
+            "activeModalities": {"groupChat": {"threadId": "19:c@thread.tacv2", "messageId": "1700000000123"}},
+            "meetingInfo": {"tenantId": "t", "organizerId": "o"},
+        });
+        let target = target_from_answer(&body, &meeting_data()).unwrap();
+        assert_eq!(target.message_id(), "1700000000123");
+        let chat = json!({
+            "activeModalities": {"groupChat": {"threadId": "19:x", "messageId": "0"}},
+            "meetingInfo": {"tenantId": "t", "organizerId": "o"},
+        });
+        assert_eq!(
+            target_from_answer(&chat, &meeting_data())
+                .unwrap()
+                .message_id,
+            None
+        );
+    }
+
+    #[test]
     fn an_answer_without_a_thread_or_organizer_is_not_found() {
         let no_thread = json!({"meetingInfo": {"tenantId": "t", "organizerId": "o"}});
         assert!(target_from_answer(&no_thread, &meeting_data()).is_err());
