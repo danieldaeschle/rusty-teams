@@ -292,6 +292,19 @@ pub fn channel_name_style(unread: bool, shown: bool, selected: bool) -> NameStyl
     }
 }
 
+/// Teams web chat list: an unread chat is bold in the main text color, a read one
+/// regular and muted (#377). The open chat keeps the main color, like a channel.
+pub fn chat_name_style(unread: bool, selected: bool) -> NameStyle {
+    NameStyle {
+        weight: if unread {
+            NameWeight::Bold
+        } else {
+            NameWeight::Regular
+        },
+        highlighted: unread || selected,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MentionBadge {
     Count(u32),
@@ -988,6 +1001,24 @@ mod tests {
                 highlighted: true,
             }
         );
+    }
+
+    #[test]
+    fn read_chats_are_muted_and_unread_ones_bold() {
+        let style = |weight, highlighted| NameStyle {
+            weight,
+            highlighted,
+        };
+        assert_eq!(chat_name_style(true, false), style(NameWeight::Bold, true));
+        assert_eq!(
+            chat_name_style(false, false),
+            style(NameWeight::Regular, false)
+        );
+        assert_eq!(
+            chat_name_style(false, true),
+            style(NameWeight::Regular, true)
+        );
+        assert_eq!(chat_name_style(true, true), style(NameWeight::Bold, true));
     }
 
     #[test]
