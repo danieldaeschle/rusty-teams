@@ -745,6 +745,7 @@ impl CalendarView {
                         .children(bars.iter().filter_map(|bar| {
                             let event = events.get(bar.event_index)?.clone();
                             let color = *colors.get(bar.event_index)?;
+                            let look = event_look(&event);
                             let open_state = self.state.clone();
                             let (menu_state, menu_event) = (self.state.clone(), event.clone());
                             // Day-qualified id: a multi-day event has one bar per week.
@@ -764,15 +765,24 @@ impl CalendarView {
                                         div()
                                             .id(id)
                                             .h(px(chip_height))
-                                            .px(px(6.))
                                             .flex()
                                             .items_center()
+                                            .overflow_hidden()
                                             .rounded(px(6.))
-                                            .bg(event_fill(event_look(&event), color))
-                                            .text_size(px(12.))
-                                            .truncate()
+                                            .bg(event_fill(look, color))
                                             .cursor_pointer()
-                                            .child(event_title(&event))
+                                            .when(look == EventLook::OutOfOffice, |chip| {
+                                                chip.child(hatched_bar(theme::out_of_office()))
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .px(px(6.))
+                                                    .text_size(px(12.))
+                                                    .truncate()
+                                                    .child(event_title(&event)),
+                                            )
                                             .on_click(move |_, window, cx| {
                                                 open_calendar_event(
                                                     open_state.clone(),
@@ -829,7 +839,7 @@ impl CalendarView {
             event.subject.clone(),
         );
         let (title_color, detail_color) = match look {
-            EventLook::Busy => (theme::text(), theme::text_soft()),
+            EventLook::Busy | EventLook::OutOfOffice => (theme::text(), theme::text_soft()),
             EventLook::Free | EventLook::Tentative => (theme::text_soft(), theme::text_muted()),
         };
         // Day-qualified id: overnight / multi-day spans reuse object_id per column.
@@ -1224,25 +1234,32 @@ pub(super) fn event_menu(
 
 fn event_fill(look: EventLook, color: Hsla) -> Hsla {
     match look {
-        EventLook::Busy => color.opacity(BUSY_FILL_OPACITY),
+        EventLook::Busy | EventLook::OutOfOffice => color.opacity(BUSY_FILL_OPACITY),
         EventLook::Free | EventLook::Tentative => color.opacity(FREE_FILL_OPACITY),
     }
 }
 
 fn status_bar(look: EventLook, color: Hsla) -> Option<Div> {
-    let bar = div().flex_none().w(px(STATUS_BAR_WIDTH)).h_full();
     match look {
-        EventLook::Busy => Some(bar.bg(color)),
-        EventLook::Tentative => Some(
-            bar.bg(color.opacity(BUSY_FILL_OPACITY))
-                .child(
-                    div()
-                        .size_full()
-                        .bg(pattern_slash(color, HATCH_STRIPE, HATCH_GAP)),
-                ),
-        ),
+        EventLook::Busy => Some(plain_bar().bg(color)),
+        EventLook::Tentative => Some(hatched_bar(color)),
+        EventLook::OutOfOffice => Some(hatched_bar(theme::out_of_office())),
         EventLook::Free => None,
     }
+}
+
+fn plain_bar() -> Div {
+    div().flex_none().w(px(STATUS_BAR_WIDTH)).h_full()
+}
+
+fn hatched_bar(color: Hsla) -> Div {
+    plain_bar()
+        .bg(color.opacity(BUSY_FILL_OPACITY))
+        .child(
+            div()
+                .size_full()
+                .bg(pattern_slash(color, HATCH_STRIPE, HATCH_GAP)),
+        )
 }
 
 /// "Daily Standup Zulal Fouque": bold title, organizer right after it on the same line.
