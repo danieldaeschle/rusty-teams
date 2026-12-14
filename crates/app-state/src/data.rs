@@ -634,7 +634,8 @@ fn folder_kind(kind: &str) -> FolderKind {
     }
 }
 
-pub fn folders(store: &Store, pinned_ids: &[String]) -> Vec<FolderInfo> {
+/// The stored folders. Before the first folder read, an empty Favorites folder.
+pub fn folders(store: &Store) -> Vec<FolderInfo> {
     let stored: Vec<FolderInfo> = store
         .folders()
         .unwrap_or_default()
@@ -655,7 +656,7 @@ pub fn folders(store: &Store, pinned_ids: &[String]) -> Vec<FolderInfo> {
         name: String::new(),
         kind: FolderKind::Favorites,
         expanded: None,
-        conversation_ids: pinned_ids.to_vec(),
+        conversation_ids: Vec::new(),
     }]
 }
 

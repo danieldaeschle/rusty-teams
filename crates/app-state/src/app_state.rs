@@ -164,7 +164,6 @@ pub struct AppState {
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
     pending_receipts: Arc<Mutex<HashMap<String, String>>>,
     pub sidebar: Sidebar,
-    pub favorite_ids: Vec<String>,
     pub selection: Option<Selection>,
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
@@ -385,7 +384,6 @@ impl AppState {
             personal_realtime_started: false,
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
             sidebar,
-            favorite_ids: Vec::new(),
             selection: None,
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
@@ -740,7 +738,7 @@ impl AppState {
             .ok()
             .flatten()
             .unwrap_or_default();
-        self.directory.folders = data::folders(&self.store, &self.favorite_ids);
+        self.directory.folders = data::folders(&self.store);
         self.directory.external = self
             .store
             .external_people()
@@ -751,20 +749,6 @@ impl AppState {
         self.directory.section_settings = teams_core::stored_section_settings(&self.store);
         self.adopt_folder_expanded();
         self.directory.pinned_channels = data::pinned_channels(&self.store);
-        if self.directory.pinned_channels.is_empty() {
-            let known: HashSet<&str> = self
-                .sidebar
-                .teams
-                .iter()
-                .flat_map(|team| team.channels.iter().map(|channel| channel.id.as_str()))
-                .collect();
-            self.directory.pinned_channels = self
-                .favorite_ids
-                .iter()
-                .filter(|id| known.contains(id.as_str()))
-                .cloned()
-                .collect();
-        }
         self.resolve_pending_avatars(&[]);
         let changed = self.sync_presence();
         self.directory.save_presence(&self.store, &changed);
@@ -2024,16 +2008,6 @@ impl AppState {
                     .insert(message.conversation_id.clone());
                 cx.emit(AppEvent::OrgMessage(message));
                 cx.notify();
-            }
-            BackendEvent::Favorites(ids) => {
-                if self.favorite_ids == ids {
-                    return;
-                }
-                self.favorite_ids = ids;
-                if !self.mode.demo {
-                    self.reload_directory();
-                }
-                cx.emit(AppEvent::Sidebar);
             }
             BackendEvent::Synced(time) => {
                 let first = self.last_sync.is_none();
