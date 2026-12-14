@@ -328,8 +328,13 @@ impl ConversationView {
         self.rebuild(false, cx);
         if self.in_feed() {
             if thread_root_id.is_none() {
-                self.scroller
-                    .update(cx, |scroller, cx| scroller.scroll_to_item(0, cx));
+                if self.feed_newest_first(cx) {
+                    self.scroller
+                        .update(cx, |scroller, cx| scroller.scroll_to_item(0, cx));
+                } else {
+                    self.scroller
+                        .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+                }
             }
         } else {
             self.scroller
