@@ -1210,7 +1210,10 @@ pub(super) fn event_menu(
                 }),
         );
     }
-    if event.response == ResponseType::Organizer || event.organizer_name.is_none() {
+    if event.source.is_read_only()
+        || event.response == ResponseType::Organizer
+        || event.organizer_name.is_none()
+    {
         return menu;
     }
     rsvp_menu(
@@ -1276,7 +1279,9 @@ fn event_title(event: &CalendarEvent) -> String {
     }
 }
 
-fn source_label(event: &CalendarEvent) -> String {
+/// What follows the subject: nothing for the default Outlook calendar, the calendar's name for
+/// another Outlook calendar, otherwise the sources ("Google", "Outlook+Google").
+pub(crate) fn source_label(event: &CalendarEvent) -> String {
     let mut sources = event.sources.clone();
     if sources.is_empty() {
         sources.push(event.source);
@@ -1285,6 +1290,9 @@ fn source_label(event: &CalendarEvent) -> String {
     sources.dedup();
     if sources.len() == 1 && sources[0] == chatsvc::CalendarSource::Outlook {
         return String::new();
+    }
+    if sources.len() == 1 && sources[0] == chatsvc::CalendarSource::OutlookOther {
+        return event.calendar_name.clone().unwrap_or_default();
     }
     sources
         .iter()

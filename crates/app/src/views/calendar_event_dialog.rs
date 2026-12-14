@@ -747,7 +747,8 @@ impl EventPeek {
             .gap(px(8.))
             .items_center()
             .children(self.rsvp_menu(cx))
-            .child(self.more_button(cx))
+            // Read-only calendars have nothing to delete.
+            .children((!self.event.source.is_read_only()).then(|| self.more_button(cx)))
             .child(div().flex_1())
             .children(self.google_action_buttons())
             .children(self.join_chat_buttons(cx))
@@ -974,7 +975,9 @@ impl EventPeek {
     }
 
     fn can_rsvp(&self) -> bool {
-        self.event.response != ResponseType::Organizer && self.event.organizer_name.is_some()
+        !self.event.source.is_read_only()
+            && self.event.response != ResponseType::Organizer
+            && self.event.organizer_name.is_some()
     }
 
     /// Outlook-only: Graph RSVP supports sendResponse + comment. Google does not.

@@ -348,8 +348,8 @@ impl AppState {
                         let _ = store::save_calendar_accounts(&store, &accounts);
                         result
                     }
-                    chatsvc::CalendarSource::Ics => {
-                        Err("Read-only ICS subscriptions cannot delete events".into())
+                    chatsvc::CalendarSource::Ics | chatsvc::CalendarSource::OutlookOther => {
+                        Err("Read-only calendars cannot delete events".into())
                     }
                 }
             }
@@ -601,8 +601,8 @@ impl AppState {
                         let _ = store::save_calendar_accounts(&store, &accounts);
                         result
                     }
-                    chatsvc::CalendarSource::Ics => {
-                        Err("Read-only ICS subscriptions cannot RSVP".into())
+                    chatsvc::CalendarSource::Ics | chatsvc::CalendarSource::OutlookOther => {
+                        Err("Read-only calendars cannot RSVP".into())
                     }
                 }
             }

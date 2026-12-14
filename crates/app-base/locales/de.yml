@@ -626,6 +626,7 @@ calendar:
     next_month_short: Nächster Monat
     add_calendar: Kalender hinzufügen
     my_calendars: Meine Kalender
+    outlook_groups: Gruppen
     show_all: Alle anzeigen
     show_fewer: Weniger anzeigen
     series: Serie

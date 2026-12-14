@@ -141,6 +141,32 @@ pub struct IcsSubscription {
     pub selected: bool,
 }
 
+/// Another calendar of the Outlook mailbox (holidays, shared) or a Microsoft 365 group calendar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlookCalendarInfo {
+    /// Graph calendar id, or the group id for a group calendar.
+    pub id: String,
+    pub name: String,
+    /// Listed under "Groups", as Outlook does.
+    #[serde(default)]
+    pub group: bool,
+    #[serde(default)]
+    pub selected: bool,
+}
+
+impl OutlookCalendarInfo {
+    /// Mailbox calendars start on, as in Outlook. A user is in a group for every team, so
+    /// group calendars start off.
+    pub fn new(id: impl Into<String>, name: impl Into<String>, group: bool) -> Self {
+        OutlookCalendarInfo {
+            id: id.into(),
+            name: name.into(),
+            group,
+            selected: !group,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarAccounts {
     #[serde(default = "CalendarRef::outlook")]
@@ -151,6 +177,9 @@ pub struct CalendarAccounts {
     /// Show Outlook mailbox events in the calendar grid.
     #[serde(default = "default_true")]
     pub outlook_selected: bool,
+    /// The mailbox's other calendars and the group calendars, as last listed.
+    #[serde(default)]
+    pub outlook_calendars: Vec<OutlookCalendarInfo>,
     #[serde(default)]
     pub google_accounts: Vec<GoogleAccount>,
     #[serde(default)]
@@ -165,6 +194,7 @@ impl Default for CalendarAccounts {
             home: CalendarRef::outlook(),
             write_targets: Vec::new(),
             outlook_selected: true,
+            outlook_calendars: Vec::new(),
             google_accounts: Vec::new(),
             caldav_accounts: Vec::new(),
             ics_subscriptions: Vec::new(),
@@ -628,6 +658,49 @@ pub fn merge_google_tokens(store: &Store, fetched: &CalendarAccounts) -> Result<
     Ok(())
 }
 
+/// Store a fresh list of the other Outlook calendars. Known calendars keep their check box,
+/// new ones take their default, and calendars that are gone are dropped. Without a list for
+/// one kind (`None`, the request failed), the stored calendars of that kind stay.
+pub fn merge_outlook_calendars(
+    store: &Store,
+    mailbox: Option<Vec<OutlookCalendarInfo>>,
+    groups: Option<Vec<OutlookCalendarInfo>>,
+) -> Result<CalendarAccounts> {
+    let mut accounts = load_calendar_accounts(store);
+    let previous = std::mem::take(&mut accounts.outlook_calendars);
+    let keep =
+        |listed: Option<Vec<OutlookCalendarInfo>>, group: bool| -> Vec<OutlookCalendarInfo> {
+            match listed {
+                None => previous
+                    .iter()
+                    .filter(|calendar| calendar.group == group)
+                    .cloned()
+                    .collect(),
+                Some(listed) => listed
+                    .into_iter()
+                    .map(|mut calendar| {
+                        if let Some(known) = previous
+                            .iter()
+                            .find(|known| known.id == calendar.id && known.group == calendar.group)
+                        {
+                            calendar.selected = known.selected;
+                        }
+                        calendar
+                    })
+                    .collect(),
+            }
+        };
+    let mut merged = keep(mailbox, false);
+    merged.extend(keep(groups, true));
+    if merged != previous {
+        accounts.outlook_calendars = merged;
+        save_calendar_accounts(store, &accounts)?;
+    } else {
+        accounts.outlook_calendars = previous;
+    }
+    Ok(accounts)
+}
+
 /// Keep CalDAV metadata that a fetch refreshed without clobbering toggles.
 pub fn merge_caldav_metadata(store: &Store, fetched: &CalendarAccounts) -> Result<()> {
     let mut current = load_calendar_accounts(store);
@@ -667,6 +740,47 @@ mod tests {
     use super::*;
     use crate::store::Store;
     use tempfile::tempdir;
+
+    #[test]
+    fn a_new_outlook_list_keeps_the_check_boxes_the_user_set() {
+        let dir = tempdir().unwrap();
+        let store = Store::open(&dir.path().join("cache.sqlite3")).unwrap();
+        let first = merge_outlook_calendars(
+            &store,
+            Some(vec![
+                OutlookCalendarInfo::new("h", "Holidays in Italy", false),
+                OutlookCalendarInfo::new("b", "Birthdays", false),
+            ]),
+            Some(vec![OutlookCalendarInfo::new("g", "Team vacation", true)]),
+        )
+        .unwrap();
+        let selected: Vec<bool> = first.outlook_calendars.iter().map(|c| c.selected).collect();
+        assert_eq!(selected, [true, true, false]);
+
+        let mut accounts = load_calendar_accounts(&store);
+        accounts.outlook_calendars[0].selected = false;
+        accounts.outlook_calendars[2].selected = true;
+        save_calendar_accounts(&store, &accounts).unwrap();
+
+        // Birthdays is gone; the groups request failed this time.
+        let second = merge_outlook_calendars(
+            &store,
+            Some(vec![OutlookCalendarInfo::new(
+                "h",
+                "Holidays in Italy",
+                false,
+            )]),
+            None,
+        )
+        .unwrap();
+        let kept: Vec<(&str, bool)> = second
+            .outlook_calendars
+            .iter()
+            .map(|calendar| (calendar.id.as_str(), calendar.selected))
+            .collect();
+        assert_eq!(kept, [("h", false), ("g", true)]);
+        assert_eq!(load_calendar_accounts(&store), second);
+    }
 
     #[test]
     fn defaults_to_outlook_home() {
@@ -1079,6 +1193,7 @@ mod tests {
             home: CalendarRef::google("g1", "primary"),
             write_targets: vec![CalendarRef::google("g1", "work")],
             outlook_selected: true,
+            outlook_calendars: Vec::new(),
             google_accounts: vec![GoogleAccount {
                 id: "g1".into(),
                 email: "a@b.c".into(),
@@ -1125,6 +1240,7 @@ mod tests {
             home: CalendarRef::caldav("c1", "/cal/"),
             write_targets: vec![CalendarRef::caldav("c1", "/cal/")],
             outlook_selected: true,
+            outlook_calendars: Vec::new(),
             google_accounts: Vec::new(),
             caldav_accounts: vec![CalDavAccount {
                 id: "c1".into(),

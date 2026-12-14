@@ -48,6 +48,7 @@ mod org_actions;
 pub mod org_watch;
 pub mod outbox;
 pub mod outgoing;
+pub mod outlook_calendar_sync;
 pub mod own_status;
 pub mod pending_rows;
 pub mod people;

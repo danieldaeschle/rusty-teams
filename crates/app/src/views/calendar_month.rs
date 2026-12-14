@@ -80,21 +80,11 @@ fn event_chip(
         .text_color(theme::text())
         .children(time.map(|time| div().flex_none().text_color(theme::text_soft()).child(time)))
         .child(div().flex_1().min_w_0().truncate().child({
-            let mut sources = event.sources.clone();
-            if sources.is_empty() {
-                sources.push(event.source);
-            }
-            sources.sort_by_key(|source| source.label());
-            sources.dedup();
-            if sources.len() == 1 && sources[0] == chatsvc::CalendarSource::Outlook {
+            let label = super::calendar_view::source_label(event);
+            if label.is_empty() {
                 event.subject.clone()
             } else {
-                let names = sources
-                    .iter()
-                    .map(|source| source.label())
-                    .collect::<Vec<_>>()
-                    .join("+");
-                format!("{} · {names}", event.subject)
+                format!("{} · {label}", event.subject)
             }
         }))
         // The chip opens its meeting; the rest of the cell opens the day.
