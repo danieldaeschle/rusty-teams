@@ -739,6 +739,12 @@ calls:
     repeat_daily: "Tous les jours"
     repeat_weekdays: "Jours ouvrés"
     repeat_weekly: "Toutes les semaines"
+    show_as: "Afficher comme"
+    show_as_free: "Libre"
+    show_as_working_elsewhere: "Travaille ailleurs"
+    show_as_tentative: "Provisoire"
+    show_as_busy: "Occupé"
+    show_as_out_of_office: "Absent du bureau"
   model:
     respond: "Répondre"
     size_small: "Petite"
