@@ -111,6 +111,25 @@ fn is_web_link(link: &str) -> bool {
     link.starts_with("https://") || link.starts_with("http://")
 }
 
+/// Teams SSO hands out a token only for the app's own `api://…` resource. Anything else,
+/// such as `https://graph.microsoft.com`, would give the app the user's first-party Teams token.
+/// The page matches cached tokens by prefix, so the resource also needs a path (`api://host/<id>`
+/// or `api://botid-<id>`): a bare `api://host` would collect other apps' tokens on that host.
+fn is_app_sso_resource(resource: &str) -> bool {
+    let Some(rest) = resource.strip_prefix("api://") else {
+        return false;
+    };
+    let Ok(url) = url::Url::parse(resource) else {
+        return false;
+    };
+    let canonical = url.as_str().trim_end_matches('/') == resource.trim_end_matches('/');
+    let has_id = rest.starts_with("botid-")
+        || url
+            .path_segments()
+            .is_some_and(|mut segments| segments.any(|segment| !segment.is_empty()));
+    canonical && url.host_str().is_some_and(|host| !host.is_empty()) && has_id
+}
+
 fn call(request: &Request, context: &HostContext) -> Handled {
     match request.func.as_str() {
         "initialize" => answer(request.reply(vec![
@@ -122,8 +141,8 @@ fn call(request: &Request, context: &HostContext) -> Handled {
         "getContext" => answer(request.reply(vec![legacy_context(context)])),
         "authentication.getAuthToken" => {
             answer(match context.web_application_resource.as_deref() {
-                Some(resource) => request.auth_token(resource),
-                None => request.reply(vec![json!(false), json!(NO_SSO_RESOURCE)]),
+                Some(resource) if is_app_sso_resource(resource) => request.auth_token(resource),
+                _ => request.reply(vec![json!(false), json!(NO_SSO_RESOURCE)]),
             })
         }
         "tasks.completeTask" | "tasks.submitTask" | "dialog.url.submit" => Handled {
@@ -378,6 +397,30 @@ mod tests {
             &without_resource,
         );
         assert_eq!(reply_args(&handled), json!([false, NO_SSO_RESOURCE]));
+    }
+
+    #[test]
+    fn auth_tokens_fail_for_first_party_resources() {
+        for resource in [
+            "https://graph.microsoft.com",
+            "https://ic3.teams.office.com",
+            "00000003-0000-0000-c000-000000000000",
+            "api://",
+            "api://contoso.com",
+            "api://x/app https://graph.microsoft.com",
+        ] {
+            let mut first_party = context();
+            first_party.web_application_resource = Some(resource.into());
+            let handled = handle(
+                &call("authentication.getAuthToken", json!([])),
+                &first_party,
+            );
+            assert_eq!(
+                reply_args(&handled),
+                json!([false, NO_SSO_RESOURCE]),
+                "{resource}"
+            );
+        }
     }
 
     #[test]

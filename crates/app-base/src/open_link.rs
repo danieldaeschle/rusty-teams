@@ -24,20 +24,31 @@ pub fn openable_url(raw: &str) -> Option<String> {
     } else if scheme == "onenote" {
         web_document(url.path()).is_some()
     } else if OFFICE_SCHEMES.contains(&scheme) {
-        url.path()
-            .rsplit('|')
-            .next()
-            .and_then(web_document)
-            .is_some()
+        // Only `<command>[|<command>…]|u|<https document>`: other `|` arguments could hide a UNC path.
+        matches!(
+            url.path().split('|').collect::<Vec<_>>()[..],
+            [ref commands @ .., "u", document]
+                if !commands.is_empty()
+                    && commands.iter().all(|command| {
+                        !command.is_empty() && command.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+                    && web_document(document).is_some()
+        )
     } else {
         false
     };
     allowed.then(|| url.into())
 }
 
+/// The raw text must already be the parsed form: Office gets the raw text, so a form the
+/// parser rewrites (`https:\\host\share`) would be checked as one thing and opened as another.
 fn web_document(document: &str) -> Option<Url> {
-    let document = Url::parse(document).ok()?;
-    (document.scheme() == "https" && document.host_str().is_some()).then_some(document)
+    let parsed = Url::parse(document).ok()?;
+    // Case-insensitive: the parser lowercases the host, which changes nothing Office sees.
+    (parsed.scheme() == "https"
+        && parsed.host_str().is_some()
+        && parsed.as_str().eq_ignore_ascii_case(document))
+    .then_some(parsed)
 }
 
 pub fn is_openable_url(raw: &str) -> bool {
@@ -71,6 +82,7 @@ mod tests {
             "msteams:/l/chat/0/0",
             "onenote:https://contoso.sharepoint.com/n.one",
             "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",
+            "ms-word:ofe|ofc|u|https://contoso.sharepoint.com/a.docx",
         ] {
             assert!(is_openable_url(url), "{url}");
         }
@@ -86,7 +98,11 @@ mod tests {
             "javascript:alert(1)",
             "ms-msdt:/id x",
             "ms-word:ofe|u|\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe|u|\\\\203.0.113.5\\s\\a.docx|s|https://contoso.sharepoint.com/x",
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx|u|\\\\203.0.113.5\\s\\a.docx",
             "ms-word:ofe|u|file:///C:/a.docx",
+            "ms-word:ofe|u|https:\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:|u|https://contoso.sharepoint.com/a.docx",
             "ms-word:ofe|u|http://203.0.113.5/a.docx",
             "mailto:\\\\203.0.113.5\\s",
             "onenote:\\\\203.0.113.5\\s\\n.one",

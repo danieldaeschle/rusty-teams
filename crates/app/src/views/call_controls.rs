@@ -76,26 +76,33 @@ pub fn header_call_controls(
     });
     if let Some(chat) = chat.filter(|_| callable) {
         let meet_now = chat.kind == GROUP_KIND && !is_echo_chat(chat);
-        controls.push(call_split_button(app, meet_now, compact));
+        controls.push(call_split_button(app, &chat.id, meet_now, compact));
     }
     controls
 }
 
-fn start_call(app: &Entity<AppState>, with_video: bool, cx: &mut App) {
+fn start_call(app: &Entity<AppState>, chat_id: &str, with_video: bool, cx: &mut App) {
     app.update(cx, |state, cx| {
-        if let Some(Selection::Chat(chat_id)) = state.selection.clone() {
-            if with_video {
-                state.start_chat_video_call(&chat_id, cx);
-            } else {
-                state.start_chat_call(&chat_id, cx);
-            }
+        if with_video {
+            state.start_chat_video_call(chat_id, cx);
+        } else {
+            state.start_chat_call(chat_id, cx);
         }
     });
 }
 
-fn call_split_button(app: &Entity<AppState>, meet_now: bool, compact: bool) -> AnyElement {
+/// `chat_id` is the chat this header shows. A popped-out chat's header calls its own chat,
+/// not the one selected in the main window.
+fn call_split_button(
+    app: &Entity<AppState>,
+    chat_id: &str,
+    meet_now: bool,
+    compact: bool,
+) -> AnyElement {
     let primary_app = app.clone();
     let menu_app = app.clone();
+    let primary_chat = chat_id.to_owned();
+    let menu_chat = chat_id.to_owned();
     let labelled = meet_now && !compact;
     let (icon_name, tooltip_key) = match meet_now {
         true => (IconName::Video, "calls.chrome.meet_now"),
@@ -132,7 +139,7 @@ fn call_split_button(app: &Entity<AppState>, meet_now: bool, compact: bool) -> A
                             )
                         }),
                 )
-                .on_click(move |_, _, cx| start_call(&primary_app, meet_now, cx)),
+                .on_click(move |_, _, cx| start_call(&primary_app, &primary_chat, meet_now, cx)),
         )
         .child(
             Button::new(HEADER_CALL_OPTIONS_TAG)
@@ -150,10 +157,12 @@ fn call_split_button(app: &Entity<AppState>, meet_now: bool, compact: bool) -> A
                 .dropdown_menu(move |popup, _, _| {
                     let video = menu_app.clone();
                     let audio = menu_app.clone();
+                    let video_chat = menu_chat.clone();
+                    let audio_chat = menu_chat.clone();
                     let audio_item = PopupMenuItem::new(tr("calls.chrome.audio_call"))
                         .icon(menu_icon(IconName::Phone))
                         .action(Box::new(StartAudioCall))
-                        .on_click(move |_, _, cx| start_call(&audio, false, cx));
+                        .on_click(move |_, _, cx| start_call(&audio, &audio_chat, false, cx));
                     if meet_now {
                         popup.item(audio_item)
                     } else {
@@ -162,7 +171,9 @@ fn call_split_button(app: &Entity<AppState>, meet_now: bool, compact: bool) -> A
                                 PopupMenuItem::new(tr("calls.chrome.video_call"))
                                     .icon(menu_icon(IconName::Video))
                                     .action(Box::new(StartVideoCall))
-                                    .on_click(move |_, _, cx| start_call(&video, true, cx)),
+                                    .on_click(move |_, _, cx| {
+                                        start_call(&video, &video_chat, true, cx)
+                                    }),
                             )
                             .item(audio_item)
                     }
