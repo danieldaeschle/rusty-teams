@@ -1338,6 +1338,14 @@ fn role_of_teams_line(line: &Media) -> LineRole {
     }
 }
 
+/// The lowest mid number no line in `taken` uses.
+fn unused_mid(taken: &[String]) -> String {
+    (0usize..)
+        .map(|number| number.to_string())
+        .find(|mid| !taken.contains(mid))
+        .expect("an unused mid exists")
+}
+
 /// Folded gallery lines get the mids just below the carrier line's own mid, unless another line already uses one of them.
 fn folded_mids(carrier: &str, count: usize, taken: &[String]) -> Vec<String> {
     let below = match carrier.parse::<usize>() {
@@ -1376,7 +1384,12 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
         .collect();
     for source in &teams.media {
         let role = role_of_teams_line(source);
-        let carrier = source.mid().unwrap_or_default().to_owned();
+        // Teams can end a share by offering its line rejected without a mid. An empty mid
+        // reaches libwebrtc, which refuses the whole offer, so the line takes a mid nobody uses.
+        let carrier = match source.mid() {
+            Some(mid) => mid.to_owned(),
+            None => unused_mid(&taken),
+        };
         let folded = source
             .value("x-multi-stream")
             .and_then(|value| value.split(' ').next()?.parse::<usize>().ok())
@@ -2050,6 +2063,23 @@ mod tests {
         assert_eq!(
             line.values("ssrc-group").collect::<Vec<_>>(),
             vec!["FID 329915 329965"]
+        );
+    }
+
+    #[test]
+    fn a_stopped_share_line_without_a_mid_gets_one_in_the_browser_offer() {
+        // Teams ends a share by offering its line rejected, and that line carries no a=mid.
+        // An empty mid reaches libwebrtc, which refuses the whole offer.
+        let offer = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\nm=audio 1234 RTP/SAVP 111\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:111 opus/48000/2\r\na=mid:0\r\na=sendrecv\r\na=ice-ufrag:u\r\na=ice-pwd:p\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=label:main-audio\r\nm=video 0 RTP/SAVP 34\r\na=label:applicationsharing-video\r\n";
+        let remote = from_teams_offer(offer).unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        assert!(
+            browser
+                .media
+                .iter()
+                .all(|line| line.mid().is_some_and(|mid| !mid.is_empty())),
+            "{}",
+            remote.browser_sdp
         );
     }
 
