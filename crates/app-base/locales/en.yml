@@ -958,6 +958,21 @@ composer:
   placeholder: Type a message
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
+fun_picker:
+  popular: Popular
+  recent: Recently used
+  all_emojis: All emojis
+  search_emoji: Search emoji
+  search_gifs: Search GIFs
+  search_stickers: Search stickers
+  results: Results
+  no_emoji_found: No emoji found
+  no_emoji_results: "No emojis for \"%{query}\""
+  no_gifs: No GIFs found
+  no_gifs_results: "No GIFs for \"%{query}\""
+  gifs_failed: GIFs couldn't be loaded.
+  gifs_disabled: GIFs are turned off in your organization.
+  no_stickers_results: "No stickers for \"%{query}\""
 typing:
   one_on_one: typing...
   named: "%{name} is typing..."
