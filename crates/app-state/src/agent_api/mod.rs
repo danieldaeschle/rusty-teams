@@ -193,12 +193,24 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     }
 }
 
+pub fn session_mcp_endpoint(session_id: &str, cx: &App) -> Option<McpEndpoint> {
+    let mut endpoint = mcp_endpoint(cx)?;
+    endpoint.token = handle(cx)?.read(cx).hub.session_token(session_id);
+    Some(endpoint)
+}
+
 pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     let api = handle(cx)?.read(cx);
     Some(McpEndpoint {
         url: endpoint_url(api.hub.policy().port),
         token: api.token.clone(),
     })
+}
+
+pub fn revoke_session_token(session_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx).hub.revoke_session_token(session_id);
+    }
 }
 
 pub fn set_app_sessions(session_ids: HashSet<String>, cx: &App) {
@@ -270,19 +282,16 @@ pub fn free_writing(conversation_id: &str, cx: &App) -> Option<mcp::FreeWriting>
     handle(cx)?.read(cx).hub.free_writing(conversation_id)
 }
 
-pub fn allow_free_writing(
-    conversation_id: &str,
-    minutes: u32,
-    agent: Option<String>,
-    cx: &mut App,
-) {
+pub fn allow_free_writing(conversation_id: &str, proposal_id: &str, minutes: u32, cx: &mut App) {
     let Some(api) = handle(cx) else {
         return;
     };
     let lasting = std::time::Duration::from_secs(u64::from(minutes) * 60);
     let until = chrono::Utc::now() + chrono::Duration::minutes(i64::from(minutes));
     api.update(cx, |api, cx| {
-        api.hub.grant_free_writing(conversation_id, until, agent);
+        if !api.hub.grant_free_writing(proposal_id, until) {
+            return;
+        }
         cx.notify();
         let conversation_id = conversation_id.to_owned();
         cx.spawn(async move |this, cx| {
@@ -497,6 +506,7 @@ impl AgentApi {
 
     pub fn regenerate_token(&mut self, cx: &mut Context<Self>) {
         if let Ok(token) = mcp::regenerate_token(&self.store) {
+            self.hub.clear_session_tokens();
             self.token = token;
             self.reinstall_agent_configs(cx);
             if self.hub.policy().enabled {

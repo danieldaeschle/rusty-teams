@@ -42,6 +42,14 @@ pub struct AgentAction {
 }
 
 impl AgentAction {
+    pub fn working_dir_for_session(&self, session_id: &str) -> String {
+        if self.working_dir == BUILD_WORKING_DIR {
+            format!("{BUILD_WORKING_DIR}/{session_id}")
+        } else {
+            self.working_dir.clone()
+        }
+    }
+
     pub fn answer_this(agent_id: &str) -> Self {
         Self {
             id: "answer-this".to_string(),

@@ -8,6 +8,7 @@ use store::{
     AgentMeetingRecord, AgentProposalMention, AgentProposalRecord, AgentReactionRecord,
     AttachmentImage, Store,
 };
+use subtle::ConstantTimeEq;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, Semaphore};
 
@@ -55,10 +56,12 @@ pub struct FreeWritingAsk {
 pub struct FreeWriting {
     pub until: DateTime<Utc>,
     pub agent: Option<String>,
+    caller_session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proposal {
+    pub caller_session_id: Option<String>,
     pub id: String,
     pub conversation_id: String,
     pub reply_to_message_id: Option<String>,
@@ -75,6 +78,8 @@ pub struct Proposal {
 
 #[derive(Debug, Clone, Default)]
 pub struct NewProposal {
+    /// Set only from the authenticated HTTP caller, never from tool arguments.
+    pub caller_session_id: Option<String>,
     pub conversation_id: String,
     pub text: String,
     pub reply_to_message_id: Option<String>,
@@ -286,6 +291,7 @@ struct HubState {
     free_writing: HashMap<String, FreeWriting>,
     pending_meetings: Vec<MeetingProposal>,
     app_sessions: HashSet<String>,
+    session_tokens: HashMap<String, String>,
 }
 
 pub struct AgentHub {
@@ -314,6 +320,31 @@ impl AgentHub {
         self.proposal_permits.clone()
     }
 
+    pub fn session_token(&self, session_id: &str) -> String {
+        self.lock()
+            .session_tokens
+            .entry(session_id.to_owned())
+            .or_insert_with(crate::settings::random_token)
+            .clone()
+    }
+
+    pub fn revoke_session_token(&self, session_id: &str) {
+        self.lock().session_tokens.remove(session_id);
+    }
+
+    pub fn clear_session_tokens(&self) {
+        self.lock().session_tokens.clear();
+    }
+
+    pub(crate) fn authenticate_session(&self, presented: &str) -> Option<String> {
+        self.lock()
+            .session_tokens
+            .iter()
+            .find_map(|(session, token)| {
+                bool::from(presented.as_bytes().ct_eq(token.as_bytes())).then(|| session.clone())
+            })
+    }
+
     pub fn set_app_sessions(&self, session_ids: HashSet<String>) {
         self.lock().app_sessions = session_ids;
     }
@@ -321,11 +352,12 @@ impl AgentHub {
     pub fn schedule_wakeup(
         &self,
         session_id: &str,
+        caller_session_id: Option<&str>,
         delay: Duration,
         prompt: &str,
         reason: &str,
     ) -> Result<Wakeup, String> {
-        if !self.lock().app_sessions.contains(session_id) {
+        if caller_session_id != Some(session_id) || !self.lock().app_sessions.contains(session_id) {
             return Err(NOT_AN_APP_SESSION.to_owned());
         }
         let delay = delay.clamp(MIN_WAKEUP_DELAY, MAX_WAKEUP_DELAY);
@@ -355,16 +387,26 @@ impl AgentHub {
             .cloned()
     }
 
-    pub fn grant_free_writing(
-        &self,
-        conversation_id: &str,
-        until: DateTime<Utc>,
-        agent: Option<String>,
-    ) {
+    pub fn grant_free_writing(&self, proposal_id: &str, until: DateTime<Utc>) -> bool {
         let mut state = self.lock();
-        state
-            .free_writing
-            .insert(conversation_id.to_owned(), FreeWriting { until, agent });
+        let Some(proposal) = state
+            .pending
+            .values()
+            .find(|proposal| proposal.id == proposal_id)
+        else {
+            return false;
+        };
+        let conversation_id = proposal.conversation_id.clone();
+        let agent = proposal.agent.clone();
+        let caller_session_id = proposal.caller_session_id.clone();
+        state.free_writing.insert(
+            conversation_id.to_owned(),
+            FreeWriting {
+                until,
+                agent,
+                caller_session_id,
+            },
+        );
         push_event(
             &mut state,
             EventKind::FreeWritingChanged {
@@ -374,6 +416,7 @@ impl AgentHub {
         );
         drop(state);
         self.wake.notify_waiters();
+        true
     }
 
     pub fn stop_free_writing(&self, conversation_id: &str) {
@@ -392,10 +435,19 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
-    pub fn needs_review(&self, conversation_id: &str, agent: Option<&str>) -> bool {
-        let granted = self
-            .free_writing(conversation_id)
-            .is_some_and(|grant| grant.agent.is_none() || grant.agent.as_deref() == agent);
+    pub fn needs_review(
+        &self,
+        conversation_id: &str,
+        agent: Option<&str>,
+        caller_session_id: Option<&str>,
+    ) -> bool {
+        let granted = self.free_writing(conversation_id).is_some_and(|grant| {
+            match (grant.caller_session_id.as_deref(), caller_session_id) {
+                (Some(granted), Some(caller)) => granted == caller,
+                (None, None) => grant.agent.is_none() || grant.agent.as_deref() == agent,
+                _ => false,
+            }
+        });
         self.policy().review && !granted
     }
 
@@ -455,6 +507,7 @@ impl AgentHub {
 
     pub fn add_proposal(&self, new: NewProposal) -> store::Result<Proposal> {
         let proposal = Proposal {
+            caller_session_id: new.caller_session_id,
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             reply_to_message_id: new.reply_to_message_id,
@@ -469,6 +522,7 @@ impl AgentHub {
             direct: new.direct,
         };
         self.store.insert_agent_proposal(&AgentProposalRecord {
+            caller_session_id: proposal.caller_session_id.clone(),
             id: proposal.id.clone(),
             conversation_id: proposal.conversation_id.clone(),
             reply_to_message_id: proposal.reply_to_message_id.clone(),
@@ -911,6 +965,7 @@ fn meeting_from_record(record: AgentMeetingRecord) -> MeetingProposal {
 
 fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
     Proposal {
+        caller_session_id: record.caller_session_id,
         id: record.id,
         conversation_id: record.conversation_id,
         reply_to_message_id: record.reply_to_message_id,
@@ -1039,23 +1094,82 @@ mod tests {
     }
 
     #[test]
+    fn session_credentials_are_revoked_and_resume_issues_a_new_token() {
+        let (hub, _receiver, _store) = hub_with(open_policy());
+        let first = hub.session_token("first");
+        let second = hub.session_token("second");
+        assert_eq!(hub.authenticate_session(&first).as_deref(), Some("first"));
+        hub.revoke_session_token("first");
+        assert_eq!(hub.authenticate_session(&first), None);
+        assert_eq!(hub.authenticate_session(&second).as_deref(), Some("second"));
+        let resumed = hub.session_token("first");
+        assert_ne!(first, resumed);
+        assert_eq!(hub.authenticate_session(&resumed).as_deref(), Some("first"));
+        hub.clear_session_tokens();
+        assert_eq!(hub.authenticate_session(&second), None);
+        assert_eq!(hub.authenticate_session(&resumed), None);
+    }
+
+    #[test]
+    fn restored_grants_keep_the_authenticated_caller_and_stale_cards_cannot_grant() {
+        let (hub, _receiver, store) = hub_with(open_policy());
+        let first = hub
+            .add_proposal(NewProposal {
+                caller_session_id: Some("first".to_owned()),
+                conversation_id: "c1".to_owned(),
+                text: "reply".to_owned(),
+                agent: Some("claude".to_owned()),
+                ..NewProposal::default()
+            })
+            .unwrap();
+        let (sender, _receiver) = unbounded_channel();
+        let restored = AgentHub::new(store, open_policy(), sender);
+        restored.restore_pending().unwrap();
+        let until = Utc::now() + chrono::Duration::minutes(5);
+        assert!(restored.grant_free_writing(&first.id, until));
+        assert!(!restored.needs_review("c1", Some("renamed"), Some("first")));
+        assert!(restored.needs_review("c1", Some("claude"), Some("second")));
+        assert!(restored.needs_review("c1", Some("claude"), None));
+        restored.stop_free_writing("c1");
+
+        let second = restored
+            .add_proposal(NewProposal {
+                caller_session_id: Some("second".to_owned()),
+                conversation_id: "c1".to_owned(),
+                text: "replacement".to_owned(),
+                agent: Some("claude".to_owned()),
+                ..NewProposal::default()
+            })
+            .unwrap();
+        assert!(!restored.grant_free_writing(&first.id, until));
+        assert!(restored.free_writing("c1").is_none());
+        assert!(restored.grant_free_writing(&second.id, until));
+        assert!(!restored.needs_review("c1", Some("claude"), Some("second")));
+        assert!(restored.needs_review("c1", Some("claude"), Some("first")));
+    }
+
+    #[test]
     fn a_free_writing_window_skips_review_until_it_ends_or_stops() {
         let (hub, _receiver, _store) = hub_with(open_policy());
         let claude = Some("claude");
-        assert!(hub.needs_review("c1", claude));
-        hub.grant_free_writing(
-            "c1",
-            Utc::now() + chrono::Duration::minutes(15),
-            Some("claude".to_owned()),
-        );
-        assert!(!hub.needs_review("c1", claude));
-        assert!(hub.needs_review("c1", Some("codex")));
-        assert!(hub.needs_review("c1", None));
-        assert!(hub.needs_review("c2", claude));
+        assert!(hub.needs_review("c1", claude, None));
+        let proposal = hub
+            .add_proposal(NewProposal {
+                conversation_id: "c1".to_owned(),
+                text: "reply".to_owned(),
+                agent: Some("claude".to_owned()),
+                ..NewProposal::default()
+            })
+            .unwrap();
+        hub.grant_free_writing(&proposal.id, Utc::now() + chrono::Duration::minutes(15));
+        assert!(!hub.needs_review("c1", claude, None));
+        assert!(hub.needs_review("c1", Some("codex"), None));
+        assert!(hub.needs_review("c1", None, None));
+        assert!(hub.needs_review("c2", claude, None));
         hub.stop_free_writing("c1");
-        assert!(hub.needs_review("c1", claude));
-        hub.grant_free_writing("c1", Utc::now() - chrono::Duration::seconds(1), None);
-        assert!(hub.needs_review("c1", claude));
+        assert!(hub.needs_review("c1", claude, None));
+        hub.grant_free_writing(&proposal.id, Utc::now() - chrono::Duration::seconds(1));
+        assert!(hub.needs_review("c1", claude, None));
         let kinds: Vec<Option<DateTime<Utc>>> = hub
             .events_after(0)
             .0
@@ -1341,6 +1455,7 @@ mod tests {
         let kept = propose_with_image(&hub, "c1");
         store
             .insert_agent_proposal(&AgentProposalRecord {
+                caller_session_id: None,
                 id: "old".to_owned(),
                 conversation_id: "c3".to_owned(),
                 reply_to_message_id: None,
@@ -1374,13 +1489,31 @@ mod tests {
     fn only_sessions_the_app_started_can_schedule_a_wakeup() {
         let (hub, mut events, _store) = hub_with(open_policy());
         assert!(
-            hub.schedule_wakeup("desktop", Duration::from_secs(600), "check", "PR")
-                .is_err()
+            hub.schedule_wakeup(
+                "desktop",
+                Some("desktop"),
+                Duration::from_secs(600),
+                "check",
+                "PR"
+            )
+            .is_err()
         );
         hub.set_app_sessions(HashSet::from(["app-run".to_owned()]));
+        for caller in [None, Some("other-run")] {
+            assert!(
+                hub.schedule_wakeup("app-run", caller, Duration::from_secs(60), "check", "PR")
+                    .is_err()
+            );
+        }
         let before = Utc::now();
         let wakeup = hub
-            .schedule_wakeup("app-run", Duration::from_secs(5), "check CI", "PR 7")
+            .schedule_wakeup(
+                "app-run",
+                Some("app-run"),
+                Duration::from_secs(5),
+                "check CI",
+                "PR 7",
+            )
             .unwrap();
         assert!(wakeup.due_at >= before + chrono::Duration::seconds(60));
         assert_eq!(events.try_recv().unwrap(), UiEvent::WakeupScheduled(wakeup));

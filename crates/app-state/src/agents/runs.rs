@@ -432,7 +432,7 @@ impl AgentRuns {
             &action,
             RESUME_PROMPT,
             &run.session_id,
-            mcp_bridge::endpoint(cx).as_ref(),
+            mcp_bridge::session_endpoint(&run.session_id, cx).as_ref(),
             mcp_config_directory().as_deref(),
         )
         .map_err(|error| error.to_string())?;
@@ -621,6 +621,9 @@ impl AgentRuns {
                 (session_id, prompt)
             }
         };
+        if options.session.is_none() {
+            action.working_dir = action.working_dir_for_session(&session_id);
+        }
         let inbox = options
             .session
             .as_ref()
@@ -857,7 +860,7 @@ impl AgentRuns {
             .filter(|profile| profile.is_chat())
         {
             self.mark_launching(run_id);
-            let endpoint = mcp_bridge::endpoint(cx);
+            let endpoint = mcp_bridge::session_endpoint(&run.session_id, cx);
             self.spawn_chat(run_id, profile, prompt, endpoint, cx);
             self.persist(cx);
             return;
@@ -910,7 +913,7 @@ impl AgentRuns {
             prompt,
             &run.session_id,
             run.sent_to.as_ref(),
-            mcp_bridge::endpoint(cx).as_ref(),
+            mcp_bridge::session_endpoint(&run.session_id, cx).as_ref(),
         )
         .map(|plan| (plan, profile.output))
         .map_err(|error| error.to_string())
@@ -1109,6 +1112,17 @@ impl AgentRuns {
         }
         let session_id = snapshot.session_id.clone();
         let was_active = self.lanes.finished(&session_id, run_id);
+        if was_active
+            && self
+                .lanes
+                .get(&session_id)
+                .is_some_and(|lane| lane.active.is_empty())
+        {
+            mcp_bridge::revoke_session_token(&session_id, cx);
+            if let Some(launch_session_id) = &snapshot.launch_session_id {
+                mcp_bridge::revoke_session_token(launch_session_id, cx);
+            }
+        }
         if self.open_after_stop.remove(&run_id) {
             if self.lanes.has_kills_pending(&session_id) {
                 self.open_deferred.insert(run_id);

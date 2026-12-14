@@ -439,6 +439,7 @@ pub struct AgentProposalMention {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentProposalRecord {
+    pub caller_session_id: Option<String>,
     pub id: String,
     pub conversation_id: String,
     pub reply_to_message_id: Option<String>,

@@ -26,6 +26,7 @@ fn message(conversation_id: &str, message_id: &str, minute: u32, html: &str) -> 
 
 fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord {
     AgentProposalRecord {
+        caller_session_id: None,
         id: id.to_owned(),
         conversation_id: conversation_id.to_owned(),
         reply_to_message_id: None,
@@ -39,6 +40,31 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         state: "pending".to_owned(),
         resolved_at: None,
     }
+}
+
+#[test]
+fn proposal_caller_migration_preserves_legacy_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("cache.sqlite3");
+    let legacy = proposal("legacy", "c1", 1);
+    {
+        let store = Store::open(&path).unwrap();
+        store.insert_agent_proposal(&legacy).unwrap();
+    }
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE agent_proposals DROP COLUMN caller_session_id; PRAGMA user_version = 36",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.pending_agent_proposals().unwrap(), [legacy]);
+    let authenticated = AgentProposalRecord {
+        caller_session_id: Some("run-session".to_owned()),
+        ..proposal("new", "c2", 2)
+    };
+    store.insert_agent_proposal(&authenticated).unwrap();
+    assert_eq!(store.pending_agent_proposals().unwrap()[1], authenticated);
 }
 
 #[test]
@@ -126,6 +152,7 @@ fn proposal_mentions_and_images_survive_a_restart_and_images_go_when_resolved() 
         height: None,
     };
     let rich = AgentProposalRecord {
+        caller_session_id: Some("authenticated-session".to_owned()),
         mentions: vec![AgentProposalMention {
             user_id: "u1".to_owned(),
             name: "Ada Example".to_owned(),

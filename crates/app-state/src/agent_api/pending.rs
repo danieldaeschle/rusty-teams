@@ -174,6 +174,7 @@ mod tests {
     ) -> ProposalEntry {
         ProposalEntry {
             proposal: Proposal {
+                caller_session_id: None,
                 id: id.into(),
                 conversation_id: conversation_id.into(),
                 reply_to_message_id: None,

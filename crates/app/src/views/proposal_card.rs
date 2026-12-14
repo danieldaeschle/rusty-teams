@@ -528,6 +528,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
         body: std::sync::Arc::new(body_blocks(text, &[])),
         mention_labels: Vec::new(),
         proposal: mcp::Proposal {
+            caller_session_id: None,
             id: "p1".to_owned(),
             conversation_id: "c1".to_owned(),
             reply_to_message_id: None,
