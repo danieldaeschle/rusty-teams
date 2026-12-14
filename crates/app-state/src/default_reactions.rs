@@ -12,6 +12,9 @@ pub fn quick_reaction_glyphs(reaction_ids: &[String], skin_tone: u8) -> Vec<Stri
 }
 
 pub fn reaction_id_for_glyph(glyph: &str) -> Option<String> {
+    if chatsvc::custom_emoji(glyph).is_some() {
+        return None;
+    }
     chatsvc::reaction_key(&emoticons::without_tone(glyph))
 }
 
