@@ -56,7 +56,7 @@ use crate::own_status;
 use crate::runtime;
 use crate::settings_section::SettingsSection;
 use crate::single_instance;
-use app_base::notify::wake;
+use app_base::notify::wake::{self, Waker};
 
 const TICK: Duration = Duration::from_millis(33);
 /// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
@@ -161,6 +161,8 @@ pub struct NotificationCenter {
     known_proposals: HashSet<String>,
     _proposal_observation: Option<Subscription>,
     tick_report: TickReport,
+    /// Wakes this center's tick loop and no other: every app has its own.
+    waker: Waker,
 }
 
 impl NotificationCenter {
@@ -174,10 +176,12 @@ impl NotificationCenter {
         settings.account = app.read(cx).account_chat_settings().notifications;
         let app_icon = active_appearance::current(cx).app_icon;
         let initial_presence = tray_presence_from(&app.read(cx), false);
+        let (waker, mut wakes) = wake::channel();
+        single_instance::wake_on_command(waker.clone());
         let tray = if app.read(cx).mode.demo || !settings.show_in_tray {
             None
         } else {
-            Tray::new(initial_presence.clone(), app_icon.png())
+            Tray::new(initial_presence.clone(), app_icon.png(), waker.clone())
         };
         let last_tray_presence = tray.as_ref().map(|_| initial_presence);
         platform::set_window_icon(window, app_icon.png());
@@ -214,7 +218,7 @@ impl NotificationCenter {
             main_native: platform::native_handle(window),
             settings,
             startup: StartupSettings::load(&app.read(cx).store, !app.read(cx).mode.demo),
-            stack: ToastStack::default(),
+            stack: ToastStack::waking(waker.clone()),
             tracker: IncomingTracker::new(Utc::now()),
             throttle: SoundThrottle::default(),
             urgent_repeats: UrgentRepeats::default(),
@@ -236,7 +240,7 @@ impl NotificationCenter {
             desktop: if app.read(cx).mode.demo {
                 None
             } else {
-                DesktopNotifications::start()
+                DesktopNotifications::start(waker.clone())
             },
             #[cfg(target_os = "linux")]
             desktop_close: Vec::new(),
@@ -262,13 +266,13 @@ impl NotificationCenter {
             _appearance_observation: appearance_observation,
             _locale_observation: locale_observation,
             _agent_subscription: agent_subscription,
+            waker,
         };
-        let mut wakes = wake::listen();
         cx.spawn(async move |this, cx| {
             let mut delay = TICK;
             loop {
                 let timer = cx.background_executor().timer(delay);
-                wake::sleep_or_wake(&mut wakes, timer).await;
+                wakes.sleep_or_wake(timer).await;
                 let next = this.update(cx, |center, cx| {
                     center.tick(cx);
                     center.next_tick_delay(cx)
@@ -514,7 +518,7 @@ impl NotificationCenter {
             event,
             AppEvent::Directory | AppEvent::Typing | AppEvent::LocalPreviews | AppEvent::Images(_)
         ) {
-            wake::wake();
+            self.waker.wake();
         }
     }
 
@@ -607,7 +611,7 @@ impl NotificationCenter {
         self.present(&incoming, decision, cx);
         if !environment.chat_in_foreground {
             self.urgent_repeats.track(&incoming, Utc::now());
-            wake::wake();
+            self.waker.wake();
         }
         if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
@@ -1431,10 +1435,20 @@ impl NotificationCenter {
         }
     }
 
+    /// Only a withdrawal wakes the loop: a wake during a tick would start the next one at
+    /// once.
+    #[cfg(target_os = "linux")]
+    fn withdraw_desktop(&mut self, withdraw: Vec<String>) {
+        if !withdraw.is_empty() {
+            self.desktop_withdraw.extend(withdraw);
+            self.waker.wake();
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn queue_desktop_close(&mut self, key: DesktopKey) {
         self.desktop_close.push(key.replace_token());
-        wake::wake();
+        self.waker.wake();
     }
 
     #[cfg(target_os = "linux")]
@@ -1582,8 +1596,7 @@ impl NotificationCenter {
                 .map(|toast| toast.conversation_id.as_str())
                 .collect();
             let withdraw = self.desktop_history.read_since(&unread, &showing);
-            self.desktop_withdraw.extend(withdraw);
-            wake::wake();
+            self.withdraw_desktop(withdraw);
         }
         for toast in desktop_payload::one_per_replace_key(&message_toasts) {
             if !toast.conversation_id.is_empty() {
@@ -1846,7 +1859,7 @@ impl NotificationCenter {
             self.last_tray_presence = None;
         } else if self.tray.is_none() && !self.demo_mode {
             let presence = tray_presence_from(self.app.read(cx), !self.unread_mentions.is_empty());
-            self.tray = Tray::new(presence, self.app_icon.png());
+            self.tray = Tray::new(presence, self.app_icon.png(), self.waker.clone());
             self.last_tray_presence = None;
         }
     }
@@ -1888,8 +1901,7 @@ impl NotificationCenter {
                 .map(|toast| toast.conversation_id.as_str())
                 .collect();
             let withdraw = self.desktop_history.read_since(&still_unread, &showing);
-            self.desktop_withdraw.extend(withdraw);
-            wake::wake();
+            self.withdraw_desktop(withdraw);
         }
         let badge = badge_for(count);
         let mention_dot = !self.unread_mentions.is_empty();

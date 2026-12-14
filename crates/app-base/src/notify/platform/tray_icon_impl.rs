@@ -8,6 +8,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 use super::{TrayCommand, TrayPresence};
 use crate::notify::tray_status;
+use crate::notify::wake::Waker;
 
 const TRAY_ICON_SIZE: u32 = 32;
 const TRAY_DOT_RADIUS: f32 = 6.;
@@ -36,18 +37,25 @@ enum TrayEvent {
     LeftClick,
 }
 
-static EVENTS: OnceLock<Mutex<Receiver<TrayEvent>>> = OnceLock::new();
+struct Events {
+    receiver: Mutex<Receiver<TrayEvent>>,
+    /// The waker of the loop that polls the channel above, set by the newest tray icon.
+    /// A process has one center, so one icon at a time.
+    waker: Mutex<Option<Waker>>,
+}
+
+static EVENTS: OnceLock<Events> = OnceLock::new();
 
 /// Event handlers instead of the crates' polled channels, so a click wakes the
 /// notification center's sleeping tick loop. The crates take a handler only once per
 /// process, so one channel serves every tray icon created later.
-fn events() -> &'static Mutex<Receiver<TrayEvent>> {
+fn events() -> &'static Events {
     EVENTS.get_or_init(|| {
         let (sender, receiver) = channel();
         let menu_sender = sender.clone();
         MenuEvent::set_event_handler(Some(move |event| {
             let _ = menu_sender.send(TrayEvent::Menu(event));
-            crate::notify::wake::wake();
+            wake_poller();
         }));
         TrayIconEvent::set_event_handler(Some(move |event| {
             // Hover moves arrive constantly and are not used.
@@ -58,11 +66,27 @@ fn events() -> &'static Mutex<Receiver<TrayEvent>> {
             } = event
             {
                 let _ = sender.send(TrayEvent::LeftClick);
-                crate::notify::wake::wake();
+                wake_poller();
             }
         }));
-        Mutex::new(receiver)
+        Events {
+            receiver: Mutex::new(receiver),
+            waker: Mutex::new(None),
+        }
     })
+}
+
+fn waker_slot() -> std::sync::MutexGuard<'static, Option<Waker>> {
+    events()
+        .waker
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn wake_poller() {
+    if let Some(waker) = waker_slot().as_ref() {
+        waker.wake();
+    }
 }
 
 fn tray_menu_label(key: &str) -> String {
@@ -70,9 +94,10 @@ fn tray_menu_label(key: &str) -> String {
 }
 
 impl Tray {
-    pub fn new(presence: TrayPresence, icon_png: &[u8]) -> Option<Self> {
+    /// Clicks on the icon wake `waker`'s loop, which then polls them.
+    pub fn new(presence: TrayPresence, icon_png: &[u8], waker: Waker) -> Option<Self> {
         let (plain, with_dot) = tray_icons(icon_png)?;
-        events();
+        *waker_slot() = Some(waker);
         let open = MenuItem::with_id(ID_OPEN, tray_menu_label("tray.open"), true, None);
         let status_items: Vec<CheckMenuItem> = tray_status::STATUS_CHOICES
             .into_iter()
@@ -185,7 +210,7 @@ impl Tray {
 
     pub fn poll(&self) -> Vec<TrayCommand> {
         let mut commands = Vec::new();
-        let Ok(events) = events().lock() else {
+        let Ok(events) = events().receiver.lock() else {
             return commands;
         };
         for event in events.try_iter() {

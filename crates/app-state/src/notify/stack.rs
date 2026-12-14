@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use app_base::notify::wake::Waker;
+
 use super::rules::{ChatKind, Incoming, Preview};
 
 pub const MAX_VISIBLE: usize = 3;
@@ -239,13 +241,24 @@ impl PushOutcome {
 pub struct ToastStack {
     toasts: Vec<ToastModel>,
     next_id: u64,
+    waker: Option<Waker>,
 }
 
 impl ToastStack {
+    /// A stack whose new toasts wake `waker`'s loop.
+    pub fn waking(waker: Waker) -> Self {
+        ToastStack {
+            waker: Some(waker),
+            ..ToastStack::default()
+        }
+    }
+
     /// A new toast needs the notification center's fast tick; wake it if it sleeps.
     fn add(&mut self, toast: ToastModel) {
         self.toasts.push(toast);
-        app_base::notify::wake::wake();
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
     }
 
     pub fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
