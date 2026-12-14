@@ -35,6 +35,13 @@ const LEGACY_WORKING_DIR: &str = "~";
 const LEGACY_ANSWER_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat}\":\n\n{message}\n\nEarlier messages in this chat:\n{thread}\n\nResearch what is needed. The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message. Then write my reply with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". Never send anything any other way. {extra}";
 const LEGACY_BUILD_TEMPLATE: &str = "{sender} asked me in the Teams chat \"{chat}\" to build something:\n\n{message}\n\nEarlier messages in this chat:\n{thread}\n\nBuild what is asked in this repository. The `teams` MCP server can show images of messages (`get_image`) and list the newest messages of other chats (`recent_messages`). `write_message` also takes up to 4 images; to mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id/mentions), and `add_reaction` adds an emoji reaction to a message. When done, write a short reply to {sender} with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart. {extra}";
 
+/// The CLIs of the Codex, Cursor and Antigravity presets, which fail on Claude Code flags.
+fn rejects_claude_flags(program: &str) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    matches!(name, "codex" | "cursor-agent" | "agent" | "agy")
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentAction {
@@ -73,14 +80,16 @@ impl AgentAction {
     }
 
     /// The extra args to run with `profile`. The defaults are Claude Code flags; for
-    /// Copilot CLI an untouched default becomes its Copilot equivalent, and other
-    /// CLIs (Codex, Cursor, Antigravity) get none, as they reject them. Args the
-    /// user changed are passed as they are.
+    /// Copilot CLI an untouched default becomes its Copilot equivalent, and Codex,
+    /// Cursor and Antigravity get none, as they reject them. Args the user changed,
+    /// and the defaults for any other program, are passed as they are.
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
-        let (answer, build) = match profile.output {
-            OutputFormat::ClaudeStreamJson => return &self.extra_args,
-            OutputFormat::CopilotJsonl => (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS),
-            OutputFormat::Text => ("", ""),
+        let (answer, build) = if profile.output == OutputFormat::CopilotJsonl {
+            (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS)
+        } else if rejects_claude_flags(profile.command_program()) {
+            ("", "")
+        } else {
+            return &self.extra_args;
         };
         match self.extra_args.as_str() {
             ANSWER_ARGS => answer,
@@ -201,6 +210,15 @@ mod tests {
             };
             assert_eq!(edited.extra_args_for(&profile), "--model o3");
         }
+        let custom_claude = AgentProfile {
+            command: "/usr/local/bin/claude -p {prompt}".to_string(),
+            output: OutputFormat::Text,
+            ..AgentProfile::default()
+        };
+        assert_eq!(
+            AgentAction::answer_this("x").extra_args_for(&custom_claude),
+            ANSWER_ARGS
+        );
     }
 
     #[test]

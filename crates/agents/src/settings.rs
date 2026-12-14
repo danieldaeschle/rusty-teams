@@ -37,32 +37,35 @@ pub struct AgentSettings {
 
 impl Default for AgentSettings {
     fn default() -> Self {
-        // WSL exists only on Windows; elsewhere the agents run on this computer.
-        let (agents, claude) = if cfg!(windows) {
-            (
-                vec![AgentProfile::claude_wsl(), AgentProfile::copilot_wsl()],
-                AgentProfile::claude_wsl().id,
-            )
-        } else {
-            (
-                vec![
-                    AgentProfile::claude_host().without_windows_terminal(),
-                    AgentProfile::copilot_host().without_windows_terminal(),
-                ],
-                AgentProfile::claude_host().id,
-            )
-        };
         Self {
-            agents,
+            agents: if cfg!(windows) {
+                vec![AgentProfile::claude_wsl(), AgentProfile::copilot_wsl()]
+            } else {
+                vec![
+                    host_preset_of(AgentProfile::claude_wsl()),
+                    host_preset_of(AgentProfile::copilot_wsl()),
+                ]
+            },
             actions: vec![
-                AgentAction::answer_this(&claude),
-                AgentAction::build_this(&claude),
+                AgentAction::answer_this("claude"),
+                AgentAction::build_this("claude"),
             ],
             resume_interrupted_runs: true,
             recent_working_dirs: HashMap::new(),
             write_with: String::new(),
         }
     }
+}
+
+/// WSL exists only on Windows: elsewhere the same agent runs on this computer. It keeps its id,
+/// so actions, stored runs and agent labels still find it.
+fn host_preset_of(wsl: AgentProfile) -> AgentProfile {
+    let host = if wsl.id == AgentProfile::copilot_wsl().id {
+        AgentProfile::copilot_host()
+    } else {
+        AgentProfile::claude_host()
+    };
+    AgentProfile { id: wsl.id, ..host }
 }
 
 fn check_placeholders(item_id: &str, texts: &[&str], problems: &mut Vec<SettingsProblem>) {
@@ -89,6 +92,13 @@ impl AgentSettings {
             .find(|agent| agent.id == self.write_with && agent.is_chat())
     }
 
+    /// True when the agent exists and has a command to open its sessions.
+    pub fn can_open_session(&self, agent_id: &str) -> bool {
+        self.agents
+            .iter()
+            .any(|agent| agent.id == agent_id && !agent.open_session_command.trim().is_empty())
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
     }
@@ -97,6 +107,12 @@ impl AgentSettings {
         let mut settings: Self = serde_json::from_str(json)?;
         for agent in &mut settings.agents {
             agent.migrate_open_session_command();
+            // Installs off Windows saved the WSL presets before they were OS-aware; unedited ones move.
+            if !cfg!(windows)
+                && (*agent == AgentProfile::claude_wsl() || *agent == AgentProfile::copilot_wsl())
+            {
+                *agent = host_preset_of(agent.clone());
+            }
         }
         for action in &mut settings.actions {
             action.migrate_defaults();
@@ -185,13 +201,44 @@ mod tests {
                 agent.id
             );
             if !cfg!(windows) {
-                assert!(
-                    !agent.open_session_command.contains("wt.exe"),
-                    "{}",
-                    agent.id
-                );
+                assert_eq!(agent.open_session_command, "", "{}", agent.id);
             }
         }
+        let ids: Vec<&str> = settings
+            .agents
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect();
+        assert_eq!(ids, ["claude", "copilot"]);
+    }
+
+    #[test]
+    fn saved_wsl_presets_move_to_this_computer_off_windows() {
+        let mut saved = AgentSettings::default();
+        saved.agents = vec![AgentProfile::claude_wsl(), AgentProfile::copilot_wsl()];
+        let mut edited = AgentProfile::claude_wsl();
+        edited.id = "mine".to_string();
+        edited.command.push_str(" --model opus");
+        saved.agents.push(edited.clone());
+        let loaded = AgentSettings::from_json(&saved.to_json()).unwrap();
+        if cfg!(windows) {
+            assert_eq!(loaded.agents, saved.agents);
+        } else {
+            assert_eq!(loaded.agents[..2], AgentSettings::default().agents[..]);
+        }
+        assert_eq!(loaded.agents[2], edited);
+    }
+
+    #[test]
+    fn only_agents_with_an_open_command_open_sessions() {
+        let mut settings = AgentSettings::default();
+        settings.agents.push(AgentProfile::codex_host());
+        settings.agents[0].open_session_command = "term claude --resume {session_id}".to_string();
+        settings.agents[1].open_session_command = "  ".to_string();
+        assert!(settings.can_open_session("claude"));
+        assert!(!settings.can_open_session("copilot"));
+        assert!(!settings.can_open_session("codex"));
+        assert!(!settings.can_open_session("ghost"));
     }
 
     #[test]
@@ -288,10 +335,10 @@ mod tests {
             agent_id: "ghost".to_string(),
         }));
         assert!(problems.contains(&SettingsProblem::EmptyCommand {
-            agent_id: settings.agents[1].id.clone(),
+            agent_id: "copilot".to_string(),
         }));
         assert!(problems.contains(&SettingsProblem::UnknownPlaceholder {
-            item_id: settings.agents[0].id.clone(),
+            item_id: "claude".to_string(),
             placeholder: "bogus".to_string(),
         }));
         assert!(problems.contains(&SettingsProblem::UnknownPlaceholder {
