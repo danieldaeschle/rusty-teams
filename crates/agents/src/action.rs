@@ -27,8 +27,8 @@ const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
 /// Copilot CLI rejects the Claude Code flags above. These give the same rights:
 /// the `teams` MCP server's tools, or file edits without asking (#518).
-const COPILOT_ANSWER_ARGS: &str = "--allow-tool teams";
-const COPILOT_BUILD_ARGS: &str = "--allow-tool write";
+const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
+const COPILOT_BUILD_ARGS: &str = "--allow-tool=write";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
 const LEGACY_BUILD_ARGS: &str = "--permission-mode auto";
 const LEGACY_WORKING_DIR: &str = "~";
@@ -162,11 +162,11 @@ mod tests {
         let claude = AgentProfile::claude_wsl();
         assert_eq!(
             AgentAction::answer_this("copilot").extra_args_for(&copilot),
-            "--allow-tool teams"
+            "--allow-tool=teams"
         );
         assert_eq!(
             AgentAction::build_this("copilot").extra_args_for(&copilot),
-            "--allow-tool write"
+            "--allow-tool=write"
         );
         assert_eq!(
             AgentAction::answer_this("claude").extra_args_for(&claude),

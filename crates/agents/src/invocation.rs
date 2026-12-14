@@ -484,7 +484,12 @@ mod tests {
                 None,
             )
             .unwrap();
-            assert!(plan.run.args.iter().any(|arg| arg == "--allow-tool"));
+            assert!(
+                plan.run
+                    .args
+                    .iter()
+                    .any(|arg| arg.starts_with("--allow-tool="))
+            );
             for claude_only in ["--allowedTools", "--permission-mode"] {
                 assert!(
                     !plan.run.args.iter().any(|arg| arg == claude_only),
