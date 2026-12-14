@@ -75,6 +75,7 @@ impl GuestSetup {
 struct Guest {
     org: Org,
     state: Entity<AppState>,
+    _subscription: Subscription,
     /// Its sync; empty until the home org signed in, and in the demo.
     open: Option<OpenOrg>,
 }
@@ -84,7 +85,7 @@ pub struct LoadedOrgs {
     home: Entity<AppState>,
     guests: Vec<Guest>,
     shown: Entity<AppState>,
-    _subscriptions: Vec<Subscription>,
+    _subscription: Subscription,
 }
 
 pub enum LoadedOrgsEvent {
@@ -108,13 +109,27 @@ pub fn install(home: Entity<AppState>, setup: GuestSetup, cx: &mut App) -> Entit
         home: home.clone(),
         guests: Vec::new(),
         shown: home.clone(),
-        _subscriptions: vec![cx.subscribe(&home, LoadedOrgs::on_state_event)],
+        _subscription: cx.subscribe(&home, LoadedOrgs::on_state_event),
     });
     cx.set_global(LoadedOrgsHandle(orgs.clone()));
     if let Some(org) = start {
         orgs.update(cx, |orgs, cx| orgs.show(&org, None, cx));
     }
     orgs
+}
+
+/// The loaded org that holds the call, if one does.
+pub fn call_holder(cx: &App) -> Option<Entity<AppState>> {
+    handle(cx)?
+        .read(cx)
+        .states()
+        .into_iter()
+        .find(|state| state.read(cx).call.is_some())
+}
+
+/// The org a quit or a sign-out asks about: the one that holds the call, else the shown one.
+pub fn call_or_shown(cx: &App) -> Option<Entity<AppState>> {
+    call_holder(cx).or_else(|| Some(handle(cx)?.read(cx).shown().clone()))
 }
 
 pub fn handle(cx: &App) -> Option<Entity<LoadedOrgs>> {
@@ -146,6 +161,15 @@ impl LoadedOrgs {
                 open_conversation,
             }) => self.show(org, open_conversation.clone(), cx),
             AppEvent::Org(OrgRequest::Refused(tenant_id)) => self.leave_refused(tenant_id, cx),
+            AppEvent::Org(OrgRequest::HangUpElsewhere) => {
+                for other in self.states().into_iter().filter(|other| *other != state) {
+                    other.update(cx, |state, cx| {
+                        if state.call.is_some() {
+                            state.leave_call(cx);
+                        }
+                    });
+                }
+            }
             AppEvent::Status | AppEvent::OrgMessage(_) if state == self.home => {
                 self.share_account_orgs(cx);
                 self.start_waiting(cx);
@@ -157,7 +181,10 @@ impl LoadedOrgs {
     }
 
     fn show(&mut self, org: &Org, open_conversation: Option<String>, cx: &mut Context<Self>) {
-        let target = if !org.guest {
+        let mut orgs = self.home.read(cx).orgs.clone();
+        orgs.activate(org);
+        // An org that is not a guest tenant (any more) is the home org: never its cache twice.
+        let target = if orgs.active_guest().is_none() {
             self.home.clone()
         } else if let Some(guest) = self.guests.iter().find(|guest| guest.org.id == org.id) {
             guest.state.clone()
@@ -190,9 +217,11 @@ impl LoadedOrgs {
     }
 
     fn open_guest(&mut self, org: &Org, cx: &mut Context<Self>) -> Entity<AppState> {
+        // Its own sync tells again when it needs a sign-in.
+        self.home.update(cx, |state, _| {
+            state.org_sign_in.remove(&org.id);
+        });
         let state = self.setup.open_state(org, &self.home, cx);
-        self._subscriptions
-            .push(cx.subscribe(&state, Self::on_state_event));
         if self.setup.mode.demo {
             crate::demo::start_guest_session(&state, cx);
         }
@@ -202,8 +231,10 @@ impl LoadedOrgs {
         self.guests.push(Guest {
             org: org.clone(),
             state: state.clone(),
+            _subscription: cx.subscribe(&state, Self::on_state_event),
             open: None,
         });
+        self.share_account_orgs(cx);
         self.start_waiting(cx);
         let home = self.home.clone();
         self.share_unread(&home, cx);
@@ -253,6 +284,8 @@ impl LoadedOrgs {
         if let Some(windows) = crate::views::shell::call_windows(cx) {
             windows.update(cx, |windows, _| windows.follow(&target));
         }
+        #[cfg(target_os = "macos")]
+        crate::mac_terminate::note_calls(&target, cx);
     }
 
     /// Microsoft refused the guest org's sign-in: back to the home org, and the guest org stops.
@@ -272,6 +305,12 @@ impl LoadedOrgs {
             center.update(cx, |center, _| center.forget_org(&guest.state));
         }
         cx.emit(LoadedOrgsEvent::Closed(guest.state.clone()));
+        crate::views::shell::forget_org_parts(&guest.state, cx);
+        for state in self.states() {
+            state.update(cx, |state, _| {
+                state.org_unread.remove(tenant_id);
+            });
+        }
         self.home
             .update(cx, |state, cx| state.announce_refused_org(tenant_id, cx));
         self.share_account_orgs(cx);
@@ -491,6 +530,12 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states(), vec![home.clone()]);
             assert!(home.read(cx).org_needs_sign_in(&guest));
+            home.update(cx, |state, cx| state.switch_org(&guest, None, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(orgs.read(cx).states().len(), 2);
+            assert!(!home.read(cx).org_needs_sign_in(&guest));
         });
     }
 }

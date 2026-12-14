@@ -13,6 +13,9 @@ pub enum OrgRequest {
     },
     /// Go back to the home org, stop the refused guest org and say so.
     Refused(String),
+    /// An org answers a ring: the call another org holds ends first, as an answer ends the
+    /// running call within one org.
+    HangUpElsewhere,
 }
 
 impl AppState {

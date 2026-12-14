@@ -408,7 +408,7 @@ fn sign_in_browser_row() -> AnyElement {
 fn restart_app(cx: &mut App) {
     let spawned = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
-            .args(app_base::start_flags::current_restart_arguments(None))
+            .args(app_base::start_flags::current_restart_arguments())
             .env(
                 app_base::updater::RELAUNCH_ENV,
                 std::process::id().to_string(),

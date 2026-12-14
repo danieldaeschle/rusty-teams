@@ -535,6 +535,9 @@ impl NotificationCenter {
     pub fn show(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
         self.watch_org(state, cx);
         self.app = state.clone();
+        if let Some(activity) = crate::views::shell::activity_for(state, cx) {
+            self.use_activity(activity, cx);
+        }
         self.on_selection(cx);
         self.sync_tray(cx);
     }
@@ -545,6 +548,13 @@ impl NotificationCenter {
             self.calls = state.clone();
             self.sync_call_sounds(cx);
         }
+    }
+
+    /// The badge counts the activity feed of the org the window shows.
+    pub fn use_activity(&mut self, activity: Entity<ActivityCenter>, cx: &mut Context<Self>) {
+        self._activity_observation = cx.observe(&activity, |this, _, cx| this.refresh_badge(cx));
+        self.activity = activity;
+        self.refresh_badge(cx);
     }
 
     pub fn forget_org(&mut self, state: &Entity<AppState>) {
@@ -729,14 +739,13 @@ impl NotificationCenter {
         let org = (*source != self.app)
             .then(|| source.read(cx).orgs.current().cloned())
             .flatten();
+        let source = source.clone();
         if let Some(model) = self.stack.get_mut(outcome.id) {
             model.time = chrono::Local::now()
                 .format(crate::format::clock_format())
                 .to_string();
-            if let Some(org) = org {
-                model.org = Some(org);
-                model.source = Some(source.clone());
-            }
+            model.org = org;
+            model.source = Some(source.clone());
         }
         let throttle_allows = self.throttle.allow(&incoming.conversation_id, now);
         let audible =
@@ -1477,7 +1486,7 @@ impl NotificationCenter {
             self.raise_main_window(cx);
         }
         for command in single_instance::take_commands() {
-            self.app
+            self.calls
                 .update(cx, |state, cx| state.run_remote_command(&command, cx));
         }
     }
@@ -1539,11 +1548,15 @@ impl NotificationCenter {
     }
 
     fn repeat_urgent(&mut self, cx: &mut Context<Self>) {
-        let sidebar = &self.app.read(cx).sidebar;
+        let sidebars: Vec<&Sidebar> = self
+            .sources
+            .iter()
+            .map(|source| &source.state.read(cx).sidebar)
+            .collect();
         self.urgent_repeats.stop_read(|conversation_id| {
-            sidebar
-                .chats
+            sidebars
                 .iter()
+                .flat_map(|sidebar| sidebar.chats.iter())
                 .find(|chat| chat.id == conversation_id)
                 .and_then(|chat| chat.last_read_at.filter(|_| !chat.unread))
         });
@@ -1556,8 +1569,8 @@ impl NotificationCenter {
             }
             self.stack.remove_conversation(&incoming.conversation_id);
             let decision = decide(&self.settings, &incoming, environment);
-            let app = self.app.clone();
-            self.present(&app, &incoming, decision, cx);
+            let source = self.org_of_conversation(&incoming.conversation_id, cx);
+            self.present(&source, &incoming, decision, cx);
             if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
                 && let Some(native) = self.main_native
             {
@@ -2041,7 +2054,11 @@ impl NotificationCenter {
         if let Some(launcher) = &self.launcher_badge {
             launcher.set_count(count);
         }
-        let still_unread = unread_conversation_ids(&state.sidebar);
+        let still_unread: HashSet<&str> = self
+            .sources
+            .iter()
+            .flat_map(|source| unread_conversation_ids(&source.state.read(cx).sidebar))
+            .collect();
         self.unread_mentions
             .retain(|conversation_id| still_unread.contains(conversation_id.as_str()));
         #[cfg(target_os = "linux")]
@@ -2169,6 +2186,24 @@ impl NotificationCenter {
             })
             .detach();
         }
+    }
+
+    /// The loaded org whose chat list holds `conversation_id`, else the shown org.
+    fn org_of_conversation(&self, conversation_id: &str, cx: &App) -> Entity<AppState> {
+        self.sources
+            .iter()
+            .map(|source| &source.state)
+            .find(|state| {
+                let sidebar = &state.read(cx).sidebar;
+                sidebar.chats.iter().any(|chat| chat.id == conversation_id)
+                    || sidebar
+                        .teams
+                        .iter()
+                        .flat_map(|team| team.channels.iter())
+                        .any(|channel| channel.id == conversation_id)
+            })
+            .cloned()
+            .unwrap_or_else(|| self.app.clone())
     }
 
     fn toast_state(&self, id: u64) -> Entity<AppState> {

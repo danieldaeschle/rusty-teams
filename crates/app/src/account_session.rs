@@ -143,7 +143,7 @@ impl AccountSession {
             let path = arguments.database.clone().unwrap_or_else(|| {
                 let file = match context {
                     TeamsContext::Personal => account_context.database_file_name(),
-                    TeamsContext::Work => orgs.database_file(),
+                    TeamsContext::Work => app_base::orgs::HOME_DATABASE.to_owned(),
                 };
                 data_path(&account, &file)
             });

@@ -2036,6 +2036,7 @@ impl AppState {
                     self.org_sign_in.remove(&org_id)
                 };
                 if changed {
+                    cx.emit(AppEvent::Status);
                     cx.notify();
                 }
             }

@@ -141,7 +141,6 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             app_base::orgs::OPEN_CONVERSATION_FLAG => {
                 arguments.open_target = input.next().map(OpenTarget::Conversation)
             }
-            // Passed by restarts of older versions; the org it names now just shows the home org.
             app_base::orgs::REFUSED_ORG_FLAG => {
                 input.next();
             }

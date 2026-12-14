@@ -223,6 +223,24 @@ struct KeptParts {
 
 impl Global for KeptParts {}
 
+/// Drops what the views of a stopped guest org left behind.
+pub fn forget_org_parts(state: &Entity<AppState>, cx: &mut App) {
+    if cx.has_global::<KeptParts>() {
+        cx.global_mut::<KeptParts>()
+            .activities
+            .retain(|(owner, _)| owner != state);
+    }
+}
+
+/// The activity feed of `state`, once its views exist.
+pub fn activity_for(state: &Entity<AppState>, cx: &App) -> Option<Entity<ActivityCenter>> {
+    cx.try_global::<KeptParts>()?
+        .activities
+        .iter()
+        .find(|(owner, _)| owner == state)
+        .map(|(_, activity)| activity.clone())
+}
+
 /// The call windows, once the first main window made them.
 pub fn call_windows(cx: &App) -> Option<Entity<CallWindows>> {
     cx.try_global::<KeptParts>()
@@ -381,6 +399,8 @@ impl AppShell {
                 .find(|(owner, _)| *owner == state)
                 .map(|(_, activity)| activity.clone())
         });
+        // A guest org shown for the first time in this run.
+        let new_org = reopened && kept_activity.is_none();
         let activity = match kept_activity {
             Some(activity) => {
                 activity.update(cx, |activity, _| activity.attach_main_window(window));
@@ -392,10 +412,15 @@ impl AppShell {
                     state.update(cx, |state, _| state.call_media = Some(call_media));
                 }
                 let activity = cx.new(|cx| ActivityCenter::new(state.clone(), window, cx));
-                if kept.is_some() {
+                if let Some(kept) = &kept {
                     cx.global_mut::<KeptParts>()
                         .activities
                         .push((state.clone(), activity.clone()));
+                    if state.read(cx).shown {
+                        kept.notifications.update(cx, |notifications, cx| {
+                            notifications.use_activity(activity.clone(), cx)
+                        });
+                    }
                 }
                 activity
             }
@@ -457,6 +482,7 @@ impl AppShell {
                 &runs,
                 window,
                 |this, _, event: &AgentRunsEvent, window, cx| match event {
+                    _ if !this.state.read(cx).shown => {}
                     AgentRunsEvent::StartRequested(request) => {
                         this.open_agent_dialog(request.clone(), window, cx)
                     }
@@ -647,6 +673,9 @@ impl AppShell {
             cx.set_global(LastViewWaits);
         }
         shell.restore_waiting_view(window, cx);
+        if new_org && shell.open_target.is_none() && shell.state.read(cx).selection.is_none() {
+            shell.restore_last_view(window, cx);
+        }
         shell.apply_open_target(cx);
         // A shutdown or log-off may end the app without a quit, so a change is saved soon after it.
         // The conversation tells when a thread opens, the sidebar when the tab changes.
@@ -714,6 +743,7 @@ impl AppShell {
         #[cfg(windows)]
         if let Some(running_tag) = app_base::version::release_tag()
             && !updater::updates_disabled()
+            && !new_org
         {
             watch_releases(running_tag, cx);
         }
@@ -722,6 +752,9 @@ impl AppShell {
 
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     fn poll_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).shown {
+            return;
+        }
         if matches!(
             self.update,
             UpdateStatus::Failed(_) | UpdateStatus::Installing
@@ -750,7 +783,7 @@ impl AppShell {
             window_active: window.is_window_active(),
             composer_empty: conversation.composer_is_empty(cx),
             send_in_flight: conversation.send_in_flight(),
-            in_call: self.state.read(cx).call.is_some(),
+            in_call: crate::loaded_orgs::call_holder(cx).is_some(),
         });
         // On Linux only the user restarts: the update dialog or the title bar button.
         if idle && cfg!(not(target_os = "linux")) {

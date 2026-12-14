@@ -1558,12 +1558,9 @@ impl AppState {
             return;
         };
         if self.call_elsewhere {
-            self.raise_notice(
-                app_base::ui_locale::tr("calls.notice.call_elsewhere"),
-                None,
-                cx,
-            );
-            return;
+            cx.emit(crate::app_state::AppEvent::Org(
+                crate::org_actions::OrgRequest::HangUpElsewhere,
+            ));
         }
         if self.call.is_some() {
             self.leave_call(cx);

@@ -8,10 +8,13 @@ use crate::store::Store;
 
 const KEYS: &[&str] = &[
     "agents.settings",
+    "agents.token",
     "app_icon",
     "appearance.settings",
     "ask_where_to_save_files",
+    "chat.message_actions_on_right_click",
     "color_scheme",
+    "compose.markdown_mode",
     "confirm_quit_in_call",
     "diagnostics_enabled",
     "external_browser",
@@ -28,9 +31,9 @@ const KEYS: &[&str] = &[
     "translation_languages_at",
     "translation_settings",
     "ui.locale",
+    "ui.reopen_last_view",
     "updates.enabled",
 ];
-/// Devices, layout and backgrounds of calls.
 const PREFIX: &str = "call_";
 /// People of the org's own directory.
 const ORG_KEYS: &[&str] = &["call_speed_dial"];

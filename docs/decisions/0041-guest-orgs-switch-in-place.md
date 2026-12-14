@@ -6,6 +6,8 @@ superseded-by:
 
 # ADR 0041: Guest orgs switch in place and stay loaded
 
+Proposed to supersede ADR 0017.
+
 ## Context
 
 ADR 0017 opened a guest org by restarting the app on that org's cache, and named that as a deviation: Teams switches orgs in place, keeps the others live, and keeps one set of settings for the app. #395 plans several accounts in one window; that needs the same thing for orgs first.
@@ -19,7 +21,7 @@ Options were: swap the store and engine under the one `AppState`, or give every 
 - New chat messages of a loaded org the window does not show become full toasts that name the org, with quick reply and mark as read through that org. Toasts appear when they did before; quick reply is an addition (GUARDRAILS.md, "extras only additive").
 - The account menu counts, for a loaded org, its unread chats; for a watched org, the chats with new messages since the start, as before.
 - App settings live in the home org's cache and a guest org's cache reads them there (`Store::take_app_settings_from`): appearance, language and regional format, notifications, devices and the other call settings, window bounds, updates, MCP and agents, startup. New Teams keeps them in one place for all orgs (`app_settings.json` of the Windows client). Data of the org itself stays in its cache: chats, folders, collapsed sections, activity, speed dial and the sync state.
-- One call at a time across orgs, as in Teams. While one org holds a call, the others refuse to start a call, join a meeting or answer a ring, with a notice. Calls keep the home tenant's registration, so rings and meeting reminders come from the home org; the call windows and call sounds follow the org that holds the call.
+- One call at a time across orgs, the rule the app already keeps within one org. While one org holds a call, the others refuse to start a call or join a meeting, with a notice; answering a ring ends the other org's call first, as answering ends the running call within one org. Calls keep the home tenant's registration, so rings and meeting reminders come from the home org; the call windows and call sounds follow the org that holds the call.
 - A guest org that Microsoft refuses (e.g. MFA there) and whose sign-in does not bring tokens stops: the window shows the home org and says so, and the org gets no watch until the user opens it again. The sign-in window flow of ADR 0017 is unchanged.
 
 ## Consequences

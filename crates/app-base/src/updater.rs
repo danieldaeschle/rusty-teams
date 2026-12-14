@@ -207,7 +207,7 @@ pub fn install_and_relaunch(paths: &UpdatePaths) -> Result<(), String> {
     let files = RealFileSystem;
     let completed = apply_plan(&files, &swap_plan(paths))?;
     match Command::new(&paths.exe)
-        .args(crate::start_flags::current_restart_arguments(None))
+        .args(crate::start_flags::current_restart_arguments())
         .env(RELAUNCH_ENV, std::process::id().to_string())
         .spawn()
     {
