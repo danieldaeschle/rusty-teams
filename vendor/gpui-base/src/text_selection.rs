@@ -634,6 +634,14 @@ fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
         .join("\n")
 }
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn publish_primary_items(items: Vec<CopyItem>, cx: &mut App) {
+    let text = resolve_copy_items(items, cx);
+    if !text.is_empty() {
+        cx.write_to_primary(gpui::ClipboardItem::new_string(text));
+    }
+}
+
 fn dispatch_clear_handlers(handlers: Vec<ClearHandler>, cx: &mut App) {
     for handler in handlers {
         handler(cx);
@@ -814,6 +822,22 @@ impl TextSelectionHandle {
     pub fn set_local_selection(&self, active: bool, cx: &mut App) {
         self.0
             .update(cx, |state, _| state.set_local_selection(active));
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if active {
+            let participant = self.0.downgrade();
+            cx.defer(move |cx| {
+                let Some(participant) = participant.upgrade() else {
+                    return;
+                };
+                let item = {
+                    let state = participant.read(cx);
+                    state.local_selection.then(|| state.copy_item(0)).flatten()
+                };
+                if let Some(item) = item {
+                    publish_primary_items(vec![item], cx);
+                }
+            });
+        }
     }
 
     /// Returns whether participant-local selection is active.
@@ -1108,6 +1132,7 @@ struct WindowSelectionState {
     finish_frame_scheduled: bool,
     refresh_held_cursor: bool,
     mouse_down_prepared: bool,
+    primary_selection_pending: bool,
     auto_scroll: AutoScroll,
     /// Where the anchor's text was when the last synthetic wheel went out,
     /// and how many went out without moving it. A container at its end
@@ -1350,6 +1375,7 @@ impl WindowSelectionState {
         }
         self.stop_anchor_auto_scroll(cx);
         self.publish_snapshots(cx);
+        self.primary_selection_pending = true;
     }
 
     /// Clears both window selection and every participant's local selection.
@@ -1359,6 +1385,7 @@ impl WindowSelectionState {
     }
 
     fn clear_state(&mut self, cx: &mut App) -> Vec<ClearHandler> {
+        self.primary_selection_pending = false;
         self.stop_anchor_auto_scroll(cx);
         self.anchor = None;
         self.cursor = None;
@@ -1688,6 +1715,7 @@ impl WindowSelectionState {
         self.is_selecting = false;
         self.touch.menu_open = true;
         self.publish_snapshots(cx);
+        self.primary_selection_pending = true;
         self.touch_changed(cx);
     }
 
@@ -1843,6 +1871,7 @@ impl WindowSelectionState {
         self.is_selecting = false;
         participant.update(cx, |state, cx| state.focus(window, cx));
         self.publish_snapshots(cx);
+        self.primary_selection_pending = true;
     }
 
     #[cfg(test)]
@@ -2651,6 +2680,15 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
             });
             if refresh_cursor {
                 WindowSelectionState::resolve_content_keys(&state, cx);
+            }
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            if state.update(cx, |state, _| {
+                std::mem::take(&mut state.primary_selection_pending)
+            }) {
+                // Plain-text runs are projected during paint. Copy callbacks run
+                // outside entity borrows because they may read the selecting view.
+                let items = state.read(cx).copy_items(cx);
+                publish_primary_items(items, cx);
             }
         });
     }
@@ -3869,6 +3907,44 @@ mod tests {
             });
 
             assert_eq!(TextSelection::selected_text(window, cx), "reentrant copy");
+        });
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn primary_local_selection_resolves_copy_callbacks_after_the_view_update(
+        cx: &mut TestAppContext,
+    ) {
+        let selection = cx.update(|cx| {
+            let selection = TextSelectionHandle::new("fallback", cx);
+            let for_copy = selection.clone();
+            selection.copy_with(
+                move |cx| {
+                    assert!(for_copy.has_local_selection(cx));
+                    for_copy.set_fallback_copy_text("updated", cx);
+                    "selected text".into()
+                },
+                cx,
+            );
+            selection.set_local_selection(true, cx);
+            selection
+        });
+        cx.update(|cx| {
+            assert_eq!(
+                cx.read_from_primary()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("selected text")
+            );
+            selection.set_local_selection(false, cx);
+        });
+        cx.update(|cx| {
+            assert_eq!(
+                cx.read_from_primary()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("selected text")
+            );
         });
     }
 
