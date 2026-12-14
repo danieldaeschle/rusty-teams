@@ -118,7 +118,6 @@ pub fn agent_homes(demo: bool) -> Homes {
     }
 }
 
-/// Display text of an MCP install failure, in the UI language.
 pub fn describe_install_error(error: &mcp::install::InstallError) -> String {
     use mcp::install::InstallError;
     match error {
@@ -139,7 +138,6 @@ pub fn describe_install_error(error: &mcp::install::InstallError) -> String {
     }
 }
 
-/// Display text of an MCP server start failure, in the UI language.
 pub fn describe_server_error(error: &mcp::ServerError) -> String {
     match error {
         mcp::ServerError::PortInUse { port } => {

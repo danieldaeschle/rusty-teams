@@ -548,7 +548,6 @@ fn row_position(results: &[Candidate], people: usize, highlighted: usize) -> usi
     before_messages + 1 + (person - people)
 }
 
-/// Display name of a [`Candidate::group`] identifier.
 fn group_title(group: &str) -> String {
     match group {
         "Chats" => tr("switcher.group_chats"),

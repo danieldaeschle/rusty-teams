@@ -16,7 +16,6 @@ pub fn urgent_too_many_members() -> String {
 const MEETING_KIND: &str = "meeting";
 
 impl DeliveryOption {
-    /// Localized `header` (the field stays the English Teams string).
     pub fn header_text(&self) -> String {
         app_base::ui_locale::tr(match self.importance {
             MessageImportance::Normal => "state.delivery.standard",
@@ -25,7 +24,6 @@ impl DeliveryOption {
         })
     }
 
-    /// Localized `content` (the field stays the English Teams string).
     pub fn content_text(&self) -> String {
         app_base::ui_locale::tr(match self.importance {
             MessageImportance::Normal => "state.delivery.standard_content",

@@ -106,7 +106,6 @@ pub(super) const HIGHLIGHT_COLORS: [Swatch; 8] = [
     },
 ];
 
-/// Heading level and the key of its label.
 pub(super) const PARAGRAPH_STYLES: [(Option<u8>, &str); 4] = [
     (None, "composer.format.style_paragraph"),
     (Some(1), "composer.format.style_heading_1"),

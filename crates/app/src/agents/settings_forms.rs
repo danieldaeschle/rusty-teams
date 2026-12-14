@@ -41,7 +41,6 @@ fn host_label() -> String {
     }
 }
 
-/// Same look as `settings_controls::field`, with a translated label.
 fn field(
     label: String,
     control: impl IntoElement,
@@ -90,7 +89,6 @@ fn raised_button(id: &'static str, label: String) -> Stateful<Div> {
         .child(label)
 }
 
-/// Same look as `settings_controls::link_dropdown`, with a translated label.
 pub(super) fn link_dropdown(
     id: &'static str,
     label: String,

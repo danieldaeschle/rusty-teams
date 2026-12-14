@@ -7,7 +7,6 @@ use std::any::Any;
 
 use app_base::ui_locale::{tr, tr_with};
 
-/// Localized text for the error types this app knows, `None` for any other type.
 pub fn describe_known(error: &dyn Any) -> Option<String> {
     if let Some(error) = error.downcast_ref::<teams_core::Error>() {
         Some(describe_core(error))
@@ -237,7 +236,6 @@ pub fn localize_agent_message(message: &str) -> String {
     for (prefix, key) in PREFIXED {
         if let Some(rest) = message.strip_prefix(prefix) {
             return match *key {
-                // "cannot start <program>: <error>"
                 "errors.agent.cannot_start" => match rest.split_once(": ") {
                     Some((program, error)) => {
                         tr_with(key, &[("program", program), ("error", error)])

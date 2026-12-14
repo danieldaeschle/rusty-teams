@@ -63,7 +63,6 @@ struct Host {
     guest_session_tenant: Mutex<Option<String>>,
 }
 
-/// The text of a browser failure in the UI language (splash hint, sign-in errors).
 fn describe_browser_error(error: &browser::BrowserError) -> String {
     use crate::i18n::tr_with;
     use browser::BrowserError;

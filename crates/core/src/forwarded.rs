@@ -142,7 +142,6 @@ impl ForwardInfo {
 pub struct ForwardHeader {
     pub sender: Option<String>,
     pub time: Option<String>,
-    /// Wording of the placeholders in the UI language; the English constants when `None`.
     pub loading: Option<String>,
     pub unavailable: Option<String>,
 }

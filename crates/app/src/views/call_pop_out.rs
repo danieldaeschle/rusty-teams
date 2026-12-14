@@ -9,7 +9,6 @@ use crate::i18n::tr;
 use crate::theme;
 use crate::window_corners::WindowCorners as _;
 
-/// Window title shown to the user.
 pub fn pop_out_title() -> String {
     tr("calls.stage.shared_content")
 }

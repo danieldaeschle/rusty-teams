@@ -911,7 +911,7 @@ calls:
     make_attendee: "Définir comme participant"
     make_presenter: "Définir comme présentateur"
     more: "Plus"
-    mute: "Désactiver le micro"
+    mute: "Couper le son"
     pin_for_me: "Épingler pour moi"
     remove_detail: "Cette personne quitte l'appel et ne peut revenir qu'en rejoignant à nouveau la réunion."
     remove_from_meeting: "Retirer de la réunion..."
@@ -938,7 +938,7 @@ calls:
     lower_all: "Tout baisser"
     meeting_options_menu: "Options de réunion..."
     more: "Plus"
-    mute_all: "Désactiver le micro de tous"
+    mute_all: "Couper le son de tout le monde"
     people_count: "Personnes (%{count})"
     ringing: "Sonnerie en cours"
     show: "Afficher les personnes"
@@ -1239,8 +1239,8 @@ status:
   work_location_failed: "Impossible de définir le lieu de travail. Réessayez."
   duration_never: Jamais
   duration_4_hours: 4 heures
-  placeholder: "Quel est votre message de état ?"
-  clear_after: "Effacer le message de état après"
+  placeholder: "Quel est votre message d'état ?"
+  clear_after: "Effacer le message d'état après"
   show_when_messaged: Afficher quand des personnes m'écrivent
   clear_message: Effacer le message
 status_menu:
@@ -1249,7 +1249,7 @@ status_menu:
   view_account: Afficher le compte
   sign_out: "Se déconnecter"
   switch_account: "Changer de compte"
-  set_status_message: "Définir le message de état"
+  set_status_message: "Définir le message d'état"
   resume_notifications: Reprendre les notifications
   chat_list: Liste des conversations
   translation: Traduction
@@ -1537,7 +1537,7 @@ conversation:
     greeting: "Bonjour, comment puis-je vous aider ?"
     message_to: "Message à %{name}"
     open: "Ouvrir %{name}"
-    reading: "%{name} lit la conversation ..."
+    reading: "%{name} lit la conversation…"
     suggest_decisions: "Quelles décisions ont été prises ?"
     suggest_open: "Quels sont les points en suspens ?"
     suggest_summary: "Résumer cette conversation"
@@ -1578,7 +1578,7 @@ conversation:
     send_failed: "Impossible d'envoyer le message."
     sent: "Envoyé"
     still_creating: "Création de la conversation en cours"
-    uploading: "Importation de %{count} ..."
+    uploading: "Importation de %{count}…"
   recap:
     search_transcript: "Rechercher dans la transcription"
   shared:
@@ -2219,7 +2219,7 @@ attachments:
   loading_image: "Chargement de l'image"
   not_shared: "Votre organisation n'autorise pas le partage avec cette conversation. Les personnes concernées devront peut-être demander l'accès."
   read_failed: "Impossible de lire %{name}."
-  reading: "Lecture ..."
+  reading: "Lecture…"
   sent_as_file: "%{size}, envoyé en tant que fichier"
   share_failed: "Échec du partage."
   too_large: "%{name} dépasse %{size} Mo."
@@ -2267,7 +2267,7 @@ chat_menu:
   remove_history: "Supprimer l'historique de la conversation"
   remove_history_text: "La conversation sera retirée de votre liste et de la recherche. Cela ne concerne que vous."
   remove_history_title: "Supprimer l'historique de la conversation ?"
-  unmute: "Réactiver les notifications"
+  unmute: "Réactiver le son"
 chat_pop_out:
   pop_in: "Rétablir dans la fenêtre principale"
   pop_out: "Ouvrir la conversation dans une fenêtre"
@@ -2398,9 +2398,9 @@ recap:
   files: "Fichiers"
   joined: "Arrivée"
   left: "Départ"
-  loading_attendance: "Chargement des présences .."
-  loading_recording: "Chargement de l'enregistrement .."
-  loading_transcript: "Chargement de la transcription .."
+  loading_attendance: "Chargement des présences…"
+  loading_recording: "Chargement de l'enregistrement…"
+  loading_transcript: "Chargement de la transcription…"
   name: "Nom"
   no_attendees: "Aucun participant enregistré."
   no_lines: "Aucune ligne ne correspond."
