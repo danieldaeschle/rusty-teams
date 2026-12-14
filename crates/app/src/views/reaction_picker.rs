@@ -20,7 +20,6 @@ use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::emoji;
 use crate::emoticons;
-use crate::i18n::tr;
 use crate::rows::reaction_glyph;
 use crate::theme;
 

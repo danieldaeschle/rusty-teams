@@ -1,5 +1,4 @@
 use crate::views::image_memory::bounded;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -98,7 +97,7 @@ enum GifState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum EmojiRow {
-    Header(String),
+    Header(&'static str),
     Cells(Vec<String>),
 }
 
