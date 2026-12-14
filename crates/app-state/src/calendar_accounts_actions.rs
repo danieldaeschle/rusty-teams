@@ -27,7 +27,10 @@ impl AppState {
     pub fn disconnect_google_account(&mut self, account_id: &str, cx: &mut Context<Self>) {
         let mut accounts = load_calendar_accounts(&self.store);
         accounts.disconnect_google(account_id);
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        if let Err(error) = save_calendar_accounts(&self.store, &accounts) {
+            self.raise_notice(error.to_string(), None, cx);
+            return;
+        }
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);

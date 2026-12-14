@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::store::Store;
 
 pub const CALENDAR_ACCOUNTS_KEY: &str = "calendar.accounts";
@@ -97,7 +97,8 @@ pub struct GoogleAccount {
     pub email: String,
     #[serde(default)]
     pub calendars: Vec<GoogleCalendarInfo>,
-    #[serde(default)]
+    // Deserialize legacy plaintext credentials, but never write them back to SQLite.
+    #[serde(default, skip_serializing)]
     pub tokens: GoogleTokenSet,
 }
 
@@ -266,17 +267,140 @@ impl CalendarAccounts {
     }
 }
 
+pub(crate) struct CachedGoogleTokens {
+    tokens: GoogleTokenSet,
+    persisted: bool,
+}
+
+const GOOGLE_SERVICE: &str = "rusty-teams.google-calendar";
+
+// Secret Service's synchronous API drives its own async runtime; do not nest it in a
+// caller's Tokio runtime. This also keeps all platform keyring access off that runtime.
+fn with_google_entry<T: Send>(
+    account_id: &str,
+    operation: impl FnOnce(keyring::Entry) -> std::result::Result<T, keyring::Error> + Send,
+) -> std::result::Result<T, ()> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                keyring::Entry::new(GOOGLE_SERVICE, account_id)
+                    .and_then(operation)
+                    .map_err(|_| ())
+            })
+            .join()
+            .unwrap_or(Err(()))
+    })
+}
+
+pub fn delete_google_refresh_token(account_id: &str) -> Result<()> {
+    with_google_entry(account_id, |entry| match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error),
+    })
+    .map_err(|_| Error::GoogleCredentials)
+}
+
 pub fn load_calendar_accounts(store: &Store) -> CalendarAccounts {
-    store
+    load_with_credentials(
+        store,
+        |id| with_google_entry(id, |entry| entry.get_password()),
+        |id, token| with_google_entry(id, |entry| entry.set_password(token)),
+    )
+}
+
+fn load_with_credentials(
+    store: &Store,
+    load: impl Fn(&str) -> std::result::Result<String, ()>,
+    save: impl Fn(&str, &str) -> std::result::Result<(), ()>,
+) -> CalendarAccounts {
+    let Ok(mut cached) = store.google_tokens.lock() else {
+        return CalendarAccounts::default();
+    };
+    let json = store
         .meta(CALENDAR_ACCOUNTS_KEY)
         .ok()
         .flatten()
-        .and_then(|json| CalendarAccounts::from_json(&json).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let mut accounts = CalendarAccounts::from_json(&json).unwrap_or_default();
+    let legacy = accounts
+        .google_accounts
+        .iter()
+        .any(|account| account.tokens != GoogleTokenSet::default());
+    for account in &mut accounts.google_accounts {
+        let credentials = cached.entry(account.id.clone()).or_insert_with(|| {
+            let mut tokens = std::mem::take(&mut account.tokens);
+            let persisted = if tokens.refresh_token.is_empty() {
+                tokens.refresh_token = load(&account.id).unwrap_or_default();
+                !tokens.refresh_token.is_empty()
+            } else {
+                let saved = save(&account.id, &tokens.refresh_token).is_ok();
+                if !saved {
+                    log::warn!("Google keyring unavailable: migrated tokens kept only for this run; reconnect after restart");
+                }
+                saved
+            };
+            CachedGoogleTokens { tokens, persisted }
+        });
+        account.tokens = credentials.tokens.clone();
+    }
+    if legacy {
+        // Even a locked/unavailable keyring must never leave plaintext credentials in meta.
+        if store
+            .set_meta(CALENDAR_ACCOUNTS_KEY, &accounts.to_json())
+            .is_err()
+        {
+            log::error!("could not remove legacy Google tokens from calendar metadata");
+        } else if let Ok(connection) = store.lock() {
+            // Remove old plaintext pages from the WAL as well as the current metadata.
+            if connection
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .is_err()
+            {
+                log::warn!("could not truncate the calendar credential migration WAL");
+            }
+        }
+    }
+    accounts
 }
 
 pub fn save_calendar_accounts(store: &Store, accounts: &CalendarAccounts) -> Result<()> {
-    store.set_meta(CALENDAR_ACCOUNTS_KEY, &accounts.to_json())
+    let mut cached = store.google_tokens.lock().map_err(|_| Error::Poisoned)?;
+    for account in &accounts.google_accounts {
+        let changed = cached.get(&account.id).is_none_or(|existing| {
+            !existing.persisted || existing.tokens.refresh_token != account.tokens.refresh_token
+        });
+        if changed && !account.tokens.refresh_token.is_empty() {
+            if with_google_entry(&account.id, |entry| {
+                entry.set_password(&account.tokens.refresh_token)
+            })
+            .is_err()
+            {
+                if let Some(existing) = cached.get_mut(&account.id) {
+                    existing.tokens = account.tokens.clone();
+                    existing.persisted = false;
+                }
+                return Err(Error::GoogleCredentials);
+            }
+        }
+    }
+    for id in cached
+        .keys()
+        .filter(|id| accounts.google_account(id).is_none())
+    {
+        delete_google_refresh_token(id)?;
+    }
+    store.set_meta(CALENDAR_ACCOUNTS_KEY, &accounts.to_json())?;
+    cached.retain(|id, _| accounts.google_account(id).is_some());
+    for account in &accounts.google_accounts {
+        cached.insert(
+            account.id.clone(),
+            CachedGoogleTokens {
+                tokens: account.tokens.clone(),
+                persisted: !account.tokens.refresh_token.is_empty(),
+            },
+        );
+    }
+    Ok(())
 }
 
 /// Save Google tokens refreshed during a fetch without touching anything else.
@@ -366,7 +490,7 @@ mod tests {
             }],
             tokens: GoogleTokenSet {
                 access_token: "access".into(),
-                refresh_token: "refresh".into(),
+                refresh_token: String::new(),
                 expires_at: 1,
             },
         });
@@ -393,6 +517,60 @@ mod tests {
         assert_eq!(loaded.google_accounts[0].email, "joe@example.com");
         assert_eq!(loaded.caldav_accounts[0].username, "joe");
         assert_eq!(loaded.resolved_write_targets().len(), 2);
+    }
+
+    #[test]
+    fn legacy_tokens_move_out_of_meta_even_when_the_keyring_is_unavailable() {
+        for available in [true, false] {
+            let store = Store::open_in_memory().unwrap();
+            store.set_meta(CALENDAR_ACCOUNTS_KEY, r#"{"google_accounts":[{"id":"legacy","tokens":{"access_token":"old-access","refresh_token":"old-refresh","expires_at":42}}]}"#).unwrap();
+            let loaded = load_with_credentials(
+                &store,
+                |_| panic!("legacy refresh token should be migrated"),
+                |id, token| {
+                    assert_eq!(id, "legacy");
+                    assert_eq!(token, "old-refresh");
+                    if available { Ok(()) } else { Err(()) }
+                },
+            );
+            assert_eq!(
+                loaded.google_accounts[0].tokens.refresh_token,
+                "old-refresh"
+            );
+            let metadata = store.meta(CALENDAR_ACCOUNTS_KEY).unwrap().unwrap();
+            assert!(!metadata.contains("tokens"));
+            assert!(!metadata.contains("old-access"));
+            assert!(!metadata.contains("old-refresh"));
+            let loaded_again = load_with_credentials(
+                &store,
+                |_| panic!("use memory"),
+                |_, _| panic!("use memory"),
+            );
+            assert_eq!(loaded_again, loaded);
+            assert!(!loaded_again.to_json().contains("old-refresh"));
+            let restarted = Store::open_in_memory().unwrap();
+            restarted
+                .set_meta(CALENDAR_ACCOUNTS_KEY, &metadata)
+                .unwrap();
+            let restored = load_with_credentials(
+                &restarted,
+                |id| {
+                    assert_eq!(id, "legacy");
+                    if available {
+                        Ok("old-refresh".to_owned())
+                    } else {
+                        Err(())
+                    }
+                },
+                |_, _| panic!("already migrated"),
+            );
+            assert!(restored.google_accounts[0].tokens.access_token.is_empty());
+            assert_eq!(restored.google_accounts[0].tokens.expires_at, 0);
+            assert_eq!(
+                restored.google_accounts[0].tokens.refresh_token,
+                if available { "old-refresh" } else { "" }
+            );
+        }
     }
 
     #[test]

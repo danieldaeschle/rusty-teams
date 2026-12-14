@@ -185,7 +185,7 @@ pub fn updates_disabled() -> bool {
 }
 
 pub fn check(paths: &UpdatePaths) -> bool {
-    if updates_disabled() {
+    if updates_disabled() || !crate::release_signature::required() {
         return false;
     }
     let published = std::fs::read_to_string(&paths.version_file).ok();
@@ -280,6 +280,9 @@ mod platform {
 /// build folder or a package location is left alone. macOS ships a `.app` and does not
 /// swap its Mach-O in place.
 pub fn self_update_allowed() -> bool {
+    if !crate::release_signature::required() {
+        return false;
+    }
     #[cfg(target_os = "linux")]
     {
         return std::env::current_exe().is_ok_and(|executable| {

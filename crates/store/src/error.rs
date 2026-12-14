@@ -15,6 +15,8 @@ pub enum Error {
     SchemaTooNew { found: i64, supported: i64 },
     #[error("image file cache: {0}")]
     ImageFiles(#[from] std::io::Error),
+    #[error("cannot access Google Calendar credentials in the OS keyring")]
+    GoogleCredentials,
     #[error("database lock poisoned")]
     Poisoned,
 }

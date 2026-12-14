@@ -47,7 +47,7 @@ pub fn signature_path(file: &Path) -> PathBuf {
 pub fn verify(bytes: &[u8], signature: &str) -> Result<(), String> {
     match PUBLIC_KEYS.get() {
         Some(keys) => verify_with_any(keys, bytes, signature),
-        None => Ok(()),
+        None => Err("this build has no release verification key; use the release page".to_owned()),
     }
 }
 
@@ -71,10 +71,10 @@ fn verify_with(key: &[u8], bytes: &[u8], signature: &str) -> Result<(), String> 
         .map_err(|_| "update signature does not match".to_owned())
 }
 
-/// Checks a staged update against the signature file beside it, when this build requires signatures.
+/// Checks a staged update against its signature. Builds without a key cannot install updates.
 pub fn verify_file(file: &Path) -> Result<(), String> {
     if !required() {
-        return Ok(());
+        return Err("this build has no release verification key; use the release page".to_owned());
     }
     let signature = std::fs::read_to_string(signature_path(file))
         .map_err(|_| "staged update has no signature".to_owned())?;
@@ -92,6 +92,22 @@ mod tests {
     fn key_pair() -> Ed25519KeyPair {
         let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
         Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap()
+    }
+
+    #[test]
+    fn a_build_without_keys_refuses_downloaded_and_staged_bytes() {
+        assert!(!required());
+        assert!(verify(b"MZ release", "").is_err());
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("teams");
+        std::fs::write(&file, b"MZ release").unwrap();
+        std::fs::write(signature_path(&file), "").unwrap();
+        assert!(verify_file(&file).is_err());
+        let paths = crate::updater::UpdatePaths::beside(&file);
+        assert!(crate::updater::install_and_relaunch(&paths).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"MZ release");
+        assert!(!paths.old_exe.exists());
+        assert!(!crate::updater::self_update_allowed());
     }
 
     #[test]

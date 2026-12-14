@@ -27,7 +27,7 @@
 |---|---|
 | 🏢 Works in company tenants | No app registration, no admin consent: it runs on the Teams web app your account is already allowed to use |
 | ⚡ Starts instantly | Renders from a local SQLite cache before the network answers |
-| 🔒 No tokens stored | Signs in through a real Teams web page; tokens are never written to disk |
+| 🔒 Native credential storage | Microsoft sign-in persists in the browser profile; Google Calendar refresh tokens use the OS keyring |
 | 📡 Live, no polling | Realtime socket pushes every change |
 | 🔎 Offline search | Full-text index over your chats, `Ctrl+K` switcher |
 
@@ -197,8 +197,10 @@ It signs you in through a real Teams web page and lets that page make the API ca
 1. A hidden browser page loads Teams web with its own profile. On Windows this is WebView2, so single sign-on with the Windows account usually just works. On Linux with a Chromium browser, including the Flatpak, a sign-in of an account that an identity broker on the session bus holds (Microsoft's Intune broker or Himmelblau) carries the broker's SSO cookie, so device-based conditional access passes.
 2. If Teams asks for a login, the login window shows itself. After that the page stays parked in the background.
 3. Every API call is sent to that page over CDP. A small script (`crates/session/assets/fetch.js`) picks the matching token from the page's MSAL cache, refreshes it when needed, and runs the `fetch`.
-4. The page only hands out access tokens. Rust sends the requests itself and keeps each token in memory until shortly before it expires, never stored or logged. Websocket exchanges and calls that need the app's cookies still run inside the page. `TEAMS_PAGE_FETCH=1` sends everything through the page again.
+4. The page only hands out access tokens. Rust sends the requests itself and keeps those tokens in memory until shortly before they expire, without logging them. The Microsoft session persists in the sign-in browser profile: its MSAL cache is on disk and its cache-key cookie is kept for 90 days (`crates/session/src/msal_key.rs`). Websocket exchanges and calls that need the app's cookies still run inside the page. `TEAMS_PAGE_FETCH=1` sends everything through the page again.
 5. The Trouter socket is opened from Rust too, so the page can park even during a call.
+
+Google Calendar refresh tokens use the OS keyring, keyed by account id; access tokens stay in memory. Existing plaintext Google tokens are removed from the calendar metadata when loaded. If the keyring is unavailable during migration, tokens remain usable only for that run and the account may need reconnecting after restart. Connecting a Google account requires an available keyring.
 
 </details>
 

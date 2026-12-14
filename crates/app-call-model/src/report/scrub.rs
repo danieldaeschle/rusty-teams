@@ -241,7 +241,7 @@ impl Scrubber {
             .collect();
         let pattern = format!(r"\b(?:{})\b", alternatives.join("|"));
         let Ok(names) = Regex::new(&pattern) else {
-            return text.to_owned();
+            return REMOVED.to_owned();
         };
         names
             .replace_all(text, |captures: &Captures| {
@@ -331,6 +331,15 @@ a=ice-ufrag:Xy12 a=ice-pwd:supersecretpasswordvalue12 candidate 1 UDP 2122 203.0
 a=fingerprint:sha-256 AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89 \
 opaque QWxhZGRpbjpvcGVuIHNlc2FtZVF1ZXJ5U3RyaW5nVGhhdElzTG9uZ0Vub3VnaEZvckFUb2tlbg \
 meeting id 12345678-aaaa-bbbb-cccc-1234567890ab at 12:30:45.";
+
+    #[test]
+    fn an_oversized_name_pattern_drops_the_text_instead_of_leaking_names() {
+        let mut scrubber = Scrubber::new();
+        // Unicode case folding exceeds regex's compiled-size limit without a huge input.
+        scrubber.push_name(&"Ж".repeat(500_000), "person-1", false);
+        scrubber.push_name("Sensitive Person", "person-2", false);
+        assert_eq!(scrubber.replace_names("Sensitive Person joined"), REMOVED);
+    }
 
     #[test]
     fn nothing_personal_survives_the_fixture() {

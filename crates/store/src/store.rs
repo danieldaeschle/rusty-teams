@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ pub struct Store {
     connection: Mutex<Connection>,
     /// WAL lets these read while the writer holds `connection`; empty for an in-memory store.
     readers: Vec<Mutex<Connection>>,
+    pub(crate) google_tokens: Mutex<HashMap<String, crate::calendar_accounts::CachedGoogleTokens>>,
 }
 
 impl Store {
@@ -49,14 +51,51 @@ impl Store {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
         {
-            std::fs::create_dir_all(parent).map_err(|source| Error::DataDirectory {
-                path: parent.display().to_string(),
-                source,
-            })?;
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder
+                .create(parent)
+                .map_err(|source| Error::DataDirectory {
+                    path: parent.display().to_string(),
+                    source,
+                })?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(parent)?.permissions().mode();
+                // A custom --database must not chmod a shared directory such as /tmp.
+                if mode & 0o1000 != 0 || parent.parent().is_none() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "database requires a private data directory",
+                    )
+                    .into());
+                }
+                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .open(path)?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            tighten_sidecars(path)?;
         }
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         let mut store = Self::from_connection(connection)?;
+        #[cfg(unix)]
+        tighten_sidecars(path)?;
         store.readers = (0..READERS)
             .map(|_| open_reader(path).map(Mutex::new))
             .collect::<Result<_>>()?;
@@ -69,11 +108,13 @@ impl Store {
 
     fn from_connection(mut connection: Connection) -> Result<Self> {
         connection.pragma_update(None, "foreign_keys", "ON")?;
+        connection.pragma_update(None, "secure_delete", "ON")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         migrations::migrate(&mut connection)?;
         Ok(Store {
             connection: Mutex::new(connection),
             readers: Vec::new(),
+            google_tokens: Mutex::new(HashMap::new()),
         })
     }
 
@@ -110,6 +151,21 @@ impl Store {
         };
         guard(connection, location, asked)
     }
+}
+
+#[cfg(unix)]
+fn tighten_sidecars(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    for suffix in ["-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        match std::fs::set_permissions(Path::new(&name), std::fs::Permissions::from_mode(0o600)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn open_reader(path: &Path) -> Result<Connection> {
@@ -189,6 +245,64 @@ pub(crate) fn json_ids(ids: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::Store;
+
+    #[cfg(unix)]
+    #[test]
+    fn database_and_sidecars_are_private_in_new_and_existing_directories() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let parent = directory.path().join("data");
+        let path = parent.join("cache.sqlite3");
+        for _ in 0..2 {
+            let store = Store::open(&path).unwrap();
+            store.set_meta("key", "private").unwrap();
+            for (path, expected) in [
+                (parent.clone(), 0o700),
+                (path.clone(), 0o600),
+                (parent.join("cache.sqlite3-wal"), 0o600),
+                (parent.join("cache.sqlite3-shm"), 0o600),
+            ] {
+                assert_eq!(
+                    std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                    expected,
+                    "{}",
+                    path.display()
+                );
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o777)).unwrap();
+            }
+            // Reopen while WAL/SHM still exist, to cover tightening existing files.
+            let reopened = Store::open(&path).unwrap();
+            for file in [
+                &path,
+                &parent.join("cache.sqlite3-wal"),
+                &parent.join("cache.sqlite3-shm"),
+            ] {
+                assert_eq!(
+                    std::fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
+            drop(reopened);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_a_custom_database_does_not_chmod_a_shared_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o1777))
+            .unwrap();
+        assert!(Store::open(&directory.path().join("cache.sqlite3")).is_err());
+        assert_eq!(
+            std::fs::metadata(directory.path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o1777
+        );
+    }
 
     #[test]
     fn a_read_does_not_wait_for_a_held_write_lock() {
