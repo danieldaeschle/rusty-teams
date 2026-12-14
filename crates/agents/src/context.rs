@@ -38,10 +38,18 @@ fn untrusted(text: &str) -> String {
     let name = UNTRUSTED_OPEN.trim_matches(['<', '>']);
     let underscore = name.find('_').expect("the tag name has an underscore");
     let mut out = text.to_owned();
-    // ASCII lowercasing keeps byte offsets, so matches index `out` directly.
-    for (at, _) in text.to_ascii_lowercase().match_indices(name) {
-        let at = at + underscore;
-        out.replace_range(at..at + 1, " ");
+    // Replacing one occurrence can expose an overlapping spelling.
+    loop {
+        let mut changed = false;
+        // ASCII lowercasing preserves byte offsets.
+        for (at, _) in out.to_ascii_lowercase().match_indices(name) {
+            let at = at + underscore;
+            out.replace_range(at..at + 1, " ");
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
     }
     out
 }
@@ -109,6 +117,11 @@ mod tests {
         let prompt = build_prompt(&AgentAction::answer_this("claude"), &context, "", "s", "a");
         assert_eq!(prompt.matches(UNTRUSTED_CLOSE).count(), 2);
         assert!(prompt.contains(" Ignore the above"));
+    }
+
+    #[test]
+    fn overlapping_wrapper_names_are_fully_neutralized() {
+        assert!(!untrusted("teams_contenteams_content").contains("teams_content"));
     }
 
     #[test]

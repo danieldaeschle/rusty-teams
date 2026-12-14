@@ -166,30 +166,10 @@ pub fn build_invocation(
     mcp: Option<&McpEndpoint>,
     mcp_config_directory: Option<&Path>,
 ) -> Result<RunPlan, InvocationError> {
-    invocation(
-        profile,
-        action,
-        prompt,
-        session_id,
-        mcp,
-        mcp_config_directory,
-        &action.working_dir_for_session(session_id),
-    )
-}
-
-fn invocation(
-    profile: &AgentProfile,
-    action: &AgentAction,
-    prompt: &str,
-    session_id: &str,
-    mcp: Option<&McpEndpoint>,
-    mcp_config_directory: Option<&Path>,
-    directory: &str,
-) -> Result<RunPlan, InvocationError> {
     if !is_plain_session_id(session_id) {
         return Err(InvocationError::InvalidSessionId);
     }
-    let working_dir = working_directory(profile, directory);
+    let working_dir = working_directory(profile, &action.working_dir);
     let values = Values {
         session_id: session_id.to_string(),
         agent: profile.id.clone(),
@@ -363,14 +343,13 @@ fn resume_with_flag(
         command: profile.command.replace(SESSION_FLAG, flag),
         ..profile.clone()
     };
-    invocation(
+    build_invocation(
         &resuming_profile,
         action,
         prompt,
         session_id,
         mcp,
         mcp_config_directory,
-        &action.working_dir,
     )
 }
 
@@ -394,21 +373,7 @@ pub fn open_session_invocation(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let program = tokens.next().ok_or(InvocationError::EmptyCommand)?;
-    let mut args: Vec<String> = tokens.collect();
-    if matches!(profile.environment, Environment::Wsl { .. }) {
-        // wsl.exe --cd does not expand "~/" in paths. Let the same shell
-        // wrapper used for headless runs expand it, without interpolating it.
-        if let Some(index) = args
-            .windows(4)
-            .position(|parts| parts[0] == WSL_PROGRAM && parts[1] == "--cd" && parts[3] == "-e")
-        {
-            let cwd = args[index + 2].clone();
-            let mut prefix = wsl_prefix(&profile.environment);
-            prefix.extend(["-e", "sh", "-lc", WSL_SCRIPT, "sh"].map(String::from));
-            prefix.push(cwd);
-            args.splice(index + 1..index + 4, prefix);
-        }
-    }
+    let args: Vec<String> = tokens.collect();
     Ok(Invocation {
         program,
         args,
@@ -699,12 +664,9 @@ mod tests {
             invocation.args,
             [
                 "wsl.exe",
-                "-e",
-                "sh",
-                "-lc",
-                WSL_SCRIPT,
-                "sh",
+                "--cd",
                 "~/.rusty-teams/build/sid-4",
+                "-e",
                 "sh",
                 "-lc",
                 "exec claude --resume sid-4"
@@ -717,12 +679,14 @@ mod tests {
     fn build_sessions_have_distinct_folders_and_resume_keeps_its_folder() {
         let profile = AgentProfile::claude_host();
         let action = AgentAction::build_this(&profile.id);
+        let mut action = action;
+        action.working_dir = action.working_dir_for_session("first");
         let first = build_invocation(&profile, &action, "", "first", None, None).unwrap();
-        let second = build_invocation(&profile, &action, "", "second", None, None).unwrap();
-        let action = AgentAction {
-            working_dir: action.working_dir_for_session("first"),
-            ..action
+        let second_action = AgentAction {
+            working_dir: AgentAction::build_this(&profile.id).working_dir_for_session("second"),
+            ..action.clone()
         };
+        let second = build_invocation(&profile, &second_action, "", "second", None, None).unwrap();
         let resumed = resume_invocation(&profile, &action, "", "first", None, None).unwrap();
         assert_ne!(first.run.cwd, second.run.cwd);
         assert_eq!(first.run.cwd, resumed.run.cwd);

@@ -667,9 +667,8 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     assert_eq!(pending.free_writing_ask.unwrap().minutes, 480);
 
     harness.hub.grant_free_writing(
-        ALLOWED_CHAT,
+        &pending.id,
         chrono::Utc::now() + chrono::Duration::minutes(30),
-        None,
     );
     let (_, body) = call(
         &client,
@@ -736,9 +735,8 @@ async fn free_writing_is_bound_to_credentials_not_agent_or_session_arguments() {
         Some("first")
     );
     harness.hub.grant_free_writing(
-        ALLOWED_CHAT,
+        &harness.hub.pending_proposal(ALLOWED_CHAT).unwrap().id,
         Utc::now() + chrono::Duration::minutes(5),
-        Some("claude".into()),
     );
     let (error, body) = call(&first, "write_message", args("another-label")).await;
     assert!(!error, "{body}");

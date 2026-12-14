@@ -1028,8 +1028,13 @@ impl TeamsTools {
     )]
     async fn create_meeting(
         &self,
-        Parameters(params): Parameters<CreateMeetingParams>,
+        Parameters(mut params): Parameters<CreateMeetingParams>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
+        let caller = caller(&context)?;
+        if let Some(session_id) = caller.session_id() {
+            params.session_id = Some(session_id.to_owned());
+        }
         if !self.hub.policy().can_organize_meetings() {
             return Err(MEETINGS_DISABLED.to_owned());
         }

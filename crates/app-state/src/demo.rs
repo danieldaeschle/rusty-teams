@@ -1013,6 +1013,7 @@ fn seed_agent_access(store: &Store) {
         },
     );
     let _ = store.insert_agent_proposal(&store::AgentProposalRecord {
+        caller_session_id: None,
         id: "demo-proposal".to_owned(),
         conversation_id: RELEASE_CHAT.to_owned(),
         reply_to_message_id: Some("m1".to_owned()),
@@ -1036,6 +1037,7 @@ fn seed_agent_access(store: &Store) {
         resolved_at: None,
     });
     let _ = store.insert_agent_proposal(&store::AgentProposalRecord {
+        caller_session_id: None,
         id: "demo-post-proposal".to_owned(),
         conversation_id: "demo-channel-1-3".to_owned(),
         reply_to_message_id: None,

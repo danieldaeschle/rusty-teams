@@ -40,12 +40,15 @@ impl ConversationView {
             Rc::new(move |window, cx| view.update(cx, |this, cx| handler(this, window, cx)))
         };
         let allow_view = view.clone();
+        let proposal_id = entry.proposal.id.clone();
         let actions = CardActions {
             send: action(Self::send_proposal),
             edit: action(Self::edit_proposal),
             discard: action(Self::discard_proposal),
             allow: Rc::new(move |minutes, window, cx| {
-                allow_view.update(cx, |this, cx| this.send_and_allow(minutes, window, cx))
+                allow_view.update(cx, |this, cx| {
+                    this.send_and_allow(&proposal_id, minutes, window, cx)
+                })
             }),
         };
         Some(proposal_card::render(&entry, quote, actions, Utc::now(), cx).into_any_element())
@@ -64,11 +67,20 @@ impl ConversationView {
         Some(proposal_card::free_writing_bar(agent, grant.until, stop).into_any_element())
     }
 
-    fn send_and_allow(&mut self, minutes: u32, window: &mut Window, cx: &mut Context<Self>) {
+    fn send_and_allow(
+        &mut self,
+        proposal_id: &str,
+        minutes: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        agent_api::allow_free_writing(&conversation_id, minutes, entry.proposal.agent.clone(), cx);
+        if entry.proposal.id != proposal_id {
+            return;
+        }
+        agent_api::allow_free_writing(&conversation_id, proposal_id, minutes, cx);
         self.send_proposal(window, cx);
     }
 

@@ -1112,6 +1112,12 @@ impl AgentRuns {
         }
         let session_id = snapshot.session_id.clone();
         let was_active = self.lanes.finished(&session_id, run_id);
+        if was_active {
+            mcp_bridge::revoke_session_token(&session_id, cx);
+            if let Some(launch_session_id) = &snapshot.launch_session_id {
+                mcp_bridge::revoke_session_token(launch_session_id, cx);
+            }
+        }
         if self.open_after_stop.remove(&run_id) {
             if self.lanes.has_kills_pending(&session_id) {
                 self.open_deferred.insert(run_id);
