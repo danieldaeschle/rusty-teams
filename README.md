@@ -27,7 +27,7 @@ Download the build for your platform from [Releases](https://github.com/danielda
 
 - Works in company tenants: no app registration, no admin consent. It uses the Teams web app your account may already use.
 - Starts from a local cache, then syncs live over the Teams realtime socket.
-- Never sees your password and never writes a token to disk.
+- Never sees your password. The Microsoft session stays in the sign-in browser profile; Google Calendar refresh tokens go to the OS keyring.
 
 Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>`. A nightly updates to newer nightlies and then to the next release.
 
@@ -149,8 +149,10 @@ Rusty Teams signs you in through a hidden Teams web page and borrows that page's
 1. A hidden browser page loads Teams web with its own profile. On Windows this is WebView2, so single sign-on with the Windows account usually just works. On Linux, an identity broker on the session bus (Intune broker or Himmelblau) provides SSO, so device-based conditional access passes.
 2. If Teams asks for a login, the login window shows itself. Afterwards the page stays parked in the background.
 3. A small script (`crates/session/assets/fetch.js`) picks the matching token from the page's MSAL cache and refreshes it when needed.
-4. Rust sends the requests itself and keeps each token in memory only, never stored or logged. `TEAMS_PAGE_FETCH=1` sends everything through the page instead.
+4. Rust sends the requests itself and keeps access tokens in memory only, never logged. The Microsoft session persists in the sign-in browser profile: its MSAL cache is on disk and its cache-key cookie is kept for 90 days (`crates/session/src/msal_key.rs`). `TEAMS_PAGE_FETCH=1` sends everything through the page instead.
 5. The Trouter socket is opened from Rust too, so the page can stay parked during a call.
+
+Google Calendar refresh tokens use the OS keyring, keyed by account id; access tokens stay in memory. Existing plaintext Google tokens are removed from calendar metadata only after their keyring write succeeds. If the keyring is unavailable, the existing tokens remain in the private database and migration retries after restart. Inactive organizations keep their legacy plaintext tokens until that organization's calendar accounts are loaded. Connecting a Google account requires an available keyring.
 
 </details>
 
