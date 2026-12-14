@@ -1384,7 +1384,13 @@ pub(super) async fn on_command(
                     s.same_peer = Some(SamePeerOffer {
                         browser_offer,
                         signaled,
-                        change: Change::Hold(hold),
+                        change: if hold {
+                            Change::Hold {
+                                sending_camera_mid: None,
+                            }
+                        } else {
+                            Change::Resume
+                        },
                         reply_tags,
                     });
                     s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
