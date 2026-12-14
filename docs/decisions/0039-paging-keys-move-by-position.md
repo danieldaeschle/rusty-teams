@@ -13,12 +13,13 @@ Options were: Home and End by date (oldest, newest) in every list, or by positio
 
 ## Decision
 
-The keys move by position. Home goes to the top of the list, End to the bottom. In a chat or thread that is the oldest loaded message and the newest one; in a channel's post list it is the newest post and the oldest loaded one. Reaching the loading row at either end loads more, as the wheel does. End in a jumped-to part of a chat goes back to the newest messages, like "Jump to newest".
+The keys move by position. Home goes to the top of the loaded list, End to the bottom. In a chat or thread that is the oldest loaded message and the newest one; in a channel's post list it is the newest post and the oldest loaded one. Reaching the loading row at either end loads more, as the wheel does. End in a jumped-to part of a chat goes back to the newest messages, like "Jump to newest".
 
 They work when the list has focus and from the message box while it is empty. The inline reply box of a channel post does not hand them on, because it sits inside the list it would scroll away.
 
 ## Consequences
 
 - Page Up, Page Down, Home and End always agree on which way is up.
+- One Home in a long chat reaches the top of the loaded messages, not the start of the chat; older history loads from there, and further presses go on up.
 - In a channel, Home does not take you to the oldest post; End and the older posts loading at the bottom do.
 - No modifier variant (Ctrl+Page Up and so on) for a message box that holds text: the keys keep editing the text there.

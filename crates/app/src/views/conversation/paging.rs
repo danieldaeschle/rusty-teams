@@ -19,6 +19,8 @@ pub enum MessageScroll {
 impl ConversationView {
     /// Scrolls the open message, thread or post list as the wheel would: an open
     /// reaction list closes, and reaching the loading row at either end loads more.
+    /// Top is the top of the loaded rows, so one Home in a long chat shows the
+    /// loading row and older history comes in from there.
     pub fn scroll_messages(&mut self, scroll: MessageScroll, cx: &mut Context<Self>) {
         if self.current.is_none()
             || self.draft_active
@@ -38,7 +40,8 @@ impl ConversationView {
             MessageScroll::PageUp => scroller.page_up(PAGE_OVERLAP, cx),
             MessageScroll::PageDown => scroller.page_down(PAGE_OVERLAP, cx),
             MessageScroll::Top => {
-                scroller.scroll_to_item(0, cx);
+                // An empty list has no row to go to; there is nothing else to do.
+                let _ = scroller.scroll_to_item(0, cx);
             }
             MessageScroll::Bottom => scroller.scroll_to_end(cx),
         });
