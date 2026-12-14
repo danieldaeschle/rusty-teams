@@ -327,7 +327,7 @@ impl ConversationView {
                     .flex_none()
                     .children(proposal_card)
                     .child(div().w_full().flex_none().px(px(20.)).py(px(12.)).child(
-                        post_in_channel_card(&self.app.read(cx).directory, open, announce),
+                        post_in_channel_card(&self.app.read(cx).directory, open, announce, cx),
                     ))
                     .into_any_element(),
             );

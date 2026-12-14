@@ -5431,6 +5431,11 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "state signal (pulsing ring around the caller while it rings), not a resting outline",
     ),
     (
+        "views/post_card.rs",
+        "color",
+        "configurable channel post/reply input outline for visibility",
+    ),
+    (
         "settings/mcp.rs",
         "theme::border_strong()",
         "outlined button, not a surface",

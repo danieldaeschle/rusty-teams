@@ -22,7 +22,9 @@ use super::scheduled_toolbar::scheduled_toolbar;
 use super::toolbar_placement::placed_toolbar;
 use super::translation_line::translation_line;
 use super::widgets::{icon, symbol};
+use crate::active_appearance;
 use crate::agents::run_chip;
+use crate::appearance::PostInputOutline;
 use crate::data::Directory;
 use crate::rows::{Delivery, MessageRow, PostRow};
 use crate::theme;
@@ -411,11 +413,24 @@ fn replies_link(label: String, post_index: usize, open: Option<PostAction>) -> S
         .child(label)
 }
 
+fn outline_color(outline: PostInputOutline) -> Option<Hsla> {
+    if let Some(hex) = outline.fixed_rgb() {
+        return Some(rgb(hex).into());
+    }
+    match outline {
+        PostInputOutline::Accent => Some(theme::accent()),
+        PostInputOutline::Subtle => Some(theme::border()),
+        PostInputOutline::None => None,
+        _ => None,
+    }
+}
+
 fn reply_footer(
     post_index: usize,
     open: Option<PostAction>,
     editor: Option<AnyElement>,
     directory: &Directory,
+    outline: PostInputOutline,
 ) -> Option<Div> {
     let footer = v_flex()
         .w_full()
@@ -447,28 +462,37 @@ fn reply_footer(
     }
     let open = open?;
     Some(
-        footer.py(px(CARD_PADDING - FOOTER_BUTTON_VERTICAL)).child(
-            h_flex().child(
-                h_flex()
-                    .id(ElementId::Name(format!("post-reply-{post_index}").into()))
-                    .gap(px(8.))
-                    .px(px(FOOTER_BUTTON_PADDING))
-                    .py(px(FOOTER_BUTTON_VERTICAL))
-                    .items_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_soft())
-                    .hover(|button| {
-                        button
-                            .bg(theme::row_hover())
-                            .text_color(theme::text_strong())
-                    })
-                    .on_click(move |_, window, cx| open(window, cx))
-                    .children(own_avatar)
-                    .child(REPLY_IN_THREAD),
-            ),
+        footer.px(px(CARD_PADDING)).py(px(8.)).child(
+            h_flex()
+                .w_full()
+                .gap(px(AVATAR_GAP))
+                .items_center()
+                .children(own_avatar)
+                .child(
+                    h_flex()
+                        .id(ElementId::Name(format!("post-reply-{post_index}").into()))
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(36.))
+                        .px(px(12.))
+                        .items_center()
+                        .rounded(px(8.))
+                        .bg(theme::surface_raised())
+                        .when_some(outline_color(outline), |button, color| {
+                            button.border_1().border_color(color)
+                        })
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text_muted())
+                        .hover(|button| {
+                            button
+                                .bg(theme::popup_hover())
+                                .text_color(theme::text_soft())
+                        })
+                        .on_click(move |_, window, cx| open(window, cx))
+                        .child(REPLY_IN_THREAD),
+                ),
         ),
     )
 }
@@ -497,7 +521,9 @@ pub fn post_in_channel_card(
     directory: &Directory,
     open: PostAction,
     announce: PostAction,
+    cx: &App,
 ) -> AnyElement {
+    let outline = active_appearance::current(cx).post_input_outline;
     let own_avatar = directory.me.as_ref().map(|me| {
         div().flex_none().child(person_avatar(
             directory,
@@ -513,7 +539,10 @@ pub fn post_in_channel_card(
         .p(px(CARD_PADDING))
         .gap(px(CARD_GAP))
         .rounded(px(CARD_RADIUS))
-        .bg(theme::row_hover())
+        .bg(theme::surface_raised())
+        .when_some(outline_color(outline), |card, color| {
+            card.border_1().border_color(color)
+        })
         .cursor_pointer()
         .on_click(move |_, window, cx| open(window, cx))
         .child(
@@ -622,7 +651,14 @@ pub fn render_post(
             .when(closes_card, |block| block.rounded_b(px(CARD_RADIUS))),
         );
     }
-    card = card.children(reply_footer(index, open_reply, reply_editor, directory));
+    let outline = active_appearance::current(cx).post_input_outline;
+    card = card.children(reply_footer(
+        index,
+        open_reply,
+        reply_editor,
+        directory,
+        outline,
+    ));
     if post.is_new {
         card = card.child(new_post_stripe()).child(new_post_badge());
     }

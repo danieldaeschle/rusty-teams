@@ -5,7 +5,7 @@ use super::rows::{Choice, ROW_INSET, caption, control_row, radio, select_with_wi
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
-use crate::appearance::{AppIcon, ThemeChoice};
+use crate::appearance::{AppIcon, PostInputOutline, ThemeChoice};
 use crate::i18n::tr;
 use crate::theme::{self, Palette};
 use crate::views::title_bar::app_icon_image;
@@ -98,6 +98,20 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             })
         })
         .collect();
+    let outline_choices = PostInputOutline::ALL
+        .into_iter()
+        .map(|choice| {
+            let app = app.clone();
+            Choice::new(
+                choice.label(),
+                choice == current.post_input_outline,
+                move |cx| {
+                    let store = app.read(cx).store.clone();
+                    active_appearance::set_post_input_outline(choice, &store, cx);
+                },
+            )
+        })
+        .collect();
     v_flex()
         .w_full()
         .child(caption(&tr("settings.caption.language")))
@@ -124,6 +138,17 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 THEME_SELECT_WIDTH,
                 false,
                 theme_choices,
+            ),
+        ))
+        .child(control_row(
+            "Channel input outline",
+            "Border color around Post in channel and Reply in thread",
+            select_with_width(
+                "settings-post-input-outline",
+                current.post_input_outline.label(),
+                THEME_SELECT_WIDTH,
+                false,
+                outline_choices,
             ),
         ))
         .child(choice_group(
