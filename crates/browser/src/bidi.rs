@@ -20,6 +20,8 @@ const EVENT_BUFFER: usize = 1024;
 /// Subscribed once per session; tab channels filter by context.
 const EVENTS: [&str; 2] = ["script.message", "browsingContext.load"];
 
+type FirstPages = Arc<std::sync::Mutex<HashMap<String, bool>>>;
+
 struct Call {
     method: String,
     params: Value,
@@ -33,8 +35,8 @@ pub type Event = Value;
 pub struct Bidi {
     port: u16,
     connection: Arc<Mutex<Option<Connection>>>,
-    /// Tabs this session saw on Teams or Microsoft sign-in.
-    microsoft: Arc<std::sync::Mutex<HashSet<String>>>,
+    /// Per tab, whether the first page this session saw in it was Teams.
+    first_pages: FirstPages,
 }
 
 struct Connection {
@@ -55,21 +57,31 @@ impl Bidi {
         Bidi {
             port,
             connection: Arc::new(Mutex::new(None)),
-            microsoft: Arc::default(),
+            first_pages: Arc::default(),
         }
     }
 
-    /// Those of `ids` that this session saw on Teams or Microsoft sign-in.
-    pub(crate) fn reached_through_microsoft<'a>(
+    /// Those of `ids` whose tab started on Teams.
+    pub(crate) fn started_on_teams<'a>(
         &self,
         ids: impl Iterator<Item = &'a str>,
     ) -> HashSet<String> {
-        let Ok(seen) = self.microsoft.lock() else {
+        let Ok(first_pages) = self.first_pages.lock() else {
             return HashSet::new();
         };
-        ids.filter(|id| seen.contains(*id))
+        ids.filter(|id| first_pages.get(*id) == Some(&true))
             .map(str::to_owned)
             .collect()
+    }
+
+    /// Marks the tabs open now as started on Teams: a launch with only Teams start URLs opened
+    /// them, whatever page they reached since.
+    pub(crate) async fn note_launched(&self) -> Result<(), BrowserError> {
+        let contexts = self.contexts().await?;
+        if let Ok(mut first_pages) = self.first_pages.lock() {
+            first_pages.extend(contexts.into_iter().map(|context| (context.id, true)));
+        }
+        Ok(())
     }
 
     /// Events of every tab on the current connection, from the moment of the call. The stream
@@ -115,7 +127,7 @@ impl Bidi {
             stream,
             receiver,
             events_sender,
-            self.microsoft.clone(),
+            self.first_pages.clone(),
         ));
         let opened = tokio::time::timeout(
             CONNECT_TIMEOUT,
@@ -131,12 +143,9 @@ impl Bidi {
         };
         send(&commands, "session.subscribe", json!({"events": EVENTS})).await?;
         if let Ok(tree) = send(&commands, "browsingContext.getTree", json!({"maxDepth": 0})).await {
-            note_microsoft(
-                &self.microsoft,
-                contexts_of(&tree)
-                    .iter()
-                    .map(|context| (&*context.id, &*context.url)),
-            );
+            for context in contexts_of(&tree) {
+                note_first_page(&self.first_pages, &context.id, &context.url);
+            }
         }
         let open = Connection { commands, events };
         let value = read(&open);
@@ -184,6 +193,7 @@ impl Bidi {
             .call("browsingContext.create", json!({"type": "tab"}))
             .await?;
         let context = created["context"].as_str().unwrap_or_default().to_owned();
+        note_first_page(&self.first_pages, &context, url);
         self.navigate(&context, url).await
     }
 
@@ -224,7 +234,7 @@ async fn pump<S>(
     mut stream: S,
     mut commands: mpsc::UnboundedReceiver<Call>,
     events: broadcast::Sender<Event>,
-    microsoft: Arc<std::sync::Mutex<HashSet<String>>>,
+    first_pages: FirstPages,
 ) where
     S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
         + futures_util::Sink<Message>
@@ -265,7 +275,7 @@ async fn pump<S>(
                         if let (Some(context), Some(url)) =
                             (params["context"].as_str(), params["url"].as_str())
                         {
-                            note_microsoft(&microsoft, std::iter::once((context, url)));
+                            note_first_page(&first_pages, context, url);
                         }
                     }
                     let _ = events.send(json!({"method": frame["method"], "params": frame["params"]}));
@@ -280,18 +290,12 @@ async fn pump<S>(
     }
 }
 
-fn note_microsoft<'a>(
-    seen: &std::sync::Mutex<HashSet<String>>,
-    contexts: impl Iterator<Item = (&'a str, &'a str)>,
-) {
-    let Ok(mut seen) = seen.lock() else {
-        return;
-    };
-    seen.extend(
-        contexts
-            .filter(|(_, url)| targets::is_microsoft_url(url))
-            .map(|(context, _)| context.to_owned()),
-    );
+fn note_first_page(first_pages: &FirstPages, context: &str, url: &str) {
+    if let Ok(mut first_pages) = first_pages.lock() {
+        first_pages
+            .entry(context.to_owned())
+            .or_insert_with(|| targets::is_app_url(url));
+    }
 }
 
 fn answer_of(method: &str, frame: &Value) -> Result<Value, BrowserError> {
@@ -369,23 +373,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remembers_only_tabs_seen_on_teams_or_microsoft_sign_in() {
+    fn only_the_first_page_seen_in_a_tab_decides() {
         let bidi = Bidi::new(0);
-        note_microsoft(
-            &bidi.microsoft,
-            [
-                ("a", "https://teams.cloud.microsoft/"),
-                ("b", "https://idp.example.org/login/"),
-                (
-                    "c",
-                    "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-                ),
-            ]
-            .into_iter(),
-        );
+        let idp = "https://idp.example.org/login/";
+        let teams = "https://teams.cloud.microsoft/";
+        let login = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+        for (context, url) in [
+            ("a", teams),
+            ("a", idp),
+            ("b", idp),
+            ("b", teams),
+            ("b", idp),
+            ("c", login),
+            ("c", idp),
+        ] {
+            note_first_page(&bidi.first_pages, context, url);
+        }
         assert_eq!(
-            bidi.reached_through_microsoft(["a", "b", "c", "d"].into_iter()),
-            HashSet::from(["a".to_owned(), "c".to_owned()])
+            bidi.started_on_teams(["a", "b", "c", "d"].into_iter()),
+            HashSet::from(["a".to_owned()])
         );
     }
 

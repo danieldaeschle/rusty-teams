@@ -198,12 +198,28 @@ async fn handle_connection(
                 serde_json::json!({"result": {"type": "number", "value": 2}})
             }
             ("Page.getNavigationHistory", Some(id)) => {
-                let state = state.lock().unwrap();
-                let Some((_, current)) = state.tabs.iter().find(|(tab_id, _)| tab_id == id) else {
+                let urls = {
+                    let state = state.lock().unwrap();
+                    state
+                        .tabs
+                        .iter()
+                        .find(|(tab_id, _)| tab_id == id)
+                        .map(|(_, current)| {
+                            let mut urls = state.history.get(id).cloned().unwrap_or_default();
+                            urls.push(current.clone());
+                            urls
+                        })
+                };
+                let Some(urls) = urls else {
+                    let reply =
+                        serde_json::json!({"id": request["id"], "error": {"message": "No target"}});
+                    let _ = futures_util::SinkExt::send(
+                        &mut socket,
+                        tokio_tungstenite::tungstenite::Message::text(reply.to_string()),
+                    )
+                    .await;
                     return;
                 };
-                let mut urls = state.history.get(id).cloned().unwrap_or_default();
-                urls.push(current.clone());
                 let entries: Vec<_> = urls
                     .iter()
                     .map(|url| serde_json::json!({"url": url}))

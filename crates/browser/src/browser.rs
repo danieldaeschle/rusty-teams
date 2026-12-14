@@ -308,36 +308,36 @@ impl Browser {
             });
         }
         let tabs = self.tabs().await?;
-        let via_microsoft = self.via_microsoft(&tabs).await;
+        let from_teams = self.from_teams(&tabs).await;
         Ok(Status {
             running: true,
             mode: self.mode(),
-            login_state: targets::login_state(&tabs, self.inner.apps, &via_microsoft),
-            sign_in_host: targets::sign_in_page(&tabs, self.inner.apps, &via_microsoft)
+            login_state: targets::login_state(&tabs, self.inner.apps, &from_teams),
+            sign_in_host: targets::sign_in_page(&tabs, self.inner.apps, &from_teams)
                 .and_then(|tab| tab.host.clone()),
             tabs,
         })
     }
 
-    /// The [`targets::provider_candidates`] whose tab got there from Teams or Microsoft sign-in:
-    /// Chromium answers from the tab's history, Firefox from the pages its session saw load.
-    async fn via_microsoft(&self, tabs: &[Tab]) -> HashSet<String> {
+    /// The [`targets::provider_candidates`] whose tab started on Teams: Chromium answers from the
+    /// tab's history, Firefox from the first page its session saw in the tab.
+    async fn from_teams(&self, tabs: &[Tab]) -> HashSet<String> {
         let candidates = targets::provider_candidates(tabs, self.inner.apps);
         if let Some(bidi) = &self.inner.bidi {
-            return bidi.reached_through_microsoft(candidates.iter().map(|tab| tab.id.as_str()));
+            return bidi.started_on_teams(candidates.iter().map(|tab| tab.id.as_str()));
         }
-        let mut reached = HashSet::new();
-        for tab in candidates {
-            let url = format!(
-                "ws://127.0.0.1:{}/devtools/page/{}",
-                self.inner.config.port, tab.id
-            );
-            let history = cdp_call(&url, "Page.getNavigationHistory", json!({}), CDP_TIMEOUT).await;
-            if history.is_ok_and(|history| targets::reached_through_microsoft(&history)) {
-                reached.insert(tab.id.clone());
-            }
-        }
-        reached
+        let port = self.inner.config.port;
+        let answers =
+            futures_util::future::join_all(candidates.into_iter().map(|tab| async move {
+                let url = format!("ws://127.0.0.1:{port}/devtools/page/{}", tab.id);
+                let history =
+                    cdp_call(&url, "Page.getNavigationHistory", json!({}), CDP_TIMEOUT).await;
+                history
+                    .is_ok_and(|history| targets::started_on_teams(&history))
+                    .then(|| tab.id.clone())
+            }))
+            .await;
+        answers.into_iter().flatten().collect()
     }
 
     pub async fn is_running(&self) -> bool {
@@ -832,8 +832,8 @@ impl Browser {
 
     async fn ensure_tabs_locked(&self) -> Result<(), BrowserError> {
         let tabs = self.tabs().await?;
-        let via_microsoft = self.via_microsoft(&tabs).await;
-        let sign_in_pending = targets::sign_in_pending(&tabs, self.inner.apps, &via_microsoft);
+        let from_teams = self.from_teams(&tabs).await;
+        let sign_in_pending = targets::sign_in_pending(&tabs, self.inner.apps, &from_teams);
         for app in self.inner.apps.iter().copied() {
             if targets::app_tab(&tabs, app).is_none() && !sign_in_pending {
                 self.open_tab(app).await?;
@@ -936,6 +936,15 @@ impl Browser {
         }
         std::fs::write(&config.mode_file, mode.file_content())?;
         self.wait_until_running().await?;
+        if let Some(bidi) = &self.inner.bidi
+            && request
+                .start_urls
+                .iter()
+                .all(|url| targets::is_app_url(url))
+            && let Err(error) = bidi.note_launched().await
+        {
+            log::warn!("could not note the launched tabs: {error}");
+        }
         self.open_ignored_start_urls(&request.start_urls).await
     }
 
