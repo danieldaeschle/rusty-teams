@@ -94,6 +94,22 @@ fn infos(listed: Vec<OtherCalendar>, outlook_on: bool) -> Vec<OutlookCalendarInf
         .collect()
 }
 
+/// Counts only: names can name a private team.
+fn list_summary(
+    mailbox: Option<&[OutlookCalendarInfo]>,
+    groups: Option<&[OutlookCalendarInfo]>,
+) -> String {
+    let count = |list: Option<&[OutlookCalendarInfo]>| {
+        list.map_or_else(|| "kept".to_owned(), |list| list.len().to_string())
+    };
+    let shared = mailbox.map_or(0, |list| list.iter().filter(|info| info.shared).count());
+    format!(
+        "calls: other calendars listed: mailbox {} ({shared} shared), groups {}",
+        count(mailbox),
+        count(groups)
+    )
+}
+
 /// One line for every calendar that did not load. Calendar names stay out: they can name a
 /// private team, and the line goes to the diagnostics log.
 fn failure_message(failed: usize, total: usize, first: &str) -> String {
@@ -120,6 +136,7 @@ pub async fn fetch_other_outlook_events(
         if mailbox.is_some() || groups.is_some() {
             mark_listed(store_id);
         }
+        crate::diagnostics::record(list_summary(mailbox.as_deref(), groups.as_deref()));
         match store::merge_outlook_calendars(store, mailbox, groups) {
             Ok(merged) => accounts = merged,
             Err(error) => {
@@ -174,6 +191,13 @@ pub async fn fetch_other_outlook_events(
                 first_error.get_or_insert_with(|| error.to_string());
             }
         }
+    }
+    if !calendars.is_empty() {
+        crate::diagnostics::record(format!(
+            "calls: other calendars: {} asked, {failed} failed, {} events",
+            calendars.len(),
+            events.len()
+        ));
     }
     let failure = first_error.map(|error| failure_message(failed, calendars.len(), &error));
     (events, failure)
