@@ -323,6 +323,7 @@ sign_out:
   title: "¿Cerrar sesión?"
   body: "%{app} se reinicia y elimina esta cuenta de este dispositivo: el inicio de sesión, los chats en caché, los borradores y la configuración de la aplicación. Tus chats permanecen en Teams."
   in_call: "Sigues en una llamada. Al cerrar sesión se colgará."
+  other_account: "Al iniciar sesión como %{typed}, primero se cierra la sesión de %{signed_in} en este dispositivo."
   demo: "No se puede cerrar sesión en el modo de demostración."
   custom_session: "No se puede cerrar sesión cuando la aplicación se ejecuta con --database o --endpoint."
   incomplete: "No se pudo cerrar sesión. Reinicia la aplicación para volver a intentarlo."

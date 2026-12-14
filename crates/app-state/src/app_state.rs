@@ -132,6 +132,13 @@ pub enum AppEvent {
     Refresh,
 }
 
+/// A work email typed at the cold-start prompt while another work account is signed in here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColdStartAccountChange {
+    pub typed: String,
+    pub signed_in: String,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Mode {
     pub demo: bool,
@@ -166,6 +173,9 @@ pub struct AppState {
     /// One relaunch per session: the sync and realtime loops can both ask for one before
     /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
     relaunching: bool,
+    /// Set while the cold-start prompt has to ask: the typed work email names another account
+    /// than the one signed in on this device (Linux, macOS). The prompt takes it and asks.
+    pub cold_start_account_change: Option<ColdStartAccountChange>,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
@@ -445,6 +455,7 @@ impl AppState {
             #[cfg(windows)]
             task_dialog_host: None,
             relaunching: false,
+            cold_start_account_change: None,
             store,
             engine: None,
             custom_emoji: if mode.demo {
@@ -2229,6 +2240,10 @@ impl AppState {
         if email.is_empty() {
             return;
         }
+        // An answer still out from a prompt that is gone must not open for this email.
+        self.cold_start_account_change = None;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let account = self.account.clone();
         cx.spawn(async move |this, cx| {
             // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
             let lookup_email = email.clone();
@@ -2240,18 +2255,34 @@ impl AppState {
                 Ok(Ok(realm)) => realm,
                 Ok(Err(_)) | Err(_) => session::RealmKind::Unknown,
             };
+            // Reads the work cache, so it stays off the UI thread like the lookup. Windows
+            // keeps the work profile, where OS single sign-on picks the account.
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let signed_in = {
+                let typed = email.clone();
+                app_base::runtime::spawn(async move {
+                    app_base::account_context::other_signed_in_work_account(&account, realm, &typed)
+                })
+                .await
+                .ok()
+                .flatten()
+            };
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let signed_in = None;
             this.update(cx, |state, cx| {
-                state.finish_cold_start_email(&email, realm, cx)
+                state.finish_cold_start_email(&email, realm, signed_in, cx)
             })
             .ok();
         })
         .detach();
     }
 
+    /// `signed_in` is the work account signed in on this device when `email` names another one.
     fn finish_cold_start_email(
         &mut self,
         email: &str,
         realm: session::RealmKind,
+        signed_in: Option<String>,
         cx: &mut Context<Self>,
     ) {
         match realm {
@@ -2259,9 +2290,25 @@ impl AppState {
                 app_base::account_context::adopt_personal(&self.account, email.to_owned());
             }
             session::RealmKind::Work | session::RealmKind::Unknown => {
+                // The kept work profile would sign its own account in again, whatever was typed
+                // (issue #567), so that account has to be signed out first, and the user is asked.
+                if let Some(signed_in) = signed_in {
+                    self.cold_start_account_change = Some(ColdStartAccountChange {
+                        typed: email.to_owned(),
+                        signed_in,
+                    });
+                    cx.notify();
+                    return;
+                }
                 app_base::account_context::adopt_work(&self.account, email.to_owned());
             }
         }
+        self.relaunch_process(cx, "cold start email");
+    }
+
+    /// The work path for `email` without the question, for a session a sign-out cannot remove.
+    pub fn adopt_cold_start_work_email(&mut self, email: &str, cx: &mut Context<Self>) {
+        app_base::account_context::adopt_work(&self.account, email.to_owned());
         self.relaunch_process(cx, "cold start email");
     }
 }
@@ -2730,6 +2777,36 @@ mod tests {
         ))));
         assert!(!AppState::writes_read_horizon(Some(&chat("c2", "", false))));
         assert!(!AppState::writes_read_horizon(None));
+    }
+
+    #[gpui_kit::test]
+    fn another_signed_in_work_account_is_asked_about_before_anything_is_saved(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let account = store::account::Account::named("cold-start-test-asks").unwrap();
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.account = account.clone();
+                state.finish_cold_start_email(
+                    "bob@contoso.example",
+                    session::RealmKind::Work,
+                    Some("ada@contoso.example".to_owned()),
+                    cx,
+                );
+                assert_eq!(
+                    state.cold_start_account_change,
+                    Some(super::ColdStartAccountChange {
+                        typed: "bob@contoso.example".to_owned(),
+                        signed_in: "ada@contoso.example".to_owned(),
+                    })
+                );
+            })
+        });
+        // Neither a context nor a restart: the answer is still out.
+        assert!(!account.data_local_dir().unwrap().exists());
     }
 
     #[gpui_kit::test]

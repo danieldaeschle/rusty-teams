@@ -294,6 +294,51 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
     }
 }
 
+const META_EMAIL: &str = "me_email";
+
+/// The work account that is signed in on this device, when the work email `typed` at the
+/// cold-start prompt names another one. "Switch account" keeps the work profile and the work
+/// caches, and that profile signs its own account in again whatever was typed (issue #567).
+///
+/// The account is known by the `me_email` of the home org's cache: a guest org's cache may hold
+/// the guest user's name instead. `None` when no cache knows an email, as on a first start.
+/// `None` too unless Microsoft answered that `typed` is a work email: a failed lookup must not
+/// end in a question about signing an account out.
+pub fn other_signed_in_work_account(
+    account: &Account,
+    realm: session::RealmKind,
+    typed: &str,
+) -> Option<String> {
+    other_signed_in_work_account_in(&account.data_local_dir()?, realm, typed)
+}
+
+fn other_signed_in_work_account_in(
+    data_dir: &Path,
+    realm: session::RealmKind,
+    typed: &str,
+) -> Option<String> {
+    if realm != session::RealmKind::Work {
+        return None;
+    }
+    let path = data_dir.join(TeamsContext::Work.database_file());
+    if !path.is_file() {
+        return None;
+    }
+    let cached = match store::Store::open(&path).and_then(|store| store.meta(META_EMAIL)) {
+        Ok(cached) => cached?,
+        Err(error) => {
+            // Nothing can be compared: the start goes on as before this question existed.
+            crate::diagnostics::record(format!(
+                "switch account: cannot read the work cache: {error}"
+            ));
+            return None;
+        }
+    };
+    let (cached, typed) = (cached.trim(), typed.trim());
+    (!cached.is_empty() && !typed.is_empty() && cached.to_lowercase() != typed.to_lowercase())
+        .then(|| cached.to_owned())
+}
+
 /// Loads the persisted context if one is already on disk. Otherwise, if a Work browser profile
 /// from before the email-prompt cold start (ADR 0031) is already on disk — the managed Chromium
 /// or Firefox profile on Linux/macOS, the WebView2 user data folder on Windows — adopts Work
@@ -455,6 +500,39 @@ mod tests {
                 account_key: String::new(),
             }
         );
+    }
+
+    #[test]
+    fn only_another_email_than_the_cached_one_names_another_work_account() {
+        let temp = tempfile::tempdir().unwrap();
+        let work = session::RealmKind::Work;
+        let other = |typed: &str| other_signed_in_work_account_in(temp.path(), work, typed);
+
+        // No cache yet: a first start.
+        assert_eq!(other("bob@contoso.example"), None);
+        assert!(!temp.path().join("cache.sqlite3").exists());
+
+        let cache = temp.path().join(TeamsContext::Work.database_file());
+        let store = store::Store::open(&cache).unwrap();
+        // A cache that was never signed in.
+        assert_eq!(other("bob@contoso.example"), None);
+        store.set_meta(META_EMAIL, " ").unwrap();
+        assert_eq!(other("bob@contoso.example"), None);
+
+        store.set_meta(META_EMAIL, "Ada@Contoso.example").unwrap();
+        assert_eq!(other(" ada@contoso.example "), None);
+        assert_eq!(other(""), None);
+        assert_eq!(
+            other("bob@contoso.example").as_deref(),
+            Some("Ada@Contoso.example")
+        );
+        // Only Microsoft's answer "work" counts: a failed lookup answers "unknown".
+        for realm in [session::RealmKind::Unknown, session::RealmKind::Personal] {
+            assert_eq!(
+                other_signed_in_work_account_in(temp.path(), realm, "bob@contoso.example"),
+                None
+            );
+        }
     }
 
     #[test]
