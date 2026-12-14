@@ -127,18 +127,7 @@ impl BoundedImages {
             Request::Full(resource) => hash(resource),
             Request::Preview(path) => hash(&(path, PREVIEW_EDGE)),
         };
-        if !self.entries.contains_key(&key)
-            && let Some(retired) = self.revive(key)
-        {
-            self.entries.insert(
-                key,
-                Entry {
-                    pixels: Pixels::Decoded(retired.image),
-                    last_use: now,
-                    bytes: retired.bytes,
-                },
-            );
-        }
+        self.restore(key, now, handle, cx);
         let entry = self.entries.entry(key).or_insert_with(|| Entry {
             pixels: match request {
                 Request::Full(resource) => Pixels::Item(ImageCacheItem::new(resource, cx)),
@@ -171,6 +160,26 @@ impl BoundedImages {
             self.trim(now, handle, cx);
         }
         result
+    }
+
+    /// Puts a retired image asked for again back into the cache and trims, since it counts against the budget again.
+    /// It is the most recently used entry, so this trim never evicts it.
+    fn restore(&mut self, key: u64, now: Instant, handle: &Entity<Self>, cx: &mut App) {
+        if self.entries.contains_key(&key) {
+            return;
+        }
+        let Some(retired) = self.revive(key) else {
+            return;
+        };
+        self.entries.insert(
+            key,
+            Entry {
+                pixels: Pixels::Decoded(retired.image),
+                last_use: now,
+                bytes: retired.bytes,
+            },
+        );
+        self.trim(now, handle, cx);
     }
 
     /// Takes back an evicted image that is asked for again before its texture was dropped: the same pixels and tile.
@@ -475,6 +484,30 @@ mod tests {
             assert_eq!(revived.image.id, old_id);
             assert_eq!(revived.bytes, 32 * MEGABYTE);
             assert!(images.retired.is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_revived_image_trims_older_entries_but_stays_itself(cx: &mut TestAppContext) {
+        let now = Instant::now() + Duration::from_secs(600);
+        let images = cx.new(|_| BoundedImages::default());
+        images.update(cx, |images, cx| {
+            let entry = |age, bytes| Entry {
+                pixels: decoded(1, 1),
+                last_use: now - Duration::from_secs(age),
+                bytes,
+            };
+            images.entries.insert(1, entry(300, 32 * MEGABYTE));
+            images.entries.insert(2, entry(0, 10 * MEGABYTE));
+            images.retired.insert(5, retired(32 * MEGABYTE));
+
+            let handle = cx.entity();
+            images.restore(5, now, &handle, cx);
+
+            let mut kept = images.entries.keys().copied().collect::<Vec<_>>();
+            kept.sort();
+            assert_eq!(kept, vec![2, 5]);
+            assert_eq!(images.retired.keys().copied().collect::<Vec<_>>(), vec![1]);
         });
     }
 
