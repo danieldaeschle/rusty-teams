@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use chatsvc::{CreatedEvent, GoogleEventDraft, NewEvent};
+use store::account::Account;
 use store::{CalendarAccounts, CalendarProvider, CalendarRef, Store};
 
 use super::launcher::CallLauncher;
@@ -31,6 +32,7 @@ pub async fn create_across_targets(
     launcher: Arc<CallLauncher>,
     draft: MeetingDraft,
     mut accounts: CalendarAccounts,
+    teams_account: Account,
     store: Arc<Store>,
 ) -> Result<CreatedEvent, String> {
     if !needs_join_first(&accounts) {
@@ -47,6 +49,7 @@ pub async fn create_across_targets(
     for target in targets {
         match write_target(
             launcher.as_ref(),
+            &teams_account,
             store.as_ref(),
             &mut accounts,
             &target,
@@ -83,6 +86,7 @@ pub async fn create_across_targets(
 
 async fn write_target(
     launcher: &CallLauncher,
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     target: &CalendarRef,
@@ -104,6 +108,7 @@ async fn write_target(
             let mut draft = GoogleEventDraft::from(event);
             draft.join_url = Some(join_url.to_owned());
             crate::google_calendar_sync::insert_google_event(
+                teams_account,
                 store,
                 accounts,
                 &target.account_id,

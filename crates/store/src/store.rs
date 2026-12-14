@@ -29,8 +29,8 @@ fn report_slow_lock(message: String) {
     }
 }
 
-pub fn default_database_path() -> Result<PathBuf> {
-    let directories = crate::account::project_dirs().ok_or(Error::NoDataDirectory)?;
+pub fn default_database_path(account: &crate::account::Account) -> Result<PathBuf> {
+    let directories = account.dirs().ok_or(Error::NoDataDirectory)?;
     Ok(directories.data_dir().join(DATABASE_FILE))
 }
 
@@ -43,8 +43,8 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open_default() -> Result<Self> {
-        Self::open(&default_database_path()?)
+    pub fn open_default(account: &crate::account::Account) -> Result<Self> {
+        Self::open(&default_database_path(account)?)
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -70,7 +70,7 @@ impl Store {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let default_parent = default_database_path()
+                let default_parent = default_database_path(crate::account::process())
                     .ok()
                     .and_then(|path| path.parent().map(Path::to_owned));
                 if created || default_parent.as_deref() == Some(parent) {

@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use store::account::Account;
 use store::{CalendarAccounts, GoogleTokenSet, Store};
 
 use chatsvc::{
@@ -8,12 +9,13 @@ use chatsvc::{
 
 /// Refresh tokens when needed and load events from every selected Google calendar.
 pub async fn fetch_google_events(
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> Result<(Vec<CalendarEvent>, Vec<String>), String> {
-    let Some(oauth) = crate::google_oauth_client::resolve(store).await else {
+    let Some(oauth) = crate::google_oauth_client::resolve(teams_account, store).await else {
         // Connected accounts but no client id compiled in: say so instead of an empty week.
         if accounts.has_google() {
             return Err(missing_client_id());
@@ -83,13 +85,14 @@ fn remember_account_error(errors: &mut Vec<String>, error: String) {
 }
 
 pub async fn insert_google_event(
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     account_id: &str,
     calendar_id: &str,
     draft: &GoogleEventDraft,
 ) -> Result<(), String> {
-    let oauth = crate::google_oauth_client::resolve(store)
+    let oauth = crate::google_oauth_client::resolve(teams_account, store)
         .await
         .ok_or_else(|| missing_client_id())?;
     let index = accounts
@@ -107,6 +110,7 @@ pub async fn insert_google_event(
 }
 
 pub async fn respond_google_event(
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     account_id: &str,
@@ -115,7 +119,7 @@ pub async fn respond_google_event(
     reply: Reply,
     send_updates: bool,
 ) -> Result<(), String> {
-    let oauth = crate::google_oauth_client::resolve(store)
+    let oauth = crate::google_oauth_client::resolve(teams_account, store)
         .await
         .ok_or_else(|| missing_client_id())?;
     let index = accounts
@@ -137,6 +141,7 @@ pub async fn respond_google_event(
 }
 
 pub async fn delete_google_event(
+    teams_account: &Account,
     store: &Store,
     accounts: &mut CalendarAccounts,
     account_id: &str,
@@ -144,7 +149,7 @@ pub async fn delete_google_event(
     event_id: &str,
     send_updates: bool,
 ) -> Result<(), String> {
-    let oauth = crate::google_oauth_client::resolve(store)
+    let oauth = crate::google_oauth_client::resolve(teams_account, store)
         .await
         .ok_or_else(|| missing_client_id())?;
     let index = accounts

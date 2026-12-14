@@ -202,7 +202,7 @@ pub fn updatable_release() -> Option<&'static str> {
 /// of the single-instance socket.
 fn relaunch(installed: &Path, cx: &mut App) {
     let started = std::process::Command::new(installed)
-        .args(store::account::arguments())
+        .args(store::account::process().arguments())
         .env(crate::updater::RELAUNCH_ENV, std::process::id().to_string())
         .spawn();
     match started {

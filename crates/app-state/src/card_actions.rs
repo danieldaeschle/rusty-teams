@@ -321,22 +321,27 @@ impl AppState {
                     ),
                     None => (String::new(), String::new(), None, Vec::new()),
                 };
+                let url_dialog = UrlDialog {
+                    title,
+                    url,
+                    fallback_url,
+                    width: dialog.width,
+                    height: dialog.height,
+                    app_id,
+                    bot_id,
+                    scope: scope.clone(),
+                    web_application_resource,
+                    valid_domains,
+                };
+                #[cfg(windows)]
                 open_url_dialog(
-                    UrlDialog {
-                        title,
-                        url,
-                        fallback_url,
-                        width: dialog.width,
-                        height: dialog.height,
-                        app_id,
-                        bot_id,
-                        scope: scope.clone(),
-                        web_application_resource,
-                        valid_domains,
-                    },
+                    url_dialog,
+                    self.task_dialog_host.clone(),
                     self.engine.clone(),
                     cx,
                 );
+                #[cfg(not(windows))]
+                open_url_dialog(url_dialog, self.engine.clone(), cx);
                 if in_dialog {
                     self.close_task_dialog(cx);
                 }
