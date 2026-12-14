@@ -737,6 +737,7 @@ auth:
     personal_account_unsupported: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an. Die App prüft etwa einmal pro Minute erneut.
     live_unavailable: Live-Updates nicht verfügbar
     last_synced: "Zuletzt synchronisiert %{time}"
+    sign_in_page: "Anmeldeseite: %{host}"
   email_prompt:
     title: Bei Teams anmelden
     hint: Gib deine E-Mail-Adresse ein, damit die App ein Arbeits- oder Schulkonto von einem persönlichen Konto unterscheiden kann.

@@ -1,7 +1,7 @@
 //! One WebDriver BiDi session for the whole app. Firefox allows a single session per browser and
 //! keeps it after the socket closes, so every caller shares this connection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +20,8 @@ const EVENT_BUFFER: usize = 1024;
 /// Subscribed once per session; tab channels filter by context.
 const EVENTS: [&str; 2] = ["script.message", "browsingContext.load"];
 
+type FirstPages = Arc<std::sync::Mutex<HashMap<String, bool>>>;
+
 struct Call {
     method: String,
     params: Value,
@@ -33,6 +35,8 @@ pub type Event = Value;
 pub struct Bidi {
     port: u16,
     connection: Arc<Mutex<Option<Connection>>>,
+    /// Per tab, whether the first page this session saw in it was Teams.
+    first_pages: FirstPages,
 }
 
 struct Connection {
@@ -53,7 +57,31 @@ impl Bidi {
         Bidi {
             port,
             connection: Arc::new(Mutex::new(None)),
+            first_pages: Arc::default(),
         }
+    }
+
+    /// Those of `ids` whose tab started on Teams.
+    pub(crate) fn started_on_teams<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> HashSet<String> {
+        let Ok(first_pages) = self.first_pages.lock() else {
+            return HashSet::new();
+        };
+        ids.filter(|id| first_pages.get(*id) == Some(&true))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Marks the tabs open now as started on Teams: a launch with only Teams start URLs opened
+    /// them, whatever page they reached since.
+    pub(crate) async fn note_launched(&self) -> Result<(), BrowserError> {
+        let contexts = self.contexts().await?;
+        if let Ok(mut first_pages) = self.first_pages.lock() {
+            first_pages.extend(contexts.into_iter().map(|context| (context.id, true)));
+        }
+        Ok(())
     }
 
     /// Events of every tab on the current connection, from the moment of the call. The stream
@@ -95,7 +123,12 @@ impl Bidi {
         .map_err(|error| BrowserError::NoBrowser(format!("{url}: {error}")))?;
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events_sender, events) = broadcast::channel(EVENT_BUFFER);
-        tokio::spawn(pump(stream, receiver, events_sender));
+        tokio::spawn(pump(
+            stream,
+            receiver,
+            events_sender,
+            self.first_pages.clone(),
+        ));
         let opened = tokio::time::timeout(
             CONNECT_TIMEOUT,
             send(&commands, "session.new", json!({"capabilities": {}})),
@@ -109,6 +142,11 @@ impl Bidi {
             outcome => outcome?,
         };
         send(&commands, "session.subscribe", json!({"events": EVENTS})).await?;
+        if let Ok(tree) = send(&commands, "browsingContext.getTree", json!({"maxDepth": 0})).await {
+            for context in contexts_of(&tree) {
+                note_first_page(&self.first_pages, &context.id, &context.url);
+            }
+        }
         let open = Connection { commands, events };
         let value = read(&open);
         *connection = Some(open);
@@ -155,6 +193,7 @@ impl Bidi {
             .call("browsingContext.create", json!({"type": "tab"}))
             .await?;
         let context = created["context"].as_str().unwrap_or_default().to_owned();
+        note_first_page(&self.first_pages, &context, url);
         self.navigate(&context, url).await
     }
 
@@ -195,6 +234,7 @@ async fn pump<S>(
     mut stream: S,
     mut commands: mpsc::UnboundedReceiver<Call>,
     events: broadcast::Sender<Event>,
+    first_pages: FirstPages,
 ) where
     S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
         + futures_util::Sink<Message>
@@ -230,6 +270,14 @@ async fn pump<S>(
                         let _ = reply.send(answer_of(&method, &frame));
                     }
                 } else if frame["type"] == "event" {
+                    if frame["method"] == "browsingContext.load" {
+                        let params = &frame["params"];
+                        if let (Some(context), Some(url)) =
+                            (params["context"].as_str(), params["url"].as_str())
+                        {
+                            note_first_page(&first_pages, context, url);
+                        }
+                    }
                     let _ = events.send(json!({"method": frame["method"], "params": frame["params"]}));
                 }
             }
@@ -239,6 +287,14 @@ async fn pump<S>(
         let _ = reply.send(Err(BrowserError::Cdp(format!(
             "{method}: BiDi connection closed"
         ))));
+    }
+}
+
+fn note_first_page(first_pages: &FirstPages, context: &str, url: &str) {
+    if let Ok(mut first_pages) = first_pages.lock() {
+        first_pages
+            .entry(context.to_owned())
+            .or_insert_with(|| targets::is_app_url(url));
     }
 }
 
@@ -315,6 +371,29 @@ pub fn remote_value_to_json(remote: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_page_seen_in_a_tab_decides() {
+        let bidi = Bidi::new(0);
+        let idp = "https://idp.example.org/login/";
+        let teams = "https://teams.cloud.microsoft/";
+        let login = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+        for (context, url) in [
+            ("a", teams),
+            ("a", idp),
+            ("b", idp),
+            ("b", teams),
+            ("b", idp),
+            ("c", login),
+            ("c", idp),
+        ] {
+            note_first_page(&bidi.first_pages, context, url);
+        }
+        assert_eq!(
+            bidi.started_on_teams(["a", "b", "c", "d"].into_iter()),
+            HashSet::from(["a".to_owned()])
+        );
+    }
 
     #[tokio::test]
     async fn an_answer_larger_than_sixteen_megabytes_arrives() {

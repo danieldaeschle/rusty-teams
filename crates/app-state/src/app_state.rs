@@ -174,6 +174,7 @@ pub struct AppState {
     pub(crate) outbox_resending: bool,
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
+    pub sign_in_host: Option<String>,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
     pub mode: Mode,
@@ -393,6 +394,7 @@ impl AppState {
                 ConnectionState::Connecting
             },
             browser_sign_in: BrowserSignInState::Idle,
+            sign_in_host: None,
             live: LiveState::Off,
             last_sync: None,
             mode,
@@ -1714,6 +1716,13 @@ impl AppState {
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
                 cx.notify();
+            }
+            BackendEvent::SignInHost(host) => {
+                if host != self.sign_in_host {
+                    self.sign_in_host = host;
+                    cx.emit(AppEvent::Status);
+                    cx.notify();
+                }
             }
             BackendEvent::LiveRetry(retry) => self.live_retry = Some(retry),
             BackendEvent::Calls(launcher) => {

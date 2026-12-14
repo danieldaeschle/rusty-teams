@@ -97,6 +97,36 @@ async fn ensure_running_on_a_running_browser_opens_only_missing_tabs() {
 }
 
 #[tokio::test]
+async fn an_identity_provider_page_reached_from_teams_is_a_sign_in_and_gets_no_extra_tab() {
+    let harness = harness().await;
+    harness.mock.start(&[FOREIGN]).await;
+    harness.mock.set_history("P0", &[TEAMS]);
+    harness.browser.ensure_running().await.unwrap();
+    assert_eq!(harness.mock.urls(), [FOREIGN]);
+    let status = harness.browser.status().await.unwrap();
+    assert_eq!(status.login_state, LoginState::Required);
+    assert_eq!(status.sign_in_host.as_deref(), Some("example.com"));
+}
+
+#[tokio::test]
+async fn a_stray_page_without_teams_is_no_sign_in() {
+    let harness = harness().await;
+    harness.mock.start(&[FOREIGN]).await;
+    let status = harness.browser.status().await.unwrap();
+    assert_eq!(status.login_state, LoginState::NotRequired);
+    assert_eq!(status.sign_in_host, None);
+}
+
+#[tokio::test]
+async fn a_link_that_went_through_microsoft_sign_in_is_no_sign_in() {
+    let harness = harness().await;
+    harness.mock.start(&[FOREIGN]).await;
+    harness.mock.set_history("P0", &[FOREIGN_ICON, LOGIN]);
+    harness.browser.ensure_running().await.unwrap();
+    assert_eq!(harness.mock.urls(), [FOREIGN, TEAMS]);
+}
+
+#[tokio::test]
 async fn a_browser_that_shows_its_own_page_gets_the_start_urls_as_tabs() {
     let harness = harness().await;
     *harness.launcher.foreign.lock().unwrap() = Some(vec!["chrome://brave-origin-startup/"]);
