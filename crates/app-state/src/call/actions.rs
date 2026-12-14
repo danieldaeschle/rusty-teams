@@ -187,6 +187,21 @@ fn demo_consult_target() -> TransferCandidate {
     }
 }
 
+/// Clears the pictures and share stage of a share or camera that is no longer on.
+pub(super) fn drop_stopped_media(call: &mut ActiveCall, cx: &mut App) {
+    if call.model.local_share_source.is_none() {
+        call.pictures.forget(&VideoKey::LocalScreen, cx);
+    }
+    if call.model.screen_sharer.is_none() {
+        call.stage_fullscreen = false;
+        call.share_stage.end();
+        call.pictures.forget(&VideoKey::Screen, cx);
+    }
+    if !call.model.camera_on {
+        call.pictures.forget(&VideoKey::LocalCamera, cx);
+    }
+}
+
 fn now_unix() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -756,9 +771,6 @@ impl AppState {
             call.people_open = false;
             self.transcript_panel = None;
         }
-        if call.model.local_share_source.is_none() {
-            call.pictures.forget(&VideoKey::LocalScreen, cx);
-        }
         if call.model.screen_sharer != sharer_before {
             call.pictures.forget(&VideoKey::Screen, cx);
         }
@@ -767,14 +779,7 @@ impl AppState {
                 .commands
                 .send(CallCommand::SetCaptionLanguage(language));
         }
-        if call.model.screen_sharer.is_none() {
-            call.stage_fullscreen = false;
-            call.share_stage.end();
-            call.pictures.forget(&VideoKey::Screen, cx);
-        }
-        if !call.model.camera_on {
-            call.pictures.forget(&VideoKey::LocalCamera, cx);
-        }
+        drop_stopped_media(call, cx);
         let Some(reason) = call.model.ended_reason().cloned() else {
             cx.emit(AppEvent::Call);
             cx.notify();
@@ -820,6 +825,13 @@ impl AppState {
         self.transcript_panel = None;
         if back_to_held {
             self.call = self.held_call.take();
+            // Frames that came while the call was held were never drained, and
+            // the hub sends no `VideoReady` again until they are.
+            // Shares and the camera that stopped while held were never cleared.
+            if let Some(call) = self.call.as_mut() {
+                call.pictures.apply(&call.video, cx);
+                drop_stopped_media(call, cx);
+            }
         }
         self.stop_system_mic();
         match (next_move, end_screen) {
