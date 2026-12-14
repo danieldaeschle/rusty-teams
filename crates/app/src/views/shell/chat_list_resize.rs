@@ -11,6 +11,13 @@ const HANDLE: &str = "chat-list-handle";
 
 struct ChatListResize;
 
+/// The width while the edge is dragged, for the views that wrap text to it. The app state only
+/// gets it on release.
+#[derive(Default)]
+pub(crate) struct LiveChatListWidth(pub(crate) Option<ChatListWidth>);
+
+impl Global for LiveChatListWidth {}
+
 /// A drag of the list edge in progress.
 #[derive(Clone, Copy)]
 pub(crate) struct ListDrag {
@@ -82,6 +89,7 @@ impl AppShell {
                             start,
                             width: dragged,
                         });
+                        cx.set_global(LiveChatListWidth(Some(dragged)));
                         cx.notify();
                     }
                 }),
@@ -98,8 +106,9 @@ impl AppShell {
             )
     }
 
-    fn end_list_drag(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn end_list_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(drag) = self.list_drag.take() {
+            cx.set_global(LiveChatListWidth(None));
             self.state
                 .update(cx, |state, cx| state.set_chat_list_width(drag.width, cx));
             cx.notify();

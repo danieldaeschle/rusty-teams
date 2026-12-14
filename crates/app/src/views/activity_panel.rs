@@ -27,6 +27,7 @@ use crate::emoticons::emoji_presentation;
 use crate::format;
 use crate::people::resolve_names;
 use crate::theme;
+use crate::views::shell::chat_list_resize::LiveChatListWidth;
 
 const AVATAR_SIZE: f32 = 32.;
 const KIND_MARKER_SIZE: f32 = 16.;
@@ -63,7 +64,7 @@ pub struct ActivityPanel {
     scroll: ScrollHandle,
     resolved_names: HashMap<String, String>,
     looked_up: HashSet<String>,
-    _observations: [Subscription; 2],
+    _observations: [Subscription; 3],
 }
 
 impl EventEmitter<ActivityPanelEvent> for ActivityPanel {}
@@ -98,6 +99,8 @@ impl ActivityPanel {
                 }
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
+            // The rows wrap to the width the list has while its edge is dragged.
+            cx.observe_global::<LiveChatListWidth>(|_, cx| cx.notify()),
         ];
         let filter = app
             .read(cx)
@@ -877,8 +880,10 @@ impl Render for ActivityPanel {
             .read(cx)
             .feed()
             .sections(self.filter, today, offset);
-        let list_width = state
-            .chat_list_width
+        let list_width = cx
+            .try_global::<LiveChatListWidth>()
+            .and_then(|live| live.0)
+            .unwrap_or(state.chat_list_width)
             .shown(f32::from(window.viewport_size().width));
         let text_width = list_width - ROW_CHROME_WIDTH;
         let mut slots: Vec<Slot> = Vec::new();

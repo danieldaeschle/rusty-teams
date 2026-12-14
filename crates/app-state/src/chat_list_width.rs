@@ -43,8 +43,9 @@ impl ChatListWidth {
             .round()
             .clamp(CHAT_LIST_MIN_WIDTH, CHAT_LIST_MAX_WIDTH);
         let shown = fit(wanted, window_width);
+        let limit = fit(CHAT_LIST_MAX_WIDTH, window_width);
         let started = start.chosen.unwrap_or(SIDEBAR_WIDTH);
-        let chosen = if shown < wanted && started > shown {
+        let chosen = if shown == limit && started > shown {
             start.chosen
         } else {
             Some(shown)
@@ -105,6 +106,10 @@ mod tests {
         let narrower = ChatListWidth::dragged(start, 250., 700.);
         assert_eq!(narrower.chosen, Some(250.));
         assert_eq!(ChatListWidth::dragged(start, 600., 700.), start);
+        assert_eq!(ChatListWidth::dragged(start, 268., 700.), start);
+        // From the default in a narrow window, pushing wider keeps the default.
+        let default = ChatListWidth::default();
+        assert_eq!(ChatListWidth::dragged(default, 600., 700.), default);
         // In a wide window the drag is the new choice.
         assert_eq!(
             ChatListWidth::dragged(start, 300.4, 1920.).chosen,

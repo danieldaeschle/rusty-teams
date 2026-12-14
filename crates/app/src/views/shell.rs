@@ -1386,6 +1386,10 @@ impl AppShell {
         if show_sidebar {
             self.resizable_list(islands, list_width, cx)
         } else {
+            // The list went away during a drag, so no release will reach the handle.
+            if self.list_drag.is_some() {
+                cx.defer_in(window, |this, _, cx| this.end_list_drag(cx));
+            }
             islands
         }
     }
