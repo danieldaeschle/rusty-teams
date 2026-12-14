@@ -70,6 +70,9 @@ fn quit_instead_of_close(cx: &mut App) -> bool {
 }
 
 pub fn bind_keys(cx: &mut App) {
+    cx.on_action(|_: &super::shortcuts::Quit, cx| {
+        crate::quit::request(crate::quit::QuitFrom::ActiveWindow, cx);
+    });
     super::composer::bind_keys(cx);
     super::text_viewer::bind_keys(cx);
     super::shortcuts::bind_scopes(
