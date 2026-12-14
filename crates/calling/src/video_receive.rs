@@ -225,7 +225,11 @@ impl VideoReceive {
                 });
             if wanted != self.screen_held {
                 let route_after = wanted.as_ref().map(|_| VideoKey::Screen);
-                self.router.set(&slot.mid, route_after.clone());
+                // Both sharers use `VideoKey::Screen`, so until the mixer accepts the new
+                // source the line stays unrouted; the requester then drops any old frame.
+                let switching = self.screen_held.is_some() && requester.is_some();
+                let route_now = route_after.clone().filter(|_| !switching);
+                self.router.set(&slot.mid, route_now);
                 if let Some(requester) = requester {
                     requester.send(
                         SourceRequest {
@@ -435,5 +439,48 @@ mod tests {
                 Err(mpsc::error::TryRecvError::Empty)
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_sharer_stays_unrouted_until_the_mixer_accepts_the_switch() {
+        let router = VideoRouter::default();
+        let mut video = VideoReceive::new("viewer".into(), router.clone());
+        let (queue, mut requests) = mpsc::unbounded_channel();
+        video.negotiated(
+            SlotTable {
+                people: vec![],
+                screen: Some(ReceiveSlot {
+                    mid: "11".into(),
+                    stream_id: 7,
+                }),
+            },
+            Some(SourceRequester {
+                queue,
+                task: tokio::spawn(async {}),
+            }),
+        );
+        let presenting = |source| {
+            json!({"state": "active", "endpoints": {"ep": {"call": {
+                "mediaStreams": [{"type": "video", "label": "applicationsharing-video",
+                                  "direction": "sendonly", "sourceId": source}]
+            }}}})
+        };
+        let mut roster = Roster::default();
+        roster.apply(&json!({"sequenceNumber": 1, "participants": {"chris": presenting(12)}}));
+        video.reselect(&roster);
+        requests.try_recv().unwrap();
+        assert_eq!(router.key_for("11"), Some(VideoKey::Screen));
+
+        roster.apply(&json!({"sequenceNumber": 2, "participants": {
+            "chris": serde_json::Value::Null,
+            "dana": presenting(22),
+        }}));
+        let change = video.reselect(&roster);
+
+        assert_eq!(change.screen_sharer, Some(Some("dana".into())));
+        assert_eq!(router.key_for("11"), None);
+        let queued = requests.try_recv().unwrap();
+        assert_eq!(queued.request.source, Some(22));
+        assert_eq!(queued.route_after, Some(VideoKey::Screen));
     }
 }
