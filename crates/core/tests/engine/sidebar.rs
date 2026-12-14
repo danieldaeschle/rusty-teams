@@ -786,6 +786,64 @@ async fn a_line_in_the_cache_is_filled_without_a_request_or_a_pause() {
     );
     assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
 }
+/// Lists the chat with a call at minute 40, then caches a message at minute 30 and a sync boundary
+/// at `newest_seen`, as a sync that read the newest messages (the call row not stored) leaves them.
+async fn cached_short_of_the_listed_call(fake: &Arc<Fake>, newest_seen: i64) -> SyncEngine<Handle> {
+    *fake.chats.lock().unwrap() = vec![listed_with_call(40)];
+    let engine = engine_with(fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(
+        engine.sidebar().unwrap().chats[0].last_message_preview,
+        None
+    );
+    engine
+        .store()
+        .upsert_messages(&[cached("m30", 30, "<p>before the call</p>")])
+        .unwrap();
+    engine
+        .store()
+        .set_sync_state(
+            CHAT,
+            &store::SyncState {
+                newest_seen: Some(base() + Duration::minutes(newest_seen)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    engine
+}
+#[tokio::test]
+async fn a_sync_boundary_at_the_listed_time_fills_the_line_from_the_cache() {
+    let fake = Arc::new(Fake::default());
+    let engine = cached_short_of_the_listed_call(&fake, 40).await;
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        engine.fill_unknown_lines(std::time::Duration::from_secs(3600), || true),
+    )
+    .await
+    .expect("no pause after a cached line");
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
+}
+#[tokio::test]
+async fn a_sync_boundary_before_the_listed_time_leaves_the_line_unknown() {
+    let fake = Arc::new(Fake::default());
+    let engine = cached_short_of_the_listed_call(&fake, 35).await;
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.preview_at, None);
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
+}
 #[tokio::test]
 async fn a_listed_line_that_cannot_be_read_is_filled_from_the_cache_by_the_sync() {
     let fake = Arc::new(Fake::default());
