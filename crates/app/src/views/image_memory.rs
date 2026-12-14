@@ -281,7 +281,8 @@ impl BoundedImages {
             return;
         }
         for window in cx.windows() {
-            // Fails only for a window that is drawing right now, where `refresh` would be ignored: retry later.
+            // Fails for a window that is being updated right now (for example, drawing), where `refresh` may be ignored:
+            // retry later.
             if window.update(cx, |_, window, _| window.refresh()).is_err() {
                 let handle = cx.entity();
                 self.schedule_sweep(&handle, cx);
