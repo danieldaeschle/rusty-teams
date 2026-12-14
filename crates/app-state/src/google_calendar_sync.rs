@@ -24,13 +24,9 @@ pub async fn fetch_google_events(
     // One rejected token must not hide calendars that still refresh.
     let mut account_errors = Vec::new();
     for index in 0..accounts.google_accounts.len() {
-        match ensure_access_token(accounts, index, &oauth).await {
-            Ok(true) => {}
-            Ok(false) => continue,
-            Err(error) => {
-                remember_account_error(&mut account_errors, error);
-                continue;
-            }
+        if let Err(error) = ensure_access_token(accounts, index, &oauth).await {
+            remember_account_error(&mut account_errors, error);
+            continue;
         }
         let account = &accounts.google_accounts[index];
         let access = account.tokens.access_token.clone();
@@ -101,9 +97,7 @@ pub async fn insert_google_event(
         .iter()
         .position(|account| account.id == account_id)
         .ok_or_else(|| format!("Google account {account_id} missing"))?;
-    if !ensure_access_token(accounts, index, &oauth).await? {
-        return Err("Google access token missing".into());
-    }
+    ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
         .insert_event(calendar_id, draft)
@@ -129,9 +123,7 @@ pub async fn respond_google_event(
         .iter()
         .position(|account| account.id == account_id)
         .ok_or_else(|| format!("Google account {account_id} missing"))?;
-    if !ensure_access_token(accounts, index, &oauth).await? {
-        return Err("Google access token missing".into());
-    }
+    ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
         .respond(
@@ -160,9 +152,7 @@ pub async fn delete_google_event(
         .iter()
         .position(|account| account.id == account_id)
         .ok_or_else(|| format!("Google account {account_id} missing"))?;
-    if !ensure_access_token(accounts, index, &oauth).await? {
-        return Err("Google access token missing".into());
-    }
+    ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
         .delete_event(calendar_id, event_id, send_updates)
@@ -174,13 +164,15 @@ async fn ensure_access_token(
     accounts: &mut CalendarAccounts,
     index: usize,
     oauth: &GoogleOAuth,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let now = Utc::now().timestamp();
     let account = &mut accounts.google_accounts[index];
-    if account.tokens.refresh_token.is_empty() && account.tokens.access_token.is_empty() {
-        return Ok(false);
+    let needs_refresh =
+        account.tokens.expires_at <= now + 60 || account.tokens.access_token.is_empty();
+    if needs_refresh && account.tokens.refresh_token.is_empty() {
+        return Err("google token refresh failed: credentials missing; sign in again".to_owned());
     }
-    if account.tokens.expires_at <= now + 60 && !account.tokens.refresh_token.is_empty() {
+    if needs_refresh {
         match refresh_access_token(oauth, &account.tokens.refresh_token).await {
             Ok(bundle) => {
                 account.tokens = GoogleTokenSet {
@@ -201,7 +193,7 @@ async fn ensure_access_token(
             }
         }
     }
-    Ok(!account.tokens.access_token.is_empty())
+    Ok(())
 }
 
 fn missing_client_id() -> String {
@@ -216,6 +208,21 @@ pub fn needs_sign_in(message: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{needs_sign_in, remember_account_error};
+
+    #[tokio::test]
+    async fn missing_credentials_surface_a_sign_in_again_error_without_a_request() {
+        let mut accounts =
+            store::CalendarAccounts::from_json(r#"{"google_accounts":[{"id":"g1"}]}"#).unwrap();
+        let oauth = chatsvc::GoogleOAuth {
+            client_id: "test-client".into(),
+            client_secret: String::new(),
+        };
+        let error = super::ensure_access_token(&mut accounts, 0, &oauth)
+            .await
+            .unwrap_err();
+        assert!(needs_sign_in(&error));
+        assert!(error.contains("sign in again"));
+    }
 
     #[test]
     fn a_rejected_token_does_not_hide_another_accounts_error_notice() {

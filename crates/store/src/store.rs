@@ -51,6 +51,8 @@ impl Store {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
         {
+            #[cfg(unix)]
+            let created = !parent.exists();
             let mut builder = std::fs::DirBuilder::new();
             builder.recursive(true);
             #[cfg(unix)]
@@ -67,35 +69,44 @@ impl Store {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::metadata(parent)?.permissions().mode();
-                // A custom --database must not chmod a shared directory such as /tmp.
-                if mode & 0o1000 != 0 || parent.parent().is_none() {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "database requires a private data directory",
-                    )
-                    .into());
+                let default_parent = default_database_path()
+                    .ok()
+                    .and_then(|path| path.parent().map(Path::to_owned));
+                if created || default_parent.as_deref() == Some(parent) {
+                    std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                        .map_err(|source| Error::DataDirectory {
+                            path: parent.display().to_string(),
+                            source,
+                        })?;
                 }
-                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
             }
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .mode(0o600)
-                .open(path)?;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            tighten_sidecars(path)?;
+            (|| -> std::io::Result<()> {
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .mode(0o600)
+                    .open(path)?;
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+                tighten_sidecars(path)
+            })()
+            .map_err(|source| Error::DataDirectory {
+                path: path.display().to_string(),
+                source,
+            })?;
         }
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         let mut store = Self::from_connection(connection)?;
         #[cfg(unix)]
-        tighten_sidecars(path)?;
+        tighten_sidecars(path).map_err(|source| Error::DataDirectory {
+            path: path.display().to_string(),
+            source,
+        })?;
         store.readers = (0..READERS)
             .map(|_| open_reader(path).map(Mutex::new))
             .collect::<Result<_>>()?;
@@ -108,7 +119,6 @@ impl Store {
 
     fn from_connection(mut connection: Connection) -> Result<Self> {
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.pragma_update(None, "secure_delete", "ON")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         migrations::migrate(&mut connection)?;
         Ok(Store {
@@ -272,6 +282,10 @@ mod tests {
             }
             // Reopen while WAL/SHM still exist, to cover tightening existing files.
             let reopened = Store::open(&path).unwrap();
+            assert_eq!(
+                std::fs::metadata(&parent).unwrap().permissions().mode() & 0o777,
+                0o777
+            );
             for file in [
                 &path,
                 &parent.join("cache.sqlite3-wal"),
@@ -283,6 +297,7 @@ mod tests {
                 );
             }
             drop(reopened);
+            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
     }
 
@@ -293,7 +308,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o1777))
             .unwrap();
-        assert!(Store::open(&directory.path().join("cache.sqlite3")).is_err());
+        let path = directory.path().join("cache.sqlite3");
+        let store = Store::open(&path).unwrap();
+        store.set_meta("private", "value").unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(
             std::fs::metadata(directory.path())
                 .unwrap()

@@ -216,9 +216,17 @@ fn partial_path(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 fn already_staged(paths: &UpdatePaths, tag: &str) -> bool {
+    already_staged_with_verifier(paths, tag, release_signature::verify_file)
+}
+
+fn already_staged_with_verifier(
+    paths: &UpdatePaths,
+    tag: &str,
+    verify: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> bool {
     paths.update_exe.exists()
         && fs::read_to_string(&paths.version_file).is_ok_and(|staged| staged.trim() == tag)
-        && release_signature::verify_file(&paths.update_exe).is_ok()
+        && verify(&paths.update_exe).is_ok()
 }
 
 fn signature_asset(release: &Release, asset: &ReleaseAsset) -> Option<String> {
@@ -536,6 +544,26 @@ mod tests {
         release.assets = vec![tarball, binary];
         let (_, asset) = newest_update("v0.4.0", std::slice::from_ref(&release)).unwrap();
         assert_eq!(asset.name, "rusty-teams-0.5.0-linux-amd64");
+    }
+
+    #[test]
+    fn a_signed_staged_update_is_ready_only_for_its_tag_and_unchanged_bytes() {
+        use base64::Engine as _;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let document = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+        let key: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
+        let signature =
+            base64::engine::general_purpose::STANDARD.encode(pair.sign(EXECUTABLE_MAGIC).as_ref());
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, Some(&signature)).unwrap();
+        let verify =
+            |file: &std::path::Path| release_signature::verify_file_with_keys(file, &[key]);
+        assert!(already_staged_with_verifier(&paths, "v0.2.0", verify));
+        assert!(!already_staged_with_verifier(&paths, "v0.3.0", verify));
+        fs::write(&paths.update_exe, b"tampered").unwrap();
+        assert!(!already_staged_with_verifier(&paths, "v0.2.0", verify));
     }
 
     #[test]

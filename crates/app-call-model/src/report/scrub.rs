@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex, escape};
+use regex::{Captures, Regex, RegexBuilder, escape};
 
 use super::common_words::is_common_word;
 
@@ -227,7 +227,15 @@ impl Scrubber {
         if self.names.is_empty() {
             return text.to_owned();
         }
-        let mut ordered: Vec<&NameMatch> = self.names.iter().collect();
+        let text_length = text.chars().count();
+        let mut ordered: Vec<&NameMatch> = self
+            .names
+            .iter()
+            .filter(|entry| entry.name.chars().count() <= text_length)
+            .collect();
+        if ordered.is_empty() {
+            return text.to_owned();
+        }
         ordered.sort_by_key(|entry| std::cmp::Reverse(entry.name.chars().count()));
         let alternatives: Vec<String> = ordered
             .iter()
@@ -240,7 +248,10 @@ impl Scrubber {
             })
             .collect();
         let pattern = format!(r"\b(?:{})\b", alternatives.join("|"));
-        let Ok(names) = Regex::new(&pattern) else {
+        let Ok(names) = RegexBuilder::new(&pattern)
+            .size_limit(64 * 1024 * 1024)
+            .build()
+        else {
             return REMOVED.to_owned();
         };
         names
@@ -333,12 +344,15 @@ opaque QWxhZGRpbjpvcGVuIHNlc2FtZVF1ZXJ5U3RyaW5nVGhhdElzTG9uZ0Vub3VnaEZvckFUb2tlb
 meeting id 12345678-aaaa-bbbb-cccc-1234567890ab at 12:30:45.";
 
     #[test]
-    fn an_oversized_name_pattern_drops_the_text_instead_of_leaking_names() {
+    fn an_oversized_name_does_not_hide_unrelated_diagnostics() {
         let mut scrubber = Scrubber::new();
         // Unicode case folding exceeds regex's compiled-size limit without a huge input.
         scrubber.push_name(&"Ж".repeat(500_000), "person-1", false);
         scrubber.push_name("Sensitive Person", "person-2", false);
-        assert_eq!(scrubber.replace_names("Sensitive Person joined"), REMOVED);
+        assert_eq!(
+            scrubber.replace_names("Sensitive Person joined"),
+            "person-2 joined"
+        );
     }
 
     #[test]

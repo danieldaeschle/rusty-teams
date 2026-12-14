@@ -267,6 +267,7 @@ impl CalendarAccounts {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct CachedGoogleTokens {
     tokens: GoogleTokenSet,
     persisted: bool,
@@ -303,102 +304,267 @@ pub fn delete_google_refresh_token(account_id: &str) -> Result<()> {
 pub fn load_calendar_accounts(store: &Store) -> CalendarAccounts {
     load_with_credentials(
         store,
-        |id| with_google_entry(id, |entry| entry.get_password()),
+        |id| {
+            with_google_entry(id, |entry| match entry.get_password() {
+                Ok(token) => Ok(Some(token)),
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(error) => Err(error),
+            })
+        },
         |id, token| with_google_entry(id, |entry| entry.set_password(token)),
     )
 }
 
+const TOKEN_CLEANUP_KEY: &str = "calendar.google_token_cleanup";
+
 fn load_with_credentials(
     store: &Store,
-    load: impl Fn(&str) -> std::result::Result<String, ()>,
+    load: impl Fn(&str) -> std::result::Result<Option<String>, ()>,
     save: impl Fn(&str, &str) -> std::result::Result<(), ()>,
 ) -> CalendarAccounts {
-    let Ok(mut cached) = store.google_tokens.lock() else {
-        return CalendarAccounts::default();
-    };
     let json = store
         .meta(CALENDAR_ACCOUNTS_KEY)
         .ok()
         .flatten()
         .unwrap_or_default();
     let mut accounts = CalendarAccounts::from_json(&json).unwrap_or_default();
-    let legacy = accounts
-        .google_accounts
-        .iter()
-        .any(|account| account.tokens != GoogleTokenSet::default());
     for account in &mut accounts.google_accounts {
-        let credentials = cached.entry(account.id.clone()).or_insert_with(|| {
-            let mut tokens = std::mem::take(&mut account.tokens);
-            let persisted = if tokens.refresh_token.is_empty() {
-                tokens.refresh_token = load(&account.id).unwrap_or_default();
-                !tokens.refresh_token.is_empty()
-            } else {
-                let saved = save(&account.id, &tokens.refresh_token).is_ok();
-                if !saved {
-                    log::warn!("Google keyring unavailable: migrated tokens kept only for this run; reconnect after restart");
-                }
-                saved
-            };
-            CachedGoogleTokens { tokens, persisted }
-        });
-        account.tokens = credentials.tokens.clone();
-    }
-    if legacy {
-        // Even a locked/unavailable keyring must never leave plaintext credentials in meta.
-        if store
-            .set_meta(CALENDAR_ACCOUNTS_KEY, &accounts.to_json())
-            .is_err()
-        {
-            log::error!("could not remove legacy Google tokens from calendar metadata");
-        } else if let Ok(connection) = store.lock() {
-            // Remove old plaintext pages from the WAL as well as the current metadata.
-            if connection
-                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-                .is_err()
-            {
-                log::warn!("could not truncate the calendar credential migration WAL");
-            }
+        let existing = store
+            .google_tokens
+            .lock()
+            .ok()
+            .and_then(|cached| cached.get(&account.id).cloned());
+        if let Some(existing) = existing {
+            account.tokens = existing.tokens;
+            continue;
         }
+        // Never hold the cache mutex while a keyring unlock prompt or IPC is pending.
+        let mut tokens = std::mem::take(&mut account.tokens);
+        let persisted = if tokens.refresh_token.is_empty() {
+            match load(&account.id) {
+                Ok(token) => {
+                    tokens.refresh_token = token.unwrap_or_default();
+                    !tokens.refresh_token.is_empty()
+                }
+                Err(()) => {
+                    log::warn!(
+                        "Google credentials unavailable in the keyring; a later load will retry"
+                    );
+                    account.tokens = tokens;
+                    continue;
+                }
+            }
+        } else {
+            let persisted = save(&account.id, &tokens.refresh_token).is_ok();
+            if !persisted {
+                log::warn!(
+                    "Google keyring unavailable: legacy credentials kept in the private database for migration on restart"
+                );
+            }
+            persisted
+        };
+        let credentials = CachedGoogleTokens { tokens, persisted };
+        if let Ok(mut cached) = store.google_tokens.lock() {
+            account.tokens = cached
+                .entry(account.id.clone())
+                .or_insert(credentials)
+                .tokens
+                .clone();
+        }
+    }
+    let cached = store
+        .google_tokens
+        .lock()
+        .map(|cached| cached.clone())
+        .unwrap_or_default();
+    let previous = serde_json::from_str(&json).unwrap_or(json!({}));
+    let metadata = metadata_with_legacy_tokens(&accounts, &previous, &cached);
+    if legacy_tokens_removed(&previous, &metadata) {
+        if write_accounts_metadata(store, &metadata, true).is_err() {
+            log::error!("could not migrate legacy Google calendar metadata");
+        }
+    } else if finish_token_cleanup(store).is_err() {
+        log::warn!("Google credential database cleanup will retry on the next load");
     }
     accounts
 }
 
-pub fn save_calendar_accounts(store: &Store, accounts: &CalendarAccounts) -> Result<()> {
-    let mut cached = store.google_tokens.lock().map_err(|_| Error::Poisoned)?;
-    for account in &accounts.google_accounts {
-        let changed = cached.get(&account.id).is_none_or(|existing| {
-            !existing.persisted || existing.tokens.refresh_token != account.tokens.refresh_token
-        });
-        if changed && !account.tokens.refresh_token.is_empty() {
-            if with_google_entry(&account.id, |entry| {
-                entry.set_password(&account.tokens.refresh_token)
-            })
-            .is_err()
-            {
-                if let Some(existing) = cached.get_mut(&account.id) {
-                    existing.tokens = account.tokens.clone();
-                    existing.persisted = false;
-                }
-                return Err(Error::GoogleCredentials);
-            }
+/// Preserve only pre-existing credentials whose migration has not succeeded.
+/// New tokens never enter JSON, even when saving a new connection fails.
+fn metadata_with_legacy_tokens(
+    accounts: &CalendarAccounts,
+    previous: &serde_json::Value,
+    cached: &std::collections::HashMap<String, CachedGoogleTokens>,
+) -> serde_json::Value {
+    let mut metadata = serde_json::to_value(accounts).expect("calendar accounts serialize");
+    for account in metadata["google_accounts"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = account["id"].as_str() else {
+            continue;
+        };
+        if cached
+            .get(id)
+            .is_some_and(|credentials| credentials.persisted)
+        {
+            continue;
+        }
+        if let Some(tokens) = previous["google_accounts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|old| old["id"].as_str() == Some(id))
+            .and_then(|old| old.get("tokens"))
+        {
+            account["tokens"] = tokens.clone();
         }
     }
-    for id in cached
-        .keys()
-        .filter(|id| accounts.google_account(id).is_none())
-    {
-        delete_google_refresh_token(id)?;
+    metadata
+}
+
+fn legacy_tokens_removed(previous: &serde_json::Value, metadata: &serde_json::Value) -> bool {
+    previous["google_accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|old| {
+            old.get("tokens").is_some()
+                && !metadata["google_accounts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|new| new["id"] == old["id"] && new.get("tokens") == old.get("tokens"))
+        })
+}
+
+fn write_accounts_metadata(
+    store: &Store,
+    metadata: &serde_json::Value,
+    migrating: bool,
+) -> Result<()> {
+    if migrating {
+        let mut connection = store.lock()?;
+        let previous: i64 =
+            connection.pragma_query_value(None, "secure_delete", |row| row.get(0))?;
+        connection.pragma_update(None, "secure_delete", "ON")?;
+        let result = (|| -> Result<()> {
+            let transaction = connection.transaction()?;
+            transaction.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                rusqlite::params![CALENDAR_ACCOUNTS_KEY, metadata.to_string()],
+            )?;
+            transaction.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, 'vacuum') ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [TOKEN_CLEANUP_KEY],
+            )?;
+            transaction.commit()?;
+            Ok(())
+        })();
+        connection.pragma_update(None, "secure_delete", previous)?;
+        result?;
+    } else {
+        store.set_meta(CALENDAR_ACCOUNTS_KEY, &metadata.to_string())?;
     }
-    store.set_meta(CALENDAR_ACCOUNTS_KEY, &accounts.to_json())?;
-    cached.retain(|id, _| accounts.google_account(id).is_some());
+    if finish_token_cleanup(store).is_err() {
+        log::warn!("Google credential database cleanup will retry on the next load");
+    }
+    Ok(())
+}
+
+fn finish_token_cleanup(store: &Store) -> Result<()> {
+    let phase = store.meta(TOKEN_CLEANUP_KEY)?.unwrap_or_default();
+    if phase.is_empty() {
+        return Ok(());
+    }
+    let connection = store.lock()?;
+    if phase == "vacuum" {
+        // Rebuild once to eliminate historical copies in freelist pages.
+        connection.execute_batch("VACUUM;")?;
+        connection.execute(
+            "UPDATE meta SET value = 'checkpoint' WHERE key = ?1",
+            [TOKEN_CLEANUP_KEY],
+        )?;
+    }
+    let busy: i64 =
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    if busy != 0 {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            Some("Google credential WAL cleanup is busy".to_owned()),
+        )
+        .into());
+    }
+    connection.execute(
+        "UPDATE meta SET value = '' WHERE key = ?1",
+        [TOKEN_CLEANUP_KEY],
+    )?;
+    Ok(())
+}
+
+pub fn save_calendar_accounts(store: &Store, accounts: &CalendarAccounts) -> Result<()> {
+    save_with_credentials(
+        store,
+        accounts,
+        |id, token| with_google_entry(id, |entry| entry.set_password(token)),
+        |id| delete_google_refresh_token(id).map_err(|_| ()),
+    )
+}
+
+fn save_with_credentials(
+    store: &Store,
+    accounts: &CalendarAccounts,
+    save: impl Fn(&str, &str) -> std::result::Result<(), ()>,
+    delete: impl Fn(&str) -> std::result::Result<(), ()>,
+) -> Result<()> {
+    let previous: serde_json::Value =
+        serde_json::from_str(&store.meta(CALENDAR_ACCOUNTS_KEY)?.unwrap_or_default())
+            .unwrap_or(json!({}));
+    let mut cached = store
+        .google_tokens
+        .lock()
+        .map_err(|_| Error::Poisoned)?
+        .clone();
+    let removed: Vec<_> = cached
+        .iter()
+        .filter(|(id, credentials)| credentials.persisted && accounts.google_account(id).is_none())
+        .map(|(id, _)| id.clone())
+        .collect();
     for account in &accounts.google_accounts {
+        let existing = cached.get(&account.id);
+        let changed = existing
+            .is_none_or(|existing| existing.tokens.refresh_token != account.tokens.refresh_token);
+        if existing.is_none() && account.tokens == GoogleTokenSet::default() {
+            // A failed read must remain retryable even if an unrelated setting is saved.
+            continue;
+        }
+        let mut persisted = existing.is_some_and(|existing| existing.persisted);
+        if changed && !account.tokens.refresh_token.is_empty() {
+            save(&account.id, &account.tokens.refresh_token)
+                .map_err(|_| Error::GoogleCredentials)?;
+            persisted = true;
+        }
         cached.insert(
             account.id.clone(),
             CachedGoogleTokens {
                 tokens: account.tokens.clone(),
-                persisted: !account.tokens.refresh_token.is_empty(),
+                persisted,
             },
         );
+    }
+    let metadata = metadata_with_legacy_tokens(accounts, &previous, &cached);
+    write_accounts_metadata(
+        store,
+        &metadata,
+        legacy_tokens_removed(&previous, &metadata),
+    )?;
+    cached.retain(|id, _| accounts.google_account(id).is_some());
+    *store.google_tokens.lock().map_err(|_| Error::Poisoned)? = cached;
+    for id in removed {
+        if delete(&id).is_err() {
+            log::warn!("Google refresh token could not be deleted from the keyring");
+        }
     }
     Ok(())
 }
@@ -490,7 +656,7 @@ mod tests {
             }],
             tokens: GoogleTokenSet {
                 access_token: "access".into(),
-                refresh_token: String::new(),
+                refresh_token: "refresh".into(),
                 expires_at: 1,
             },
         });
@@ -511,25 +677,65 @@ mod tests {
         });
         accounts.home = CalendarRef::caldav("c1", "/calendars/joe/personal/");
         accounts.write_targets.push(CalendarRef::outlook());
-        save_calendar_accounts(&store, &accounts).unwrap();
+        save_with_credentials(
+            &store,
+            &accounts,
+            |id, token| {
+                assert_eq!((id, token), ("g1", "refresh"));
+                assert!(store.google_tokens.try_lock().is_ok());
+                Ok(())
+            },
+            |_| panic!("nothing removed"),
+        )
+        .unwrap();
         let loaded = load_calendar_accounts(&store);
+        assert_eq!(loaded, accounts);
+        assert!(
+            !store
+                .meta(CALENDAR_ACCOUNTS_KEY)
+                .unwrap()
+                .unwrap()
+                .contains("tokens")
+        );
+        let restarted = Store::open(&directory.path().join("db.sqlite")).unwrap();
+        let restored = load_with_credentials(
+            &restarted,
+            |id| {
+                assert_eq!(id, "g1");
+                Ok(Some("refresh".to_owned()))
+            },
+            |_, _| panic!("already saved"),
+        );
+        assert!(restored.google_accounts[0].tokens.access_token.is_empty());
+        assert_eq!(restored.google_accounts[0].tokens.refresh_token, "refresh");
         assert_eq!(loaded.home, accounts.home);
         assert_eq!(loaded.google_accounts[0].email, "joe@example.com");
         assert_eq!(loaded.caldav_accounts[0].username, "joe");
         assert_eq!(loaded.resolved_write_targets().len(), 2);
     }
 
+    const LEGACY_ACCOUNTS: &str = r#"{"google_accounts":[{"id":"legacy","tokens":{"access_token":"old-access","refresh_token":"old-refresh","expires_at":42}}]}"#;
+
     #[test]
-    fn legacy_tokens_move_out_of_meta_even_when_the_keyring_is_unavailable() {
+    fn legacy_migration_preserves_failed_writes_and_retries_after_restart() {
         for available in [true, false] {
-            let store = Store::open_in_memory().unwrap();
-            store.set_meta(CALENDAR_ACCOUNTS_KEY, r#"{"google_accounts":[{"id":"legacy","tokens":{"access_token":"old-access","refresh_token":"old-refresh","expires_at":42}}]}"#).unwrap();
+            let directory = tempdir().unwrap();
+            let path = directory.path().join("db.sqlite");
+            let store = Store::open(&path).unwrap();
+            let secure_delete: i64 = store
+                .lock()
+                .unwrap()
+                .pragma_query_value(None, "secure_delete", |row| row.get(0))
+                .unwrap();
+            store
+                .set_meta(CALENDAR_ACCOUNTS_KEY, LEGACY_ACCOUNTS)
+                .unwrap();
             let loaded = load_with_credentials(
                 &store,
-                |_| panic!("legacy refresh token should be migrated"),
+                |_| panic!("legacy token exists"),
                 |id, token| {
-                    assert_eq!(id, "legacy");
-                    assert_eq!(token, "old-refresh");
+                    assert_eq!((id, token), ("legacy", "old-refresh"));
+                    assert!(store.google_tokens.try_lock().is_ok());
                     if available { Ok(()) } else { Err(()) }
                 },
             );
@@ -538,39 +744,221 @@ mod tests {
                 "old-refresh"
             );
             let metadata = store.meta(CALENDAR_ACCOUNTS_KEY).unwrap().unwrap();
-            assert!(!metadata.contains("tokens"));
-            assert!(!metadata.contains("old-access"));
-            assert!(!metadata.contains("old-refresh"));
+            assert_eq!(metadata.contains("old-refresh"), !available);
+            let restored_setting: i64 = store
+                .lock()
+                .unwrap()
+                .pragma_query_value(None, "secure_delete", |row| row.get(0))
+                .unwrap();
+            assert_eq!(restored_setting, secure_delete);
+            if available {
+                assert_eq!(store.meta(TOKEN_CLEANUP_KEY).unwrap().as_deref(), Some(""));
+                assert!(
+                    !std::fs::read(&path)
+                        .unwrap()
+                        .windows(b"old-refresh".len())
+                        .any(|bytes| bytes == b"old-refresh")
+                );
+            }
             let loaded_again = load_with_credentials(
                 &store,
-                |_| panic!("use memory"),
-                |_, _| panic!("use memory"),
+                |_| panic!("cached"),
+                |_, _| panic!("cached until restart"),
             );
             assert_eq!(loaded_again, loaded);
-            assert!(!loaded_again.to_json().contains("old-refresh"));
-            let restarted = Store::open_in_memory().unwrap();
-            restarted
-                .set_meta(CALENDAR_ACCOUNTS_KEY, &metadata)
-                .unwrap();
+            drop(store);
+            let restarted = Store::open(&path).unwrap();
             let restored = load_with_credentials(
                 &restarted,
-                |id| {
-                    assert_eq!(id, "legacy");
-                    if available {
-                        Ok("old-refresh".to_owned())
-                    } else {
-                        Err(())
-                    }
+                |_| Ok(Some("old-refresh".to_owned())),
+                |_, token| {
+                    assert!(!available);
+                    assert_eq!(token, "old-refresh");
+                    Ok(())
                 },
-                |_, _| panic!("already migrated"),
             );
-            assert!(restored.google_accounts[0].tokens.access_token.is_empty());
-            assert_eq!(restored.google_accounts[0].tokens.expires_at, 0);
             assert_eq!(
                 restored.google_accounts[0].tokens.refresh_token,
-                if available { "old-refresh" } else { "" }
+                "old-refresh"
             );
+            assert!(
+                !restarted
+                    .meta(CALENDAR_ACCOUNTS_KEY)
+                    .unwrap()
+                    .unwrap()
+                    .contains("tokens")
+            );
+            assert!(!restored.to_json().contains("old-refresh"));
         }
+    }
+
+    #[test]
+    fn a_busy_migration_checkpoint_is_retained_and_retried() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let store = Store::open(&path).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .busy_timeout(std::time::Duration::ZERO)
+            .unwrap();
+        store
+            .set_meta(CALENDAR_ACCOUNTS_KEY, LEGACY_ACCOUNTS)
+            .unwrap();
+        let reader = rusqlite::Connection::open(&path).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT value FROM meta;")
+            .unwrap();
+        load_with_credentials(&store, |_| panic!("legacy"), |_, _| Ok(()));
+        assert_eq!(
+            store.meta(TOKEN_CLEANUP_KEY).unwrap().as_deref(),
+            Some("checkpoint")
+        );
+        assert!(finish_token_cleanup(&store).is_err());
+        reader.execute_batch("ROLLBACK;").unwrap();
+        finish_token_cleanup(&store).unwrap();
+        assert_eq!(store.meta(TOKEN_CLEANUP_KEY).unwrap().as_deref(), Some(""));
+    }
+
+    #[test]
+    fn failed_reads_remain_retryable_even_after_saving_a_setting() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(
+                CALENDAR_ACCOUNTS_KEY,
+                r#"{"google_accounts":[{"id":"g1"}]}"#,
+            )
+            .unwrap();
+        let mut accounts = load_with_credentials(
+            &store,
+            |_| {
+                assert!(store.google_tokens.try_lock().is_ok());
+                Err(())
+            },
+            |_, _| panic!("no token to save"),
+        );
+        assert!(store.google_tokens.lock().unwrap().is_empty());
+        accounts.outlook_selected = false;
+        save_with_credentials(
+            &store,
+            &accounts,
+            |_, _| panic!("unchanged"),
+            |_| panic!("nothing removed"),
+        )
+        .unwrap();
+        assert!(store.google_tokens.lock().unwrap().is_empty());
+        let loaded = load_with_credentials(
+            &store,
+            |_| Ok(Some("recovered".to_owned())),
+            |_, _| panic!("already saved"),
+        );
+        assert_eq!(loaded.google_accounts[0].tokens.refresh_token, "recovered");
+        assert!(!loaded.outlook_selected);
+    }
+
+    #[test]
+    fn an_unpersisted_token_does_not_block_settings_or_disconnect() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(CALENDAR_ACCOUNTS_KEY, LEGACY_ACCOUNTS)
+            .unwrap();
+        let mut accounts = load_with_credentials(&store, |_| panic!("legacy"), |_, _| Err(()));
+        accounts.outlook_selected = false;
+        save_with_credentials(
+            &store,
+            &accounts,
+            |_, _| panic!("unchanged token"),
+            |_| panic!("nothing removed"),
+        )
+        .unwrap();
+        assert!(
+            !load_with_credentials(&store, |_| panic!("cached"), |_, _| panic!("cached"))
+                .outlook_selected
+        );
+        assert!(
+            store
+                .meta(CALENDAR_ACCOUNTS_KEY)
+                .unwrap()
+                .unwrap()
+                .contains("old-refresh")
+        );
+        accounts.disconnect_google("legacy");
+        save_with_credentials(
+            &store,
+            &accounts,
+            |_, _| panic!("nothing to save"),
+            |_| panic!("unpersisted token must not be deleted"),
+        )
+        .unwrap();
+        assert!(!load_calendar_accounts(&store).has_google());
+        assert!(
+            !store
+                .meta(CALENDAR_ACCOUNTS_KEY)
+                .unwrap()
+                .unwrap()
+                .contains("old-refresh")
+        );
+    }
+
+    #[test]
+    fn new_or_changed_tokens_require_keyring_storage_but_delete_is_best_effort() {
+        let store = Store::open_in_memory().unwrap();
+        let mut accounts = CalendarAccounts::from_json(LEGACY_ACCOUNTS).unwrap();
+        assert!(
+            save_with_credentials(
+                &store,
+                &accounts,
+                |_, _| Err(()),
+                |_| panic!("nothing removed")
+            )
+            .is_err()
+        );
+        assert!(store.meta(CALENDAR_ACCOUNTS_KEY).unwrap().is_none());
+        assert!(store.google_tokens.lock().unwrap().is_empty());
+        save_with_credentials(
+            &store,
+            &accounts,
+            |_, _| {
+                assert!(store.google_tokens.try_lock().is_ok());
+                Ok(())
+            },
+            |_| panic!("nothing removed"),
+        )
+        .unwrap();
+        let original = store.meta(CALENDAR_ACCOUNTS_KEY).unwrap();
+        accounts.google_accounts[0].tokens.refresh_token = "rotated".into();
+        assert!(
+            save_with_credentials(
+                &store,
+                &accounts,
+                |_, _| Err(()),
+                |_| panic!("nothing removed")
+            )
+            .is_err()
+        );
+        assert_eq!(store.meta(CALENDAR_ACCOUNTS_KEY).unwrap(), original);
+        assert_eq!(
+            load_calendar_accounts(&store).google_accounts[0]
+                .tokens
+                .refresh_token,
+            "old-refresh"
+        );
+        accounts.disconnect_google("legacy");
+        let deleted = std::cell::Cell::new(false);
+        save_with_credentials(
+            &store,
+            &accounts,
+            |_, _| panic!("nothing to save"),
+            |id| {
+                assert!(store.google_tokens.try_lock().is_ok());
+                assert_eq!(id, "legacy");
+                deleted.set(true);
+                Err(())
+            },
+        )
+        .unwrap();
+        assert!(deleted.get());
+        assert!(!load_calendar_accounts(&store).has_google());
     }
 
     #[test]
@@ -660,7 +1048,8 @@ mod tests {
             tokens: GoogleTokenSet::default(),
         });
         save_calendar_accounts(&store, &stored).unwrap();
-        let mut fetched = load_calendar_accounts(&store);
+        let mut fetched =
+            load_with_credentials(&store, |_| Ok(None), |_, _| panic!("no token to save"));
         fetched.google_accounts[0].tokens.access_token = "fresh".into();
         stored.google_accounts[0].calendars[0].selected = false;
         stored.outlook_selected = false;

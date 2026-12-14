@@ -73,13 +73,20 @@ fn verify_with(key: &[u8], bytes: &[u8], signature: &str) -> Result<(), String> 
 
 /// Checks a staged update against its signature. Builds without a key cannot install updates.
 pub fn verify_file(file: &Path) -> Result<(), String> {
-    if !required() {
-        return Err("this build has no release verification key; use the release page".to_owned());
-    }
+    let keys = PUBLIC_KEYS.get().ok_or_else(|| {
+        "this build has no release verification key; use the release page".to_owned()
+    })?;
+    verify_file_with_keys(file, keys)
+}
+
+pub(crate) fn verify_file_with_keys(
+    file: &Path,
+    keys: &[[u8; PUBLIC_KEY_BYTES]],
+) -> Result<(), String> {
     let signature = std::fs::read_to_string(signature_path(file))
         .map_err(|_| "staged update has no signature".to_owned())?;
     let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
-    verify(&bytes, &signature)
+    verify_with_any(keys, &bytes, &signature)
 }
 
 #[cfg(test)]
