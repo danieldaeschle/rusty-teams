@@ -28,6 +28,43 @@ pub enum CardTask {
 pub type CardAnswer = Result<(CardActionOutcome, Option<(ChatApp, String)>), String>;
 
 impl AppState {
+    pub fn card_source_name(&self, scope: &CardScope) -> Option<String> {
+        let record = self
+            .store
+            .messages_by_id(&scope.conversation_id, &[scope.message_id.clone()])
+            .ok()?
+            .remove(&scope.message_id)?;
+        if record
+            .sender_application_id
+            .as_deref()
+            .is_some_and(|sender| {
+                self.bot_apps
+                    .get(&scope.conversation_id)
+                    .is_some_and(|apps| {
+                        apps.iter().any(|app| {
+                            app.has_bot(sender) || app.app_id.eq_ignore_ascii_case(sender)
+                        })
+                    })
+            })
+        {
+            return None;
+        }
+        let cards = teams_core::attachments(&record);
+        let id = cards
+            .iter()
+            .filter(|card| card.is_card())
+            .nth(scope.card_index)?
+            .teams_app_id
+            .as_deref()?;
+        Some(
+            self.bot_apps
+                .get(&scope.conversation_id)
+                .and_then(|apps| apps.iter().find(|app| app.app_id.eq_ignore_ascii_case(id)))
+                .map(|app| app.name.clone())
+                .unwrap_or_else(|| "Unknown app".to_owned()),
+        )
+    }
+
     pub fn run_card_action(
         &mut self,
         scope: CardScope,
@@ -37,6 +74,12 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.cards.is_busy(&action_key) {
+            return;
+        }
+        if self.card_source_name(&scope).is_some()
+            && !self.bot_apps.contains_key(&scope.conversation_id)
+        {
+            self.note_card(&scope, "App identity is not available".to_owned(), cx);
             return;
         }
         let Some(task) = self.card_task(&scope, action, &inputs, cx) else {
@@ -182,6 +225,9 @@ impl AppState {
                         .as_ref()
                         .is_some_and(|(app, _)| app.allows_task_url(url))
                     {
+                        crate::diagnostics::record(
+                            "task dialog: refused an unknown app or URL outside its domains",
+                        );
                         return UrlDialogNext::Close;
                     }
                     return UrlDialogNext::Navigate {
@@ -308,25 +354,18 @@ impl AppState {
                 cx.notify();
             }
             TaskDialogKind::Url { url, fallback_url } => {
-                let allowed = match &app {
-                    Some((app, _)) => app.allows_task_url(&url),
-                    None => false,
+                let Some((app, bot_id)) = app else {
+                    app_base::diagnostics::record("task dialog: refused an unknown app");
+                    return;
                 };
-                if !allowed {
+                if !app.allows_task_url(&url) {
                     app_base::diagnostics::record(
                         "task dialog: refused a url outside the app's domains",
                     );
                     return;
                 }
-                let (app_id, bot_id, web_application_resource, valid_domains) = match app {
-                    Some((app, bot_id)) => (
-                        app.app_id,
-                        bot_id,
-                        app.web_application_resource,
-                        app.valid_domains,
-                    ),
-                    None => (String::new(), String::new(), None, Vec::new()),
-                };
+                let (app_id, web_application_resource, valid_domains) =
+                    (app.app_id, app.web_application_resource, app.valid_domains);
                 open_url_dialog(
                     UrlDialog {
                         title,

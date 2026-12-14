@@ -55,9 +55,7 @@ libpulse-simple-binding = "2.29.0"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.21", default-features = false }
-
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies.libc]
-version = "0.2"
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 rodio = { version = "0.22", default-features = false, features = ["playback", "mp3"] }

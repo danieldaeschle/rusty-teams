@@ -76,6 +76,7 @@ pub(super) struct CardContext<'a> {
     initial_visibility: Rc<HashMap<String, bool>>,
     inputs: Vec<CardInput>,
     width_class: WidthClass,
+    source_name: Option<String>,
 }
 
 impl<'a> CardContext<'a> {
@@ -88,6 +89,7 @@ impl<'a> CardContext<'a> {
             initial_visibility: Rc::new(card.element_visibility()),
             inputs: card.own_inputs(),
             width_class: WidthClass::from_pixels(card_width(card)),
+            source_name: cx.global::<AppHandle>().0.read(cx).card_source_name(scope),
         }
     }
 
@@ -102,6 +104,7 @@ impl<'a> CardContext<'a> {
             initial_visibility: self.initial_visibility.clone(),
             inputs,
             width_class: self.width_class,
+            source_name: self.source_name.clone(),
         }
     }
 
@@ -143,6 +146,7 @@ pub fn ensure_cards_inputs(
         return;
     }
     app.update(cx, |state, cx| {
+        state.request_chat_apps(conversation_id, cx);
         for (index, card) in cards.iter().enumerate() {
             let scope = CardScope::message(conversation_id, message_id, index);
             state.ensure_card_inputs(&scope, card, window, cx);
@@ -198,7 +202,15 @@ pub fn card_view(card: &AdaptiveCard, scope: &CardScope, cx: &App) -> AnyElement
                 })
         })
         .when_some(card.layout.background_image.clone(), |root, url| {
-            root.child(background_layer(&url, CARD_RADIUS))
+            root.child(background_layer(&url, CARD_RADIUS, cx))
+        })
+        .when_some(context.source_name.clone(), |root, source| {
+            root.child(
+                div()
+                    .text_size(px(NOTE_TEXT_SIZE))
+                    .text_color(theme::text_muted())
+                    .child(format!("Via {source}")),
+            )
         })
         .child(aligned_body(&card.items, &id, &context, &card.layout, true))
         .when(visible_actions, |card_element| {
@@ -226,14 +238,18 @@ fn card_width(card: &AdaptiveCard) -> f32 {
     }
 }
 
-fn background_layer(url: &str, radius: f32) -> AnyElement {
+fn background_layer(url: &str, radius: f32, cx: &App) -> AnyElement {
+    let state = cx.global::<AppHandle>().0.read(cx);
+    let Some(entry) = state.directory.image(url) else {
+        return div().into_any_element();
+    };
     div()
         .absolute()
         .inset_0()
         .rounded(px(radius))
         .overflow_hidden()
         .child(
-            img(bounded(url.to_owned()))
+            img(bounded(entry.path.clone()))
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .with_loading(|| div().into_any_element())
@@ -381,9 +397,13 @@ fn element_view(
         CardElement::CompoundButton(button) => compound_button_view(button, id, context),
         CardElement::Carousel(carousel) => carousel_view(carousel, id, context),
         CardElement::Actions(actions) => actions_view(actions, id, context).into_any_element(),
-        CardElement::Input(input) => {
-            input_view(input, context.scope, context.state, &context.inputs)
-        }
+        CardElement::Input(input) => input_view(
+            input,
+            context.scope,
+            context.state,
+            &context.inputs,
+            context.cx,
+        ),
         CardElement::Rating(display) => rating_display_view(display),
         CardElement::Chart(chart) => chart_view(chart),
     }
@@ -429,7 +449,7 @@ pub(super) fn container_view(
         })
         .when_some(tint, |container, tint| container.bg(tint))
         .when_some(layout.background_image.clone(), |container, url| {
-            container.child(background_layer(&url, CONTAINER_RADIUS))
+            container.child(background_layer(&url, CONTAINER_RADIUS, context.cx))
         })
         .child(aligned_body(items, id, context, layout, false))
 }
@@ -706,7 +726,18 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     let cached = state.directory.image(&image.url).cloned();
     let (source, natural, height) = match cached {
         Some(entry) => (bounded(entry.path), entry.size, height),
-        None => return pending(width),
+        None => {
+            if state.directory.image_failed(&image.url) || !state.loads_public_images() {
+                return image_frame(width, Some(height.unwrap_or(IMAGE_PENDING_HEIGHT)), false)
+                    .child(
+                        div()
+                            .text_color(theme::text_muted())
+                            .child("Image unavailable"),
+                    )
+                    .into_any_element();
+            }
+            return pending(width);
+        }
     };
     let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
@@ -948,7 +979,13 @@ fn action_button(
         action,
         &phase,
         context.state.open_card(actions_id) == Some(index),
+        context.cx,
     );
+    let source = context.source_name.clone();
+    let label = h_flex()
+        .gap(px(ACTION_ICON_GAP))
+        .child(label)
+        .when_some(source, |row, source| row.child(format!("({source})")));
     let border = match phase {
         Some(ActionPhase::Failed(_)) => theme::red(),
         _ => theme::border_strong(),
@@ -1060,7 +1097,12 @@ fn failure_reason(phase: &Option<ActionPhase>) -> Option<String> {
     }
 }
 
-fn action_label(action: &CardAction, phase: &Option<ActionPhase>, open: bool) -> AnyElement {
+fn action_label(
+    action: &CardAction,
+    phase: &Option<ActionPhase>,
+    open: bool,
+    cx: &App,
+) -> AnyElement {
     match phase {
         Some(ActionPhase::Busy) => format!("{}...", action.title).into_any_element(),
         Some(ActionPhase::Done) => h_flex()
@@ -1069,13 +1111,13 @@ fn action_label(action: &CardAction, phase: &Option<ActionPhase>, open: bool) ->
             .child(symbol("done", ACTION_CHECK_SIZE, theme::green()))
             .child(action.title.clone())
             .into_any_element(),
-        _ if open => titled(action, format!("{} ^", action.title)),
-        _ => titled(action, action.title.clone()),
+        _ if open => titled(action, format!("{} ^", action.title), cx),
+        _ => titled(action, action.title.clone(), cx),
     }
 }
 
-fn titled(action: &CardAction, text: String) -> AnyElement {
-    match action.icon.as_ref().map(action_icon_view) {
+fn titled(action: &CardAction, text: String, cx: &App) -> AnyElement {
+    match action.icon.as_ref().map(|icon| action_icon_view(icon, cx)) {
         Some(icon) => h_flex()
             .gap(px(ACTION_ICON_GAP))
             .items_center()

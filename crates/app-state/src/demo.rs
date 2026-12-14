@@ -1162,6 +1162,8 @@ pub fn seed_directory(state: &mut AppState) {
         if std::fs::write(&path, png).is_ok() {
             state.directory.set_image(STAGING_IMAGE_KEY, &path);
             state.directory.set_image(LINK_IMAGE_KEY, &path);
+            state.directory.set_image(CARD_PERSON_URL, &path);
+            state.directory.set_image(CARD_PAGE_URL, &path);
         }
         if let Some((clip, poster)) = demo_clip::write(&directory_path) {
             state.directory.set_image(DEMO_CLIP_URL, &clip);

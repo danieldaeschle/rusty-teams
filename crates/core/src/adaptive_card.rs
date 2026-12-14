@@ -604,6 +604,7 @@ impl AdaptiveCard {
     /// The URL of every image the card can show, nested containers and cards behind a show-card button included.
     pub fn image_urls(&self) -> Vec<&str> {
         let mut urls = Vec::new();
+        urls.extend(self.layout.background_image.as_deref());
         collect_image_urls(&self.items, &self.actions, &mut urls);
         urls
     }
@@ -619,6 +620,22 @@ fn collect_image_urls<'card>(
             CardElement::Image(image) => urls.push(&image.url),
             CardElement::ImageSet(images) => urls.extend(images.iter().map(|image| &*image.url)),
             CardElement::Actions(set) => collect_image_urls(&[], set, urls),
+            CardElement::Container { layout, .. } => {
+                urls.extend(layout.background_image.as_deref());
+            }
+            CardElement::Columns { columns, layout } => {
+                urls.extend(layout.background_image.as_deref());
+                for column in columns {
+                    urls.extend(column.layout.background_image.as_deref());
+                }
+            }
+            CardElement::Input(input) => {
+                if let crate::card_inputs::CardInputKind::Text(text) = &input.kind {
+                    if let Some(inline) = &text.inline_action {
+                        urls.extend(inline.icon_url.as_deref());
+                    }
+                }
+            }
             CardElement::Media(media) => {
                 if let Some(poster) = &media.poster_url {
                     urls.push(poster);
@@ -631,8 +648,11 @@ fn collect_image_urls<'card>(
         }
     }
     for action in actions {
+        if let Some(CardActionIcon::Url(url)) = &action.icon {
+            urls.push(url);
+        }
         if let CardActionKind::ShowCard(card) = &action.kind {
-            collect_image_urls(&card.items, &card.actions, urls);
+            urls.extend(card.image_urls());
         }
     }
 }

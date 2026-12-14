@@ -96,6 +96,19 @@ impl<R: Remote> SyncEngine<R> {
         action: &ExecuteAction,
         trigger: ExecuteTrigger,
     ) -> Result<CardActionOutcome> {
+        if trigger == ExecuteTrigger::Automatic {
+            let (app, _) = self.card_app(conversation_id, message_id).await?;
+            let sender = self
+                .store
+                .messages_by_id(conversation_id, &[message_id.to_owned()])?
+                .remove(message_id)
+                .and_then(|record| record.sender_application_id);
+            if !sender.is_some_and(|id| app.has_bot(&id) || app.app_id.eq_ignore_ascii_case(&id)) {
+                return Err(Error::Unsupported(
+                    "automatic refresh from an unverified app",
+                ));
+            }
+        }
         let payload = action.payload_for(trigger);
         self.invoke_card(
             conversation_id,
@@ -195,7 +208,7 @@ impl<R: Remote> SyncEngine<R> {
         let apps = self.chat_apps(conversation_id).await?;
         let matched = sender_application_id.and_then(|sender| {
             apps.iter()
-                .find(|app| app.has_bot(sender) || app.app_id == sender)
+                .find(|app| app.has_bot(sender) || app.app_id.eq_ignore_ascii_case(sender))
         });
         // A message extension posts as the user, but retains its app identity on the card.
         let app = matched
@@ -205,10 +218,10 @@ impl<R: Remote> SyncEngine<R> {
                     .filter(|card| card.is_card())
                     .filter_map(|card| card.teams_app_id.as_deref());
                 let id = ids.next()?;
-                if ids.any(|other| other != id) {
+                if ids.any(|other| !other.eq_ignore_ascii_case(id)) {
                     return None;
                 }
-                apps.iter().find(|app| app.app_id == id)
+                apps.iter().find(|app| app.app_id.eq_ignore_ascii_case(id))
             })
             .ok_or(Error::Unsupported("a card from an unknown app"))?;
         let bot_id = sender_application_id

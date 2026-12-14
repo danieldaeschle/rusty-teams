@@ -586,6 +586,38 @@ fn image_sizes_read_pixels_legacy_pixel_fields_and_skip_auto_heights() {
 }
 
 #[test]
+fn image_urls_include_backgrounds_and_action_icons() {
+    let card = parse(json!({
+        "backgroundImage": "https://img.example/root.png",
+        "body": [
+            {"type": "Container", "backgroundImage": "https://img.example/container.png", "items": [
+                {"type": "TextBlock", "text": "Container"}
+            ]},
+            {"type": "ColumnSet", "backgroundImage": "https://img.example/columns.png", "columns": [
+                {"type": "Column", "backgroundImage": "https://img.example/column.png", "items": [
+                    {"type": "TextBlock", "text": "Column"}
+                ]}
+            ]},
+            {"type": "Input.Text", "id": "text", "inlineAction": {
+                "type": "Action.Submit", "title": "Go", "iconUrl": "https://img.example/inline.png"
+            }}
+        ],
+        "actions": [{"type": "Action.Submit", "title": "Go", "iconUrl": "https://img.example/action.png"}]
+    }));
+    assert_eq!(
+        card.image_urls(),
+        [
+            "https://img.example/root.png",
+            "https://img.example/container.png",
+            "https://img.example/columns.png",
+            "https://img.example/column.png",
+            "https://img.example/inline.png",
+            "https://img.example/action.png",
+        ]
+    );
+}
+
+#[test]
 fn image_urls_cover_sets_columns_containers_tables_carousels_and_show_cards() {
     let card = parse(json!({
         "body": [

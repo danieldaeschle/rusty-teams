@@ -298,6 +298,7 @@ async fn worker(
     let mut by_dbus: HashMap<u32, String> = HashMap::new();
     let mut history = History::default();
     let supports_inline_reply = caps.iter().any(|cap| cap == "inline-reply");
+    let supports_body_markup = caps.iter().any(|cap| cap == "body-markup");
 
     let mut action_stream = match receive_signal(&connection, "ActionInvoked").await {
         Ok(stream) => stream,
@@ -376,6 +377,7 @@ async fn worker(
                         close,
                         withdraw,
                         supports_inline_reply,
+                        supports_body_markup,
                     )
                     .await;
                 }
@@ -397,6 +399,7 @@ async fn apply_sync(
     close: Vec<String>,
     withdraw: Vec<String>,
     supports_inline_reply: bool,
+    supports_body_markup: bool,
 ) {
     let Tables {
         by_replace,
@@ -452,7 +455,15 @@ async fn apply_sync(
             .then(|| history.get(&note.replace_key))
             .flatten();
         let replaces = live.or(kept).unwrap_or(0);
-        match notify(connection, &note, replaces, supports_inline_reply).await {
+        match notify(
+            connection,
+            &note,
+            replaces,
+            supports_inline_reply,
+            supports_body_markup,
+        )
+        .await
+        {
             Ok(dbus_id) => {
                 if kept.is_some() {
                     history.take(&note.replace_key);
@@ -504,6 +515,7 @@ async fn notify(
     note: &BusNotification,
     replaces_id: u32,
     supports_inline_reply: bool,
+    supports_body_markup: bool,
 ) -> Result<u32, String> {
     let mut actions: Vec<String> = Vec::new();
     actions.push("default".into());
@@ -549,8 +561,8 @@ async fn notify(
                 &*crate::app_name(),
                 replaces_id,
                 "",
-                escape_markup(&note.summary),
-                escape_markup(&note.body),
+                note.summary.as_str(),
+                notification_body(&note.body, supports_body_markup),
                 action_refs,
                 hints,
                 note.timeout_ms,
@@ -564,6 +576,14 @@ async fn notify(
         .map_err(|error| error.to_string())
 }
 
+fn notification_body(text: &str, supports_markup: bool) -> std::borrow::Cow<'_, str> {
+    if supports_markup {
+        escape_markup(text).into()
+    } else {
+        text.into()
+    }
+}
+
 fn escape_markup(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -574,6 +594,14 @@ fn escape_markup(text: &str) -> String {
 mod markup_tests {
     #[test]
     fn notification_text_cannot_inject_links() {
+        assert_eq!(
+            super::notification_body("A&B <plain>", false),
+            "A&B <plain>"
+        );
+        assert_eq!(
+            super::notification_body("A&B <plain>", true),
+            "A&amp;B &lt;plain&gt;"
+        );
         assert_eq!(
             super::escape_markup("<a href=\"x\">A&B</a>"),
             "&lt;a href=\"x\"&gt;A&amp;B&lt;/a&gt;"

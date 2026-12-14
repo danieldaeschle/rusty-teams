@@ -442,6 +442,12 @@ impl PartFile {
     }
 }
 
+pub fn mark_download(path: &Path, source_url: Option<&str>) {
+    if let Err(error) = mark_internet(path, source_url) {
+        crate::diagnostics::record(format!("download: could not mark internet origin: {error}"));
+    }
+}
+
 // Mark before publication; metadata follows the rename. Filesystems without security
 // metadata support still allow saving, with the marking failure recorded in diagnostics.
 fn mark_internet(path: &Path, source_url: Option<&str>) -> std::io::Result<()> {
@@ -452,7 +458,13 @@ fn mark_internet(path: &Path, source_url: Option<&str>) -> std::io::Result<()> {
         let mut zone = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
         if let Some(url) = source_url {
             zone.push_str("HostUrl=");
-            zone.extend(url.chars().filter(|c| !c.is_control()));
+            zone.extend(
+                url.split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .filter(|c| !c.is_control()),
+            );
             zone.push_str("\r\n");
         }
         std::fs::write(Path::new(&ads), zone)?;
@@ -515,7 +527,7 @@ mod tests {
         let mut part = PartFile::create_at(&directory.path().join("download.txt")).unwrap();
         part.write(b"download").unwrap();
         let path = part
-            .finish_from(Some("https://files.example/download"))
+            .finish_from(Some("https://files.example/download?secret=token#fragment"))
             .unwrap();
         #[cfg(windows)]
         {
@@ -524,6 +536,8 @@ mod tests {
             let zone = std::fs::read_to_string(Path::new(&ads)).unwrap();
             assert!(zone.contains("ZoneId=3\r\n"));
             assert!(zone.contains("HostUrl=https://files.example/download\r\n"));
+            assert!(!zone.contains("secret"));
+            assert!(!zone.contains("fragment"));
         }
         #[cfg(target_os = "macos")]
         {

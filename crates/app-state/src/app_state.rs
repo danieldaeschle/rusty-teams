@@ -974,7 +974,7 @@ impl AppState {
                             log::warn!("image from {host} not loaded: {failure}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
-                                // A failed public picture now loads in the view in another box: measure again.
+                                // Redraw the failed-image placeholder.
                                 cx.emit(AppEvent::Images(vec![image.url.clone()]));
                                 state.changed(cx);
                             })

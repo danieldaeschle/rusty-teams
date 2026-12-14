@@ -195,7 +195,7 @@ impl Directory {
         );
     }
 
-    fn image_in_cooldown(&self, key: &str) -> bool {
+    pub fn image_in_cooldown(&self, key: &str) -> bool {
         self.images_failed
             .get(key)
             .is_some_and(|failed| failed.elapsed() < IMAGE_RETRY_AFTER)
@@ -1181,10 +1181,12 @@ mod tests {
         let mut directory = Directory::default();
         assert_eq!(directory.images_to_request(["a".to_owned()]), vec!["a"]);
         directory.mark_image_failed("a");
+        assert!(directory.image_in_cooldown("a"));
         assert!(directory.images_to_request(["a".to_owned()]).is_empty());
         directory
             .images_failed
             .insert("a".to_owned(), Instant::now() - IMAGE_RETRY_AFTER);
+        assert!(!directory.image_in_cooldown("a"));
         assert_eq!(directory.images_to_request(["a".to_owned()]), vec!["a"]);
     }
 
