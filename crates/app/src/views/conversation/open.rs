@@ -171,6 +171,11 @@ impl ConversationView {
         })
         .detach();
     }
+    /// `start_fetch` has a source to fetch from.
+    fn fetch_follows(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        state.engine.is_some() || state.mode.demo_sync.is_some()
+    }
     pub(super) fn is_opening(&self) -> bool {
         self.current.as_ref().is_some_and(|current| current.opening)
     }
@@ -842,7 +847,9 @@ impl ConversationView {
                     detached.newer_cursor.is_some(),
                 )
             }),
-            syncing_messages: current.sync.messages,
+            // An opening conversation fetches as soon as these rows land (`finish_open`), so an
+            // empty cache builds the placeholders now instead of an empty timeline in between.
+            syncing_messages: current.sync.messages || current.opening && self.fetch_follows(cx),
             can_load_older: self.app.read(cx).engine.is_some(),
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),

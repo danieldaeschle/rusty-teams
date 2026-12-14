@@ -2097,7 +2097,12 @@ impl Render for ConversationView {
             );
         }
         let recap_active = self.recap_active();
-        let empty_channel = in_feed && self.rows.borrow().is_empty() && !self.is_opening();
+        // Rows still building or a fetch in flight: placeholders follow, not the empty state.
+        let loading = self
+            .current
+            .as_ref()
+            .is_some_and(|current| current.opening || current.sync.messages);
+        let empty_channel = in_feed && self.rows.borrow().is_empty() && !loading;
         let new_post = self.render_new_post(window, cx);
         let (top_new_post, bottom_new_post) = if newest_on_top {
             (new_post, None)
@@ -3208,6 +3213,7 @@ mod tests {
             .unwrap();
             (view, app)
         });
+        cx.run_until_parked();
 
         // Default: newest activity first, loader at the bottom.
         let (first_key_newest, last_post_key_newest) = cx.update(|cx| {
