@@ -816,6 +816,14 @@ mod tests {
         let marked = load_calendar_accounts(&store);
         assert!(marked.outlook_calendars[1].no_access);
         assert!(marked.outlook_calendars[1].selected, "the check box stays");
+        // A new list keeps the mark until the calendar loads again.
+        let relisted = merge_outlook_calendars(
+            &store,
+            None,
+            Some(vec![OutlookCalendarInfo::new("g", "Team vacation", true)]),
+        )
+        .unwrap();
+        assert!(relisted.outlook_calendars[1].no_access);
     }
 
     #[test]

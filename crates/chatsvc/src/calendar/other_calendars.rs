@@ -35,9 +35,16 @@ pub fn missing_permission(error: &Error) -> bool {
         Error::Session(session::Error::LoginRequired(reason)) => reason.contains("not granted"),
         Error::Session(session::Error::NoFreshToken { detail, .. }) => {
             let detail = detail.to_ascii_lowercase();
-            ["consent", "invalid_scope", "aadsts65001", "aadsts70011"]
-                .iter()
-                .any(|mark| detail.contains(mark))
+            // "not granted" comes here too when the tab was reloading while the token was asked.
+            [
+                "consent",
+                "invalid_scope",
+                "aadsts65001",
+                "aadsts70011",
+                "not granted",
+            ]
+            .iter()
+            .any(|mark| detail.contains(mark))
         }
         _ => false,
     }
@@ -491,6 +498,9 @@ mod tests {
             " (AADSTS65001: The user or administrator has not consented)"
         )));
         assert!(!missing_permission(&token(" [teams: waiting for the tab]")));
+        assert!(missing_permission(&token(
+            " (token refresh failed in teams: the app is not granted https://graph.microsoft.com/Group.Read.All)"
+        )));
         let login = |reason: &str| Error::Session(session::Error::LoginRequired(reason.into()));
         assert!(missing_permission(&login(
             "the Teams web app is not granted https://graph.microsoft.com/Group.Read.All"

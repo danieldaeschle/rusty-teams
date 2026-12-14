@@ -66,22 +66,24 @@ fn remember_view(key: ViewKey, events: &[CalendarEvent]) {
     }
 }
 
-/// A list Graph refused for lack of consent is empty: the section hides without a banner.
-/// Any other failure keeps the calendars listed before (`None`).
-fn listed_or_hidden(
+/// The fresh list, or `None` to keep the calendars listed before, with their check boxes.
+/// The flag is true when the list counts as read: it came back, or Graph refused it for lack
+/// of permission. A refused list is not asked again on every load and shows no banner; a grant
+/// that comes back later finds the user's choices still there.
+fn listed_or_kept(
     listed: chatsvc::Result<Vec<OtherCalendar>>,
     what: &str,
     outlook_on: bool,
-) -> Option<Vec<OutlookCalendarInfo>> {
+) -> (Option<Vec<OutlookCalendarInfo>>, bool) {
     match listed {
-        Ok(listed) => Some(infos(listed, outlook_on)),
+        Ok(listed) => (Some(infos(listed, outlook_on)), true),
         Err(error) if missing_permission(&error) => {
-            crate::diagnostics::record(format!("calls: {what} hidden, no permission: {error}"));
-            Some(Vec::new())
+            crate::diagnostics::record(format!("calls: {what} kept, no permission: {error}"));
+            (None, true)
         }
         Err(error) => {
             crate::diagnostics::record(format!("calls: {what} not listed: {error}"));
-            None
+            (None, false)
         }
     }
 }
@@ -137,9 +139,11 @@ pub async fn fetch_other_outlook_events(
     if list_due(&account) {
         let (mailbox, groups) =
             tokio::join!(calendar.mailbox_calendars(), calendar.group_calendars());
-        let mailbox = listed_or_hidden(mailbox, "outlook calendars", accounts.outlook_selected);
-        let groups = listed_or_hidden(groups, "group calendars", accounts.outlook_selected);
-        if mailbox.is_some() || groups.is_some() {
+        let (mailbox, mailbox_read) =
+            listed_or_kept(mailbox, "outlook calendars", accounts.outlook_selected);
+        let (groups, groups_read) =
+            listed_or_kept(groups, "group calendars", accounts.outlook_selected);
+        if mailbox_read || groups_read {
             mark_listed(&account);
         }
         crate::diagnostics::record(list_summary(mailbox.as_deref(), groups.as_deref()));
@@ -248,6 +252,14 @@ mod tests {
         mark_listed("user-1");
         assert!(!list_due("user-1"));
         assert!(list_due("user-2"));
+    }
+
+    #[test]
+    fn the_key_is_the_signed_in_user_once_known() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(account_key(&store).starts_with("store-"));
+        store.set_meta("me_user_id", "user-1").unwrap();
+        assert_eq!(account_key(&store), "user-1");
     }
 
     #[test]
