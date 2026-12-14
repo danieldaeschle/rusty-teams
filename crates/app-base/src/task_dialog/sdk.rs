@@ -113,10 +113,21 @@ fn is_web_link(link: &str) -> bool {
 
 /// Teams SSO hands out a token only for the app's own `api://…` resource. Anything else,
 /// such as `https://graph.microsoft.com`, would give the app the user's first-party Teams token.
+/// The page matches cached tokens by prefix, so the resource also needs a path (`api://host/<id>`
+/// or `api://botid-<id>`): a bare `api://host` would collect other apps' tokens on that host.
 fn is_app_sso_resource(resource: &str) -> bool {
-    resource
-        .strip_prefix("api://")
-        .is_some_and(|rest| !rest.trim_matches('/').is_empty())
+    let Some(rest) = resource.strip_prefix("api://") else {
+        return false;
+    };
+    let Ok(url) = url::Url::parse(resource) else {
+        return false;
+    };
+    let canonical = url.as_str().trim_end_matches('/') == resource.trim_end_matches('/');
+    let has_id = rest.starts_with("botid-")
+        || url
+            .path_segments()
+            .is_some_and(|mut segments| segments.any(|segment| !segment.is_empty()));
+    canonical && url.host_str().is_some_and(|host| !host.is_empty()) && has_id
 }
 
 fn call(request: &Request, context: &HostContext) -> Handled {
@@ -395,6 +406,8 @@ mod tests {
             "https://ic3.teams.office.com",
             "00000003-0000-0000-c000-000000000000",
             "api://",
+            "api://contoso.com",
+            "api://x/app https://graph.microsoft.com",
         ] {
             let mut first_party = context();
             first_party.web_application_resource = Some(resource.into());

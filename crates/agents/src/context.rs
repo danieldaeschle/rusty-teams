@@ -36,10 +36,12 @@ fn render_thread(thread: &[ThreadMessage]) -> String {
 /// e.g. `</teams_</teams_content>content>` or `</TEAMS_CONTENT>`.
 fn untrusted(text: &str) -> String {
     let name = UNTRUSTED_OPEN.trim_matches(['<', '>']);
+    let underscore = name.find('_').expect("the tag name has an underscore");
     let mut out = text.to_owned();
     // ASCII lowercasing keeps byte offsets, so matches index `out` directly.
     for (at, _) in text.to_ascii_lowercase().match_indices(name) {
-        out.replace_range(at + 5..at + 6, " ");
+        let at = at + underscore;
+        out.replace_range(at..at + 1, " ");
     }
     out
 }

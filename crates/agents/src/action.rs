@@ -93,8 +93,8 @@ impl AgentAction {
                     LEGACY_BUILD_TEMPLATE,
                     BUILD_TEMPLATE,
                 );
+                // `working_dir` stays: resume runs in the action's folder, so moving it would orphan old sessions.
                 replace(&mut self.extra_args, LEGACY_BUILD_ARGS, BUILD_ARGS);
-                replace(&mut self.working_dir, LEGACY_WORKING_DIR, BUILD_WORKING_DIR);
             }
             _ => {}
         }
@@ -116,7 +116,6 @@ mod tests {
         answer.migrate_defaults();
         assert_eq!(answer, AgentAction::answer_this("claude"));
         let mut build = AgentAction {
-            working_dir: LEGACY_WORKING_DIR.to_string(),
             prompt_template: LEGACY_BUILD_TEMPLATE.to_string(),
             extra_args: LEGACY_BUILD_ARGS.to_string(),
             ..AgentAction::build_this("claude")

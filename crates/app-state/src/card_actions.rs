@@ -402,11 +402,7 @@ impl AppState {
         let matched = apps
             .iter()
             .find(|app| app.has_bot(application_id) || app.app_id == application_id);
-        let mut with_bots = apps.iter().filter(|app| !app.bot_ids.is_empty());
-        let app = match (matched, with_bots.next(), with_bots.next()) {
-            (Some(app), _, _) | (None, Some(app), None) => app,
-            _ => return None,
-        };
+        let app = matched?;
         Some(BotIdentity {
             name: app.name.clone(),
             icon_url: app.small_image_url.clone(),
