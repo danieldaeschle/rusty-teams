@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chatsvc::{CreatedEvent, GoogleEventDraft, NewEvent};
+use chatsvc::{CreatedEvent, GoogleEventDraft, NewEvent, ShowAs};
 use store::account::Account;
 use store::{CalendarAccounts, CalendarProvider, CalendarRef, Store};
 
@@ -124,7 +124,7 @@ async fn write_target(
                 .iter()
                 .map(|attendee| attendee.address.clone())
                 .collect();
-            let draft = crate::caldav_sync::draft_from_meeting(
+            let mut draft = crate::caldav_sync::draft_from_meeting(
                 &event.subject,
                 event.start,
                 event.end,
@@ -133,6 +133,7 @@ async fn write_target(
                 !outlook_invites,
                 event.repeat,
             );
+            draft.transparent = event.show_as == ShowAs::Free;
             crate::caldav_sync::insert_caldav_event(
                 accounts,
                 &target.account_id,

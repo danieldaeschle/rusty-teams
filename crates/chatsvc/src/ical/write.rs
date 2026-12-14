@@ -16,6 +16,8 @@ pub struct CalDavEventDraft {
     pub attendees: Vec<String>,
     pub repeat: Repeat,
     pub sequence: u32,
+    /// TRANSP:TRANSPARENT, the event shows the time as free.
+    pub transparent: bool,
 }
 
 /// Build a VCALENDAR 2.0 document containing one VEVENT (no METHOD).
@@ -54,6 +56,9 @@ pub fn build_vevent(draft: &CalDavEventDraft, stamp: DateTime<Utc>) -> String {
     }
     if let Some(location) = &draft.location {
         lines.push(format!("LOCATION:{}", escape(location)));
+    }
+    if draft.transparent {
+        lines.push("TRANSP:TRANSPARENT".to_owned());
     }
     if let Some(rrule) = rrule_for_repeat(draft.repeat, draft.start.naive_utc()) {
         let rule = rrule.trim_start_matches("RRULE:");
@@ -196,6 +201,7 @@ mod tests {
                 attendees: vec!["a@b.c".into()],
                 repeat: Repeat::Never,
                 sequence: 0,
+                transparent: false,
             },
             Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap(),
         );
@@ -203,6 +209,29 @@ mod tests {
         assert!(!ics.contains("METHOD:"));
         assert!(ics.contains("URL:https://teams.microsoft.com/l/meetup-join/x"));
         assert!(ics.contains("ATTENDEE:mailto:a@b.c"));
+        assert!(!ics.contains("TRANSP:"));
+    }
+
+    #[test]
+    fn a_free_event_is_written_transparent() {
+        let ics = build_vevent(
+            &CalDavEventDraft {
+                uid: "u2".into(),
+                summary: "Focus".into(),
+                start: Utc.with_ymd_and_hms(2026, 1, 1, 10, 0, 0).unwrap(),
+                end: Utc.with_ymd_and_hms(2026, 1, 1, 11, 0, 0).unwrap(),
+                all_day: false,
+                description: None,
+                location: None,
+                join_url: None,
+                attendees: Vec::new(),
+                repeat: Repeat::Never,
+                sequence: 0,
+                transparent: true,
+            },
+            Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap(),
+        );
+        assert!(ics.contains("TRANSP:TRANSPARENT\r\n"));
     }
 
     #[test]
