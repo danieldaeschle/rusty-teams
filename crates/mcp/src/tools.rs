@@ -3,13 +3,14 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::auth::Caller;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, ProgressNotificationParam, RequestMetaObject};
-use rmcp::service::Peer;
+use rmcp::service::{Peer, RequestContext};
 use rmcp::{RoleServer, ServerHandler, schemars, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -316,6 +317,15 @@ fn render(value: serde_json::Value) -> String {
 
 fn failure(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+fn caller(context: &RequestContext<RoleServer>) -> Result<Caller, String> {
+    context
+        .extensions
+        .get::<axum::http::request::Parts>()
+        .and_then(|parts| parts.extensions.get::<Caller>())
+        .cloned()
+        .ok_or_else(|| "missing authenticated caller".to_owned())
 }
 
 #[tool_router]
@@ -710,8 +720,13 @@ impl TeamsTools {
     )]
     async fn write_message(
         &self,
-        Parameters(params): Parameters<WriteMessageParams>,
+        Parameters(mut params): Parameters<WriteMessageParams>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
+        let caller = caller(&context)?;
+        if let Some(session_id) = caller.session_id() {
+            params.session_id = Some(session_id.to_owned());
+        }
         ensure_short(&[
             ("conversation_id", &params.conversation_id),
             (
@@ -764,7 +779,11 @@ impl TeamsTools {
         );
         let (reply_to_message_id, agent, session_id) =
             (params.reply_to_message_id, params.agent, params.session_id);
-        let direct = !self.hub.needs_review(&conversation_id, agent.as_deref());
+        let direct =
+            !self
+                .hub
+                .needs_review(&conversation_id, agent.as_deref(), caller.session_id());
+        let caller_session_id = caller.session_id().map(str::to_owned);
         let free_writing_ask =
             params
                 .ask_free_writing
@@ -801,6 +820,7 @@ impl TeamsTools {
             let images = decode_images(source.as_ref(), raw_images)?;
             let proposal = hub
                 .add_proposal(NewProposal {
+                    caller_session_id,
                     conversation_id,
                     text,
                     reply_to_message_id,
@@ -834,8 +854,13 @@ impl TeamsTools {
     )]
     async fn add_reaction(
         &self,
-        Parameters(params): Parameters<AddReactionParams>,
+        Parameters(mut params): Parameters<AddReactionParams>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
+        let caller = caller(&context)?;
+        if let Some(session_id) = caller.session_id() {
+            params.session_id = Some(session_id.to_owned());
+        }
         ensure_short(&[
             ("conversation_id", &params.conversation_id),
             ("message_id", &params.message_id),
@@ -893,9 +918,11 @@ impl TeamsTools {
                 "emoji is not a reaction Teams supports, use a single common emoji".to_owned(),
             );
         }
-        let direct = !self
-            .hub
-            .needs_review(&params.conversation_id, params.agent.as_deref());
+        let direct = !self.hub.needs_review(
+            &params.conversation_id,
+            params.agent.as_deref(),
+            caller.session_id(),
+        );
         let reaction = self
             .hub
             .add_reaction_proposal(NewReactionProposal {
@@ -961,10 +988,13 @@ impl TeamsTools {
     async fn schedule_wakeup(
         &self,
         Parameters(params): Parameters<ScheduleWakeupParams>,
+        context: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        ensure_short(&[("reason", &params.reason)])?;
+        ensure_short(&[("reason", &params.reason), ("prompt", &params.prompt)])?;
+        let caller = caller(&context)?;
         let wakeup = self.hub.schedule_wakeup(
             &params.session_id,
+            caller.session_id(),
             Duration::from_secs(params.delay_seconds),
             &params.prompt,
             &params.reason,

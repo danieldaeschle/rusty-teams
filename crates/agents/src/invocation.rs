@@ -8,7 +8,7 @@ const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
-const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
+const WSL_SCRIPT: &str = r#"case "$1" in "~"|"~/"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build/*) mkdir -p "$dir" || exit;; esac; cd "$dir" && shift && exec "$@""#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -113,6 +113,9 @@ fn write_mcp_config(
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&path).map_err(to_error)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
+        .map_err(to_error)?;
     std::io::Write::write_all(&mut file, mcp_config_json(endpoint).as_bytes()).map_err(to_error)?;
     Ok(path)
 }
@@ -139,10 +142,10 @@ fn wsl_prefix(environment: &Environment) -> Vec<String> {
     }
 }
 
-fn working_directory(profile: &AgentProfile, action: &AgentAction) -> String {
+fn working_directory(profile: &AgentProfile, directory: &str) -> String {
     match profile.environment {
-        Environment::Host => expand_home(&action.working_dir),
-        Environment::Wsl { .. } => action.working_dir.clone(),
+        Environment::Host => expand_home(directory),
+        Environment::Wsl { .. } => directory.to_owned(),
     }
 }
 
@@ -163,7 +166,30 @@ pub fn build_invocation(
     mcp: Option<&McpEndpoint>,
     mcp_config_directory: Option<&Path>,
 ) -> Result<RunPlan, InvocationError> {
-    let working_dir = working_directory(profile, action);
+    invocation(
+        profile,
+        action,
+        prompt,
+        session_id,
+        mcp,
+        mcp_config_directory,
+        &action.working_dir_for_session(session_id),
+    )
+}
+
+fn invocation(
+    profile: &AgentProfile,
+    action: &AgentAction,
+    prompt: &str,
+    session_id: &str,
+    mcp: Option<&McpEndpoint>,
+    mcp_config_directory: Option<&Path>,
+    directory: &str,
+) -> Result<RunPlan, InvocationError> {
+    if !is_plain_session_id(session_id) {
+        return Err(InvocationError::InvalidSessionId);
+    }
+    let working_dir = working_directory(profile, directory);
     let values = Values {
         session_id: session_id.to_string(),
         agent: profile.id.clone(),
@@ -337,13 +363,14 @@ fn resume_with_flag(
         command: profile.command.replace(SESSION_FLAG, flag),
         ..profile.clone()
     };
-    build_invocation(
+    invocation(
         &resuming_profile,
         action,
         prompt,
         session_id,
         mcp,
         mcp_config_directory,
+        &action.working_dir,
     )
 }
 
@@ -352,10 +379,13 @@ pub fn open_session_invocation(
     action: &AgentAction,
     session_id: &str,
 ) -> Result<Invocation, InvocationError> {
+    if !is_plain_session_id(session_id) {
+        return Err(InvocationError::InvalidSessionId);
+    }
     let values = Values {
         session_id: session_id.to_string(),
         agent: profile.id.clone(),
-        cwd: working_directory(profile, action),
+        cwd: working_directory(profile, &action.working_dir),
         ..Values::default()
     };
     let mut tokens = split_command(&profile.open_session_command)
@@ -364,9 +394,24 @@ pub fn open_session_invocation(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let program = tokens.next().ok_or(InvocationError::EmptyCommand)?;
+    let mut args: Vec<String> = tokens.collect();
+    if matches!(profile.environment, Environment::Wsl { .. }) {
+        // wsl.exe --cd does not expand "~/" in paths. Let the same shell
+        // wrapper used for headless runs expand it, without interpolating it.
+        if let Some(index) = args
+            .windows(4)
+            .position(|parts| parts[0] == WSL_PROGRAM && parts[1] == "--cd" && parts[3] == "-e")
+        {
+            let cwd = args[index + 2].clone();
+            let mut prefix = wsl_prefix(&profile.environment);
+            prefix.extend(["-e", "sh", "-lc", WSL_SCRIPT, "sh"].map(String::from));
+            prefix.push(cwd);
+            args.splice(index + 1..index + 4, prefix);
+        }
+    }
     Ok(Invocation {
         program,
-        args: tokens.collect(),
+        args,
         cwd: None,
         stdin: None,
     })
@@ -645,7 +690,8 @@ mod tests {
 
     #[test]
     fn open_session_renders_cwd_and_session() {
-        let action = AgentAction::build_this("claude");
+        let mut action = AgentAction::build_this("claude");
+        action.working_dir = action.working_dir_for_session("sid-4");
         let invocation =
             open_session_invocation(&AgentProfile::claude_wsl(), &action, "sid-4").unwrap();
         assert_eq!(invocation.program, "wt.exe");
@@ -653,14 +699,59 @@ mod tests {
             invocation.args,
             [
                 "wsl.exe",
-                "--cd",
-                "~/.rusty-teams/build",
                 "-e",
+                "sh",
+                "-lc",
+                WSL_SCRIPT,
+                "sh",
+                "~/.rusty-teams/build/sid-4",
                 "sh",
                 "-lc",
                 "exec claude --resume sid-4"
             ]
             .map(String::from)
+        );
+    }
+
+    #[test]
+    fn build_sessions_have_distinct_folders_and_resume_keeps_its_folder() {
+        let profile = AgentProfile::claude_host();
+        let action = AgentAction::build_this(&profile.id);
+        let first = build_invocation(&profile, &action, "", "first", None, None).unwrap();
+        let second = build_invocation(&profile, &action, "", "second", None, None).unwrap();
+        let action = AgentAction {
+            working_dir: action.working_dir_for_session("first"),
+            ..action
+        };
+        let resumed = resume_invocation(&profile, &action, "", "first", None, None).unwrap();
+        assert_ne!(first.run.cwd, second.run.cwd);
+        assert_eq!(first.run.cwd, resumed.run.cwd);
+        assert!(first.run.cwd.unwrap().ends_with(".rusty-teams/build/first"));
+        let legacy = AgentAction::build_this(&profile.id);
+        let resumed = resume_invocation(&profile, &legacy, "", "old", None, None).unwrap();
+        assert!(resumed.run.cwd.unwrap().ends_with(".rusty-teams/build"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wsl_shell_expands_home_and_creates_the_session_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new("sh")
+            .env("HOME", home.path())
+            .args(["-c", WSL_SCRIPT, "sh", "~/.rusty-teams/build/sid-1", "pwd"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        let expected = home
+            .path()
+            .join(".rusty-teams/build/sid-1")
+            .canonicalize()
+            .unwrap();
+        assert_eq!(
+            PathBuf::from(String::from_utf8(result.stdout).unwrap().trim())
+                .canonicalize()
+                .unwrap(),
+            expected
         );
     }
 

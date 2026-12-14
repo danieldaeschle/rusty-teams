@@ -193,6 +193,12 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     }
 }
 
+pub fn session_mcp_endpoint(session_id: &str, cx: &App) -> Option<McpEndpoint> {
+    let mut endpoint = mcp_endpoint(cx)?;
+    endpoint.token = handle(cx)?.read(cx).hub.session_token(session_id);
+    Some(endpoint)
+}
+
 pub fn configured_endpoint(cx: &App) -> Option<McpEndpoint> {
     let api = handle(cx)?.read(cx);
     Some(McpEndpoint {

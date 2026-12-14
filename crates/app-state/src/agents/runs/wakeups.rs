@@ -24,7 +24,7 @@ impl PendingWakeup {
     }
 
     fn prompt_text(&self) -> String {
-        format!("Scheduled wake-up ({}): {}", self.reason, self.prompt)
+        agents::build_wakeup_prompt(&self.reason, &self.prompt)
     }
 }
 

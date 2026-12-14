@@ -49,6 +49,9 @@ fn command_for(invocation: &Invocation) -> Command {
         if [crate::ANSWER_WORKING_DIR, crate::BUILD_WORKING_DIR]
             .iter()
             .any(|own| cwd.ends_with(own.trim_start_matches("~/")))
+            || cwd.parent().is_some_and(|parent| {
+                parent.ends_with(crate::BUILD_WORKING_DIR.trim_start_matches("~/"))
+            })
         {
             let _ = std::fs::create_dir_all(cwd);
         }

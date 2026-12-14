@@ -294,8 +294,15 @@ impl Harness {
     }
 
     async fn client(&self) -> RunningService<rmcp::RoleClient, ClientConfig> {
+        self.client_with_token(TOKEN).await
+    }
+
+    async fn client_with_token(
+        &self,
+        token: &str,
+    ) -> RunningService<rmcp::RoleClient, ClientConfig> {
         let transport = StreamableHttpClientTransport::from_config(
-            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(TOKEN),
+            StreamableHttpClientTransportConfig::with_uri(self.url()).auth_header(token),
         );
         ClientConfig::default().serve(transport).await.unwrap()
     }
@@ -673,6 +680,94 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["state"], "sending");
     assert!(body["free_until"].is_string());
+}
+
+#[tokio::test]
+async fn wakeups_require_the_callers_own_session_and_a_short_prompt() {
+    let harness = Harness::start(true).await;
+    harness
+        .hub
+        .set_app_sessions(["first".to_owned(), "second".to_owned()].into());
+    let first_token = harness.hub.session_token("first");
+    let second_token = harness.hub.session_token("second");
+    assert_ne!(first_token, second_token);
+    let first = harness.client_with_token(&first_token).await;
+    let global = harness.client().await;
+    let args = |session: &str, prompt: &str| {
+        json!({
+            "session_id": session, "delay_seconds": 60, "reason": "CI", "prompt": prompt,
+        })
+    };
+    let (error, body) = call(&first, "schedule_wakeup", args("first", "check CI")).await;
+    assert!(!error, "{body}");
+    for (client, session) in [(&first, "second"), (&global, "first")] {
+        let (error, body) = call(client, "schedule_wakeup", args(session, "check")).await;
+        assert!(error, "{body}");
+    }
+    let (error, body) = call(&first, "schedule_wakeup", args("first", &"x".repeat(2001))).await;
+    assert!(error, "{body}");
+    assert!(body.contains("prompt"), "{body}");
+}
+
+#[tokio::test]
+async fn free_writing_is_bound_to_credentials_not_agent_or_session_arguments() {
+    let harness = Harness::start(true).await;
+    let first_token = harness.hub.session_token("first");
+    let second_token = harness.hub.session_token("second");
+    let first = harness.client_with_token(&first_token).await;
+    let second = harness.client_with_token(&second_token).await;
+    let global = harness.client().await;
+    let args = |agent: &str| {
+        json!({
+            "conversation_id": ALLOWED_CHAT, "text": "answer",
+            "agent": agent, "session_id": "first",
+            "ask_free_writing": {"minutes": 5, "reason": "follow thread"},
+        })
+    };
+    let (error, body) = call(&first, "write_message", args("claude")).await;
+    assert!(!error, "{body}");
+    assert_eq!(
+        harness
+            .hub
+            .pending_proposal(ALLOWED_CHAT)
+            .unwrap()
+            .session_id
+            .as_deref(),
+        Some("first")
+    );
+    harness.hub.grant_free_writing(
+        ALLOWED_CHAT,
+        Utc::now() + chrono::Duration::minutes(5),
+        Some("claude".into()),
+    );
+    let (error, body) = call(&first, "write_message", args("another-label")).await;
+    assert!(!error, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["state"],
+        "sending"
+    );
+    for client in [&second, &global] {
+        let (error, body) = call(client, "write_message", args("claude")).await;
+        assert!(!error, "{body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["state"],
+            "pending"
+        );
+    }
+    let (error, body) = call(
+        &second,
+        "add_reaction",
+        json!({
+            "conversation_id": ALLOWED_CHAT, "message_id": "m1", "emoji": "❤",
+            "agent": "claude", "session_id": "first",
+        }),
+    )
+    .await;
+    assert!(!error, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["state"],
+        "pending"
+    );
 }
 
 #[tokio::test]
