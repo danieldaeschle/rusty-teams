@@ -128,6 +128,13 @@ pub enum Installation {
     NotInstalled,
 }
 
+/// Installed by a package or started from an AppImage, which the app does not install itself.
+pub fn is_packaged() -> bool {
+    std::env::current_exe().is_ok_and(|executable| {
+        linux_desktop::is_packaged(&executable, std::env::var_os("APPIMAGE").as_deref())
+    })
+}
+
 pub fn installation() -> Installation {
     let (Ok(executable), Some(layout)) = (std::env::current_exe(), Layout::current()) else {
         return Installation::NotInstalled;

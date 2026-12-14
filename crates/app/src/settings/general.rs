@@ -195,6 +195,11 @@ fn install_rows(cx: &App) -> Vec<AnyElement> {
             args.insert(name.to_owned(), value);
             tr_args(key, &args)
         };
+        // A deb, rpm, Flatpak, Nix or AppImage brings its own menu entry and updates: installing
+        // would add a second copy with an entry of its own.
+        if linux_install::is_packaged() {
+            return Vec::new();
+        }
         let folder = linux_install::install_folder();
         let installation = linux_install::installation();
         let detail = match installation {
