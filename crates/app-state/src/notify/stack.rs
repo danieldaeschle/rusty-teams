@@ -198,11 +198,18 @@ pub struct ToastModel {
     pub agent: Option<AgentToast>,
     pub status_change: bool,
     pub urgent: bool,
-    /// Set for a message in an org that is not open; clicking switches to that org.
+    /// Set for a message of an org the window does not show; clicking switches to that org.
     pub org: Option<app_base::orgs::Org>,
+    /// The loaded org whose state the message came from, when the window does not show it.
+    pub source: Option<gpui_kit::Entity<crate::app_state::AppState>>,
 }
 
 impl ToastModel {
+    /// A message of an org that only its watch keeps live: nothing here can reply or mark it read.
+    pub fn watched(&self) -> bool {
+        self.org.is_some() && self.source.is_none()
+    }
+
     pub fn holds_open(&self) -> bool {
         self.reply != ReplyState::Closed
     }
@@ -218,7 +225,7 @@ impl ToastModel {
     pub fn takes_new_messages(&self) -> bool {
         self.agent.is_none()
             && !self.status_change
-            && self.org.is_none()
+            && !self.watched()
             && !self.dismissed
             && !self.is_leaving()
     }
@@ -306,6 +313,7 @@ impl ToastStack {
             status_change: false,
             urgent: incoming.is_urgent(),
             org: None,
+            source: None,
         });
         PushOutcome {
             id: self.next_id,
@@ -346,6 +354,7 @@ impl ToastStack {
             status_change: false,
             urgent: false,
             org: None,
+            source: None,
         });
         self.next_id
     }
@@ -383,6 +392,7 @@ impl ToastStack {
             status_change: true,
             urgent: false,
             org: None,
+            source: None,
         });
         self.next_id
     }
@@ -422,6 +432,7 @@ impl ToastStack {
             status_change: false,
             urgent: false,
             org: Some(message.org.clone()),
+            source: None,
         });
         self.next_id
     }
@@ -563,6 +574,30 @@ mod tests {
             created_at: chrono::Utc::now(),
             importance: Default::default(),
         }
+    }
+
+    #[test]
+    fn only_a_message_of_a_watched_org_is_watched() {
+        let mut stack = ToastStack::default();
+        let now = Instant::now();
+        let own = stack.push(&incoming("a", false), now).id;
+        let message = crate::org_watch::OrgMessage {
+            org: app_base::orgs::Org {
+                id: "bbbb-02".into(),
+                name: "Fabrikam".into(),
+                guest: true,
+            },
+            conversation_id: "b".into(),
+            message_id: "m".into(),
+            chat_title: "Chat".into(),
+            sender_name: "Mara".into(),
+            preview: "Hello".into(),
+            direct: true,
+        };
+        let watched = stack.push_org_message(&message, now);
+        assert!(!stack.get(own).unwrap().watched());
+        assert!(stack.get(watched).unwrap().watched());
+        assert!(!stack.get(watched).unwrap().takes_new_messages());
     }
 
     #[test]

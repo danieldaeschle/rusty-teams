@@ -55,6 +55,12 @@ impl Orgs {
             .find(|org| org.guest && org.id == active && is_tenant_id(&org.id))
     }
 
+    /// The org this list marks active: the open guest org, else the home org.
+    pub fn current(&self) -> Option<&Org> {
+        self.active_guest()
+            .or_else(|| self.list.iter().find(|org| !org.guest))
+    }
+
     pub fn is_active(&self, org: &Org) -> bool {
         match self.active_guest() {
             Some(active) => active.id == org.id,
@@ -127,5 +133,17 @@ mod tests {
         orgs.active = Some("bbbb-02".into());
         orgs.replace_list(vec![org("aaaa-01", false)]);
         assert_eq!(orgs.active, None);
+    }
+
+    #[test]
+    fn the_current_org_is_the_open_guest_org_else_home() {
+        let mut orgs = Orgs {
+            active: None,
+            list: vec![org("bbbb-02", true), org("aaaa-01", false)],
+        };
+        assert_eq!(orgs.current(), Some(&org("aaaa-01", false)));
+        orgs.activate(&org("bbbb-02", true));
+        assert_eq!(orgs.current(), Some(&org("bbbb-02", true)));
+        assert_eq!(Orgs::default().current(), None);
     }
 }
