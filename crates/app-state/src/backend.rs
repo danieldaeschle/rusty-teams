@@ -765,7 +765,10 @@ async fn realtime_loop(
                                     status.kind, status.detail
                                 ));
                             }
-                            live.store(status.kind == StatusKind::Connected, Ordering::SeqCst);
+                            live.store(
+                                live_after(status.kind, live.load(Ordering::SeqCst)),
+                                Ordering::SeqCst,
+                            );
                             if gap.resyncs_after(status.kind) {
                                 let _ = nudge.send(Resync::Full);
                             }
@@ -825,6 +828,18 @@ async fn realtime_loop(
             _ = tokio::time::sleep(REALTIME_RETRY) => {}
             _ = live_retry.notified() => {}
         }
+    }
+}
+
+/// Whether live updates count as working after this status. A message loss keeps the socket up
+/// and is followed by no new connect, so it keeps the state; its full resync is queued apart.
+fn live_after(kind: StatusKind, live: bool) -> bool {
+    match kind {
+        StatusKind::Connected => true,
+        // An error can mean pushes stopped while the socket stays up (a failed registration), so
+        // fall back to the 120 s cadence until the next connect.
+        StatusKind::Disconnected | StatusKind::Error => false,
+        StatusKind::MessageLoss => live,
     }
 }
 
@@ -1198,6 +1213,12 @@ mod tests {
         assert!(gap.resyncs_after(StatusKind::Connected));
         gap.lost();
         assert!(gap.resyncs_after(StatusKind::Connected));
+        // A message loss on a connected socket resyncs once and stays on the live cadence.
+        assert!(live_after(StatusKind::MessageLoss, true));
+        assert!(!live_after(StatusKind::Error, true));
+        assert!(!live_after(StatusKind::MessageLoss, false));
+        assert!(live_after(StatusKind::Connected, false));
+        assert!(!live_after(StatusKind::Disconnected, true));
     }
 
     #[test]
