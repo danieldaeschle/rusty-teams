@@ -127,6 +127,8 @@ pub struct NotificationCenter {
     unread_mentions: HashSet<String>,
     tray: Option<Tray>,
     #[cfg(target_os = "linux")]
+    launcher_badge: Option<platform::LauncherBadge>,
+    #[cfg(target_os = "linux")]
     desktop: Option<DesktopNotifications>,
     #[cfg(target_os = "linux")]
     desktop_close: Vec<String>,
@@ -223,6 +225,14 @@ impl NotificationCenter {
             hover_hold: false,
             unread_mentions: HashSet::new(),
             tray,
+            #[cfg(target_os = "linux")]
+            launcher_badge: (!app.read(cx).mode.demo).then(|| {
+                platform::LauncherBadge::start(Self::badge_count(
+                    app.read(cx),
+                    activity.read(cx),
+                    cx,
+                ))
+            }),
             #[cfg(target_os = "linux")]
             desktop: if app.read(cx).mode.demo {
                 None
@@ -1787,13 +1797,22 @@ impl NotificationCenter {
         self.last_tray_presence = Some(presence);
     }
 
+    fn badge_count(state: &AppState, activity: &ActivityCenter, cx: &App) -> usize {
+        taskbar_badge_count(
+            &state.sidebar,
+            activity.feed(),
+            state.directory.section_settings.adaptive_rail(),
+        ) + crate::agent_api::unseen_proposal_count(cx)
+    }
+
     fn refresh_badge(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        let count = taskbar_badge_count(
-            &state.sidebar,
-            self.activity.read(cx).feed(),
-            state.directory.section_settings.adaptive_rail(),
-        ) + crate::agent_api::unseen_proposal_count(cx);
+        let count = Self::badge_count(state, self.activity.read(cx), cx);
+        // The dock needs the full count even when the rendered badge stays at "9+".
+        #[cfg(target_os = "linux")]
+        if let Some(launcher) = &self.launcher_badge {
+            launcher.set_count(count);
+        }
         let still_unread = unread_conversation_ids(&state.sidebar);
         self.unread_mentions
             .retain(|conversation_id| still_unread.contains(conversation_id.as_str()));
