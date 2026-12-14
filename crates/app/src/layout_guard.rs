@@ -4106,6 +4106,59 @@ mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
+    /// A popped-out chat keeps its own selection, so its header's call button must call
+    /// that chat and not the one the main window shows.
+    #[gpui_kit::test]
+    fn a_popped_out_chat_calls_its_own_chat(cx: &mut TestAppContext) {
+        use crate::views::call_controls::HEADER_CALL_TAG;
+        const POPPED_OUT: &str = "demo-chat-mara";
+        // A meeting chat cannot be called: a call that went to it is refused. Of the two
+        // chats, only the popped-out one gets as far as placing a call.
+        const IN_MAIN_WINDOW: &str = "demo-chat-meeting-standup";
+        const TRIED_TO_CALL: &str = "Not connected to Teams yet";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            let state = state.read(cx);
+            let in_main_window = state
+                .sidebar
+                .chats
+                .iter()
+                .find(|chat| chat.id == IN_MAIN_WINDOW)
+                .expect("the meeting chat");
+            let callable =
+                crate::call::plan_for_chat(in_main_window, state.directory.me.as_ref()).is_some();
+            assert!(!callable, "the test needs a chat that cannot be called");
+        });
+        visual.update(|_, cx| {
+            crate::views::chat_pop_out::pop_out_chat(&state, POPPED_OUT, cx);
+            state.update(cx, |state, cx| {
+                // Outside demo mode a test has no connection, so no call starts. The
+                // notice tells whether the app tried to place the call or refused the chat.
+                state.mode.demo = false;
+                state.select(Selection::Chat(IN_MAIN_WINDOW.to_owned()), cx)
+            });
+        });
+        collect(&mut visual, None);
+        let pop_out = visual
+            .update(|window, cx| {
+                let main = window.window_handle();
+                cx.windows().into_iter().find(|handle| *handle != main)
+            })
+            .expect("pop-out window");
+        let mut popped = VisualTestContext::from_window(pop_out, &visual);
+        collect(&mut popped, Some(HEADER_CALL_TAG));
+        let button = popped.debug_bounds(HEADER_CALL_TAG).expect("call button");
+        popped.simulate_click(button.center(), Default::default());
+        popped.run_until_parked();
+        let notice = popped.update(|_, cx| {
+            let state = state.read(cx);
+            assert!(state.call.is_none());
+            state.notice.as_ref().map(|notice| notice.text.clone())
+        });
+        assert_eq!(notice.as_deref(), Some(TRIED_TO_CALL));
+    }
+
     #[gpui_kit::test]
     fn channels_show_no_pin_banner_like_teams(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
