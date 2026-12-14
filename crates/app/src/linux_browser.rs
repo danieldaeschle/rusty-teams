@@ -342,12 +342,9 @@ impl BrowserHost {
                 continue;
             }
             let status = browser.status().await.ok();
-            self.publish_sign_in_host(
-                &mut shown_host,
-                status
-                    .as_ref()
-                    .and_then(|status| status.sign_in_host.clone()),
-            );
+            if let Some(status) = status.as_ref() {
+                self.publish_sign_in_host(&mut shown_host, status.sign_in_host.clone());
+            }
             let guest = self.guest_sign_in_tenant();
             let teams_loaded = status.as_ref().is_some_and(|status| {
                 status.running

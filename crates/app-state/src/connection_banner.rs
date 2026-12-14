@@ -118,9 +118,13 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
 }
 
 /// The host the sign-in window shows, so the user can tell whose page asks for the password.
+pub fn sign_in_page_text(host: &str) -> String {
+    app_base::ui_locale::tr("auth.banner.sign_in_page").replace("%{host}", host)
+}
+
 fn sign_in_page_detail(kind: BannerKind, host: Option<&str>) -> Option<String> {
     let host = host.filter(|_| kind == BannerKind::SignIn)?;
-    Some(app_base::ui_locale::tr("auth.banner.sign_in_page").replace("%{host}", host))
+    Some(sign_in_page_text(host))
 }
 
 /// The way back to the home org, offered while an open guest org cannot connect.

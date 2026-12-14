@@ -1720,6 +1720,7 @@ impl AppState {
             BackendEvent::SignInHost(host) => {
                 if host != self.sign_in_host {
                     self.sign_in_host = host;
+                    cx.emit(AppEvent::Status);
                     cx.notify();
                 }
             }
