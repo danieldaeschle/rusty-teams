@@ -142,6 +142,9 @@ impl AppState {
                 let sharer_before = held.model.screen_sharer.clone();
                 held.model.apply(other);
                 if held.model.screen_sharer != sharer_before {
+                    // `VideoReady` is ignored while held, so the old sharer's
+                    // frame may still wait in the hub to be drained on resume.
+                    held.video.forget(&VideoKey::Screen);
                     held.pictures.forget(&VideoKey::Screen, cx);
                 }
                 super::actions::drop_stopped_media(held, cx);
@@ -494,6 +497,31 @@ mod tests {
                 held.video
                     .publish(key.clone(), calling::VideoPicture::solid(4, 4, 10, 20, 30));
                 held.pictures.apply(&held.video, cx);
+                let new_sharer = CallUpdate::ScreenShare(Some("8:orgid:dana".into()));
+                state.apply_call_update(HELD_ID, new_sharer, cx);
+                state.apply_call_update(CONSULT_ID, ended(), cx);
+                let call = state.call.as_ref().expect("held call is back");
+                assert_eq!(call.model.screen_sharer.as_deref(), Some("8:orgid:dana"));
+                assert!(call.pictures.live(&key, Instant::now()).is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_new_sharer_while_held_does_not_show_the_old_sharers_pending_frame(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, _held_control, _consult_control) = consulting(cx);
+        let key = calling::VideoKey::Screen;
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let held = state.held_call.as_mut().unwrap();
+                held.model
+                    .apply(CallUpdate::ScreenShare(Some("8:orgid:chris".into())));
+                // Arrives while held, so it is never drained.
+                held.video
+                    .publish(key.clone(), calling::VideoPicture::solid(4, 4, 10, 20, 30));
+                state.apply_call_update(HELD_ID, CallUpdate::VideoReady, cx);
                 let new_sharer = CallUpdate::ScreenShare(Some("8:orgid:dana".into()));
                 state.apply_call_update(HELD_ID, new_sharer, cx);
                 state.apply_call_update(CONSULT_ID, ended(), cx);
