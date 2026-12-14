@@ -19,6 +19,8 @@ const BUILD_TEMPLATE: &str = concat!(
     " When done, write a short reply to {sender} with the `write_message` tool of the `teams` MCP server: conversation_id \"{conversation_id}\", reply_to_message_id \"{message_id}\", session_id \"{session_id}\", agent \"{agent}\". To watch something slow such as CI or a pull request, call `schedule_wakeup` of the `teams` MCP server with session_id \"{session_id}\" and end your turn instead of waiting; you are resumed later, also after a restart. {extra}"
 );
 pub const ANSWER_WORKING_DIR: &str = "~/.rusty-teams/answer";
+/// Never the home folder: with `acceptEdits` a prompt-injected message could rewrite dotfiles there.
+pub const BUILD_WORKING_DIR: &str = "~/.rusty-teams/build";
 const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
@@ -57,7 +59,7 @@ impl AgentAction {
             id: "build-this".to_string(),
             label: "Build this".to_string(),
             agent_id: agent_id.to_string(),
-            working_dir: "~".to_string(),
+            working_dir: BUILD_WORKING_DIR.to_string(),
             prompt_template: BUILD_TEMPLATE.to_string(),
             ask_extra_instructions: true,
             extra_args: BUILD_ARGS.to_string(),
@@ -92,6 +94,7 @@ impl AgentAction {
                     BUILD_TEMPLATE,
                 );
                 replace(&mut self.extra_args, LEGACY_BUILD_ARGS, BUILD_ARGS);
+                replace(&mut self.working_dir, LEGACY_WORKING_DIR, BUILD_WORKING_DIR);
             }
             _ => {}
         }
@@ -113,6 +116,7 @@ mod tests {
         answer.migrate_defaults();
         assert_eq!(answer, AgentAction::answer_this("claude"));
         let mut build = AgentAction {
+            working_dir: LEGACY_WORKING_DIR.to_string(),
             prompt_template: LEGACY_BUILD_TEMPLATE.to_string(),
             extra_args: LEGACY_BUILD_ARGS.to_string(),
             ..AgentAction::build_this("claude")

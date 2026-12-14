@@ -24,11 +24,11 @@ pub fn openable_url(raw: &str) -> Option<String> {
     } else if scheme == "onenote" {
         web_document(url.path()).is_some()
     } else if OFFICE_SCHEMES.contains(&scheme) {
-        url.path()
-            .rsplit('|')
-            .next()
-            .and_then(web_document)
-            .is_some()
+        // Only `<command>|u|<https document>`: extra `|` arguments could hide a UNC path.
+        matches!(
+            url.path().split('|').collect::<Vec<_>>()[..],
+            [_, "u", document] if web_document(document).is_some()
+        )
     } else {
         false
     };
@@ -86,6 +86,8 @@ mod tests {
             "javascript:alert(1)",
             "ms-msdt:/id x",
             "ms-word:ofe|u|\\\\203.0.113.5\\s\\a.docx",
+            "ms-word:ofe|u|\\\\203.0.113.5\\s\\a.docx|s|https://contoso.sharepoint.com/x",
+            "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx|u|\\\\203.0.113.5\\s\\a.docx",
             "ms-word:ofe|u|file:///C:/a.docx",
             "ms-word:ofe|u|http://203.0.113.5/a.docx",
             "mailto:\\\\203.0.113.5\\s",
