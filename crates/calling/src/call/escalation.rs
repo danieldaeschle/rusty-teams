@@ -385,18 +385,16 @@ pub(super) fn tell_bound_share(
     if !local_video.share_live() {
         return;
     }
+    let mid = local_video
+        .share_mid()
+        .unwrap_or_else(|| SHARE_MID.to_owned());
     tell_media_descriptions(
         remote,
         links,
-        mixer_share_description(local_video),
+        MediaDescription::share_line(mid, true),
         request_id,
         timeline,
     );
-}
-
-pub(super) fn mixer_share_description(video: &LocalVideo) -> MediaDescription {
-    let mid = video.share_mid().unwrap_or_else(|| SHARE_MID.to_owned());
-    MediaDescription::share_line(mid, video.share_live())
 }
 
 pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
@@ -816,10 +814,9 @@ pub(super) fn finish_share_answer(
         SHARE_REFUSED_NOTICE.into()
     } else if let Err(error) = video.apply_pending_share_parameters() {
         timeline.record("share parameters failed", error.to_string());
-        if !video.share_live() {
+        if from_mixer || !video.share_live() {
             return None;
         }
-        // The answer was the retry. Meeting shares need not negotiate another offer.
         notice_with_detail(SHARING_START_NOTICE, error)
     } else {
         return None;

@@ -5,16 +5,6 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
-pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
-    tell_media_descriptions(
-        &s.remote,
-        &s.media_links,
-        mixer_share_description(&s.local_video),
-        &mut s.media_description_request,
-        timeline,
-    );
-}
-
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
     match offer_same_peer(
         &s.current,
@@ -697,7 +687,18 @@ pub(super) async fn on_command(
                 match s.local_video.start_share(&source) {
                     Ok(()) => {
                         announce_share(control, &source);
-                        tell_mixer_share(s, timeline);
+                        tell_media_descriptions(
+                            &s.remote,
+                            &s.media_links,
+                            MediaDescription::share_line(
+                                s.local_video
+                                    .share_mid()
+                                    .unwrap_or_else(|| SHARE_MID.to_owned()),
+                                true,
+                            ),
+                            &mut s.media_description_request,
+                            timeline,
+                        );
                         sync_software_audio(
                             &s.factory,
                             options,
@@ -828,7 +829,18 @@ pub(super) async fn on_command(
                     timeline,
                 );
                 clear_share(control);
-                tell_mixer_share(s, timeline);
+                tell_media_descriptions(
+                    &s.remote,
+                    &s.media_links,
+                    MediaDescription::share_line(
+                        s.local_video
+                            .share_mid()
+                            .unwrap_or_else(|| SHARE_MID.to_owned()),
+                        false,
+                    ),
+                    &mut s.media_description_request,
+                    timeline,
+                );
             }
         }
         Some(CallCommand::SetShareSound(on)) => {

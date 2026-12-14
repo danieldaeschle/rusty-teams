@@ -1638,63 +1638,13 @@ mod re_offer_tests {
         call.peer.close();
     }
 
-    async fn restarted_share_with_locked_sender() -> IncomingDirectCall {
+    #[tokio::test]
+    async fn a_mixer_parameter_failure_keeps_the_share_live_for_retry() {
         let mut call = IncomingDirectCall::answered().await;
+        call.share().await;
+        call.reject_share().await;
         call.start_share();
-        call.local_video.stop_share();
-        call.offer_share().await;
-        rollback_offer(&call.peer).await;
-        call.start_share();
-        let sender = call.local_video.share_line().unwrap().sender();
-        assert!(!sender.parameters().encodings[0].active);
         assert!(call.local_video.apply_pending_share_parameters().is_err());
-        call
-    }
-
-    #[tokio::test]
-    async fn a_mixer_parameter_failure_stops_an_inactive_share_and_notifies_once() {
-        let mut call = restarted_share_with_locked_sender().await;
-        let timeline = Timeline::new(false);
-        let notice =
-            finish_share_answer(&mut call.local_video, &Change::IceRestart, true, &timeline)
-                .expect("a failed restart must not leave the presenter sharing");
-        assert!(notice.starts_with(SHARING_START_NOTICE));
-        assert!(!call.local_video.sharing());
-        assert_eq!(
-            mixer_share_description(&call.local_video),
-            MediaDescription::share(false)
-        );
-        assert!(
-            finish_share_answer(&mut call.local_video, &Change::IceRestart, true, &timeline)
-                .is_none()
-        );
-        let (browser, signaled) = call.share().await;
-        call.accept(&browser, &signaled).await;
-        call.assert_sharing("mixer retry");
-        call.peer.close();
-    }
-
-    #[tokio::test]
-    async fn a_mixer_answer_reactivates_a_restarted_share_when_the_sender_unlocks() {
-        let mut call = restarted_share_with_locked_sender().await;
-        let (browser, signaled) = build_same_peer_offer(
-            &call.peer,
-            &call.plan,
-            Layout::Conference,
-            false,
-            false,
-            true,
-            &call.camera_mid,
-            None,
-            call.local_video.share_mid(),
-            None,
-        )
-        .await
-        .unwrap();
-        call.accept(&browser, &signaled).await;
-        let mid = call.local_video.share_mid().unwrap();
-        let sender = call.local_video.share_line().unwrap().sender();
-        assert!(!sender.parameters().encodings[0].active);
         assert!(
             finish_share_answer(
                 &mut call.local_video,
@@ -1705,16 +1655,9 @@ mod re_offer_tests {
             .is_none()
         );
         assert!(call.local_video.share_live());
-        assert_eq!(
-            mixer_share_description(&call.local_video),
-            MediaDescription::share_line(&mid, true)
-        );
-        call.assert_sharing("mixer answer");
-        call.local_video.stop_share();
-        assert_eq!(
-            mixer_share_description(&call.local_video),
-            MediaDescription::share_line(mid, false)
-        );
+        let (browser, signaled) = call.offer_share().await;
+        call.accept(&browser, &signaled).await;
+        call.assert_sharing("mixer retry");
         call.peer.close();
     }
 

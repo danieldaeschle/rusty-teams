@@ -523,7 +523,9 @@ pub(super) async fn on_callback(
                             answer.from_mixer,
                             timeline,
                         );
-                        let share_stopped = share_error.is_some();
+                        let needs_stop_offer = share_error.is_some()
+                            && !answer.from_mixer
+                            && s.local_video.share_sending();
                         if let Some(notice) = share_error {
                             report_stopped_share(s, options, live, control, timeline, notice);
                         }
@@ -551,14 +553,11 @@ pub(super) async fn on_callback(
                             Change::Camera(on) => control.send(CallUpdate::Camera(on)),
                             Change::Share(_) | Change::IceRestart => {}
                         }
-                        if share_stopped && !answer.from_mixer && s.local_video.share_sending() {
+                        if needs_stop_offer {
                             commands::offer_share_stop(s, timeline).await;
                         }
                         if answer.from_mixer {
                             s.media_links.extend(answer.links.clone());
-                            if share_stopped {
-                                commands::tell_mixer_share(s, timeline);
-                            }
                             if pending.change == Change::IceRestart {
                                 return Ok(DriveStep::Stay);
                             }
