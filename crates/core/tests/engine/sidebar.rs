@@ -453,6 +453,99 @@ async fn a_newer_call_event_keeps_the_line_and_moves_the_time() {
     assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
 }
 #[tokio::test]
+async fn a_chat_listed_with_a_call_last_gets_its_line_when_opened() {
+    let fake = Arc::new(Fake::default());
+    let call = |minute: i64| -> serde_json::Value {
+        json!({
+            "id": format!("call-{minute}"), "messageType": "systemEventMessage",
+            "createdDateTime": (base() + Duration::minutes(minute)).to_rfc3339(),
+            "body": {"contentType": "html", "content": ""},
+            "eventDetail": {
+                "@odata.type": "#microsoft.graph.callEndedEventMessageDetail",
+                "callId": "c1", "callDuration": "PT1M2S", "callEventType": "meeting",
+                "callParticipants": [],
+            },
+        })
+    };
+    let mut listed = chat(CHAT, Some("Planning"), 40, 40, "user-ada", false);
+    listed.last_message_preview = Some(serde_json::from_value(call(40)).unwrap());
+    *fake.chats.lock().unwrap() = vec![listed];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+
+    let mut opened = numbered(3);
+    opened.push(message(4, 30, "<p>before the call</p>"));
+    opened.push(serde_json::from_value(call(40)).unwrap());
+    fake.set_chat_messages(opened);
+    engine.fetch_newer(CHAT).await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+}
+#[tokio::test]
+async fn a_kept_line_fills_from_the_cache_only_when_it_reaches_the_listed_time() {
+    let fake = Arc::new(Fake::default());
+    let call = json!({
+        "id": "call-40", "messageType": "systemEventMessage",
+        "createdDateTime": (base() + Duration::minutes(40)).to_rfc3339(),
+        "body": {"contentType": "html", "content": ""},
+        "eventDetail": {
+            "@odata.type": "#microsoft.graph.callEndedEventMessageDetail",
+            "callId": "c1", "callDuration": "PT1M2S", "callEventType": "meeting",
+            "callParticipants": [],
+        },
+    });
+    let mut listed = chat(CHAT, Some("Planning"), 40, 40, "user-ada", false);
+    listed.last_message_preview = Some(serde_json::from_value(call.clone()).unwrap());
+    *fake.chats.lock().unwrap() = vec![listed];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+
+    // A window around an older message is not the newest page: its newest row is not the line.
+    let mut messages = numbered(3);
+    messages.push(message(4, 30, "<p>before the call</p>"));
+    messages.push(serde_json::from_value(call).unwrap());
+    fake.set_chat_messages(messages);
+    *fake.window_answer.lock().unwrap() = Some(chatsvc::MessageWindow {
+        message_ids: vec!["m0003".into(), "m0002".into(), "m0001".into()],
+        older_cursor: None,
+        newer_cursor: Some("4".into()),
+    });
+    engine.load_window(CHAT, "m0002").await.unwrap();
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+
+    // A window that reaches the listed call holds the newest messages.
+    *fake.window_answer.lock().unwrap() = Some(chatsvc::MessageWindow {
+        message_ids: vec!["call-40".into(), "m0004".into()],
+        older_cursor: Some("3".into()),
+        newer_cursor: None,
+    });
+    engine.load_window(CHAT, "call-40").await.unwrap();
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+}
+#[tokio::test]
 async fn a_departed_partner_keeps_their_name_from_the_chat_history() {
     let fake = Arc::new(Fake::default());
     let departed = "19:user-ada_user-me@unq.gbl.spaces";

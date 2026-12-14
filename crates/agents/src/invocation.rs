@@ -173,7 +173,7 @@ pub fn build_invocation(
     };
     let raw_tokens: Vec<String> = split_command(&profile.command)
         .into_iter()
-        .chain(split_command(&action.extra_args))
+        .chain(split_command(action.extra_args_for(profile)))
         .collect();
     if raw_tokens.is_empty() {
         return Err(InvocationError::EmptyCommand);
@@ -467,6 +467,36 @@ mod tests {
         assert_eq!(plan.run.args[..2], ["-e".to_string(), "sh".to_string()]);
         let prompt_position = plan.run.args.iter().position(|arg| arg == "-p").unwrap() + 1;
         assert_eq!(plan.run.args[prompt_position], "a b\nc");
+    }
+
+    #[test]
+    fn copilot_runs_without_claude_only_flags() {
+        for action in [
+            AgentAction::answer_this("copilot"),
+            AgentAction::build_this("copilot"),
+        ] {
+            let plan = build_invocation(
+                &AgentProfile::copilot_host(),
+                &action,
+                "p",
+                "sid",
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(
+                plan.run
+                    .args
+                    .iter()
+                    .any(|arg| arg.starts_with("--allow-tool="))
+            );
+            for claude_only in ["--allowedTools", "--permission-mode"] {
+                assert!(
+                    !plan.run.args.iter().any(|arg| arg == claude_only),
+                    "{claude_only}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -443,13 +443,15 @@ pub enum EventLook {
     Busy,
     Free,
     Tentative,
+    OutOfOffice,
 }
 
 pub fn event_look(event: &CalendarEvent) -> EventLook {
     match event.show_as {
         ShowAs::Free => EventLook::Free,
         ShowAs::Tentative => EventLook::Tentative,
-        ShowAs::Busy | ShowAs::OutOfOffice | ShowAs::WorkingElsewhere => EventLook::Busy,
+        ShowAs::OutOfOffice => EventLook::OutOfOffice,
+        ShowAs::Busy | ShowAs::WorkingElsewhere => EventLook::Busy,
     }
 }
 
@@ -905,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn free_and_tentative_meetings_look_like_teams() {
+    fn show_as_picks_the_event_look() {
         let mut following = event(9, 0, 30);
         following.show_as = ShowAs::Free;
         following.response = ResponseType::Tentative;
@@ -915,7 +917,10 @@ mod tests {
         away.show_as = ShowAs::OutOfOffice;
         assert_eq!(event_look(&following), EventLook::Free);
         assert_eq!(event_look(&tentative), EventLook::Tentative);
-        assert_eq!(event_look(&away), EventLook::Busy);
+        let mut elsewhere = event(9, 0, 30);
+        elsewhere.show_as = ShowAs::WorkingElsewhere;
+        assert_eq!(event_look(&away), EventLook::OutOfOffice);
+        assert_eq!(event_look(&elsewhere), EventLook::Busy);
         assert_eq!(event_look(&event(9, 0, 30)), EventLook::Busy);
     }
 }

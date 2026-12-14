@@ -860,6 +860,40 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn page_keys_scroll_the_messages_only_from_an_empty_composer(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use crate::views::shortcuts::{
+            ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom,
+            ScrollMessagesToTop,
+        };
+
+        let scrolled = Rc::new(RefCell::new(Vec::new()));
+        let mut typist = typist(cx);
+        typist.cx.update(|cx| {
+            let log = scrolled.clone();
+            cx.on_action(move |_: &ScrollMessagesPageUp, _| log.borrow_mut().push("pageup"));
+            let log = scrolled.clone();
+            cx.on_action(move |_: &ScrollMessagesPageDown, _| log.borrow_mut().push("pagedown"));
+            let log = scrolled.clone();
+            cx.on_action(move |_: &ScrollMessagesToTop, _| log.borrow_mut().push("home"));
+            let log = scrolled.clone();
+            cx.on_action(move |_: &ScrollMessagesToBottom, _| log.borrow_mut().push("end"));
+        });
+
+        typist.press("pageup pagedown home end");
+        assert_eq!(*scrolled.borrow(), ["pageup", "pagedown", "home", "end"]);
+
+        scrolled.borrow_mut().clear();
+        typist.type_text("draft");
+        typist.press("pageup pagedown home end home");
+        typist.type_text("X");
+        assert!(scrolled.borrow().is_empty());
+        assert_eq!(typist.draft().text(), "Xdraft");
+    }
+
+    #[gpui_kit::test]
     fn the_link_editor_changes_and_removes_an_autolink(cx: &mut TestAppContext) {
         use teams_core::{Mark, MarkKind};
 

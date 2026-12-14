@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::profile::{AgentProfile, OutputFormat};
+
 pub const UNTRUSTED_OPEN: &str = "<teams_content>";
 pub const UNTRUSTED_CLOSE: &str = "</teams_content>";
 const ANSWER_TEMPLATE: &str = concat!(
@@ -23,6 +25,10 @@ pub const ANSWER_WORKING_DIR: &str = "~/.rusty-teams/answer";
 pub const BUILD_WORKING_DIR: &str = "~/.rusty-teams/build";
 const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
+/// Copilot CLI rejects the Claude Code flags above. These give the same rights:
+/// the `teams` MCP server's tools, or file edits without asking (#518).
+const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
+const COPILOT_BUILD_ARGS: &str = "--allow-tool=write";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
 const LEGACY_BUILD_ARGS: &str = "--permission-mode auto";
 const LEGACY_WORKING_DIR: &str = "~";
@@ -63,6 +69,20 @@ impl AgentAction {
             prompt_template: BUILD_TEMPLATE.to_string(),
             ask_extra_instructions: true,
             extra_args: BUILD_ARGS.to_string(),
+        }
+    }
+
+    /// The extra args to run with `profile`. The defaults are Claude Code flags; for
+    /// Copilot CLI an untouched default becomes its Copilot equivalent. Args the
+    /// user changed are passed as they are.
+    pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
+        if profile.output != OutputFormat::CopilotJsonl {
+            return &self.extra_args;
+        }
+        match self.extra_args.as_str() {
+            ANSWER_ARGS => COPILOT_ANSWER_ARGS,
+            BUILD_ARGS => COPILOT_BUILD_ARGS,
+            other => other,
         }
     }
 
@@ -134,6 +154,33 @@ mod tests {
         let before = answer.clone();
         answer.migrate_defaults();
         assert_eq!(answer, before);
+    }
+
+    #[test]
+    fn copilot_gets_its_own_flags_for_the_default_actions() {
+        let copilot = AgentProfile::copilot_wsl();
+        let claude = AgentProfile::claude_wsl();
+        assert_eq!(
+            AgentAction::answer_this("copilot").extra_args_for(&copilot),
+            "--allow-tool=teams"
+        );
+        assert_eq!(
+            AgentAction::build_this("copilot").extra_args_for(&copilot),
+            "--allow-tool=write"
+        );
+        assert_eq!(
+            AgentAction::answer_this("claude").extra_args_for(&claude),
+            ANSWER_ARGS
+        );
+        assert_eq!(
+            AgentAction::build_this("claude").extra_args_for(&AgentProfile::claude_host()),
+            BUILD_ARGS
+        );
+        let edited = AgentAction {
+            extra_args: "--allow-all-tools".to_string(),
+            ..AgentAction::build_this("copilot")
+        };
+        assert_eq!(edited.extra_args_for(&copilot), "--allow-all-tools");
     }
 
     #[test]

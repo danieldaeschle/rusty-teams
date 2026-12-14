@@ -560,6 +560,12 @@ calls:
     details: Details
     details_placeholder: Details hinzufügen
     teams_link_added: Teams-Besprechungslink wird hinzugefügt
+    show_as: Anzeigen als
+    show_as_free: Frei
+    show_as_working_elsewhere: An anderem Ort tätig
+    show_as_tentative: Mit Vorbehalt
+    show_as_busy: Gebucht
+    show_as_out_of_office: Abwesend
 calendar:
   peek:
     all_day: Ganztägig

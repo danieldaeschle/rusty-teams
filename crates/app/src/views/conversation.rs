@@ -40,6 +40,7 @@ mod header;
 mod jump;
 mod notes_space;
 mod open;
+mod paging;
 mod pins;
 mod proposal;
 mod reactions;
@@ -67,6 +68,9 @@ use super::pin_banner::{pin_banner_inset, pin_banner_overlay};
 use super::post_card::render_post;
 use super::reaction_picker::{PickHandler, ReactionPicker};
 use super::scroll_edge::edge_divider;
+use super::shortcuts::{
+    ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
+};
 use super::text_viewer::open_text_viewer;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
@@ -97,6 +101,7 @@ use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP};
 use detached::DetachedWindow;
 use feed::{FeedStash, subject_input};
 use mcp::ReactionProposal;
+use paging::MessageScroll;
 use render_env::RenderEnv;
 use shared::SharedState;
 
@@ -1758,7 +1763,19 @@ impl Render for ConversationView {
             .rounded(px(10.))
             .bg(background)
             .overflow_hidden()
-            .track_focus(&self.focus_handle);
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageUp, _, cx| {
+                this.scroll_messages(MessageScroll::PageUp, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageDown, _, cx| {
+                this.scroll_messages(MessageScroll::PageDown, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesToTop, _, cx| {
+                this.scroll_messages(MessageScroll::Top, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, _, cx| {
+                this.scroll_messages(MessageScroll::Bottom, cx)
+            }));
         let drafting = self.draft_active;
         if self.current.is_none() && !drafting {
             clear_typing_place(&self.typing_measure, &self.typing_pulse, window);
@@ -1949,7 +1966,7 @@ impl Render for ConversationView {
                     .render_tab_bar(window, cx)
                     .or_else(|| self.render_chat_tab_bar(cx));
                 let (inline_tabs, tabs_row) = match tab_bar {
-                    Some(tabs) if self.tabs_below_title(window) => (None, Some(tabs)),
+                    Some(tabs) if self.tabs_below_title(window, cx) => (None, Some(tabs)),
                     tabs => (tabs, None),
                 };
                 root.child(self.render_header(current, inline_tabs, cx))
@@ -2022,7 +2039,8 @@ impl Render for ConversationView {
         let channel_details = self.render_channel_details(cx);
         let copilot_island = self.render_copilot(cx);
         let find_panel = self.find_panel.clone().filter(|_| !drafting);
-        let find_overlays = self.header_width(window) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
+        let find_overlays =
+            self.header_width(window, cx) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
         let timeline = self.right_press.clear_on_any_press(div());
         let content = v_flex()
             .relative()

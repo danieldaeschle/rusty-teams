@@ -5,7 +5,6 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
-const LOCAL_PUBLISH_STOP_TIMEOUT: Duration = Duration::from_secs(1);
 // Direct calls may spend five seconds gathering ICE candidates before the signaling POST.
 const ICE_RESTART_OFFER_LIMIT: Duration = Duration::from_secs(7);
 
@@ -699,9 +698,10 @@ pub(super) async fn restart_ice(
     {
         Err(_) => {
             timeline.record("ICE restart", "cancelled by hangup");
-            advance(state, CallSignal::LocalLeave, control);
-            if tokio::time::timeout(
-                LOCAL_PUBLISH_STOP_TIMEOUT,
+            leave_then(
+                state,
+                control,
+                timeline,
                 stop_local_publish(
                     &mut s.local_video,
                     &s.remote,
@@ -711,14 +711,7 @@ pub(super) async fn restart_ice(
                     timeline,
                 ),
             )
-            .await
-            .is_err()
-            {
-                timeline.record(
-                    "updateMediaDescriptions",
-                    "publish-off timed out; leaving anyway",
-                );
-            }
+            .await;
             return DriveStep::Stop;
         }
         Ok(Err(_)) if Instant::now() >= deadline => {

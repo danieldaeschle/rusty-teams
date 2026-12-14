@@ -1,4 +1,4 @@
-use chatsvc::Repeat;
+use chatsvc::{Repeat, ShowAs};
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -27,7 +27,7 @@ const DETAILS_MIN_ROWS: usize = 3;
 const DETAILS_MAX_ROWS: usize = 6;
 const TIME_FIELD_WIDTH: f32 = 96.;
 const DATE_FIELD_WIDTH: f32 = 176.;
-const REPEAT_WIDTH: f32 = 180.;
+const OPTION_WIDTH: f32 = 180.;
 
 struct MeetingForm {
     state: Entity<AppState>,
@@ -38,6 +38,7 @@ struct MeetingForm {
     end: Entity<TimeFieldState>,
     details: Entity<TextareaState>,
     repeat: Repeat,
+    show_as: ShowAs,
     error: Option<String>,
     sending: bool,
 }
@@ -84,6 +85,7 @@ impl MeetingForm {
             end,
             details,
             repeat: Repeat::Never,
+            show_as: ShowAs::Busy,
             error: None,
             sending: false,
         }
@@ -91,6 +93,11 @@ impl MeetingForm {
 
     fn set_repeat(&mut self, repeat: Repeat, cx: &mut Context<Self>) {
         self.repeat = repeat;
+        cx.notify();
+    }
+
+    fn set_show_as(&mut self, show_as: ShowAs, cx: &mut Context<Self>) {
+        self.show_as = show_as;
         cx.notify();
     }
 
@@ -116,6 +123,7 @@ impl MeetingForm {
             end: self.end.read(cx).time(),
             repeat: self.repeat,
             details: self.details.read(cx).value().to_string(),
+            show_as: self.show_as,
             people,
         };
         let time_zone_name = self.state.read(cx).own_time_zone.clone();
@@ -151,6 +159,16 @@ impl MeetingForm {
     }
 }
 
+fn show_as_label(show_as: ShowAs) -> String {
+    tr(match show_as {
+        ShowAs::Free => "calls.meeting.show_as_free",
+        ShowAs::WorkingElsewhere => "calls.meeting.show_as_working_elsewhere",
+        ShowAs::Tentative => "calls.meeting.show_as_tentative",
+        ShowAs::Busy => "calls.meeting.show_as_busy",
+        ShowAs::OutOfOffice => "calls.meeting.show_as_out_of_office",
+    })
+}
+
 pub(super) fn labeled(label: &str, field: impl IntoElement) -> Div {
     v_flex()
         .gap(px(4.))
@@ -165,21 +183,41 @@ pub(super) fn labeled(label: &str, field: impl IntoElement) -> Div {
 
 impl Render for MeetingForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let form = cx.entity();
-        let current = self.repeat;
+        let repeat_form = cx.entity();
+        let show_as_form = repeat_form.clone();
+        let current_repeat = self.repeat;
         let repeat_button = Button::new("meeting-repeat")
             .outline()
-            .w(px(REPEAT_WIDTH))
-            .label(current.label())
+            .w(px(OPTION_WIDTH))
+            .label(current_repeat.label())
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
                 Repeat::ALL.into_iter().fold(menu, |menu, repeat| {
-                    let form = form.clone();
+                    let form = repeat_form.clone();
                     menu.item(
                         PopupMenuItem::new(repeat.label())
-                            .checked(repeat == current)
+                            .checked(repeat == current_repeat)
                             .on_click(move |_, _, cx| {
                                 form.update(cx, |form, cx| form.set_repeat(repeat, cx))
+                            }),
+                    )
+                })
+            })
+            .listbox();
+        let current_show_as = self.show_as;
+        let show_as_button = Button::new("meeting-show-as")
+            .outline()
+            .w(px(OPTION_WIDTH))
+            .label(show_as_label(current_show_as))
+            .icon(IconName::ChevronDown)
+            .dropdown_menu(move |menu, _, _| {
+                ShowAs::ALL.into_iter().fold(menu, |menu, show_as| {
+                    let form = show_as_form.clone();
+                    menu.item(
+                        PopupMenuItem::new(show_as_label(show_as))
+                            .checked(show_as == current_show_as)
+                            .on_click(move |_, _, cx| {
+                                form.update(cx, |form, cx| form.set_show_as(show_as, cx))
                             }),
                     )
                 })
@@ -220,7 +258,13 @@ impl Render for MeetingForm {
                             .child(labeled(&tr("calls.meeting.end"), TimeField::new(&self.end))),
                     ),
             )
-            .child(labeled(&tr("calls.meeting.repeat"), repeat_button))
+            .child(
+                h_flex()
+                    .debug_selector(|| "new-meeting/options".into())
+                    .gap(px(8.))
+                    .child(labeled(&tr("calls.meeting.repeat"), repeat_button))
+                    .child(labeled(&tr("calls.meeting.show_as"), show_as_button)),
+            )
             .child(labeled(
                 &tr("calls.meeting.details"),
                 Textarea::new(&self.details),
