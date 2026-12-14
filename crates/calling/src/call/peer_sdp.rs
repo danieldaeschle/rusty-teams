@@ -1496,6 +1496,47 @@ mod re_offer_tests {
     }
 
     #[tokio::test]
+    async fn hold_glare_preserves_only_a_previously_sending_camera() {
+        for (remote, expected) in [
+            ("sendrecv", "recvonly"),
+            ("sendonly", "recvonly"),
+            ("recvonly", INACTIVE),
+            (INACTIVE, INACTIVE),
+        ] {
+            let mut call = IncomingDirectCall::answered().await;
+            let offer = with_line(OFFER, "data_2", DATA_LINE);
+            let camera = |direction: &str| {
+                offer.replace("a=mid:video_1", &format!("a=mid:video_1\na={direction}"))
+            };
+            call.receive(&camera(remote)).await;
+            call.hold_offer(true, false, None).await;
+            rollback_offer(&call.peer).await;
+            call.receive(&camera(INACTIVE)).await;
+            let mut held_mid = None;
+            let (browser, held) = call.hold_offer(true, false, None).await;
+            assert_eq!(directions_labelled(&held.sdp, "main-video"), [INACTIVE]);
+            apply_hold_answer(
+                &call.peer,
+                &held.sdp.replace("a=setup:actpass", "a=setup:passive"),
+                &held,
+                &browser,
+                Change::Hold(true),
+                Some(&call.camera_mid),
+                &mut held_mid,
+            )
+            .await
+            .unwrap();
+            let (_, resumed) = call.hold_offer(false, false, held_mid.as_deref()).await;
+            assert_eq!(
+                directions_labelled(&resumed.sdp, "main-video"),
+                [expected],
+                "{remote}"
+            );
+            call.peer.close();
+        }
+    }
+
+    #[tokio::test]
     async fn resume_restores_only_a_previously_sending_camera() {
         let cases = [
             ("sendrecv", false, false, "recvonly"),
