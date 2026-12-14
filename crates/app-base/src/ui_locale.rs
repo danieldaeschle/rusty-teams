@@ -194,7 +194,7 @@ pub fn localize_notice(payload: &str) -> String {
         args.insert("detail".to_owned(), detail.to_owned());
         return tr_args(key, &args);
     }
-    if payload.contains('.') {
+    if payload.contains('.') && !payload.contains(char::is_whitespace) {
         return tr(payload);
     }
     payload.to_owned()

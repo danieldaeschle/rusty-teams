@@ -20,7 +20,7 @@ pub enum PresetKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preset {
     pub kind: PresetKind,
-    pub label: &'static str,
+    pub label: String,
     pub time_label: String,
     pub at: DateTime<Local>,
 }
@@ -32,10 +32,10 @@ pub enum ScheduleError {
 }
 
 impl ScheduleError {
-    pub fn message(self) -> &'static str {
+    pub fn message(self) -> String {
         match self {
-            ScheduleError::Past => "That time has passed.",
-            ScheduleError::TooFar => "Teams schedules up to 7 days ahead.",
+            ScheduleError::Past => crate::ui_locale::tr("base.schedule.past"),
+            ScheduleError::TooFar => crate::ui_locale::tr("base.schedule.too_far"),
         }
     }
 }
@@ -87,7 +87,7 @@ pub fn presets(now: DateTime<Local>) -> Vec<Preset> {
     if let Some(at) = later_today(now) {
         presets.push(Preset {
             kind: PresetKind::LaterToday,
-            label: "Later today",
+            label: crate::ui_locale::tr("base.schedule.later_today"),
             time_label: at.format(crate::format::clock_format()).to_string(),
             at,
         });
@@ -102,10 +102,14 @@ pub fn presets(now: DateTime<Local>) -> Vec<Preset> {
     for (kind, label, at) in [
         (
             PresetKind::TomorrowMorning,
-            "Tomorrow morning",
+            crate::ui_locale::tr("base.schedule.tomorrow_morning"),
             tomorrow_morning,
         ),
-        (PresetKind::MondayMorning, "Monday morning", monday),
+        (
+            PresetKind::MondayMorning,
+            crate::ui_locale::tr("base.schedule.monday_morning"),
+            monday,
+        ),
     ] {
         if let Some(at) = at.filter(|at| validate(*at, now).is_ok()) {
             presets.push(Preset {
@@ -228,7 +232,7 @@ mod tests {
     fn midweek_offers_tomorrow_and_next_monday() {
         let _guard = crate::ui_locale::locale_test_lock();
         let found = presets(at(8, 9, 0));
-        let labels: Vec<_> = found.iter().map(|preset| preset.label).collect();
+        let labels: Vec<_> = found.iter().map(|preset| preset.label.clone()).collect();
         assert_eq!(
             labels,
             ["Later today", "Tomorrow morning", "Monday morning"]
