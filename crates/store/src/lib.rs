@@ -31,7 +31,8 @@ mod time;
 pub use calendar_accounts::{
     CALENDAR_ACCOUNTS_KEY, CalDavAccount, CalDavCalendarInfo, CalendarAccounts, CalendarProvider,
     CalendarRef, GoogleAccount, GoogleCalendarInfo, GoogleTokenSet, IcsSubscription,
-    load_calendar_accounts, merge_caldav_metadata, merge_google_tokens, save_calendar_accounts,
+    delete_google_refresh_token, finish_google_token_cleanup, load_calendar_accounts,
+    merge_caldav_metadata, merge_google_tokens, save_calendar_accounts,
 };
 pub use calendar_cache::CachedCalendarEvent;
 pub use error::{Error, Result};

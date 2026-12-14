@@ -4,171 +4,123 @@
 
 # Rusty Teams
 
-**A fast, native Microsoft Teams chat client. Written in Rust, rendered on the GPU. No admin approval needed.**
+**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS without admin approval.**
 
 [![Rust](https://img.shields.io/badge/Rust-2024-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-3b3b3b)](#status)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-3b3b3b)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white)](https://discord.gg/SPQQp3DCH)
 
-[Features](#features) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
+[Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
 
 <img src=".github/app-demo.png" alt="Rusty Teams" width="900">
 
 </div>
 
 > [!NOTE]
-> Unofficial. Not affiliated with or endorsed by Microsoft. It uses the same web APIs as the Teams web app, which can change at any time.
+> Unofficial, not affiliated with Microsoft. It uses the same web APIs as the Teams web app, which can change at any time.
 
-## Why
+## Install
 
-| | Rusty Teams |
-|---|---|
-| 🏢 Works in company tenants | No app registration, no admin consent: it runs on the Teams web app your account is already allowed to use |
-| ⚡ Starts instantly | Renders from a local SQLite cache before the network answers |
-| 🔒 No tokens stored | Signs in through a real Teams web page; tokens are never written to disk |
-| 📡 Live, no polling | Realtime socket pushes every change |
-| 🔎 Offline search | Full-text index over your chats, `Ctrl+K` switcher |
+Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
+
+- Works in company tenants: no app registration, no admin consent. It uses the Teams web app your account may already use.
+- Starts from a local cache, then syncs live over the Teams realtime socket.
+- Never sees your password. The Microsoft session stays in the sign-in browser profile; Google Calendar refresh tokens go to the OS keyring.
+
+Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>`. A nightly updates to newer nightlies and then to the next release.
 
 ## Features
 
 **Chats and channels**
-- Teams pin order, chat folders, hidden teams, Muted and Meeting chats sections
-- Channel posts like Teams: one card per post, newest activity on top, last 3 replies, inline reply, new post with a subject, full conversation view
-- Channel tabs and the Shared tab (library and files from posts), per-channel notifications
-- Chat menu: pin, move to folder, mark as unread, mute, hide, leave
-- Read receipts, typing indicator with faces, presence, unread jump
-- Own status, status message and work location from the avatar menu; profile cards with org chart
-- Activity bell: new messages, @mentions and reactions, kept for 14 days
 
-**Messages**
-- Send, edit, delete, react, quote-reply, @mentions
-- Forward, copy link, save (Saved panel), pin to the chat banner, mark unread from here
-- Inline images, file cards, link previews
-- Adaptive Cards like Teams: tables, code blocks, badges, charts, date and time pickers, live refresh, task dialogs
-- GIFs and stickers in messages
-- Select and copy message text
+- Pin order, chat folders, hidden teams, Muted and Meeting chats sections
+- Channel posts as in Teams: one card per post, latest replies, inline reply, posts with a subject
+- Channel tabs, Shared tab, per-channel notifications
+- Read receipts, typing indicator, presence, own status and status message
+- Activity feed for messages, @mentions and reactions
+- Offline full-text search, `Ctrl+K` switcher
 
-**Composer**
-- Rich text: format bar on selection, `Ctrl+B` / `Ctrl+I` / `Ctrl+U`, lists, quotes, code
-- Markdown converts as you type or paste
-- Picker with Emoji, GIF and Sticker tabs
-- `:thumbsup:` and `:)` convert as you type, German aliases included
-- Schedule send: right-click send or `Ctrl+Shift+Enter`
-- Drafts and unsent messages survive a restart
-- Keyboard like Teams: `Ctrl+1`..`4` panels and tabs, `Alt+Up` / `Alt+Down` next chat, call keys on `Ctrl+Shift+A/D/H/O/E/M/J`, `Ctrl+.` lists them all
+**Messages and composer**
 
-**Calls**
-- Test call to the Teams Echo bot from the avatar menu: native WebRTC audio, mute (`Ctrl+Shift+M`), device switching, mini window while you read other chats
-- Phone button in 1:1 and group chat headers: callee tiles show Calling and Ringing, Cancel while ringing, notices like "Bea declined" or "No answer"
-- Video and screen sharing: H264 tiles, shared screen on a stage (double click for full window, Esc back), camera and screen share buttons with a "You are sharing" banner. Linux needs glib at run time. On Wayland, sharing opens the desktop ScreenCast portal dialog, including on KDE, GNOME and Hyprland
-- Incoming calls: topmost ring toast with Decline and Accept, ring tone, missed calls in Activity
-- Join a running meeting from its chat (audio): roster tiles, speaking ring, lobby state, Leave or End meeting for the organizer
-- After every call a pseudonymized test report (JSON and Markdown, newest 30) is saved to the app data folder `call-reports` without a notice; Settings > Devices switch
-- Organizer controls: lobby banner with Admit and Deny, tile menu (pin, spotlight, mute, remove), Mute all, live captions overlay, camera background blur
+- Send, edit, delete, react, quote-reply, forward, save, pin, @mentions
+- Images, files, link previews, GIFs, stickers, Adaptive Cards
+- Rich text with Markdown shortcuts, emoji picker, `:thumbsup:`-style shortcodes
+- Scheduled send (`Ctrl+Shift+Enter`), drafts survive a restart
+- Teams keyboard shortcuts, `Ctrl+.` lists them all
+
+**Calls and meetings**
+
+- 1:1 and group calls, incoming call toast, missed calls in Activity
+- Join meetings from their chat: lobby, roster, speaking indicator
+- Video, screen sharing, background blur, live captions
+- Organizer controls: admit, mute, pin, spotlight, remove
+- Mini window while you read other chats
+
+**Calendar**
+
+- Outlook calendar, optionally merged with Google Calendar accounts
 
 **Agents (MCP)**
-- Local MCP server at `http://127.0.0.1:40615/mcp`, off by default: Settings > MCP
-- Agents read allowed chats, channels, meetings and transcripts (images, reactions, files and cards included, newest messages across chats), and propose replies with @mentions and images, or an emoji reaction
-- A reply shows as a card above the composer: Send, Edit or Discard. A reaction shows as a note under the message: Accept or Discard. Agents never send
-- One-click install for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor, Windows and WSL. WSL needs `networkingMode=mirrored`
-- Delegate a message to a coding-agent CLI (Claude Code, Copilot, any CLI) from the hover toolbar: progress chip, Agents page, toast when it finishes, Open session
 
-**Calendar (fork)**
-- Outlook calendar as today, plus optional Google Calendar accounts (Settings > Calendar)
-- Merge by iCal UID / Teams join URL; New meeting writes to the home calendar and optional extra targets
-- Google OAuth Desktop (PKCE): set `TEAMS_GOOGLE_CLIENT_ID` and optionally `TEAMS_GOOGLE_CLIENT_SECRET` before Connect
+- Local MCP server, off by default (Settings > MCP)
+- Agents read the chats you allow and propose replies or reactions. You send them, agents never do.
+- One-click setup for Claude Code, Codex CLI, Copilot CLI, VS Code and Cursor
+- Hand a message to a coding-agent CLI from the message toolbar
 
 **App**
-- Dark theme, opens instantly from the cache
-- Windows downloads a newer release quietly and restarts when idle. Linux under `~/.local` asks first. Other installs open the release page. Flatpak does not check.
-- Single instance: a second start brings the window to the front
-- Guest orgs: the avatar menu lists every org of your account (home and guest tenants) with unread counts; picking one restarts on it with its own cache. Messages from the other orgs show as toasts
 
-## Status
+- Automatic updates on Windows, opt-in on Linux
+- Guest orgs: switch between your home and guest tenants, with unread counts
+- Single instance, tray icon
+
+After each call, a pseudonymized call report is saved to the app data folder `call-reports` (newest 30). Settings > Devices turns it off.
+
+## Platforms
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Support | Main target | Supported | Supported |
+| Download | `.exe` (x64, ARM64) | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` (Apple Silicon, macOS 14+) |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
-| Download | `.exe` | `.tar.gz`, self-installs to the app menu | `.app` (Apple Silicon, macOS 14+) |
-| Tray icon | Yes | StatusNotifierItem | Menu bar |
-| Updates | Quiet download, idle restart | Asks when installed under `~/.local`; otherwise opens the release page | Opens the release page |
+| Tray | Yes | StatusNotifierItem | Menu bar |
+| Updates | Download in the background, restart when idle | Asks, when installed under `~/.local`. Flatpak does not check | Opens the release page |
 
 <details>
 <summary><b>Sign-in on Linux and macOS</b></summary>
 
-- Uses your default browser when it is Chromium- or Firefox-based, else the first one installed.
-  - Chrome, Chromium, Edge, Brave, Helium, Vivaldi, Firefox, Zen, LibreWolf, Floorp
+- Uses your default browser if it is Chromium- or Firefox-based, else the first one installed: Chrome, Chromium, Edge, Brave, Helium, Vivaldi, Firefox, Zen, LibreWolf, Floorp.
 - Settings > General > Teams session browser picks another one.
-- The browser runs headless with its own profile. It only shows a window when Teams asks you to sign in.
+- The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
-- A built-in login without a browser is planned.
 
 </details>
 
 <details>
 <summary><b>Linux details</b></summary>
 
-- **Install:** on first start the app offers to install itself to `~/.local/share/rusty-teams/teams` and adds it to the application menu. Settings > General can install, replace or remove it.
-- **Updates:** a release build installed under `~/.local` asks, then downloads and restarts. Other copies open the release page. Flatpak does not check.
-- **Tray:** KDE Plasma natively, GNOME with the AppIndicator extension. "Show icon in the tray" plus "On close, keep the application running" keeps the app in the tray.
+- **Install:** on first start the app offers to install itself to `~/.local/share/rusty-teams/teams` and add a menu entry. Settings > General can install, replace or remove it.
+- **Tray:** KDE Plasma natively, GNOME with the AppIndicator extension.
 - **Window id:** `rusty-teams`, for window manager rules.
-- **Emoji:** a bundled Noto Color Emoji font, so they look the same on every distro.
+- **Screen sharing on Wayland:** uses the desktop ScreenCast portal (KDE, GNOME, Hyprland).
+- **Runtime:** calls need glib.
 
 </details>
 
 <details>
-<summary><b>macOS details</b></summary>
+<summary><b>Google Calendar</b></summary>
 
-- Screen share uses the ScreenCaptureKit system dialog.
+1. Settings > Calendar accounts > Connect Google.
+2. Finish sign-in in the browser. If Google says the app is not verified, choose Advanced, then continue.
+3. Pick the home calendar and optional extra calendars to write new meetings to.
+
+Release builds include an OAuth client. To use your own, paste its client ID and secret on the same page. Local builds without a built-in client read `TEAMS_GOOGLE_CLIENT_ID` and `TEAMS_GOOGLE_CLIENT_SECRET`.
 
 </details>
 
-The remaining gaps are planned, see [ROADMAP.md](ROADMAP.md).
-
-## Quick start
-
-Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
-
-Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>`. A nightly updates to newer nightlies and then to the next release; a release build never offers nightlies.
-
-Or build it yourself:
-
-```bash
-cargo run --release -p app
-```
-
-### Google Calendar (optional)
-
-1. Settings > Calendar accounts > Connect Google.
-2. Finish sign-in in the browser (if Google says the app is not verified, choose Advanced, then continue).
-3. Choose the home calendar and optional dual-write targets.
-
-Release builds bake in the project OAuth Desktop client, so those steps are enough when the client fields are empty. To use your own Desktop client, paste the client ID and client secret on that same page (the page has the short Google Cloud Console guide) and save. A saved pair is used instead of the built-in client and instead of `TEAMS_GOOGLE_CLIENT_ID` / `TEAMS_GOOGLE_CLIENT_SECRET`. Local builds without a built-in client stay Outlook-only until you save a pair or export those variables before `cargo run`:
-
-```bash
-export TEAMS_GOOGLE_CLIENT_ID="….apps.googleusercontent.com"
-export TEAMS_GOOGLE_CLIENT_SECRET="…"
-```
-
-| Task | Command |
-|---|---|
-| Linux build needs clang 21+ (libwebrtc's hermetic libc++), mold (set in `.cargo/config.toml`) and the system libraries CI installs (`.github/actions/setup-linux`); sccache shares compiled deps across worktrees | `sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfontconfig-dev libasound2-dev libpulse-dev libva-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libwayland-dev libpipewire-0.3-dev`, clang from [apt.llvm.org](https://apt.llvm.org) if the distro one is older than 21 |
-| Against Chrome on a debug port | `cargo run -p app -- --endpoint http://127.0.0.1:9222` |
-| Windows exe from WSL/Linux | `scripts/build-windows.sh crates/app teams` |
-| macOS .app (Apple Silicon, macOS 14+), Xcode CLT only | `scripts/build-macos.sh crates/app teams` |
-| Linux AppImage, deb, rpm and tar.gz in `dist/release` (needs [nfpm](https://nfpm.goreleaser.com) for deb/rpm) | `packaging/linux/package.sh` |
-| Tests | `cargo test` |
-| Headless screenshot (Xvfb, xdotool, xclip, mesa-vulkan-drivers) | `cargo build -p app && scripts/headless-shot.sh shot.png -- "mousemove 450 740" "click 1" "type hello"` |
-| Layout sweep before every UI deploy: 8 screens at 640x480 and 1920x1080, PNGs in `target/layout-sweep` (look at each) | `cargo build -p app && scripts/layout-sweep.sh` |
-| Layout guard: no overlapping or clipped elements, no negative offsets outside `widgets::corner_badge` | `cargo test -p app layout_guard` |
-
 ## How it works
 
-Rusty Teams never sees your password and never stores a token.
-It signs you in through a real Teams web page and lets that page make the API calls.
+Rusty Teams signs you in through a hidden Teams web page and borrows that page's tokens for its API calls.
 
 ```
 +--------------------------- Rusty Teams (Rust) ---------------------------+
@@ -194,11 +146,13 @@ It signs you in through a real Teams web page and lets that page make the API ca
 <details>
 <summary><b>Sign-in and tokens</b></summary>
 
-1. A hidden browser page loads Teams web with its own profile. On Windows this is WebView2, so single sign-on with the Windows account usually just works. On Linux with a Chromium browser, including the Flatpak, a sign-in of an account that an identity broker on the session bus holds (Microsoft's Intune broker or Himmelblau) carries the broker's SSO cookie, so device-based conditional access passes.
-2. If Teams asks for a login, the login window shows itself. After that the page stays parked in the background.
-3. Every API call is sent to that page over CDP. A small script (`crates/session/assets/fetch.js`) picks the matching token from the page's MSAL cache, refreshes it when needed, and runs the `fetch`.
-4. The page only hands out access tokens. Rust sends the requests itself and keeps each token in memory until shortly before it expires, never stored or logged. Websocket exchanges and calls that need the app's cookies still run inside the page. `TEAMS_PAGE_FETCH=1` sends everything through the page again.
-5. The Trouter socket is opened from Rust too, so the page can park even during a call.
+1. A hidden browser page loads Teams web with its own profile. On Windows this is WebView2, so single sign-on with the Windows account usually just works. On Linux, an identity broker on the session bus (Intune broker or Himmelblau) provides SSO, so device-based conditional access passes.
+2. If Teams asks for a login, the login window shows itself. Afterwards the page stays parked in the background.
+3. A small script (`crates/session/assets/fetch.js`) picks the matching token from the page's MSAL cache and refreshes it when needed.
+4. Rust sends the requests itself and keeps access tokens in memory only, never logged. The Microsoft session persists in the sign-in browser profile: its MSAL cache is on disk and its cache-key cookie is kept for 90 days (`crates/session/src/msal_key.rs`). `TEAMS_PAGE_FETCH=1` sends everything through the page instead.
+5. The Trouter socket is opened from Rust too, so the page can stay parked during a call.
+
+Google Calendar refresh tokens use the OS keyring, keyed by account id; access tokens stay in memory. Existing plaintext Google tokens are removed from calendar metadata only after their keyring write succeeds. If the keyring is unavailable, the existing tokens remain in the private database and migration retries after restart. Inactive organizations keep their legacy plaintext tokens until that organization's calendar accounts are loaded. Connecting a Google account requires an available keyring.
 
 </details>
 
@@ -207,12 +161,11 @@ It signs you in through a real Teams web page and lets that page make the API ca
 
 | Step | What happens |
 |---|---|
-| Start | The UI renders from the SQLite cache right away. A chat still syncing shows a progress line in its header. Skeleton bubbles only when the cache has no messages yet |
-| Window | `app` draws. `app-state` holds the session on screen. `app-call-model` holds the call window |
+| Start | The UI renders from the SQLite cache right away |
 | Sync | `core` fetches chats and channels from Graph with delta queries, pins and folders from the chat service |
-| Live | `chatsvc` keeps the Trouter WebSocket open. An event only says "something changed", the content is then fetched fresh |
+| Live | `chatsvc` keeps the Trouter socket open. An event only says "something changed", the content is then fetched fresh |
 | Write | Sends, edits and reactions go out through Graph or the chat service, then the cache updates |
-| Search | Local FTS5 index over cached messages, no server round trip |
+| Search | Local FTS5 index over cached messages |
 
 </details>
 
@@ -230,7 +183,7 @@ It signs you in through a real Teams web page and lets that page make the API ca
 | `core` | Sync engine, draft model, people ranking, cards |
 | `store` | SQLite cache, migrations, search, image file cache |
 | `calling` | Native calls: Teams signaling, SDP translation, libwebrtc audio and video |
-| `mcp` | Local MCP server: read chats, propose a reply or a reaction |
+| `mcp` | Local MCP server |
 | `graph` | Typed Microsoft Graph client with batching and paging |
 | `chatsvc` | Teams chat service: Trouter realtime, pins, folders, receipts |
 | `session` | `Transport` trait, CDP session, in-page fetch |
@@ -240,27 +193,48 @@ It signs you in through a real Teams web page and lets that page make the API ca
 
 </details>
 
+## Build from source
+
+```bash
+cargo run --release -p app
+```
+
+`cargo run -p app -- --demo` starts with demo data and no account.
+
 <details>
-<summary><b>Where a change lives</b></summary>
+<summary><b>Build dependencies and scripts</b></summary>
 
-The same table is in `AGENTS.md`.
+Linux needs clang 21+ (from [apt.llvm.org](https://apt.llvm.org) if your distro ships an older one), mold and these libraries:
 
-| Change | Files |
+```bash
+sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfontconfig-dev \
+  libasound2-dev libpulse-dev libva-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev \
+  libxcb1-dev libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev \
+  libwayland-dev libpipewire-0.3-dev
+```
+
+| Task | Command |
 |---|---|
-| Chat list, folders, pins | `crates/app/src/views/sidebar.rs`, state in `crates/app-state/src/sidebar_model.rs` |
-| Messages, reactions, save and pin | `crates/app/src/views/conversation.rs`, rows in `crates/app-state/src/rows.rs`, reaction toolbar in `crates/app/src/views/message_actions.rs`, save/pin/forward in `crates/app-state/src/message_actions.rs`. Reaction requests are `set_reaction` in `crates/core/src/actions.rs` |
-| Composer, formatting, drafts | `crates/app/src/views/composer.rs`, model `crates/core/src/draft.rs`, saved text `crates/store/src/drafts.rs`. The send request is `send_message` in `crates/core/src/actions.rs` |
-| Sync, paging, hide, unread | `crates/core/src/engine.rs`, tests `crates/core/tests/engine.rs`, transport `crates/core/src/remote.rs` and `crates/chatsvc/` |
-| Call window and media | `crates/app/src/views/call_view.rs` and the other `call_*.rs` files, state in `crates/app-call-model/`, actions in `crates/app-state/src/call/actions.rs`, media loop `drive` in `crates/calling/src/call/mod.rs` |
-| Demo data | Chats in `crates/app-state/src/demo.rs`. Call scenes in `crates/app-call-model/src/demo.rs` and `demo_scene.rs`. Run `cargo run -p app -- --demo` |
-| Layout overlap rules | `crates/app/src/layout_guard.rs`. Check with `cargo test -p app layout_guard` |
+| Tests | `cargo test` |
+| Windows `.exe` from WSL or Linux | `scripts/build-windows.sh crates/app teams` |
+| macOS `.app` (Xcode CLT only) | `scripts/build-macos.sh crates/app teams` |
+| Linux packages in `dist/release` (deb and rpm need [nfpm](https://nfpm.goreleaser.com)) | `packaging/linux/package.sh` |
+| Against Chrome on a debug port | `cargo run -p app -- --endpoint http://127.0.0.1:9222` |
 
 </details>
 
-## Roadmap
-
-Open and finished features by priority: [ROADMAP.md](ROADMAP.md)
+Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) maps each area to its files.
 
 ## License
 
 [MIT](LICENSE)
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=danieldaeschle%2Frusty-teams&type=date&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=danieldaeschle/rusty-teams&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=danieldaeschle/rusty-teams&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=danieldaeschle/rusty-teams&type=date&legend=bottom-right" />
+ </picture>
+</a>

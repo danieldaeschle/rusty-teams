@@ -216,9 +216,17 @@ fn partial_path(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 fn already_staged(paths: &UpdatePaths, tag: &str) -> bool {
+    already_staged_with_verifier(paths, tag, release_signature::verify_file)
+}
+
+fn already_staged_with_verifier(
+    paths: &UpdatePaths,
+    tag: &str,
+    verify: impl FnOnce(&std::path::Path) -> Result<(), String>,
+) -> bool {
     paths.update_exe.exists()
         && fs::read_to_string(&paths.version_file).is_ok_and(|staged| staged.trim() == tag)
-        && release_signature::verify_file(&paths.update_exe).is_ok()
+        && verify(&paths.update_exe).is_ok()
 }
 
 fn signature_asset(release: &Release, asset: &ReleaseAsset) -> Option<String> {
@@ -235,11 +243,11 @@ async fn download_verified(
     update: &AvailableUpdate,
     progress: Option<&AtomicU64>,
 ) -> Result<(Vec<u8>, Option<String>), String> {
+    if !release_signature::required() {
+        return Err("this build has no release verification key; use the release page".to_owned());
+    }
     let bytes = get(client, &update.asset.browser_download_url, progress).await?;
     verify_download(&update.asset, &bytes)?;
-    if !release_signature::required() {
-        return Ok((bytes, None));
-    }
     let url = update
         .signature_url
         .as_deref()
@@ -539,6 +547,39 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_staged_update_is_ready_only_for_its_tag_and_unchanged_bytes() {
+        use base64::Engine as _;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        let document = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+        let key: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
+        let signature =
+            base64::engine::general_purpose::STANDARD.encode(pair.sign(EXECUTABLE_MAGIC).as_ref());
+        let directory = tempfile::tempdir().unwrap();
+        let paths = UpdatePaths::beside(&directory.path().join("teams"));
+        stage(&paths, "v0.2.0", EXECUTABLE_MAGIC, Some(&signature)).unwrap();
+        let verify =
+            |file: &std::path::Path| release_signature::verify_file_with_keys(file, &[key]);
+        assert!(already_staged_with_verifier(&paths, "v0.2.0", verify));
+        assert!(!already_staged_with_verifier(&paths, "v0.3.0", verify));
+        fs::write(&paths.update_exe, b"tampered").unwrap();
+        assert!(!already_staged_with_verifier(&paths, "v0.2.0", verify));
+    }
+
+    #[gpui_kit::test]
+    async fn a_keyless_build_refuses_to_download(cx: &mut gpui_kit::TestAppContext) {
+        assert!(!release_signature::required());
+        let update = AvailableUpdate {
+            tag: "v0.2.0".to_owned(),
+            asset: release("v0.2.0", false).assets.remove(0),
+            signature_url: None,
+        };
+        let client = cx.update(|cx| cx.http_client());
+        let error = download_verified(&client, &update, None).await.unwrap_err();
+        assert!(error.contains("no release verification key"));
+    }
+
+    #[test]
     fn staging_writes_the_exe_before_the_version() {
         let directory = tempfile::tempdir().unwrap();
         let paths = UpdatePaths::beside(&directory.path().join("teams"));
@@ -554,7 +595,11 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o111, 0o111);
         }
+        assert!(!release_signature::required());
         assert!(already_staged(&paths, "v0.2.0"));
+        assert!(!already_staged_with_verifier(&paths, "v0.2.0", |file| {
+            release_signature::verify_file_with_keys(file, &[[1; 32]])
+        }));
         assert!(!already_staged(&paths, "v0.3.0"));
         assert!(!partial_path(&paths.update_exe).exists());
     }

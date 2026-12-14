@@ -419,6 +419,42 @@ async fn gif_and_sticker_images_load_without_graph_and_keep_their_cache_key() {
     assert!(engine.image(proxied).is_some());
 }
 #[tokio::test]
+async fn a_public_card_picture_loads_without_a_token_and_account_ones_are_refused() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let image = |url: &str| teams_core::ImageRef {
+        id: "card".to_owned(),
+        url: url.to_owned(),
+        width: None,
+        height: None,
+        alt: None,
+    };
+    let public = "https://img.example/hero.png";
+    let mut events = engine.subscribe();
+    engine.fetch_public_image(&image(public)).await.unwrap();
+    assert_eq!(*fake.external_requests.lock().unwrap(), [public]);
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::ImagesChanged {
+            keys: vec![public.to_owned()]
+        }
+    );
+    assert!(engine.image(public).is_some());
+    // Only https, and never an image that needs the account's token.
+    let proxied = "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fbar.png";
+    for refused in [
+        "http://img.example/hero.png",
+        proxied,
+        "data:image/png;base64,AAAA",
+    ] {
+        assert!(
+            engine.fetch_public_image(&image(refused)).await.is_err(),
+            "{refused}"
+        );
+    }
+    assert_eq!(fake.external_requests.lock().unwrap().len(), 1);
+}
+#[tokio::test]
 async fn a_failed_image_fetch_is_an_error_and_can_be_retried() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;

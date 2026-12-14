@@ -1530,7 +1530,11 @@ fn browser_rtp_from_teams(
     attributes.push(Attribute::flag("rtcp-mux"));
     Media {
         kind: source.kind.clone(),
-        port: BROWSER_PORT.to_owned(),
+        port: if role == LineRole::ScreenShare && source.port == "0" {
+            source.port.clone()
+        } else {
+            BROWSER_PORT.to_owned()
+        },
         proto: BROWSER_PROTO.to_owned(),
         formats: source.formats.clone(),
         connection: Some(BROWSER_CONNECTION.to_owned()),

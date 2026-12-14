@@ -27,6 +27,7 @@ mod main_window;
 mod mermaid;
 pub mod notify;
 mod quit;
+mod reopen_view;
 mod settings;
 mod sign_out;
 mod video_player;
@@ -284,10 +285,12 @@ fn main() {
     .then(store::account::move_legacy_folders);
     session::ensure_crypto_provider();
     app_base::version::set_build_version(VERSION_MARKER.trim_start_matches("teams-build:"));
-    if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty())
-        && let Err(error) = app_base::release_signature::set_public_keys(key)
-    {
-        log::error!("release public key unusable, updates stay off: {error}");
+    if let Some(key) = option_env!("TEAMS_RELEASE_PUBLIC_KEY").filter(|key| !key.is_empty()) {
+        if let Err(error) = app_base::release_signature::set_public_keys(key) {
+            log::error!("release public key unusable, updates stay off: {error}");
+        }
+    } else {
+        log::info!("no release verification key: updates open the release page only");
     }
     if let Some(tag) = option_env!("TEAMS_RELEASE_TAG") {
         app_base::version::set_release_tag(tag);

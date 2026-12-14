@@ -8,7 +8,7 @@ const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
-const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
+const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -654,7 +654,7 @@ mod tests {
             [
                 "wsl.exe",
                 "--cd",
-                "~",
+                "~/.rusty-teams/build",
                 "-e",
                 "sh",
                 "-lc",

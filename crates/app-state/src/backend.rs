@@ -836,7 +836,24 @@ async fn calendar_loop(session: Session, store: Arc<Store>, events: EventSender)
         deferred_fetch = None;
         last_fetch = Some(tokio::time::Instant::now());
         let (start, end) = fetch_window(Utc::now(), Local::now().offset().fix());
-        let accounts = store::load_calendar_accounts(&store);
+        let calendar_store = store.clone();
+        let accounts = match tokio::task::spawn_blocking(move || {
+            let accounts = store::load_calendar_accounts(&calendar_store);
+            if let Err(error) = store::finish_google_token_cleanup(&calendar_store) {
+                crate::diagnostics::record(format!(
+                    "calls: Google credential cleanup deferred: {error}"
+                ));
+            }
+            accounts
+        })
+        .await
+        {
+            Ok(accounts) => accounts,
+            Err(error) => {
+                crate::diagnostics::record(format!("calls: calendar accounts not loaded: {error}"));
+                continue;
+            }
+        };
         let mut fetched_accounts = accounts.clone();
         let mut combined = Vec::new();
         let mut outlook_failed = false;

@@ -33,6 +33,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/users/ME/conversations/{id}/properties?name=channelNotificationSettings` | PUT | `crates/chatsvc/src/conversations.rs` | channel notification write | W | no |
 | `/users/ME/conversations/{channel};messageid={root}/messages` | POST | `crates/chatsvc/src/messages.rs` (`post_message`) | channel quote reply in the Teams blockquote shape + `qtdMsgs` (Graph cannot carry it) | W | no - Graph replies lose the Teams quote |
 | `/users/ME/conversations/{chat}/messages` | POST | `crates/chatsvc/src/messages.rs` (`post_message`) | chat quote reply (also `48:notes`) in the Teams blockquote shape + `qtdMsgs`, see `write-path-parity.md` | W | no - Graph beta `replyWithQuote` writes a `messageReference` attachment instead of the Teams quote |
+| `/users/ME/conversations/{id}/messages?view=msnp24Equivalent&pageSize=N&startTime=1` (+ backwardLink) | GET | `crates/chatsvc/src/chat_listing.rs` (`messages`, `messages_at`) | chat history pages like Teams web: newest page, then the older-page link (kept in `sync_state.older_cursor`); also the meeting recap and transcript walks | R | partly - `/chats/{id}/messages` pages history; no meeting system events, no `48:notes` |
 | `/users/ME/conversations/{id}/messages?view=msnp24Equivalent&pageSize=N` | GET | `crates/chatsvc/src/links.rs` | message `properties.links` for link previews | R | no - links property not in Graph |
 | `/users/ME/conversations/{id}/messages?view&pageSize` | GET | `crates/chatsvc/src/translate.rs` | message language stamps | R | no |
 | `/users/ME/conversations/{thread}/messages?view&pageSize=200` | GET | `crates/chatsvc/src/recap.rs` | audio-only recording detection (videoContent) | R | no |
@@ -107,6 +108,8 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/teams/{groupId}/channels/{OID:substrateGroupId@tenant}?forceSync=false` | PATCH, DELETE | `crates/chatsvc/src/team_admin.rs` | rename / delete private channel | W | yes - as for standard channels, same missing scopes |
 
 ## Presence (`presence.teams.microsoft.com/v1`)
+
+Base and token resource come from `POST teams.cloud.microsoft/api/authsvc/v1.0/authz` (`crates/chatsvc/src/presence/base.rs`), as in Teams with `enableAfdPresenceEndpoint`: requests go to `regionGtms.presenceUPS` (e.g. `teams.cloud.microsoft/ups/noam/`) with a token for `regionGtms.unifiedPresence` (e.g. `noam.presence.teams.microsoft.com`). Without `presenceUPS` they go to `unifiedPresence` itself; without an answer to `presence.teams.microsoft.com`.
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|

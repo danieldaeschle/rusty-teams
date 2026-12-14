@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, VideoKey};
+use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, ShareSource, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -744,16 +744,12 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
         } else {
             format!("Share screen {}", index + 1)
         };
-        let thumbnail = model.share_thumbnail(source);
+        let item = share_source_item(label, app, source, IconName::Monitor, SCREEN_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(
-            share_source_item(label, thumbnail, IconName::Monitor, SCREEN_THUMBNAIL).on_click(
-                move |_, _, cx| {
-                    app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
-                },
-            ),
-        );
+        popup = popup.item(item.on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
+        }));
     }
     popup = popup
         .separator()
@@ -764,27 +760,33 @@ fn share_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
     }
     for source in windows {
         let label = source.label();
-        let thumbnail = model.share_thumbnail(source);
+        let item = share_source_item(label, app, source, IconName::AppWindow, WINDOW_THUMBNAIL);
         let source = source.clone();
         let app = app.clone();
-        popup = popup.item(
-            share_source_item(label, thumbnail, IconName::AppWindow, WINDOW_THUMBNAIL).on_click(
-                move |_, _, cx| {
-                    app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
-                },
-            ),
-        );
+        popup = popup.item(item.on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| state.start_call_share(source.clone(), cx))
+        }));
     }
     popup
 }
 
+/// The dropdown builds its items once per opening, before the thumbnails taken on opening
+/// arrive, so each item reads its thumbnail from the call when it is drawn.
 fn share_source_item(
     label: String,
-    thumbnail: Option<Arc<RenderImage>>,
+    app: &Entity<AppState>,
+    source: &ShareSource,
     fallback: IconName,
     (width, height): (f32, f32),
 ) -> PopupMenuItem {
-    PopupMenuItem::element(move |_, _| {
+    let app = app.clone();
+    let source = source.clone();
+    PopupMenuItem::element(move |_, cx| {
+        let thumbnail = app
+            .read(cx)
+            .call
+            .as_ref()
+            .and_then(|call| call.model.share_thumbnail(&source));
         let preview = div()
             .debug_selector(|| SHARE_THUMBNAIL_TAG.into())
             .flex_none()
@@ -1487,21 +1489,21 @@ pub fn render_call_view(
     let share_stage = share_stage_element(app, state, call);
     let region = stage_region(app, state, call, now, hold, share_stage);
 
+    let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);
+    let shows_chat = call.chat_thread().is_some() && !folded.folds(Foldable::Chat);
+    let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
-        .when(
-            model.has_reaction_controls() && !folded.folds(Foldable::Reactions),
-            |row| row.child(reactions_button(app, model)),
-        )
-        .when(
-            call.chat_thread().is_some() && !folded.folds(Foldable::Chat),
-            |row| row.child(chat_button(app, call.chat_open, state.call_chat_unread())),
-        )
-        .when(
-            model.kind != CallKind::Test && !folded.folds(Foldable::People),
-            |row| row.child(people_button(app, call.people_open, model.raised_hands())),
-        );
+        .when(shows_reactions, |row| {
+            row.child(reactions_button(app, model))
+        })
+        .when(shows_chat, |row| {
+            row.child(chat_button(app, call.chat_open, state.call_chat_unread()))
+        })
+        .when(shows_people, |row| {
+            row.child(people_button(app, call.people_open, model.raised_hands()))
+        });
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1534,8 +1536,9 @@ pub fn render_call_view(
         .items_center()
         .child(devices)
         .child(group_divider())
-        .child(panels_and_reactions)
-        .child(group_divider())
+        .when(shows_reactions || shows_chat || shows_people, |row| {
+            row.child(panels_and_reactions).child(group_divider())
+        })
         .child(stage_and_more);
     let header = header.child(title_group).child(controls).child(end_group);
 

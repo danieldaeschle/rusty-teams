@@ -41,7 +41,6 @@ pub fn with_link_menu(element: Stateful<Div>, url: String) -> AnyElement {
 #[derive(Default)]
 struct MenuState {
     menu: Option<Entity<PopupMenu>>,
-    previous_focus: Option<FocusHandle>,
     open: bool,
     position: Point<Pixels>,
     _dismissed: Option<Subscription>,
@@ -71,12 +70,7 @@ impl LinkContextMenu {
                 (state.clone(), state)
             });
         if !has_links {
-            let old = std::mem::take(&mut *state.menu.borrow_mut());
-            if let (Some(menu), Some(focus)) = (old.menu, old.previous_focus)
-                && menu.focus_handle(cx).contains_focused(window, cx)
-            {
-                focus.focus(window, cx);
-            }
+            *state.menu.borrow_mut() = MenuState::default();
             return None;
         }
         let shown = {
@@ -166,7 +160,6 @@ impl LinkContextMenu {
             *state.borrow_mut() = MenuState {
                 open: true,
                 position: event.position,
-                previous_focus: previous_focus.clone(),
                 ..MenuState::default()
             };
             let state = state.clone();
@@ -174,14 +167,23 @@ impl LinkContextMenu {
                 if !state.borrow().open {
                     return;
                 }
-                let view = PopupMenu::build(window, cx, move |popup, _, _| {
+                let view = PopupMenu::build(window, cx, |popup, _, _| {
                     let popup = fill_link_menu(popup, url);
-                    // Dismissing the menu gives focus back to where it was.
-                    match previous_focus {
-                        Some(focus) => popup.action_context(focus),
+                    match &previous_focus {
+                        Some(focus) => popup.action_context(focus.clone()),
                         None => popup,
                     }
                 });
+                if let Some(focus) = previous_focus {
+                    // Removing the text drops the popup without a DismissEvent.
+                    window
+                        .observe_release(&view, cx, move |popup, window, cx| {
+                            if popup.focus_handle(cx).is_focused(window) {
+                                focus.focus(window, cx);
+                            }
+                        })
+                        .detach();
+                }
                 let weak = Rc::downgrade(&state);
                 let dismissed =
                     window.subscribe(&view, cx, move |_, _: &DismissEvent, window, _| {
@@ -228,7 +230,7 @@ mod tests {
 
     struct MessageRow {
         right_clicks: Rc<Cell<usize>>,
-        content: fn() -> AnyElement,
+        content: Box<dyn Fn() -> AnyElement>,
     }
 
     impl Render for MessageRow {
@@ -268,7 +270,7 @@ mod tests {
 
     fn open(
         cx: &mut TestAppContext,
-        content: fn() -> AnyElement,
+        content: impl Fn() -> AnyElement + 'static,
     ) -> (VisualTestContext, Rc<Cell<usize>>) {
         cx.update(gpui_kit::init);
         let right_clicks = Rc::new(Cell::new(0));
@@ -284,7 +286,7 @@ mod tests {
             gpui_kit::open_window(options, cx, |_, cx| {
                 cx.new(|_| MessageRow {
                     right_clicks: row_clicks,
-                    content,
+                    content: Box::new(content),
                 })
             })
             .expect("open test window")
@@ -374,6 +376,45 @@ mod tests {
         right_click(&mut visual, FIRST_WORD);
         assert!(menu_labels(&mut visual).is_empty());
         assert_eq!(row_right_clicks.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn removing_link_text_restores_focus_unless_it_moved(cx: &mut TestAppContext) {
+        let visible = Rc::new(Cell::new(true));
+        let show_link = visible.clone();
+        let (mut visual, _) = open(cx, move || {
+            if show_link.get() {
+                selectable("example link", Some((0, URL)))
+            } else {
+                div().into_any_element()
+            }
+        });
+        for move_focus in [false, true] {
+            visible.set(true);
+            let previous = visual.update(|window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                focus
+            });
+            right_click(&mut visual, FIRST_WORD);
+            assert!(!menu_labels(&mut visual).is_empty());
+            let expected = visual.update(|window, cx| {
+                assert!(!previous.is_focused(window));
+                let expected = if move_focus {
+                    let other = cx.focus_handle();
+                    other.focus(window, cx);
+                    other
+                } else {
+                    previous
+                };
+                visible.set(false);
+                window.render_frame(cx);
+                expected
+            });
+            visual.run_until_parked();
+            assert!(menu_labels(&mut visual).is_empty());
+            visual.update(|window, _| assert!(expected.is_focused(window)));
+        }
     }
 
     #[gpui_kit::test]

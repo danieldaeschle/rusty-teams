@@ -8,7 +8,6 @@ const FPS_UNIT: f64 = 100.0;
 const BITRATE_UNIT: u64 = 1200;
 const SCALE_STEP: f64 = 1.01;
 const MAX_SCALE: f64 = 16.0;
-pub const KEYFRAME_NUDGE: f64 = 1.1;
 const KNOWN_KEYS: [&str; 10] = [
     "max-fs",
     "max-fps",
@@ -250,6 +249,14 @@ pub fn plan_layers(
         .collect()
 }
 
+pub fn keyframe_rids(plans: &[LayerPlan]) -> Vec<String> {
+    plans
+        .iter()
+        .filter(|plan| plan.active && plan.keyframe)
+        .map(|plan| plan.rid.clone())
+        .collect()
+}
+
 pub fn capture_macroblocks(width: u32, height: u32) -> u32 {
     macroblocks(f64::from(width), f64::from(height))
 }
@@ -484,6 +491,16 @@ mod tests {
             vec![true, false, false]
         );
         assert!(plans[0].limits.unwrap().scale_down_by > 1.0);
+    }
+
+    #[test]
+    fn a_keyframe_is_asked_only_for_active_layers_that_request_one() {
+        let mut limits = simulcast_request(1, THREE_LAYERS).limits;
+        limits[1].keyframe = true;
+        let mut plans = plan_layers(&limits, Some((1280, 720)), &rids());
+        assert_eq!(keyframe_rids(&plans), vec![plans[1].rid.clone()]);
+        plans[1].active = false;
+        assert!(keyframe_rids(&plans).is_empty());
     }
 
     #[test]
