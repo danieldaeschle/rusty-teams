@@ -2391,8 +2391,11 @@ impl Render for SidebarView {
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
             SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,
         };
-        v_flex()
-            .debug_selector(|| "shell/islands/sidebar".into())
+        // Bold names would get a monochrome emoji: the system fallback for a heavier weight skips
+        // the color emoji font, which only has a regular face.
+        let mut root = v_flex();
+        root.text_style().font_fallbacks = Some(theme::emoji_fallbacks());
+        root.debug_selector(|| "shell/islands/sidebar".into())
             .w(px(SIDEBAR_WIDTH))
             .h_full()
             .flex_none()

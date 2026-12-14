@@ -32,6 +32,11 @@ pub const EMOJI_FONT_FAMILY: &str = "Apple Color Emoji";
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub const EMOJI_FONT_FAMILY: &str = "Noto Color Emoji";
 
+/// Font fallbacks that keep emoji in color in bold text.
+pub fn emoji_fallbacks() -> gpui::FontFallbacks {
+    gpui::FontFallbacks::from_fonts(vec![EMOJI_FONT_FAMILY.to_owned()])
+}
+
 #[cfg(target_os = "linux")]
 const PLATFORM_FONT_FILES: [&[u8]; 1] =
     [include_bytes!("../../app/assets/fonts/NotoColorEmoji.ttf")];
