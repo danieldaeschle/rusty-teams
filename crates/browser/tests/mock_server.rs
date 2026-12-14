@@ -88,12 +88,22 @@ async fn ensure_running_starts_headless_with_the_teams_tab_only() {
 #[tokio::test]
 async fn ensure_running_on_a_running_browser_opens_only_missing_tabs() {
     let harness = harness().await;
-    harness.mock.start(&[FOREIGN]).await;
+    harness.mock.start(&["about:blank"]).await;
     harness.browser.ensure_running().await.unwrap();
     assert!(harness.launcher.requests.lock().unwrap().is_empty());
-    assert_eq!(harness.mock.urls(), [FOREIGN, TEAMS]);
+    assert_eq!(harness.mock.urls(), ["about:blank", TEAMS]);
     harness.browser.ensure_tabs().await.unwrap();
     assert_eq!(harness.mock.urls().len(), 2);
+}
+
+#[tokio::test]
+async fn an_identity_provider_page_without_teams_gets_no_extra_teams_tab() {
+    let harness = harness().await;
+    harness.mock.start(&[FOREIGN]).await;
+    harness.browser.ensure_running().await.unwrap();
+    assert_eq!(harness.mock.urls(), [FOREIGN]);
+    let status = harness.browser.status().await.unwrap();
+    assert_eq!(status.login_state, LoginState::Required);
 }
 
 #[tokio::test]

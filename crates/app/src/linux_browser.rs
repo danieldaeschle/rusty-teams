@@ -793,7 +793,19 @@ impl session::Transport for LinuxTransport {
                     app_tab_open: false,
                 });
             }
-            self.inner.diagnose().await
+            let diagnosis = self.inner.diagnose().await?;
+            if diagnosis.login_pending || diagnosis.app_tab_open {
+                return Ok(diagnosis);
+            }
+            let sign_in_pending = self
+                .browser
+                .status()
+                .await
+                .is_ok_and(|status| status.login_state == browser::LoginState::Required);
+            Ok(session::Diagnosis {
+                login_pending: sign_in_pending,
+                ..diagnosis
+            })
         })
     }
 
@@ -815,6 +827,7 @@ mod tests {
             login,
             parked,
             web: true,
+            secure: true,
         }
     }
 

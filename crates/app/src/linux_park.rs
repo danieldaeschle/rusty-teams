@@ -309,6 +309,7 @@ mod tests {
             login: false,
             parked: false,
             web: host.is_some(),
+            secure: host.is_some(),
         }
     }
 

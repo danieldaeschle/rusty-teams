@@ -307,7 +307,7 @@ impl Browser {
         Ok(Status {
             running: true,
             mode: self.mode(),
-            login_state: targets::login_state(&tabs),
+            login_state: targets::login_state(&tabs, self.inner.apps),
             tabs,
         })
     }
@@ -804,9 +804,9 @@ impl Browser {
 
     async fn ensure_tabs_locked(&self) -> Result<(), BrowserError> {
         let tabs = self.tabs().await?;
-        let login_open = tabs.iter().any(|tab| tab.login);
+        let sign_in_pending = targets::sign_in_pending(&tabs, self.inner.apps);
         for app in self.inner.apps.iter().copied() {
-            if targets::app_tab(&tabs, app).is_none() && !login_open {
+            if targets::app_tab(&tabs, app).is_none() && !sign_in_pending {
                 self.open_tab(app).await?;
             }
         }
