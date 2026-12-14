@@ -27,7 +27,10 @@ impl AppState {
     pub fn disconnect_google_account(&mut self, account_id: &str, cx: &mut Context<Self>) {
         let mut accounts = load_calendar_accounts(&self.store);
         accounts.disconnect_google(account_id);
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        if let Err(error) = save_calendar_accounts(&self.store, &accounts) {
+            self.raise_notice(error.to_string(), None, cx);
+            return;
+        }
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);
@@ -273,14 +276,16 @@ impl AppState {
             self.reopen_google_connect(cx);
             return;
         }
+        let teams_account = self.account.clone();
         let store = self.store.clone();
         self.google_connect_generation = self.google_connect_generation.wrapping_add(1);
         let generation = self.google_connect_generation;
         cx.spawn(async move |this, cx| {
             let prepared = runtime::spawn({
                 let store = store.clone();
+                let teams_account = teams_account.clone();
                 async move {
-                    let oauth = crate::google_oauth_client::resolve(&store)
+                    let oauth = crate::google_oauth_client::resolve(&teams_account, &store)
                         .await
                         .ok_or_else(|| tr("settings.calendar.not_in_build"))?;
                     let (redirect_uri, listener) = allocate_redirect_uri()

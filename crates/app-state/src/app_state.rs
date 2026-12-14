@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use chatsvc::{PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent};
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
+use store::account::Account;
 use store::{ChatRecord, Sidebar, Store};
 use teams_core::{
     Activity, Availability, ChatApp, ChatSection, ChatSectionSettings, CoreEvent, ImageRef,
@@ -13,6 +13,7 @@ use teams_core::{
 };
 
 use crate::backend::{BackendEvent, ConnectionState, Engine, LiveState};
+use crate::browser_control::BrowserControl;
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{ActiveCall, CallLauncher, CallMedia, MissedCall, Rings};
 use crate::card_state::{CardState, TaskDialogState};
@@ -142,6 +143,16 @@ impl Mode {
 }
 
 pub struct AppState {
+    /// The account whose session this state shows: its folders, browser and keyring entries.
+    pub account: Account,
+    /// The session's managed sign-in browser on Linux and macOS.
+    pub browser: Option<Arc<dyn BrowserControl>>,
+    /// The session's WebView2 sign-in host, which also hosts task module dialogs.
+    #[cfg(windows)]
+    pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    /// One relaunch per session: the sync and realtime loops can both ask for one before
+    /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
+    relaunching: bool,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
@@ -355,6 +366,11 @@ impl AppState {
         let calendar_prefs = crate::call::calendar_prefs::load_calendar_prefs(&store);
         let regional_prefs = crate::regional_format::load_regional_prefs(&store);
         let mut state = AppState {
+            account: Account::default(),
+            browser: None,
+            #[cfg(windows)]
+            task_dialog_host: None,
+            relaunching: false,
             store,
             engine: None,
             personal_session: None,
@@ -374,7 +390,7 @@ impl AppState {
             } else {
                 ConnectionState::Connecting
             },
-            browser_sign_in: crate::browser_sign_in::current(),
+            browser_sign_in: BrowserSignInState::Idle,
             live: LiveState::Off,
             last_sync: None,
             mode,
@@ -1673,7 +1689,7 @@ impl AppState {
                 self.connection = connection;
                 if self.connection == ConnectionState::Online {
                     // The account that signed in works: the next refusal may retry SSO off again.
-                    app_base::account_context::clear_os_sso_refused();
+                    app_base::account_context::clear_os_sso_refused(&self.account);
                 }
                 // Kept until the org list can name the org.
                 if self.connection == ConnectionState::Online
@@ -1688,7 +1704,6 @@ impl AppState {
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::BrowserSignIn(sign_in) => {
-                crate::browser_sign_in::set(sign_in.clone());
                 if sign_in != self.browser_sign_in {
                     app_base::diagnostics::record(format!("browser_sign_in: {sign_in:?}"));
                 }
@@ -1854,13 +1869,13 @@ impl AppState {
                 app_base::diagnostics::record(
                     "connection: switching to the personal Teams Free path",
                 );
-                relaunch_into_personal(cx);
+                self.relaunch_once(cx, "personal path");
             }
             BackendEvent::RetryWithoutOsSso => {
                 app_base::diagnostics::record(
                     "connection: consumer token refused, retrying without OS single sign-on",
                 );
-                relaunch_once(cx, "os sso refused");
+                self.relaunch_once(cx, "os sso refused");
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
@@ -1907,56 +1922,53 @@ impl AppState {
     ) {
         match realm {
             session::RealmKind::Personal => {
-                app_base::account_context::adopt_personal(email.to_owned());
+                app_base::account_context::adopt_personal(&self.account, email.to_owned());
             }
             session::RealmKind::Work | session::RealmKind::Unknown => {
-                app_base::account_context::adopt_work(email.to_owned());
+                app_base::account_context::adopt_work(&self.account, email.to_owned());
             }
         }
-        relaunch_process(cx, "cold start email");
+        self.relaunch_process(cx, "cold start email");
     }
 }
 
-/// One relaunch per process: the sync and realtime loops can both ask for one before
-/// `cx.quit()` runs, and two children would race for the same WebView2 profile.
-static ACCOUNT_RELAUNCH: AtomicBool = AtomicBool::new(false);
-
-fn relaunch_once(cx: &mut Context<AppState>, reason: &'static str) {
-    if ACCOUNT_RELAUNCH.swap(true, Ordering::SeqCst) {
-        return;
+impl AppState {
+    fn relaunch_once(&mut self, cx: &mut Context<Self>, reason: &'static str) {
+        if std::mem::replace(&mut self.relaunching, true) {
+            return;
+        }
+        self.relaunch_process(cx, reason);
     }
-    relaunch_process(cx, reason);
-}
 
-fn relaunch_into_personal(cx: &mut Context<AppState>) {
-    relaunch_once(cx, "personal path");
-}
+    /// «Switch account» (banner/settings action): clears the persisted context and relaunches
+    /// onto the email prompt (ADR 0031), the same cold start a fresh install gets.
+    pub fn switch_account(&mut self, cx: &mut Context<Self>) {
+        app_base::diagnostics::record("connection: switching account, back to the email prompt");
+        app_base::account_context::clear_and_skip_profile_detection(&self.account);
+        self.relaunch_process(cx, "switch account");
+    }
 
-/// «Switch account» (banner/settings action): clears the persisted context and relaunches onto
-/// the email prompt (ADR 0031), the same cold start a fresh install gets.
-pub fn switch_account(cx: &mut Context<AppState>) {
-    app_base::diagnostics::record("connection: switching account, back to the email prompt");
-    app_base::account_context::clear_and_skip_profile_detection();
-    relaunch_process(cx, "switch account");
-}
-
-/// Stops the managed browser, then re-execs this binary. The next process reads whatever
-/// [`app_base::account_context::AccountContext`] is on disk now (already updated by the caller
-/// before this runs). Argv keeps only the account flag instead of threading the target context through it.
-fn relaunch_process(cx: &mut Context<AppState>, reason: &'static str) {
-    let Ok(executable) = std::env::current_exe() else {
-        return;
-    };
-    crate::browser_control::stop_browser();
-    let mut command = std::process::Command::new(executable);
-    command.args(store::account::arguments()).env(
-        app_base::updater::RELAUNCH_ENV,
-        std::process::id().to_string(),
-    );
-    match command.spawn() {
-        Ok(_) => cx.quit(),
-        Err(error) => {
-            app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"))
+    /// Stops the managed browser, then re-execs this binary. The next process reads whatever
+    /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
+    /// caller before this runs). Argv keeps only the account flag instead of threading the
+    /// target context through it.
+    fn relaunch_process(&self, cx: &mut Context<Self>, reason: &'static str) {
+        let Ok(executable) = std::env::current_exe() else {
+            return;
+        };
+        if let Some(browser) = &self.browser {
+            browser.stop();
+        }
+        let mut command = std::process::Command::new(executable);
+        command.args(store::account::process().arguments()).env(
+            app_base::updater::RELAUNCH_ENV,
+            std::process::id().to_string(),
+        );
+        match command.spawn() {
+            Ok(_) => cx.quit(),
+            Err(error) => {
+                app_base::diagnostics::record(format!("could not relaunch for {reason}: {error}"))
+            }
         }
     }
 }

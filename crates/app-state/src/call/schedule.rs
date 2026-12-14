@@ -182,9 +182,16 @@ impl AppState {
             return receiver;
         };
         let accounts = store::load_calendar_accounts(&self.store);
-        let store = self.store.clone();
+        let (teams_account, store) = (self.account.clone(), self.store.clone());
         let created = runtime::spawn(async move {
-            super::meeting_create::create_across_targets(launcher, draft, accounts, store).await
+            super::meeting_create::create_across_targets(
+                launcher,
+                draft,
+                accounts,
+                teams_account,
+                store,
+            )
+            .await
         });
         cx.spawn(async move |this, cx| {
             let outcome = created
@@ -298,6 +305,7 @@ impl AppState {
         };
         let send_updates = self.rsvp_send_response;
         let store = self.store.clone();
+        let teams_account = self.account.clone();
         let deleted = runtime::spawn({
             let event_id = event_id.clone();
             async move {
@@ -313,6 +321,7 @@ impl AppState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::delete_google_event(
+                            &teams_account,
                             &store,
                             &mut accounts,
                             &account,
@@ -541,6 +550,7 @@ impl AppState {
         let send_response = self.rsvp_send_response;
         let comment = comment.to_owned();
         let store = self.store.clone();
+        let teams_account = self.account.clone();
         let answered = runtime::spawn({
             let event_id = event_id.clone();
             async move {
@@ -562,6 +572,7 @@ impl AppState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::respond_google_event(
+                            &teams_account,
                             &store,
                             &mut accounts,
                             &account,

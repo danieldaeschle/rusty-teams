@@ -91,6 +91,10 @@ impl RtpSender {
     pub fn set_video_encoder_backend(&self, backend: VideoEncoderBackend) {
         self.handle.set_video_encoder_backend(backend)
     }
+
+    pub fn generate_key_frame(&self, rids: &[String]) -> Result<(), RtcError> {
+        self.handle.generate_key_frame(rids)
+    }
 }
 
 impl Debug for RtpSender {

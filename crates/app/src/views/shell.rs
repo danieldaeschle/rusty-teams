@@ -169,6 +169,9 @@ fn jump_to_quoted(message_id: String, cx: &mut App) {
 #[cfg(windows)]
 fn watch_releases(running_tag: &'static str, cx: &mut App) {
     use app_base::release_feed;
+    if !app_base::release_signature::required() {
+        return;
+    }
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(release_feed::FIRST_CHECK_DELAY)
@@ -1450,7 +1453,9 @@ impl Render for AppShell {
                                     crate::browser_sign_in::BrowserSignInState::AwaitingSignIn
                                 );
                                 if signing_in {
-                                    crate::linux_browser::request_login_window(true);
+                                    if let Some(browser) = &state.browser {
+                                        browser.open_login_window(true);
+                                    }
                                     return;
                                 }
                             }
@@ -1464,7 +1469,10 @@ impl Render for AppShell {
             });
         let title_bar = render_title_bar(
             crate::active_appearance::current(cx).app_icon,
-            store::account::current(),
+            state
+                .account
+                .name()
+                .map(|name| SharedString::from(name.to_owned())),
             mode_label(state.mode),
             [
                 update_button(

@@ -109,16 +109,19 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 # The same icon the Windows exe embeds (assets/icon/app.rc); iconutil compiles
-# whatever sizes the set has, all downscaled from the 256px original.
+# whatever sizes the set has, all downscaled from the 1024px original with the
+# margin Apple's icon grid expects (the other platforms get it edge to edge).
 iconset="$(mktemp -d)/teams.iconset"
 mkdir -p "$iconset"
-png="$repoRoot/crates/app/assets/icon/teams-fast-256.png"
-for size in 16 32 64 128 256; do
+png="$repoRoot/crates/app/assets/icon/teams-rust-macos-1024.png"
+for size in 16 32 64 128 256 512 1024; do
   sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
 done
 cp "$iconset/icon_32x32.png" "$iconset/icon_16x16@2x.png"
 cp "$iconset/icon_64x64.png" "$iconset/icon_32x32@2x.png"
 cp "$iconset/icon_256x256.png" "$iconset/icon_128x128@2x.png"
+cp "$iconset/icon_512x512.png" "$iconset/icon_256x256@2x.png"
+mv "$iconset/icon_1024x1024.png" "$iconset/icon_512x512@2x.png"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
 
 # Developer ID signing when a certificate is configured in the build environment;

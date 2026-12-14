@@ -9081,6 +9081,8 @@ version = "0.9.0"
 dependencies = [
  "chrono",
  "directories",
+ "keyring",
+ "log",
  "rusqlite",
  "scraper",
  "serde",

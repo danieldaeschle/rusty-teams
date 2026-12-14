@@ -492,7 +492,7 @@ pub(super) async fn on_callback(
             {
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
-                let applied = if matches!(pending.change, Change::Hold(_))
+                let applied = if matches!(pending.change, Change::Hold { .. } | Change::Resume)
                     || (pending.change == Change::IceRestart && s.local_hold)
                 {
                     apply_hold_answer(
@@ -500,7 +500,7 @@ pub(super) async fn on_callback(
                         &answer.sdp,
                         &pending.signaled,
                         &pending.browser_offer,
-                        pending.change,
+                        &pending.change,
                         (s.layout == Layout::OneToOne)
                             .then_some(s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID)),
                         &mut s.current.held_camera_mid,
@@ -519,7 +519,7 @@ pub(super) async fn on_callback(
                     Ok(()) => {
                         let share_error = finish_share_answer(
                             &mut s.local_video,
-                            pending.change,
+                            &pending.change,
                             answer.from_mixer,
                             timeline,
                         );
@@ -535,8 +535,8 @@ pub(super) async fn on_callback(
                                 .await;
                         }
                         match pending.change {
-                            Change::Hold(hold) => {
-                                s.local_hold = hold;
+                            Change::Hold { .. } | Change::Resume => {
+                                s.local_hold = matches!(pending.change, Change::Hold { .. });
                                 silence_for_hold(
                                     s.local_hold,
                                     s.muted,
@@ -674,17 +674,19 @@ pub(super) async fn on_callback(
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
                 s.negotiator.same_peer_offer_failed();
-                rollback_offer(&s.current.peer).await;
+                s.glare_resend = Some(
+                    pending
+                        .rollback_for_glare(
+                            &s.current.peer,
+                            s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+                        )
+                        .await,
+                );
                 s.local_video.share_offer_rolled_back();
                 timeline.record(
                     "glare",
                     "the remote offer is answered first, ours goes out again after",
                 );
-                s.glare_resend = Some(GlareResend {
-                    change: pending.change,
-                    reply_tags: pending.reply_tags,
-                    at: Instant::now() + GLARE_RESEND_LIMIT,
-                });
             }
             let action = s
                 .negotiator
@@ -918,6 +920,12 @@ pub(super) async fn on_callback(
                                         timeline
                                             .record("video lines not attached", error.to_string());
                                     }
+                                }
+                                if let Some(resend) = &mut s.glare_resend {
+                                    resend.change.remember_hold_camera(
+                                        &s.current.peer,
+                                        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+                                    );
                                 }
                                 if answered.receiving_share_mid != s.remote_direct_share {
                                     if let Some(mid) = &s.remote_direct_share {
@@ -1297,16 +1305,19 @@ pub(super) async fn on_callback(
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
                 if let Some(pending) = s.same_peer.take() {
-                    rollback_offer(&s.current.peer).await;
                     if is_glare_rejection(&body) {
+                        let mut resend = pending
+                            .rollback_for_glare(
+                                &s.current.peer,
+                                s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+                            )
+                            .await;
+                        resend.reply_tags.clear();
+                        s.glare_resend = Some(resend);
                         s.local_video.share_offer_rolled_back();
                         timeline.record("glare", "our offer met theirs, it goes out again");
-                        s.glare_resend = Some(GlareResend {
-                            change: pending.change,
-                            reply_tags: Vec::new(),
-                            at: Instant::now() + GLARE_RESEND_LIMIT,
-                        });
                     } else {
+                        rollback_offer(&s.current.peer).await;
                         undo_change(pending.change, &mut s.local_video, control);
                     }
                 }

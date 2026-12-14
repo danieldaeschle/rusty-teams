@@ -471,7 +471,7 @@ fn settings_more_menu(
             PopupMenuItem::new(tr("status_menu.switch_account"))
                 .icon(menu_icon(IconName::LogOut).text_color(theme::red_soft()))
                 .on_click(move |_, _, cx| {
-                    switch_account_app.update(cx, |_, cx| crate::app_state::switch_account(cx));
+                    switch_account_app.update(cx, |state, cx| state.switch_account(cx));
                 }),
         )
     };
