@@ -152,6 +152,9 @@ pub struct OutlookCalendarInfo {
     pub group: bool,
     #[serde(default)]
     pub selected: bool,
+    /// A colleague's calendar shared into the mailbox (read with `Calendars.Read.Shared`).
+    #[serde(default)]
+    pub shared: bool,
 }
 
 impl OutlookCalendarInfo {
@@ -163,6 +166,7 @@ impl OutlookCalendarInfo {
             name: name.into(),
             group,
             selected: !group,
+            shared: false,
         }
     }
 }

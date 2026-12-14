@@ -67,9 +67,9 @@ pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
     CreatedEvent, DialIn, EventAttendee, HomeCalendar, NewEvent, OtherCalendar, PersonSchedule,
     Reminder, Repeat, Reply, ResponseType, ShowAs, apply_event_details, join_info_text,
-    meet_now_join_url, merge_calendar_events, new_event_body, new_event_body_with_join,
-    normalize_join_url, parse_calendar_events, parse_created_event, parse_graph_events, strip_html,
-    truncate_preview,
+    meet_now_join_url, merge_calendar_events, missing_permission, new_event_body,
+    new_event_body_with_join, normalize_join_url, parse_calendar_events, parse_created_event,
+    parse_graph_events, strip_html, truncate_preview,
 };
 pub use calllog::{CallDirection, CallLogEntry, CallOutcome};
 pub use cards::{

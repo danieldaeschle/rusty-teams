@@ -19,7 +19,27 @@ const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
 const GRAPH_READ_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.f";
 const UTC_PREFERENCE: &str = "outlook.timezone=\"UTC\"";
 const GROUPS_SCOPE: &str = "Group.Read.All";
+/// A colleague's calendar shared into the mailbox.
+const SHARED_SCOPE: &str = "Calendars.Read.Shared";
 const MAX_PAGES: usize = 5;
+/// Calendar views asked for at once. A user is in a group for every team, and Graph answers
+/// a burst of requests with 429.
+const MAX_PARALLEL: usize = 4;
+
+/// The token has no consent for the scope, or Graph refuses the calendar. Asking again gives
+/// the same answer, so the caller leaves the calendar out without an error banner.
+pub fn missing_permission(error: &Error) -> bool {
+    match error {
+        Error::Session(session::Error::Api { status, .. }) => matches!(status, 401 | 403),
+        Error::Session(session::Error::NoFreshToken { detail, .. }) => {
+            let detail = detail.to_ascii_lowercase();
+            ["consent", "invalid_scope", "aadsts65001", "aadsts70011"]
+                .iter()
+                .any(|mark| detail.contains(mark))
+        }
+        _ => false,
+    }
+}
 
 /// A calendar other than the default one, as Graph lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,8 +285,10 @@ impl<T: CardTransport> Calendar<T> {
     ) -> Result<Vec<CalendarEvent>> {
         let scope = if calendar.group {
             GROUPS_SCOPE
-        } else {
+        } else if calendar.owned {
             CALENDARS_SCOPE
+        } else {
+            SHARED_SCOPE
         };
         let local = *Local::now().offset();
         let mut events = Vec::new();
@@ -283,20 +305,26 @@ impl<T: CardTransport> Calendar<T> {
         Ok(events)
     }
 
-    /// The events of several calendars, asked for at the same time. One result per calendar,
-    /// in the same order.
+    /// The events of several calendars, `MAX_PARALLEL` calendars at a time. One result
+    /// per calendar, in the same order.
     pub async fn other_calendar_views(
         &self,
         calendars: &[OtherCalendar],
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     ) -> Vec<Result<Vec<CalendarEvent>>> {
-        futures_util::future::join_all(
-            calendars
-                .iter()
-                .map(|calendar| self.other_calendar_view(calendar, start, end)),
-        )
-        .await
+        let mut results = Vec::with_capacity(calendars.len());
+        for batch in calendars.chunks(MAX_PARALLEL) {
+            results.extend(
+                futures_util::future::join_all(
+                    batch
+                        .iter()
+                        .map(|calendar| self.other_calendar_view(calendar, start, end)),
+                )
+                .await,
+            );
+        }
+        results
     }
 
     async fn graph_pages(
@@ -321,9 +349,10 @@ impl<T: CardTransport> Calendar<T> {
             page(&answer.body);
             match answer.body.get("@odata.nextLink").and_then(Value::as_str) {
                 Some(next) => url = next.to_owned(),
-                None => break,
+                None => return Ok(()),
             }
         }
+        log::warn!("Graph list cut after {MAX_PAGES} pages");
         Ok(())
     }
 }
@@ -442,6 +471,24 @@ mod tests {
         assert!(event.online);
         assert_eq!(event.ical_uid.as_deref(), Some("uid-1"));
         assert_eq!(event.response, super::super::ResponseType::Accepted);
+    }
+
+    #[test]
+    fn a_refused_scope_counts_as_missing_permission_and_a_timeout_does_not() {
+        let api = |status| Error::Session(session::Error::api(status, "u", json!({})));
+        assert!(missing_permission(&api(403)));
+        assert!(missing_permission(&api(401)));
+        assert!(!missing_permission(&api(429)));
+        let token = |detail: &str| {
+            Error::Session(session::Error::NoFreshToken {
+                scope: "s".into(),
+                detail: detail.into(),
+            })
+        };
+        assert!(missing_permission(&token(
+            " (AADSTS65001: The user or administrator has not consented)"
+        )));
+        assert!(!missing_permission(&token(" [teams: waiting for the tab]")));
     }
 
     #[test]
