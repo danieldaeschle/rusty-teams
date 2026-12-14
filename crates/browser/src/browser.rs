@@ -100,7 +100,7 @@ struct Inner {
     owner: std::sync::Mutex<Option<Owner>>,
     /// Counts the app's launches of the browser, so watchers reconnect at once.
     launches: tokio::sync::watch::Sender<u64>,
-    /// The user name of the account the app is signed in as, once it knows it.
+    /// The user name of the account that signs in, when the app knows one.
     login_hint: std::sync::OnceLock<Box<dyn Fn() -> Option<String> + Send + Sync>>,
     /// Work or personal surface(s) this browser session opens and parks.
     apps: &'static [App],
@@ -275,9 +275,10 @@ impl Browser {
         &self.inner.config
     }
 
-    /// Where to read the user name of the account the app is signed in as. Teams passes a
-    /// `login_hint` of its start URL on to its sign-in, so a sign-in in a fresh profile already
-    /// names the account. Set once; later calls are ignored.
+    /// Where to read the user name of the account that signs in: the one the app is signed in as,
+    /// or before that the one its user named. Teams passes a `login_hint` of its start URL on to
+    /// its sign-in, so a sign-in in a fresh profile already names the account. Set once; later
+    /// calls are ignored.
     pub fn set_login_hint(&self, hint: impl Fn() -> Option<String> + Send + Sync + 'static) {
         let _ = self.inner.login_hint.set(Box::new(hint));
     }
