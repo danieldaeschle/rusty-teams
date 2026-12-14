@@ -316,6 +316,16 @@ impl AppShell {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_dial_people(
+        &mut self,
+        people: Vec<super::new_chat::Pick>,
+        cx: &mut Context<Self>,
+    ) {
+        self.calls_page
+            .update(cx, |page, cx| page.set_dial_people(people, cx));
+    }
+
     fn focus_opened_quick_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let quick_view = self.state.read(cx).quick_view;
         if std::mem::replace(&mut self.shown_quick_view, quick_view) != quick_view

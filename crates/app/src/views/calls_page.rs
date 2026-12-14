@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
-use super::new_chat::NewChatDraft;
+use super::new_chat::{INPUT_MIN_WIDTH, NarrowField, NewChatDraft};
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::widgets::{icon, menu_icon, symbol};
 use crate::app_state::{AppEvent, AppState};
@@ -23,13 +23,29 @@ use crate::theme;
 pub const CALLS_DIAL_TAG: &str = "shell/islands/main/calls-dial";
 pub const CALLS_HISTORY_TAG: &str = "shell/islands/main/calls-history";
 pub const CALLS_SPEED_DIAL_TAG: &str = "shell/islands/main/calls-speed-dial";
+pub const CALLS_DIAL_TO_TAG: &str = "shell/islands/main/calls-dial/to";
+pub const CALLS_HISTORY_TITLE_TAG: &str = "shell/islands/main/calls-history/title";
+pub const CALLS_HISTORY_FILTERS_TAG: &str = "shell/islands/main/calls-history/filters";
 const CALLS_SCROLL_DIVIDER: &str = "shell/islands/main/calls-history/divider-scroll";
 const SPEED_DIAL_WIDTH: f32 = 340.;
 const SPEED_DIAL_MIN_WINDOW_WIDTH: f32 = 1100.;
 const HEADER_HEIGHT: f32 = 60.;
-const PAGE_PADDING: f32 = 20.;
+pub const PAGE_PADDING: f32 = 20.;
 const DIAL_WIDTH: f32 = 340.;
+/// The dial column in a window where History, beside a full dial, has no room for its
+/// title and filters on one line.
+const DIAL_NARROW_WIDTH: f32 = 240.;
+const DIAL_NARROW_BELOW_WINDOW_WIDTH: f32 = 800.;
+/// The people field of the narrow dial. Its empty input stays beside "To:". Beside a
+/// picked person the input may be narrower by what the dial is narrower, so a name that
+/// shares a line with the input in the full dial also does in the narrow one.
+const DIAL_NARROW_FIELD: NarrowField = NarrowField {
+    below_window_width: DIAL_NARROW_BELOW_WINDOW_WIDTH,
+    empty_input_min_width: 96.,
+    input_min_width: INPUT_MIN_WIDTH - (DIAL_WIDTH - DIAL_NARROW_WIDTH),
+};
 const HISTORY_HEADER_HEIGHT: f32 = 52.;
+const HISTORY_FILTER_HEIGHT: f32 = 24.;
 const CALL_BUTTON_HEIGHT: f32 = 32.;
 const FALLBACK_VIEWPORT: f32 = 900.;
 const VIEWPORT_MARGIN: f32 = 300.;
@@ -172,7 +188,8 @@ fn call_row(
 }
 
 fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyElement {
-    let pills = HistoryFilter::ALL.into_iter().map(|filter| {
+    let filters = HistoryFilter::ALL.into_iter().enumerate();
+    let pills = filters.map(|(index, filter)| {
         let selected = filter == current;
         let state = state.clone();
         div()
@@ -180,7 +197,8 @@ fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyEleme
                 "calls-filter-{}",
                 filter.label()
             )))
-            .h(px(24.))
+            .debug_selector(move || history_filter_selector(index))
+            .h(px(HISTORY_FILTER_HEIGHT))
             .px(px(10.))
             .flex()
             .flex_none()
@@ -201,7 +219,10 @@ fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyEleme
                 state.update(cx, |state, cx| state.set_call_history_filter(filter, cx))
             })
     });
+    // Filters that together are wider than History wrap onto a second line.
     h_flex()
+        .debug_selector(|| CALLS_HISTORY_FILTERS_TAG.into())
+        .flex_wrap()
         .gap(px(6.))
         .items_center()
         .children(pills)
@@ -289,6 +310,20 @@ pub fn shows_speed_dial(window_width: f32) -> bool {
     window_width >= SPEED_DIAL_MIN_WINDOW_WIDTH
 }
 
+/// Debug selector of one of History's filters, counted from the left.
+pub fn history_filter_selector(index: usize) -> String {
+    format!("{CALLS_HISTORY_FILTERS_TAG}/{index}")
+}
+
+/// Width of the dial column in a window of the given width.
+fn dial_width(window_width: f32) -> f32 {
+    if window_width < DIAL_NARROW_BELOW_WINDOW_WIDTH {
+        DIAL_NARROW_WIDTH
+    } else {
+        DIAL_WIDTH
+    }
+}
+
 pub struct CallsPage {
     app: Entity<AppState>,
     people: Entity<NewChatDraft>,
@@ -316,7 +351,11 @@ fn calls_event(event: &AppEvent) -> bool {
 impl CallsPage {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let people_app = app.clone();
-        let people = cx.new(|cx| NewChatDraft::new(people_app, window, cx).compact());
+        let people = cx.new(|cx| {
+            NewChatDraft::new(people_app, window, cx)
+                .compact()
+                .narrow(DIAL_NARROW_FIELD)
+        });
         let speed_dial_app = app.clone();
         let speed_dial_people =
             cx.new(|cx| NewChatDraft::new(speed_dial_app, window, cx).compact());
@@ -354,6 +393,12 @@ impl CallsPage {
             scroll: ScrollHandle::new(),
             _observations: observations,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_dial_people(&mut self, people: Vec<super::new_chat::Pick>, cx: &mut App) {
+        self.people
+            .update(cx, |draft, cx| draft.set_chips(people, cx));
     }
 
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
@@ -521,17 +566,21 @@ impl CallsPage {
             .child(body.flex_1().min_h_0())
     }
 
-    fn dial_column(&self, cx: &mut Context<Self>) -> Div {
+    fn dial_column(&self, window_width: f32, cx: &mut Context<Self>) -> Div {
         let picked = self.people.read(cx).chips().len();
         let callable = picked == 1;
         v_flex()
             .debug_selector(|| CALLS_DIAL_TAG.into())
-            .w(px(DIAL_WIDTH))
+            .w(px(dial_width(window_width)))
             .h_full()
             .flex_none()
             .p(px(PAGE_PADDING))
             .gap(px(12.))
-            .child(self.people.clone())
+            .child(
+                div()
+                    .debug_selector(|| CALLS_DIAL_TO_TAG.into())
+                    .child(self.people.clone()),
+            )
             .child(
                 Button::new("calls-dial-call")
                     .w_full()
@@ -597,14 +646,24 @@ impl CallsPage {
             .min_w_0()
             .h_full()
             .child(
+                // Filters that do not fit beside the title wrap under it.
                 h_flex()
-                    .h(px(HISTORY_HEADER_HEIGHT))
+                    .min_h(px(HISTORY_HEADER_HEIGHT))
                     .flex_none()
+                    .flex_wrap()
                     .px(px(PAGE_PADDING))
-                    .gap(px(16.))
+                    .py(px((HISTORY_HEADER_HEIGHT - HISTORY_FILTER_HEIGHT) / 2.))
+                    .gap_x(px(16.))
+                    .gap_y(px(8.))
                     .items_center()
                     .child(
+                        // As tall as a filter: the title is as far from the top with
+                        // the filters under it as with the filters beside it.
                         div()
+                            .debug_selector(|| CALLS_HISTORY_TITLE_TAG.into())
+                            .h(px(HISTORY_FILTER_HEIGHT))
+                            .flex()
+                            .items_center()
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
@@ -659,7 +718,7 @@ impl Render for CallsPage {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(self.dial_column(cx))
+                    .child(self.dial_column(window_width, cx))
                     .child(div().w(px(1.)).h_full().flex_none().bg(theme::border()))
                     .child(self.history_column(window_height, cx))
                     .when(shows_speed_dial(window_width), |columns| {

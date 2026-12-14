@@ -188,6 +188,10 @@ mod frames {
     use crate::views::call_transcript::TranscriptPanel;
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
+    use crate::views::calls_page::{
+        CALLS_DIAL_TAG, CALLS_DIAL_TO_TAG, CALLS_HISTORY_FILTERS_TAG, CALLS_HISTORY_TAG,
+        CALLS_HISTORY_TITLE_TAG, PAGE_PADDING, history_filter_selector,
+    };
     use crate::views::composer::delivery::{
         COMPOSER_IMPORTANCE_LABEL_TAG, COMPOSER_URGENT_BANNER_TAG, DELIVERY_MENU_TAG,
     };
@@ -4276,6 +4280,239 @@ mod frames {
         assert!(
             f32::from(button.size.width) >= needed,
             "view button {button:?} has no room for its icon, arrow and padding ({needed} px)"
+        );
+    }
+
+    /// Opens Calls in the narrowest window at `zoom` and returns History's filters, each
+    /// of which ends inside History's padding.
+    fn history_filters_in_the_narrowest_window(
+        cx: &mut TestAppContext,
+        zoom: f32,
+    ) -> Vec<Bounds<Pixels>> {
+        let (handle, _) = mount(cx);
+        let platform_scale = cx
+            .update_window(handle, |_, window, _| window.scale_factor())
+            .expect("test window");
+        cx.simulate_window_scale_factor_change(handle, platform_scale * zoom);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let (width, height) = SIZES[0];
+        visual.simulate_resize(size(px(width / zoom), px(height / zoom)));
+        visual.dispatch_action(OpenCallsTab);
+        collect(&mut visual, Some(CALLS_HISTORY_FILTERS_TAG));
+        let history = visual.debug_bounds(CALLS_HISTORY_TAG).expect("history");
+        let padding = px(PAGE_PADDING);
+        (0..crate::call::HistoryFilter::ALL.len())
+            .map(|index| {
+                let filter: &'static str =
+                    Box::leak(history_filter_selector(index).into_boxed_str());
+                let filter = visual.debug_bounds(filter).expect("filter");
+                assert!(
+                    filter.left() >= history.left() + padding
+                        && filter.right() <= history.right() - padding,
+                    "filter {index} {} leaves the padded History {}",
+                    describe(filter),
+                    describe(history)
+                );
+                filter
+            })
+            .collect()
+    }
+
+    /// In the narrowest window History's filters end inside History's padding, on one
+    /// line.
+    #[gpui_kit::test]
+    fn calls_history_filters_fit_the_narrowest_window(cx: &mut TestAppContext) {
+        let filters = history_filters_in_the_narrowest_window(cx, 1.);
+        assert!(
+            filters
+                .iter()
+                .all(|filter| filter.top() == filters[0].top()),
+            "the filters do not share a line: {}",
+            filters
+                .iter()
+                .map(|&filter| describe(filter))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
+    /// Zoomed in, the narrowest window has no room for the filters on one line. They
+    /// wrap onto a second one and still end inside History's padding.
+    #[gpui_kit::test]
+    fn calls_history_filters_wrap_in_the_narrowest_zoomed_window(cx: &mut TestAppContext) {
+        let filters = history_filters_in_the_narrowest_window(cx, ZOOM_STEP);
+        let mut lines: Vec<Pixels> = filters.iter().map(|filter| filter.top()).collect();
+        lines.dedup();
+        assert_eq!(
+            lines.len(),
+            2,
+            "the filters must take two lines at this zoom: {}",
+            filters
+                .iter()
+                .map(|&filter| describe(filter))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
+    /// With the filters under it, History's title is as far from History's top as with
+    /// the filters beside it, where it is level with the Speed dial title.
+    #[gpui_kit::test]
+    fn the_history_title_keeps_its_place_above_wrapped_filters(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut measure = |(width, height): (f32, f32)| {
+            visual.simulate_resize(size(px(width), px(height)));
+            visual.dispatch_action(OpenCallsTab);
+            collect(&mut visual, Some(CALLS_HISTORY_TITLE_TAG));
+            let history = visual.debug_bounds(CALLS_HISTORY_TAG).expect("history");
+            let title = visual.debug_bounds(CALLS_HISTORY_TITLE_TAG).expect("title");
+            let filters = visual
+                .debug_bounds(CALLS_HISTORY_FILTERS_TAG)
+                .expect("filters");
+            (title.top() - history.top(), filters.top() >= title.bottom())
+        };
+        let (beside, wide_wraps) = measure(SIZES[1]);
+        let (above, narrow_wraps) = measure(SIZES[0]);
+        assert!(
+            !wide_wraps && narrow_wraps,
+            "the filters must be under the title only in the narrowest window for this test"
+        );
+        assert_eq!(
+            above, beside,
+            "the title moved when the filters wrapped under it"
+        );
+    }
+
+    /// The dial is narrower in the narrowest window. "To:" and its input still share a
+    /// line there, as in a wide window.
+    #[gpui_kit::test]
+    fn the_narrow_dial_keeps_its_to_field_on_one_line(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut measure = |(width, height): (f32, f32)| {
+            visual.simulate_resize(size(px(width), px(height)));
+            visual.dispatch_action(OpenCallsTab);
+            collect(&mut visual, Some(CALLS_DIAL_TO_TAG));
+            (
+                visual.debug_bounds(CALLS_DIAL_TAG).expect("dial"),
+                visual.debug_bounds(CALLS_DIAL_TO_TAG).expect("to field"),
+            )
+        };
+        let (wide_dial, wide_field) = measure(SIZES[1]);
+        let (narrow_dial, narrow_field) = measure(SIZES[0]);
+        assert!(
+            narrow_dial.size.width < wide_dial.size.width,
+            "the dial {} must be narrower than {} for this test",
+            describe(narrow_dial),
+            describe(wide_dial)
+        );
+        assert_eq!(
+            narrow_field.size.height,
+            wide_field.size.height,
+            "the To field {} is taller than on one line {}",
+            describe(narrow_field),
+            describe(wide_field)
+        );
+    }
+
+    /// Picks a person called `name` in the Calls dial.
+    fn pick_in_dial(visual: &mut VisualTestContext, name: &str) {
+        let shell = visual.update(|window, cx| {
+            window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<AppShell>().ok())
+                .expect("app shell is the root view")
+        });
+        let person = crate::views::new_chat::Pick {
+            user_id: "demo-picked".to_owned(),
+            name: name.to_owned(),
+            mail: None,
+            organization: None,
+        };
+        visual
+            .update(|_, cx| shell.update(cx, |shell, cx| shell.set_dial_people(vec![person], cx)));
+    }
+
+    /// The dial's "To:" field in a window of the given size.
+    fn dial_to_field(
+        visual: &mut VisualTestContext,
+        (width, height): (f32, f32),
+    ) -> Bounds<Pixels> {
+        visual.simulate_resize(size(px(width), px(height)));
+        collect(visual, Some(CALLS_DIAL_TO_TAG));
+        visual.debug_bounds(CALLS_DIAL_TO_TAG).expect("to field")
+    }
+
+    /// A picked person whose name is wider than the narrow dial's field is cut short
+    /// inside the field, beside "To:": the field is as tall as in a wide window. Only
+    /// the name gives way: the remove button keeps its size.
+    #[gpui_kit::test]
+    fn a_long_name_stays_inside_the_narrow_dial(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.dispatch_action(OpenCallsTab);
+        pick_in_dial(&mut visual, "Maximiliane Christina von Hohenberg-Lindqvist");
+        let chip: &'static str =
+            Box::leak(crate::views::new_chat::chip_selector(0).into_boxed_str());
+        let remove: &'static str =
+            Box::leak(crate::views::new_chat::chip_remove_selector(0).into_boxed_str());
+        let wide_field = dial_to_field(&mut visual, SIZES[1]);
+        let wide_chip = visual.debug_bounds(chip).expect("chip");
+        let field = dial_to_field(&mut visual, SIZES[0]);
+        let chip = visual.debug_bounds(chip).expect("chip");
+        let remove = visual.debug_bounds(remove).expect("remove button");
+        assert!(
+            chip.size.width < wide_chip.size.width,
+            "the chip {} must be cut short in the narrow dial for this test, it is {} in a wide one",
+            describe(chip),
+            describe(wide_chip)
+        );
+        assert!(
+            chip.left() >= field.left() && chip.right() <= field.right(),
+            "chip {} leaves the To field {}",
+            describe(chip),
+            describe(field)
+        );
+        assert_eq!(
+            field.size.height,
+            wide_field.size.height,
+            "the To field {} is taller than in a wide window {}",
+            describe(field),
+            describe(wide_field)
+        );
+        assert_eq!(
+            remove.size.width,
+            px(crate::views::new_chat::CHIP_REMOVE_SIZE),
+            "the chip's remove button {} was squeezed",
+            describe(remove)
+        );
+    }
+
+    /// A name short enough to share the wide dial's line with the input shares the
+    /// narrow dial's line too.
+    #[gpui_kit::test]
+    fn a_short_name_keeps_the_narrow_dial_on_one_line(cx: &mut TestAppContext) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.dispatch_action(OpenCallsTab);
+        let empty = dial_to_field(&mut visual, SIZES[1]);
+        pick_in_dial(&mut visual, "Li");
+        let wide = dial_to_field(&mut visual, SIZES[1]);
+        let narrow = dial_to_field(&mut visual, SIZES[0]);
+        assert_eq!(
+            wide.size.height,
+            empty.size.height,
+            "the name must share the wide dial's line with the input for this test: {}",
+            describe(wide)
+        );
+        assert_eq!(
+            narrow.size.height,
+            wide.size.height,
+            "the To field {} is taller than in a wide window {}",
+            describe(narrow),
+            describe(wide)
         );
     }
 
