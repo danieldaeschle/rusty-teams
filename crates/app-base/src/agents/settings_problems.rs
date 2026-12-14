@@ -1,5 +1,7 @@
 use agents::SettingsProblem;
 
+use crate::ui_locale::{tr, tr_with};
+
 pub fn placeholder_problem(
     problems: &[SettingsProblem],
     item_id: &str,
@@ -10,7 +12,10 @@ pub fn placeholder_problem(
             item_id: problem_item,
             placeholder,
         } if problem_item == item_id && text.contains(&format!("{{{placeholder}}}")) => {
-            Some(format!("Unknown placeholder {{{placeholder}}}"))
+            Some(tr_with(
+                "base.agent_problem.unknown_placeholder",
+                &[("placeholder", &format!("{{{placeholder}}}"))],
+            ))
         }
         _ => None,
     })
@@ -21,7 +26,7 @@ pub fn command_problem(problems: &[SettingsProblem], agent_id: &str, text: &str)
         |problem| matches!(problem, SettingsProblem::EmptyCommand { agent_id: id } if id == agent_id),
     );
     if empty {
-        return Some("The command is empty".to_owned());
+        return Some(tr("base.agent_problem.empty_command"));
     }
     placeholder_problem(problems, agent_id, text)
 }
@@ -31,7 +36,7 @@ pub fn agent_problem(problems: &[SettingsProblem], action_id: &str) -> Option<St
         SettingsProblem::UnknownAgent {
             action_id: problem_action,
             ..
-        } if problem_action == action_id => Some("This agent no longer exists".to_owned()),
+        } if problem_action == action_id => Some(tr("base.agent_problem.unknown_agent")),
         _ => None,
     })
 }

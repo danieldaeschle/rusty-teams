@@ -34,12 +34,6 @@ use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for}
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
 const SHARE_SOURCES_EVERY_TICKS: u32 = 10;
-pub(super) const NOT_CONNECTED_NOTICE: &str = "Not connected to Teams yet";
-const READ_ONLY_NOTICE: &str = "Calls are off in read-only mode";
-const NOT_CALLABLE_NOTICE: &str = "This chat cannot be called";
-pub(super) const MEETING_UNAVAILABLE_NOTICE: &str = "This meeting cannot be joined";
-const ANSWER_FAILED_NOTICE: &str = "Could not answer the call";
-const CONSULT_ENDED_NOTICE: &str = "The consultation ended";
 const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega");
 const MEETING_KIND: &str = "meeting";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
@@ -197,6 +191,31 @@ fn now_unix() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
+/// Resolves a call notice payload: a catalog key with up to two details (`%{detail}`,
+/// `%{detail2}`). A detail that is itself a `calls.notice.` key is translated first.
+pub(super) fn localize_call_notice(payload: &str) -> String {
+    use app_base::ui_locale::{NOTICE_DETAIL_SEP, tr, tr_with};
+    let mut parts = payload.split(NOTICE_DETAIL_SEP);
+    let key = parts.next().unwrap_or_default();
+    let details: Vec<String> = parts
+        .map(|detail| {
+            if detail.starts_with("calls.notice.") && !detail.contains(' ') {
+                tr(detail)
+            } else {
+                detail.to_owned()
+            }
+        })
+        .collect();
+    match details.as_slice() {
+        [] => localize_notice(payload),
+        [first] => tr_with(key, &[("detail", first.as_str())]),
+        [first, second, ..] => tr_with(
+            key,
+            &[("detail", first.as_str()), ("detail2", second.as_str())],
+        ),
+    }
+}
+
 impl AppState {
     pub fn start_test_call(&mut self, cx: &mut Context<Self>) {
         if self.call.is_some() {
@@ -243,7 +262,11 @@ impl AppState {
             .find(|chat| chat.id == conversation_id);
         let plan = chat.and_then(|chat| plan_for_chat(chat, self.directory.me.as_ref()));
         let Some(plan) = plan else {
-            self.raise_notice(NOT_CALLABLE_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_callable"),
+                None,
+                cx,
+            );
             return;
         };
         let spec = CallSpec::People {
@@ -281,11 +304,19 @@ impl AppState {
             return;
         }
         let Some(meeting) = self.running_meeting(conversation_id).cloned() else {
-            self.raise_notice(MEETING_UNAVAILABLE_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                None,
+                cx,
+            );
             return;
         };
         let Some(target) = meeting.target() else {
-            self.raise_notice(MEETING_UNAVAILABLE_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                None,
+                cx,
+            );
             return;
         };
         let demo = DemoMeeting {
@@ -321,14 +352,18 @@ impl AppState {
             return Some(start_demo_call(demo));
         }
         if self.mode.read_only {
-            self.raise_notice(READ_ONLY_NOTICE.to_owned(), None, cx);
+            self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), None, cx);
             return None;
         }
         match self.call_launcher.clone() {
             Some(launcher) if with_video => Some(launcher.start_video_call(spec)),
             Some(launcher) => Some(launcher.start_call(spec)),
             None => {
-                self.raise_notice(NOT_CONNECTED_NOTICE.to_owned(), None, cx);
+                self.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.not_connected"),
+                    None,
+                    cx,
+                );
                 None
             }
         }
@@ -647,7 +682,7 @@ impl AppState {
                 return;
             }
             CallUpdate::Notice(text) => {
-                self.raise_notice(localize_notice(&text), None, cx);
+                self.raise_notice(localize_call_notice(&text), None, cx);
                 return;
             }
             CallUpdate::WhiteboardUrl(url) => {
@@ -756,7 +791,9 @@ impl AppState {
             Some(consult) if consult.transfer == ConsultTransfer::Done => {
                 format!("Call transferred to {}", consult.target.1)
             }
-            Some(_) if self.held_call.is_some() => CONSULT_ENDED_NOTICE.to_owned(),
+            Some(_) if self.held_call.is_some() => {
+                app_base::ui_locale::tr("calls.notice.consult_ended")
+            }
             _ => ended_notice(&reason, elapsed, &call.model.peer_name),
         };
         let back_to_held = consult
@@ -1523,7 +1560,11 @@ impl AppState {
             return;
         }
         let Some(launcher) = self.call_launcher.clone() else {
-            self.raise_notice(ANSWER_FAILED_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.answer_failed"),
+                None,
+                cx,
+            );
             return;
         };
         let receiver =
@@ -1532,7 +1573,11 @@ impl AppState {
             let handle = receiver.await.ok().flatten();
             this.update(cx, |state, cx| match handle {
                 Some(handle) => state.begin_call(handle, model, conversation_id, cx),
-                None => state.raise_notice(ANSWER_FAILED_NOTICE.to_owned(), None, cx),
+                None => state.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.answer_failed"),
+                    None,
+                    cx,
+                ),
             })
             .ok();
         })

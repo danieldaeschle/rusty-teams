@@ -4,6 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
 use mcp::{AgentHub, AgentPolicy, Proposal, ReactionOutcome, ReactionProposal, UiEvent};
@@ -89,9 +90,12 @@ fn mention_labels(proposal: &Proposal, store: &Store) -> Vec<String> {
         .mentions
         .iter()
         .map(|mention| {
-            names
-                .remove(&mention.user_id)
-                .unwrap_or_else(|| format!("{} (not in your contacts)", mention.name))
+            names.remove(&mention.user_id).unwrap_or_else(|| {
+                tr_with(
+                    "agent_api.not_in_contacts",
+                    &[("name", mention.name.as_str())],
+                )
+            })
         })
         .collect()
 }

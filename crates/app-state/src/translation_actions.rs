@@ -336,7 +336,7 @@ impl AppState {
             let outcome = match receiver.await {
                 Ok(Ok(translations)) => Ok(translations),
                 Ok(Err(error)) => Err(short_error(&error)),
-                Err(_) => Err("cancelled".to_owned()),
+                Err(_) => Err(app_base::ui_locale::tr("state.cancelled")),
             };
             this.update(cx, |state, cx| {
                 state.apply_translations(&conversation_id, &items, &target, outcome, cx)
@@ -380,7 +380,12 @@ impl AppState {
         };
         let mut updated = settings.clone();
         updated.target_locale = Some(code.to_owned());
-        self.update_language_settings("Translation language", updated, target_patch(code), cx);
+        self.update_language_settings(
+            app_base::ui_locale::tr("state.label.translation_language"),
+            updated,
+            target_patch(code),
+            cx,
+        );
     }
 
     pub fn set_translation_behavior(
@@ -398,7 +403,12 @@ impl AppState {
             .as_object()
             .cloned()
             .unwrap_or_default();
-        self.update_language_settings("Translation setting", updated, patch, cx);
+        self.update_language_settings(
+            app_base::ui_locale::tr("state.label.translation_setting"),
+            updated,
+            patch,
+            cx,
+        );
     }
 
     pub fn never_translate_language(&mut self, code: &str, cx: &mut Context<Self>) {
@@ -426,12 +436,17 @@ impl AppState {
         let patch = authoring_patch(&locales);
         let mut updated = settings;
         updated.authoring_locales = locales;
-        self.update_language_settings("Translation setting", updated, patch, cx);
+        self.update_language_settings(
+            app_base::ui_locale::tr("state.label.translation_setting"),
+            updated,
+            patch,
+            cx,
+        );
     }
 
     fn update_language_settings(
         &mut self,
-        label: &'static str,
+        label: String,
         updated: LanguageSettings,
         patch: Value,
         cx: &mut Context<Self>,

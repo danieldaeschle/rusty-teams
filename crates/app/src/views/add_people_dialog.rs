@@ -14,7 +14,6 @@ use crate::i18n::tr;
 use crate::theme;
 
 const DIALOG_WIDTH: f32 = 480.;
-const TITLE: &str = "Add people";
 const FIELD_RADIUS: f32 = 6.;
 const DAYS_FIELD_WIDTH: f32 = 64.;
 const DEFAULT_DAYS: &str = "1";
@@ -170,7 +169,7 @@ impl AddPeopleForm {
 
     fn history_options(&self, cx: &mut Context<Self>) -> Div {
         let form = cx.entity();
-        let option = |id: &'static str, label: &'static str, choice: HistoryChoice| {
+        let option = |id: &'static str, label: String, choice: HistoryChoice| {
             let form = form.clone();
             Radio::new(id)
                 .label(label)
@@ -182,7 +181,7 @@ impl AddPeopleForm {
             .gap(px(OPTION_GAP))
             .child(option(
                 "add-people-no-history",
-                "Don't include chat history",
+                tr("add_people.no_history"),
                 HistoryChoice::None,
             ))
             .child(
@@ -191,7 +190,7 @@ impl AddPeopleForm {
                     .items_center()
                     .child(option(
                         "add-people-some-history",
-                        "Include history from the past number of days:",
+                        tr("add_people.some_history"),
                         HistoryChoice::Days,
                     ))
                     .child(
@@ -203,7 +202,7 @@ impl AddPeopleForm {
             )
             .child(option(
                 "add-people-all-history",
-                "Include all chat history",
+                tr("add_people.all_history"),
                 HistoryChoice::All,
             ))
     }
@@ -256,7 +255,7 @@ pub fn open_add_people(
                     }),
             );
         dialog
-            .title(TITLE)
+            .title(tr("add_people.title"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .footer(footer)

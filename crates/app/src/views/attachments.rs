@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::views::image_memory::{bounded, preview};
 use std::rc::Rc;
 
@@ -158,7 +159,7 @@ fn image_view(
                 div()
                     .text_size(px(11.))
                     .text_color(theme::text_muted())
-                    .child("Loading image"),
+                    .child(tr("attachments.loading_image")),
             )
             .into_any_element();
     };
@@ -195,21 +196,21 @@ fn image_view(
 
 struct KindStyle {
     label: &'static str,
-    description: &'static str,
+    description: String,
     color: u32,
 }
 
 fn kind_style(kind: FileKind) -> KindStyle {
     let (label, description, color) = match kind {
-        FileKind::Word => ("DOC", "Word document", 0x2563EB),
-        FileKind::Excel => ("XLS", "Excel spreadsheet", 0x15803D),
-        FileKind::PowerPoint => ("PPT", "PowerPoint", 0xC2410C),
-        FileKind::Pdf => ("PDF", "PDF document", 0xB91C1C),
-        FileKind::Image => ("IMG", "Image", 0x7C3AED),
-        FileKind::Video => ("VID", "Video", 0xBE185D),
-        FileKind::Archive => ("ZIP", "Archive", 0xB45309),
-        FileKind::Loop => ("", "Loop component", 0x7C3AED),
-        FileKind::Other => ("", "File", 0x525252),
+        FileKind::Word => ("DOC", tr("attachments.kind_word"), 0x2563EB),
+        FileKind::Excel => ("XLS", tr("attachments.kind_excel"), 0x15803D),
+        FileKind::PowerPoint => ("PPT", tr("attachments.kind_powerpoint"), 0xC2410C),
+        FileKind::Pdf => ("PDF", tr("attachments.kind_pdf"), 0xB91C1C),
+        FileKind::Image => ("IMG", tr("attachments.kind_image"), 0x7C3AED),
+        FileKind::Video => ("VID", tr("attachments.kind_video"), 0xBE185D),
+        FileKind::Archive => ("ZIP", tr("attachments.kind_archive"), 0xB45309),
+        FileKind::Loop => ("", tr("attachments.kind_loop"), 0x7C3AED),
+        FileKind::Other => ("", tr("attachments.kind_file"), 0x525252),
     };
     KindStyle {
         label,
@@ -218,7 +219,7 @@ fn kind_style(kind: FileKind) -> KindStyle {
     }
 }
 
-pub fn kind_description(kind: FileKind) -> &'static str {
+pub fn kind_description(kind: FileKind) -> String {
     kind_style(kind).description
 }
 
@@ -226,7 +227,7 @@ pub fn file_subtitle(card: &FileCard) -> String {
     let description = kind_style(card.kind).description;
     match card.size {
         Some(size) => format!("{description} \u{b7} {}", format::file_size_label(size)),
-        None => description.to_owned(),
+        None => description,
     }
 }
 

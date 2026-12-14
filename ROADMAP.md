@@ -168,7 +168,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Notification settings | Done |  |
 | Light theme, follow system theme | Done | Follow OS, Light, Dark, High contrast |
 | UI scale | Done | Ctrl+= / Ctrl+- / Ctrl+0, 50-400 %, also in the status menu |
-| UI language | Done | English and German, follows the OS by default |
+| UI language | Done | English, German, French, Spanish, Italian, Dutch, Polish and Brazilian Portuguese; follows the OS by default. A key missing from a language shows in English |
 
 ## Calls and meetings
 

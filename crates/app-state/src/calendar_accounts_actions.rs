@@ -1,4 +1,6 @@
 use app_base::ui_locale::{tr, tr_args};
+
+use crate::notice::errors::describe_store;
 use chrono::Utc;
 use gpui_kit::Context;
 use store::{
@@ -28,7 +30,7 @@ impl AppState {
         let mut accounts = load_calendar_accounts(&self.store);
         accounts.disconnect_google(account_id);
         if let Err(error) = save_calendar_accounts(&self.store, &accounts) {
-            self.raise_notice(error.to_string(), None, cx);
+            self.raise_notice(describe_store(&error), None, cx);
             return;
         }
         self.refresh_calendar(cx);
@@ -49,7 +51,7 @@ impl AppState {
             let mut accounts = load_calendar_accounts(&store);
             let id = crate::caldav_sync::connect_caldav(&mut accounts, &url, &username, &password)
                 .await?;
-            save_calendar_accounts(&store, &accounts).map_err(|error| error.to_string())?;
+            save_calendar_accounts(&store, &accounts).map_err(|error| describe_store(&error))?;
             Ok::<_, String>(id)
         });
         cx.spawn(async move |this, cx| match connecting.await {
@@ -128,7 +130,7 @@ impl AppState {
         let connecting = runtime::spawn(async move {
             let mut accounts = load_calendar_accounts(&store);
             let id = crate::ics_sync::add_ics_subscription(&mut accounts, &url, &summary).await?;
-            save_calendar_accounts(&store, &accounts).map_err(|error| error.to_string())?;
+            save_calendar_accounts(&store, &accounts).map_err(|error| describe_store(&error))?;
             Ok::<_, String>(id)
         });
         cx.spawn(async move |this, cx| match connecting.await {
@@ -410,7 +412,7 @@ async fn finish_google_connect(
     if calendars.is_empty() {
         calendars.push(GoogleCalendarInfo {
             id: "primary".into(),
-            summary: "Primary".into(),
+            summary: tr("settings.calendar.primary"),
             selected: true,
             primary: true,
         });
@@ -432,6 +434,6 @@ async fn finish_google_connect(
     };
     let mut accounts = load_calendar_accounts(&store);
     accounts.connect_google(account);
-    save_calendar_accounts(&store, &accounts).map_err(|error| error.to_string())?;
+    save_calendar_accounts(&store, &accounts).map_err(|error| describe_store(&error))?;
     Ok(email)
 }

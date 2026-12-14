@@ -15,7 +15,7 @@ use super::avatar::{person_avatar, status_glyph, with_presence, with_presence_ba
 use super::widgets::{count_badge, icon, menu_icon, symbol};
 use crate::app_state::AppState;
 use crate::data::{Person, PresenceKind};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notify::pause;
 use crate::own_status::{
     STATUS_CHOICES, STATUS_DURATIONS, StateSummary, StatusDuration, choice_label, duration_target,
@@ -152,9 +152,10 @@ pub fn own_status_button(app: &Entity<AppState>, state: &AppState) -> Option<Any
 fn version_tooltip() -> String {
     let build_id = crate::updater::running_version();
     format!(
-        "{} {}\nBuild {build_id}",
+        "{} {}\n{}",
         app_base::app_name(),
         crate::format::short_version(build_id, env!("CARGO_PKG_VERSION")),
+        tr_with("status_menu.build", &[("build_id", build_id)]),
     )
 }
 

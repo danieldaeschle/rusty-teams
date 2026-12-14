@@ -1,6 +1,7 @@
 pub(crate) mod chat_list_resize;
 mod team_keys;
 
+use crate::i18n::{tr, tr_with};
 use std::sync::Arc;
 
 use gpui_kit::component::{elevation, h_flex, v_flex};
@@ -120,7 +121,7 @@ fn copy_link(url: &str, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
     if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
         handle.0.clone().update(cx, |state, cx| {
-            state.raise_notice("Link copied".to_owned(), None, cx)
+            state.raise_notice(tr("shell.link_copied"), None, cx)
         });
     }
 }
@@ -144,9 +145,9 @@ fn opening_link_text(url: &str) -> String {
         .next()
         .unwrap_or_default();
     if host.is_empty() {
-        "Opening link...".to_owned()
+        tr("shell.opening_link")
     } else {
-        format!("Opening {host}...")
+        tr_with("shell.opening_host", &[("host", host)])
     }
 }
 

@@ -5,19 +5,39 @@ use crate::rows::{Delivery, MessageRow};
 
 pub const FORWARD_SELECTION_LIMIT: usize = 5;
 pub const FORWARD_IMAGE_LIMIT: usize = 5;
-pub const FORWARD_LABEL: &str = "Forward";
-pub const THIS_MESSAGE_LABEL: &str = "This message";
-pub const MULTIPLE_MESSAGES_LABEL: &str = "Multiple messages";
-pub const NEXT_LABEL: &str = "Next";
-pub const CANCEL_LABEL: &str = "Cancel";
-pub const LIMIT_REASON: &str = "You can only forward up to 5 messages at a time.";
-pub const IMAGE_LIMIT_REASON: &str = "Messages with more than 5 images can't be forwarded.";
-pub const UNDELIVERED_REASON: &str = "Undelivered messages can't be forwarded.";
-pub const SCHEDULED_REASON: &str = "Scheduled messages can't be forwarded until they're sent.";
-pub const DEFAULT_REASON: &str = "This message can't be forwarded.";
+pub fn forward_label() -> String {
+    app_base::ui_locale::tr("state.forward.forward")
+}
+pub fn this_message_label() -> String {
+    app_base::ui_locale::tr("state.forward.this_message")
+}
+pub fn multiple_messages_label() -> String {
+    app_base::ui_locale::tr("state.forward.multiple_messages")
+}
+pub fn next_label() -> String {
+    app_base::ui_locale::tr("state.forward.next")
+}
+pub fn cancel_label() -> String {
+    app_base::ui_locale::tr("common.cancel")
+}
+pub fn limit_reason() -> String {
+    app_base::ui_locale::tr("state.forward.limit_reason")
+}
+pub fn image_limit_reason() -> String {
+    app_base::ui_locale::tr("state.forward.image_limit_reason")
+}
+pub fn undelivered_reason() -> String {
+    app_base::ui_locale::tr("state.forward.undelivered_reason")
+}
+pub fn scheduled_reason() -> String {
+    app_base::ui_locale::tr("state.forward.scheduled_reason")
+}
+pub fn default_reason() -> String {
+    app_base::ui_locale::tr("state.forward.default_reason")
+}
 
 pub fn selected_count_label(count: usize) -> String {
-    format!("{count} selected")
+    app_base::ui_locale::tr_with("state.forward.selected", &[("count", &count.to_string())])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,23 +111,23 @@ pub fn block_reason(
     row: &MessageRow,
     selection: &ForwardSelection,
     selected_image_count: usize,
-) -> Option<&'static str> {
+) -> Option<String> {
     if selection.contains(&row.key) {
         return None;
     }
     match row.delivery {
-        Delivery::Sending | Delivery::Failed(_) => return Some(UNDELIVERED_REASON),
-        Delivery::Scheduled(_) => return Some(SCHEDULED_REASON),
+        Delivery::Sending | Delivery::Failed(_) => return Some(undelivered_reason()),
+        Delivery::Scheduled(_) => return Some(scheduled_reason()),
         Delivery::Delivered => {}
     }
     if row.deleted || row.call.is_some() {
-        return Some(DEFAULT_REASON);
+        return Some(default_reason());
     }
     if !row.images.is_empty() && selected_image_count + row.images.len() > FORWARD_IMAGE_LIMIT {
-        return Some(IMAGE_LIMIT_REASON);
+        return Some(image_limit_reason());
     }
     if selection.is_full() {
-        return Some(LIMIT_REASON);
+        return Some(limit_reason());
     }
     None
 }
@@ -120,7 +140,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.mode.read_only {
-            self.raise_notice("Read-only mode: message not forwarded".to_owned(), None, cx);
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.forward"), None, cx);
             return;
         }
         self.forward_selection = Some(ForwardSelection::starting_with(conversation_id, message_id));
@@ -163,9 +183,9 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_REASON, Delivery, FORWARD_SELECTION_LIMIT, ForwardSelection, IMAGE_LIMIT_REASON,
-        LIMIT_REASON, MessageRow, SCHEDULED_REASON, UNDELIVERED_REASON, block_reason,
-        selected_count_label,
+        Delivery, FORWARD_SELECTION_LIMIT, ForwardSelection, MessageRow, block_reason,
+        default_reason, image_limit_reason, limit_reason, scheduled_reason, selected_count_label,
+        undelivered_reason,
     };
     use crate::rows::ScheduledState;
     use teams_core::ImageRef;
@@ -212,7 +232,10 @@ mod tests {
         assert!(selection.is_full());
         assert!(!selection.toggle("m6"));
         assert_eq!(selection.len(), FORWARD_SELECTION_LIMIT);
-        assert_eq!(block_reason(&row("m6"), &selection, 0), Some(LIMIT_REASON));
+        assert_eq!(
+            block_reason(&row("m6"), &selection, 0),
+            Some(limit_reason())
+        );
         assert_eq!(block_reason(&row("m3"), &selection, 0), None);
     }
 
@@ -231,23 +254,26 @@ mod tests {
         sending.delivery = Delivery::Sending;
         assert_eq!(
             block_reason(&sending, &selection, 0),
-            Some(UNDELIVERED_REASON)
+            Some(undelivered_reason())
         );
         let mut failed = row("b");
         failed.delivery = Delivery::Failed("offline".into());
         assert_eq!(
             block_reason(&failed, &selection, 0),
-            Some(UNDELIVERED_REASON)
+            Some(undelivered_reason())
         );
         let mut scheduled = row("c");
         scheduled.delivery = Delivery::Scheduled(ScheduledState::Waiting);
         assert_eq!(
             block_reason(&scheduled, &selection, 0),
-            Some(SCHEDULED_REASON)
+            Some(scheduled_reason())
         );
         let mut deleted = row("d");
         deleted.deleted = true;
-        assert_eq!(block_reason(&deleted, &selection, 0), Some(DEFAULT_REASON));
+        assert_eq!(
+            block_reason(&deleted, &selection, 0),
+            Some(default_reason())
+        );
     }
 
     #[test]
@@ -258,7 +284,7 @@ mod tests {
         assert_eq!(block_reason(&pictures, &selection, 3), None);
         assert_eq!(
             block_reason(&pictures, &selection, 4),
-            Some(IMAGE_LIMIT_REASON)
+            Some(image_limit_reason())
         );
     }
 

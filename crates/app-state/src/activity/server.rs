@@ -7,12 +7,15 @@ use crate::rows::reaction_glyph;
 const ORG_USER_PREFIX: &str = "8:orgid:";
 const CHANNEL_THREAD_TYPES: [&str; 2] = ["topic", "space"];
 const APP_TEMPLATES: [(&str, &str); 4] = [
-    ("recapIsReady", "Meeting recap is ready"),
-    ("recapIsReadyForFollowedMeetings", "Meeting recap is ready"),
-    ("recapIsReadyV2", "Recap ready: {subject}"),
+    ("recapIsReady", "state.activity.recap_ready"),
+    (
+        "recapIsReadyForFollowedMeetings",
+        "state.activity.recap_ready",
+    ),
+    ("recapIsReadyV2", "state.activity.recap_ready_subject"),
     (
         "recapIsReadyForFollowedMeetingsV2",
-        "Recap ready: {subject}",
+        "state.activity.recap_ready_subject",
     ),
 ];
 
@@ -86,18 +89,23 @@ fn entry_of(item: &ActivityItem) -> Entry {
 }
 
 fn app_title(item: &ActivityItem) -> Option<String> {
-    let (_, template) = APP_TEMPLATES
+    let (_, key) = APP_TEMPLATES
         .iter()
         .find(|(subtype, _)| *subtype == item.activity_subtype)?;
-    let mut title = String::new();
-    let mut rest = *template;
-    while let Some(open) = rest.find('{') {
-        let close = open + rest[open..].find('}')?;
-        title.push_str(&rest[..open]);
-        title.push_str(item.template_parameters.get(&rest[open + 1..close])?.trim());
-        rest = &rest[close + 1..];
+    let mut title = app_base::ui_locale::tr(key);
+    let mut from = 0;
+    while let Some(offset) = title[from..].find("%{") {
+        let open = from + offset;
+        let close = open + title[open..].find('}')?;
+        let value = item
+            .template_parameters
+            .get(&title[open + 2..close])?
+            .trim()
+            .to_owned();
+        title.replace_range(open..=close, &value);
+        // Skip the inserted value: it is user content and may itself contain `%{`.
+        from = open + value.len();
     }
-    title.push_str(rest);
     Some(title.trim().to_owned())
 }
 
@@ -149,14 +157,18 @@ fn jump_target(item: &ActivityItem, kind: Kind) -> String {
 
 fn preview_of(item: &ActivityItem) -> String {
     let fixed = match item.preview_template.as_str() {
-        "sentAFile" => "Sent a file",
-        "sentAnImage" => "Sent an image",
-        "sentACard" => "Sent a card",
-        "previewUnavailable" if item.preview.is_empty() => "Preview Unavailable",
-        "deleted" => "This message has been deleted.",
-        "forwardedMessage" => "Forwarded message",
-        "isMeeting" => "Teams Meeting",
-        "replyWithQuote" if item.preview.is_empty() => "Replied with quote",
+        "sentAFile" => app_base::ui_locale::tr("state.activity.preview.sent_file"),
+        "sentAnImage" => app_base::ui_locale::tr("state.activity.preview.sent_image"),
+        "sentACard" => app_base::ui_locale::tr("state.activity.preview.sent_card"),
+        "previewUnavailable" if item.preview.is_empty() => {
+            app_base::ui_locale::tr("state.activity.preview.unavailable")
+        }
+        "deleted" => app_base::ui_locale::tr("state.activity.preview.deleted"),
+        "forwardedMessage" => app_base::ui_locale::tr("state.activity.preview.forwarded"),
+        "isMeeting" => app_base::ui_locale::tr("state.activity.preview.meeting"),
+        "replyWithQuote" if item.preview.is_empty() => {
+            app_base::ui_locale::tr("state.activity.preview.reply_with_quote")
+        }
         _ => {
             return item
                 .preview
@@ -165,7 +177,7 @@ fn preview_of(item: &ActivityItem) -> String {
                 .join(" ");
         }
     };
-    fixed.to_owned()
+    fixed
 }
 
 #[cfg(test)]

@@ -5067,7 +5067,7 @@ mod frames {
 
     /// The row lookups match English labels; the i18n tests switch the
     /// process-wide language, so hold their lock while a test looks rows up.
-    fn english_ui() -> std::sync::MutexGuard<'static, ()> {
+    fn english_ui() -> app_base::ui_locale::LocaleTestGuard {
         let guard = crate::i18n::locale_test_lock();
         app_base::ui_locale::apply_locale("en");
         guard
@@ -5293,7 +5293,7 @@ mod frames {
         collect(&mut call_window, Some(MUSIC_MODE_ROW));
         let hint = menu_item(
             &mut call_window,
-            crate::views::call_view::NO_MICROPHONE_HINT,
+            &crate::i18n::tr("calls.chrome.no_microphone"),
         )
         .expect("the disabled microphone hint row is missing");
         call_window.simulate_mouse_move(hint.bounds().center(), None, Default::default());

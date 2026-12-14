@@ -110,7 +110,7 @@ impl AgentsPanel {
                             .truncate()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
-                            .child(run.current_step.clone()),
+                            .child(run.shown_step()),
                     ),
             )
             .child(trailing.flex_none())

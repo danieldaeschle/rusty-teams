@@ -3,10 +3,6 @@ use super::stack::ToastModel;
 use crate::format;
 use crate::importance::urgent_toast_title;
 
-const PREVIEW_OFF: &str = "New message";
-const IMAGE_LABEL: &str = "Image";
-const UNKNOWN_SENDER: &str = "Unknown";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToastText {
     pub title: String,
@@ -22,8 +18,9 @@ impl ToastText {
 }
 
 pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
+    let unknown_sender = app_base::ui_locale::tr("state.message.unknown_author");
     let sender = if model.sender_name.trim().is_empty() {
-        UNKNOWN_SENDER
+        unknown_sender.as_str()
     } else {
         model.sender_name.as_str()
     };
@@ -38,9 +35,9 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
     };
     let body = match (&model.preview, preview_on) {
         (Preview::Text(text), false) if model.status_change => text.clone(),
-        (_, false) => PREVIEW_OFF.to_owned(),
+        (_, false) => app_base::ui_locale::tr("state.notify.new_message"),
         (Preview::Text(text), true) => text.clone(),
-        (Preview::Image, true) => IMAGE_LABEL.to_owned(),
+        (Preview::Image, true) => app_base::ui_locale::tr("state.notify.image"),
     };
     let prefixed = preview_on && model.kind != ChatKind::Direct;
     let preview = if prefixed {
@@ -58,8 +55,11 @@ pub fn describe(model: &ToastModel, preview_on: bool) -> ToastText {
 
 fn subtitle_of(kind: &ChatKind) -> String {
     match kind {
-        ChatKind::Direct => "Direct".to_owned(),
-        ChatKind::Group { member_count } => format!("Group, {member_count} people"),
+        ChatKind::Direct => app_base::ui_locale::tr("state.notify.direct"),
+        ChatKind::Group { member_count } => app_base::ui_locale::tr_with(
+            "state.notify.group_people",
+            &[("count", &member_count.to_string())],
+        ),
         ChatKind::Channel { team, channel } => format!("{team} > {channel}"),
     }
 }

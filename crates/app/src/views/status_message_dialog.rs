@@ -62,7 +62,7 @@ impl StatusMessageDialog {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
-                .placeholder("What's your status message?")
+                .placeholder(tr("status.placeholder"))
                 .default_value(text.clone())
         });
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
@@ -137,7 +137,7 @@ impl StatusMessageDialog {
                     .flex_1()
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Set status message"),
+                    .child(tr("status_menu.set_status_message")),
             )
             .child(
                 div()
@@ -187,7 +187,7 @@ impl StatusMessageDialog {
             .items_center()
             .justify_between()
             .gap(px(SECTION_GAP))
-            .child(div().text_size(px(13.)).child("Clear status message after"))
+            .child(div().text_size(px(13.)).child(tr("status.clear_after")))
             .child(
                 Button::new("status-message-expiry")
                     .outline()
@@ -224,7 +224,7 @@ impl StatusMessageDialog {
             .text_color(theme::on_accent())
             .text_size(px(13.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child("Done");
+            .child(tr("common.done"));
         if enabled {
             button
                 .cursor_pointer()
@@ -278,7 +278,7 @@ impl Render for StatusMessageDialog {
                     .child(self.field())
                     .child(
                         Checkbox::new("status-message-pinned")
-                            .label("Show when people message me")
+                            .label(tr("status.show_when_messaged"))
                             .checked(self.show_when_messaged)
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.show_when_messaged = *checked;
@@ -295,7 +295,7 @@ impl Render for StatusMessageDialog {
                                 row.child(
                                     Button::new("status-message-clear")
                                         .ghost()
-                                        .label("Clear message")
+                                        .label(tr("status.clear_message"))
                                         .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
                                 )
                             })

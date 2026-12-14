@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use app_base::agent_api::{extras, image_scale};
+use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Local};
 use gpui_kit::*;
 use mcp::install::{Homes, Location};
@@ -117,7 +118,40 @@ pub fn agent_homes(demo: bool) -> Homes {
     }
 }
 
+pub fn describe_install_error(error: &mcp::install::InstallError) -> String {
+    use mcp::install::InstallError;
+    match error {
+        InstallError::NotAvailable(target) => {
+            tr_with("agent_api.not_installed", &[("target", target.label())])
+        }
+        InstallError::Io { path, source } => tr_with(
+            "agent_api.cannot_access",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &source.to_string()),
+            ],
+        ),
+        InstallError::Malformed { path, message } => tr_with(
+            "agent_api.not_valid",
+            &[("path", &path.display().to_string()), ("message", message)],
+        ),
+    }
+}
+
+pub fn describe_server_error(error: &mcp::ServerError) -> String {
+    match error {
+        mcp::ServerError::PortInUse { port } => {
+            tr_with("settings.mcp.port_in_use", &[("port", &port.to_string())])
+        }
+        mcp::ServerError::Bind { port, source } => tr_with(
+            "agent_api.cannot_start_server",
+            &[("port", &port.to_string()), ("error", &source.to_string())],
+        ),
+    }
+}
+
 pub fn agent_label(agent: Option<&str>) -> &'static str {
+    // "Agent" is spelled the same in every shipped language.
     match agent.map(str::to_ascii_lowercase).as_deref() {
         Some("claude") => "Claude",
         Some("copilot") => "Copilot",
@@ -547,9 +581,15 @@ impl AgentApi {
             let results = task.await;
             this.update(cx, |this, cx| {
                 this.reinstall_note = results.into_iter().find_map(|(target, result)| {
-                    result
-                        .err()
-                        .map(|error| format!("Could not update {}: {error}", target.label()))
+                    result.err().map(|error| {
+                        tr_with(
+                            "agent_api.could_not_update",
+                            &[
+                                ("target", target.label()),
+                                ("error", &describe_install_error(&error)),
+                            ],
+                        )
+                    })
                 });
                 cx.notify();
             })
@@ -715,7 +755,7 @@ impl AgentApi {
             Err(mcp::ServerError::PortInUse { port }) => {
                 self.status = ServerStatus::PortInUse(port)
             }
-            Err(error) => self.status = ServerStatus::Failed(error.to_string()),
+            Err(error) => self.status = ServerStatus::Failed(describe_server_error(&error)),
         }
         cx.notify();
     }

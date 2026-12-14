@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use app_base::ui_locale::{tr, tr_with};
 use gpui_kit::*;
 use mcp::{MeetingOutcome, MeetingProposal, TeamsSource};
 
@@ -21,12 +22,16 @@ pub fn announce(proposal: &MeetingProposal, cx: &mut App) {
     let Some(handle) = cx.try_global::<AppHandle>() else {
         return;
     };
-    let text = format!(
-        "{} proposes a meeting: {}",
-        super::agent_label(proposal.agent.as_deref()),
-        proposal.draft.subject
+    let text = tr_with(
+        "agent_api.proposes_meeting",
+        &[
+            ("agent", super::agent_label(proposal.agent.as_deref())),
+            ("subject", proposal.draft.subject.as_str()),
+        ],
     );
-    let action = NoticeAction::new("Review", |state, cx| state.open_calendar(cx));
+    let action = NoticeAction::new(&tr("agents.toast.review"), |state, cx| {
+        state.open_calendar(cx)
+    });
     handle
         .0
         .clone()
@@ -65,9 +70,9 @@ pub fn create_meeting(proposal_id: &str, cx: &mut App) {
     if !hub.policy().can_organize_meetings() {
         hub.resolve_meeting(&proposal.id, MeetingOutcome::Discarded, None);
         raise(
-            format!(
-                "Organizing meetings is off - {} was not created",
-                proposal.draft.subject
+            tr_with(
+                "agent_api.meetings_off",
+                &[("subject", proposal.draft.subject.as_str())],
             ),
             cx,
         );
@@ -86,10 +91,16 @@ pub fn create_meeting(proposal_id: &str, cx: &mut App) {
         outcome => {
             let reason = match outcome {
                 Ok(Err(error)) => error.to_string(),
-                _ => "cancelled".to_owned(),
+                _ => tr("state.cancelled"),
             };
             hub.resolve_meeting(&proposal.id, MeetingOutcome::Failed, None);
-            let text = format!("Could not create {}: {reason}", proposal.draft.subject);
+            let text = tr_with(
+                "agent_api.could_not_create",
+                &[
+                    ("subject", proposal.draft.subject.as_str()),
+                    ("reason", reason.as_str()),
+                ],
+            );
             cx.update(|cx| raise(text, cx));
         }
     })

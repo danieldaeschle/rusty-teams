@@ -76,16 +76,30 @@ pub fn subtitle(toast: &MeetingToast, now: DateTime<Utc>, offset: FixedOffset) -
     let clock = toast
         .start
         .with_timezone(&offset)
-        .format(app_base::format::clock_format());
+        .format(app_base::format::clock_format())
+        .to_string();
     match toast.phase {
-        ReminderPhase::Started => format!("{clock} - started"),
-        ReminderPhase::Live => format!("{clock} - live now"),
+        ReminderPhase::Started => app_base::ui_locale::tr_with(
+            "calls.model.reminder_started",
+            &[("clock", clock.as_str())],
+        ),
+        ReminderPhase::Live => {
+            app_base::ui_locale::tr_with("calls.model.reminder_live", &[("clock", clock.as_str())])
+        }
         ReminderPhase::Soon => {
             let minutes = ((toast.start - now).num_seconds().max(0) + 59) / 60;
             match minutes {
-                0 => format!("{clock} - starting now"),
-                1 => format!("{clock} - starts in 1 min"),
-                minutes => format!("{clock} - starts in {minutes} min"),
+                0 => app_base::ui_locale::tr_with(
+                    "calls.model.reminder_now",
+                    &[("clock", clock.as_str())],
+                ),
+                minutes => app_base::ui_locale::tr_with(
+                    "calls.model.reminder_soon",
+                    &[
+                        ("clock", clock.as_str()),
+                        ("minutes", minutes.to_string().as_str()),
+                    ],
+                ),
             }
         }
     }

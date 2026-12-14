@@ -1,3 +1,4 @@
+use app_base::ui_locale::{tr, tr_with};
 use chrono::{DateTime, Utc};
 use store::{CalDavAccount, CalDavCalendarInfo, CalendarAccounts};
 use uuid::Uuid;
@@ -25,7 +26,9 @@ pub async fn connect_caldav(
         .await
         .map_err(|e| e.to_string())?;
     if listed.is_empty() {
-        return Err("No event calendars found on this CalDAV account".into());
+        return Err(app_base::ui_locale::tr(
+            "state.calendar.caldav_no_calendars",
+        ));
     }
     let id = Uuid::new_v4().to_string();
     store_password_async(id.clone(), password.to_owned()).await?;
@@ -69,9 +72,9 @@ pub async fn fetch_caldav_events(
         let password = match load_password_async(account.id.clone()).await {
             Ok(password) => password,
             Err(error) => {
-                failures.push(format!(
-                    "CalDAV password missing for {}: {error}",
-                    account.username
+                failures.push(tr_with(
+                    "state.calendar.caldav_password_missing",
+                    &[("user", account.username.as_str()), ("error", &error)],
                 ));
                 continue;
             }
@@ -111,7 +114,7 @@ pub async fn insert_caldav_event(
 ) -> Result<(), String> {
     let account = accounts
         .caldav_account(account_id)
-        .ok_or_else(|| format!("CalDAV account {account_id} missing"))?;
+        .ok_or_else(|| tr("state.calendar.caldav_account_missing"))?;
     let password = load_password_async(account_id.to_owned()).await?;
     let client = CalDavClient::new(&account.username, password).map_err(|e| e.to_string())?;
     client
@@ -129,7 +132,7 @@ pub async fn respond_caldav_event(
 ) -> Result<bool, String> {
     let account = accounts
         .caldav_account(account_id)
-        .ok_or_else(|| format!("CalDAV account {account_id} missing"))?;
+        .ok_or_else(|| tr("state.calendar.caldav_account_missing"))?;
     let password = load_password_async(account_id.to_owned()).await?;
     let mailto = account
         .user_addresses
@@ -142,7 +145,7 @@ pub async fn respond_caldav_event(
                 .contains('@')
                 .then(|| format!("mailto:{}", account.username))
         })
-        .ok_or_else(|| "CalDAV calendar-user-address missing".to_owned())?;
+        .ok_or_else(|| tr("state.calendar.caldav_address_missing"))?;
     let notified = account.schedule_outbox.is_some();
     let client = CalDavClient::new(&account.username, password).map_err(|e| e.to_string())?;
     let href = href_from_object_id(href).to_owned();
@@ -162,7 +165,7 @@ pub async fn delete_caldav_event(
 ) -> Result<(), String> {
     let account = accounts
         .caldav_account(account_id)
-        .ok_or_else(|| format!("CalDAV account {account_id} missing"))?;
+        .ok_or_else(|| tr("state.calendar.caldav_account_missing"))?;
     let password = load_password_async(account_id.to_owned()).await?;
     let client = CalDavClient::new(&account.username, password).map_err(|e| e.to_string())?;
     let href = href_from_object_id(object_id);
@@ -208,7 +211,7 @@ pub fn draft_from_meeting(
 fn normalize_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Err("CalDAV URL is empty".into());
+        return Err(app_base::ui_locale::tr("state.calendar.caldav_url_empty"));
     }
     let with_scheme = if trimmed.contains("://") {
         trimmed.to_owned()
@@ -217,7 +220,7 @@ fn normalize_url(url: &str) -> Result<String, String> {
     };
     let parsed = url::Url::parse(&with_scheme).map_err(|e| e.to_string())?;
     if parsed.username() != "" || parsed.password().is_some() {
-        return Err("Put the username and app password in the form fields, not in the URL".into());
+        return Err(app_base::ui_locale::tr("state.calendar.url_credentials"));
     }
     Ok(parsed.to_string())
 }

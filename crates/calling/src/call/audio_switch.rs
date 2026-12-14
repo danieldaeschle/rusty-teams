@@ -312,9 +312,9 @@ pub(super) fn sync_software_audio(
                 control.send(CallUpdate::ShareSound(false));
             }
             let notice = if plan.computer_sound {
-                "Computer sound could not start, sharing without it"
+                crate::notices::COMPUTER_SOUND_FAILED_NOTICE
             } else {
-                "Microphone processing could not start, using the standard microphone"
+                crate::notices::MIC_PROCESSING_FAILED_NOTICE
             };
             control.send(CallUpdate::Notice(notice.into()));
         }

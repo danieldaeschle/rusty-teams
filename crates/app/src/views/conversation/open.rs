@@ -467,7 +467,10 @@ impl ConversationView {
             Ok(Ok(Some(_))) => self.rebuild(true, cx),
             failure => {
                 if let Ok(Err(error)) = &failure {
-                    self.notice = Some(format!("Could not load the post: {}", short_error(error)));
+                    self.notice = Some(crate::i18n::tr_with(
+                        "conversation.notice.load_post_failed",
+                        &[("error", &short_error(error))],
+                    ));
                 }
                 if still_waiting {
                     self.back_to_threads(cx);
@@ -1108,7 +1111,10 @@ impl ConversationView {
             sync.failed = true;
             sync.receipts = false;
         }
-        self.notice = Some(format!("Could not refresh: {error}"));
+        self.notice = Some(crate::i18n::tr_with(
+            "conversation.notice.refresh_failed",
+            &[("error", &error.to_string())],
+        ));
     }
     pub(super) fn denies_access(error: &teams_core::Error) -> bool {
         matches!(error, teams_core::Error::Graph(graph::Error::NotAMember))
@@ -1118,7 +1124,7 @@ impl ConversationView {
             sync.failed = true;
             sync.receipts = false;
         }
-        self.notice = Some("No access to this chat".to_owned());
+        self.notice = Some(crate::i18n::tr("conversation.notice.no_access"));
     }
     pub(super) fn mark_fetched_new(
         &mut self,
@@ -1238,11 +1244,11 @@ impl ConversationView {
                 .iter()
                 .map(|(key, receipt)| {
                     let label = if *receipt == Receipt::Read {
-                        "Seen"
+                        crate::i18n::tr("conversation.notice.seen")
                     } else {
-                        "Sent"
+                        crate::i18n::tr("conversation.notice.sent")
                     };
-                    (key.clone(), label.to_owned())
+                    (key.clone(), label)
                 })
                 .collect();
             return (receipts, labels);
@@ -1430,13 +1436,10 @@ impl ConversationView {
             Ok(Ok(records)) => {
                 current.older_failures = 0;
                 current.older_retry_at = None;
-                if self
-                    .notice
-                    .as_deref()
-                    .is_some_and(|notice| notice.starts_with(&tr("conversation.older_failed")))
-                {
+                if self.older_failed_notice.is_some() && self.notice == self.older_failed_notice {
                     self.notice = None;
                 }
+                self.older_failed_notice = None;
                 if records.is_empty() {
                     current.older_empty_rounds += 1;
                     let rounds = current.older_empty_rounds;
@@ -1503,7 +1506,9 @@ impl ConversationView {
         current.older_failures += 1;
         app_base::diagnostics::record(&format!("chat: older page failed: {error}"));
         if current.older_failures == 1 {
-            self.notice = Some(format!("{}: {error}", tr("conversation.older_failed")));
+            let notice = format!("{}: {error}", tr("conversation.older_failed"));
+            self.older_failed_notice = Some(notice.clone());
+            self.notice = Some(notice);
         }
         self.schedule_older(delay, cx);
     }
