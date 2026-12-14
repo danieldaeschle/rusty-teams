@@ -92,7 +92,6 @@ settings:
     language: LANGUE
     regional_format: FORMAT RÉGIONAL
     theme: THÈME
-    app_icon: "ICÔNE DE L'APPLICATION"
     appearance_and_sound: APPARENCE ET SON
     sound: SON
   calendar:
@@ -239,9 +238,6 @@ settings:
     theme_light: Clair
     theme_dark: Sombre
     theme_high_contrast: Contraste élevé
-    app_icon: "Icône de l'application"
-    app_icon_detail_windows: "Affichée dans la barre de titre, la barre des tâches et la zone de notification. Les raccourcis épinglés gardent l'icône du .exe"
-    app_icon_detail: Affichée dans la barre de titre, la barre des tâches et la zone de notification
     language:
       title: Langue
       detail: Langue de Rusty Teams et des commandes
@@ -699,6 +695,7 @@ auth:
     personal_account_unsupported: "Les comptes Microsoft personnels ne sont pas encore pris en charge. Connectez-vous avec un compte professionnel ou scolaire. L'application vérifie à nouveau une fois par minute."
     live_unavailable: Mises à jour en direct indisponibles
     last_synced: "Dernière synchronisation %{time}"
+    sign_in_page: "Page de connexion : %{host}"
 shell:
   settings_and_more: Paramètres et plus
 status_menu:

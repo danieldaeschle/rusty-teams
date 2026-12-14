@@ -14,23 +14,19 @@ pub const ZOOM_STEPS: [f32; 14] = [
 ];
 pub const DEFAULT_ZOOM: f32 = 1.;
 const RUSTY_TEAMS_ICON_PNG: &[u8] = include_bytes!("../../app/assets/icon/teams-fast-256.png");
-const MICROSOFT_TEAMS_ICON_PNG: &[u8] =
-    include_bytes!("../../app/assets/icon/microsoft-teams-256.png");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppIcon {
     #[default]
     RustyTeams,
-    MicrosoftTeams,
 }
 
 impl AppIcon {
-    pub const ALL: [AppIcon; 2] = [AppIcon::RustyTeams, AppIcon::MicrosoftTeams];
+    pub const ALL: [AppIcon; 1] = [AppIcon::RustyTeams];
 
     pub fn key(self) -> &'static str {
         match self {
             AppIcon::RustyTeams => "rusty-teams",
-            AppIcon::MicrosoftTeams => "microsoft-teams",
         }
     }
 
@@ -38,17 +34,9 @@ impl AppIcon {
         AppIcon::ALL.into_iter().find(|icon| icon.key() == key)
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            AppIcon::RustyTeams => "Rusty Teams",
-            AppIcon::MicrosoftTeams => "Microsoft Teams",
-        }
-    }
-
     pub fn png(self) -> &'static [u8] {
         match self {
             AppIcon::RustyTeams => RUSTY_TEAMS_ICON_PNG,
-            AppIcon::MicrosoftTeams => MICROSOFT_TEAMS_ICON_PNG,
         }
     }
 }
@@ -334,7 +322,7 @@ mod tests {
     fn round_trips_every_field() {
         let settings = AppearanceSettings {
             color_scheme: theme::SCHEMES[1],
-            app_icon: AppIcon::MicrosoftTeams,
+            app_icon: AppIcon::RustyTeams,
             theme: ThemeChoice::FollowOperatingSystem,
             zoom: 1.25,
             post_input_outline: PostInputOutline::Emerald,
@@ -350,6 +338,10 @@ mod tests {
             parse("color_scheme=solarized\napp_icon=clippy\ntheme=sepia\nzoom=big\njunk"),
             AppearanceSettings::default()
         );
+        assert_eq!(
+            parse("app_icon=microsoft-teams").app_icon,
+            AppIcon::RustyTeams
+        );
     }
 
     #[test]
@@ -358,7 +350,7 @@ mod tests {
         assert_eq!(load(&store), AppearanceSettings::default());
         let changed = AppearanceSettings {
             color_scheme: theme::scheme_by_id("teams").unwrap(),
-            app_icon: AppIcon::MicrosoftTeams,
+            app_icon: AppIcon::RustyTeams,
             theme: ThemeChoice::Light,
             zoom: 0.9,
             post_input_outline: PostInputOutline::Amber,

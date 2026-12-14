@@ -62,6 +62,10 @@ pub(crate) fn graph_body(content: &str, forward_ids: &[String]) -> GraphBody {
                 Some(tag) => body.html.push_str(&tag),
                 None => body.html.push_str(&rest[..rest.len() - after.len()]),
             },
+            Rewrite::SkypeEmoticon => match skype_emoji_tag(element.tag, inner) {
+                Some(tag) => body.html.push_str(&tag),
+                None => body.html.push_str(&rest[..rest.len() - after.len()]),
+            },
             Rewrite::Reply if !item_id.is_empty() => {
                 body.html
                     .push_str(&format!("<attachment id=\"{item_id}\"></attachment>"));
@@ -91,6 +95,7 @@ pub(crate) fn graph_body(content: &str, forward_ids: &[String]) -> GraphBody {
 enum Rewrite {
     Mention,
     Emoticon,
+    SkypeEmoticon,
     Reply,
     Card,
     Forward,
@@ -101,6 +106,7 @@ impl Rewrite {
         match name {
             "span" if itemtype.contains(MENTION_ITEMTYPE) => Some(Rewrite::Mention),
             "span" if class.contains(EMOTICON_CLASS) => Some(Rewrite::Emoticon),
+            "ss" => Some(Rewrite::SkypeEmoticon),
             "span" if itemtype.contains(INPUT_EXTENSION_ITEMTYPE) => Some(Rewrite::Card),
             "blockquote" if itemtype.contains(FORWARD_ITEMTYPE) => Some(Rewrite::Forward),
             "blockquote" if itemtype.contains(REPLY_ITEMTYPE) => Some(Rewrite::Reply),
@@ -197,6 +203,34 @@ fn emoji_tag(inner: &str) -> Option<String> {
     Some(format!(
         "<emoji id=\"{id}\" alt=\"{alt}\" title=\"{title}\"></emoji>"
     ))
+}
+
+/// Graph's `<emoji>` for a legacy Skype `<ss type="smile">:)</ss>` emoticon tag.
+fn skype_emoji_tag(open_tag: &str, inner: &str) -> Option<String> {
+    let id = attribute(open_tag, "type")?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let alt = chatsvc::reaction_glyph_for_key(id).unwrap_or_else(|| plain_text(inner));
+    let id = escape_attr(id);
+    let alt = escape_attr(&alt);
+    Some(format!(
+        "<emoji id=\"{id}\" alt=\"{alt}\" title=\"{id}\"></emoji>"
+    ))
+}
+
+fn escape_attr(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '"' => escaped.push_str("&quot;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 fn opens_element(text: &str, at: usize, open: &str) -> bool {
@@ -296,6 +330,20 @@ mod tests {
         assert_eq!(
             graph_body("a < b <span itemtype=\"x\">", &[]).html,
             "a < b <span itemtype=\"x\">"
+        );
+    }
+
+    #[test]
+    fn legacy_skype_ss_emoticons_become_graph_emoji() {
+        let body = graph_body(r#"<ss type="smile">:)</ss>"#, &[]);
+        assert_eq!(
+            body.html,
+            r#"<emoji id="smile" alt="🙂" title="smile"></emoji>"#
+        );
+        let unknown = graph_body(r#"<ss type="custom_heart">&lt;3 &quot;hi&quot;</ss>"#, &[]);
+        assert_eq!(
+            unknown.html,
+            r#"<emoji id="custom_heart" alt="&lt;3 &quot;hi&quot;" title="custom_heart"></emoji>"#
         );
     }
 }

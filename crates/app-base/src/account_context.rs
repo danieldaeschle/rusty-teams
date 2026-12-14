@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use store::account::Account;
 
 pub const CONTEXT_FILE: &str = "account-context.json";
 /// One-shot flag written by «switch account». Without it the Work browser profile from the
@@ -104,14 +105,32 @@ impl TeamsContext {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AccountContext {
     pub context: TeamsContext,
-    /// Opaque home-account key from MSAL when known; empty until first successful sign-in.
+    /// The email typed at the cold-start prompt. Empty when the context was adopted without one,
+    /// and again once a work sign-in in the app's own browser (Linux, macOS) has finished.
     #[serde(default)]
     pub account_key: String,
 }
 
 impl AccountContext {
-    pub fn path() -> Option<PathBuf> {
-        crate::support::local_data_dir().map(|root| root.join(CONTEXT_FILE))
+    /// The email typed at the cold-start prompt. `None` for a key that is no email.
+    pub fn typed_email(&self) -> Option<&str> {
+        let key = self.account_key.trim();
+        key.contains('@').then_some(key)
+    }
+
+    /// Empties a typed email in the file at `path` and keeps the rest of the context. Once a
+    /// sign-in has finished that email names nobody: the sign-in may have ended in another account.
+    pub fn forget_typed_email(path: &Path) -> std::io::Result<()> {
+        let mut account_context = AccountContext::load(path);
+        if account_context.typed_email().is_none() {
+            return Ok(());
+        }
+        account_context.account_key.clear();
+        account_context.save(path)
+    }
+
+    pub fn path(account: &Account) -> Option<PathBuf> {
+        account.data_local_dir().map(|root| root.join(CONTEXT_FILE))
     }
 
     pub fn load(path: &Path) -> AccountContext {
@@ -145,54 +164,38 @@ impl AccountContext {
     }
 }
 
-/// Persist context after login claims are known (consumer tenant → Personal).
-pub fn adopt_from_tenant_id(
-    tenant_id: &str,
-    account_key: impl Into<String>,
-) -> Option<AccountContext> {
-    let context = TeamsContext::from_tenant_id(tenant_id)?;
-    let account = AccountContext {
-        context,
-        account_key: account_key.into(),
-    };
-    if let Some(path) = AccountContext::path() {
-        let _ = account.save(&path);
-    }
-    Some(account)
-}
-
 /// Force the next cold start onto the personal path (consumer token refused on work).
-pub fn adopt_personal(account_key: impl Into<String>) -> AccountContext {
-    let account = AccountContext {
+pub fn adopt_personal(account: &Account, account_key: impl Into<String>) -> AccountContext {
+    let adopted = AccountContext {
         context: TeamsContext::Personal,
         account_key: account_key.into(),
     };
-    if let Some(path) = AccountContext::path() {
-        let _ = account.save(&path);
+    if let Some(path) = AccountContext::path(account) {
+        let _ = adopted.save(&path);
     }
-    account
+    adopted
 }
 
 /// Force the next cold start onto the work path (explicit "switch account" choice, or a
 /// `GetUserRealm.srf` answer that is not a consumer domain).
-pub fn adopt_work(account_key: impl Into<String>) -> AccountContext {
-    let account = AccountContext {
+pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountContext {
+    let adopted = AccountContext {
         context: TeamsContext::Work,
         account_key: account_key.into(),
     };
-    if let Some(path) = AccountContext::path() {
-        let _ = account.save(&path);
+    if let Some(path) = AccountContext::path(account) {
+        let _ = adopted.save(&path);
     }
-    account
+    adopted
 }
 
 /// Deletes the persisted context, so the next cold start asks for an email again
 /// ("switch account", ADR 0031).
-pub fn clear() {
-    if let Some(path) = AccountContext::path() {
+pub fn clear(account: &Account) {
+    if let Some(path) = AccountContext::path(account) {
         let _ = std::fs::remove_file(path);
     }
-    clear_os_sso_refused();
+    clear_os_sso_refused(account);
 }
 
 /// Left in the data folder when the work WebView2 sign-in was refused a consumer token
@@ -226,28 +229,34 @@ fn clear_os_sso_refused_in(root: &Path) {
     let _ = std::fs::remove_file(root.join(OS_SSO_REFUSED_FILE));
 }
 
-pub fn os_sso_refused() -> bool {
-    crate::support::local_data_dir().is_some_and(|root| os_sso_refused_in(&root))
+pub fn os_sso_refused(account: &Account) -> bool {
+    account
+        .data_local_dir()
+        .is_some_and(|root| os_sso_refused_in(&root))
 }
 
 /// The stale work profile was already dropped for this marker.
-pub fn os_sso_profile_dropped() -> bool {
-    crate::support::local_data_dir().is_some_and(|root| os_sso_profile_dropped_in(&root))
+pub fn os_sso_profile_dropped(account: &Account) -> bool {
+    account
+        .data_local_dir()
+        .is_some_and(|root| os_sso_profile_dropped_in(&root))
 }
 
 /// Returns false when the marker cannot be written: the caller must not retry forever.
-pub fn mark_os_sso_refused() -> bool {
-    crate::support::local_data_dir().is_some_and(|root| mark_os_sso_refused_in(&root))
+pub fn mark_os_sso_refused(account: &Account) -> bool {
+    account
+        .data_local_dir()
+        .is_some_and(|root| mark_os_sso_refused_in(&root))
 }
 
-pub fn mark_os_sso_profile_dropped() {
-    if let Some(root) = crate::support::local_data_dir() {
+pub fn mark_os_sso_profile_dropped(account: &Account) {
+    if let Some(root) = account.data_local_dir() {
         mark_os_sso_profile_dropped_in(&root);
     }
 }
 
-pub fn clear_os_sso_refused() {
-    if let Some(root) = crate::support::local_data_dir() {
+pub fn clear_os_sso_refused(account: &Account) {
+    if let Some(root) = account.data_local_dir() {
         clear_os_sso_refused_in(&root);
     }
 }
@@ -255,8 +264,8 @@ pub fn clear_os_sso_refused() {
 /// Clears the context and suppresses profile detection until a new context is saved. The flag
 /// is written before the context is removed, so a failed write cannot leave the old
 /// auto-adoption path active.
-pub fn clear_and_skip_profile_detection() {
-    if let Some(path) = AccountContext::path() {
+pub fn clear_and_skip_profile_detection(account: &Account) {
+    if let Some(path) = AccountContext::path(account) {
         clear_and_skip_profile_detection_in(&path);
     }
 }
@@ -291,17 +300,13 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
 /// for it silently, so
 /// existing installs keep working without being asked for an email. `None` only when neither is
 /// present, so the caller shows the email prompt.
-pub fn load_or_detect_existing() -> Option<AccountContext> {
-    let context_path = AccountContext::path()?;
+pub fn load_or_detect_existing(account: &Account) -> Option<AccountContext> {
+    let context_path = AccountContext::path(account)?;
     #[cfg(windows)]
-    let profile_root = crate::support::local_data_dir();
+    let profile_root = account.data_local_dir();
     #[cfg(not(windows))]
     let profile_root = directories::BaseDirs::new().map(|dirs| dirs.data_dir().to_path_buf());
-    load_or_detect_existing_in(
-        &context_path,
-        profile_root.as_deref(),
-        store::account::current(),
-    )
+    load_or_detect_existing_in(&context_path, profile_root.as_deref(), account.name())
 }
 
 /// Cold start when the app does not open its own browser (`--endpoint`, ADR 0031).
@@ -309,8 +314,8 @@ pub fn load_or_detect_existing() -> Option<AccountContext> {
 /// There is no managed profile to migrate from, so a missing `account-context.json` assumes the
 /// work path instead of asking for an email that an upgrade cannot answer. A persisted choice
 /// still wins, and nothing is written.
-pub fn load_or_assume_work_for_external_endpoint() -> AccountContext {
-    match AccountContext::path() {
+pub fn load_or_assume_work_for_external_endpoint(account: &Account) -> AccountContext {
+    match AccountContext::path(account) {
         Some(path) => load_or_assume_work_in(&path),
         None => AccountContext::default(),
     }
@@ -413,6 +418,43 @@ mod tests {
             None
         );
         assert!(!context_path.exists());
+    }
+
+    #[test]
+    fn only_a_typed_email_is_read_back_from_the_account_key() {
+        let keyed = |account_key: &str| AccountContext {
+            context: TeamsContext::Work,
+            account_key: account_key.to_owned(),
+        };
+        assert_eq!(
+            keyed(" ada@contoso.example ").typed_email(),
+            Some("ada@contoso.example")
+        );
+        assert_eq!(keyed("").typed_email(), None);
+        assert_eq!(keyed("abc").typed_email(), None);
+    }
+
+    #[test]
+    fn a_finished_sign_in_forgets_the_typed_email_and_keeps_the_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join(CONTEXT_FILE);
+
+        AccountContext::forget_typed_email(&context_path).unwrap();
+        assert!(!context_path.exists());
+
+        let typed = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "ada@contoso.example".to_owned(),
+        };
+        typed.save(&context_path).unwrap();
+        AccountContext::forget_typed_email(&context_path).unwrap();
+        assert_eq!(
+            AccountContext::load(&context_path),
+            AccountContext {
+                context: TeamsContext::Personal,
+                account_key: String::new(),
+            }
+        );
     }
 
     #[test]

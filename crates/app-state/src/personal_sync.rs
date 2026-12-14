@@ -7,14 +7,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chatsvc::personal::{
-    PersonalCookieTransport, fetch_messages, fetch_updates, sync_token_from_updates,
+    PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_messages,
+    fetch_thread, fetch_updates, sync_token_from_updates,
 };
 use chrono::Utc;
-use serde_json::Value;
+use serde_json::{Value, json};
 use session::{Session, SessionConfig, Transport};
 use store::{MemberRecord, Store, UNKNOWN_USER_NAME};
 use teams_core::native::{
-    aggregator_members, graph_chat_from_aggregator, graph_member, graph_message,
+    NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
+    graph_member, graph_message,
 };
 use teams_core::{CoreEvent, chat_record, message_record};
 
@@ -22,13 +24,22 @@ use crate::backend::{BackendEvent, ConnectionState, EventSender};
 
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 const SYNC_INTERVAL: Duration = Duration::from_secs(8);
+const CONVERSATIONS_PAGE_SIZE: usize = 200;
+const MAX_CONVERSATION_PAGES: usize = 10;
+const OWNER_ROLE: &str = "admin";
 /// How many chat rows a pass keeps in its snapshot and retitles. Personal accounts hold far
 /// fewer; anything beyond this still gets a per-chat read instead of being dropped.
 const TRACKED_CHATS: usize = 500;
 const META_USER_ID: &str = "me_user_id";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_TENANT_ID: &str = "me_tenant_id";
-const META_CSA_SYNC_TOKEN: &str = "personal.csa_sync_token";
+const META_CSA_SYNC_TOKEN: &str = "personal.csa_sync_token.v2";
+
+#[derive(Default)]
+struct SyncCache {
+    rosters: HashMap<String, (String, Vec<NativeMember>, Option<Value>)>,
+    full_conversations_synced: bool,
+}
 
 /// The signed-in display name recorded by [`remember_me`], for the outbox's personal send
 /// (`imdisplayname` on a posted message). Empty when sync has not run yet.
@@ -59,8 +70,9 @@ pub async fn supervise_personal(
     };
     // Lets the outbox send through the same page-fetch session once it is connected.
     let _ = events.send(BackendEvent::PersonalSession(session.clone()));
+    let mut cache = SyncCache::default();
     loop {
-        match sync_once(&session, &store, &events).await {
+        match sync_once(&session, &store, &events, &mut cache).await {
             Ok(()) => {
                 let _ = events.send(BackendEvent::Connection(ConnectionState::Online));
                 let _ = events.send(BackendEvent::Synced(Utc::now()));
@@ -76,28 +88,101 @@ pub async fn supervise_personal(
     }
 }
 
-async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> chatsvc::Result<()> {
+async fn sync_once(
+    session: &Session,
+    store: &Store,
+    events: &EventSender,
+    cache: &mut SyncCache,
+) -> chatsvc::Result<()> {
     let transport = PersonalCookieTransport::new(session);
     let token = store.meta(META_CSA_SYNC_TOKEN).ok().flatten();
-    let updates = match fetch_updates(&transport, token.as_deref()).await {
-        Ok(updates) => updates,
+    let csa_result = match fetch_updates(&transport, token.as_deref()).await {
+        Ok(updates) => Ok(updates),
         Err(error) if token.is_some() => {
             // A stale token must not wedge the feed; fall back to the initial sync once.
             log::warn!("personal CSA sync token was rejected: {error}");
             let _ = store.set_meta(META_CSA_SYNC_TOKEN, "0");
-            fetch_updates(&transport, None).await?
+            fetch_updates(&transport, None).await
         }
-        Err(error) => return Err(error),
+        Err(error) => Err(error),
     };
-    remember_sync_token(store, &updates);
-    remember_me(store, &updates);
-    infer_me_from_chats(store, &updates);
+    let mut name_hints = HashMap::new();
+    let updates = match csa_result {
+        Ok(updates) => {
+            remember_sync_token(store, &updates);
+            remember_me(store, &updates);
+            infer_me_from_chats(store, &updates);
+            name_hints = name_hints_from_updates(&updates);
+            Ok(updates)
+        }
+        Err(error) => Err(error),
+    };
+
+    let max_pages = if cache.full_conversations_synced {
+        1
+    } else {
+        MAX_CONVERSATION_PAGES
+    };
+    let conversations_result = fetch_all_conversations(&transport, max_pages).await;
+    let conversations = match (updates, conversations_result) {
+        (Ok(updates), Ok(conversations)) => {
+            cache.full_conversations_synced = true;
+            (Some(updates), conversations)
+        }
+        (Err(csa_error), Ok(conversations)) => {
+            log::warn!("personal CSA updates failed, continuing with chatsvc: {csa_error}");
+            cache.full_conversations_synced = true;
+            (None, conversations)
+        }
+        (Ok(updates), Err(chatsvc_error)) => {
+            log::warn!(
+                "personal chatsvc conversations failed, continuing with CSA: {chatsvc_error}"
+            );
+            (Some(updates), Vec::new())
+        }
+        (Err(csa_error), Err(_)) => return Err(csa_error),
+    };
+    let (updates, conversations) = conversations;
+    collect_name_hints_from_conversations(&conversations, &mut name_hints);
+
     let my_user_id = store.meta(META_USER_ID).ok().flatten().unwrap_or_default();
     let stored = StoredChats::load(store);
 
-    let (chats, refresh) = map_chats(store, &updates, &my_user_id, &stored);
-    if !chats.is_empty() {
-        let _ = store.upsert_chats(&chats);
+    let csa_chats = updates
+        .as_ref()
+        .map(|updates| map_csa_chats(store, updates, &my_user_id, &stored, &name_hints))
+        .unwrap_or_default();
+    let csa_ids_with_members: HashSet<String> = csa_chats
+        .iter()
+        .filter(|chat| !chat.members.is_empty())
+        .map(|chat| chat.id.clone())
+        .collect();
+    let chatsvc_chats = map_chatsvc_conversations(
+        &transport,
+        store,
+        &conversations,
+        &my_user_id,
+        &stored,
+        &name_hints,
+        &csa_ids_with_members,
+        &mut cache.rosters,
+    )
+    .await;
+
+    let chats = merge_chats(csa_chats, chatsvc_chats);
+    let refresh: HashSet<_> = chats
+        .iter()
+        .filter(|chat| chat_needs_messages(stored.get(store, &chat.id).as_ref(), store, chat))
+        .map(|chat| chat.id.clone())
+        .collect();
+
+    let changed_chats: Vec<_> = chats
+        .iter()
+        .filter(|chat| chat_changed(stored.get(store, &chat.id).as_ref(), chat))
+        .cloned()
+        .collect();
+    if !changed_chats.is_empty() {
+        let _ = store.upsert_chats(&changed_chats);
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
 
@@ -109,18 +194,35 @@ async fn sync_once(session: &Session, store: &Store, events: &EventSender) -> ch
     Ok(())
 }
 
-/// Turns the CSA `chats` array into store rows and names the chats whose messages need a GET.
-/// Compares against the store before the upsert: afterwards the fingerprint matches and every
-/// chat would look unchanged. The CSA delta token keeps the feed incremental; unchanged chats
-/// are the only thing keeping per-chat request volume down.
-fn map_chats(
+async fn fetch_all_conversations(
+    transport: &PersonalCookieTransport,
+    max_pages: usize,
+) -> chatsvc::Result<Vec<Value>> {
+    let mut all = Vec::new();
+    let mut next_url = Some(conversations_page_url(CONVERSATIONS_PAGE_SIZE));
+    for _ in 0..max_pages {
+        let Some(url) = next_url.take() else {
+            break;
+        };
+        let page = fetch_conversations_page(transport, &url).await?;
+        if page.conversations.is_empty() {
+            break;
+        }
+        all.extend(page.conversations);
+        next_url = page.next_url;
+    }
+    Ok(all)
+}
+
+/// Turns the CSA `chats` array into store rows.
+fn map_csa_chats(
     store: &Store,
     updates: &Value,
     my_user_id: &str,
     stored: &StoredChats,
-) -> (Vec<store::ChatRecord>, HashSet<String>) {
-    let name_hints = name_hints_from_updates(updates);
-    let chats: Vec<_> = updates
+    name_hints: &HashMap<String, String>,
+) -> Vec<store::ChatRecord> {
+    updates
         .get("chats")
         .and_then(Value::as_array)
         .into_iter()
@@ -140,13 +242,422 @@ fn map_chats(
             keep_local_read(stored.get(store, &record.id).as_ref(), &mut record);
             Some(record)
         })
+        .collect()
+}
+
+/// Turns consumer `chatsvc/consumer/v1/users/ME/conversations` rows into store rows, fetching
+/// `threads/{id}` rosters when a `19:…` thread is new or its `rosterVersion` changed.
+#[allow(clippy::too_many_arguments)]
+async fn map_chatsvc_conversations(
+    transport: &PersonalCookieTransport,
+    store: &Store,
+    conversations: &[Value],
+    my_user_id: &str,
+    stored: &StoredChats,
+    name_hints: &HashMap<String, String>,
+    csa_ids_with_members: &HashSet<String>,
+    rosters: &mut HashMap<String, (String, Vec<NativeMember>, Option<Value>)>,
+) -> Vec<store::ChatRecord> {
+    let mut records = Vec::new();
+    for conversation in conversations {
+        let Some(chat_id) = conversation.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if personal_chat_type(conversation, None).is_none() {
+            continue;
+        }
+        let stored_chat = stored.get(store, chat_id);
+        let (members, thread_properties) = if chat_id.starts_with("19:")
+            && !csa_ids_with_members.contains(chat_id)
+        {
+            let version = conversation
+                .pointer("/threadProperties/rosterVersion")
+                .map(Value::to_string)
+                .unwrap_or_default();
+            if let Some((known_version, cached_members, cached_props)) = rosters.get(chat_id)
+                && *known_version == version
+            {
+                (cached_members.clone(), cached_props.clone())
+            } else if version.is_empty()
+                && let Some(existing) = stored_chat
+                    .as_ref()
+                    .filter(|existing| !existing.members.is_empty())
+            {
+                let reused = stored_native_members(existing);
+                rosters.insert(chat_id.to_owned(), (version, reused.clone(), None));
+                (reused, None)
+            } else {
+                match fetch_thread(transport, chat_id).await {
+                    Ok(thread) => {
+                        let parsed = personal_thread_members(&thread);
+                        let props = thread.get("properties").cloned();
+                        rosters
+                            .insert(chat_id.to_owned(), (version, parsed.clone(), props.clone()));
+                        (parsed, props)
+                    }
+                    Err(error) => {
+                        log::warn!("personal thread roster for {chat_id}: {error}");
+                        let fallback = rosters
+                            .get(chat_id)
+                            .map(|(_, cached_members, cached_props)| {
+                                (cached_members.clone(), cached_props.clone())
+                            })
+                            .unwrap_or_else(|| {
+                                let preserved = stored_chat
+                                    .as_ref()
+                                    .map(stored_native_members)
+                                    .unwrap_or_default();
+                                (preserved, None)
+                            });
+                        if matches!(
+                            error,
+                            chatsvc::Error::AccessDenied
+                                | chatsvc::Error::Session(session::Error::Api {
+                                    status: 403 | 404,
+                                    ..
+                                })
+                        ) {
+                            rosters.insert(
+                                chat_id.to_owned(),
+                                (version, fallback.0.clone(), fallback.1.clone()),
+                            );
+                        }
+                        fallback
+                    }
+                }
+            }
+        } else if chat_id.starts_with("8:") {
+            let mut list = Vec::new();
+            if !my_user_id.is_empty() {
+                list.push(NativeMember {
+                    user_id: my_user_id.to_owned(),
+                    owner: false,
+                    name: name_hints.get(my_user_id).cloned(),
+                });
+            }
+            let peer_id = chatsvc::graph_events::user_id(chat_id);
+            if !peer_id.is_empty() && peer_id != my_user_id {
+                list.push(NativeMember {
+                    user_id: peer_id.to_owned(),
+                    owner: false,
+                    name: name_hints.get(peer_id).cloned(),
+                });
+            }
+            (list, None)
+        } else {
+            (Vec::new(), None)
+        };
+
+        if let Some(record) = chat_record_from_conversation(
+            conversation,
+            thread_properties.as_ref(),
+            members,
+            name_hints,
+            my_user_id,
+            stored_chat.as_ref(),
+        ) {
+            records.push(record);
+        }
+    }
+    records
+}
+
+fn chat_record_from_conversation(
+    conversation: &Value,
+    thread_properties: Option<&Value>,
+    members: Vec<NativeMember>,
+    name_hints: &HashMap<String, String>,
+    my_user_id: &str,
+    stored: Option<&store::ChatRecord>,
+) -> Option<store::ChatRecord> {
+    let kind = personal_chat_type(conversation, thread_properties)?;
+    let mut normalized = conversation.clone();
+    let props = normalized
+        .as_object_mut()?
+        .entry("threadProperties")
+        .or_insert_with(|| json!({}));
+    if !props.is_object() {
+        *props = json!({});
+    }
+    if let (Some(target), Some(extra)) = (
+        props.as_object_mut(),
+        thread_properties.and_then(Value::as_object),
+    ) {
+        for key in [
+            "topic",
+            "picture",
+            "createdat",
+            "productThreadType",
+            "threadType",
+        ] {
+            if !target.contains_key(key)
+                && let Some(value) = extra.get(key)
+            {
+                target.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    if let Some(target) = props.as_object_mut() {
+        let product = match kind {
+            "oneOnOne" => "OneToOneChat",
+            "meeting" => "Meeting",
+            _ => "Chat",
+        };
+        target.insert("productThreadType".to_owned(), json!(product));
+        if kind == "oneOnOne" {
+            target.remove("topic");
+        }
+    }
+    let graph_members = members
+        .into_iter()
+        .map(|mut member| {
+            if member.name.is_none() {
+                member.name = name_hints.get(&member.user_id).cloned();
+            }
+            graph_member(&member, None)
+        })
         .collect();
-    let refresh: HashSet<_> = chats
+    let graph = graph_chat(&normalized, graph_members)?;
+    let mut record = chat_record(&graph, my_user_id);
+    if thread_properties.is_none() && record.picture_url.is_none() {
+        if let Some(existing) = stored {
+            record.picture_url = existing.picture_url.clone();
+            record.picture_known = existing.picture_known;
+        } else {
+            record.picture_known = false;
+        }
+    }
+    keep_local_read(stored, &mut record);
+    Some(record)
+}
+
+fn stored_native_members(chat: &store::ChatRecord) -> Vec<NativeMember> {
+    chat.members
         .iter()
-        .filter(|chat| chat_needs_messages(stored.get(store, &chat.id).as_ref(), store, chat))
-        .map(|chat| chat.id.clone())
-        .collect();
-    (chats, refresh)
+        .filter_map(|member| {
+            let user_id = member.user_id.as_ref()?.clone();
+            let name =
+                (!is_placeholder_name(&member.display_name)).then(|| member.display_name.clone());
+            Some(NativeMember {
+                user_id,
+                owner: false,
+                name,
+            })
+        })
+        .collect()
+}
+
+fn chat_changed(stored: Option<&store::ChatRecord>, incoming: &store::ChatRecord) -> bool {
+    let Some(stored) = stored else {
+        return true;
+    };
+    stored.kind != incoming.kind
+        || stored.title != incoming.title
+        || stored.member_summary != incoming.member_summary
+        || stored.members != incoming.members
+        || !same_millis(stored.last_message_at, incoming.last_message_at)
+        || !same_millis(stored.preview_at, incoming.preview_at)
+        || stored.last_message_preview != incoming.last_message_preview
+        || stored.last_message_deleted != incoming.last_message_deleted
+        || !same_millis(stored.last_read_at, incoming.last_read_at)
+        || stored.unread != incoming.unread
+        || stored.picture_url != incoming.picture_url
+        || stored.picture_known != incoming.picture_known
+}
+
+/// Classifies a consumer chatsvc conversation into `"oneOnOne"`, `"group"`, `"meeting"`, or
+/// `None` for channels and service streams (`48:notifications`, `topic`, `space`).
+fn personal_chat_type(
+    conversation: &Value,
+    thread_properties: Option<&Value>,
+) -> Option<&'static str> {
+    let id = conversation.get("id").and_then(Value::as_str)?;
+    if id == chatsvc::personal::NOTES_CONVERSATION_ID {
+        return Some("oneOnOne");
+    }
+    if id.starts_with("48:") || id.ends_with("@thread.tacv2") {
+        return None;
+    }
+    if id.starts_with("8:") {
+        return Some("oneOnOne");
+    }
+    let props = conversation.get("threadProperties").or(thread_properties);
+    let thread_type = props
+        .and_then(|props| props.get("threadType"))
+        .or_else(|| thread_properties.and_then(|props| props.get("threadType")))
+        .and_then(Value::as_str);
+    if matches!(thread_type, Some("topic" | "space")) {
+        return None;
+    }
+    let product_type = props
+        .and_then(|props| props.get("productThreadType"))
+        .or_else(|| thread_properties.and_then(|props| props.get("productThreadType")))
+        .and_then(Value::as_str);
+    match product_type {
+        Some("OneToOneChat" | "TeamsForLifeOneToOneChat" | "ConsumerOneToOneChat") => {
+            return Some("oneOnOne");
+        }
+        Some("Meeting") => return Some("meeting"),
+        Some("Chat" | "TeamsForLifeGroupChat" | "ConsumerGroupChat") => return Some("group"),
+        Some(_) => return None,
+        None => {}
+    }
+    let is_one_on_one = props
+        .and_then(|props| props.get("isOneOnOne"))
+        .or_else(|| thread_properties.and_then(|props| props.get("isOneOnOne")))
+        .is_some_and(|value| {
+            value.as_bool() == Some(true)
+                || value
+                    .as_str()
+                    .is_some_and(|text| text.eq_ignore_ascii_case("true"))
+        });
+    if is_one_on_one || thread_type == Some("oneOnOne") {
+        return Some("oneOnOne");
+    }
+    if let Some(kind) = chat_type(conversation) {
+        return Some(kind);
+    }
+    if id.starts_with("19:") {
+        let topic_empty = props
+            .and_then(|props| props.get("topic"))
+            .or_else(|| thread_properties.and_then(|props| props.get("topic")))
+            .and_then(Value::as_str)
+            .is_none_or(|topic| topic.trim().is_empty());
+        let two_members = props
+            .and_then(|props| props.get("memberCount"))
+            .and_then(|value| {
+                value
+                    .as_u64()
+                    .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+            })
+            == Some(2);
+        if id.starts_with("19:uni01_") && topic_empty && two_members {
+            return Some("oneOnOne");
+        }
+        return Some("group");
+    }
+    None
+}
+
+/// Parses members from `GET /api/chatsvc/consumer/v1/threads/{id}`, accepting `8:live:…`,
+/// legacy Skype `8:<handle>`, and `8:orgid:…` MRIs.
+fn personal_thread_members(thread: &Value) -> Vec<NativeMember> {
+    thread
+        .get("members")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|member| {
+            let mri = member
+                .get("id")
+                .or_else(|| member.get("mri"))
+                .and_then(Value::as_str)?;
+            if !mri.starts_with("8:") {
+                return None;
+            }
+            let user_id = chatsvc::graph_events::user_id(mri);
+            if user_id.is_empty() {
+                return None;
+            }
+            Some(NativeMember {
+                user_id: user_id.to_owned(),
+                owner: member
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .is_some_and(|role| role.eq_ignore_ascii_case(OWNER_ROLE)),
+                name: member
+                    .get("friendlyName")
+                    .or_else(|| member.get("displayName"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+fn collect_name_hints_from_conversations(
+    conversations: &[Value],
+    names: &mut HashMap<String, String>,
+) {
+    for conversation in conversations {
+        let Some(from) = conversation
+            .pointer("/lastMessage/from")
+            .and_then(Value::as_str)
+            .map(mri_user_id)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        if let Some(name) = conversation
+            .pointer("/lastMessage/imDisplayName")
+            .or_else(|| conversation.pointer("/lastMessage/imdisplayname"))
+            .or_else(|| conversation.pointer("/lastMessage/fromDisplayNameInToken"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            names.entry(from).or_insert_with(|| name.to_owned());
+        }
+    }
+}
+
+/// Combines CSA and chatsvc chat rows by id, keeping richer members/titles and the newer preview.
+fn merge_chats(
+    csa_chats: Vec<store::ChatRecord>,
+    chatsvc_chats: Vec<store::ChatRecord>,
+) -> Vec<store::ChatRecord> {
+    let mut by_id: HashMap<String, store::ChatRecord> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for chat in csa_chats {
+        order.push(chat.id.clone());
+        by_id.insert(chat.id.clone(), chat);
+    }
+    for incoming in chatsvc_chats {
+        match by_id.get_mut(&incoming.id) {
+            Some(existing) => {
+                if existing.members.is_empty() && !incoming.members.is_empty() {
+                    existing.members = incoming.members;
+                    if existing.member_summary.is_empty() {
+                        existing.member_summary = incoming.member_summary;
+                    }
+                }
+                if is_placeholder_name(&existing.title) && !is_placeholder_name(&incoming.title) {
+                    existing.title = incoming.title;
+                }
+                if existing.picture_url.is_none() && incoming.picture_url.is_some() {
+                    existing.picture_url = incoming.picture_url;
+                    existing.picture_known = incoming.picture_known;
+                }
+                if incoming.last_message_at > existing.last_message_at {
+                    existing.last_message_at = incoming.last_message_at;
+                    existing.preview_at = incoming.preview_at;
+                    existing.last_message_preview = incoming.last_message_preview;
+                    existing.last_message_deleted = incoming.last_message_deleted;
+                    existing.unread = incoming.unread;
+                }
+                if incoming.last_read_at > existing.last_read_at {
+                    existing.last_read_at = incoming.last_read_at;
+                    if existing
+                        .last_message_at
+                        .zip(existing.last_read_at)
+                        .is_some_and(|(msg, read)| read >= msg)
+                    {
+                        existing.unread = false;
+                    }
+                }
+            }
+            None => {
+                order.push(incoming.id.clone());
+                by_id.insert(incoming.id.clone(), incoming);
+            }
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|id| by_id.remove(&id))
+        .collect()
 }
 
 /// Fetches and stores messages for the chats named by `refresh`. Returns how many chats got
@@ -668,5 +1179,125 @@ mod tests {
         let mut newer = chat.clone();
         newer.last_message_preview = Some("later".into());
         assert!(chat_needs_messages(Some(&known), &store, &newer));
+    }
+
+    #[test]
+    fn personal_chat_type_keeps_consumer_chats_and_skips_streams_and_channels() {
+        assert_eq!(
+            personal_chat_type(&json!({"id": "48:notes"}), None),
+            Some("oneOnOne")
+        );
+        assert_eq!(
+            personal_chat_type(&json!({"id": "48:notifications"}), None),
+            None
+        );
+        assert_eq!(
+            personal_chat_type(&json!({"id": "19:chan@thread.tacv2"}), None),
+            None
+        );
+        assert_eq!(
+            personal_chat_type(
+                &json!({"id": "19:c@thread.v2", "threadProperties": {"threadType": "topic"}}),
+                None,
+            ),
+            None
+        );
+        assert_eq!(
+            personal_chat_type(
+                &json!({"id": "19:uni01_a@thread.v2", "threadProperties": {"productThreadType": "OneToOneChat"}}),
+                None,
+            ),
+            Some("oneOnOne")
+        );
+        assert_eq!(
+            personal_chat_type(
+                &json!({"id": "19:uni01_b@thread.v2", "threadProperties": {"memberCount": "2"}}),
+                None,
+            ),
+            Some("oneOnOne")
+        );
+        assert_eq!(
+            personal_chat_type(
+                &json!({"id": "19:uni01_c@thread.v2", "threadProperties": {"topic": "Trip", "memberCount": "4"}}),
+                None,
+            ),
+            Some("group")
+        );
+        assert_eq!(
+            personal_chat_type(&json!({"id": "8:live:peer_1"}), None),
+            Some("oneOnOne")
+        );
+    }
+
+    #[test]
+    fn personal_thread_members_reads_legacy_skype_and_live_mris() {
+        let thread = json!({
+            "members": [
+                {"id": "8:legacy_handle", "role": "Admin", "friendlyName": "Legacy Me"},
+                {"id": "8:live:.cid.abcd1234", "role": "User", "friendlyName": "Ada Peer"},
+                {"id": "28:bot-id", "role": "User"}
+            ]
+        });
+        let members = personal_thread_members(&thread);
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0].user_id, "legacy_handle");
+        assert!(members[0].owner);
+        assert_eq!(members[0].name.as_deref(), Some("Legacy Me"));
+        assert_eq!(members[1].user_id, ".cid.abcd1234");
+        assert_eq!(members[1].name.as_deref(), Some("Ada Peer"));
+    }
+
+    #[test]
+    fn consumer_chatsvc_conversation_maps_and_merges_with_csa() {
+        let conversation = json!({
+            "id": "19:uni01_example@thread.v2",
+            "properties": {"consumptionhorizon": "1734000000000;1734000000000;1"},
+            "threadProperties": {"productThreadType": "OneToOneChat", "rosterVersion": "3"},
+            "lastMessage": {
+                "id": "1734000005000",
+                "messagetype": "RichText/Html",
+                "content": "<p>hello</p>",
+                "from": "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/contacts/8:live:.cid.peer",
+                "imdisplayname": "Ada Peer",
+                "originalarrivaltime": "2026-12-10T10:00:00.000Z"
+            }
+        });
+        let members = vec![
+            NativeMember {
+                user_id: "legacy_handle".into(),
+                owner: false,
+                name: Some("Legacy Me".into()),
+            },
+            NativeMember {
+                user_id: ".cid.peer".into(),
+                owner: false,
+                name: None,
+            },
+        ];
+        let mut hints = HashMap::new();
+        collect_name_hints_from_conversations(std::slice::from_ref(&conversation), &mut hints);
+        let chatsvc_chat = chat_record_from_conversation(
+            &conversation,
+            None,
+            members,
+            &hints,
+            "legacy_handle",
+            None,
+        )
+        .unwrap();
+        assert_eq!(chatsvc_chat.kind, "oneOnOne");
+        assert_eq!(chatsvc_chat.title, "Ada Peer");
+        assert_eq!(chatsvc_chat.last_message_preview.as_deref(), Some("hello"));
+
+        let csa_notes = ChatRecord {
+            id: "48:notes".into(),
+            kind: "oneOnOne".into(),
+            title: "Notes".into(),
+            ..ChatRecord::default()
+        };
+        let merged = merge_chats(vec![csa_notes], vec![chatsvc_chat]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].id, "48:notes");
+        assert_eq!(merged[1].id, "19:uni01_example@thread.v2");
     }
 }

@@ -34,8 +34,9 @@ const MCP_WAIT_LIMIT: Duration = Duration::from_secs(5);
 const MCP_CONFIG_FOLDER: &str = "agent-mcp";
 
 fn mcp_config_directory() -> Option<PathBuf> {
-    ::store::account::project_dirs()
-        .map(|directories| directories.data_local_dir().join(MCP_CONFIG_FOLDER))
+    ::store::account::process()
+        .data_local_dir()
+        .map(|folder| folder.join(MCP_CONFIG_FOLDER))
 }
 
 pub fn runs_handle(cx: &App) -> Option<Entity<AgentRuns>> {

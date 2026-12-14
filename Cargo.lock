@@ -361,16 +361,13 @@ dependencies = [
 name = "app-call-model"
 version = "0.9.0"
 dependencies = [
- "agents",
  "app-base",
  "calling",
  "chatsvc",
  "chrono",
  "gpui-kit",
- "graph",
  "image",
  "log",
- "mcp",
  "regex",
  "serde",
  "serde_json",
@@ -379,7 +376,6 @@ dependencies = [
  "teams-core",
  "tempfile",
  "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -1133,6 +1129,7 @@ dependencies = [
  "base64 0.22.1",
  "directories",
  "futures-util",
+ "libc",
  "log",
  "serde",
  "serde_json",
@@ -1424,6 +1421,7 @@ dependencies = [
  "chrono-tz",
  "futures-util",
  "iana-time-zone",
+ "log",
  "percent-encoding",
  "quick-xml 0.37.5",
  "rand 0.9.5",
@@ -1530,7 +1528,6 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 name = "cli"
 version = "0.9.0"
 dependencies = [
- "chrono",
  "clap",
  "graph",
  "session",
@@ -4269,7 +4266,6 @@ dependencies = [
  "session",
  "thiserror 2.0.21",
  "tokio",
- "uuid",
 ]
 
 [[package]]
@@ -8337,9 +8333,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.45"
+version = "0.23.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634"
+checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -9079,6 +9075,8 @@ version = "0.9.0"
 dependencies = [
  "chrono",
  "directories",
+ "keyring",
+ "log",
  "rusqlite",
  "scraper",
  "serde",
@@ -12034,8 +12032,6 @@ dependencies = [
 [[package]]
 name = "xim-ctext"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ac61a7062c40f3c37b6e82eeeef835d5cc7824b632a72784a89b3963c33284c"
 dependencies = [
  "encoding_rs",
 ]

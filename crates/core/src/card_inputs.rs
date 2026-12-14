@@ -19,7 +19,6 @@ const WHOLE_NUMBER_LIMIT: f64 = 1e15;
 const DATA_QUERY_TYPE: &str = "Data.Query";
 pub const SEARCH_INVOKE_NAME: &str = "application/search";
 pub const DATE_PLACEHOLDER: &str = "YYYY-MM-DD";
-pub const TIME_PLACEHOLDER: &str = "HH:MM";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardInput {

@@ -2,7 +2,7 @@ use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
 
-use super::Calendar;
+use super::{Calendar, ShowAs};
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
@@ -48,6 +48,28 @@ impl Repeat {
     }
 }
 
+impl ShowAs {
+    /// The choices of the Show as menu.
+    pub const ALL: [ShowAs; 5] = [
+        ShowAs::Free,
+        ShowAs::WorkingElsewhere,
+        ShowAs::Tentative,
+        ShowAs::Busy,
+        ShowAs::OutOfOffice,
+    ];
+
+    /// Graph `freeBusyStatus` value of the event's `showAs`.
+    pub fn graph_value(self) -> &'static str {
+        match self {
+            ShowAs::Free => "free",
+            ShowAs::WorkingElsewhere => "workingElsewhere",
+            ShowAs::Tentative => "tentative",
+            ShowAs::Busy => "busy",
+            ShowAs::OutOfOffice => "oof",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attendee {
     pub name: String,
@@ -65,6 +87,7 @@ pub struct NewEvent {
     pub attendees: Vec<Attendee>,
     pub repeat: Repeat,
     pub details: String,
+    pub show_as: ShowAs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +170,7 @@ pub fn new_event_body(event: &NewEvent) -> Value {
         })).collect::<Vec<_>>(),
         "isOnlineMeeting": true,
         "onlineMeetingProvider": ONLINE_PROVIDER,
+        "showAs": event.show_as.graph_value(),
     });
     if !event.details.trim().is_empty() {
         body["body"] = json!({"contentType": "text", "content": event.details});
@@ -175,6 +199,7 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
         "location": {"displayName": join_url},
         "body": {"contentType": "text", "content": details},
         "isOnlineMeeting": false,
+        "showAs": event.show_as.graph_value(),
     });
     if let Some(recurrence) = recurrence(event.repeat, event.local_start) {
         body["recurrence"] = recurrence;
@@ -513,6 +538,7 @@ mod tests {
             }],
             repeat,
             details: String::new(),
+            show_as: ShowAs::Busy,
         }
     }
 
@@ -604,6 +630,36 @@ mod tests {
         });
         assert_eq!(body["body"]["contentType"], "text");
         assert_eq!(body["body"]["content"], "Agenda: roadmap");
+    }
+
+    #[test]
+    fn show_as_is_written_with_its_graph_value() {
+        assert_eq!(new_event_body(&event(Repeat::Never))["showAs"], "busy");
+        let away = NewEvent {
+            show_as: ShowAs::OutOfOffice,
+            ..event(Repeat::Never)
+        };
+        assert_eq!(new_event_body(&away)["showAs"], "oof");
+        let elsewhere = NewEvent {
+            show_as: ShowAs::WorkingElsewhere,
+            ..event(Repeat::Never)
+        };
+        assert_eq!(
+            new_event_body_with_join(&elsewhere, "https://example.invalid/join")["showAs"],
+            "workingElsewhere"
+        );
+        let free = NewEvent {
+            show_as: ShowAs::Free,
+            ..event(Repeat::Never)
+        };
+        assert_eq!(new_event_body(&free)["showAs"], "free");
+        let tentative = NewEvent {
+            show_as: ShowAs::Tentative,
+            ..event(Repeat::Never)
+        };
+        assert_eq!(new_event_body(&tentative)["showAs"], "tentative");
+        assert!(crate::GoogleEventDraft::from(&free).transparent);
+        assert!(!crate::GoogleEventDraft::from(&away).transparent);
     }
 
     #[test]

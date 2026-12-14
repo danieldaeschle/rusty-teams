@@ -4,7 +4,7 @@ use chatsvc::CalendarEvent;
 use chrono::{DateTime, Utc};
 use gpui_kit::Context;
 
-use super::agenda::{AgendaRow, demo_events};
+use super::agenda::demo_events;
 use super::list::HistoryFilter;
 use crate::app_state::{AppEvent, AppState, Selection, selection_for};
 
@@ -67,10 +67,6 @@ impl AppState {
         self.rebuild_calls_list(cx);
     }
 
-    pub fn join_agenda_row(&mut self, row: &AgendaRow, cx: &mut Context<Self>) {
-        self.join_calendar_meeting(row.join_url.as_deref(), &row.subject, cx);
-    }
-
     pub fn join_calendar_meeting(
         &mut self,
         join_url: Option<&str>,
@@ -83,10 +79,6 @@ impl AppState {
                 pending.join.title = subject.to_owned();
             }
         }
-    }
-
-    pub fn open_agenda_chat(&mut self, row: &AgendaRow, cx: &mut Context<Self>) {
-        self.open_meeting_chat(row.thread_id.as_deref(), cx);
     }
 
     pub fn open_meeting_chat(&mut self, thread_id: Option<&str>, cx: &mut Context<Self>) {

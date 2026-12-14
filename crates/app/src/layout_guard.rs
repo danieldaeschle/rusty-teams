@@ -226,6 +226,7 @@ mod frames {
     use crate::views::proposal_card::{PROPOSAL_BUTTONS, PROPOSAL_CARD, PROPOSAL_THUMBNAILS};
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
+    use crate::views::shell::chat_list_resize::CHAT_LIST_HANDLE_TAG;
     use crate::views::shell::{AppShell, LastViewWaits, Startup, bind_keys, install_globals};
     use crate::views::shortcuts::{
         ClearChatFilters, FilterMutedChats, FindInChat, OpenActivity, OpenAgents, OpenCalendar,
@@ -246,7 +247,6 @@ mod frames {
         COUNT_BADGE, RAIL_BADGE, badge_ink_centre, badge_pill, badge_selector, badge_text_origin,
         badge_text_selector, count_badge,
     };
-    use gpui_kit::MouseButton;
     use gpui_kit::component::fluent::{
         DROPDOWN_OFFSET, MENU_ICON_LABEL_GAP, MENU_LIST_PADDING, OPTION_CHECK_GAP,
         OPTION_CHECK_INSET,
@@ -255,6 +255,7 @@ mod frames {
         ITEMS_SELECTOR, icon_selector, item_selector as menu_item_selector,
         label_selector as menu_label_selector,
     };
+    use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
     use std::rc::Rc;
     use teams_core::{FileCard, FileKind};
 
@@ -1785,6 +1786,138 @@ mod frames {
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn dragging_the_chat_list_edge_resizes_it_and_a_double_click_resets_it(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let width = |visual: &mut VisualTestContext| {
+            let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+            let main = visual.debug_bounds(MAIN).expect("main area rendered");
+            assert_eq!(f32::from(main.left() - list.right()), ISLAND_GAP);
+            f32::from(list.size.width)
+        };
+        let grip = |visual: &mut VisualTestContext| {
+            visual
+                .debug_bounds(CHAT_LIST_HANDLE_TAG)
+                .expect("chat list handle rendered")
+                .center()
+        };
+        let before = width(&mut visual);
+        let mut found = Vec::new();
+        for (distance, expected) in [(100., before + 100.), (900., 520.), (-900., 240.)] {
+            let from = grip(&mut visual);
+            let to = point(from.x + px(distance), from.y);
+            let start = point(from.x + px(distance.signum() * 10.), from.y);
+            visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(start, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+            visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+            let tags = collect(&mut visual, None);
+            assert_eq!(width(&mut visual), expected, "dragged by {distance}");
+            let window = rectangle(0., 0., 1280., 800.);
+            found.extend(violations(&tags, window, &[SIDEBAR, MAIN]));
+        }
+        let messages: Vec<String> = found.into_iter().map(|(_, text)| text).collect();
+        assert!(messages.is_empty(), "{}", messages.join("\n"));
+
+        let at = grip(&mut visual);
+        for click_count in [1, 2] {
+            visual.simulate_event(MouseDownEvent {
+                position: at,
+                click_count,
+                ..Default::default()
+            });
+            visual.simulate_event(MouseUpEvent {
+                position: at,
+                click_count,
+                ..Default::default()
+            });
+        }
+        collect(&mut visual, None);
+        assert_eq!(width(&mut visual), before);
+    }
+
+    /// The app state, watched by many views, only changes when the drag ends.
+    #[gpui_kit::test]
+    fn the_chat_list_width_reaches_the_app_state_on_release(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let saved = |visual: &mut VisualTestContext| {
+            app.read_with(visual, |state, _| state.chat_list_width.shown(1280.))
+        };
+        let before = saved(&mut visual);
+        let from = visual
+            .debug_bounds(CHAT_LIST_HANDLE_TAG)
+            .expect("chat list handle rendered")
+            .center();
+        let to = point(from.x + px(80.), from.y);
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(
+            point(from.x + px(10.), from.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        assert_eq!(f32::from(list.size.width), before + 80.);
+        assert_eq!(saved(&mut visual), before);
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        assert_eq!(saved(&mut visual), before + 80.);
+    }
+
+    /// The widest list in the narrowest window: the list gives way, the conversation keeps its
+    /// room and nothing overlaps.
+    #[gpui_kit::test]
+    fn the_widest_chat_list_gives_way_in_a_640_window(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let from = visual
+            .debug_bounds(CHAT_LIST_HANDLE_TAG)
+            .expect("chat list handle rendered")
+            .center();
+        let to = point(from.x + px(900.), from.y);
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(
+            point(from.x + px(10.), from.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        assert_eq!(
+            app.read_with(&visual, |state, _| state.chat_list_width.shown(1920.)),
+            520.
+        );
+        visual.simulate_resize(size(px(640.), px(800.)));
+        let tags = collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        let main = visual.debug_bounds(MAIN).expect("main area rendered");
+        assert_eq!(f32::from(list.size.width), 240.);
+        assert_eq!(f32::from(main.left() - list.right()), ISLAND_GAP);
+        let window = rectangle(0., 0., 640., 800.);
+        let found: Vec<String> = violations(&tags, window, &[SIDEBAR, MAIN])
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        // A wider window gets the chosen width back.
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        assert_eq!(f32::from(list.size.width), 520.);
     }
 
     #[gpui_kit::test]
@@ -3605,6 +3738,46 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn sharing_a_card_only_message_image_opens_the_forward_dialog(cx: &mut TestAppContext) {
+        use gpui_kit::http_client::{FakeHttpClient, Response};
+
+        const CHAT: &str = "demo-chat-wiki-bot";
+        const IMAGE: &str = "b1-card-0-0-0-0";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            cx.set_http_client(FakeHttpClient::create(|_| async {
+                let mut png = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::new(2, 2).write_to(&mut png, image::ImageFormat::Png)?;
+                Ok(Response::new(png.into_inner().into()))
+            }));
+            state.update(cx, |state, cx| {
+                let mut record = state
+                    .store
+                    .messages_by_id(CHAT, &["b1".to_owned()])
+                    .unwrap()
+                    .remove("b1")
+                    .expect("Wiki Cloud card");
+                record.created_at = demo::at(0, 23, 59);
+                state.store.upsert_messages(&[record]).unwrap();
+                state.select(Selection::Chat(CHAT.to_owned()), cx);
+            });
+        });
+        collect(&mut visual, Some(IMAGE));
+        let image = visual.debug_bounds(IMAGE).unwrap().center();
+        visual.simulate_mouse_down(image, MouseButton::Right, Default::default());
+        visual.simulate_mouse_up(image, MouseButton::Right, Default::default());
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            let mut menu = window.within("popup-menu");
+            assert_eq!(menu.find(2usize).label(), Some("Share"));
+            menu.click(2usize, cx);
+        });
+        collect(&mut visual, Some(FORWARD_PREVIEW_TAG));
+    }
+
+    #[gpui_kit::test]
     fn forward_selection_footer_checks_and_dialog_keep_their_insets(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -4105,6 +4278,59 @@ mod frames {
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    /// A popped-out chat keeps its own selection, so its header's call button must call
+    /// that chat and not the one the main window shows.
+    #[gpui_kit::test]
+    fn a_popped_out_chat_calls_its_own_chat(cx: &mut TestAppContext) {
+        use crate::views::call_controls::HEADER_CALL_TAG;
+        const POPPED_OUT: &str = "demo-chat-mara";
+        // A meeting chat cannot be called: a call that went to it is refused. Of the two
+        // chats, only the popped-out one gets as far as placing a call.
+        const IN_MAIN_WINDOW: &str = "demo-chat-meeting-standup";
+        const TRIED_TO_CALL: &str = "Not connected to Teams yet";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            let state = state.read(cx);
+            let in_main_window = state
+                .sidebar
+                .chats
+                .iter()
+                .find(|chat| chat.id == IN_MAIN_WINDOW)
+                .expect("the meeting chat");
+            let callable =
+                crate::call::plan_for_chat(in_main_window, state.directory.me.as_ref()).is_some();
+            assert!(!callable, "the test needs a chat that cannot be called");
+        });
+        visual.update(|_, cx| {
+            crate::views::chat_pop_out::pop_out_chat(&state, POPPED_OUT, cx);
+            state.update(cx, |state, cx| {
+                // Outside demo mode a test has no connection, so no call starts. The
+                // notice tells whether the app tried to place the call or refused the chat.
+                state.mode.demo = false;
+                state.select(Selection::Chat(IN_MAIN_WINDOW.to_owned()), cx)
+            });
+        });
+        collect(&mut visual, None);
+        let pop_out = visual
+            .update(|window, cx| {
+                let main = window.window_handle();
+                cx.windows().into_iter().find(|handle| *handle != main)
+            })
+            .expect("pop-out window");
+        let mut popped = VisualTestContext::from_window(pop_out, &visual);
+        collect(&mut popped, Some(HEADER_CALL_TAG));
+        let button = popped.debug_bounds(HEADER_CALL_TAG).expect("call button");
+        popped.simulate_click(button.center(), Default::default());
+        popped.run_until_parked();
+        let notice = popped.update(|_, cx| {
+            let state = state.read(cx);
+            assert!(state.call.is_none());
+            state.notice.as_ref().map(|notice| notice.text.clone())
+        });
+        assert_eq!(notice.as_deref(), Some(TRIED_TO_CALL));
     }
 
     #[gpui_kit::test]

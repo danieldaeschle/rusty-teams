@@ -101,7 +101,6 @@ settings:
     language: LANGUAGE
     regional_format: REGIONAL FORMAT
     theme: THEME
-    app_icon: APP ICON
     appearance_and_sound: APPEARANCE AND SOUND
     sound: SOUND
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Light
     theme_dark: Dark
     theme_high_contrast: High contrast
-    app_icon: App icon
-    app_icon_detail_windows: "Shown in the title bar, taskbar and tray. Pinned shortcuts keep the icon of the .exe"
-    app_icon_detail: "Shown in the title bar, taskbar and tray"
     language:
       title: Language
       detail: Language for Rusty Teams and controls
@@ -564,6 +560,12 @@ calls:
     details: Details
     details_placeholder: Add details
     teams_link_added: Teams meeting link is added
+    show_as: Show as
+    show_as_free: Free
+    show_as_working_elsewhere: Working elsewhere
+    show_as_tentative: Tentative
+    show_as_busy: Busy
+    show_as_out_of_office: Out of office
 calendar:
   peek:
     all_day: All day
@@ -735,6 +737,7 @@ auth:
     personal_account_unsupported: Personal Microsoft accounts are not supported yet. Sign in with a work or school account. The app checks again once a minute.
     live_unavailable: Live updates unavailable
     last_synced: "Last synced %{time}"
+    sign_in_page: "Sign-in page: %{host}"
   email_prompt:
     title: Sign in to Teams
     hint: Enter your email so the app can tell a work or school account from a personal one.
@@ -952,9 +955,25 @@ proposal:
   edit: Edit
   discard: Discard
 composer:
+  emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
+fun_picker:
+  popular: Popular
+  recent: Recently used
+  all_emojis: All emojis
+  search_emoji: Search emoji
+  search_gifs: Search GIFs
+  search_stickers: Search stickers
+  results: Results
+  no_emoji_found: No emoji found
+  no_emoji_results: "No emojis for \"%{query}\""
+  no_gifs: No GIFs found
+  no_gifs_results: "No GIFs for \"%{query}\""
+  gifs_failed: GIFs couldn't be loaded.
+  gifs_disabled: GIFs are turned off in your organization.
+  no_stickers_results: "No stickers for \"%{query}\""
 typing:
   one_on_one: typing...
   named: "%{name} is typing..."

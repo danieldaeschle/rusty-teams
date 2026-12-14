@@ -8,7 +8,6 @@ pub const FORWARD_IMAGE_LIMIT: usize = 5;
 pub const FORWARD_LABEL: &str = "Forward";
 pub const THIS_MESSAGE_LABEL: &str = "This message";
 pub const MULTIPLE_MESSAGES_LABEL: &str = "Multiple messages";
-pub const SELECT_MESSAGE_LABEL: &str = "Select message";
 pub const NEXT_LABEL: &str = "Next";
 pub const CANCEL_LABEL: &str = "Cancel";
 pub const LIMIT_REASON: &str = "You can only forward up to 5 messages at a time.";

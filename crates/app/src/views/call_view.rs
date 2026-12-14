@@ -319,7 +319,7 @@ fn video_tile(
         .flex_none()
         .overflow_hidden()
         .rounded(px(TILE_RADIUS))
-        .bg(theme::row_hover())
+        .when(extras.fitted, |tile| tile.bg(theme::row_hover()))
         .border_2()
         .border_color(if speaking {
             theme::green()
@@ -1489,21 +1489,21 @@ pub fn render_call_view(
     let share_stage = share_stage_element(app, state, call);
     let region = stage_region(app, state, call, now, hold, share_stage);
 
+    let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);
+    let shows_chat = call.chat_thread().is_some() && !folded.folds(Foldable::Chat);
+    let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
-        .when(
-            model.has_reaction_controls() && !folded.folds(Foldable::Reactions),
-            |row| row.child(reactions_button(app, model)),
-        )
-        .when(
-            call.chat_thread().is_some() && !folded.folds(Foldable::Chat),
-            |row| row.child(chat_button(app, call.chat_open, state.call_chat_unread())),
-        )
-        .when(
-            model.kind != CallKind::Test && !folded.folds(Foldable::People),
-            |row| row.child(people_button(app, call.people_open, model.raised_hands())),
-        );
+        .when(shows_reactions, |row| {
+            row.child(reactions_button(app, model))
+        })
+        .when(shows_chat, |row| {
+            row.child(chat_button(app, call.chat_open, state.call_chat_unread()))
+        })
+        .when(shows_people, |row| {
+            row.child(people_button(app, call.people_open, model.raised_hands()))
+        });
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1536,8 +1536,9 @@ pub fn render_call_view(
         .items_center()
         .child(devices)
         .child(group_divider())
-        .child(panels_and_reactions)
-        .child(group_divider())
+        .when(shows_reactions || shows_chat || shows_people, |row| {
+            row.child(panels_and_reactions).child(group_divider())
+        })
         .child(stage_and_more);
     let header = header.child(title_group).child(controls).child(end_group);
 

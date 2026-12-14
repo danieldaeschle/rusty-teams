@@ -200,10 +200,6 @@ pub fn localize_notice(payload: &str) -> String {
     payload.to_owned()
 }
 
-pub fn notice_payload(key: &str, detail: impl std::fmt::Display) -> String {
-    format!("{key}{NOTICE_DETAIL_SEP}{detail}")
-}
-
 /// Serialises tests in this crate that read or set the global UI language.
 #[cfg(test)]
 pub(crate) fn locale_test_lock() -> std::sync::MutexGuard<'static, ()> {

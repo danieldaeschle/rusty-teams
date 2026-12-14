@@ -5,7 +5,7 @@
 // After audio it runs the video, screen share, mute and rejoin scenarios and judges each from both sides' stats.
 // Usage: node scripts/call-e2e.mjs <work dir> [meeting link]
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { Browser, FAKE_MEDIA, PEER_HOOK, PEER_STATS } from './teams-web-cdp.mjs';
 
 const [workDir, givenLink] = process.argv.slice(2);
@@ -407,6 +407,11 @@ async function audioCheck(report, name, tab, expectSpeech) {
 }
 
 const report = { started: new Date().toISOString() };
+const missingProbeFiles = ['audio_probe.exe', 'app.wav', 'web.wav'].filter((name) => !existsSync(PROBE_DIR + '/' + name));
+if (missingProbeFiles.length) {
+  console.error(`missing in ${PROBE_DIR}: ${missingProbeFiles.join(', ')}`);
+  process.exit(2);
+}
 const savedCapture = defaultAudio('get', 'capture');
 const restoreCapture = () => defaultAudio('set', 'capture', savedCapture);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { restoreCapture(); process.exit(130); });
@@ -426,6 +431,7 @@ try {
   log('default mic: CABLE Output');
   const playSeconds = Math.ceil((APP_JOIN_WAIT_MS + WEB_JOIN_TIMEOUT_MS) / 1000) + MEASURE_SECONDS + 10 + (process.env.AUDIO_ONLY ? 0 : 360);
   const playing = runProbe('play', 'CABLE Input', windowsPath(PROBE_DIR + '/app.wav'), String(playSeconds));
+  playing.catch(() => {});
   runTeams('--join', link);
   log(`app joining, waiting ${APP_JOIN_WAIT_MS / 1000}s`);
   await delay(APP_JOIN_WAIT_MS);

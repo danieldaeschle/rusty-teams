@@ -19,6 +19,7 @@ use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::emoji;
 use crate::emoticons;
+use crate::i18n::tr;
 use crate::rows::reaction_glyph;
 use crate::theme;
 
@@ -83,7 +84,7 @@ impl ReactionPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search emoji"));
+        let input = cx.new(|cx| InputState::new(window, cx));
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         ReactionPicker {
             app,
@@ -133,6 +134,7 @@ impl ReactionPicker {
         self.query.clear();
         self.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
+            state.set_placeholder(tr("fun_picker.search_emoji"), window, cx);
             state.focus(window, cx);
         });
         cx.notify();
@@ -321,11 +323,11 @@ impl Render for ReactionPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let results = self.results(cx);
         let label = if self.query.is_empty() {
-            "Recently used"
+            tr("fun_picker.recent")
         } else if results.is_empty() {
-            "No emoji found"
+            tr("fun_picker.no_emoji_found")
         } else {
-            "Results"
+            tr("fun_picker.results")
         };
         let quick = PICKER_QUICK
             .iter()

@@ -202,6 +202,7 @@ impl CallLauncher {
             attendees,
             repeat: draft.repeat,
             details: draft.details,
+            show_as: draft.show_as,
         })
     }
 

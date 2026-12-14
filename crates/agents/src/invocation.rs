@@ -8,7 +8,7 @@ const WSL_PROGRAM: &str = "wsl.exe";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
-const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
+const WSL_SCRIPT: &str = r#"case "$1" in "~"*) dir="$HOME${1#\~}";; *) dir="$1";; esac; case "$dir" in */.rusty-teams/answer|*/.rusty-teams/build) mkdir -p "$dir";; esac; cd "$dir" && shift && exec "$@""#;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -173,7 +173,7 @@ pub fn build_invocation(
     };
     let raw_tokens: Vec<String> = split_command(&profile.command)
         .into_iter()
-        .chain(split_command(&action.extra_args))
+        .chain(split_command(action.extra_args_for(profile)))
         .collect();
     if raw_tokens.is_empty() {
         return Err(InvocationError::EmptyCommand);
@@ -470,6 +470,36 @@ mod tests {
     }
 
     #[test]
+    fn copilot_runs_without_claude_only_flags() {
+        for action in [
+            AgentAction::answer_this("copilot"),
+            AgentAction::build_this("copilot"),
+        ] {
+            let plan = build_invocation(
+                &AgentProfile::copilot_host(),
+                &action,
+                "p",
+                "sid",
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(
+                plan.run
+                    .args
+                    .iter()
+                    .any(|arg| arg.starts_with("--allow-tool="))
+            );
+            for claude_only in ["--allowedTools", "--permission-mode"] {
+                assert!(
+                    !plan.run.args.iter().any(|arg| arg == claude_only),
+                    "{claude_only}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_prompt_from_a_sender_never_reads_as_an_option() {
         let profile = AgentProfile::copilot_wsl();
         let action = AgentAction::answer_this("copilot");
@@ -654,7 +684,7 @@ mod tests {
             [
                 "wsl.exe",
                 "--cd",
-                "~",
+                "~/.rusty-teams/build",
                 "-e",
                 "sh",
                 "-lc",

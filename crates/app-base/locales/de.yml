@@ -101,7 +101,6 @@ settings:
     language: SPRACHE
     regional_format: REGIONALES FORMAT
     theme: DESIGN
-    app_icon: APP-SYMBOL
     appearance_and_sound: DARSTELLUNG UND TON
     sound: TON
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Hell
     theme_dark: Dunkel
     theme_high_contrast: Hoher Kontrast
-    app_icon: App-Symbol
-    app_icon_detail_windows: "In Titelleiste, Taskleiste und Infobereich. Angeheftete Verknüpfungen behalten das Symbol der .exe"
-    app_icon_detail: "In Titelleiste, Taskleiste und Infobereich"
     language:
       title: Sprache
       detail: Sprache für Rusty Teams und Steuerelemente
@@ -564,6 +560,12 @@ calls:
     details: Details
     details_placeholder: Details hinzufügen
     teams_link_added: Teams-Besprechungslink wird hinzugefügt
+    show_as: Anzeigen als
+    show_as_free: Frei
+    show_as_working_elsewhere: An anderem Ort tätig
+    show_as_tentative: Mit Vorbehalt
+    show_as_busy: Gebucht
+    show_as_out_of_office: Abwesend
 calendar:
   peek:
     all_day: Ganztägig
@@ -735,6 +737,7 @@ auth:
     personal_account_unsupported: Persönliche Microsoft-Konten werden noch nicht unterstützt. Melde dich mit einem Arbeits- oder Schulkonto an. Die App prüft etwa einmal pro Minute erneut.
     live_unavailable: Live-Updates nicht verfügbar
     last_synced: "Zuletzt synchronisiert %{time}"
+    sign_in_page: "Anmeldeseite: %{host}"
   email_prompt:
     title: Bei Teams anmelden
     hint: Gib deine E-Mail-Adresse ein, damit die App ein Arbeits- oder Schulkonto von einem persönlichen Konto unterscheiden kann.
@@ -952,9 +955,25 @@ proposal:
   edit: Bearbeiten
   discard: Verwerfen
 composer:
+  emoji_gifs_stickers: "Emoji, GIFs und Sticker"
   placeholder: Nachricht eingeben
   message_to: "Nachricht an %{name}"
   reply_in_thread: Im Thread antworten
+fun_picker:
+  popular: Beliebt
+  recent: Zuletzt verwendet
+  all_emojis: Alle Emojis
+  search_emoji: Emoji suchen
+  search_gifs: GIFs suchen
+  search_stickers: Sticker suchen
+  results: Ergebnisse
+  no_emoji_found: Keine Emojis gefunden
+  no_emoji_results: "Keine Emojis zu \"%{query}\""
+  no_gifs: Keine GIFs gefunden
+  no_gifs_results: "Keine GIFs zu \"%{query}\""
+  gifs_failed: GIFs konnten nicht geladen werden.
+  gifs_disabled: GIFs sind in Ihrer Organisation deaktiviert.
+  no_stickers_results: "Keine Sticker zu \"%{query}\""
 typing:
   one_on_one: schreibt...
   named: "%{name} schreibt..."
