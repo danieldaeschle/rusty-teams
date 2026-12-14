@@ -952,6 +952,7 @@ proposal:
   edit: Bearbeiten
   discard: Verwerfen
 composer:
+  emoji_gifs_stickers: "Emoji, GIFs und Sticker"
   placeholder: Nachricht eingeben
   message_to: "Nachricht an %{name}"
   reply_in_thread: Im Thread antworten
