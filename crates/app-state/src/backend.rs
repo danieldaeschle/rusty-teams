@@ -15,6 +15,7 @@ use store::Store;
 use store::account::Account;
 use teams_core::{ChatsvcFolderSource, CoreEvent, SyncEngine};
 use tokio::sync::{Notify, mpsc, watch};
+use tokio::time::Instant;
 
 use crate::browser_sign_in::BrowserSignInState;
 use crate::call::{CallLauncher, fetch_window};
@@ -26,12 +27,18 @@ const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 /// Personal accounts stay on the stop message. A later work sign-in in the same browser is picked up without a restart, and without the 8s sign-in loop.
 const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
-/// How often the chat list and the folders are read again while live updates are off or failing.
+/// How often the chat list and the folders are read again while live updates are off or failing,
+/// and how soon a failed read is tried again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
 /// The same while live updates arrive: pushes carry new messages and thread changes, and a
 /// reconnect or a message loss resyncs at once, so this only catches what Teams never pushes
 /// (folder edits on another client, a hide or mute from another device).
 const LIVE_REFRESH_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// The chat list alone while live updates arrive: no push carries a read done on another device,
+/// so this clears its unread mark.
+const LIVE_CHATS_INTERVAL: Duration = Duration::from_secs(3 * 60);
+/// How often the sync loop checks which read is due.
+const SYNC_TICK: Duration = Duration::from_secs(60);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
 const REQUEST_COUNT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const CALENDAR_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -94,7 +101,6 @@ pub enum BackendEvent {
     Core(CoreEvent),
     Live(LiveState),
     Typing(TypingEvent),
-    Favorites(Vec<String>),
     Synced(DateTime<Utc>),
     LiveRetry(Arc<Notify>),
     Orgs(Vec<app_base::orgs::Org>),
@@ -134,7 +140,6 @@ impl BackendEvent {
             }
             BackendEvent::Live(_) => "Live".into(),
             BackendEvent::Typing(_) => "Typing".into(),
-            BackendEvent::Favorites(_) => "Favorites".into(),
             BackendEvent::Synced(_) => "Synced".into(),
             BackendEvent::LiveRetry(_) => "LiveRetry".into(),
             BackendEvent::Orgs(_) => "Orgs".into(),
@@ -440,7 +445,16 @@ async fn supervise(
     let open_guest = guest_tenant.map(|tenant| (tenant, home.clone()));
     tokio::spawn(calendar_loop(account, home, store.clone(), events.clone()));
     tokio::spawn(presence_resubscribe_loop(engine.clone()));
-    refresh_loop(engine, refusal, events, nudges, open_guest, live_refused, live).await;
+    refresh_loop(
+        engine,
+        refusal,
+        events,
+        nudges,
+        open_guest,
+        live_refused,
+        live,
+    )
+    .await;
 }
 
 /// Gives the MSAL cache key an expiry once the page is signed in, so the next start can read the
@@ -540,12 +554,47 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
     }
 }
 
-/// Whether an interval tick reads the chat list and folders again: every tick while live updates
-/// are off or failing, otherwise once the last full read is [`LIVE_REFRESH_INTERVAL`] old.
-fn tick_resyncs(live: bool, since_full: Option<Duration>) -> bool {
-    // `since_full` is measured from when the read started, a moment after its tick.
-    const TICK_SLACK: Duration = Duration::from_secs(5);
-    !live || since_full.is_none_or(|since| since + TICK_SLACK >= LIVE_REFRESH_INTERVAL)
+/// When the sync loop last read what, to decide which read a tick needs.
+#[derive(Debug, Default)]
+struct SyncClock {
+    /// The last full read that worked. Cleared by a failed one, so it is tried again.
+    full_ok: Option<Instant>,
+    /// The last full read started, worked or not.
+    full_tried: Option<Instant>,
+    /// The last chat list read that worked, alone or as part of a full read.
+    chats_ok: Option<Instant>,
+}
+
+impl SyncClock {
+    /// While live updates are off or failing, a full read every [`REFRESH_INTERVAL`]. While live,
+    /// a full read every [`LIVE_REFRESH_INTERVAL`] and the chat list every [`LIVE_CHATS_INTERVAL`].
+    /// A failed full read is tried again after [`REFRESH_INTERVAL`] either way.
+    fn due(&self, live: bool, now: Instant) -> Option<Resync> {
+        // Reads start a moment after their tick, so the next tick comes a little short of them.
+        const SLACK: Duration = Duration::from_secs(5);
+        let due = |at: Option<Instant>, every: Duration| {
+            at.is_none_or(|at| now.saturating_duration_since(at) + SLACK >= every)
+        };
+        let full = due(self.full_tried, REFRESH_INTERVAL)
+            && (!live || due(self.full_ok, LIVE_REFRESH_INTERVAL));
+        if full {
+            Some(Resync::Full)
+        } else if live && due(self.chats_ok, LIVE_CHATS_INTERVAL) {
+            Some(Resync::Chats)
+        } else {
+            None
+        }
+    }
+
+    fn record(&mut self, resync: Resync, started: Instant, chats_ok: bool, folders_ok: bool) {
+        if chats_ok {
+            self.chats_ok = Some(started);
+        }
+        if resync == Resync::Full {
+            self.full_tried = Some(started);
+            self.full_ok = (chats_ok && folders_ok).then_some(started);
+        }
+    }
 }
 
 /// `open_guest` is the open guest org's tenant id with the home session.
@@ -558,18 +607,17 @@ async fn refresh_loop(
     live_refused: Arc<AtomicBool>,
     live: Arc<AtomicBool>,
 ) {
-    let mut interval = tokio::time::interval(REFRESH_INTERVAL);
+    let mut interval = tokio::time::interval(SYNC_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut forwards_healing = false;
-    let mut last_full: Option<tokio::time::Instant> = None;
+    let mut clock = SyncClock::default();
     loop {
         let resync = tokio::select! {
             _ = interval.tick() => {
-                let since_full = last_full.map(|at| at.elapsed());
-                if !tick_resyncs(live.load(Ordering::SeqCst), since_full) {
+                let Some(resync) = clock.due(live.load(Ordering::SeqCst), Instant::now()) else {
                     continue;
-                }
-                Resync::Full
+                };
+                resync
             }
             nudge = nudges.recv() => {
                 let Some(mut resync) = nudge else {
@@ -582,7 +630,7 @@ async fn refresh_loop(
                 resync
             }
         };
-        let started = tokio::time::Instant::now();
+        let started = Instant::now();
         match engine.refresh_sidebar().await {
             Ok(_) => {
                 if !std::mem::replace(&mut forwards_healing, true) {
@@ -598,19 +646,19 @@ async fn refresh_loop(
                 )));
                 let _ = events.send(BackendEvent::Synced(Utc::now()));
                 if resync == Resync::Chats {
+                    clock.record(resync, started, true, false);
                     continue;
                 }
-                match engine.refresh_folders().await {
-                    Ok(()) => {
-                        last_full = Some(started);
-                        let _ = events.send(BackendEvent::Favorites(favorite_ids(&engine)));
-                    }
-                    Err(error) => crate::diagnostics::record(format!(
+                let folders = engine.refresh_folders().await;
+                clock.record(resync, started, true, folders.is_ok());
+                if let Err(error) = folders {
+                    crate::diagnostics::record(format!(
                         "sync: chat folders and channel layout not refreshed: {error}"
-                    )),
+                    ));
                 }
             }
             Err(error) => {
+                clock.record(resync, started, false, false);
                 // The plain sign-in window shows the home org's Teams and closes again, so the guest org needs its own.
                 if let Some((tenant, home)) = &open_guest
                     && refresh_refused(&error)
@@ -1036,20 +1084,6 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
     }
 }
 
-/// Pinned chats and pinned channels for the Favorites section, as the last folder read stored
-/// them. The same CSA reads feed the folders, so the pins need no requests of their own.
-fn favorite_ids(engine: &Engine) -> Vec<String> {
-    let chats = engine
-        .chat_folders()
-        .unwrap_or_default()
-        .into_iter()
-        .find(|folder| folder.kind == teams_core::FolderKind::Favorites)
-        .map(|folder| folder.conversation_ids)
-        .unwrap_or_default();
-    let channels = engine.pinned_channels().unwrap_or_default();
-    chats.into_iter().chain(channels).collect()
-}
-
 /// Requests per minute by endpoint family, every ten minutes, so a change in sync traffic shows.
 async fn request_count_loop() {
     let mut since = tokio::time::Instant::now();
@@ -1058,7 +1092,10 @@ async fn request_count_loop() {
         let counts = session::take_request_counts();
         let minutes = since.elapsed().as_secs_f64() / 60.0;
         since = tokio::time::Instant::now();
-        crate::diagnostics::record(request_count_line(&counts, minutes));
+        // Quiet once nothing is sent any more, e.g. after sign-out.
+        if !counts.is_empty() {
+            crate::diagnostics::record(request_count_line(&counts, minutes));
+        }
     }
 }
 
@@ -1086,15 +1123,51 @@ mod tests {
 
     use super::*;
 
+    fn after(start: Instant, seconds: u64) -> Instant {
+        start + Duration::from_secs(seconds)
+    }
+
     #[test]
-    fn interval_resyncs_every_tick_until_live_then_every_ten_minutes() {
-        assert!(tick_resyncs(false, Some(Duration::from_secs(118))));
-        assert!(tick_resyncs(true, None));
-        assert!(!tick_resyncs(true, Some(Duration::from_secs(120))));
-        assert!(!tick_resyncs(true, Some(Duration::from_secs(480))));
-        // The tick five intervals on, measured a moment short of it, is due.
-        assert!(tick_resyncs(true, Some(Duration::from_millis(599_900))));
-        assert!(tick_resyncs(true, Some(Duration::from_secs(720))));
+    fn sync_clock_reads_fully_every_two_minutes_until_live() {
+        let start = Instant::now();
+        let mut clock = SyncClock::default();
+        assert_eq!(clock.due(false, start), Some(Resync::Full));
+        clock.record(Resync::Full, start, true, true);
+        assert_eq!(clock.due(false, after(start, 60)), None);
+        assert_eq!(clock.due(false, after(start, 119)), Some(Resync::Full));
+    }
+
+    #[test]
+    fn sync_clock_reads_the_chat_list_every_three_minutes_and_all_every_ten_while_live() {
+        let start = Instant::now();
+        let mut clock = SyncClock::default();
+        assert_eq!(clock.due(true, start), Some(Resync::Full));
+        clock.record(Resync::Full, start, true, true);
+        assert_eq!(clock.due(true, after(start, 120)), None);
+        assert_eq!(clock.due(true, after(start, 180)), Some(Resync::Chats));
+        clock.record(Resync::Chats, after(start, 180), true, false);
+        assert_eq!(clock.due(true, after(start, 300)), None);
+        assert_eq!(clock.due(true, after(start, 360)), Some(Resync::Chats));
+        // A chat list read for a new message counts too.
+        clock.record(Resync::Chats, after(start, 340), true, false);
+        assert_eq!(clock.due(true, after(start, 360)), None);
+        assert_eq!(clock.due(true, after(start, 599)), Some(Resync::Full));
+    }
+
+    #[test]
+    fn a_failed_full_read_is_tried_again_on_the_two_minute_cadence_while_live() {
+        let start = Instant::now();
+        let mut clock = SyncClock::default();
+        clock.record(Resync::Full, start, true, true);
+        // A reconnect asks for a full read 2 minutes in, and its folder read fails.
+        clock.record(Resync::Full, after(start, 120), true, false);
+        assert_eq!(clock.due(true, after(start, 180)), None);
+        assert_eq!(clock.due(true, after(start, 240)), Some(Resync::Full));
+        // The chat list failing fails the full read too.
+        clock.record(Resync::Full, after(start, 240), false, false);
+        assert_eq!(clock.due(true, after(start, 360)), Some(Resync::Full));
+        clock.record(Resync::Full, after(start, 360), true, true);
+        assert_eq!(clock.due(true, after(start, 480)), None);
     }
 
     #[test]
