@@ -47,6 +47,7 @@ use crate::sidebar_model::{
 };
 use crate::theme;
 use app_ui_kit::layout::SIDEBAR_WIDTH;
+use app_ui_kit::render::elements::emoji_label;
 use gpui_kit::component::input::InputState;
 
 pub(crate) mod channel_filter_bar;
@@ -1121,13 +1122,15 @@ impl SidebarView {
             .min_w_0()
             .truncate()
             .text_size(px(14.))
-            .font_weight(if unread {
-                FontWeight::BOLD
-            } else {
-                FontWeight::NORMAL
-            })
-            .text_color(theme::text())
-            .child(item.title.clone());
+            .child(emoji_label(
+                item.title.clone().into(),
+                if unread {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::NORMAL
+                },
+                theme::text(),
+            ));
         let row_group = SharedString::from(format!("chat-row-{}", item.id));
         let time = h_flex()
             .flex_none()
@@ -1554,9 +1557,11 @@ impl SidebarView {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(13.5))
-                                    .font_weight(name_weight(name_style))
-                                    .text_color(name_color(name_style))
-                                    .child(format!("{} / {}", team.name, channel.name)),
+                                    .child(emoji_label(
+                                        format!("{} / {}", team.name, channel.name).into(),
+                                        name_weight(name_style),
+                                        name_color(name_style),
+                                    )),
                             )
                             .children(notification_badge(notifications.level))
                             .child(
@@ -2391,11 +2396,8 @@ impl Render for SidebarView {
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
             SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,
         };
-        // Bold names would get a monochrome emoji: the system fallback for a heavier weight skips
-        // the color emoji font, which only has a regular face.
-        let mut root = v_flex();
-        root.text_style().font_fallbacks = Some(theme::emoji_fallbacks());
-        root.debug_selector(|| "shell/islands/sidebar".into())
+        v_flex()
+            .debug_selector(|| "shell/islands/sidebar".into())
             .w(px(SIDEBAR_WIDTH))
             .h_full()
             .flex_none()
