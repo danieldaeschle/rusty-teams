@@ -101,7 +101,6 @@ settings:
     language: JĘZYK
     regional_format: FORMAT REGIONALNY
     theme: MOTYW
-    app_icon: IKONA APLIKACJI
     appearance_and_sound: WYGLĄD I DŹWIĘK
     sound: DŹWIĘK
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Jasny
     theme_dark: Ciemny
     theme_high_contrast: Duży kontrast
-    app_icon: Ikona aplikacji
-    app_icon_detail_windows: "Widoczna na pasku tytułu, pasku zadań i w zasobniku. Przypięte skróty zachowują ikonę pliku .exe"
-    app_icon_detail: "Widoczna na pasku tytułu, pasku zadań i w zasobniku"
     language:
       title: Język
       detail: Język Rusty Teams i kontrolek

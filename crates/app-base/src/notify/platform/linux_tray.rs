@@ -128,7 +128,7 @@ fn status_submenu(item: &Item) -> MenuItem<Item> {
 
 impl ksni::Tray for Item {
     fn id(&self) -> String {
-        store::account::scoped(DESKTOP_ID).into_owned()
+        store::account::process().scoped(DESKTOP_ID).into_owned()
     }
 
     fn title(&self) -> String {
@@ -400,13 +400,10 @@ mod tests {
             "rusty-teams-tray-unread-symbolic"
         );
         assert!(item(false, true).icon_name().is_empty());
-        // Only the default app icon has a glyph; a chosen one shows as it is.
         assert!(is_default_icon(
             crate::appearance::AppIcon::RustyTeams.png()
         ));
-        assert!(!is_default_icon(
-            crate::appearance::AppIcon::MicrosoftTeams.png()
-        ));
+        assert!(!is_default_icon(b"another icon"));
     }
 
     #[test]

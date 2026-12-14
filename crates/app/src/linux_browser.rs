@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use app_base::account_context::TeamsContext;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use store::account::Account;
 
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -22,49 +23,10 @@ const META_USER_ID: &str = "me_user_id";
 const HIDE_STABLE_CHECKS: u32 = 4;
 /// A refusal sooner than this after a guest window signed in means the window did not help: leave instead.
 const GUEST_RENEW_GAP: Duration = Duration::from_secs(10 * 60);
-static GUEST_SIGNED_IN_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-/// Unix millis when the guest sign-in window opened. Tokens cached earlier do not finish it.
-static GUEST_SIGN_IN_SINCE_MS: Mutex<Option<u64>> = Mutex::new(None);
-/// Guest tenants whose login pages are stale in this run, because the window shows the home org.
-static STALE_GUEST_LOGINS: OnceLock<Vec<String>> = OnceLock::new();
-
-/// A guest org's sign-in page left open (e.g. after leaving that org) would ask the home org to sign in,
-/// so it is closed whenever the browser comes up. Call before `start`.
-pub fn close_guest_logins_on_start(tenants: Vec<String>) {
-    let _ = STALE_GUEST_LOGINS.set(tenants);
-}
-
-fn close_stale_guest_logins(browser: &browser::Browser) {
-    let Some(tenants) = STALE_GUEST_LOGINS
-        .get()
-        .filter(|tenants| !tenants.is_empty())
-    else {
-        return;
-    };
-    let browser = browser.clone();
-    app_base::runtime::handle().spawn(async move {
-        let closed = browser.close_tenant_login_tabs(tenants).await;
-        if closed > 0 {
-            log::info!("closed {closed} stale guest org sign-in page(s)");
-        }
-    });
-}
 // Chromium: MSAL key budget (500 ms) + CDP close (up to 3 s) + profile release (2 s) must fit.
 // Firefox quits about 2 s after `browser.close`; a hung one still gets SIGTERM at about 5.5 s.
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
-
-static LINUX_BROWSER: OnceLock<browser::Browser> = OnceLock::new();
-static LIVE_RETRY: OnceLock<Mutex<Option<Arc<Notify>>>> = OnceLock::new();
-static UI_EVENTS: OnceLock<mpsc::UnboundedSender<BackendEvent>> = OnceLock::new();
-static LOGIN_LAUNCH: AtomicU8 = AtomicU8::new(LoginLaunch::Idle as u8);
-/// Launches of the guest org's sign-in window per run; a window that showed uses them all up.
-static GUEST_SIGN_IN_TRIES: AtomicU8 = AtomicU8::new(0);
 const GUEST_SIGN_IN_MAX_TRIES: u8 = 2;
-/// Tenant of the guest sign-in in the visible window: it hides only once that tenant has a token.
-static GUEST_SIGN_IN_TENANT: Mutex<Option<String>> = Mutex::new(None);
-/// Guest tenant the shared tab is (or will be) on after a guest sign-in. Survives hide so a later
-/// MFA page in headless does not open the plain home sign-in window.
-static GUEST_SESSION_TENANT: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -74,19 +36,518 @@ enum LoginLaunch {
     Shown = 2,
 }
 
-fn live_retry_slot() -> &'static Mutex<Option<Arc<Notify>>> {
-    LIVE_RETRY.get_or_init(|| Mutex::new(None))
+/// The managed sign-in browser of one session and the state of its login window. Clones share
+/// the browser.
+#[derive(Clone)]
+pub struct BrowserHost(Arc<Host>);
+
+struct Host {
+    account: Account,
+    context: TeamsContext,
+    ui_events: mpsc::UnboundedSender<BackendEvent>,
+    browser: OnceLock<browser::Browser>,
+    live_retry: Mutex<Option<Arc<Notify>>>,
+    login_launch: AtomicU8,
+    consumer_refused: AtomicBool,
+    /// Guest tenants whose login pages are stale in this run, because the window shows the home org.
+    stale_guest_logins: Vec<String>,
+    guest_signed_in_at: Mutex<Option<std::time::Instant>>,
+    /// Unix millis when the guest sign-in window opened. Tokens cached earlier do not finish it.
+    guest_sign_in_since_ms: Mutex<Option<u64>>,
+    /// Launches of the guest org's sign-in window per run; a window that showed uses them all up.
+    guest_sign_in_tries: AtomicU8,
+    /// Tenant of the guest sign-in in the visible window: it hides only once that tenant has a token.
+    guest_sign_in_tenant: Mutex<Option<String>>,
+    /// Guest tenant the shared tab is (or will be) on after a guest sign-in. Survives hide so a later
+    /// MFA page in headless does not open the plain home sign-in window.
+    guest_session_tenant: Mutex<Option<String>>,
 }
 
-/// Lets the managed-browser supervisor push splash/banner updates into the UI event loop.
-pub fn attach_ui_events(sender: mpsc::UnboundedSender<BackendEvent>) {
-    let _ = UI_EVENTS.set(sender);
+impl BrowserHost {
+    /// `stale_guest_logins`: a guest org's sign-in page left open (e.g. after leaving that org)
+    /// would ask the home org to sign in, so it is closed whenever the browser comes up.
+    /// `ui_events` carries the splash and banner updates into the session's event loop.
+    pub fn new(
+        account: Account,
+        context: TeamsContext,
+        ui_events: mpsc::UnboundedSender<BackendEvent>,
+        stale_guest_logins: Vec<String>,
+    ) -> BrowserHost {
+        BrowserHost(Arc::new(Host {
+            account,
+            context,
+            ui_events,
+            browser: OnceLock::new(),
+            live_retry: Mutex::new(None),
+            login_launch: AtomicU8::new(LoginLaunch::Idle as u8),
+            consumer_refused: AtomicBool::new(false),
+            stale_guest_logins,
+            guest_signed_in_at: Mutex::new(None),
+            guest_sign_in_since_ms: Mutex::new(None),
+            guest_sign_in_tries: AtomicU8::new(0),
+            guest_sign_in_tenant: Mutex::new(None),
+            guest_session_tenant: Mutex::new(None),
+        }))
+    }
+
+    fn browser(&self) -> Option<browser::Browser> {
+        self.0.browser.get().cloned()
+    }
+
+    fn close_stale_guest_logins(&self, browser: &browser::Browser) {
+        if self.0.stale_guest_logins.is_empty() {
+            return;
+        }
+        let (host, browser) = (self.clone(), browser.clone());
+        app_base::runtime::handle().spawn(async move {
+            let closed = browser
+                .close_tenant_login_tabs(&host.0.stale_guest_logins)
+                .await;
+            if closed > 0 {
+                log::info!("closed {closed} stale guest org sign-in page(s)");
+            }
+        });
+    }
+
+    fn publish_sign_in(&self, state: BrowserSignInState) {
+        let _ = self.0.ui_events.send(BackendEvent::BrowserSignIn(state));
+    }
+
+    fn set_login_launch(&self, launch: LoginLaunch) {
+        self.0.login_launch.store(launch as u8, Ordering::SeqCst);
+    }
+
+    fn login_launch(&self) -> LoginLaunch {
+        match self.0.login_launch.load(Ordering::SeqCst) {
+            value if value == LoginLaunch::Opening as u8 => LoginLaunch::Opening,
+            value if value == LoginLaunch::Shown as u8 => LoginLaunch::Shown,
+            _ => LoginLaunch::Idle,
+        }
+    }
+
+    pub fn note_backend_event(&self, event: &BackendEvent) {
+        if let BackendEvent::LiveRetry(retry) = event
+            && let Ok(mut slot) = self.0.live_retry.lock()
+        {
+            *slot = Some(retry.clone());
+        }
+        match event {
+            BackendEvent::Connection(crate::backend::ConnectionState::Online) => {
+                self.set_login_launch(LoginLaunch::Idle);
+                self.publish_sign_in(BrowserSignInState::Idle);
+            }
+            BackendEvent::Connection(crate::backend::ConnectionState::UnsupportedAccount) => {
+                self.0.consumer_refused.store(true, Ordering::SeqCst);
+                // Clear stale AwaitingSignIn / Opening so splash and banner show the stop.
+                self.set_login_launch(LoginLaunch::Idle);
+                self.publish_sign_in(BrowserSignInState::Idle);
+                if let Some(browser) = self.browser() {
+                    app_base::runtime::handle().spawn(async move {
+                        let _ = browser.headless().await;
+                    });
+                }
+            }
+            BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired) => {
+                if self.0.consumer_refused.load(Ordering::SeqCst) {
+                    return;
+                }
+                self.request_login_window(false);
+            }
+            _ => {}
+        }
+    }
+
+    /// Opens the managed browser for Microsoft sign-in when it is hidden.
+    /// `force` is the banner action: it may open the window again after the user closed it.
+    /// An automatic request opens it once and does not reopen a closed window.
+    pub fn request_login_window(&self, force: bool) {
+        let Some(browser) = self.browser() else {
+            return;
+        };
+        let visible = browser.is_visible_managed();
+        let busy = browser.is_busy();
+        let current = self.login_launch();
+        let Some(next) = login_launch_decision(current, visible, busy, force) else {
+            return;
+        };
+        if self
+            .0
+            .login_launch
+            .compare_exchange(
+                current as u8,
+                next as u8,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return;
+        }
+        self.publish_sign_in(BrowserSignInState::Opening);
+        let host = self.clone();
+        app_base::runtime::handle().spawn(async move {
+            match browser.login_window().await {
+                Ok(()) => {
+                    host.set_login_launch(LoginLaunch::Shown);
+                    host.publish_sign_in(BrowserSignInState::AwaitingSignIn);
+                }
+                Err(error) => {
+                    log::warn!("browser login window failed: {error}");
+                    host.set_login_launch(LoginLaunch::Idle);
+                    host.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                }
+            }
+        });
+    }
+
+    /// Opens the sign-in window on the guest org's Teams, where its tenant can ask for MFA: one window per
+    /// sign-in, with a second launch only when the first failed. A window that signed in allows another one
+    /// after GUEST_RENEW_GAP, since Teams web may renew the guest tokens only while it shows that tenant.
+    /// `false` when that was used up or cannot be shown, so the caller leaves the guest org instead.
+    /// A window that is showing or opening is another sign-in in progress: wait for it, the refusal comes again.
+    pub fn request_guest_sign_in(&self, tenant_id: &str) -> bool {
+        let (Some(browser), Some(url)) = (self.browser(), browser::tenant_start_url(tenant_id))
+        else {
+            return false;
+        };
+        if browser.is_visible_managed()
+            || browser.is_busy()
+            || self.login_launch() == LoginLaunch::Opening
+        {
+            return true;
+        }
+        // Taken, not read: one sign-in buys one more window, so a refused renewal cannot reopen it forever.
+        let renew = self
+            .0
+            .guest_signed_in_at
+            .lock()
+            .ok()
+            .is_some_and(|mut slot| {
+                slot.take_if(|signed_in| signed_in.elapsed() >= GUEST_RENEW_GAP)
+                    .is_some()
+            });
+        let tries = &self.0.guest_sign_in_tries;
+        if renew {
+            tries.store(0, Ordering::SeqCst);
+        }
+        let tried = tries.load(Ordering::SeqCst);
+        if tried >= GUEST_SIGN_IN_MAX_TRIES {
+            return false;
+        }
+        tries.store(tried + 1, Ordering::SeqCst);
+        let tenant = tenant_id.to_owned();
+        // Before launch: hide_after_login must not run the home IC3 check while the guest window opens.
+        self.set_guest_sign_in_tenant(Some(tenant.clone()));
+        self.set_guest_session_tenant(Some(tenant.clone()));
+        self.set_guest_sign_in_since(Some(unix_millis()));
+        self.set_login_launch(LoginLaunch::Opening);
+        self.publish_sign_in(BrowserSignInState::Opening);
+        let host = self.clone();
+        app_base::runtime::handle().spawn(async move {
+            match browser.login_window_at(vec![url]).await {
+                Ok(()) => {
+                    host.0
+                        .guest_sign_in_tries
+                        .store(GUEST_SIGN_IN_MAX_TRIES, Ordering::SeqCst);
+                    host.set_login_launch(LoginLaunch::Shown);
+                    host.publish_sign_in(BrowserSignInState::AwaitingSignIn);
+                }
+                Err(error) => {
+                    log::warn!("guest org sign-in window failed: {error}");
+                    host.set_guest_sign_in_tenant(None);
+                    host.set_guest_sign_in_since(None);
+                    host.set_login_launch(LoginLaunch::Idle);
+                    host.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                }
+            }
+        });
+        true
+    }
+
+    fn set_guest_sign_in_tenant(&self, tenant: Option<String>) {
+        if let Ok(mut slot) = self.0.guest_sign_in_tenant.lock() {
+            *slot = tenant;
+        }
+    }
+
+    fn guest_sign_in_tenant(&self) -> Option<String> {
+        self.0
+            .guest_sign_in_tenant
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
+    fn set_guest_session_tenant(&self, tenant: Option<String>) {
+        if let Ok(mut slot) = self.0.guest_session_tenant.lock() {
+            *slot = tenant;
+        }
+    }
+
+    fn guest_session_tenant(&self) -> Option<String> {
+        self.0
+            .guest_session_tenant
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    }
+
+    fn set_guest_sign_in_since(&self, since_ms: Option<u64>) {
+        if let Ok(mut slot) = self.0.guest_sign_in_since_ms.lock() {
+            *slot = since_ms;
+        }
+    }
+
+    fn guest_sign_in_since_ms(&self) -> u64 {
+        self.0
+            .guest_sign_in_since_ms
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .unwrap_or(0)
+    }
+
+    fn trigger_live_retry(&self) {
+        if let Ok(slot) = self.0.live_retry.lock()
+            && let Some(retry) = slot.as_ref()
+        {
+            retry.notify_one();
+        }
+    }
+
+    /// Moves a managed visible Chrome window back to headless once Teams sign-in completes, matching WebView2 on Windows.
+    async fn hide_after_login(self, browser: browser::Browser, headless_notify: Arc<Notify>) {
+        let mut tracker = HideAfterLogin::default();
+        loop {
+            tokio::time::sleep(HIDE_POLL).await;
+            if browser.is_busy() {
+                tracker.stable = 0;
+                continue;
+            }
+            if !browser.is_visible_managed() {
+                tracker.reset();
+                self.set_guest_sign_in_tenant(None);
+                self.set_guest_sign_in_since(None);
+                continue;
+            }
+            let status = browser.status().await.ok();
+            let guest = self.guest_sign_in_tenant();
+            let teams_loaded = status.as_ref().is_some_and(|status| {
+                status.running
+                    && status.mode == browser::Mode::Visible
+                    && status.login_state == browser::LoginState::NotRequired
+                    && has_signed_in_app_tab(&status.tabs)
+            });
+            // Home sign-in waits for an IC3 token. A guest sign-in counts a token of that tenant
+            // only when it grants the refused Graph scope, or was cached after the window opened.
+            let session_ready = if let Some(realm) = guest.as_deref() {
+                teams_loaded
+                    && browser
+                        .teams_guest_sign_in_ready(realm, self.guest_sign_in_since_ms())
+                        .await
+            } else {
+                teams_loaded && browser.teams_sign_in_ready().await
+            };
+            if tracker.step(status.as_ref(), session_ready) {
+                if guest.is_some()
+                    && let Ok(mut slot) = self.0.guest_signed_in_at.lock()
+                {
+                    *slot = Some(std::time::Instant::now());
+                }
+                log::info!("Teams sign-in finished: moving Chrome to the background");
+                self.publish_sign_in(BrowserSignInState::Finishing);
+                let hidden = if let Some(realm) = guest.as_deref() {
+                    browser.headless_on_tenant(realm).await
+                } else {
+                    browser.headless().await
+                };
+                if let Err(error) = hidden {
+                    log::error!("Failed to switch Chrome to headless: {error}");
+                    self.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                } else {
+                    if let Some(realm) = guest {
+                        self.set_guest_session_tenant(Some(realm));
+                    }
+                    headless_notify.notify_waiters();
+                    self.trigger_live_retry();
+                }
+            }
+        }
+    }
+
+    /// The work or personal Teams Free browser, with account- and context-scoped profile names.
+    /// Personal opens `teams.live.com` and never parks: it has no MSAL cache to check (ADR 0031).
+    pub fn start(&self, store: Arc<store::Store>) -> Arc<dyn session::Transport> {
+        let (account, context) = (&self.0.account, self.0.context);
+        let personal = context == TeamsContext::Personal;
+        let candidates = account.port_candidates(browser::DEFAULT_PORT);
+        let browser = match browser::Config::detect() {
+            Ok(config) => {
+                let config = account_config(config, account, context);
+                let config = with_own_port(account, config, &candidates);
+                if personal {
+                    browser::Browser::with_apps(config, &browser::PERSONAL_APPS)
+                } else {
+                    browser::Browser::new(config)
+                }
+            }
+            Err(error) => {
+                log::warn!("Could not detect Chrome/Chromium on system: {error}");
+                self.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
+            }
+        };
+        let endpoint = &endpoint(browser.config().port);
+        let meta = move |key: &str| {
+            store
+                .meta(key)
+                .ok()
+                .flatten()
+                .filter(|value| !value.is_empty())
+        };
+        browser.set_login_hint({
+            let meta = meta.clone();
+            move || meta(META_EMAIL)
+        });
+        let _ = self.0.browser.set(browser.clone());
+        // The identity broker holds work accounts only (ADR 0028).
+        #[cfg(target_os = "linux")]
+        if !personal {
+            app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), move || {
+                meta(META_USER_ID)
+            }));
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = meta;
+        let (init_done_tx, init_done_rx) = watch::channel(false);
+        let headless_notify = Arc::new(Notify::new());
+        let supervisor_browser = browser.clone();
+        let supervisor_notify = headless_notify.clone();
+        let host = self.clone();
+        self.publish_sign_in(BrowserSignInState::Opening);
+        app_base::runtime::handle().spawn(async move {
+            let first_run = !Path::new(&supervisor_browser.config().profile).exists();
+            let outcome = if first_run {
+                host.publish_sign_in(BrowserSignInState::Opening);
+                supervisor_browser.login_window().await
+            } else {
+                supervisor_browser.ensure_running().await
+            };
+            match &outcome {
+                Ok(()) => {
+                    host.publish_sign_in(sign_in_after_browser_ready(
+                        supervisor_browser.is_visible_managed(),
+                    ));
+                }
+                Err(error) => {
+                    log::warn!("browser launch failed: {error}");
+                    host.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                }
+            }
+            host.close_stale_guest_logins(&supervisor_browser);
+            let _ = init_done_tx.send(true);
+            app_base::runtime::handle().spawn(
+                host.clone()
+                    .hide_after_login(supervisor_browser.clone(), supervisor_notify.clone()),
+            );
+            let mut watchdog = browser::Watchdog::spawn(
+                supervisor_browser.clone(),
+                browser::WatchdogConfig::default(),
+            );
+            while let Some(event) = watchdog.events.recv().await {
+                match event {
+                    browser::BrowserEvent::LoginRequired => {
+                        if host.0.consumer_refused.load(Ordering::SeqCst) {
+                            continue;
+                        }
+                        if supervisor_browser.is_visible_managed() {
+                            host.publish_sign_in(BrowserSignInState::AwaitingSignIn);
+                            continue;
+                        }
+                        // After a guest sign-in the shared tab stays on that tenant. Opening the plain
+                        // home window here would show the home org and hide again (the original trap).
+                        if let Some(tenant) = host.guest_session_tenant() {
+                            log::info!(
+                                "Teams sign-in required in guest tenant {tenant}: opening that org's window"
+                            );
+                            if !host.request_guest_sign_in(&tenant) {
+                                log::info!(
+                                    "guest org sign-in already used up; not opening the home window"
+                                );
+                            }
+                            continue;
+                        }
+                        log::info!("Teams sign-in required: opening browser window");
+                        host.publish_sign_in(BrowserSignInState::Opening);
+                        match supervisor_browser.login_window().await {
+                            Ok(()) => host.publish_sign_in(BrowserSignInState::AwaitingSignIn),
+                            Err(error) => {
+                                log::error!("Failed to open login window: {error}");
+                                host.publish_sign_in(BrowserSignInState::Failed(
+                                    error.to_string(),
+                                ));
+                            }
+                        }
+                    }
+                    browser::BrowserEvent::Hung => {
+                        log::warn!("Chrome renderer hung, watchdog restarting");
+                    }
+                    browser::BrowserEvent::Died => {
+                        log::info!(
+                            "Chrome process closed, watchdog will restart headless if needed"
+                        );
+                    }
+                    browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
+                        if supervisor_browser.port_taken().await {
+                            let error =
+                                browser::BrowserError::PortTaken(supervisor_browser.config().port);
+                            log::warn!("{error}: not using it");
+                            host.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                            continue;
+                        }
+                        log::info!("Chrome browser ready on port");
+                        host.close_stale_guest_logins(&supervisor_browser);
+                        if supervisor_browser.is_visible_managed() {
+                            host.publish_sign_in(BrowserSignInState::AwaitingSignIn);
+                        }
+                        supervisor_notify.notify_waiters();
+                    }
+                }
+            }
+        });
+        let park = ParkClock::new();
+        // Parking checks the MSAL cache over CDP, so it runs with a Chromium Work browser only.
+        // macOS keeps the clock but never parks: nobody has run it there yet. Personal has no MSAL
+        // cache to check (ADR 0031), so it never parks either.
+        if cfg!(target_os = "linux") && browser.bidi().is_none() && !personal {
+            linux_park::spawn(park.clone(), browser.clone(), endpoint);
+        }
+        Arc::new(LinuxTransport::new(
+            endpoint,
+            browser,
+            init_done_rx,
+            headless_notify,
+            park,
+        ))
+    }
+
+    pub fn stop(&self) {
+        let Some(browser) = self.browser() else {
+            return;
+        };
+        let _ = app_base::runtime::handle().block_on(async move {
+            let _ = tokio::time::timeout(STOP_TIMEOUT, browser.stop()).await;
+        });
+    }
 }
 
-fn publish_sign_in(state: BrowserSignInState) {
-    crate::browser_sign_in::set(state.clone());
-    if let Some(sender) = UI_EVENTS.get() {
-        let _ = sender.send(BackendEvent::BrowserSignIn(state));
+impl crate::browser_control::BrowserControl for BrowserHost {
+    fn stop(&self) {
+        BrowserHost::stop(self);
+    }
+
+    fn open_login_window(&self, force: bool) {
+        self.request_login_window(force);
     }
 }
 
@@ -100,189 +561,11 @@ fn sign_in_after_browser_ready(visible_login: bool) -> BrowserSignInState {
     }
 }
 
-static CONSUMER_REFUSED: AtomicBool = AtomicBool::new(false);
-
-pub fn note_backend_event(event: &BackendEvent) {
-    if let BackendEvent::LiveRetry(retry) = event
-        && let Ok(mut slot) = live_retry_slot().lock()
-    {
-        *slot = Some(retry.clone());
-    }
-    match event {
-        BackendEvent::Connection(crate::backend::ConnectionState::Online) => {
-            LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
-            publish_sign_in(BrowserSignInState::Idle);
-        }
-        BackendEvent::Connection(crate::backend::ConnectionState::UnsupportedAccount) => {
-            CONSUMER_REFUSED.store(true, Ordering::SeqCst);
-            // Clear stale AwaitingSignIn / Opening so splash and banner show the stop.
-            LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
-            publish_sign_in(BrowserSignInState::Idle);
-            if let Some(browser) = LINUX_BROWSER.get().cloned() {
-                app_base::runtime::handle().spawn(async move {
-                    let _ = browser.headless().await;
-                });
-            }
-        }
-        BackendEvent::Connection(crate::backend::ConnectionState::LoginRequired) => {
-            if CONSUMER_REFUSED.load(Ordering::SeqCst) {
-                return;
-            }
-            request_login_window(false);
-        }
-        _ => {}
-    }
-}
-
-/// Opens the managed browser for Microsoft sign-in when it is hidden.
-/// `force` is the banner action: it may open the window again after the user closed it.
-/// An automatic request opens it once and does not reopen a closed window.
-pub fn request_login_window(force: bool) {
-    let Some(browser) = LINUX_BROWSER.get().cloned() else {
-        return;
-    };
-    let visible = browser.is_visible_managed();
-    let busy = browser.is_busy();
-    let current = login_launch();
-    let Some(next) = login_launch_decision(current, visible, busy, force) else {
-        return;
-    };
-    if LOGIN_LAUNCH
-        .compare_exchange(
-            current as u8,
-            next as u8,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        )
-        .is_err()
-    {
-        return;
-    }
-    publish_sign_in(BrowserSignInState::Opening);
-    app_base::runtime::handle().spawn(async move {
-        match browser.login_window().await {
-            Ok(()) => {
-                LOGIN_LAUNCH.store(LoginLaunch::Shown as u8, Ordering::SeqCst);
-                publish_sign_in(BrowserSignInState::AwaitingSignIn);
-            }
-            Err(error) => {
-                log::warn!("browser login window failed: {error}");
-                LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
-                publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-            }
-        }
-    });
-}
-
-/// Opens the sign-in window on the guest org's Teams, where its tenant can ask for MFA: one window per
-/// sign-in, with a second launch only when the first failed. A window that signed in allows another one
-/// after GUEST_RENEW_GAP, since Teams web may renew the guest tokens only while it shows that tenant.
-/// `false` when that was used up or cannot be shown, so the caller leaves the guest org instead.
-/// A window that is showing or opening is another sign-in in progress: wait for it, the refusal comes again.
-pub fn request_guest_sign_in(tenant_id: &str) -> bool {
-    let (Some(browser), Some(url)) = (
-        LINUX_BROWSER.get().cloned(),
-        browser::tenant_start_url(tenant_id),
-    ) else {
-        return false;
-    };
-    if browser.is_visible_managed() || browser.is_busy() || login_launch() == LoginLaunch::Opening {
-        return true;
-    }
-    // Taken, not read: one sign-in buys one more window, so a refused renewal cannot reopen it forever.
-    let renew = GUEST_SIGNED_IN_AT.lock().ok().is_some_and(|mut slot| {
-        slot.take_if(|signed_in| signed_in.elapsed() >= GUEST_RENEW_GAP)
-            .is_some()
-    });
-    if renew {
-        GUEST_SIGN_IN_TRIES.store(0, Ordering::SeqCst);
-    }
-    let tries = GUEST_SIGN_IN_TRIES.load(Ordering::SeqCst);
-    if tries >= GUEST_SIGN_IN_MAX_TRIES {
-        return false;
-    }
-    GUEST_SIGN_IN_TRIES.store(tries + 1, Ordering::SeqCst);
-    let tenant = tenant_id.to_owned();
-    // Before launch: hide_after_login must not run the home IC3 check while the guest window opens.
-    set_guest_sign_in_tenant(Some(tenant.clone()));
-    set_guest_session_tenant(Some(tenant.clone()));
-    set_guest_sign_in_since(unix_millis());
-    LOGIN_LAUNCH.store(LoginLaunch::Opening as u8, Ordering::SeqCst);
-    publish_sign_in(BrowserSignInState::Opening);
-    app_base::runtime::handle().spawn(async move {
-        match browser.login_window_at(vec![url]).await {
-            Ok(()) => {
-                GUEST_SIGN_IN_TRIES.store(GUEST_SIGN_IN_MAX_TRIES, Ordering::SeqCst);
-                LOGIN_LAUNCH.store(LoginLaunch::Shown as u8, Ordering::SeqCst);
-                publish_sign_in(BrowserSignInState::AwaitingSignIn);
-            }
-            Err(error) => {
-                log::warn!("guest org sign-in window failed: {error}");
-                set_guest_sign_in_tenant(None);
-                if let Ok(mut slot) = GUEST_SIGN_IN_SINCE_MS.lock() {
-                    *slot = None;
-                }
-                LOGIN_LAUNCH.store(LoginLaunch::Idle as u8, Ordering::SeqCst);
-                publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-            }
-        }
-    });
-    true
-}
-
-fn set_guest_sign_in_tenant(tenant: Option<String>) {
-    if let Ok(mut slot) = GUEST_SIGN_IN_TENANT.lock() {
-        *slot = tenant;
-    }
-}
-
-fn guest_sign_in_tenant() -> Option<String> {
-    GUEST_SIGN_IN_TENANT
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone())
-}
-
-fn set_guest_session_tenant(tenant: Option<String>) {
-    if let Ok(mut slot) = GUEST_SESSION_TENANT.lock() {
-        *slot = tenant;
-    }
-}
-
-fn guest_session_tenant() -> Option<String> {
-    GUEST_SESSION_TENANT
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone())
-}
-
-fn set_guest_sign_in_since(since_ms: u64) {
-    if let Ok(mut slot) = GUEST_SIGN_IN_SINCE_MS.lock() {
-        *slot = Some(since_ms);
-    }
-}
-
-fn guest_sign_in_since_ms() -> u64 {
-    GUEST_SIGN_IN_SINCE_MS
-        .lock()
-        .ok()
-        .and_then(|slot| *slot)
-        .unwrap_or(0)
-}
-
 fn unix_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
-}
-
-fn login_launch() -> LoginLaunch {
-    match LOGIN_LAUNCH.load(Ordering::SeqCst) {
-        value if value == LoginLaunch::Opening as u8 => LoginLaunch::Opening,
-        value if value == LoginLaunch::Shown as u8 => LoginLaunch::Shown,
-        _ => LoginLaunch::Idle,
-    }
 }
 
 /// `Some(Opening)` means start the visible window. `None` means leave it alone.
@@ -312,14 +595,6 @@ fn has_signed_in_app_tab(tabs: &[browser::Tab]) -> bool {
             Some(browser::App::Teams) | Some(browser::App::Personal)
         ) && !tab.parked
     })
-}
-
-fn trigger_live_retry() {
-    if let Ok(slot) = live_retry_slot().lock()
-        && let Some(retry) = slot.as_ref()
-    {
-        retry.notify_one();
-    }
 }
 
 #[derive(Default)]
@@ -356,258 +631,46 @@ impl HideAfterLogin {
     }
 }
 
-/// Moves a managed visible Chrome window back to headless once Teams sign-in completes, matching WebView2 on Windows.
-async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify>) {
-    let mut tracker = HideAfterLogin::default();
-    loop {
-        tokio::time::sleep(HIDE_POLL).await;
-        if browser.is_busy() {
-            tracker.stable = 0;
-            continue;
-        }
-        if !browser.is_visible_managed() {
-            tracker.reset();
-            set_guest_sign_in_tenant(None);
-            if let Ok(mut slot) = GUEST_SIGN_IN_SINCE_MS.lock() {
-                *slot = None;
-            }
-            continue;
-        }
-        let status = browser.status().await.ok();
-        let guest = guest_sign_in_tenant();
-        let teams_loaded = status.as_ref().is_some_and(|status| {
-            status.running
-                && status.mode == browser::Mode::Visible
-                && status.login_state == browser::LoginState::NotRequired
-                && has_signed_in_app_tab(&status.tabs)
-        });
-        // Home sign-in waits for an IC3 token. A guest sign-in counts a token of that tenant
-        // only when it grants the refused Graph scope, or was cached after the window opened.
-        let session_ready = if let Some(realm) = guest.as_deref() {
-            teams_loaded
-                && browser
-                    .teams_guest_sign_in_ready(realm, guest_sign_in_since_ms())
-                    .await
-        } else {
-            teams_loaded && browser.teams_sign_in_ready().await
-        };
-        if tracker.step(status.as_ref(), session_ready) {
-            if guest.is_some()
-                && let Ok(mut slot) = GUEST_SIGNED_IN_AT.lock()
-            {
-                *slot = Some(std::time::Instant::now());
-            }
-            log::info!("Teams sign-in finished: moving Chrome to the background");
-            publish_sign_in(BrowserSignInState::Finishing);
-            let hidden = if let Some(realm) = guest.as_deref() {
-                browser.headless_on_tenant(realm).await
-            } else {
-                browser.headless().await
-            };
-            if let Err(error) = hidden {
-                log::error!("Failed to switch Chrome to headless: {error}");
-                publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-            } else {
-                if let Some(realm) = guest {
-                    set_guest_session_tenant(Some(realm));
-                }
-                headless_notify.notify_waiters();
-                trigger_live_retry();
-            }
-        }
-    }
-}
-
 fn account_config(
     config: browser::Config,
-    account: Option<&str>,
+    account: &Account,
     context: TeamsContext,
 ) -> browser::Config {
     let name = match config.engine {
         browser::Engine::Chromium => context.chrome_profile_name(),
         browser::Engine::Firefox => context.firefox_profile_name(),
     };
-    config.with_profile_name(&store::account::scoped_for(name, account))
+    config.with_profile_name(&account.scoped(name))
 }
 
-fn with_own_port(config: browser::Config, candidates: &[u16]) -> browser::Config {
+fn with_own_port(
+    account: &Account,
+    config: browser::Config,
+    candidates: &[u16],
+) -> browser::Config {
     let launcher = browser::SystemLauncher::new(config.clone());
-    let fallbacks = store::account::fallback_ports(browser::DEFAULT_PORT);
+    let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
         .unwrap_or(candidates[0]);
     config.with_port(port)
 }
 
 /// This account's sign-in browser for `context`: its own profile and the port it runs on.
-pub(crate) fn account_browser_config(context: TeamsContext) -> Option<browser::Config> {
+pub(crate) fn account_browser_config(
+    account: &Account,
+    context: TeamsContext,
+) -> Option<browser::Config> {
     let config = browser::Config::detect().ok()?;
-    let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
+    let candidates = account.port_candidates(browser::DEFAULT_PORT);
     Some(with_own_port(
-        account_config(config, store::account::current(), context),
+        account,
+        account_config(config, account, context),
         &candidates,
     ))
 }
 
 fn endpoint(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
-}
-
-/// The work or personal Teams Free browser, with account- and context-scoped profile names.
-/// Personal opens `teams.live.com` and never parks: it has no MSAL cache to check (ADR 0031).
-pub fn start(store: Arc<store::Store>, context: TeamsContext) -> Arc<dyn session::Transport> {
-    let personal = context == TeamsContext::Personal;
-    let candidates = store::account::port_candidates(browser::DEFAULT_PORT);
-    let browser = match browser::Config::detect() {
-        Ok(config) => {
-            let config = account_config(config, store::account::current(), context);
-            let config = with_own_port(config, &candidates);
-            if personal {
-                browser::Browser::with_apps(config, &browser::PERSONAL_APPS)
-            } else {
-                browser::Browser::new(config)
-            }
-        }
-        Err(error) => {
-            log::warn!("Could not detect Chrome/Chromium on system: {error}");
-            publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-            return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
-        }
-    };
-    let endpoint = &endpoint(browser.config().port);
-    let meta = move |key: &str| {
-        store
-            .meta(key)
-            .ok()
-            .flatten()
-            .filter(|value| !value.is_empty())
-    };
-    browser.set_login_hint({
-        let meta = meta.clone();
-        move || meta(META_EMAIL)
-    });
-    let _ = LINUX_BROWSER.set(browser.clone());
-    // The identity broker holds work accounts only (ADR 0028).
-    #[cfg(target_os = "linux")]
-    if !personal {
-        app_base::runtime::handle().spawn(browser::broker_sso(browser.clone(), move || {
-            meta(META_USER_ID)
-        }));
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = meta;
-    let (init_done_tx, init_done_rx) = watch::channel(false);
-    let headless_notify = Arc::new(Notify::new());
-    let supervisor_browser = browser.clone();
-    let supervisor_notify = headless_notify.clone();
-    publish_sign_in(BrowserSignInState::Opening);
-    app_base::runtime::handle().spawn(async move {
-        let first_run = !Path::new(&supervisor_browser.config().profile).exists();
-        let outcome = if first_run {
-            publish_sign_in(BrowserSignInState::Opening);
-            supervisor_browser.login_window().await
-        } else {
-            supervisor_browser.ensure_running().await
-        };
-        match &outcome {
-            Ok(()) => {
-                publish_sign_in(sign_in_after_browser_ready(
-                    supervisor_browser.is_visible_managed(),
-                ));
-            }
-            Err(error) => {
-                log::warn!("browser launch failed: {error}");
-                publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-            }
-        }
-        close_stale_guest_logins(&supervisor_browser);
-        let _ = init_done_tx.send(true);
-        app_base::runtime::handle().spawn(hide_after_login(
-            supervisor_browser.clone(),
-            supervisor_notify.clone(),
-        ));
-        let mut watchdog = browser::Watchdog::spawn(
-            supervisor_browser.clone(),
-            browser::WatchdogConfig::default(),
-        );
-        while let Some(event) = watchdog.events.recv().await {
-            match event {
-                browser::BrowserEvent::LoginRequired => {
-                    if CONSUMER_REFUSED.load(Ordering::SeqCst) {
-                        continue;
-                    }
-                    if supervisor_browser.is_visible_managed() {
-                        publish_sign_in(BrowserSignInState::AwaitingSignIn);
-                        continue;
-                    }
-                    // After a guest sign-in the shared tab stays on that tenant. Opening the plain
-                    // home window here would show the home org and hide again (the original trap).
-                    if let Some(tenant) = guest_session_tenant() {
-                        log::info!(
-                            "Teams sign-in required in guest tenant {tenant}: opening that org's window"
-                        );
-                        if !request_guest_sign_in(&tenant) {
-                            log::info!(
-                                "guest org sign-in already used up; not opening the home window"
-                            );
-                        }
-                        continue;
-                    }
-                    log::info!("Teams sign-in required: opening browser window");
-                    publish_sign_in(BrowserSignInState::Opening);
-                    match supervisor_browser.login_window().await {
-                        Ok(()) => publish_sign_in(BrowserSignInState::AwaitingSignIn),
-                        Err(error) => {
-                            log::error!("Failed to open login window: {error}");
-                            publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-                        }
-                    }
-                }
-                browser::BrowserEvent::Hung => {
-                    log::warn!("Chrome renderer hung, watchdog restarting");
-                }
-                browser::BrowserEvent::Died => {
-                    log::info!("Chrome process closed, watchdog will restart headless if needed");
-                }
-                browser::BrowserEvent::Started | browser::BrowserEvent::Restarted => {
-                    if supervisor_browser.port_taken().await {
-                        let error = browser::BrowserError::PortTaken(supervisor_browser.config().port);
-                        log::warn!("{error}: not using it");
-                        publish_sign_in(BrowserSignInState::Failed(error.to_string()));
-                        continue;
-                    }
-                    log::info!("Chrome browser ready on port");
-                    close_stale_guest_logins(&supervisor_browser);
-                    if supervisor_browser.is_visible_managed() {
-                        publish_sign_in(BrowserSignInState::AwaitingSignIn);
-                    }
-                    supervisor_notify.notify_waiters();
-                }
-            }
-        }
-    });
-    let park = ParkClock::new();
-    // Parking checks the MSAL cache over CDP, so it runs with a Chromium Work browser only.
-    // macOS keeps the clock but never parks: nobody has run it there yet. Personal has no MSAL
-    // cache to check (ADR 0031), so it never parks either.
-    if cfg!(target_os = "linux") && browser.bidi().is_none() && !personal {
-        linux_park::spawn(park.clone(), browser.clone(), endpoint);
-    }
-    Arc::new(LinuxTransport::new(
-        endpoint,
-        browser,
-        init_done_rx,
-        headless_notify,
-        park,
-    ))
-}
-
-pub fn stop() {
-    let Some(browser) = LINUX_BROWSER.get().cloned() else {
-        return;
-    };
-    let _ = app_base::runtime::handle().block_on(async move {
-        let _ = tokio::time::timeout(STOP_TIMEOUT, browser.stop()).await;
-    });
 }
 
 struct LinuxTransport {
@@ -853,7 +916,11 @@ mod tests {
                 "/data/rusty-teams-firefox-personal-work",
             ),
         ] {
-            let config = account_config(config.clone(), account, context);
+            let account = match account {
+                Some(name) => Account::named(name).unwrap(),
+                None => Account::default(),
+            };
+            let config = account_config(config.clone(), &account, context);
             assert_eq!(config.profile, profile);
             assert_eq!(
                 config.mode_file,

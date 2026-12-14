@@ -276,14 +276,16 @@ impl AppState {
             self.reopen_google_connect(cx);
             return;
         }
+        let teams_account = self.account.clone();
         let store = self.store.clone();
         self.google_connect_generation = self.google_connect_generation.wrapping_add(1);
         let generation = self.google_connect_generation;
         cx.spawn(async move |this, cx| {
             let prepared = runtime::spawn({
                 let store = store.clone();
+                let teams_account = teams_account.clone();
                 async move {
-                    let oauth = crate::google_oauth_client::resolve(&store)
+                    let oauth = crate::google_oauth_client::resolve(&teams_account, &store)
                         .await
                         .ok_or_else(|| tr("settings.calendar.not_in_build"))?;
                     let (redirect_uri, listener) = allocate_redirect_uri()

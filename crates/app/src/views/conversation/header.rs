@@ -16,7 +16,7 @@ use crate::app_state::Selection;
 use crate::data::{is_one_on_one, one_on_one_bot, others};
 use crate::sidebar_model::{AvatarSpec, Face, group_picture};
 use crate::theme;
-use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH, SIDEBAR_WIDTH};
+use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::Button, h_flex, v_flex};
 use teams_core::is_notes_chat;
@@ -66,19 +66,18 @@ impl ConversationView {
             .update(cx, |composer, cx| composer.focus(window, cx));
         cx.notify();
     }
-    pub(super) fn header_width(&self, window: &Window) -> f32 {
+    pub(super) fn header_width(&self, window: &Window, cx: &App) -> f32 {
         match self.header_width.get() {
             width if width > 0. => width,
             _ => {
-                f32::from(window.viewport_size().width)
-                    - RAIL_WIDTH
-                    - SIDEBAR_WIDTH
-                    - 2. * ISLAND_GAP
+                let window_width = f32::from(window.viewport_size().width);
+                let list_width = self.app.read(cx).chat_list_width.shown(window_width);
+                window_width - RAIL_WIDTH - list_width - 2. * ISLAND_GAP
             }
         }
     }
-    pub(super) fn tabs_below_title(&self, window: &Window) -> bool {
-        self.header_width(window) < TABS_INLINE_MIN_WIDTH
+    pub(super) fn tabs_below_title(&self, window: &Window, cx: &App) -> bool {
+        self.header_width(window, cx) < TABS_INLINE_MIN_WIDTH
     }
     /// The list asks for a group's picture only for rows it draws, and not for a muted chat's row.
     fn request_group_picture(&self, current: &Current, cx: &mut Context<Self>) {

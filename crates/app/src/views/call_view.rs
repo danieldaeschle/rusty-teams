@@ -319,7 +319,7 @@ fn video_tile(
         .flex_none()
         .overflow_hidden()
         .rounded(px(TILE_RADIUS))
-        .bg(theme::row_hover())
+        .when(extras.fitted, |tile| tile.bg(theme::row_hover()))
         .border_2()
         .border_color(if speaking {
             theme::green()

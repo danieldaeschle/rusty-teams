@@ -101,7 +101,6 @@ settings:
     language: IDIOMA
     regional_format: FORMATO REGIONAL
     theme: TEMA
-    app_icon: ÍCONE DO APP
     appearance_and_sound: APARÊNCIA E SOM
     sound: SOM
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Claro
     theme_dark: Escuro
     theme_high_contrast: Alto contraste
-    app_icon: Ícone do app
-    app_icon_detail_windows: "Mostrado na barra de título, barra de tarefas e bandeja. Atalhos fixados mantêm o ícone do .exe"
-    app_icon_detail: "Mostrado na barra de título, barra de tarefas e bandeja"
     language:
       title: Idioma
       detail: Idioma do Rusty Teams e dos controles
