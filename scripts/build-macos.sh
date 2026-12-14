@@ -112,13 +112,15 @@ PLIST
 # keep their own icons; this PNG is only used by the macOS bundle.
 iconset="$(mktemp -d)/teams.iconset"
 mkdir -p "$iconset"
-png="$repoRoot/crates/app/assets/icon/teams-macos-256.png"
-for size in 16 32 64 128 256; do
+png="$repoRoot/crates/app/assets/icon/teams-macos-1024.png"
+for size in 16 32 64 128 256 512 1024; do
   sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
 done
 cp "$iconset/icon_32x32.png" "$iconset/icon_16x16@2x.png"
 cp "$iconset/icon_64x64.png" "$iconset/icon_32x32@2x.png"
 cp "$iconset/icon_256x256.png" "$iconset/icon_128x128@2x.png"
+cp "$iconset/icon_512x512.png" "$iconset/icon_256x256@2x.png"
+cp "$iconset/icon_1024x1024.png" "$iconset/icon_512x512@2x.png"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
 
 # Developer ID signing when a certificate is configured in the build environment;
