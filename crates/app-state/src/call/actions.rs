@@ -3448,6 +3448,7 @@ mod tests {
         let app = app_with_chats(cx);
         let meeting = calling::meeting::LiveMeeting {
             thread_id: "19:meeting@thread.v2".into(),
+            message_id: None,
             conversation_url: None,
             expiration: Some(chrono::Utc::now().timestamp() + 600),
             organizer_id: Some("org".into()),
