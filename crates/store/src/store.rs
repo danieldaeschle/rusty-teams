@@ -39,6 +39,7 @@ pub struct Store {
     /// WAL lets these read while the writer holds `connection`; empty for an in-memory store.
     readers: Vec<Mutex<Connection>>,
     pub(crate) google_tokens: Mutex<HashMap<String, crate::calendar_accounts::CachedGoogleTokens>>,
+    pub(crate) google_token_read_failures: Mutex<HashMap<String, Instant>>,
 }
 
 impl Store {
@@ -125,6 +126,7 @@ impl Store {
             connection: Mutex::new(connection),
             readers: Vec::new(),
             google_tokens: Mutex::new(HashMap::new()),
+            google_token_read_failures: Mutex::new(HashMap::new()),
         })
     }
 

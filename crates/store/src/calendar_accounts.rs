@@ -274,6 +274,7 @@ pub(crate) struct CachedGoogleTokens {
 }
 
 const GOOGLE_SERVICE: &str = "rusty-teams.google-calendar";
+const GOOGLE_KEYRING_READ_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
 
 // Secret Service's synchronous API drives its own async runtime; do not nest it in a
 // caller's Tokio runtime. This also keeps all platform keyring access off that runtime.
@@ -341,14 +342,32 @@ fn load_with_credentials(
         // Never hold the cache mutex while a keyring unlock prompt or IPC is pending.
         let mut tokens = std::mem::take(&mut account.tokens);
         let persisted = if tokens.refresh_token.is_empty() {
+            let backing_off = store
+                .google_token_read_failures
+                .lock()
+                .is_ok_and(|failures| {
+                    failures
+                        .get(&account.id)
+                        .is_some_and(|failed| failed.elapsed() < GOOGLE_KEYRING_READ_BACKOFF)
+                });
+            if backing_off {
+                account.tokens = tokens;
+                continue;
+            }
             match load(&account.id) {
                 Ok(token) => {
+                    if let Ok(mut failures) = store.google_token_read_failures.lock() {
+                        failures.remove(&account.id);
+                    }
                     tokens.refresh_token = token.unwrap_or_default();
                     !tokens.refresh_token.is_empty()
                 }
                 Err(()) => {
+                    if let Ok(mut failures) = store.google_token_read_failures.lock() {
+                        failures.insert(account.id.clone(), std::time::Instant::now());
+                    }
                     log::warn!(
-                        "Google credentials unavailable in the keyring; a later load will retry"
+                        "Google credentials unavailable in the keyring; retrying after the read backoff"
                     );
                     account.tokens = tokens;
                     continue;
@@ -383,8 +402,6 @@ fn load_with_credentials(
         if write_accounts_metadata(store, &metadata, true).is_err() {
             log::error!("could not migrate legacy Google calendar metadata");
         }
-    } else if finish_token_cleanup(store).is_err() {
-        log::warn!("Google credential database cleanup will retry on the next load");
     }
     accounts
 }
@@ -467,13 +484,11 @@ fn write_accounts_metadata(
     } else {
         store.set_meta(CALENDAR_ACCOUNTS_KEY, &metadata.to_string())?;
     }
-    if finish_token_cleanup(store).is_err() {
-        log::warn!("Google credential database cleanup will retry on the next load");
-    }
     Ok(())
 }
 
-fn finish_token_cleanup(store: &Store) -> Result<()> {
+/// Complete migration maintenance from a background fetch, never a UI metadata getter.
+pub fn finish_google_token_cleanup(store: &Store) -> Result<()> {
     let phase = store.meta(TOKEN_CLEANUP_KEY)?.unwrap_or_default();
     if phase.is_empty() {
         return Ok(());
@@ -526,10 +541,26 @@ fn save_with_credentials(
         .lock()
         .map_err(|_| Error::Poisoned)?
         .clone();
-    let removed: Vec<_> = cached
-        .iter()
-        .filter(|(id, credentials)| credentials.persisted && accounts.google_account(id).is_none())
-        .map(|(id, _)| id.clone())
+    let removed: std::collections::HashSet<_> = previous["google_accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|account| account["id"].as_str())
+        .filter(|id| {
+            accounts.google_account(id).is_none()
+                && cached
+                    .get(*id)
+                    .is_none_or(|credentials| credentials.persisted)
+        })
+        .map(str::to_owned)
+        .chain(
+            cached
+                .iter()
+                .filter(|(id, credentials)| {
+                    credentials.persisted && accounts.google_account(id).is_none()
+                })
+                .map(|(id, _)| id.clone()),
+        )
         .collect();
     for account in &accounts.google_accounts {
         let existing = cached.get(&account.id);
@@ -561,6 +592,11 @@ fn save_with_credentials(
     )?;
     cached.retain(|id, _| accounts.google_account(id).is_some());
     *store.google_tokens.lock().map_err(|_| Error::Poisoned)? = cached;
+    store
+        .google_token_read_failures
+        .lock()
+        .map_err(|_| Error::Poisoned)?
+        .retain(|id, _| accounts.google_account(id).is_some());
     for id in removed {
         if delete(&id).is_err() {
             log::warn!("Google refresh token could not be deleted from the keyring");
@@ -580,6 +616,7 @@ pub fn merge_google_tokens(store: &Store, fetched: &CalendarAccounts) -> Result<
     for account in &mut current.google_accounts {
         if let Some(fresh) = fetched.google_account(&account.id)
             && fresh.tokens != account.tokens
+            && (!fresh.tokens.refresh_token.is_empty() || account.tokens.refresh_token.is_empty())
         {
             account.tokens = fresh.tokens.clone();
             changed = true;
@@ -752,6 +789,11 @@ mod tests {
                 .unwrap();
             assert_eq!(restored_setting, secure_delete);
             if available {
+                assert_eq!(
+                    store.meta(TOKEN_CLEANUP_KEY).unwrap().as_deref(),
+                    Some("vacuum")
+                );
+                finish_google_token_cleanup(&store).unwrap();
                 assert_eq!(store.meta(TOKEN_CLEANUP_KEY).unwrap().as_deref(), Some(""));
                 assert!(
                     !std::fs::read(&path)
@@ -812,11 +854,16 @@ mod tests {
         load_with_credentials(&store, |_| panic!("legacy"), |_, _| Ok(()));
         assert_eq!(
             store.meta(TOKEN_CLEANUP_KEY).unwrap().as_deref(),
+            Some("vacuum")
+        );
+        assert!(finish_google_token_cleanup(&store).is_err());
+        assert_eq!(
+            store.meta(TOKEN_CLEANUP_KEY).unwrap().as_deref(),
             Some("checkpoint")
         );
-        assert!(finish_token_cleanup(&store).is_err());
+        assert!(finish_google_token_cleanup(&store).is_err());
         reader.execute_batch("ROLLBACK;").unwrap();
-        finish_token_cleanup(&store).unwrap();
+        finish_google_token_cleanup(&store).unwrap();
         assert_eq!(store.meta(TOKEN_CLEANUP_KEY).unwrap().as_deref(), Some(""));
     }
 
@@ -847,6 +894,15 @@ mod tests {
         )
         .unwrap();
         assert!(store.google_tokens.lock().unwrap().is_empty());
+        load_with_credentials(
+            &store,
+            |_| panic!("render must respect backoff"),
+            |_, _| panic!("no token"),
+        );
+        store.google_token_read_failures.lock().unwrap().insert(
+            "g1".into(),
+            std::time::Instant::now() - GOOGLE_KEYRING_READ_BACKOFF,
+        );
         let loaded = load_with_credentials(
             &store,
             |_| Ok(Some("recovered".to_owned())),
@@ -959,6 +1015,62 @@ mod tests {
         .unwrap();
         assert!(deleted.get());
         assert!(!load_calendar_accounts(&store).has_google());
+    }
+
+    #[test]
+    fn disconnect_deletes_an_uncached_account_after_a_failed_keyring_read() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(
+                CALENDAR_ACCOUNTS_KEY,
+                r#"{"google_accounts":[{"id":"unread"}]}"#,
+            )
+            .unwrap();
+        let mut accounts =
+            load_with_credentials(&store, |_| Err(()), |_, _| panic!("nothing to save"));
+        assert!(store.google_tokens.lock().unwrap().is_empty());
+        accounts.disconnect_google("unread");
+        let deleted = std::cell::Cell::new(false);
+        save_with_credentials(
+            &store,
+            &accounts,
+            |_, _| panic!("nothing to save"),
+            |id| {
+                assert_eq!(id, "unread");
+                deleted.set(true);
+                Err(())
+            },
+        )
+        .unwrap();
+        assert!(deleted.get());
+        assert!(!load_calendar_accounts(&store).has_google());
+    }
+
+    #[test]
+    fn an_empty_fetch_snapshot_does_not_erase_a_recovered_refresh_token() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_meta(
+                CALENDAR_ACCOUNTS_KEY,
+                r#"{"google_accounts":[{"id":"g1"}]}"#,
+            )
+            .unwrap();
+        let fetched = load_with_credentials(&store, |_| Err(()), |_, _| panic!("nothing to save"));
+        store.google_token_read_failures.lock().unwrap().insert(
+            "g1".into(),
+            std::time::Instant::now() - GOOGLE_KEYRING_READ_BACKOFF,
+        );
+        let recovered = load_with_credentials(
+            &store,
+            |_| Ok(Some("recovered".into())),
+            |_, _| panic!("already saved"),
+        );
+        merge_google_tokens(&store, &fetched).unwrap();
+        assert_eq!(load_calendar_accounts(&store), recovered);
+        assert_eq!(
+            recovered.google_accounts[0].tokens.refresh_token,
+            "recovered"
+        );
     }
 
     #[test]
