@@ -881,8 +881,7 @@ impl AppState {
         self.request_images_by(images, data::fetch_image, cx);
     }
 
-    /// Whether public card pictures come from the engine: only with an image folder, as the view draws
-    /// them from a file. Otherwise, and once a download failed, the view loads them itself.
+    /// Whether public card pictures can be fetched: the view only draws cached files.
     pub fn loads_public_images(&self) -> bool {
         self.engine
             .as_ref()
@@ -905,7 +904,7 @@ impl AppState {
         self.request_public_card_images(cards, cx);
     }
 
-    /// Public pictures (a card's hero image) that are not in yet: fetched without the account's token,
+    /// Public pictures (a card's hero image) that are not in yet: fetched through the Teams proxy,
     /// so the row knows their size and is measured again once they are in.
     pub fn request_public_card_images(
         &mut self,
@@ -975,7 +974,7 @@ impl AppState {
                             log::warn!("image from {host} not loaded: {failure}");
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
-                                // A failed public picture now loads in the view in another box: measure again.
+                                // Redraw the failed-image placeholder.
                                 cx.emit(AppEvent::Images(vec![image.url.clone()]));
                                 state.changed(cx);
                             })

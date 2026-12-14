@@ -612,7 +612,10 @@ impl ConversationView {
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<SaveEvent>();
         if demo {
             let outcome = std::fs::write(&target, demo_recap::DEMO_FILE_BYTES)
-                .map(|_| target)
+                .map(|_| {
+                    downloads::mark_download(&target, None);
+                    target
+                })
                 .map_err(|error| short_error(&error));
             self.recap
                 .downloads
@@ -700,6 +703,7 @@ async fn save_download(
             }
         }
     }
+    downloads::mark_download(&target, Some(&occurrence.recording_url));
     Ok(target)
 }
 

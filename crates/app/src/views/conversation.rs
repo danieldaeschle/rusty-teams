@@ -507,7 +507,8 @@ async fn save_file(
         DownloadSource::Library(file) => engine.download_library_file(file, write, progress).await,
     }
     .map_err(|error| short_error(&error))?;
-    part.finish().map_err(|error| short_error(&error))
+    part.finish_from(Some(&card.open_url))
+        .map_err(|error| short_error(&error))
 }
 
 impl ConversationView {
