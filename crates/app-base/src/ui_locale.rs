@@ -180,6 +180,13 @@ fn parse(text: &str) -> LocalePreference {
     LocalePreference::default()
 }
 
+/// The language `tr` reads text in: the test thread's own language under a locale lock.
+pub fn active_language() -> String {
+    THREAD_LOCALE
+        .with(|cell| cell.borrow().clone())
+        .unwrap_or_else(|| rust_i18n::locale().to_string())
+}
+
 pub fn tr(key: &str) -> String {
     let thread_locale = THREAD_LOCALE.with(|cell| cell.borrow().clone());
     match thread_locale {
