@@ -31,8 +31,9 @@ impl Store {
                           AND (call_event_json IS NULL OR NOT json_valid(call_event_json)
                                OR COALESCE(json_extract(call_event_json, '$.roster.change'), 'Added') = 'Added')
                     ), excluded.last_message_at) ELSE excluded.last_message_at END,
-                    last_read_at = COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at),
-                    unread = CASE WHEN ?12 THEN chats.unread ELSE excluded.unread AND (
+                    last_read_at = CASE WHEN ?18 THEN excluded.last_read_at
+                        ELSE COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) END,
+                    unread = CASE WHEN ?12 THEN chats.unread WHEN ?18 THEN excluded.unread ELSE excluded.unread AND (
                         excluded.last_message_at IS NULL
                         OR COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at) IS NULL
                         OR excluded.last_message_at > COALESCE(MAX(chats.last_read_at, excluded.last_read_at), chats.last_read_at, excluded.last_read_at)
@@ -68,6 +69,7 @@ impl Store {
                     chat.without_last_message,
                     chat.picture_url,
                     chat.picture_known,
+                    chat.read_from_server,
                 ])?;
                 clear_members.execute([&chat.id])?;
                 for (position, member) in chat.members.iter().enumerate() {
@@ -239,6 +241,7 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         preview_at: optional_from_millis(row.get(12)?),
         picture_url: row.get(13)?,
         picture_known: false,
+        read_from_server: false,
         last_event_system: false,
         keeps_stored_preview: false,
         without_last_message: false,

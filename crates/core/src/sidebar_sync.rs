@@ -390,7 +390,15 @@ impl<R: Remote> SyncEngine<R> {
             )
         })?;
         self.name_departed_partners(&page.items, &mut records, my_user_id);
+        self.keep_confirmed_reads(&mut records);
         Ok((records, hidden))
+    }
+
+    pub(crate) fn keep_confirmed_reads(&self, records: &mut [ChatRecord]) {
+        self.confirmed_reads
+            .lock()
+            .unwrap()
+            .apply(records, std::time::Instant::now());
     }
 
     fn any_chat_changed(&self, records: &[ChatRecord]) -> Result<bool> {

@@ -106,6 +106,7 @@ impl<R: Remote> SyncEngine<R> {
             std::slice::from_mut(&mut record),
             my_user_id,
         );
+        self.keep_confirmed_reads(std::slice::from_mut(&mut record));
         record
     }
 
