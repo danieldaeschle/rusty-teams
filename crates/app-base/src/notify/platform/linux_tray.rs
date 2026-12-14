@@ -1,5 +1,5 @@
 //! Tray icon on Linux through the StatusNotifierItem D-Bus protocol (KDE Plasma
-//! natively; GNOME with the AppIndicator extension).
+//! natively; GNOME with the AppIndicator extension; other hosts such as Quickshell bars).
 
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -214,7 +214,9 @@ impl Tray {
             dotted,
             symbolic: is_default_icon(icon_png) && install_symbolic_icons(),
         };
-        let handle = match item.spawn() {
+        // Flatpak's bus proxy does not let the app own `org.kde.StatusNotifierItem-*`, so there the
+        // item registers with the host by its unique bus name instead.
+        let handle = match item.disable_dbus_name(in_flatpak()).spawn() {
             Ok(handle) => handle,
             Err(error) => {
                 log::warn!("no tray icon: {error}");
@@ -274,9 +276,13 @@ fn is_default_icon(icon_png: &[u8]) -> bool {
     icon_png == crate::appearance::AppIcon::default().png()
 }
 
+fn in_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some()
+}
+
 fn install_symbolic_icons() -> bool {
     // The tray host cannot read the sandbox's data folder: it would get a name it cannot load.
-    if std::env::var_os("FLATPAK_ID").is_some() {
+    if in_flatpak() {
         return false;
     }
     let Some(layout) = Layout::current() else {
