@@ -40,7 +40,7 @@ pub fn spawn_video_pump(
         let mut gates: HashMap<VideoKey, FrameGate> = HashMap::new();
         while let Some(frame) = stream.next().await {
             counters.received.fetch_add(1, Ordering::Relaxed);
-            let Some(key) = router.key_for(&mid) else {
+            let Some((key, generation)) = router.route_for(&mid) else {
                 continue;
             };
             let gate = gates
@@ -52,8 +52,10 @@ pub fn spawn_video_pump(
             let Some(picture) = picture_from_frame(frame, key.max_width()) else {
                 continue;
             };
-            counters.published.fetch_add(1, Ordering::Relaxed);
-            hub.publish(key, picture);
+            // A frame fetched before the route changed must not land after the switch.
+            if hub.publish_if(key, picture, || router.is_current(&mid, generation)) {
+                counters.published.fetch_add(1, Ordering::Relaxed);
+            }
         }
     })
 }
@@ -469,7 +471,8 @@ mod tests {
         roster.apply(&json!({"sequenceNumber": 1, "participants": {"chris": presenting(12)}}));
         video.reselect(&roster);
         requests.try_recv().unwrap();
-        assert_eq!(router.key_for("11"), Some(VideoKey::Screen));
+        let (key, fetched_generation) = router.route_for("11").unwrap();
+        assert_eq!(key, VideoKey::Screen);
 
         roster.apply(&json!({"sequenceNumber": 2, "participants": {
             "chris": serde_json::Value::Null,
@@ -479,8 +482,26 @@ mod tests {
 
         assert_eq!(change.screen_sharer, Some(Some("dana".into())));
         assert_eq!(router.key_for("11"), None);
+        assert!(!router.is_current("11", fetched_generation));
         let queued = requests.try_recv().unwrap();
         assert_eq!(queued.request.source, Some(22));
         assert_eq!(queued.route_after, Some(VideoKey::Screen));
+    }
+
+    #[test]
+    fn a_frame_fetched_before_a_reroute_is_not_published_after_it() {
+        let (notify, _updates) = mpsc::unbounded_channel();
+        let hub = VideoHub::new(notify);
+        let router = VideoRouter::default();
+        router.set("11", Some(VideoKey::Screen));
+        let (key, generation) = router.route_for("11").unwrap();
+
+        router.set("11", None);
+        hub.forget(&key);
+        router.set("11", Some(VideoKey::Screen));
+        let picture = crate::video_frame::VideoPicture::solid(2, 2, 0, 0, 0);
+
+        assert!(!hub.publish_if(key, picture, || router.is_current("11", generation)));
+        assert!(hub.drain().is_empty());
     }
 }
