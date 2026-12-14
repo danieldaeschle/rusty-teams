@@ -12,10 +12,10 @@ const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, la
      last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url";
 
 /// A listing older than the stored line: its line time is older, or it has a line it cannot read
-/// (no line time, not a kept line) and its last message is older than a stored line or deletion.
+/// (no line time, not a kept line) and its last message is older than a known line (a line, a
+/// deletion, or known empty).
 const OLDER_LISTING: &str = "(excluded.preview_at < chats.preview_at
-    OR (excluded.preview_at IS NULL AND NOT ?13 AND excluded.last_message_at < chats.preview_at
-        AND (chats.last_message_preview IS NOT NULL OR chats.last_message_deleted)))";
+    OR (excluded.preview_at IS NULL AND NOT ?13 AND excluded.last_message_at < chats.preview_at))";
 /// The stored line stays when the listing is older, when a listed line it cannot read is the same
 /// message the stored line or deletion already came from, or when a line is known (also known
 /// empty) and the listing names no newer last message than the stored one.

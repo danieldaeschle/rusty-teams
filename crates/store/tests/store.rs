@@ -1189,6 +1189,29 @@ fn a_lagging_listing_keeps_the_chat_unread_for_the_kept_line() {
 }
 
 #[test]
+fn a_lagging_unreadable_listing_keeps_the_time_and_unread_of_a_known_empty_line() {
+    let store = Store::open_in_memory().unwrap();
+    let mut empty = chat("a", "A", Some(at(9)));
+    empty.preview_at = Some(at(9));
+    empty.last_read_at = Some(at(7));
+    empty.unread = true;
+    store.upsert_chats(&[empty]).unwrap();
+    // A delayed listing names an older message it cannot read: no line time, not a kept line.
+    let mut lagging = chat("a", "A", Some(at(6)));
+    lagging.last_read_at = Some(at(7));
+    lagging.unread = false;
+    store.upsert_chats(&[lagging]).unwrap();
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.preview_at, Some(at(9)));
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.last_message_at, Some(at(9)));
+    assert!(
+        record.unread,
+        "the known-empty line at 9 is after the last read at 7"
+    );
+}
+
+#[test]
 fn a_deleted_last_message_is_not_replaced_by_an_older_line() {
     let store = Store::open_in_memory().unwrap();
     let mut deleted = chat("a", "A", Some(at(9)));
