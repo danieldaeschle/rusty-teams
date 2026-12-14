@@ -566,6 +566,19 @@ mod tests {
         assert!(!already_staged_with_verifier(&paths, "v0.2.0", verify));
     }
 
+    #[gpui_kit::test]
+    async fn a_keyless_build_refuses_to_download(cx: &mut gpui_kit::TestAppContext) {
+        assert!(!release_signature::required());
+        let update = AvailableUpdate {
+            tag: "v0.2.0".to_owned(),
+            asset: release("v0.2.0", false).assets.remove(0),
+            signature_url: None,
+        };
+        let client = cx.update(|cx| cx.http_client());
+        let error = download_verified(&client, &update, None).await.unwrap_err();
+        assert!(error.contains("no release verification key"));
+    }
+
     #[test]
     fn staging_writes_the_exe_before_the_version() {
         let directory = tempfile::tempdir().unwrap();
@@ -582,8 +595,11 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o111, 0o111);
         }
-        // An unsigned staged binary is never ready, including in a build without keys.
-        assert!(!already_staged(&paths, "v0.2.0"));
+        assert!(!release_signature::required());
+        assert!(already_staged(&paths, "v0.2.0"));
+        assert!(!already_staged_with_verifier(&paths, "v0.2.0", |file| {
+            release_signature::verify_file_with_keys(file, &[[1; 32]])
+        }));
         assert!(!already_staged(&paths, "v0.3.0"));
         assert!(!partial_path(&paths.update_exe).exists());
     }

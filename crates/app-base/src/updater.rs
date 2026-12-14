@@ -185,7 +185,7 @@ pub fn updates_disabled() -> bool {
 }
 
 pub fn check(paths: &UpdatePaths) -> bool {
-    if updates_disabled() || !crate::release_signature::required() {
+    if updates_disabled() {
         return false;
     }
     let published = std::fs::read_to_string(&paths.version_file).ok();
@@ -193,7 +193,7 @@ pub fn check(paths: &UpdatePaths) -> bool {
         running_version(),
         published.as_deref(),
         paths.update_exe.exists(),
-    )
+    ) && crate::release_signature::verify_file(&paths.update_exe).is_ok()
 }
 
 pub fn current_paths() -> Option<UpdatePaths> {
@@ -397,6 +397,27 @@ mod tests {
         fs::write(&paths.update_exe, "new").unwrap();
         fs::write(&paths.version_file, "b-2").unwrap();
         paths
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_keyless_build_installs_a_locally_staged_executable() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        assert!(!crate::release_signature::required());
+        let directory = tempfile::tempdir().unwrap();
+        let paths = install(directory.path());
+        fs::write(&paths.update_exe, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&paths.update_exe, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(check(&paths));
+        install_and_relaunch(&paths).unwrap();
+        assert_eq!(
+            fs::read_to_string(&paths.exe).unwrap(),
+            "#!/bin/sh\nexit 0\n"
+        );
+        assert_eq!(fs::read_to_string(&paths.old_exe).unwrap(), "old");
+        assert!(!paths.update_exe.exists());
+        assert!(!paths.version_file.exists());
     }
 
     #[test]

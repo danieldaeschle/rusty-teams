@@ -77,9 +77,9 @@ mod windows_impl {
 
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Diagnostics::Debug::{
-        EXCEPTION_POINTERS, MINIDUMP_EXCEPTION_INFORMATION, MINIDUMP_TYPE, MiniDumpNormal,
-        MiniDumpWithThreadInfo, MiniDumpWithUnloadedModules, MiniDumpWriteDump,
-        SetUnhandledExceptionFilter,
+        EXCEPTION_POINTERS, MINIDUMP_EXCEPTION_INFORMATION, MINIDUMP_TYPE,
+        MiniDumpWithIndirectlyReferencedMemory, MiniDumpWithThreadInfo,
+        MiniDumpWithUnloadedModules, MiniDumpWriteDump, SetUnhandledExceptionFilter,
     };
     use windows::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
@@ -211,7 +211,9 @@ mod windows_impl {
             .as_mut()
             .map(|information| information as *const MINIDUMP_EXCEPTION_INFORMATION);
         let dump_type = MINIDUMP_TYPE(
-            MiniDumpWithThreadInfo.0 | MiniDumpWithUnloadedModules.0 | MiniDumpNormal.0,
+            MiniDumpWithThreadInfo.0
+                | MiniDumpWithUnloadedModules.0
+                | MiniDumpWithIndirectlyReferencedMemory.0,
         );
         let written = unsafe {
             MiniDumpWriteDump(

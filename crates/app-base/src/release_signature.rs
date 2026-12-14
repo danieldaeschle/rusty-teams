@@ -71,12 +71,13 @@ fn verify_with(key: &[u8], bytes: &[u8], signature: &str) -> Result<(), String> 
         .map_err(|_| "update signature does not match".to_owned())
 }
 
-/// Checks a staged update against its signature. Builds without a key cannot install updates.
+/// Checks a staged update when keys are configured. Keyless development builds trust
+/// local staging: anyone who can write the update folder can also replace the executable.
 pub fn verify_file(file: &Path) -> Result<(), String> {
-    let keys = PUBLIC_KEYS.get().ok_or_else(|| {
-        "this build has no release verification key; use the release page".to_owned()
-    })?;
-    verify_file_with_keys(file, keys)
+    match PUBLIC_KEYS.get() {
+        Some(keys) => verify_file_with_keys(file, keys),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn verify_file_with_keys(
@@ -102,18 +103,17 @@ mod tests {
     }
 
     #[test]
-    fn a_build_without_keys_refuses_downloaded_and_staged_bytes() {
+    fn a_build_without_keys_refuses_downloads_but_accepts_local_staging() {
         assert!(!required());
         assert!(verify(b"MZ release", "").is_err());
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("teams");
         std::fs::write(&file, b"MZ release").unwrap();
         std::fs::write(signature_path(&file), "").unwrap();
-        assert!(verify_file(&file).is_err());
-        let paths = crate::updater::UpdatePaths::beside(&file);
-        assert!(crate::updater::install_and_relaunch(&paths).is_err());
-        assert_eq!(std::fs::read(&file).unwrap(), b"MZ release");
-        assert!(!paths.old_exe.exists());
+        assert!(verify_file(&file).is_ok());
+        assert!(verify_file_with_keys(&file, &[[1; 32]]).is_err());
+        std::fs::remove_file(signature_path(&file)).unwrap();
+        assert!(verify_file_with_keys(&file, &[[1; 32]]).is_err());
         assert!(!crate::updater::self_update_allowed());
     }
 
