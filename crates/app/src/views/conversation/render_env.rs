@@ -11,6 +11,7 @@ use super::{ConversationView, HoverSlot, PENDING_KEY_PREFIX};
 use crate::agent_api::agent_label;
 use crate::agents::AgentRun;
 use crate::app_state::AppState;
+use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -82,6 +83,7 @@ impl RenderEnv {
             )
             .chain(message.files.iter().filter_map(FileCard::preview))
             .chain(message.banner.as_ref().and_then(AnnouncementBanner::image))
+            .chain(account_card_images(&message.adaptive_cards))
             .chain(
                 message
                     .reactions
@@ -102,6 +104,20 @@ impl RenderEnv {
             let app = self.app.clone();
             cx.defer(move |cx| {
                 app.update(cx, |state, cx| state.request_images(missing_images, cx));
+            });
+        }
+        let app = self.app.read(cx);
+        let public_missing = app.loads_public_images()
+            && public_card_images(&message.adaptive_cards).any(|image| {
+                app.directory.image(&image.url).is_none()
+                    && !app.directory.images_requested.contains(&image.url)
+                    && !app.directory.image_failed(&image.url)
+            });
+        if public_missing {
+            let app = self.app.clone();
+            let cards = message.adaptive_cards.clone();
+            cx.defer(move |cx| {
+                app.update(cx, |state, cx| state.request_public_card_images(&cards, cx));
             });
         }
     }

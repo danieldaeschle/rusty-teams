@@ -108,6 +108,7 @@ struct Link<T: CardTransport> {
     down_since: Option<Instant>,
     last_report: Option<Instant>,
     retry: RetryState,
+    endpoint_logged: bool,
 }
 
 impl<T: CardTransport> Link<T> {
@@ -126,6 +127,7 @@ impl<T: CardTransport> Link<T> {
             down_since: None,
             last_report: None,
             retry: RetryState::default(),
+            endpoint_logged: false,
         }
     }
 
@@ -210,6 +212,14 @@ impl<T: CardTransport> Link<T> {
     }
 
     async fn register(&mut self, endpoint_id: &str, reporting: ActivityReporting, now: Instant) {
+        if !self.endpoint_logged {
+            self.endpoint_logged = true;
+            let endpoint = self.service.endpoint().await;
+            crate::diagnostics::record(format!(
+                "presence: service {} with a token for {}",
+                endpoint.base, endpoint.resource
+            ));
+        }
         match self.service.register_endpoint(endpoint_id, reporting).await {
             Ok(()) => {
                 self.registered = true;

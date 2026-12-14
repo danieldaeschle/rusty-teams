@@ -328,7 +328,7 @@ impl Render for Composer {
                         .rounded(px(8.))
                         .with_size(px(COMPOSER_ICON_SIZE / BUTTON_ICON_SCALE))
                         .size(px(COMPOSER_BUTTON_SIZE))
-                        .tooltip("Emoji, GIFs und Sticker")
+                        .tooltip(tr("composer.emoji_gifs_stickers"))
                         .icon(symbol("mood", COMPOSER_ICON_SIZE, theme::text_muted())),
                 )
                 .on_open_change(move |open, window, cx| {

@@ -27,6 +27,7 @@ mod main_window;
 mod mermaid;
 pub mod notify;
 mod quit;
+mod reopen_view;
 mod settings;
 mod sign_out;
 mod video_player;

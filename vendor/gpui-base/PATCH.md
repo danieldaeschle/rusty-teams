@@ -39,6 +39,7 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 | `src/input/base/state.rs`, `src/input/base/element.rs` | `set_line_labels(Vec<(offset, SharedString)>, color)`; `paint_line_labels()` paints each label right-aligned before its offset, on the row that shows it | code line numbers in the line indent, without characters in the text |
 | `src/tooltip.rs` | `TooltipRequest::while_alive(Weak<()>)`; the overlay drops content whose trigger token is gone, checked on render and on the next frame | the trigger's element state is dropped only after a frame without it, so the check runs one frame later |
 | `src/root.rs` | `Root::content_sized()` / `is_content_sized()` | marks a window opened at its content's size (toasts, call cards), so a plugin's client-side frame grows the window instead of cutting the content |
+| `src/scrollbar.rs` | a press on the bar also needs the bar's hitbox hovered, not only its bounds | a popover drawn over a scrollbar (the profile card) occludes it; without the check a press to select card text jumped or dragged the list behind |
 
 ## Limits
 

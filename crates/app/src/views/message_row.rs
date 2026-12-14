@@ -7,7 +7,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use super::adaptive_card::cards_view;
-use super::attachments::{FileActions, ImageActions, attachments_view, message_body};
+use super::attachments::{
+    FileActions, ImageActions, attachments_view, message_body, table_image_width,
+};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
@@ -27,7 +29,7 @@ use crate::card_state::BotIdentity;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
-use crate::render::Block;
+use crate::render::{Block, table_preferred_width};
 use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Skeleton, bubble_corners,
 };
@@ -76,6 +78,8 @@ const COMPACT_SERIES_GAP: f32 = 1.;
 const COMPACT_BUBBLE_PADDING_Y: f32 = 4.;
 pub(super) const BODY_SIZE: f32 = 13.5;
 const MAX_WIDTH_RATIO: f32 = 0.7;
+/// A message with a table may take nearly the whole row before the table wraps, as in Teams.
+const TABLE_WIDTH_RATIO: f32 = 0.9;
 const NARROW_BUBBLE_WIDTH: f32 = 300.;
 const BUBBLE_PADDING_Y: f32 = 8.;
 const META_BOTTOM_INSET: f32 = 4.;
@@ -318,13 +322,50 @@ pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> D
     }
 }
 
-fn bubble_max_width(timeline: &TimelineBounds, reserved: f32, compact: bool) -> Length {
+fn bubble_max_width(
+    row: &MessageRow,
+    timeline: &TimelineBounds,
+    reserved: f32,
+    compact: bool,
+    directory: &Directory,
+    cx: &App,
+) -> Length {
+    let image_width = |url: &str| {
+        table_image_width(
+            url,
+            &row.images,
+            &row.local_images,
+            &row.sent_previews,
+            directory,
+        )
+    };
+    let table_width = row
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Table { header, rows } => {
+                Some(table_preferred_width(*header, rows, cx, &image_width))
+            }
+            _ => None,
+        })
+        .reduce(f32::max);
     let Some(bounds) = timeline.get() else {
-        return relative(MAX_WIDTH_RATIO).into();
+        let ratio = if table_width.is_some() {
+            TABLE_WIDTH_RATIO
+        } else {
+            MAX_WIDTH_RATIO
+        };
+        return relative(ratio).into();
     };
     let runway = runway_width(f32::from(bounds.size.width), compact);
     let row_width = (runway - 2. * ROW_PADDING - reserved).max(0.);
-    px((row_width * MAX_WIDTH_RATIO).max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
+    let mut width = row_width * MAX_WIDTH_RATIO;
+    if let Some(table_width) = table_width {
+        // A table may widen its bubble up to 90% of the row, as far as its columns need.
+        let wanted = table_width + 2. * BUBBLE_PADDING_X + 2.;
+        width = width.max(wanted.min(row_width * TABLE_WIDTH_RATIO));
+    }
+    px(width.max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -833,9 +874,12 @@ fn others_row(
         .flex_1()
         .min_w_0()
         .max_w(bubble_max_width(
+            row,
             &extras.timeline,
             AVATAR_SIZE + AVATAR_GAP,
             extras.compact,
+            directory,
+            cx,
         ))
         .items_start();
     if first {
@@ -913,7 +957,14 @@ fn own_row(
         h_flex().w_full().justify_end().child(
             div()
                 .min_w_0()
-                .max_w(bubble_max_width(&extras.timeline, 0., extras.compact))
+                .max_w(bubble_max_width(
+                    row,
+                    &extras.timeline,
+                    0.,
+                    extras.compact,
+                    directory,
+                    cx,
+                ))
                 .child(bubble(row, index, true, directory, extras, cx)),
         ),
     );

@@ -308,6 +308,9 @@ pub struct ConversationView {
     sync_generation: u64,
     rebuild_generation: u64,
     window_active: bool,
+    /// The conversation opened without an engine, like the one reopened at start. Personal
+    /// accounts never get an engine, so there it stays set and nothing waits for it.
+    opened_offline: bool,
     pane: ChannelPane,
     recap: recap::RecapState,
     recap_search: Entity<InputState>,
@@ -932,6 +935,7 @@ impl ConversationView {
             sync_generation: 0,
             rebuild_generation: 0,
             window_active: window.is_window_active(),
+            opened_offline: false,
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
             recap_search,
@@ -1044,12 +1048,13 @@ impl ConversationView {
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
+                self.load_after_connect(cx);
                 if let Some(current) = self.current.as_mut()
                     && current.sync.failed
                 {
                     current.fetched = false;
                 }
-                self.start_fetch(cx)
+                self.start_fetch(cx);
             }
             AppEvent::Directory => {
                 self.refresh_reactor_names(cx);

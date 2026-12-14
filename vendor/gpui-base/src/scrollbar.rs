@@ -1709,12 +1709,18 @@ impl Element for Scrollbar {
                     });
 
                     if is_visible {
+                        let bar_hitbox = state.bar_hitbox.clone();
                         window.on_mouse_event({
                             let state = scrollbar_state.clone();
                             let scroll_handle = self.scroll_handle.clone();
 
-                            move |event: &MouseDownEvent, phase, _, cx| {
-                                if phase.bubble() && bounds.contains(&event.position) {
+                            move |event: &MouseDownEvent, phase, window, cx| {
+                                // The hitbox test leaves a press on an overlay above the bar
+                                // (a popover card) to that overlay.
+                                if phase.bubble()
+                                    && bounds.contains(&event.position)
+                                    && bar_hitbox.is_hovered(window)
+                                {
                                     cx.stop_propagation();
 
                                     if thumb_bounds.contains(&event.position) {
