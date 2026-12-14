@@ -54,6 +54,89 @@ pub fn reload_overrides() -> Result<Option<PathBuf>, String> {
     Ok(Some(path))
 }
 
+fn format_palette_section(header: &str, p: &Palette) -> String {
+    format!(
+        "[{header}]\n\
+         # background = \"#{:06X}\"\n\
+         # surface = \"#{:06X}\"\n\
+         # surface_raised = \"#{:06X}\"\n\
+         # row_hover = \"#{:06X}\"\n\
+         # popup = \"#{:06X}\"\n\
+         # popup_hover = \"#{:06X}\"\n\
+         # reply_surface = \"#{:06X}\"\n\
+         # border = \"#{:06X}\"\n\
+         # border_strong = \"#{:06X}\"\n\
+         # foreground = \"#{:06X}\"\n\
+         # text_strong = \"#{:06X}\"\n\
+         # text_soft = \"#{:06X}\"\n\
+         # text_muted = \"#{:06X}\"\n\
+         # text_faint = \"#{:06X}\"\n\
+         # accent = \"#{:06X}\"\n\
+         # accent_text = \"#{:06X}\"\n\
+         # accent_soft = \"#{:06X}\"\n\
+         # accent_strong = \"#{:06X}\"\n\
+         # on_accent = \"#{:06X}\"\n\
+         # bubble_own = \"#{:06X}\"\n\
+         # bubble_other = \"#{:06X}\"\n\
+         # green = \"#{:06X}\"\n\
+         # red = \"#{:06X}\"\n\
+         # amber = \"#{:06X}\"\n",
+        p.background,
+        p.surface,
+        p.surface_raised,
+        p.row_hover,
+        p.popup,
+        p.popup_hover,
+        p.reply_surface,
+        p.border,
+        p.border_strong,
+        p.foreground,
+        p.text_strong,
+        p.text_soft,
+        p.text_muted,
+        p.text_faint,
+        p.accent,
+        p.accent_text,
+        p.accent_soft,
+        p.accent_strong,
+        p.on_accent,
+        p.bubble_own,
+        p.bubble_other,
+        p.green,
+        p.red,
+        p.amber,
+    )
+}
+
+pub fn sample_config() -> String {
+    let scheme = schemes::default_scheme();
+    format!(
+        "# Rusty Teams theme overrides\n\
+         # Uncomment any key to override the active color scheme.\n\
+         # Hex formats accepted: \"#RRGGBB\", #RRGGBB, 0xRRGGBB\n\
+         # After editing, click Reload in Settings -> Appearance -> Custom theme file.\n\n\
+         {}\n\
+         {}",
+        format_palette_section("dark", scheme.palette(Shade::Dark)),
+        format_palette_section("light", scheme.palette(Shade::Light)),
+    )
+}
+
+pub fn write_sample_config() -> Result<PathBuf, String> {
+    let path = config_path().ok_or_else(|| "could not determine config directory".to_owned())?;
+    if path.exists() {
+        return Err(format!(
+            "{} already exists; remove or move it first to regenerate",
+            path.display()
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    }
+    fs::write(&path, sample_config()).map_err(|err| format!("{}: {err}", path.display()))?;
+    Ok(path)
+}
+
 pub fn active_palette() -> Palette {
     let base = *schemes::active_palette();
     let guard = store().read().expect("theme overrides lock");

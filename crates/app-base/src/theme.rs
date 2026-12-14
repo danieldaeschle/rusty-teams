@@ -7,7 +7,9 @@ use gpui_kit::*;
 mod overrides;
 mod schemes;
 
-pub use overrides::{active_palette as palette, config_path, reload_overrides};
+pub use overrides::{
+    active_palette as palette, config_path, reload_overrides, sample_config, write_sample_config,
+};
 pub use schemes::{
     ColorScheme, HIGH_CONTRAST, Palette, SCHEMES, Shade, active_scheme as scheme,
     active_shade as shade, default_scheme, palettes, scheme_by_id, set_active_scheme,
