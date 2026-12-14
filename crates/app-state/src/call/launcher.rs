@@ -311,6 +311,30 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    /// Reads the meeting again right before the PATCH, so the join block and the attendee roles in
+    /// it are the server's current ones, not what the form opened with.
+    pub async fn update_meeting(
+        &self,
+        event_id: &str,
+        lookup_uid: Option<&str>,
+        original: MeetingDraft,
+        edited: MeetingDraft,
+    ) -> Result<(), String> {
+        let original = self.resolve_new_event(original).await?;
+        let edited = self.resolve_new_event(edited).await?;
+        let current = self.calendar_event_details(event_id, lookup_uid).await?;
+        let patch = chatsvc::event_update_body(&original, &edited, &current);
+        let session = self
+            .ready_engine()
+            .await
+            .ok_or_else(|| not_ready())?
+            .session();
+        chatsvc::Calendar::new(&session)
+            .update_event(event_id, lookup_uid, patch)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn delete_calendar_event(
         &self,
         event_id: &str,

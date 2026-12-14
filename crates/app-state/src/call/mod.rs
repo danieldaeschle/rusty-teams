@@ -9,6 +9,7 @@ pub mod join;
 pub mod launcher;
 pub mod list;
 pub mod meeting_create;
+pub mod meeting_edit;
 pub mod outlook_reminders;
 pub mod overlay_layout;
 pub mod people_actions;
@@ -50,6 +51,7 @@ pub use history::CallRow;
 pub use launcher::CallLauncher;
 pub use list::{CALL_ROW_HEIGHT, CallsList, EMPTY_HEIGHT, HistoryFilter, ListEntry};
 pub use media::CallMedia;
+pub use meeting_edit::{MeetingEdit, can_edit, edit_for};
 pub use mic::load_mic;
 pub use model::ConsultCall;
 pub use model::{
