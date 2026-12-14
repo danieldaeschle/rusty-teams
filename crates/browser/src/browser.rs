@@ -532,6 +532,19 @@ impl Browser {
         ready
     }
 
+    /// True when the window shows a signed-in Teams Free tab and no work Teams tab: the
+    /// bootstrap sign-in ended on a personal Microsoft account (ADR 0031). The caller follows
+    /// it into the personal context instead of waiting for a Teams tab that will never appear.
+    pub async fn personal_sign_in_only(&self) -> bool {
+        let Ok(tabs) = self.tabs().await else {
+            return false;
+        };
+        let Some(tab) = targets::personal_only_tab(&tabs) else {
+            return false;
+        };
+        self.personal_sign_in_ready(tab).await
+    }
+
     /// True when the Teams page holds a fresh access token of `realm` that the refused guest call
     /// can use, or one cached at or after `since_ms`. Any other fresh token of that tenant does
     /// not count: MFA often leaves those in the cache.

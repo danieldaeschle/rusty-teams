@@ -357,7 +357,7 @@ impl HideAfterLogin {
 }
 
 /// Moves a managed visible Chrome window back to headless once Teams sign-in completes, matching WebView2 on Windows.
-async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify>) {
+async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify>, personal: bool) {
     let mut tracker = HideAfterLogin::default();
     loop {
         tokio::time::sleep(HIDE_POLL).await;
@@ -372,6 +372,19 @@ async fn hide_after_login(browser: browser::Browser, headless_notify: Arc<Notify
                 *slot = None;
             }
             continue;
+        }
+        // A work sign-in that ended on Teams Free means a personal account: follow it into
+        // the personal context (ADR 0031) instead of waiting for a Teams tab forever.
+        if !personal
+            && guest_sign_in_tenant().is_none()
+            && browser.personal_sign_in_only().await
+            && let Some(sender) = UI_EVENTS.get()
+        {
+            log::info!("Teams Free sign-in in the work window: following the personal account");
+            app_base::account_context::adopt_personal("");
+            publish_sign_in(BrowserSignInState::Finishing);
+            let _ = sender.send(BackendEvent::SwitchToPersonal);
+            return;
         }
         let status = browser.status().await.ok();
         let guest = guest_sign_in_tenant();
@@ -524,6 +537,7 @@ pub fn start(store: Arc<store::Store>, context: TeamsContext) -> Arc<dyn session
         app_base::runtime::handle().spawn(hide_after_login(
             supervisor_browser.clone(),
             supervisor_notify.clone(),
+            personal,
         ));
         let mut watchdog = browser::Watchdog::spawn(
             supervisor_browser.clone(),

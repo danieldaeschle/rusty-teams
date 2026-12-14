@@ -227,6 +227,19 @@ pub(crate) fn app_tab(tabs: &[Tab], app: App) -> Option<&Tab> {
     tabs.iter().find(|tab| tab.app == Some(app))
 }
 
+/// The Teams Free tab when the window has no work Teams tab: the bootstrap sign-in ended on a
+/// personal Microsoft account (ADR 0031). A parked Teams tab does not count as a work session.
+pub(crate) fn personal_only_tab(tabs: &[Tab]) -> Option<&Tab> {
+    if tabs
+        .iter()
+        .any(|tab| tab.app == Some(App::Teams) && !tab.parked)
+    {
+        return None;
+    }
+    tabs.iter()
+        .find(|tab| tab.app == Some(App::Personal) && !tab.parked)
+}
+
 pub(crate) fn attached_target_ids(result: &serde_json::Value) -> HashSet<String> {
     result["targetInfos"]
         .as_array()
@@ -344,6 +357,27 @@ mod tests {
         let parked = tab_from_url("Q".into(), "https://teams.live.com/robots.txt");
         assert_eq!(parked.app, Some(App::Personal));
         assert!(parked.parked);
+    }
+
+    #[test]
+    fn personal_only_tab_needs_a_usable_personal_tab_and_no_work_teams_tab() {
+        let personal = tab_from_url("P".into(), "https://teams.live.com/v2/");
+        assert_eq!(
+            personal_only_tab(std::slice::from_ref(&personal)).map(|tab| tab.id.as_str()),
+            Some("P")
+        );
+        let teams = tab_from_url("T".into(), "https://teams.cloud.microsoft/");
+        assert_eq!(personal_only_tab(&[teams, personal.clone()]), None);
+        let parked_teams = tab_from_url("R".into(), "https://teams.microsoft.com/robots.txt");
+        assert_eq!(
+            personal_only_tab(&[parked_teams, personal.clone()]).map(|tab| tab.id.as_str()),
+            Some("P")
+        );
+        let parked_personal = tab_from_url("Q".into(), "https://teams.live.com/robots.txt");
+        assert_eq!(personal_only_tab(&[parked_personal]), None);
+        let login = tab_from_url("L".into(), "https://login.live.com/");
+        assert_eq!(personal_only_tab(&[login]), None);
+        assert_eq!(personal_only_tab(&[]), None);
     }
 
     #[test]
