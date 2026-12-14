@@ -44,7 +44,9 @@ fn command_for(invocation: &Invocation) -> Command {
     let program = crate::catalog::resolve_program(&invocation.program)
         .unwrap_or_else(|| PathBuf::from(&invocation.program));
     let mut command = Command::new(program);
-    command.args(&invocation.args);
+    command
+        .args(&invocation.args)
+        .envs(invocation.env.iter().map(|(key, value)| (key, value)));
     if let Some(cwd) = &invocation.cwd {
         if [crate::ANSWER_WORKING_DIR, crate::BUILD_WORKING_DIR]
             .iter()
@@ -90,6 +92,7 @@ fn taskkill_tree(process_id: u32) -> Invocation {
             .to_vec(),
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     }
 }
 

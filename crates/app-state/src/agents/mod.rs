@@ -201,6 +201,7 @@ fn open_run_session(run: &AgentRun, cx: &mut App) {
         .and_then(|invocation| {
             std::process::Command::new(&invocation.program)
                 .args(&invocation.args)
+                .envs(invocation.env.iter().map(|(key, value)| (key, value)))
                 .spawn()
                 .map(drop)
                 .map_err(|error| error.to_string())

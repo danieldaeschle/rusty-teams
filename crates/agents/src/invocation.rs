@@ -16,6 +16,8 @@ pub struct Invocation {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub stdin: Option<String>,
+    /// Overrides for this child only. Credentials must never go in `args`.
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,18 +194,28 @@ pub fn build_invocation(
         .map(|token| render(token, &values))
         .collect::<Result<Vec<_>, _>>()?;
     let mut cleanup = Vec::new();
+    let mut env = Vec::new();
     if let Some(endpoint) = mcp
         && let Some(directory) = mcp_config_directory
         && !profile.mcp_config_flag.is_empty()
     {
-        let path = write_mcp_config(directory, session_id, endpoint)?;
         tokens.push(profile.mcp_config_flag.clone());
-        tokens.push(mcp_config_argument(
-            &profile.mcp_config_flag,
-            &path,
-            &profile.environment,
-        ));
-        cleanup.push(path);
+        if profile.mcp_config_flag == "-c" {
+            // Codex has no --mcp-config. Replace the installed entry without hiding other servers.
+            let url = serde_json::to_string(&endpoint.url).expect("a string serializes");
+            tokens.push(format!(
+                "mcp_servers.teams={{url={url},bearer_token_env_var=\"RUSTY_TEAMS_MCP_TOKEN\"}}"
+            ));
+            env.push(("RUSTY_TEAMS_MCP_TOKEN".to_string(), endpoint.token.clone()));
+        } else {
+            let path = write_mcp_config(directory, session_id, endpoint)?;
+            tokens.push(mcp_config_argument(
+                &profile.mcp_config_flag,
+                &path,
+                &profile.environment,
+            ));
+            cleanup.push(path);
+        }
     }
     let stdin = (!uses_prompt_placeholder).then(|| prompt.to_string());
 
@@ -217,6 +229,7 @@ pub fn build_invocation(
                     args: tokens.collect(),
                     cwd: Some(PathBuf::from(working_dir)),
                     stdin,
+                    env,
                 },
                 stop: None,
                 cleanup,
@@ -231,12 +244,21 @@ pub fn build_invocation(
             );
             args.push(working_dir);
             args.extend(tokens);
+            if !env.is_empty() {
+                let mut wslenv = std::env::var("WSLENV").unwrap_or_default();
+                if !wslenv.is_empty() {
+                    wslenv.push(':');
+                }
+                wslenv.push_str("RUSTY_TEAMS_MCP_TOKEN/u");
+                env.push(("WSLENV".to_string(), wslenv));
+            }
             Ok(RunPlan {
                 run: Invocation {
                     program: WSL_PROGRAM.to_string(),
                     args,
                     cwd: None,
                     stdin,
+                    env,
                 },
                 stop: Some(app_stop_invocation(&profile.environment, session_id)),
                 cleanup,
@@ -253,6 +275,7 @@ fn app_stop_invocation(environment: &Environment, session_id: &str) -> Invocatio
         args,
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     }
 }
 
@@ -283,6 +306,7 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
                 .to_vec(),
             cwd: None,
             stdin: None,
+            env: Vec::new(),
         });
     }
     Some(Invocation {
@@ -298,6 +322,7 @@ pub fn kill_process_invocation(process_id: u32, session_id: &str) -> Option<Invo
         .to_vec(),
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     })
 }
 
@@ -379,6 +404,7 @@ pub fn open_session_invocation(
         args,
         cwd: None,
         stdin: None,
+        env: Vec::new(),
     })
 }
 
@@ -393,6 +419,7 @@ pub fn version_check_invocation(profile: &AgentProfile) -> Invocation {
             args: vec!["--version".to_string()],
             cwd: None,
             stdin: None,
+            env: Vec::new(),
         },
         Environment::Wsl { .. } => {
             let mut args = wsl_prefix(&profile.environment);
@@ -408,6 +435,7 @@ pub fn version_check_invocation(profile: &AgentProfile) -> Invocation {
                 args,
                 cwd: None,
                 stdin: None,
+                env: Vec::new(),
             }
         }
     }
@@ -562,6 +590,87 @@ mod tests {
             ) & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn codex_overrides_the_installed_server_url_and_credential_together() {
+        let directory = tempfile::tempdir().unwrap();
+        let endpoint = McpEndpoint {
+            url: "http://127.0.0.1:9/mcp?x=\"quoted\"".to_string(),
+            token: "tok\"\\\n".to_string(),
+        };
+        let plan = build_invocation(
+            &AgentProfile::codex_host(),
+            &AgentAction::default(),
+            "p",
+            "sid",
+            Some(&endpoint),
+            Some(directory.path()),
+        )
+        .unwrap();
+        let flag = plan.run.args.iter().position(|arg| arg == "-c").unwrap();
+        assert_eq!(
+            plan.run.args[flag + 1],
+            r#"mcp_servers.teams={url="http://127.0.0.1:9/mcp?x=\"quoted\"",bearer_token_env_var="RUSTY_TEAMS_MCP_TOKEN"}"#
+        );
+        assert!(
+            !plan
+                .run
+                .args
+                .iter()
+                .any(|arg| arg.contains(&endpoint.token))
+        );
+        assert_eq!(
+            plan.run.env,
+            vec![("RUSTY_TEAMS_MCP_TOKEN".to_string(), endpoint.token)]
+        );
+        assert!(plan.cleanup.is_empty());
+    }
+
+    #[test]
+    fn codex_credential_crosses_wsl_through_the_environment_not_the_command() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut profile = AgentProfile::codex_host();
+        profile.environment = Environment::Wsl { distro: None };
+        let endpoint = McpEndpoint {
+            token: "private-wsl-credential".into(),
+            ..endpoint()
+        };
+        let plan = build_invocation(
+            &profile,
+            &AgentAction::default(),
+            "p",
+            "sid",
+            Some(&endpoint),
+            Some(directory.path()),
+        )
+        .unwrap();
+        assert!(
+            !plan
+                .run
+                .args
+                .iter()
+                .any(|arg| arg.contains(&endpoint.token))
+        );
+        assert!(
+            plan.run
+                .env
+                .contains(&("RUSTY_TEAMS_MCP_TOKEN".into(), endpoint.token))
+        );
+        let (_, wslenv) = plan
+            .run
+            .env
+            .iter()
+            .find(|(key, _)| key == "WSLENV")
+            .unwrap();
+        assert!(
+            wslenv
+                .split(':')
+                .any(|entry| entry == "RUSTY_TEAMS_MCP_TOKEN/u")
+        );
+        if let Ok(inherited) = std::env::var("WSLENV") {
+            assert!(wslenv.starts_with(&inherited));
+        }
     }
 
     #[test]
