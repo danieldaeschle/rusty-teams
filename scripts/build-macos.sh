@@ -109,10 +109,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 # The same icon the Windows exe embeds (assets/icon/app.rc); iconutil compiles
-# whatever sizes the set has, all downscaled from the 1024px original.
+# whatever sizes the set has, all downscaled from the 1024px original with the
+# margin Apple's icon grid expects (the other platforms get it edge to edge).
 iconset="$(mktemp -d)/teams.iconset"
 mkdir -p "$iconset"
-png="$repoRoot/crates/app/assets/icon/teams-rust-1024.png"
+png="$repoRoot/crates/app/assets/icon/teams-rust-macos-1024.png"
 for size in 16 32 64 128 256 512 1024; do
   sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
 done
