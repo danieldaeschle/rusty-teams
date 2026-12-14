@@ -81,6 +81,7 @@ struct Arguments {
     composer_text: Option<String>,
     reply_to_last: bool,
     channels_tab: bool,
+    gen_theme_config: bool,
     autostart: bool,
     demo_sync: Option<Duration>,
     remote_command: Option<RemoteCommand>,
@@ -110,6 +111,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             }
             diagnostics::DEBUG_LOG_FLAG => {}
             "--read-only" => arguments.read_only = true,
+            "--gen-theme-config" => arguments.gen_theme_config = true,
             "--switcher" => {
                 arguments.switcher_query.get_or_insert_with(String::new);
             }
@@ -272,6 +274,18 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if arguments.gen_theme_config {
+        match app_base::theme::write_sample_config() {
+            Ok(path) => {
+                println!("Wrote sample theme config to {}", path.display());
+                return;
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
+    }
     if let Some(account) = &arguments.account
         && let Err(error) = store::account::select(account)
     {

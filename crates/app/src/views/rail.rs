@@ -250,6 +250,44 @@ fn badge(badge: RailBadge) -> Option<Div> {
     })
 }
 
+fn quit_button() -> AnyElement {
+    let label = tr("Quit");
+    let tooltip: SharedString = label.clone().into();
+    let color = theme::text_muted();
+    div()
+        .id("rail-quit")
+        .relative()
+        .w(px(RAIL_ITEM_WIDTH))
+        .h(px(ITEM_HEIGHT))
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .pt(px(2.))
+        .gap(px(4.))
+        .rounded(px(10.))
+        .cursor_pointer()
+        .hover(|button| button.bg(theme::row_hover()))
+        .child(icon(IconName::LogOut, ICON_SIZE, color))
+        .child(
+            div()
+                .max_w(px(RAIL_ITEM_WIDTH - 2. * LABEL_INSET))
+                .truncate()
+                .h(px(LABEL_HEIGHT))
+                .text_size(px(9.))
+                .line_height(px(LABEL_HEIGHT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(label),
+        )
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_click(|_, _, cx| {
+            crate::quit::request(crate::quit::QuitFrom::MainWindow, cx);
+        })
+        .into_any_element()
+}
+
 impl Render for RailView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.sidebar.read(cx).tab();
@@ -289,7 +327,10 @@ impl Render for RailView {
             .items_center()
             .gap(px(2.))
             .pt(px(0.))
+            .pb(px(8.))
             .children(items.iter().map(|item| self.item(item, item.tab == active)))
+            .child(div().flex_1())
+            .child(quit_button())
     }
 }
 

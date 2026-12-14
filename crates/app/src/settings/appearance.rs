@@ -1,11 +1,13 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::rows::{Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled};
+use super::rows::{
+    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled, toggle_row,
+};
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
-use crate::appearance::{AppIcon, ThemeChoice};
+use crate::appearance::{AppIcon, PostInputOutline, ThemeChoice};
 use crate::i18n::tr;
 use crate::theme::{self, Palette};
 use crate::views::title_bar::app_icon_image;
@@ -98,6 +100,20 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             })
         })
         .collect();
+    let outline_choices = PostInputOutline::ALL
+        .into_iter()
+        .map(|choice| {
+            let app = app.clone();
+            Choice::new(
+                choice.label(),
+                choice == current.post_input_outline,
+                move |cx| {
+                    let store = app.read(cx).store.clone();
+                    active_appearance::set_post_input_outline(choice, &store, cx);
+                },
+            )
+        })
+        .collect();
     v_flex()
         .w_full()
         .child(caption(&tr("settings.caption.language")))
@@ -125,6 +141,52 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 false,
                 theme_choices,
             ),
+        ))
+        .child(control_row(
+            "Input & unread highlight",
+            "Color for message inputs, post/reply outlines, and unread highlights",
+            select_with_width(
+                "settings-post-input-outline",
+                current.post_input_outline.label(),
+                THEME_SELECT_WIDTH,
+                false,
+                outline_choices,
+            ),
+        ))
+        .child({
+            let app = app.clone();
+            let auto_fold = current.auto_fold_read_posts;
+            toggle_row(
+                "settings-auto-fold-read-posts",
+                "Auto-fold read channel posts",
+                "Collapse read posts in Posts-mode channels to a single line",
+                theme::text_muted(),
+                auto_fold,
+            )
+            .on_click(move |_, _, cx| {
+                let store = app.read(cx).store.clone();
+                active_appearance::set_auto_fold_read_posts(!auto_fold, &store, cx);
+            })
+        })
+        .child(control_row(
+            "Custom theme file",
+            theme::config_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "~/.config/rustyteams/theme.toml".to_owned()),
+            h_flex()
+                .id("settings-reload-theme-file")
+                .h(px(30.))
+                .px(px(12.))
+                .items_center()
+                .rounded(px(6.))
+                .bg(theme::surface_raised())
+                .hover(|btn| btn.bg(theme::popup_hover()))
+                .cursor_pointer()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::text_strong())
+                .on_click(|_, _, cx| active_appearance::reload_theme_file(cx))
+                .child("Reload"),
         ))
         .child(choice_group(
             tr("settings.appearance.color_scheme"),

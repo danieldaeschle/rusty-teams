@@ -284,6 +284,7 @@ async fn run() {
     );
     let target = MeetingTarget {
         thread_id: thread_id.clone(),
+        message_id: None,
         tenant_id: tenant_id.expect("tenant id"),
         organizer_id,
         meeting_data: None,

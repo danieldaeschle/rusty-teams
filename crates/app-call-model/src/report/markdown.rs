@@ -92,6 +92,7 @@ pub fn render(report: &Report) -> String {
         report.app.arch,
         if report.app.demo { ", demo mode" } else { "" }
     );
+    let _ = writeln!(text, "| Runtime | {} |", report.app.runtime);
     write_problems(&mut text, report);
     write_stats(&mut text, report);
     write_features(&mut text, &report.features);

@@ -256,6 +256,7 @@ pub struct ConversationView {
     reply_composer: Option<Entity<Composer>>,
     reply_root: Option<String>,
     reply_drafts: HashMap<String, Outgoing>,
+    folded_posts: HashMap<String, bool>,
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
@@ -511,6 +512,24 @@ async fn save_file(
 }
 
 impl ConversationView {
+    pub(super) fn is_post_folded(&self, root_key: &str, default_folded: bool) -> bool {
+        self.folded_posts
+            .get(root_key)
+            .copied()
+            .unwrap_or(default_folded)
+    }
+
+    pub(super) fn toggle_post_fold(
+        &mut self,
+        root_key: String,
+        default_folded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.is_post_folded(&root_key, default_folded);
+        self.folded_posts.insert(root_key, !current);
+        cx.notify();
+    }
+
     fn file_actions(
         &self,
         message_key: &str,
@@ -883,6 +902,7 @@ impl ConversationView {
             reply_composer: None,
             reply_root: None,
             reply_drafts: HashMap::new(),
+            folded_posts: HashMap::new(),
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,

@@ -1,7 +1,9 @@
 use gpui_kit::*;
 use store::Store;
 
-use crate::appearance::{self, AppIcon, AppearanceSettings, SystemTheme, ThemeChoice};
+use crate::appearance::{
+    self, AppIcon, AppearanceSettings, PostInputOutline, SystemTheme, ThemeChoice,
+};
 use crate::theme::{self, ColorScheme};
 use crate::zoom;
 
@@ -28,8 +30,19 @@ pub fn install(store: &Store, cx: &mut App) {
     let system = system_theme(cx.window_appearance());
     theme::set_active_scheme(settings.color_scheme.id);
     theme::set_active_shade(settings.theme.shade(system));
+    if let Err(err) = theme::reload_overrides() {
+        log::warn!("failed to load theme overrides: {err}");
+    }
     zoom::set_factor(settings.zoom);
     cx.set_global(ActiveAppearance { settings, system });
+}
+
+pub fn reload_theme_file(cx: &mut App) {
+    if let Err(err) = theme::reload_overrides() {
+        log::warn!("failed to reload theme overrides: {err}");
+    }
+    theme::apply(cx);
+    cx.refresh_windows();
 }
 
 pub fn current(cx: &App) -> AppearanceSettings {
@@ -97,6 +110,41 @@ pub fn set_app_icon(icon: AppIcon, store: &Store, cx: &mut App) {
     };
     store_settings(settings, store, cx);
     cx.refresh_windows();
+}
+
+pub fn set_post_input_outline(outline: PostInputOutline, store: &Store, cx: &mut App) {
+    let settings = AppearanceSettings {
+        post_input_outline: outline,
+        ..current(cx)
+    };
+    store_settings(settings, store, cx);
+    cx.refresh_windows();
+}
+
+pub fn set_auto_fold_read_posts(enabled: bool, store: &Store, cx: &mut App) {
+    let settings = AppearanceSettings {
+        auto_fold_read_posts: enabled,
+        ..current(cx)
+    };
+    store_settings(settings, store, cx);
+    cx.refresh_windows();
+}
+
+pub fn highlight_color(cx: &App) -> Option<Hsla> {
+    let outline = current(cx).post_input_outline;
+    if let Some(hex) = outline.fixed_rgb() {
+        return Some(rgb(hex).into());
+    }
+    match outline {
+        PostInputOutline::Accent => Some(theme::accent()),
+        PostInputOutline::Subtle => Some(theme::border()),
+        PostInputOutline::None => None,
+        _ => None,
+    }
+}
+
+pub fn highlight_color_or_accent(cx: &App) -> Hsla {
+    highlight_color(cx).unwrap_or_else(theme::accent)
 }
 
 /// The dock and app grid show the `.desktop` icon; it follows the chosen app icon.

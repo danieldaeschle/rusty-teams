@@ -25,6 +25,8 @@ static URL_PATTERN: LazyLock<Regex> =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMeeting {
     pub thread_id: String,
+    /// The chat message the link points at (`/l/meetup-join/<thread>/<message>`); Teams anchors the meeting to it.
+    pub message_id: Option<String>,
     pub tenant_id: String,
     pub organizer_id: String,
 }
@@ -66,8 +68,14 @@ fn thread_meeting(url: &Url, segments: &[&str]) -> Option<ThreadMeeting> {
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
+    let message_id = segments
+        .get(3)
+        .and_then(|segment| percent_decode_str(segment).decode_utf8().ok())
+        .filter(|message| !message.is_empty())
+        .map(|message| message.into_owned());
     Some(ThreadMeeting {
         thread_id: thread_id.into_owned(),
+        message_id,
         tenant_id: text("Tid")?,
         organizer_id: text("Oid")?,
     })
@@ -99,6 +107,26 @@ pub fn parse_meeting_link(text: &str) -> Option<MeetingLink> {
     match segments.as_slice() {
         ["l", MEETUP_SEGMENT, ..] => thread_meeting(&url, &segments).map(MeetingLink::Thread),
         [MEET_SEGMENT, ..] => meeting_code(&url, &segments).map(MeetingLink::Code),
+        _ => None,
+    }
+}
+
+const CHANNEL_SEGMENT: &str = "channel";
+const CHANNEL_PREFIX: &str = "19:";
+
+/// The channel id of a Teams channel link, `https://teams.microsoft.com/l/channel/<id>/<name>?...`.
+pub fn parse_channel_link(text: &str) -> Option<String> {
+    let url = Url::parse(text.trim()).ok()?;
+    if url.scheme() != "https" || !MEETING_HOSTS.contains(&url.host_str()?) {
+        return None;
+    }
+    let segments: Vec<&str> = url.path_segments()?.collect();
+    match segments.as_slice() {
+        ["l", CHANNEL_SEGMENT, id, ..] => percent_decode_str(id)
+            .decode_utf8()
+            .ok()
+            .filter(|id| id.starts_with(CHANNEL_PREFIX))
+            .map(|id| id.into_owned()),
         _ => None,
     }
 }
@@ -179,9 +207,52 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_link_gives_the_channel_id_with_its_colon_and_at_sign_decoded() {
+        let link = "https://teams.microsoft.com/l/channel/19%3Aff71d7adbcf44413a03b72a9c0ed3bb2%40thread.tacv2/Security-Alerts?groupId=9ecac2b5&tenantId=38c7432b";
+        assert_eq!(
+            parse_channel_link(link).as_deref(),
+            Some("19:ff71d7adbcf44413a03b72a9c0ed3bb2@thread.tacv2")
+        );
+        let new_host = link.replace("teams.microsoft.com", "teams.cloud.microsoft");
+        assert!(parse_channel_link(&new_host).is_some());
+    }
+
+    #[test]
+    fn only_channel_links_on_teams_hosts_are_channel_links() {
+        assert!(
+            parse_channel_link("https://evil.example/l/channel/19%3Aa%40thread.tacv2/x").is_none()
+        );
+        assert!(
+            parse_channel_link("http://teams.microsoft.com/l/channel/19%3Aa%40thread.tacv2/x")
+                .is_none()
+        );
+        assert!(
+            parse_channel_link(
+                "https://teams.microsoft.com/l/chat/19%3Aa%40thread.v2/conversations"
+            )
+            .is_none()
+        );
+        assert!(parse_channel_link("https://teams.microsoft.com/l/channel/abc/x").is_none());
+    }
+
+    #[test]
     fn a_meetup_join_link_on_the_new_host_parses_too() {
         let link = JOIN_LINK.replace("teams.microsoft.com", "teams.cloud.microsoft");
         assert_eq!(thread(parse_meeting_link(&link)).thread_id, THREAD);
+    }
+
+    #[test]
+    fn a_channel_meeting_link_keeps_the_message_it_is_anchored_to() {
+        let link = "https://teams.microsoft.com/l/meetup-join/19%3a3a7f%40thread.tacv2/1797033417047?context=%7b%22Tid%22%3a%22tenant-1%22%2c%22Oid%22%3a%22organizer-1%22%7d";
+        assert_eq!(
+            thread(parse_meeting_link(link)).message_id.as_deref(),
+            Some("1797033417047")
+        );
+        // Meeting links without an anchored message end in "/0", which is also the default.
+        assert_eq!(
+            thread(parse_meeting_link(JOIN_LINK)).message_id.as_deref(),
+            Some("0")
+        );
     }
 
     #[test]

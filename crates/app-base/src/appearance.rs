@@ -7,6 +7,8 @@ const COLOR_SCHEME_KEY: &str = "color_scheme";
 const APP_ICON_KEY: &str = "app_icon";
 const THEME_KEY: &str = "theme";
 const ZOOM_KEY: &str = "zoom";
+const POST_INPUT_OUTLINE_KEY: &str = "post_input_outline";
+const AUTO_FOLD_READ_POSTS_KEY: &str = "auto_fold_read_posts";
 pub const ZOOM_STEPS: [f32; 14] = [
     0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3., 4.,
 ];
@@ -110,12 +112,79 @@ pub struct SystemTheme {
     pub high_contrast: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PostInputOutline {
+    #[default]
+    Cobalt,
+    Accent,
+    Emerald,
+    Amber,
+    Violet,
+    Subtle,
+    None,
+}
+
+impl PostInputOutline {
+    pub const ALL: [PostInputOutline; 7] = [
+        PostInputOutline::Cobalt,
+        PostInputOutline::Accent,
+        PostInputOutline::Emerald,
+        PostInputOutline::Amber,
+        PostInputOutline::Violet,
+        PostInputOutline::Subtle,
+        PostInputOutline::None,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            PostInputOutline::Cobalt => "cobalt",
+            PostInputOutline::Accent => "accent",
+            PostInputOutline::Emerald => "emerald",
+            PostInputOutline::Amber => "amber",
+            PostInputOutline::Violet => "violet",
+            PostInputOutline::Subtle => "subtle",
+            PostInputOutline::None => "none",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<PostInputOutline> {
+        PostInputOutline::ALL
+            .into_iter()
+            .find(|choice| choice.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PostInputOutline::Cobalt => "Cobalt blue",
+            PostInputOutline::Accent => "Theme accent",
+            PostInputOutline::Emerald => "Emerald",
+            PostInputOutline::Amber => "Amber",
+            PostInputOutline::Violet => "Violet",
+            PostInputOutline::Subtle => "Subtle",
+            PostInputOutline::None => "None",
+        }
+    }
+
+    /// RGB hex for fixed presets, `None` for theme-derived or disabled outlines.
+    pub fn fixed_rgb(self) -> Option<u32> {
+        match self {
+            PostInputOutline::Cobalt => Some(0x1E5EFF),
+            PostInputOutline::Emerald => Some(0x10B981),
+            PostInputOutline::Amber => Some(0xF59E0B),
+            PostInputOutline::Violet => Some(0x8B5CF6),
+            PostInputOutline::Accent | PostInputOutline::Subtle | PostInputOutline::None => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AppearanceSettings {
     pub color_scheme: &'static ColorScheme,
     pub app_icon: AppIcon,
     pub theme: ThemeChoice,
     pub zoom: f32,
+    pub post_input_outline: PostInputOutline,
+    pub auto_fold_read_posts: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -125,6 +194,8 @@ impl Default for AppearanceSettings {
             app_icon: AppIcon::default(),
             theme: ThemeChoice::default(),
             zoom: DEFAULT_ZOOM,
+            post_input_outline: PostInputOutline::default(),
+            auto_fold_read_posts: false,
         }
     }
 }
@@ -196,11 +267,13 @@ pub fn save(store: &Store, settings: &AppearanceSettings) {
 
 fn serialize(settings: &AppearanceSettings) -> String {
     format!(
-        "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}",
+        "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{POST_INPUT_OUTLINE_KEY}={}\n{AUTO_FOLD_READ_POSTS_KEY}={}",
         settings.color_scheme.id,
         settings.app_icon.key(),
         settings.theme.key(),
-        settings.zoom
+        settings.zoom,
+        settings.post_input_outline.key(),
+        settings.auto_fold_read_posts,
     )
 }
 
@@ -226,6 +299,16 @@ fn parse(text: &str) -> AppearanceSettings {
             Some((ZOOM_KEY, value)) => {
                 if let Ok(zoom) = value.parse::<f32>() {
                     settings.zoom = nearest_zoom_step(zoom);
+                }
+            }
+            Some((POST_INPUT_OUTLINE_KEY, value)) => {
+                if let Some(outline) = PostInputOutline::from_key(value) {
+                    settings.post_input_outline = outline;
+                }
+            }
+            Some((AUTO_FOLD_READ_POSTS_KEY, value)) => {
+                if let Ok(enabled) = value.parse::<bool>() {
+                    settings.auto_fold_read_posts = enabled;
                 }
             }
             _ => {}
@@ -254,6 +337,8 @@ mod tests {
             app_icon: AppIcon::MicrosoftTeams,
             theme: ThemeChoice::FollowOperatingSystem,
             zoom: 1.25,
+            post_input_outline: PostInputOutline::Emerald,
+            auto_fold_read_posts: true,
         };
         assert_eq!(parse(&serialize(&settings)), settings);
     }
@@ -276,6 +361,8 @@ mod tests {
             app_icon: AppIcon::MicrosoftTeams,
             theme: ThemeChoice::Light,
             zoom: 0.9,
+            post_input_outline: PostInputOutline::Amber,
+            auto_fold_read_posts: true,
         };
         save(&store, &changed);
         assert_eq!(load(&store), changed);

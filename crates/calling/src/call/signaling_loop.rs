@@ -999,6 +999,10 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::RosterUpdate(body)) => {
+            // Diagnostic: keep the raw payload so a roster that fails to parse can be diagnosed.
+            let raw = body.to_string();
+            let preview: String = raw.chars().take(4000).collect();
+            timeline.record("roster raw", format!("{} bytes: {preview}", raw.len()));
             if s.roster.apply(&body) {
                 let entries = s.roster.entries();
                 if let Some(line) = s.roster_report.line(&s.roster, &s.own_mri) {
@@ -1599,6 +1603,8 @@ pub(super) async fn on_peer_event(
                 s.video.router().clone(),
                 control.video.clone(),
                 live.video_counters.clone(),
+                timeline.clone(),
+                s.video.screen_recovery(),
             ));
         }
         PeerEvent::Data(frame) => {
@@ -1783,6 +1789,8 @@ pub(super) async fn on_next_peer(
                 s.video.router().clone(),
                 control.video.clone(),
                 live.video_counters.clone(),
+                timeline.clone(),
+                s.video.screen_recovery(),
             ));
         }
         PeerEvent::Track(remote_track) => {

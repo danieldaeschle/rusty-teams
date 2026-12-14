@@ -16,6 +16,9 @@ use crate::remote::{ChatsPage, Remote};
 
 const META_CHATS_FULL_AT: &str = "chats_full_refreshed_at";
 const META_TEAMS_AT: &str = "teams_refreshed_at";
+const META_TEAMS_REFRESH_INTERVAL_MINS: &str = "teams_refresh_interval_mins";
+const META_REFRESH_CACHE_ON_START: &str = "refresh_cache_on_start";
+pub const DEFAULT_TEAMS_REFRESH_INTERVAL_MINS: i64 = 360;
 const META_NEW_CHANNEL_AT: &str = "teams_new_channel_refreshed_at";
 const NEW_CHANNEL_REFRESH_GAP: Duration = Duration::minutes(1);
 const META_CHATS_NEXT_LINK: &str = "chats_next_link";
@@ -402,10 +405,26 @@ impl<R: Remote> SyncEngine<R> {
         }))
     }
 
+    pub fn refresh_cache_on_start(&self) -> bool {
+        load_refresh_cache_on_start(&self.store)
+    }
+
+    fn effective_teams_refresh_interval(&self) -> Duration {
+        self.store
+            .meta(META_TEAMS_REFRESH_INTERVAL_MINS)
+            .ok()
+            .flatten()
+            .and_then(|raw| raw.parse::<i64>().ok())
+            .filter(|mins| *mins > 0)
+            .map(Duration::minutes)
+            .unwrap_or(self.config.teams_refresh_interval)
+    }
+
     pub(crate) async fn refresh_teams(&self, force: bool) -> TeamsRefresh {
         let mut refresh = TeamsRefresh::default();
+        let interval = self.effective_teams_refresh_interval();
         match self.store.meta_time(META_TEAMS_AT) {
-            Ok(last) if !force && !is_due(last, self.config.teams_refresh_interval) => {
+            Ok(last) if !force && !is_due(last, interval) => {
                 return refresh;
             }
             Err(error) => {
@@ -520,4 +539,36 @@ fn store_chat_paging(store: &Store, paging: &ChatPaging) -> Result<()> {
     store.set_meta(META_CHATS_NEXT_LINK, paging.next_link().unwrap_or_default())?;
     store.set_meta(META_CHATS_EXHAUSTED, &paging.is_exhausted().to_string())?;
     Ok(())
+}
+
+pub fn load_teams_refresh_interval_mins(store: &Store) -> i64 {
+    store
+        .meta(META_TEAMS_REFRESH_INTERVAL_MINS)
+        .ok()
+        .flatten()
+        .and_then(|raw| raw.parse::<i64>().ok())
+        .filter(|mins| *mins > 0)
+        .unwrap_or(DEFAULT_TEAMS_REFRESH_INTERVAL_MINS)
+}
+
+pub fn save_teams_refresh_interval_mins(store: &Store, mins: i64) {
+    if mins > 0 {
+        let _ = store.set_meta(META_TEAMS_REFRESH_INTERVAL_MINS, &mins.to_string());
+    }
+}
+
+pub fn load_refresh_cache_on_start(store: &Store) -> bool {
+    store
+        .meta(META_REFRESH_CACHE_ON_START)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true")
+}
+
+pub fn save_refresh_cache_on_start(store: &Store, enabled: bool) {
+    let _ = store.set_meta(
+        META_REFRESH_CACHE_ON_START,
+        if enabled { "true" } else { "false" },
+    );
 }

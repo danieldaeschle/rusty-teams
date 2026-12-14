@@ -1338,6 +1338,14 @@ fn role_of_teams_line(line: &Media) -> LineRole {
     }
 }
 
+/// The lowest mid number no line in `taken` uses.
+fn unused_mid(taken: &[String]) -> String {
+    (0usize..)
+        .map(|number| number.to_string())
+        .find(|mid| !taken.contains(mid))
+        .expect("an unused mid exists")
+}
+
 /// Folded gallery lines get the mids just below the carrier line's own mid, unless another line already uses one of them.
 fn folded_mids(carrier: &str, count: usize, taken: &[String]) -> Vec<String> {
     let below = match carrier.parse::<usize>() {
@@ -1376,11 +1384,20 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
         .collect();
     for source in &teams.media {
         let role = role_of_teams_line(source);
-        let carrier = source.mid().unwrap_or_default().to_owned();
+        // Teams can end a share by offering its line rejected without a mid. An empty mid
+        // reaches libwebrtc, which refuses the whole offer, so the line takes a mid nobody uses.
+        let carrier = match source.mid() {
+            Some(mid) => mid.to_owned(),
+            None => unused_mid(&taken),
+        };
         let folded = source
             .value("x-multi-stream")
             .and_then(|value| value.split(' ').next()?.parse::<usize>().ok())
-            .filter(|count| *count > 1);
+            .filter(|count| *count > 1)
+            // A folded share arrives on an SSRC out of the line's range, which no browser
+            // m-line can describe, so libwebrtc drops every packet of it. One mid takes the
+            // line and signals its SSRC, the shape the sessions this client offers get.
+            .filter(|_| role != LineRole::ScreenShare);
         let mids = match folded {
             Some(count) => folded_mids(&carrier, count, &taken),
             None => vec![carrier.clone()],
@@ -1528,10 +1545,15 @@ fn browser_rtp_from_teams(
         attributes.extend(stream_ssrc_attributes(source, 0, role));
     }
     attributes.push(Attribute::flag("rtcp-mux"));
+    // Only a rejected screen-share line keeps port 0 (upstream #469 scope).
+    let rejected = role == LineRole::ScreenShare && source.port == "0";
+    if rejected && source.direction().is_none() {
+        attributes.push(Attribute::flag("inactive"));
+    }
     Media {
         kind: source.kind.clone(),
-        port: if role == LineRole::ScreenShare && source.port == "0" {
-            source.port.clone()
+        port: if rejected {
+            "0".to_owned()
         } else {
             BROWSER_PORT.to_owned()
         },
@@ -1946,7 +1968,7 @@ mod tests {
 
     #[test]
     fn a_folded_answer_keeps_one_teams_line_when_carrier_neighbors_are_taken() {
-        for label in ["main-video", "applicationsharing-video"] {
+        for label in ["main-video"] {
             let offer = folded_carrier_neighbor_taken(label);
             let remote = from_teams_offer(&offer).unwrap();
             let folded = remote
@@ -2018,6 +2040,68 @@ mod tests {
                 assert_eq!(carrier.value("label"), Some(label));
             }
         }
+    }
+
+    #[test]
+    fn a_shared_screen_takes_one_mid_and_signals_the_stream_teams_sends() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
+            "a=x-multi-stream:2 1 1 1\r\n",
+            "a=x-multi-stream:2 329915 100 50\r\na=x-ssrc-range:329915-330014\r\na=ssrc-group:FID 329915 329965\r\n",
+        );
+        let remote = from_teams_offer(&offer).unwrap();
+        let share = remote
+            .lines
+            .iter()
+            .find(|line| line.role == LineRole::ScreenShare)
+            .expect("share line");
+        assert_eq!(share.browser_mids, vec!["3".to_owned()]);
+        assert!(remote.plan().fold_groups.is_empty());
+
+        let browser = parse(&remote.browser_sdp).unwrap();
+        let line = browser
+            .media
+            .iter()
+            .find(|line| line.mid() == Some("3"))
+            .expect("share m-line");
+        assert!(
+            line.values("ssrc")
+                .any(|value| value.starts_with("329915 cname:")),
+            "{:?}",
+            line.values("ssrc").collect::<Vec<_>>()
+        );
+        assert_eq!(
+            line.values("ssrc-group").collect::<Vec<_>>(),
+            vec!["FID 329915 329965"]
+        );
+    }
+
+    #[test]
+    fn a_stopped_share_line_without_a_mid_gets_one_in_the_browser_offer() {
+        // Teams ends a share by offering its line rejected, and that line carries no a=mid.
+        // An empty mid reaches libwebrtc, which refuses the whole offer.
+        let offer = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\nm=audio 1234 RTP/SAVP 111\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:111 opus/48000/2\r\na=mid:0\r\na=sendrecv\r\na=ice-ufrag:u\r\na=ice-pwd:p\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\na=label:main-audio\r\nm=video 0 RTP/SAVP 34\r\na=label:applicationsharing-video\r\n";
+        let remote = from_teams_offer(offer).unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        assert!(
+            browser
+                .media
+                .iter()
+                .all(|line| line.mid().is_some_and(|mid| !mid.is_empty())),
+            "{}",
+            remote.browser_sdp
+        );
+        assert_eq!(browser.media[1].port, "0", "{}", remote.browser_sdp);
+        assert_eq!(
+            browser.media[1].direction(),
+            Some("inactive"),
+            "{}",
+            remote.browser_sdp
+        );
+        assert!(
+            remote.browser_sdp.contains("a=group:BUNDLE 0\r\n"),
+            "{}",
+            remote.browser_sdp
+        );
     }
 
     #[test]

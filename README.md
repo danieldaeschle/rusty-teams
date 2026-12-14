@@ -10,9 +10,8 @@
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-3b3b3b)](#status)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)](LICENSE)
-[![Discord](https://img.shields.io/badge/chat-Discord-5865f2?logo=discord&logoColor=white)](https://discord.gg/SPQQp3DCH)
 
-[Features](#features) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
+[Features](#features) · [Fork features](#features-in-this-fork) · [Bug fixes](#bug-fixes-in-this-fork) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Upstream roadmap](ROADMAP.md)
 
 <img src=".github/app-demo.png" alt="Rusty Teams" width="900">
 
@@ -20,6 +19,35 @@
 
 > [!NOTE]
 > Unofficial. Not affiliated with or endorsed by Microsoft. It uses the same web APIs as the Teams web app, which can change at any time.
+
+## This fork
+
+This repository is a personal-use fork of [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams). Day-to-day use happens here so fixes are available before upstream review finishes. Each change is offered upstream as its own pull request. Upstream does accept contributions; review and merge there have been slow, so this fork keeps shipping in the meantime.
+
+Releases for this fork are built on GitHub when a `v*` tag is pushed. A tag that contains `-` is published as a pre-release. Download them from [Releases](https://github.com/notjames/rusty-teams/releases).
+
+## Features in this fork
+
+Features that exist only in this fork for now. Settings paths are shown for each item.
+
+- **Shorter @mentions.** Settings → General → "Truncate last name in @mentions" shows only the first name.
+- **Cache refresh.** Settings → General → "Cache refresh interval" (15 minutes to 24 hours; default 6 hours) and "Update cache on start" (default off).
+- **Quit with `Ctrl+Q`.** Quits the whole app, including from inside text fields.
+- **Read channel posts fold.** Settings → Appearance → "Auto-fold read channel posts" collapses read posts in Posts-style channels. Each post can still be folded or unfolded by hand.
+- **One highlight color.** Settings → Appearance → "Input & unread highlight" sets the color used for the reply and channel input outline, the composer focus border, and unread post markers. Default is cobalt blue.
+- **Theme file.** An optional `~/.config/rustyteams/theme.toml` overrides palette colors per shade. Run `--gen-theme-config` to write a commented sample, then use **Reload** under Settings → Appearance → "Custom theme file".
+
+## Bug fixes in this fork
+
+These are the call and navigation fixes that prompted the fork. They are in this tree and proposed upstream.
+
+- **Screen share after the other side stops.** Teams re-offers the share line as rejected, sometimes with no `a=mid`. That used to make libwebrtc reject the whole renegotiation, so the next share failed. The rejected line now keeps a real mid, port 0, and `inactive`.
+- **Incoming share that goes soft and stays soft.** A decoded share that drops to about half its size (for example 1152×744 to 576×372) is logged, and the client asks Teams for the higher layer again.
+- **Channel links.** A `teams.microsoft.com` channel link opens that channel in the app.
+- **Join on a running group-chat meeting.** The header Join button shows while a meeting is already going.
+- **Late joiners and invites.** A participant whose roster version is behind the join answer still appears. An invite into a call that is already running stops ringing.
+
+Fork-only features are listed under [Features in this fork](#features-in-this-fork).
 
 ## Why
 
@@ -126,13 +154,11 @@
 
 </details>
 
-The remaining gaps are planned, see [ROADMAP.md](ROADMAP.md).
+Remaining gaps against the Teams desktop client are tracked on the [upstream roadmap](ROADMAP.md). That file is the original project's plan, not a list of work for this fork.
 
 ## Quick start
 
-Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
-
-Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>`. A nightly updates to newer nightlies and then to the next release; a release build never offers nightlies.
+Download a build for your platform from this fork's [Releases](https://github.com/notjames/rusty-teams/releases) and sign in with your work account. Upstream releases stay on [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams/releases).
 
 Or build it yourself:
 
@@ -259,7 +285,7 @@ The same table is in `AGENTS.md`.
 
 ## Roadmap
 
-Open and finished features by priority: [ROADMAP.md](ROADMAP.md)
+[ROADMAP.md](ROADMAP.md) is the **upstream** roadmap: feature parity with the Microsoft Teams desktop client, maintained by [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams). This fork does not keep a separate roadmap. Fixes land here first and are sent upstream as pull requests.
 
 ## License
 

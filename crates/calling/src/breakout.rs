@@ -73,6 +73,7 @@ pub fn target_from_join_url(url: &str) -> Option<MeetingTarget> {
     let context = context_of(after)?;
     Some(MeetingTarget {
         thread_id,
+        message_id: None,
         tenant_id: context["Tid"].as_str()?.to_owned(),
         organizer_id: context["Oid"].as_str()?.to_owned(),
         meeting_data: None,
@@ -89,6 +90,7 @@ pub fn target_from_coordinates(coordinates: &str) -> Option<MeetingTarget> {
     let thread_id = thread.replacen('_', ":", 1);
     thread_id.starts_with("19:").then(|| MeetingTarget {
         thread_id,
+        message_id: None,
         tenant_id: tenant_id.to_owned(),
         organizer_id: organizer_id.to_owned(),
         meeting_data: None,

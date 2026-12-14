@@ -86,6 +86,9 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             ))
         })
         .child(confirm_quit_row(app, cx))
+        .child(mention_first_name_row(app, cx))
+        .child(cache_refresh_interval_row(app, cx))
+        .child(refresh_cache_on_start_row(app, cx))
         .child(ask_where_row(app, cx))
         .children(external_browser_rows(app, cx))
         .children(install_rows(cx))
@@ -120,6 +123,22 @@ fn settings_toggle(
 
 /// The same setting as "Always ask before quitting" in the quit question. Kept in the
 /// local database: Teams has no such setting.
+fn mention_first_name_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
+    let store = app.read(cx).store.clone();
+    let enabled = crate::views::composer::mentions::load_mention_first_name(&store);
+    toggle_row(
+        "settings-mention-first-name",
+        "Truncate last name in @mentions",
+        "Insert only the first name when @mentioning people (Backspace also trims the last name)",
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, window, _| {
+        crate::views::composer::mentions::save_mention_first_name(&store, !enabled);
+        window.refresh();
+    })
+}
+
 fn confirm_quit_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     let store = app.read(cx).store.clone();
     let enabled = crate::quit::load_confirm(&store);
@@ -137,6 +156,57 @@ fn confirm_quit_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     )
     .on_click(move |_, window, _| {
         crate::quit::save_confirm(&store, !enabled);
+        window.refresh();
+    })
+}
+
+const CACHE_REFRESH_INTERVALS: &[(i64, &str)] = &[
+    (15, "15 minutes"),
+    (30, "30 minutes"),
+    (60, "1 hour"),
+    (120, "2 hours"),
+    (360, "6 hours"),
+    (720, "12 hours"),
+    (1440, "24 hours"),
+];
+
+fn cache_refresh_interval_row(app: &Entity<AppState>, cx: &App) -> Div {
+    let store = app.read(cx).store.clone();
+    let current = teams_core::load_teams_refresh_interval_mins(&store);
+    let label = CACHE_REFRESH_INTERVALS
+        .iter()
+        .find(|(mins, _)| *mins == current)
+        .map(|(_, label)| (*label).to_owned())
+        .unwrap_or_else(|| format!("{current} min"));
+    let choices = CACHE_REFRESH_INTERVALS
+        .iter()
+        .map(|&(mins, text)| {
+            let store = store.clone();
+            Choice::new(text, mins == current, move |cx| {
+                teams_core::save_teams_refresh_interval_mins(&store, mins);
+                cx.refresh_windows();
+            })
+        })
+        .collect();
+    control_row(
+        "Cache refresh interval",
+        "How often to refresh teams and channels from the server",
+        select("settings-cache-refresh-interval", label, false, choices),
+    )
+}
+
+fn refresh_cache_on_start_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
+    let store = app.read(cx).store.clone();
+    let enabled = teams_core::load_refresh_cache_on_start(&store);
+    toggle_row(
+        "settings-refresh-cache-on-start",
+        "Update cache on start",
+        "Refresh teams, channels, and chats whenever the app launches",
+        theme::text_muted(),
+        enabled,
+    )
+    .on_click(move |_, window, _| {
+        teams_core::save_refresh_cache_on_start(&store, !enabled);
         window.refresh();
     })
 }

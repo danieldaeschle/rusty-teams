@@ -178,7 +178,7 @@ pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_t
 pub use markdown_preview::{PreviewPart, markdown_preview, preview_image_url};
 pub use meeting_join::{
     MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
-    meeting_link_in_html, parse_meeting_link,
+    meeting_link_in_html, parse_channel_link, parse_meeting_link,
 };
 pub use mentions::{MentionInput, apply_mentions, plain_mention_spans};
 pub use message_link::{
@@ -194,6 +194,11 @@ pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::NOTES_CHAT_ID;
+pub use sidebar_sync::{
+    DEFAULT_TEAMS_REFRESH_INTERVAL_MINS, load_refresh_cache_on_start,
+    load_teams_refresh_interval_mins, save_refresh_cache_on_start,
+    save_teams_refresh_interval_mins,
+};
 pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{Align, CODE_BLOCK_ITEMTYPE, FontSize, Span, html_to_spans};
 pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};

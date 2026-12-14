@@ -19,7 +19,36 @@ use crate::theme::{self, ElevatedSurface as _};
 use crate::views::title_bar::TITLE_BAR_HEIGHT;
 use gpui_kit::component::{h_flex, input::InlineToken, v_flex};
 use std::ops::Range;
-use teams_core::MentionCandidate;
+use store::Store;
+use teams_core::{MentionCandidate, MentionTarget};
+
+const MENTION_FIRST_NAME_KEY: &str = "mention_first_name_only";
+
+pub(crate) fn load_mention_first_name(store: &Store) -> bool {
+    store.meta(MENTION_FIRST_NAME_KEY).ok().flatten().as_deref() == Some("1")
+}
+
+pub(crate) fn save_mention_first_name(store: &Store, first_name_only: bool) {
+    if let Err(error) = store.set_meta(
+        MENTION_FIRST_NAME_KEY,
+        if first_name_only { "1" } else { "0" },
+    ) {
+        log::warn!("saving {MENTION_FIRST_NAME_KEY} failed: {error}");
+    }
+}
+
+/// Drops the trailing whitespace-separated word of a person's name ("Jim Conner" -> "Jim").
+pub(crate) fn trim_last_name(name: &str) -> Option<&str> {
+    let trimmed = name.trim_end();
+    let split = trimmed.rfind(char::is_whitespace)?;
+    let prefix = trimmed[..split].trim_end();
+    (!prefix.is_empty()).then_some(prefix)
+}
+
+/// Keeps only the first whitespace-separated word of a person's name.
+pub(crate) fn first_name_only(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}
 
 pub fn active_mention(
     text: &str,
@@ -186,9 +215,14 @@ impl Composer {
             self.mention_counter,
             candidate_key(candidate)
         );
-        let label = format!("@{}", candidate.display_name());
-        self.mention_inputs
-            .insert(token_id.clone(), candidate.to_mention());
+        let mut mention = candidate.to_mention();
+        if matches!(candidate, MentionCandidate::Person(_))
+            && load_mention_first_name(&self.app.read(cx).store)
+        {
+            mention.text = first_name_only(&mention.text).to_owned();
+        }
+        let label = format!("@{}", mention.text);
+        self.mention_inputs.insert(token_id.clone(), mention);
         self.input.update(cx, |state, cx| {
             let token = InlineToken::new(token_id, label);
             if state
@@ -200,6 +234,48 @@ impl Composer {
         });
         self.close_popup();
         cx.notify();
+    }
+
+    /// Backspace right after a person's `@First Last` mention trims the last name
+    /// while keeping the mention intact, matching Teams.
+    pub(super) fn shorten_mention_on_backspace(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let target = {
+            let state = self.input.read(cx);
+            if !state.selected_range().is_empty() {
+                return false;
+            }
+            let cursor = state.cursor();
+            state
+                .tokens()
+                .iter()
+                .find(|span| span.range().end == cursor)
+                .and_then(|span| {
+                    let id = span.token().id().to_string();
+                    let mention = self.mention_inputs.get(&id)?;
+                    if !matches!(mention.target, MentionTarget::User { .. }) {
+                        return None;
+                    }
+                    let shorter = trim_last_name(&mention.text)?.to_owned();
+                    Some((span.range().clone(), id, shorter))
+                })
+        };
+        let Some((range, token_id, shorter)) = target else {
+            return false;
+        };
+        if let Some(mention) = self.mention_inputs.get_mut(&token_id) {
+            mention.text = shorter.clone();
+        }
+        let label = format!("@{shorter}");
+        self.input.update(cx, |state, cx| {
+            let token = InlineToken::new(token_id, label);
+            let _ = state.replace_range_with_token(range, token, window, cx);
+        });
+        cx.notify();
+        true
     }
     pub(super) fn render_popup(
         &self,

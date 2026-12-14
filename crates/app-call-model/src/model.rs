@@ -39,6 +39,9 @@ const MAX_AVATAR: f32 = 96.;
 pub const REACTION_SHOWN: Duration = Duration::from_secs(3);
 const OWN_ECHO_WINDOW: Duration = Duration::from_secs(2);
 pub const CAPTION_SHOWN: Duration = Duration::from_secs(4);
+/// How long an invite into a running call rings, and how long its outcome stays on the tile.
+const INVITE_RING_LIMIT: Duration = Duration::from_secs(60);
+const INVITE_RESULT_SHOWN: Duration = Duration::from_secs(5);
 const CAPTION_LINES: usize = 2;
 
 pub struct ActiveCall {
@@ -198,6 +201,10 @@ pub struct Tile {
     pub muted: bool,
     pub state: TileState,
     pub invited: bool,
+    /// When someone was invited into a call that already runs. The callees a call starts
+    /// with ring under the engine's own deadline and have none.
+    pub rings_since: Option<Instant>,
+    pub unanswered: bool,
     pub has_video: bool,
     pub hand: Option<u64>,
     pub spotlight: Option<u64>,
@@ -214,11 +221,20 @@ impl Tile {
             muted: false,
             state: TileState::Invited,
             invited: true,
+            rings_since: None,
+            unanswered: false,
             has_video: false,
             hand: None,
             spotlight: None,
             role: None,
             limits: AttendeeLimits::default(),
+        }
+    }
+
+    pub fn invited_at(mri: &str, name: &str, at: Instant) -> Tile {
+        Tile {
+            rings_since: Some(at),
+            ..Tile::invited(mri, name)
         }
     }
 }
@@ -892,6 +908,8 @@ impl CallModel {
                     muted: entry.muted,
                     state,
                     invited: false,
+                    rings_since: None,
+                    unanswered: false,
                     has_video: entry.has_video,
                     hand: entry.hand.as_ref().map(|hand| hand.rank),
                     spotlight: entry.spotlight.as_ref().map(|spotlight| spotlight.rank),
@@ -1165,8 +1183,33 @@ impl CallModel {
         only_remote && tile.state != TileState::Left && self.remote_speaking
     }
 
+    /// Teams stops ringing someone invited into a running call, says so, and drops them.
+    pub fn expire_invites(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        self.tiles.retain_mut(|tile| {
+            let Some(waited) = tile
+                .rings_since
+                .filter(|_| tile.state == TileState::Invited)
+                .map(|since| now.saturating_duration_since(since))
+            else {
+                return true;
+            };
+            if waited >= INVITE_RING_LIMIT + INVITE_RESULT_SHOWN {
+                changed = true;
+                return false;
+            }
+            if waited >= INVITE_RING_LIMIT && !tile.unanswered {
+                tile.unanswered = true;
+                changed = true;
+            }
+            true
+        });
+        changed
+    }
+
     pub fn tile_caption(&self, tile: &Tile) -> Option<&'static str> {
         match tile.state {
+            TileState::Invited if tile.unanswered => Some("No answer"),
             TileState::Invited => Some(match self.progress {
                 Some(Progress::Ringing) => "Ringing",
                 _ => "Calling...",
@@ -1621,6 +1664,61 @@ mod tests {
         let mut model = connected_model();
         model.audio_off = true;
         assert!(!model.can_unmute());
+    }
+
+    #[test]
+    fn an_invite_nobody_answers_says_so_and_then_goes_away() {
+        let mut model = connected_model();
+        let invited_at = Instant::now();
+        model
+            .tiles
+            .push(Tile::invited_at("8:orgid:b", "Bea", invited_at));
+        let tile = |model: &CallModel| {
+            model
+                .tiles
+                .iter()
+                .find(|tile| tile.mri == "8:orgid:b")
+                .cloned()
+        };
+        assert!(!model.expire_invites(invited_at + INVITE_RING_LIMIT / 2));
+        assert_eq!(
+            model.tile_caption(&tile(&model).unwrap()),
+            Some("Calling...")
+        );
+        assert!(model.expire_invites(invited_at + INVITE_RING_LIMIT));
+        assert_eq!(
+            model.tile_caption(&tile(&model).unwrap()),
+            Some("No answer")
+        );
+        assert!(model.expire_invites(invited_at + INVITE_RING_LIMIT + INVITE_RESULT_SHOWN));
+        assert!(tile(&model).is_none());
+    }
+
+    #[test]
+    fn the_callees_a_call_starts_with_keep_ringing_on_their_own_deadline() {
+        let mut model = CallModel::people("Bea", &[("8:orgid:b".into(), "Bea".into())]);
+        assert!(!model.expire_invites(Instant::now() + INVITE_RING_LIMIT * 10));
+        assert_eq!(
+            model.tile_caption(&model.tiles[0].clone()),
+            Some("Calling...")
+        );
+    }
+
+    #[test]
+    fn an_invite_that_joins_in_time_is_never_expired() {
+        let mut model = connected_model();
+        let invited_at = Instant::now();
+        model
+            .tiles
+            .push(Tile::invited_at("8:orgid:b", "Bea", invited_at));
+        model.apply(CallUpdate::Roster(vec![entry(
+            "8:orgid:b",
+            "Bea",
+            false,
+            false,
+        )]));
+        assert!(!model.expire_invites(invited_at + INVITE_RING_LIMIT * 10));
+        assert_eq!(model.tiles.last().unwrap().state, TileState::Present);
     }
 
     #[test]

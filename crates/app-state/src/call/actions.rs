@@ -42,6 +42,10 @@ const ANSWER_FAILED_NOTICE: &str = "Could not answer the call";
 const CONSULT_ENDED_NOTICE: &str = "The consultation ended";
 const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega");
 const MEETING_KIND: &str = "meeting";
+const GROUP_KIND: &str = "group";
+/// Live-state shapes already written to diagnostics, so a polled chat logs each shape once.
+static LOGGED_LIVE_SHAPES: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
 const DEMO_CROWD: usize = 11;
 const DEMO_SMALL_MEETING: usize = 4;
@@ -1432,6 +1436,7 @@ impl AppState {
         if let Some(call) = self.call.as_mut().filter(|_| !scene.is_one_to_one()) {
             call.meeting_target = Some(calling::MeetingTarget {
                 thread_id: conversation_id.to_owned(),
+                message_id: None,
                 tenant_id: "demo-tenant".to_owned(),
                 organizer_id: "demo-me".to_owned(),
                 meeting_data: None,
@@ -1574,6 +1579,21 @@ impl AppState {
     }
 }
 
+/// A meeting the Join button can use: running, with the organizer and tenant a join needs.
+fn joinable(meeting: Option<&LiveMeeting>) -> bool {
+    meeting.is_some_and(|meeting| meeting.is_running(now_unix()) && meeting.target().is_some())
+}
+
+/// Writes a live state that has no join target to diagnostics.log, once per distinct shape.
+fn note_unjoinable_live_state(summary: &str) {
+    let Ok(mut logged) = LOGGED_LIVE_SHAPES.lock() else {
+        return;
+    };
+    if logged.insert(summary.to_owned()) {
+        crate::diagnostics::record(format!("live meeting without a join target: {summary}"));
+    }
+}
+
 impl AppState {
     pub fn running_meeting(&self, conversation_id: &str) -> Option<&LiveMeeting> {
         self.live_meetings
@@ -1587,6 +1607,7 @@ impl AppState {
                 conversation_id.to_owned(),
                 LiveMeeting {
                     thread_id: conversation_id.to_owned(),
+                    message_id: None,
                     conversation_url: None,
                     expiration: Some(now_unix() + DEMO_LIVE_MINUTES * 60),
                     organizer_id: Some("demo-jonas".to_owned()),
@@ -1599,10 +1620,13 @@ impl AppState {
     }
 
     pub fn watches_live_meeting(&self, conversation_id: &str) -> bool {
-        let meeting_chat =
-            self.sidebar.chats.iter().any(|chat| {
-                chat.id == conversation_id && chat.kind.eq_ignore_ascii_case(MEETING_KIND)
-            });
+        // A group chat can hold a call someone else started, and its Join button needs the live state too.
+        let meeting_chat = self.sidebar.chats.iter().any(|chat| {
+            chat.id == conversation_id
+                && [MEETING_KIND, GROUP_KIND]
+                    .iter()
+                    .any(|kind| chat.kind.eq_ignore_ascii_case(kind))
+        });
         meeting_chat
             || matches!(
                 selection_for(&self.sidebar, conversation_id),
@@ -1627,12 +1651,14 @@ impl AppState {
             return;
         }
         let thread_id = conversation_id.to_owned();
-        let receiver =
-            crate::runtime::spawn(async move { launcher.live_meeting(&thread_id).await });
+        let receiver = crate::runtime::spawn(async move { launcher.live_state(&thread_id).await });
         let conversation_id = conversation_id.to_owned();
         cx.spawn(async move |this, cx| {
-            let meeting = receiver.await.ok().flatten();
+            let (meeting, summary) = receiver.await.unwrap_or((None, None));
             this.update(cx, |state, cx| {
+                if let Some(summary) = summary.filter(|_| !joinable(meeting.as_ref())) {
+                    note_unjoinable_live_state(&summary);
+                }
                 state.apply_live_meeting(conversation_id, meeting, cx)
             })
             .ok();
@@ -2966,6 +2992,7 @@ mod tests {
             room_name: "Room 1".into(),
             target: calling::MeetingTarget {
                 thread_id: "19:meeting_room@thread.v2".into(),
+                message_id: None,
                 tenant_id: "t".into(),
                 organizer_id: "o".into(),
                 meeting_data: None,
@@ -2977,6 +3004,7 @@ mod tests {
     fn main_target() -> calling::MeetingTarget {
         calling::MeetingTarget {
             thread_id: "19:meeting_main@thread.v2".into(),
+            message_id: None,
             tenant_id: "t".into(),
             organizer_id: "o".into(),
             meeting_data: None,
@@ -3152,6 +3180,15 @@ mod tests {
                     ChatRecord {
                         id: "19:meeting@thread.v2".into(),
                         kind: "meeting".into(),
+                        members: vec![MemberRecord {
+                            user_id: Some("bea-id".into()),
+                            display_name: "Bea".into(),
+                        }],
+                        ..Default::default()
+                    },
+                    ChatRecord {
+                        id: "19:group@thread.v2".into(),
+                        kind: "group".into(),
                         members: vec![MemberRecord {
                             user_id: Some("bea-id".into()),
                             display_name: "Bea".into(),
@@ -3428,11 +3465,12 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn only_meeting_chats_and_channels_watch_for_a_running_meeting(cx: &mut TestAppContext) {
+    fn meeting_and_group_chats_watch_for_a_running_meeting(cx: &mut TestAppContext) {
         let app = app_with_chats(cx);
         cx.update(|cx| {
             app.update(cx, |state, _| {
                 assert!(state.watches_live_meeting("19:meeting@thread.v2"));
+                assert!(state.watches_live_meeting("19:group@thread.v2"));
                 assert!(!state.watches_live_meeting("19:dm@unq.gbl.spaces"));
                 assert!(!state.watches_live_meeting("19:unknown"));
             })

@@ -17,6 +17,8 @@ use crate::theme;
 const BUTTON_SIZE: f32 = 30.;
 const GLYPH_SIZE: f32 = 16.;
 const JOIN_HEIGHT: f32 = 30.;
+/// Light gray behind the rust "Join" text when no meeting is running (starts one).
+const START_MEETING_BACKGROUND: u32 = 0xd1d5db;
 const CHEVRON_WIDTH: f32 = 18.;
 const CHEVRON_GLYPH: f32 = 12.;
 pub const HEADER_CALL_TAG: &str = "header-call";
@@ -44,7 +46,7 @@ pub fn header_call_controls(
         let (background, foreground) = if running {
             (theme::green(), theme::white())
         } else {
-            (theme::accent(), theme::on_accent())
+            (rgb(START_MEETING_BACKGROUND).into(), theme::accent())
         };
         controls.push(
             h_flex()

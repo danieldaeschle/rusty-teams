@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OnceCell, watch};
 
-use calling::meeting::{LiveMeeting, fetch_live_meeting};
+use calling::meeting::{LiveMeeting, fetch_live_state};
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
     CallUpdate, DefaultBackground, DeviceChoice, EndReason, EngineConfig, EngineEvent,
@@ -353,9 +353,13 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
-    pub async fn live_meeting(&self, thread_id: &str) -> Option<LiveMeeting> {
-        let session = self.engine()?.session();
-        fetch_live_meeting(&session, thread_id).await.ok().flatten()
+    pub async fn live_state(&self, thread_id: &str) -> (Option<LiveMeeting>, Option<String>) {
+        let Some(session) = self.engine().map(|engine| engine.session()) else {
+            return (None, None);
+        };
+        fetch_live_state(&session, thread_id)
+            .await
+            .unwrap_or((None, None))
     }
 }
 

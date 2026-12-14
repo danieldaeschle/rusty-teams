@@ -70,6 +70,9 @@ fn quit_instead_of_close(cx: &mut App) -> bool {
 }
 
 pub fn bind_keys(cx: &mut App) {
+    cx.on_action(|_: &super::shortcuts::Quit, cx| {
+        crate::quit::request(crate::quit::QuitFrom::ActiveWindow, cx);
+    });
     super::composer::bind_keys(cx);
     super::text_viewer::bind_keys(cx);
     super::shortcuts::bind_scopes(
@@ -125,12 +128,16 @@ fn copy_link(url: &str, cx: &mut App) {
 }
 
 fn open_link(url: &str, cx: &mut App) {
-    if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
+    let app = cx
+        .try_global::<crate::app_state::AppHandle>()
+        .map(|handle| handle.0.clone());
+    if let Some(app) = app {
+        let in_app = app.update(cx, |state, cx| state.open_channel_link(url, cx));
+        if in_app {
+            return;
+        }
         let text = opening_link_text(url);
-        handle
-            .0
-            .clone()
-            .update(cx, |state, cx| state.raise_notice(text, None, cx));
+        app.update(cx, |state, cx| state.raise_notice(text, None, cx));
     }
     app_base::open_link::open_url(cx, url);
 }

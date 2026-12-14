@@ -796,6 +796,7 @@ impl Render for Composer {
                 if this.link_editor.is_none()
                     && !this.cell_has_focus(window, cx)
                     && (this.undo_conversion(window, cx)
+                        || this.shorten_mention_on_backspace(window, cx)
                         || this.backspace_at_start(window, cx)
                         || this.enter_table_beside(true, window, cx))
                 {
@@ -895,7 +896,7 @@ impl Render for Composer {
                             .bg(theme::surface_raised())
                             .border_1()
                             .border_color(if focused {
-                                theme::accent()
+                                crate::active_appearance::highlight_color_or_accent(cx)
                             } else {
                                 transparent_black()
                             })
