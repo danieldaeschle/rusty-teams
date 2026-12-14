@@ -17,4 +17,4 @@ No real account data in the report: no tokens, chats, names or ids.
 
 ## Supported versions
 
-Only the latest release gets security fixes. The app updates itself.
+Only the latest release gets security fixes.
