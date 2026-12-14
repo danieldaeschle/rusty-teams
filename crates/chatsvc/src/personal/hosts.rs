@@ -37,10 +37,6 @@ pub fn messages_url(conversation_id: &str) -> String {
     )
 }
 
-pub fn notes_messages_url() -> String {
-    messages_url(NOTES_CONVERSATION_ID)
-}
-
 pub fn conversation_properties_url(conversation_id: &str) -> String {
     format!(
         "{}/{}/properties",

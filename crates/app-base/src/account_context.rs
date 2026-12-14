@@ -146,23 +146,6 @@ impl AccountContext {
     }
 }
 
-/// Persist context after login claims are known (consumer tenant → Personal).
-pub fn adopt_from_tenant_id(
-    account: &Account,
-    tenant_id: &str,
-    account_key: impl Into<String>,
-) -> Option<AccountContext> {
-    let context = TeamsContext::from_tenant_id(tenant_id)?;
-    let adopted = AccountContext {
-        context,
-        account_key: account_key.into(),
-    };
-    if let Some(path) = AccountContext::path(account) {
-        let _ = adopted.save(&path);
-    }
-    Some(adopted)
-}
-
 /// Force the next cold start onto the personal path (consumer token refused on work).
 pub fn adopt_personal(account: &Account, account_key: impl Into<String>) -> AccountContext {
     let adopted = AccountContext {

@@ -8,7 +8,6 @@ use crate::models::{Channel, Message, Tag, Team, User};
 use crate::page::Page;
 use crate::urls;
 
-pub const CHAT_PAGE_SIZE: usize = 50;
 pub const MESSAGE_PAGE_SIZE: usize = 50;
 pub const BATCH_SIZE: usize = 20;
 const PEOPLE_PAGE_SIZE: usize = 10;
