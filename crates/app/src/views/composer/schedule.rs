@@ -3,7 +3,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::NOTES_CHAT_ID;
+use teams_core::{NOTES_CHAT_ID, TIME_PLACEHOLDER};
 
 use super::{Composer, ComposerEvent};
 use crate::schedule_time::{
@@ -193,7 +193,7 @@ impl Composer {
         let time = format_time(default_custom_time(Local::now()));
         let time_field = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("HH:MM")
+                .placeholder(TIME_PLACEHOLDER)
                 .default_value(time)
         });
         time_field.update(cx, |field, cx| {
