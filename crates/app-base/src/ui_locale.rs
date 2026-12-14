@@ -131,8 +131,25 @@ fn match_os_locale(os_tag: &str, locales: &[&'static str]) -> &'static str {
         .unwrap_or("en")
 }
 
+thread_local! {
+    /// Set only by [`locale_test_lock`]: the language of the current test thread.
+    static THREAD_LOCALE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn apply_locale(locale: &str) {
-    rust_i18n::set_locale(locale);
+    let thread_scoped = THREAD_LOCALE.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let scoped = cell.is_some();
+        if scoped {
+            *cell = Some(locale.to_owned());
+        }
+        scoped
+    });
+    // The catalog language of a test thread stays on that thread, so tests that read text
+    // without the lock never see another test's language.
+    if !thread_scoped {
+        rust_i18n::set_locale(locale);
+    }
     gpui_kit::component::set_locale(locale);
 }
 
@@ -163,7 +180,11 @@ fn parse(text: &str) -> LocalePreference {
 }
 
 pub fn tr(key: &str) -> String {
-    rust_i18n::t!(key).to_string()
+    let thread_locale = THREAD_LOCALE.with(|cell| cell.borrow().clone());
+    match thread_locale {
+        Some(locale) => rust_i18n::t!(key, locale = &locale).to_string(),
+        None => rust_i18n::t!(key).to_string(),
+    }
 }
 
 pub fn tr_args(key: &str, args: &HashMap<String, String>) -> String {
@@ -200,11 +221,31 @@ pub fn localize_notice(payload: &str) -> String {
     payload.to_owned()
 }
 
-/// Serialises tests in this crate that read or set the global UI language.
-#[cfg(test)]
-pub(crate) fn locale_test_lock() -> std::sync::MutexGuard<'static, ()> {
+pub fn notice_payload(key: &str, detail: impl std::fmt::Display) -> String {
+    format!("{key}{NOTICE_DETAIL_SEP}{detail}")
+}
+
+/// Held by a test that reads or sets the UI language. It serialises such tests (the language of
+/// `gpui_kit` is global) and keeps the catalog language on this thread, starting in English.
+#[doc(hidden)]
+pub struct LocaleTestGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for LocaleTestGuard {
+    fn drop(&mut self) {
+        THREAD_LOCALE.with(|cell| *cell.borrow_mut() = None);
+        gpui_kit::component::set_locale("en");
+    }
+}
+
+#[doc(hidden)]
+pub fn locale_test_lock() -> LocaleTestGuard {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock().unwrap_or_else(|error| error.into_inner())
+    let lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    THREAD_LOCALE.with(|cell| *cell.borrow_mut() = Some("en".to_owned()));
+    gpui_kit::component::set_locale("en");
+    LocaleTestGuard { _lock: lock }
 }
 
 #[cfg(test)]
@@ -362,14 +403,24 @@ mod tests {
             catalogs["en"].len()
         );
         for locale in ["en", "de"] {
-            rust_i18n::set_locale(locale);
+            apply_locale(locale);
             let raw: Vec<_> = catalogs[locale]
                 .keys()
                 .filter(|key| tr(key) == key.as_str())
                 .collect();
             assert!(raw.is_empty(), "{locale} shows raw keys: {raw:?}");
         }
-        rust_i18n::set_locale("en");
+        apply_locale("en");
+    }
+
+    #[test]
+    fn a_test_language_stays_on_its_thread() {
+        let _guard = locale_test_lock();
+        apply_locale("de");
+        assert_eq!(tr("common.cancel"), "Abbrechen");
+        // A test that holds no lock reads the process-wide language, which stays English.
+        let elsewhere = std::thread::spawn(|| tr("common.cancel")).join().unwrap();
+        assert_eq!(elsewhere, "Cancel");
     }
 
     fn rust_sources(directory: &std::path::Path, out: &mut Vec<PathBuf>) {

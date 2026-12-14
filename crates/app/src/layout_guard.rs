@@ -5067,7 +5067,7 @@ mod frames {
 
     /// The row lookups match English labels; the i18n tests switch the
     /// process-wide language, so hold their lock while a test looks rows up.
-    fn english_ui() -> std::sync::MutexGuard<'static, ()> {
+    fn english_ui() -> app_base::ui_locale::LocaleTestGuard {
         let guard = crate::i18n::locale_test_lock();
         app_base::ui_locale::apply_locale("en");
         guard
