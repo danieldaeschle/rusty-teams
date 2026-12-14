@@ -31,6 +31,7 @@ pub fn take_commands() -> Vec<String> {
 fn received(message: &[u8]) {
     queue_command(String::from_utf8_lossy(message).trim());
     ACTIVATION.store(true, Ordering::Release);
+    crate::notify::wake::wake();
 }
 
 /// `command` travels to the running instance, which queues it for `take_commands`.

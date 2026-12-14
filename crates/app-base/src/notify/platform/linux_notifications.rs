@@ -320,6 +320,7 @@ async fn worker(
                     && let Some(event) = parse_action_invoked(&message, &by_dbus, &history)
                 {
                     let _ = events.send(event);
+                    crate::notify::wake::wake();
                 }
             }
             message = async {
@@ -332,6 +333,7 @@ async fn worker(
                     && let Some(event) = parse_replied(&message, &by_dbus, &history)
                 {
                     let _ = events.send(event);
+                    crate::notify::wake::wake();
                 }
             }
             message = async {
@@ -346,6 +348,7 @@ async fn worker(
                     }
                     if let Some(event) = parse_closed(&message, &by_dbus) {
                         let _ = events.send(event);
+                        crate::notify::wake::wake();
                     }
                 }
             }

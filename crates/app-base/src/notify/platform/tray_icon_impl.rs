@@ -1,5 +1,8 @@
 //! Menu-bar / system-tray icon via `tray-icon` (Windows and macOS).
 
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Mutex, OnceLock};
+
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -28,6 +31,40 @@ pub struct Tray {
     with_dot: Icon,
 }
 
+enum TrayEvent {
+    Menu(MenuEvent),
+    LeftClick,
+}
+
+static EVENTS: OnceLock<Mutex<Receiver<TrayEvent>>> = OnceLock::new();
+
+/// Event handlers instead of the crates' polled channels, so a click wakes the
+/// notification center's sleeping tick loop. The crates take a handler only once per
+/// process, so one channel serves every tray icon created later.
+fn events() -> &'static Mutex<Receiver<TrayEvent>> {
+    EVENTS.get_or_init(|| {
+        let (sender, receiver) = channel();
+        let menu_sender = sender.clone();
+        MenuEvent::set_event_handler(Some(move |event| {
+            let _ = menu_sender.send(TrayEvent::Menu(event));
+            crate::notify::wake::wake();
+        }));
+        TrayIconEvent::set_event_handler(Some(move |event| {
+            // Hover moves arrive constantly and are not used.
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = sender.send(TrayEvent::LeftClick);
+                crate::notify::wake::wake();
+            }
+        }));
+        Mutex::new(receiver)
+    })
+}
+
 fn tray_menu_label(key: &str) -> String {
     crate::ui_locale::tr(key)
 }
@@ -35,6 +72,7 @@ fn tray_menu_label(key: &str) -> String {
 impl Tray {
     pub fn new(presence: TrayPresence, icon_png: &[u8]) -> Option<Self> {
         let (plain, with_dot) = tray_icons(icon_png)?;
+        events();
         let open = MenuItem::with_id(ID_OPEN, tray_menu_label("tray.open"), true, None);
         let status_items: Vec<CheckMenuItem> = tray_status::STATUS_CHOICES
             .into_iter()
@@ -147,7 +185,17 @@ impl Tray {
 
     pub fn poll(&self) -> Vec<TrayCommand> {
         let mut commands = Vec::new();
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
+        let Ok(events) = events().lock() else {
+            return commands;
+        };
+        for event in events.try_iter() {
+            let event = match event {
+                TrayEvent::Menu(event) => event,
+                TrayEvent::LeftClick => {
+                    commands.push(TrayCommand::Toggle);
+                    continue;
+                }
+            };
             let id = event.id.0.as_str();
             let command = match id {
                 ID_OPEN => TrayCommand::Open,
@@ -165,16 +213,6 @@ impl Tray {
                 }
             };
             commands.push(command);
-        }
-        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                commands.push(TrayCommand::Toggle);
-            }
         }
         commands
     }

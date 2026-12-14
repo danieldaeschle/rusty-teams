@@ -63,6 +63,7 @@ struct Item {
 impl Item {
     fn send(&self, command: TrayCommand) {
         let _ = self.commands.send(command);
+        crate::notify::wake::wake();
     }
 }
 

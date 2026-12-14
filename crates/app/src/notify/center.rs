@@ -37,6 +37,7 @@ use super::stack::{
 };
 use super::taskbar::taskbar_badge_count;
 use super::text::describe;
+use super::tick_report::TickReport;
 use super::toast::{PillView, ToastView};
 use super::urgent_repeat::UrgentRepeats;
 use crate::active_appearance::{self, ActiveAppearance};
@@ -55,8 +56,13 @@ use crate::own_status;
 use crate::runtime;
 use crate::settings_section::SettingsSection;
 use crate::single_instance;
+use app_base::notify::wake;
 
 const TICK: Duration = Duration::from_millis(33);
+/// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
+/// A sleep across a suspend can run on after resume, so this bounds how late a meeting
+/// reminder can come then.
+const IDLE_TICK: Duration = Duration::from_secs(15);
 const SLIDE_DURATION: Duration = Duration::from_millis(180);
 const SLIDE_DISTANCE: f32 = 48.;
 const DEMO_SPEC_DELAY: Duration = Duration::from_secs(3);
@@ -154,6 +160,7 @@ pub struct NotificationCenter {
     started_at: DateTime<Utc>,
     known_proposals: HashSet<String>,
     _proposal_observation: Option<Subscription>,
+    tick_report: TickReport,
 }
 
 impl NotificationCenter {
@@ -200,6 +207,7 @@ impl NotificationCenter {
             agent_api::handle(cx).map(|api| cx.observe(&api, |this, _, cx| this.on_proposals(cx)));
         let center = NotificationCenter {
             started_at: Utc::now(),
+            tick_report: TickReport::new(Instant::now()),
             known_proposals: HashSet::new(),
             _proposal_observation: proposal_observation,
             main_window: window.window_handle(),
@@ -255,11 +263,19 @@ impl NotificationCenter {
             _locale_observation: locale_observation,
             _agent_subscription: agent_subscription,
         };
+        let mut wakes = wake::listen();
         cx.spawn(async move |this, cx| {
+            let mut delay = TICK;
             loop {
-                cx.background_executor().timer(TICK).await;
-                if this.update(cx, |center, cx| center.tick(cx)).is_err() {
-                    break;
+                let timer = cx.background_executor().timer(delay);
+                wake::sleep_or_wake(&mut wakes, timer).await;
+                let next = this.update(cx, |center, cx| {
+                    center.tick(cx);
+                    center.next_tick_delay(cx)
+                });
+                match next {
+                    Ok(next) => delay = next,
+                    Err(_) => break,
                 }
             }
         })
@@ -492,6 +508,14 @@ impl NotificationCenter {
             }
             _ => {}
         }
+        // Rings, reminders, calls and calendar edits need the tick; presence, typing,
+        // draft and image events are frequent and never do.
+        if !matches!(
+            event,
+            AppEvent::Directory | AppEvent::Typing | AppEvent::LocalPreviews | AppEvent::Images(_)
+        ) {
+            wake::wake();
+        }
     }
 
     fn on_selection(&mut self, cx: &mut Context<Self>) {
@@ -583,6 +607,7 @@ impl NotificationCenter {
         self.present(&incoming, decision, cx);
         if !environment.chat_in_foreground {
             self.urgent_repeats.track(&incoming, Utc::now());
+            wake::wake();
         }
         if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
@@ -1291,17 +1316,7 @@ impl NotificationCenter {
             self.app
                 .update(cx, |state, cx| state.tick_meeting_reminders(show, cx));
         }
-        let needs_sync = !self.stack.is_empty()
-            || !self.windows.is_empty()
-            || self.pill.is_some()
-            || !self.call_windows.is_empty()
-            || self.app.read(cx).rings.is_ringing()
-            || !self.app.read(cx).meeting_toasts.is_empty();
-        #[cfg(target_os = "linux")]
-        let needs_sync = needs_sync
-            || !self.desktop_close.is_empty()
-            || !self.desktop_withdraw.is_empty()
-            || !self.desktop_published.is_empty();
+        let needs_sync = self.needs_sync(cx);
         #[cfg(target_os = "linux")]
         if self
             .desktop
@@ -1331,6 +1346,55 @@ impl NotificationCenter {
             self.app
                 .update(cx, |state, cx| state.run_remote_command(&command, cx));
         }
+    }
+
+    /// Anything on screen, opening, ringing or repeating needs the fast tick.
+    fn busy(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        self.needs_sync(cx)
+            || !self.opening.is_empty()
+            || self.pill_opening
+            || !self.call_opening.is_empty()
+            || !self.urgent_repeats.is_empty()
+            || !state.rings.is_empty()
+    }
+
+    /// Windows, sounds or desktop notifications to place or update this tick.
+    fn needs_sync(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        let needs_sync = !self.stack.is_empty()
+            || !self.windows.is_empty()
+            || self.pill.is_some()
+            || !self.call_windows.is_empty()
+            || state.rings.is_ringing()
+            || !state.meeting_toasts.is_empty();
+        // `desktop_published` mirrors the toasts, rings and reminders above: the sync after
+        // the last one goes closes their desktop notifications and empties it.
+        #[cfg(target_os = "linux")]
+        let needs_sync = needs_sync
+            || !self.desktop_close.is_empty()
+            || !self.desktop_withdraw.is_empty()
+            || !self.desktop_published.is_empty();
+        needs_sync
+    }
+
+    /// Idle, the loop sleeps until the next meeting reminder check, at most [`IDLE_TICK`].
+    fn next_tick_delay(&mut self, cx: &mut Context<Self>) -> Duration {
+        let busy = self.busy(cx);
+        if let Some(line) = self.tick_report.note(busy, Instant::now()) {
+            app_base::diagnostics::record(line);
+        }
+        if busy {
+            return TICK;
+        }
+        let until_reminder = self
+            .app
+            .read(cx)
+            .meeting_toasts
+            .next_check()
+            .and_then(|next| (next - Utc::now()).to_std().ok())
+            .unwrap_or_default();
+        until_reminder.clamp(TICK, IDLE_TICK)
     }
 
     fn repeat_urgent(&mut self, cx: &mut Context<Self>) {
@@ -1363,6 +1427,7 @@ impl NotificationCenter {
     #[cfg(target_os = "linux")]
     fn queue_desktop_close(&mut self, key: DesktopKey) {
         self.desktop_close.push(key.replace_token());
+        wake::wake();
     }
 
     #[cfg(target_os = "linux")]
@@ -1511,6 +1576,7 @@ impl NotificationCenter {
                 .collect();
             let withdraw = self.desktop_history.read_since(&unread, &showing);
             self.desktop_withdraw.extend(withdraw);
+            wake::wake();
         }
         for toast in desktop_payload::one_per_replace_key(&message_toasts) {
             if !toast.conversation_id.is_empty() {
@@ -1816,6 +1882,7 @@ impl NotificationCenter {
                 .collect();
             let withdraw = self.desktop_history.read_since(&still_unread, &showing);
             self.desktop_withdraw.extend(withdraw);
+            wake::wake();
         }
         let badge = badge_for(count);
         let mention_dot = !self.unread_mentions.is_empty();
