@@ -80,7 +80,8 @@ fn format_palette_section(header: &str, p: &Palette) -> String {
          # bubble_other = \"#{:06X}\"\n\
          # green = \"#{:06X}\"\n\
          # red = \"#{:06X}\"\n\
-         # amber = \"#{:06X}\"\n",
+         # amber = \"#{:06X}\"\n\
+         # start_meeting_background = \"#{:06X}\"\n",
         p.background,
         p.surface,
         p.surface_raised,
@@ -105,6 +106,7 @@ fn format_palette_section(header: &str, p: &Palette) -> String {
         p.green,
         p.red,
         p.amber,
+        p.start_meeting_background,
     )
 }
 
@@ -298,6 +300,7 @@ fn apply_map(palette: &mut Palette, map: &HashMap<String, u32>) {
             "inline_code_border" => palette.inline_code_border = value,
             "code_frame" => palette.code_frame = value,
             "table_header" => palette.table_header = value,
+            "start_meeting_background" => palette.start_meeting_background = value,
             _ => {}
         }
     }
@@ -316,6 +319,7 @@ mod tests {
             [dark]
             background = 0x101216
             green = '#22c55e'
+            start_meeting_background = "#334155"
             bad = "not-a-color"
 
             [light]
@@ -327,6 +331,7 @@ mod tests {
         assert_eq!(dark.accent, 0x1E5EFF);
         assert_eq!(dark.background, 0x101216);
         assert_eq!(dark.green, 0x22c55e);
+        assert_eq!(dark.start_meeting_background, 0x334155);
 
         let light_base = schemes::default_scheme().palette(Shade::Light);
         let light = parsed.apply(light_base);
