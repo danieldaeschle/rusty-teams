@@ -5,10 +5,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use chrono::{DateTime, TimeZone, Utc};
 use mcp::{
-    Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, EncodedImage, FileInfo, ForwardedInfo,
-    ImageInfo, ImageKind, LinkInfo, Meeting, MeetingDraft, MeetingOutcome, MentionInfo,
-    MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo, ServerHandle, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    Access, AgentHub, AgentPolicy, BusySlot, CreatedMeeting, DirectoryPerson, EncodedImage,
+    FileInfo, ForwardedInfo, ImageInfo, ImageKind, LinkInfo, Meeting, MeetingDraft, MeetingOutcome,
+    MentionInfo, MessageExtras, Outcome, PersonAvailability, QuoteInfo, ReactionInfo, ServerHandle,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn, UiEvent,
 };
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig};
@@ -226,6 +226,22 @@ impl TeamsSource for FakeSource {
         })
     }
 
+    fn person_by_email<'a>(&'a self, email: &'a str) -> SourceFuture<'a, Option<DirectoryPerson>> {
+        Box::pin(async move {
+            Ok(match email {
+                "ann@contoso.com" => Some(DirectoryPerson {
+                    user_id: "user-ann".to_owned(),
+                    name: "Ann Example".to_owned(),
+                }),
+                "bo@fabrikam.com" => Some(DirectoryPerson {
+                    user_id: "user-bo".to_owned(),
+                    name: "Bo External".to_owned(),
+                }),
+                _ => None,
+            })
+        })
+    }
+
     fn transcript<'a>(&'a self, meeting_chat_id: &'a str) -> SourceFuture<'a, Transcript> {
         Box::pin(async move {
             if meeting_chat_id != MEETING_CHAT {
@@ -251,6 +267,7 @@ struct Harness {
     store: Arc<Store>,
     hub: Arc<AgentHub>,
     server: ServerHandle,
+    ui: std::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<UiEvent>>,
 }
 
 impl Harness {
@@ -274,7 +291,7 @@ impl Harness {
             transcripts,
             ..AgentPolicy::default()
         };
-        let (ui, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (ui, receiver) = tokio::sync::mpsc::unbounded_channel();
         let hub = AgentHub::new(store.clone(), policy, ui);
         let server = mcp::start(
             hub.clone(),
@@ -286,7 +303,12 @@ impl Harness {
         )
         .await
         .unwrap();
-        Harness { store, hub, server }
+        Harness {
+            store,
+            hub,
+            server,
+            ui: std::sync::Mutex::new(receiver),
+        }
     }
 
     fn url(&self) -> String {
@@ -434,7 +456,7 @@ async fn raw_status(addr: std::net::SocketAddr, host: &str, authorization: Optio
 }
 
 #[tokio::test]
-async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
+async fn lists_all_fifteen_tools_and_marks_reads_read_only() {
     let harness = Harness::start(true).await;
     let client = harness.client().await;
     let tools = client.list_all_tools().await.unwrap();
@@ -449,6 +471,7 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
             "write_message",
             "add_reaction",
             "create_meeting",
+            "draft_new_chat",
             "schedule_wakeup",
         ]
         .contains(&tool.name.as_ref());
@@ -464,6 +487,7 @@ async fn lists_all_fourteen_tools_and_marks_reads_read_only() {
         [
             "add_reaction",
             "create_meeting",
+            "draft_new_chat",
             "find_availability",
             "get_image",
             "get_transcript",
@@ -1823,4 +1847,66 @@ async fn meetings_need_the_permission_and_go_through_review() {
         (body["state"].as_str(), body["join_url"].as_str()),
         (Some("created"), Some("https://teams.example/new"))
     );
+}
+
+#[tokio::test]
+async fn draft_new_chat_opens_new_chat_filled_in_and_sends_nothing() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (error, text) = call(
+        &client,
+        "draft_new_chat",
+        json!({
+            "emails": ["Ann@Contoso.com", "bo@fabrikam.com"],
+            "topic": "Planning",
+            "text": "Hello both",
+        }),
+    )
+    .await;
+    assert!(!error, "{text}");
+    let result = json_of(&text);
+    assert_eq!(result["state"], "drafted");
+    assert_eq!(result["people"][1]["name"], "Bo External");
+    let event = harness.ui.lock().unwrap().try_recv().unwrap();
+    let UiEvent::NewChatDrafted(draft) = event else {
+        panic!("expected NewChatDrafted");
+    };
+    assert_eq!(draft.topic.as_deref(), Some("Planning"));
+    assert_eq!(draft.text, "Hello both");
+    let ids: Vec<_> = draft
+        .people
+        .iter()
+        .map(|person| person.user_id.as_str())
+        .collect();
+    assert_eq!(ids, ["user-ann", "user-bo"]);
+    assert!(
+        harness.ui.lock().unwrap().try_recv().is_err(),
+        "nothing else is proposed or sent"
+    );
+}
+
+#[tokio::test]
+async fn draft_new_chat_names_unknown_addresses_and_needs_write() {
+    let harness = Harness::start(true).await;
+    let client = harness.client().await;
+    let (error, text) = call(
+        &client,
+        "draft_new_chat",
+        json!({"emails": ["ann@contoso.com", "nobody@example.com"], "text": "Hi"}),
+    )
+    .await;
+    assert!(error);
+    assert!(text.contains("nobody@example.com"), "{text}");
+    assert!(harness.ui.lock().unwrap().try_recv().is_err());
+
+    let read_only = Harness::start(false).await;
+    let client = read_only.client().await;
+    let (error, text) = call(
+        &client,
+        "draft_new_chat",
+        json!({"emails": ["ann@contoso.com"], "text": "Hi"}),
+    )
+    .await;
+    assert!(error);
+    assert!(text.contains("writing is turned off"), "{text}");
 }

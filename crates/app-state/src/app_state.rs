@@ -157,6 +157,8 @@ pub struct AppState {
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
     pub new_chat_people: Vec<store::MemberRecord>,
+    /// Group name and first message an agent filled in for the next New chat screen.
+    pub new_chat_prefill: Option<NewChatPrefill>,
     /// Group chats whose new picture is being sent: a second one waits, or the older could land last.
     pub(crate) pictures_in_flight: HashSet<String>,
     /// A resend of the outbox runs: a second Engine or PersonalSession event would send its rows again.
@@ -295,6 +297,12 @@ pub struct AppHandle(pub Entity<AppState>);
 
 impl Global for AppHandle {}
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewChatPrefill {
+    pub topic: Option<String>,
+    pub text: String,
+}
+
 impl EventEmitter<AppEvent> for AppState {}
 
 pub fn selection_for(sidebar: &Sidebar, conversation_id: &str) -> Option<Selection> {
@@ -367,6 +375,7 @@ impl AppState {
             acked_urgent: Default::default(),
             new_chat: false,
             new_chat_people: Vec::new(),
+            new_chat_prefill: None,
             pictures_in_flight: HashSet::new(),
             outbox_resending: false,
             connection: if mode.demo {
@@ -1490,6 +1499,20 @@ impl AppState {
             cx.emit(AppEvent::Sidebar);
             cx.notify();
         }
+    }
+
+    /// Opens New chat filled in by an agent (MCP draft_new_chat). Nothing is sent until the
+    /// user presses Send.
+    pub fn start_drafted_chat(
+        &mut self,
+        people: Vec<store::MemberRecord>,
+        prefill: NewChatPrefill,
+        cx: &mut Context<Self>,
+    ) {
+        self.new_chat_people = people;
+        self.new_chat_prefill = Some(prefill);
+        self.new_chat = false;
+        self.start_new_chat(cx);
     }
 
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {

@@ -42,7 +42,7 @@ pub struct CreateMeetingParams {
     pub agent: Option<String>,
 }
 
-fn valid_email(address: &str) -> bool {
+pub(crate) fn valid_email(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else {
         return false;
     };

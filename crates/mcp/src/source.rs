@@ -157,6 +157,13 @@ pub struct EncodedImage {
     pub height: u32,
 }
 
+/// A person found by email address in the directory or, for other organizations, as External.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryPerson {
+    pub user_id: String,
+    pub name: String,
+}
+
 pub trait TeamsSource: Send + Sync + 'static {
     fn store(&self) -> Result<Arc<Store>, SourceError>;
 
@@ -210,5 +217,10 @@ pub trait TeamsSource: Send + Sync + 'static {
 
     fn create_meeting(&self, _draft: MeetingDraft) -> SourceFuture<'_, CreatedMeeting> {
         Box::pin(async { Err(SourceError::Unsupported("create_meeting")) })
+    }
+
+    /// The person with exactly this email address, as the New chat search finds them.
+    fn person_by_email<'a>(&'a self, _email: &'a str) -> SourceFuture<'a, Option<DirectoryPerson>> {
+        Box::pin(async { Err(SourceError::Unsupported("person_by_email")) })
     }
 }

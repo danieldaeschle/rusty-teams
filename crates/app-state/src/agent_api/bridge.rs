@@ -156,7 +156,9 @@ pub fn apply(
         } => {
             reactions.remove(&(conversation_id, message_id));
         }
-        UiEvent::MeetingProposalsChanged | UiEvent::WakeupScheduled(_) => {}
+        UiEvent::MeetingProposalsChanged
+        | UiEvent::WakeupScheduled(_)
+        | UiEvent::NewChatDrafted(_) => {}
     }
 }
 

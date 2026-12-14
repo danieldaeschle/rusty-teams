@@ -109,6 +109,22 @@ pub struct NewReactionProposal {
     pub direct: bool,
 }
 
+/// A new chat an agent filled in: people, optional group name and message. The app opens it in
+/// its New chat screen; nothing is created or sent until the user presses Send there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewChatDraft {
+    pub people: Vec<DraftPerson>,
+    pub topic: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DraftPerson {
+    pub email: String,
+    pub user_id: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingProposal {
     pub id: String,
@@ -273,6 +289,7 @@ pub enum UiEvent {
     },
     MeetingProposalsChanged,
     WakeupScheduled(Wakeup),
+    NewChatDrafted(NewChatDraft),
 }
 
 #[derive(Default)]
@@ -729,6 +746,11 @@ impl AgentHub {
         drop(state);
         let _ = self.ui.send(UiEvent::MeetingProposalsChanged);
         Ok(proposal)
+    }
+
+    /// Hands a filled-in new chat to the app. Returns false when the app is not listening.
+    pub fn draft_new_chat(&self, draft: NewChatDraft) -> bool {
+        self.ui.send(UiEvent::NewChatDrafted(draft)).is_ok()
     }
 
     pub fn pending_meetings(&self) -> Vec<MeetingProposal> {

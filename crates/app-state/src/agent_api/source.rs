@@ -4,7 +4,7 @@ use std::time::Duration;
 use chatsvc::{Attendee, Calendar, NewEvent, Repeat, Transcripts};
 use chrono::{DateTime, Utc};
 use mcp::{
-    BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingDraft, MessageExtras,
+    BusySlot, CreatedMeeting, DirectoryPerson, EncodedImage, Meeting, MeetingDraft, MessageExtras,
     PersonAvailability, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use store::{MessageRecord, Store};
@@ -230,6 +230,29 @@ impl TeamsSource for AppSource {
             Ok(CreatedMeeting {
                 join_url: created.join_url,
             })
+        })
+    }
+
+    fn person_by_email<'a>(&'a self, email: &'a str) -> SourceFuture<'a, Option<DirectoryPerson>> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let users = engine
+                .search_people(email)
+                .await
+                .map_err(|error| SourceError::Failed(error.to_string()))?;
+            Ok(users
+                .into_iter()
+                .find(|user| {
+                    teams_core::native::user_has_address(
+                        user.mail.as_deref(),
+                        user.user_principal_name.as_deref(),
+                        email,
+                    )
+                })
+                .map(|user| DirectoryPerson {
+                    name: user.display_name.unwrap_or_else(|| email.to_owned()),
+                    user_id: user.id,
+                }))
         })
     }
 

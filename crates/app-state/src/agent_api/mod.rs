@@ -584,6 +584,10 @@ impl AgentApi {
             }
             return;
         }
+        if let mcp::UiEvent::NewChatDrafted(draft) = event {
+            open_drafted_chat(draft, cx);
+            return;
+        }
         if matches!(event, mcp::UiEvent::MeetingProposalsChanged) {
             let pending = self.hub.pending_meetings();
             for proposal in meetings::unannounced(&self.announced_meetings, &pending) {
@@ -742,4 +746,26 @@ mod tests {
         assert_eq!(agent_label(Some("other")), "Agent");
         assert_eq!(agent_label(None), "Agent");
     }
+}
+
+/// An agent's draft_new_chat: New chat with the people, group name and message filled in.
+fn open_drafted_chat(draft: mcp::NewChatDraft, cx: &mut App) {
+    let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() else {
+        return;
+    };
+    let people = draft
+        .people
+        .into_iter()
+        .map(|person| store::MemberRecord {
+            user_id: Some(person.user_id),
+            display_name: person.name,
+        })
+        .collect();
+    let prefill = crate::app_state::NewChatPrefill {
+        topic: draft.topic,
+        text: draft.text,
+    };
+    handle.0.clone().update(cx, |state, cx| {
+        state.start_drafted_chat(people, prefill, cx)
+    });
 }

@@ -16,12 +16,14 @@ use serde_json::json;
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, RecentScope, Store};
 
 use crate::hub::{
-    AgentHub, FreeWritingAsk, NewProposal, NewReactionProposal, ProposalImage, ProposalMention,
+    AgentHub, DraftPerson, FreeWritingAsk, NewChatDraft, NewProposal, NewReactionProposal,
+    ProposalImage, ProposalMention,
 };
 use crate::meetings::{
     CreateMeetingParams, FindAvailabilityParams, MEETINGS_DISABLED, availability_request,
     meeting_draft,
 };
+use crate::new_chat::{DraftNewChatParams, check_draft};
 use crate::policy::{AgentPolicy, ConversationKind};
 use crate::source::{
     FileInfo, ForwardedInfo, ImageInfo, LinkInfo, MentionInfo, QuoteInfo, ReactionInfo, TeamsSource,
@@ -990,6 +992,60 @@ impl TeamsTools {
             .await
             .map_err(failure)?;
         Ok(render(json!({ "people": people })))
+    }
+
+    #[tool(
+        annotations(read_only_hint = false, destructive_hint = false),
+        description = "Start a new chat with people who have no chat with the user yet: opens rusty-teams' New chat screen with the people (by email address; other organizations as External), the group name and the first message filled in. Nothing is created or sent: the user checks it and presses Send, which creates the chat like Teams does. Needs write permission. Returns state \"drafted\" and the people found; fails listing any address that matches nobody. For an existing chat use write_message."
+    )]
+    async fn draft_new_chat(
+        &self,
+        Parameters(params): Parameters<DraftNewChatParams>,
+    ) -> Result<String, String> {
+        ensure_short(&[
+            ("agent", params.agent.as_deref().unwrap_or_default()),
+            (
+                "session_id",
+                params.session_id.as_deref().unwrap_or_default(),
+            ),
+        ])?;
+        let policy = self.hub.policy();
+        if !policy.enabled || !policy.write {
+            return Err(WRITE_DISABLED.to_owned());
+        }
+        let checked = check_draft(&params)?;
+        let mut people = Vec::with_capacity(checked.emails.len());
+        let mut not_found = Vec::new();
+        for email in &checked.emails {
+            match self.source.person_by_email(email).await.map_err(failure)? {
+                Some(person) => people.push(DraftPerson {
+                    email: email.clone(),
+                    user_id: person.user_id,
+                    name: person.name,
+                }),
+                None => not_found.push(email.clone()),
+            }
+        }
+        if !not_found.is_empty() {
+            return Err(format!(
+                "no Teams user found for {} (they may be a guest or outside federation)",
+                not_found.join(", ")
+            ));
+        }
+        if let Some(me) = self.source.me_id()
+            && people.iter().any(|person| person.user_id == me)
+        {
+            return Err("leave out the user's own address".to_owned());
+        }
+        let drafted = self.hub.draft_new_chat(NewChatDraft {
+            people: people.clone(),
+            topic: checked.topic,
+            text: checked.text,
+        });
+        if !drafted {
+            return Err("rusty-teams could not open the New chat screen".to_owned());
+        }
+        Ok(render(json!({ "state": "drafted", "people": people })))
     }
 
     #[tool(

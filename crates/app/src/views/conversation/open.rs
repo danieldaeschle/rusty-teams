@@ -165,6 +165,18 @@ impl ConversationView {
             self.draft
                 .update(cx, |draft, cx| draft.set_chips(chips, cx));
         }
+        let prefill = self
+            .app
+            .update(cx, |state, _| state.new_chat_prefill.take());
+        if let Some(prefill) = prefill {
+            if let Some(topic) = prefill.topic.as_deref() {
+                self.draft
+                    .update(cx, |draft, cx| draft.set_group_name(topic, window, cx));
+            }
+            self.set_composer_text(&prefill.text, window, cx);
+            cx.notify();
+            return;
+        }
         self.draft
             .update(cx, |draft, cx| draft.focus_query(window, cx));
         cx.notify();

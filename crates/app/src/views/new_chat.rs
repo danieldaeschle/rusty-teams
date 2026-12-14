@@ -292,6 +292,12 @@ impl NewChatDraft {
         cx.notify();
     }
 
+    pub fn set_group_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        cx.emit(NewChatEvent::Changed);
+    }
+
     pub fn group_name(&self, cx: &App) -> String {
         self.name.read(cx).value().trim().to_owned()
     }
