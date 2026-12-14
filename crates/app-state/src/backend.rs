@@ -41,7 +41,7 @@ const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
 const PRESENCE_RESUBSCRIBE: Duration = Duration::from_secs(30 * 60);
 const MAX_ERROR_CHARS: usize = 120;
 const IMAGE_DIRECTORY: &str = "images";
-const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
+pub(crate) const IMAGE_CACHE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_ARRIVAL_PREVIEWS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,7 +247,7 @@ fn refresh_refused(error: &teams_core::Error) -> bool {
     matches!(error, teams_core::Error::Graph(graph::Error::Session(inner)) if inner.refresh_refused())
 }
 
-fn image_directory(account: &Account) -> Option<std::path::PathBuf> {
+pub(crate) fn image_directory(account: &Account) -> Option<std::path::PathBuf> {
     account
         .data_local_dir()
         .map(|folder| folder.join(IMAGE_DIRECTORY))
