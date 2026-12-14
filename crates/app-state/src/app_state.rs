@@ -1163,6 +1163,7 @@ impl AppState {
 
     pub fn request_presence(&mut self, user_ids: Vec<String>, cx: &mut Context<Self>) {
         let now = Instant::now();
+        self.directory.prune_requests(now);
         let pushed = self.live == LiveState::Live;
         let wanted = self.directory.stale_presence(user_ids, now, pushed);
         if wanted.is_empty() {

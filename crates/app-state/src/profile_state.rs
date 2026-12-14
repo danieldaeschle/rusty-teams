@@ -30,7 +30,27 @@ pub struct ProfileRequest {
     pub anchor: Point<Pixels>,
 }
 
+/// Profile cards hold decoded profile data. Bound the per-session cache just like avatars.
+const PROFILE_CACHE_CAP: usize = 256;
+
 pub type ProfileCache = HashMap<String, ProfileEntry>;
+
+/// Drops the least recently fetched profiles once the cache grows past its cap.
+/// In-flight lookups and the profile card currently on screen are kept.
+pub fn prune_profiles(cache: &mut ProfileCache, protected: &[&str]) {
+    if cache.len() <= PROFILE_CACHE_CAP {
+        return;
+    }
+    let mut stale = cache
+        .iter()
+        .filter(|(id, entry)| !entry.fetching && !protected.contains(&id.as_str()))
+        .map(|(id, entry)| (entry.fetched_at, id.clone()))
+        .collect::<Vec<_>>();
+    stale.sort_by_key(|(at, _)| *at);
+    for (_, id) in stale.into_iter().take(cache.len() - PROFILE_CACHE_CAP) {
+        cache.remove(&id);
+    }
+}
 
 impl AppState {
     pub fn open_profile_card(
@@ -54,6 +74,27 @@ impl AppState {
     }
 
     pub fn request_profile(&mut self, user_id: &str, force: bool, cx: &mut Context<Self>) {
+        let mut protected = Vec::new();
+        if let Some(request) = &self.profile_request {
+            protected.push(request.user_id.as_str());
+        }
+        // The 1:1 partner's out-of-office notice reads this cache on every render.
+        if let (Some(crate::app_state::Selection::Chat(chat_id)), Some(me)) =
+            (&self.selection, self.directory.me.as_ref())
+        {
+            if let Some(chat) = self.sidebar.chats.iter().find(|chat| &chat.id == chat_id) {
+                if crate::data::is_one_on_one(chat) {
+                    for member in &chat.members {
+                        if member.user_id.as_deref().is_some_and(|id| id != me.user_id) {
+                            if let Some(user_id) = &member.user_id {
+                                protected.push(user_id.as_str());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        prune_profiles(&mut self.profiles, &protected);
         let now = Instant::now();
         let entry = self.profiles.entry(user_id.to_owned()).or_default();
         if entry.fetching || (!force && entry.is_fresh(now)) {
@@ -180,5 +221,31 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use crate::profile_state::{PROFILE_CACHE_CAP, ProfileCache, ProfileEntry, prune_profiles};
+
+    #[test]
+    fn profile_cache_is_bounded_and_keeps_in_flight_entries() {
+        let mut cache = ProfileCache::new();
+        for index in 0..(PROFILE_CACHE_CAP + 5) {
+            cache.insert(
+                format!("u{index}"),
+                ProfileEntry {
+                    fetched_at: Some(Instant::now() - Duration::from_secs(index as u64)),
+                    ..ProfileEntry::default()
+                },
+            );
+        }
+        let in_flight = format!("u{}", PROFILE_CACHE_CAP);
+        cache.get_mut(&in_flight).unwrap().fetching = true;
+        prune_profiles(&mut cache, &[]);
+        assert_eq!(cache.len(), PROFILE_CACHE_CAP);
+        assert!(cache.contains_key(&in_flight));
     }
 }

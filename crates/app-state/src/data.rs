@@ -20,6 +20,9 @@ const MUTED_KIND_MARKER: &str = "muted";
 const PRESENCE_MAX_AGE: Duration = Duration::from_secs(60);
 const PUSHED_PRESENCE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 const MEMBER_FACE_LIMIT: usize = 2;
+/// Request/failure markers are retry gates, not data: drop them once they are too old
+/// to affect the next retry decision.
+const REQUEST_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
@@ -163,6 +166,18 @@ pub enum AddressLookup {
 }
 
 impl Directory {
+    /// Drops stale request markers. Called on each presence refresh so the
+    /// request/failure maps cannot grow for the whole session.
+    pub fn prune_requests(&mut self, now: Instant) {
+        let fresh = |at: Instant| now.saturating_duration_since(at) < REQUEST_MAX_AGE;
+        self.presence_requested.retain(|_, at| fresh(*at));
+        self.images_failed.retain(|_, at| fresh(*at));
+        self.avatars_failed.retain(|_, at| fresh(*at));
+        // address_ids::Missing is the answer "nobody has this address", not just a
+        // retry gate. Its own 10-minute retry already bounds lookups; pruning it would
+        // turn a known missing address into an unknown one and re-query forever.
+    }
+
     pub fn is_external(&self, user_id: &str) -> bool {
         self.external.contains_key(user_id)
     }
@@ -180,7 +195,9 @@ impl Directory {
     }
 
     pub fn mark_image_failed(&mut self, key: &str) {
-        self.images_failed.insert(key.to_owned(), Instant::now());
+        let now = Instant::now();
+        self.prune_requests(now);
+        self.images_failed.insert(key.to_owned(), now);
         self.images_requested.remove(key);
     }
 
@@ -415,6 +432,7 @@ impl Directory {
     }
 
     pub fn mark_presence_requested(&mut self, user_ids: &[String], now: Instant) {
+        self.prune_requests(now);
         for user_id in user_ids {
             self.presence_requested.insert(user_id.clone(), now);
         }
@@ -932,6 +950,30 @@ mod tests {
             .map(|image| image.url)
             .collect();
         assert_eq!(requested, [proxied, ams]);
+    }
+
+    #[test]
+    fn stale_request_markers_are_pruned() {
+        let mut directory = Directory::default();
+        let old = Instant::now() - REQUEST_MAX_AGE - Duration::from_secs(1);
+        directory.presence_requested.insert("a".into(), old);
+        directory
+            .presence_requested
+            .insert("b".into(), Instant::now());
+        directory.images_failed.insert("x".into(), old);
+        directory
+            .address_ids
+            .insert("old@example.com".into(), AddressLookup::Missing(old));
+        directory.address_ids.insert(
+            "new@example.com".into(),
+            AddressLookup::Missing(Instant::now()),
+        );
+        directory.prune_requests(Instant::now());
+        assert_eq!(directory.presence_requested.len(), 1);
+        assert!(directory.presence_requested.contains_key("b"));
+        assert!(directory.images_failed.is_empty());
+        assert_eq!(directory.address_ids.len(), 2);
+        assert!(directory.address_ids.contains_key("old@example.com"));
     }
 
     #[test]

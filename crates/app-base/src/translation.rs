@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, Utc};
 use store::MessageRecord;
@@ -8,6 +8,10 @@ use teams_core::{
 };
 
 pub type MessageKey = (String, String);
+
+/// Translations hold full HTML per message. Cap them so a long session cannot grow without bound.
+/// The cap is far above one chat window, so a translation on screen is never evicted mid-view.
+const TRANSLATION_CACHE_CAP: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TranslationLine {
@@ -123,6 +127,7 @@ pub struct TranslationState {
     asked: HashMap<String, HashSet<String>>,
     pub auto_scheduled: HashSet<String>,
     cache: HashMap<CacheKey, CachedTranslation>,
+    cache_order: VecDeque<CacheKey>,
     shown: HashSet<MessageKey>,
     working: HashSet<MessageKey>,
     failed: HashSet<MessageKey>,
@@ -245,15 +250,21 @@ impl TranslationState {
             .and_then(|stamps| stamps.get(message_id))
             .and_then(|stamp| LanguageStamp::parse(stamp))
             .and_then(|stamp| stamp.candidates.first().map(|(code, _)| code.clone()));
-        self.cache.insert(
-            CacheKey {
-                conversation_id: conversation_id.to_owned(),
-                message_id: message_id.to_owned(),
-                version,
-                target: target.to_owned(),
-            },
-            CachedTranslation { html, source },
-        );
+        let cache_key = CacheKey {
+            conversation_id: conversation_id.to_owned(),
+            message_id: message_id.to_owned(),
+            version,
+            target: target.to_owned(),
+        };
+        self.cache_order.retain(|key| key != &cache_key);
+        self.cache_order.push_back(cache_key.clone());
+        self.cache
+            .insert(cache_key, CachedTranslation { html, source });
+        while self.cache.len() > TRANSLATION_CACHE_CAP {
+            if let Some(oldest) = self.cache_order.pop_front() {
+                self.cache.remove(&oldest);
+            }
+        }
         self.shown.insert(key);
     }
 
@@ -473,6 +484,23 @@ mod tests {
         assert!(state.was_asked("chat", "m1"));
         assert!(!state.was_asked("chat", "m2"));
         assert!(!state.was_asked("other", "m1"));
+    }
+
+    #[test]
+    fn translation_cache_stays_bounded_and_keeps_the_newest() {
+        let mut state = TranslationState::default();
+        for index in 0..(TRANSLATION_CACHE_CAP + 10) {
+            state.finish(
+                "chat",
+                &format!("m{index}"),
+                1,
+                "en",
+                format!("<p>{index}</p>"),
+            );
+        }
+        assert_eq!(state.cache.len(), TRANSLATION_CACHE_CAP);
+        assert!(state.is_cached("chat", &format!("m{}", TRANSLATION_CACHE_CAP + 9), 1));
+        assert!(!state.is_cached("chat", "m0", 1));
     }
 
     #[test]

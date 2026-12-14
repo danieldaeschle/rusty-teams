@@ -15,6 +15,9 @@ const DATABASE_FILE: &str = "cache.sqlite3";
 const SLOW_WAIT: Duration = Duration::from_millis(50);
 const SLOW_HOLD: Duration = Duration::from_millis(100);
 const READERS: usize = 3;
+/// Negative means KiB, not pages. Four connections at SQLite's 2 MB default
+/// cost more than this small database needs.
+const PAGE_CACHE_KIB: i64 = -2000;
 
 static SLOW_LOCK_REPORTER: OnceLock<fn(String)> = OnceLock::new();
 
@@ -70,6 +73,7 @@ impl Store {
     fn from_connection(mut connection: Connection) -> Result<Self> {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "cache_size", PAGE_CACHE_KIB)?;
         migrations::migrate(&mut connection)?;
         Ok(Store {
             connection: Mutex::new(connection),
@@ -118,6 +122,7 @@ fn open_reader(path: &Path) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     connection.busy_timeout(Duration::from_secs(5))?;
+    connection.pragma_update(None, "cache_size", PAGE_CACHE_KIB)?;
     Ok(connection)
 }
 
@@ -189,6 +194,24 @@ pub(crate) fn json_ids(ids: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::Store;
+
+    #[test]
+    fn connections_use_the_small_page_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(&directory.path().join("cache.sqlite3")).unwrap();
+        let writer_cache: i64 = store
+            .lock()
+            .unwrap()
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(writer_cache, super::PAGE_CACHE_KIB);
+        let reader_cache: i64 = store
+            .read()
+            .unwrap()
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(reader_cache, super::PAGE_CACHE_KIB);
+    }
 
     #[test]
     fn a_read_does_not_wait_for_a_held_write_lock() {

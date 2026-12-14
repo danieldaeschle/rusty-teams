@@ -1,6 +1,10 @@
 use std::time::Duration;
 
 const RECENT_WINDOW: usize = 16;
+/// A long meeting adds one entry per utterance. Full transcripts come from the service
+/// (MCP get_transcript); this is only the live panel's cache. Cap it well above any
+/// normal meeting so the visible search is unaffected, but a runaway feed cannot grow forever.
+const TRANSCRIPT_CAP: usize = 10_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptEntry {
@@ -29,6 +33,10 @@ impl Transcript {
             }
             None => self.entries.push(entry),
         }
+        if self.entries.len() > TRANSCRIPT_CAP {
+            let excess = self.entries.len() - TRANSCRIPT_CAP;
+            self.entries.drain(..excess);
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -56,6 +64,27 @@ pub fn clock_label(offset: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transcript_cache_stays_bounded_and_keeps_the_newest() {
+        let mut transcript = Transcript::default();
+        for index in 0..(TRANSCRIPT_CAP + 5) {
+            transcript.note(TranscriptEntry {
+                id: format!("u{index}"),
+                speaker: "A".into(),
+                text: format!("line {index}"),
+                offset: Duration::from_secs(index as u64),
+            });
+        }
+        assert_eq!(transcript.entries.len(), TRANSCRIPT_CAP);
+        assert!(transcript.filtered("line 0").is_empty());
+        assert_eq!(
+            transcript
+                .filtered(&format!("line {}", TRANSCRIPT_CAP + 4))
+                .len(),
+            1
+        );
+    }
 
     fn entry(id: &str, speaker: &str, text: &str, seconds: u64) -> TranscriptEntry {
         TranscriptEntry {
