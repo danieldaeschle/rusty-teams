@@ -161,6 +161,7 @@ mod tests {
             tenant_id: "t-1".into(),
             organizer_id: "o-1".into(),
             meeting_data: None,
+            message_id: None,
         };
         let url = board_url(&target, "Q3 plan");
         assert!(

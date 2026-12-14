@@ -276,15 +276,22 @@ impl AppState {
     }
 
     pub fn join_meeting_call(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+        self.join_post_meeting(conversation_id, None, cx);
+    }
+
+    /// Joins the meeting of the channel post `post_id`, or the newest running meeting of the
+    /// conversation when `post_id` is `None` (a meeting chat, or the header's Join).
+    pub fn join_post_meeting(
+        &mut self,
+        conversation_id: &str,
+        post_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         if self.call.is_some() {
             self.show_call(true, cx);
             return;
         }
-        let Some(meeting) = self.running_meeting(conversation_id).cloned() else {
-            self.raise_notice(MEETING_UNAVAILABLE_NOTICE.to_owned(), None, cx);
-            return;
-        };
-        let Some(target) = meeting.target() else {
+        let Some((meeting, target)) = self.meeting_to_join(conversation_id, post_id) else {
             self.raise_notice(MEETING_UNAVAILABLE_NOTICE.to_owned(), None, cx);
             return;
         };
@@ -1435,6 +1442,7 @@ impl AppState {
                 tenant_id: "demo-tenant".to_owned(),
                 organizer_id: "demo-me".to_owned(),
                 meeting_data: None,
+                message_id: None,
             });
         }
         if scene.minimized() {
@@ -1575,17 +1583,61 @@ impl AppState {
 }
 
 impl AppState {
-    pub fn running_meeting(&self, conversation_id: &str) -> Option<&LiveMeeting> {
+    fn running_meetings(&self, conversation_id: &str) -> impl Iterator<Item = &LiveMeeting> {
+        let now = now_unix();
         self.live_meetings
             .get(conversation_id)
-            .filter(|meeting| meeting.is_running(now_unix()) && meeting.target().is_some())
+            .into_iter()
+            .flatten()
+            .filter(move |meeting| meeting.is_running(now) && meeting.target().is_some())
+    }
+
+    /// The newest running meeting of the conversation.
+    pub fn running_meeting(&self, conversation_id: &str) -> Option<&LiveMeeting> {
+        self.running_meetings(conversation_id).next()
+    }
+
+    /// The running meeting of a channel post. A channel meeting hangs on its root post: Teams
+    /// joins it with that post as `messageId`, and `"0"` opens a new, empty meeting. Falls back
+    /// to the newest running meeting when no live state names the post.
+    pub fn running_post_meeting(
+        &self,
+        conversation_id: &str,
+        post_id: &str,
+    ) -> Option<&LiveMeeting> {
+        self.running_meetings(conversation_id)
+            .find(|meeting| meeting.message_id.as_deref() == Some(post_id))
+            .or_else(|| self.running_meeting(conversation_id))
+    }
+
+    fn meeting_to_join(
+        &self,
+        conversation_id: &str,
+        post_id: Option<&str>,
+    ) -> Option<(LiveMeeting, calling::MeetingTarget)> {
+        let channel_post = post_id.filter(|_| {
+            matches!(
+                selection_for(&self.sidebar, conversation_id),
+                Some(Selection::Channel(_))
+            )
+        });
+        let meeting = match channel_post {
+            Some(post_id) => self.running_post_meeting(conversation_id, post_id),
+            None => self.running_meeting(conversation_id),
+        }?
+        .clone();
+        let mut target = meeting.target()?;
+        if let Some(post_id) = channel_post {
+            target.message_id = Some(post_id.to_owned());
+        }
+        Some((meeting, target))
     }
 
     pub fn demo_live_meetings(&mut self) {
         for conversation_id in ["demo-chat-meeting-standup", DEMO_LOBBY_MEETING] {
             self.live_meetings.insert(
                 conversation_id.to_owned(),
-                LiveMeeting {
+                vec![LiveMeeting {
                     thread_id: conversation_id.to_owned(),
                     conversation_url: None,
                     expiration: Some(now_unix() + DEMO_LIVE_MINUTES * 60),
@@ -1593,7 +1645,8 @@ impl AppState {
                     tenant_id: Some("demo-tenant".to_owned()),
                     meeting_code: None,
                     passcode: None,
-                },
+                    message_id: None,
+                }],
             );
         }
     }
@@ -1628,32 +1681,31 @@ impl AppState {
         }
         let thread_id = conversation_id.to_owned();
         let receiver =
-            crate::runtime::spawn(async move { launcher.live_meeting(&thread_id).await });
+            crate::runtime::spawn(async move { launcher.live_meetings(&thread_id).await });
         let conversation_id = conversation_id.to_owned();
         cx.spawn(async move |this, cx| {
-            let meeting = receiver.await.ok().flatten();
+            let meetings = receiver.await.unwrap_or_default();
             this.update(cx, |state, cx| {
-                state.apply_live_meeting(conversation_id, meeting, cx)
+                state.apply_live_meetings(conversation_id, meetings, cx)
             })
             .ok();
         })
         .detach();
     }
 
-    pub fn apply_live_meeting(
+    pub fn apply_live_meetings(
         &mut self,
         conversation_id: String,
-        meeting: Option<LiveMeeting>,
+        meetings: Vec<LiveMeeting>,
         cx: &mut Context<Self>,
     ) {
         self.live_refreshing.remove(&conversation_id);
-        let changed = match meeting {
-            Some(meeting) => {
-                self.live_meetings
-                    .insert(conversation_id.clone(), meeting.clone())
-                    != Some(meeting)
-            }
-            None => self.live_meetings.remove(&conversation_id).is_some(),
+        let changed = if meetings.is_empty() {
+            self.live_meetings.remove(&conversation_id).is_some()
+        } else {
+            self.live_meetings
+                .insert(conversation_id.clone(), meetings.clone())
+                != Some(meetings)
         };
         if changed {
             cx.emit(AppEvent::LiveMeeting);
@@ -2969,6 +3021,7 @@ mod tests {
                 tenant_id: "t".into(),
                 organizer_id: "o".into(),
                 meeting_data: None,
+                message_id: None,
             },
             returning,
         }
@@ -2980,6 +3033,7 @@ mod tests {
             tenant_id: "t".into(),
             organizer_id: "o".into(),
             meeting_data: None,
+            message_id: None,
         }
     }
 
@@ -3439,6 +3493,95 @@ mod tests {
         });
     }
 
+    fn channel_meeting(post_id: &str) -> calling::meeting::LiveMeeting {
+        calling::meeting::LiveMeeting {
+            thread_id: "19:channel@thread.tacv2".into(),
+            conversation_url: None,
+            expiration: Some(chrono::Utc::now().timestamp() + 600),
+            organizer_id: Some("org".into()),
+            tenant_id: Some("tenant".into()),
+            meeting_code: None,
+            passcode: None,
+            message_id: Some(post_id.into()),
+        }
+    }
+
+    fn with_channel(state: &mut AppState) {
+        state.sidebar.teams = vec![store::SidebarTeam {
+            team: store::TeamRecord {
+                id: "team".into(),
+                name: "Team".into(),
+            },
+            channels: vec![store::ChannelRecord {
+                id: "19:channel@thread.tacv2".into(),
+                team_id: "team".into(),
+                name: "General".into(),
+                membership_type: None,
+                last_message_at: None,
+                unread: false,
+            }],
+            hidden: false,
+            rights: Default::default(),
+            hidden_channel_ids: Vec::new(),
+            notifications: Default::default(),
+            mentions: Default::default(),
+        }];
+    }
+
+    fn staged_message_id(state: &AppState) -> Option<String> {
+        state
+            .prejoin
+            .as_ref()
+            .map(|pending| pending.join.target.message_id().to_owned())
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_post_joins_its_own_meeting_not_a_new_one(cx: &mut TestAppContext) {
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                with_channel(state);
+                let meetings = vec![channel_meeting("200"), channel_meeting("100")];
+                state.apply_live_meetings("19:channel@thread.tacv2".into(), meetings, cx);
+                state.join_post_meeting("19:channel@thread.tacv2", Some("100"), cx);
+                assert_eq!(staged_message_id(state).as_deref(), Some("100"));
+                state.prejoin = None;
+                state.join_meeting_call("19:channel@thread.tacv2", cx);
+                assert_eq!(staged_message_id(state).as_deref(), Some("200"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_channel_post_without_a_named_state_still_joins_on_the_post(cx: &mut TestAppContext) {
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                with_channel(state);
+                let mut meeting = channel_meeting("unused");
+                meeting.message_id = None;
+                state.apply_live_meetings("19:channel@thread.tacv2".into(), vec![meeting], cx);
+                state.join_post_meeting("19:channel@thread.tacv2", Some("300"), cx);
+                assert_eq!(staged_message_id(state).as_deref(), Some("300"));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_meeting_chat_card_keeps_the_zero_message(cx: &mut TestAppContext) {
+        let app = app_with_chats(cx);
+        let mut meeting = channel_meeting("unused");
+        meeting.thread_id = "19:meeting@thread.v2".into();
+        meeting.message_id = None;
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_live_meetings("19:meeting@thread.v2".into(), vec![meeting], cx);
+                state.join_post_meeting("19:meeting@thread.v2", Some("1700000000000"), cx);
+                assert_eq!(staged_message_id(state).as_deref(), Some("0"));
+            })
+        });
+    }
+
     #[gpui_kit::test]
     fn a_live_meeting_shows_until_it_ends(cx: &mut TestAppContext) {
         let app = app_with_chats(cx);
@@ -3450,13 +3593,14 @@ mod tests {
             tenant_id: Some("tenant".into()),
             meeting_code: None,
             passcode: None,
+            message_id: None,
         };
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 assert!(state.running_meeting("19:meeting@thread.v2").is_none());
-                state.apply_live_meeting("19:meeting@thread.v2".into(), Some(meeting), cx);
+                state.apply_live_meetings("19:meeting@thread.v2".into(), vec![meeting], cx);
                 assert!(state.running_meeting("19:meeting@thread.v2").is_some());
-                state.apply_live_meeting("19:meeting@thread.v2".into(), None, cx);
+                state.apply_live_meetings("19:meeting@thread.v2".into(), Vec::new(), cx);
                 assert!(state.running_meeting("19:meeting@thread.v2").is_none());
             })
         });

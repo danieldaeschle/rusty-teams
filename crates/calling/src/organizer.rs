@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::roster::{AttendeeLimits, MeetingRole};
-use crate::signaling::{Callee, MEETING_MESSAGE_ID, MeetingTarget};
+use crate::signaling::{Callee, MeetingTarget};
 use crate::trouter_events::{CallbackLinks, find_key};
 
 const SPOTLIGHT: &str = "spotlight";
@@ -281,8 +281,9 @@ pub struct Invitee {
     pub participant_id: String,
 }
 
-pub fn group_chat_for(thread_id: &str, meeting: bool) -> Value {
-    json!({"threadId": thread_id, "messageId": if meeting { json!(MEETING_MESSAGE_ID) } else { Value::Null }})
+/// `meeting_message` is the meeting's message id, `None` outside a meeting.
+pub fn group_chat_for(thread_id: &str, meeting_message: Option<&str>) -> Value {
+    json!({"threadId": thread_id, "messageId": meeting_message})
 }
 
 pub fn add_link_name(has_thread: bool) -> &'static str {
@@ -485,6 +486,7 @@ mod tests {
             tenant_id: "tenant-1".into(),
             organizer_id: "organizer-1".into(),
             meeting_data: None,
+            message_id: None,
         };
         let invitees = [Invitee {
             callee: Callee {
@@ -496,7 +498,7 @@ mod tests {
         let body = add_participants_body(
             from(),
             &invitees,
-            group_chat_for(&meeting.thread_id, true),
+            group_chat_for(&meeting.thread_id, Some(meeting.message_id())),
             Some(&meeting),
             &callbacks(),
         );
@@ -540,7 +542,7 @@ mod tests {
         let body = add_participants_body(
             from(),
             &invitees,
-            group_chat_for("19:group@thread.v2", false),
+            group_chat_for("19:group@thread.v2", None),
             None,
             &callbacks(),
         );

@@ -54,6 +54,7 @@ impl AppState {
                     tenant_id: "demo-tenant".to_owned(),
                     organizer_id: "demo-me".to_owned(),
                     meeting_data: None,
+                    message_id: None,
                 }),
                 peer: None,
             },

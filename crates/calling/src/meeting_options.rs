@@ -247,6 +247,7 @@ mod tests {
             tenant_id: "00000000-0000-0000-0000-000000000001".into(),
             organizer_id: "00000000-0000-0000-0000-000000000002".into(),
             meeting_data: None,
+            message_id: None,
         }
     }
 

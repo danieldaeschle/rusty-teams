@@ -197,6 +197,7 @@ mod tests {
             tenant_id: "tenant".to_owned(),
             organizer_id: "organizer".to_owned(),
             meeting_data: None,
+            message_id: None,
         });
         assert!(meeting.can_retry());
         assert!(screen(EndCause::Dropped, CallKind::Group).can_retry());

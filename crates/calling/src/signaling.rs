@@ -98,6 +98,22 @@ pub struct MeetingTarget {
     pub tenant_id: String,
     pub organizer_id: String,
     pub meeting_data: Option<Value>,
+    /// The message the meeting hangs on: the root post of a channel meeting. `None` is a
+    /// meeting chat, where Teams writes `"0"`.
+    pub message_id: Option<String>,
+}
+
+/// A message id read from a join link, a live state key or an answer. `"0"` and blanks are the
+/// meeting chat default, so they come back as `None`.
+pub fn meeting_message(id: &str) -> Option<String> {
+    let id = id.trim();
+    (!id.is_empty() && id != MEETING_MESSAGE_ID).then(|| id.to_owned())
+}
+
+impl MeetingTarget {
+    pub fn message_id(&self) -> &str {
+        self.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -770,7 +786,7 @@ impl Signaling {
             })
             .collect();
         let group_chat = group_thread.map_or(Value::Null, |thread_id| {
-            organizer::group_chat_for(thread_id, meeting.is_some())
+            organizer::group_chat_for(thread_id, meeting.map(MeetingTarget::message_id))
         });
         let body = organizer::add_participants_body(
             from.wire(),
@@ -1141,7 +1157,7 @@ fn group_chat(invitation: &Invitation<'_>) -> Value {
         InviteTarget::Echo => Value::Null,
         InviteTarget::People { thread_id, .. } => json!({"threadId": thread_id, "messageId": null}),
         InviteTarget::Meeting(meeting) => {
-            json!({"threadId": meeting.thread_id, "messageId": MEETING_MESSAGE_ID})
+            json!({"threadId": meeting.thread_id, "messageId": meeting.message_id()})
         }
     }
 }
@@ -1219,7 +1235,7 @@ pub fn subscribe_body(
     json!({
         "conversationRequest": subscribe_request(callbacks),
         "participants": {"from": from.wire()},
-        "groupChat": {"threadId": meeting.thread_id, "messageId": MEETING_MESSAGE_ID},
+        "groupChat": {"threadId": meeting.thread_id, "messageId": meeting.message_id()},
         "meetingInfo": {"tenantId": meeting.tenant_id, "organizerId": meeting.organizer_id},
         "endpointState": endpoint_state(),
     })
@@ -1875,6 +1891,7 @@ mod tests {
             tenant_id: "tenant".into(),
             organizer_id: "organizer".into(),
             meeting_data: Some(json!({"meetingCode": "123"})),
+            message_id: None,
         });
         let body = body_for(&target);
         assert_eq!(
@@ -1902,6 +1919,7 @@ mod tests {
             tenant_id: "tenant".into(),
             organizer_id: "organizer".into(),
             meeting_data: None,
+            message_id: None,
         };
         let body = subscribe_body(&from(), &callbacks(), &meeting);
         assert!(body.get("callInvitation").is_none());
@@ -1915,6 +1933,33 @@ mod tests {
         );
         assert_eq!(body["groupChat"]["messageId"], "0");
         assert_eq!(body["meetingInfo"]["organizerId"], "organizer");
+    }
+
+    #[test]
+    fn a_channel_meeting_is_joined_on_its_root_post() {
+        let meeting = MeetingTarget {
+            thread_id: "19:channel@thread.tacv2".into(),
+            tenant_id: "tenant".into(),
+            organizer_id: "organizer".into(),
+            meeting_data: None,
+            message_id: Some("1700000000123".into()),
+        };
+        let expected = json!({"threadId": "19:channel@thread.tacv2", "messageId": "1700000000123"});
+        assert_eq!(
+            subscribe_body(&from(), &callbacks(), &meeting)["groupChat"],
+            expected
+        );
+        assert_eq!(
+            body_for(&InviteTarget::Meeting(meeting))["groupChat"],
+            expected
+        );
+    }
+
+    #[test]
+    fn a_zero_or_blank_message_id_is_the_meeting_chat_default() {
+        assert_eq!(meeting_message("0"), None);
+        assert_eq!(meeting_message(" "), None);
+        assert_eq!(meeting_message("17").as_deref(), Some("17"));
     }
 
     #[test]

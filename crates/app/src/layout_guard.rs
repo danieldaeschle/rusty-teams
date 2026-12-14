@@ -2087,6 +2087,7 @@ mod frames {
                         tenant_id: "tenant".into(),
                         organizer_id: "organizer".into(),
                         meeting_data: None,
+                        message_id: None,
                     }),
                     main_title: "Standup".into(),
                 });

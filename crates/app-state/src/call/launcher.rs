@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OnceCell, watch};
 
-use calling::meeting::{LiveMeeting, fetch_live_meeting};
+use calling::meeting::{LiveMeeting, fetch_live_meetings};
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
     CallUpdate, DefaultBackground, DeviceChoice, EndReason, EngineConfig, EngineEvent,
@@ -354,9 +354,14 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
-    pub async fn live_meeting(&self, thread_id: &str) -> Option<LiveMeeting> {
-        let session = self.engine()?.session();
-        fetch_live_meeting(&session, thread_id).await.ok().flatten()
+    /// Running meetings of the thread, newest first. Empty when none runs or the read fails.
+    pub async fn live_meetings(&self, thread_id: &str) -> Vec<LiveMeeting> {
+        let Some(engine) = self.engine() else {
+            return Vec::new();
+        };
+        fetch_live_meetings(&engine.session(), thread_id)
+            .await
+            .unwrap_or_default()
     }
 }
 

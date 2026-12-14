@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::signaling::{
-    MeetingTarget, Participant, chat_thread_id, endpoint_state, subscribe_request,
+    MeetingTarget, Participant, chat_thread_id, endpoint_state, meeting_message, subscribe_request,
 };
 use crate::trouter_events::CallbackLinks;
 
@@ -37,6 +37,9 @@ pub fn target_from_answer(body: &Value, meeting_data: &Value) -> Result<MeetingT
             .ok_or_else(not_found)?,
         organizer_id: answer_text(body, "/meetingInfo/organizerId").ok_or_else(not_found)?,
         meeting_data: Some(meeting_data.clone()),
+        message_id: answer_text(body, "/activeModalities/groupChat/messageId")
+            .as_deref()
+            .and_then(meeting_message),
     })
 }
 

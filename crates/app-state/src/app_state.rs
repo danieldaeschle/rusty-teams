@@ -300,7 +300,8 @@ pub struct AppState {
     pub transfer_picker: Option<AnyView>,
     pub transcript_panel: Option<AnyView>,
     pub rings: Rings,
-    pub live_meetings: HashMap<String, LiveMeeting>,
+    /// Running meetings per conversation, newest first. A channel can run one per post.
+    pub live_meetings: HashMap<String, Vec<LiveMeeting>>,
     pub live_refreshing: HashSet<String>,
     pub translation: TranslationState,
     pub section_changes: crate::section_actions::SectionChanges,

@@ -536,6 +536,7 @@ async fn run() {
         tenant_id: tenant_id.expect("tenant id"),
         organizer_id: organizer_id.unwrap_or_else(|| me.object_id.clone()),
         meeting_data: None,
+        message_id: None,
     };
     let join_link = find_text(&created_body, &["joinUrl", "meetingJoinUrl", "joinWebUrl"])
         .map_or_else(

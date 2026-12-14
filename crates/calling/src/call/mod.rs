@@ -1883,6 +1883,7 @@ mod tests {
             tenant_id: "t".into(),
             organizer_id: "o".into(),
             meeting_data: None,
+            message_id: None,
         };
         assert!(is_own_meeting(
             Some(&target("19:meeting_a@thread.v2")),
@@ -1923,6 +1924,7 @@ mod tests {
             tenant_id: "t".into(),
             organizer_id: "o".into(),
             meeting_data: None,
+            message_id: None,
         });
         assert!(meeting.is_meeting() && !meeting.is_people());
     }

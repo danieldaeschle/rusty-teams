@@ -468,11 +468,20 @@ impl RenderEnv {
         };
         let app = self.app.clone();
         let conversation_id = message.conversation_id.clone();
-        let joinable = call.started && app.read(cx).running_meeting(&conversation_id).is_some();
+        // A channel meeting hangs on its root post; in a chat this id is not used.
+        let post_id = message
+            .reply_root
+            .clone()
+            .unwrap_or_else(|| message.key.clone());
+        let joinable = call.started
+            && app
+                .read(cx)
+                .running_post_meeting(&conversation_id, &post_id)
+                .is_some();
         let join = joinable.then(|| {
             boxed(move |cx| {
                 app.update(cx, |state, cx| {
-                    state.join_meeting_call(&conversation_id, cx)
+                    state.join_post_meeting(&conversation_id, Some(&post_id), cx)
                 });
             })
         });

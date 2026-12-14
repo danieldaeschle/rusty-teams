@@ -571,6 +571,7 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                     tenant_id: "demo-tenant".to_owned(),
                     organizer_id: "demo-me".to_owned(),
                     meeting_data: None,
+                    message_id: None,
                 },
                 returning: false,
             }))

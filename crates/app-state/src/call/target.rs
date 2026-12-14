@@ -161,6 +161,7 @@ mod tests {
             tenant_id: None,
             meeting_code: None,
             passcode: None,
+            message_id: None,
         };
         assert!(is_organizer(&meeting, Some(&me())));
         let other = LiveMeeting {

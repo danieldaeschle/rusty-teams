@@ -18,6 +18,12 @@ const MEET_SEGMENT: &str = "meet";
 const THREAD_PREFIX: &str = "19:";
 const PASSCODE_KEY: &str = "p";
 const CONTEXT_KEY: &str = "context";
+const CHAT_MESSAGE_ID: &str = "0";
+
+fn channel_message_id(id: &str) -> Option<String> {
+    let id = id.trim();
+    (!id.is_empty() && id != CHAT_MESSAGE_ID).then(|| id.to_owned())
+}
 
 static URL_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https://[^\s<>"'\])]+"#).expect("url pattern"));
@@ -27,6 +33,9 @@ pub struct ThreadMeeting {
     pub thread_id: String,
     pub tenant_id: String,
     pub organizer_id: String,
+    /// The root post of a channel meeting, from `context.MessageId` or the path segment after
+    /// the thread. `None` for a meeting chat, whose links carry `0`.
+    pub message_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,10 +75,18 @@ fn thread_meeting(url: &Url, segments: &[&str]) -> Option<ThreadMeeting> {
             .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
+    let message_id = text("MessageId")
+        .as_deref()
+        .and_then(channel_message_id)
+        .or_else(|| {
+            let segment = percent_decode_str(segments.get(3)?).decode_utf8().ok()?;
+            channel_message_id(&segment)
+        });
     Some(ThreadMeeting {
         thread_id: thread_id.into_owned(),
         tenant_id: text("Tid")?,
         organizer_id: text("Oid")?,
+        message_id,
     })
 }
 
@@ -176,6 +193,18 @@ mod tests {
         assert_eq!(meeting.thread_id, THREAD);
         assert_eq!(meeting.tenant_id, "tenant-1");
         assert_eq!(meeting.organizer_id, "organizer-1");
+        assert_eq!(meeting.message_id, None);
+    }
+
+    #[test]
+    fn a_channel_meeting_link_keeps_its_root_post() {
+        let channel = "https://teams.microsoft.com/l/meetup-join/19%3aabc%40thread.tacv2/1700000000123?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        let meeting = thread(parse_meeting_link(channel));
+        assert_eq!(meeting.thread_id, "19:abc@thread.tacv2");
+        assert_eq!(meeting.message_id.as_deref(), Some("1700000000123"));
+        let in_context = "https://teams.microsoft.com/l/meetup-join/19%3aabc%40thread.tacv2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%2c%22MessageId%22%3a%221700000000456%22%7d";
+        let meeting = thread(parse_meeting_link(in_context));
+        assert_eq!(meeting.message_id.as_deref(), Some("1700000000456"));
     }
 
     #[test]

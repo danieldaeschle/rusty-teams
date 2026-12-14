@@ -3,7 +3,7 @@ use session::{Request, Session};
 
 use crate::error::Result;
 use crate::relay::ic3_scope;
-use crate::signaling::{CHATSVC_REGION, MeetingTarget};
+use crate::signaling::{CHATSVC_REGION, MeetingTarget, meeting_message};
 
 const LIVE_STATE_PREFIX: &str = "awareness_conversationLiveState";
 const MEETING_PROPERTY: &str = "meeting";
@@ -19,6 +19,9 @@ pub struct LiveMeeting {
     pub tenant_id: Option<String>,
     pub meeting_code: Option<String>,
     pub passcode: Option<String>,
+    /// From the live state key `awareness_conversationLiveState:<messageId>`: the root post of
+    /// a channel meeting. `None` in a meeting chat, whose key ends in `:0`.
+    pub message_id: Option<String>,
 }
 
 impl LiveMeeting {
@@ -36,6 +39,7 @@ impl LiveMeeting {
             tenant_id: self.tenant_id.clone()?,
             organizer_id: self.organizer_id.clone()?,
             meeting_data,
+            message_id: self.message_id.clone(),
         })
     }
 }
@@ -74,15 +78,31 @@ fn thread_properties(body: &Value) -> Value {
     Value::Object(merged)
 }
 
-pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Option<LiveMeeting> {
+/// Newest first: a channel can run one meeting per post, and post ids grow with time.
+fn newest_first(left: &LiveMeeting, right: &LiveMeeting) -> std::cmp::Ordering {
+    let number = |meeting: &LiveMeeting| {
+        meeting
+            .message_id
+            .as_deref()
+            .map_or(0, |id| id.parse::<u64>().unwrap_or(0))
+    };
+    number(right).cmp(&number(left))
+}
+
+/// Every running meeting of the thread, newest first.
+pub fn live_meetings(thread_id: &str, properties: &Value, now_unix: i64) -> Vec<LiveMeeting> {
     let meeting = properties.get(MEETING_PROPERTY).and_then(as_object);
-    let entries = properties.as_object()?;
-    entries
+    let Some(entries) = properties.as_object() else {
+        return Vec::new();
+    };
+    let mut meetings: Vec<LiveMeeting> = entries
         .iter()
-        .filter(|(key, _)| key.starts_with(LIVE_STATE_PREFIX))
-        .filter_map(|(_, value)| as_object(value))
-        .filter(|state| state["status"].as_str() == Some(ACTIVE_STATUS))
-        .filter_map(|state| {
+        .filter_map(|(key, value)| {
+            let suffix = key.strip_prefix(LIVE_STATE_PREFIX)?;
+            Some((suffix, as_object(value)?))
+        })
+        .filter(|(_, state)| state["status"].as_str() == Some(ACTIVE_STATUS))
+        .filter_map(|(suffix, state)| {
             let expiration = expiration_seconds(&state["expiration"]);
             if expiration.is_some_and(|expires| expires <= now_unix) {
                 return None;
@@ -99,18 +119,36 @@ pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Optio
                     .or_else(|| fallback.and_then(|meeting| property_text(meeting, "tenantId"))),
                 meeting_code: property_text(&state["meetingData"], "meetingCode"),
                 passcode: property_text(&state["meetingData"], "passcode"),
+                message_id: suffix.strip_prefix(':').and_then(meeting_message),
             })
         })
+        .collect();
+    meetings.sort_by(newest_first);
+    meetings
+}
+
+/// The newest running meeting of the thread.
+pub fn live_meeting(thread_id: &str, properties: &Value, now_unix: i64) -> Option<LiveMeeting> {
+    live_meetings(thread_id, properties, now_unix)
+        .into_iter()
         .next()
 }
 
+/// The newest running meeting of the thread.
 pub async fn fetch_live_meeting(session: &Session, thread_id: &str) -> Result<Option<LiveMeeting>> {
+    Ok(fetch_live_meetings(session, thread_id)
+        .await?
+        .into_iter()
+        .next())
+}
+
+pub async fn fetch_live_meetings(session: &Session, thread_id: &str) -> Result<Vec<LiveMeeting>> {
     let url = chatsvc::conversations::thread_url(CHATSVC_REGION, thread_id);
     let response = session.send(Request::get(url), &ic3_scope()).await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
-    Ok(live_meeting(
+    Ok(live_meetings(
         thread_id,
         &thread_properties(&response.body),
         now,
@@ -177,6 +215,31 @@ mod tests {
             "awareness_conversationLiveState:1": live_state("Active", NOW + 600),
         });
         assert!(live_meeting("t", &properties, NOW).is_some());
+    }
+
+    #[test]
+    fn a_channel_meeting_names_its_root_post_and_the_newest_comes_first() {
+        let properties = json!({
+            "awareness_conversationLiveState:1700000000100": live_state("Active", NOW + 600),
+            "awareness_conversationLiveState:1700000000900": live_state("Active", NOW + 600),
+            "awareness_conversationLiveState:1700000000500": live_state("Ended", NOW + 600),
+        });
+        let meetings = live_meetings("19:c@thread.tacv2", &properties, NOW);
+        let ids: Vec<_> = meetings.iter().map(|m| m.message_id.as_deref()).collect();
+        assert_eq!(ids, [Some("1700000000900"), Some("1700000000100")]);
+        let target = meetings[0].target().unwrap();
+        assert_eq!(target.message_id(), "1700000000900");
+        let newest = live_meeting("19:c@thread.tacv2", &properties, NOW).unwrap();
+        assert_eq!(newest.message_id.as_deref(), Some("1700000000900"));
+    }
+
+    #[test]
+    fn a_meeting_chat_state_keeps_the_zero_message() {
+        let properties =
+            json!({"awareness_conversationLiveState:0": live_state("Active", NOW + 600)});
+        let meeting = live_meeting("19:m@thread.v2", &properties, NOW).unwrap();
+        assert_eq!(meeting.message_id, None);
+        assert_eq!(meeting.target().unwrap().message_id(), "0");
     }
 
     #[test]

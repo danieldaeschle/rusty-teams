@@ -25,6 +25,7 @@ pub fn meeting_target(meeting: &ThreadMeeting) -> MeetingTarget {
         tenant_id: meeting.tenant_id.clone(),
         organizer_id: meeting.organizer_id.clone(),
         meeting_data: None,
+        message_id: meeting.message_id.clone(),
     }
 }
 
@@ -85,6 +86,7 @@ impl AppState {
                 tenant_id: "demo-tenant".to_owned(),
                 organizer_id: "demo-organizer".to_owned(),
                 meeting_data: Some(meeting_data),
+                message_id: None,
             };
             self.join_resolved_meeting(target, mode, cx);
             return;
@@ -157,6 +159,7 @@ impl AppState {
                 tenant_id: "demo-tenant".to_owned(),
                 organizer_id: "demo-organizer".to_owned(),
                 meeting_data: None,
+                message_id: None,
             };
             self.join_resolved_meeting(target, JoinMode::Prejoin, cx);
             return;

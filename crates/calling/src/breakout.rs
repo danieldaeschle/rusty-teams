@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::signaling::MeetingTarget;
+use crate::signaling::{MeetingTarget, meeting_message};
 use crate::trouter_events::find_key;
 
 const MEETUP_PATH: &str = "/l/meetup-join/";
@@ -65,17 +65,22 @@ fn context_of(decoded_url: &str) -> Option<Value> {
 pub fn target_from_join_url(url: &str) -> Option<MeetingTarget> {
     let decoded = percent_decoded(url);
     let after = &decoded[decoded.find(MEETUP_PATH)? + MEETUP_PATH.len()..];
-    let thread_id = after
-        .split(['/', '?'])
+    let mut path = after.split(['/', '?']);
+    let thread_id = path
         .next()
         .filter(|thread| thread.starts_with("19:"))?
         .to_owned();
     let context = context_of(after)?;
+    let message_id = context["MessageId"]
+        .as_str()
+        .and_then(meeting_message)
+        .or_else(|| path.next().and_then(meeting_message));
     Some(MeetingTarget {
         thread_id,
         tenant_id: context["Tid"].as_str()?.to_owned(),
         organizer_id: context["Oid"].as_str()?.to_owned(),
         meeting_data: None,
+        message_id,
     })
 }
 
@@ -87,11 +92,13 @@ pub fn target_from_coordinates(coordinates: &str) -> Option<MeetingTarget> {
         return None;
     }
     let thread_id = thread.replacen('_', ":", 1);
+    let message_id = parts.next().and_then(meeting_message);
     thread_id.starts_with("19:").then(|| MeetingTarget {
         thread_id,
         tenant_id: tenant_id.to_owned(),
         organizer_id: organizer_id.to_owned(),
         meeting_data: None,
+        message_id,
     })
 }
 
@@ -202,6 +209,11 @@ mod tests {
         assert_eq!(target.thread_id, "19:meeting_Room1abc@thread.v2");
         assert_eq!(target.tenant_id, "tenant-1");
         assert_eq!(target.organizer_id, "org-1");
+        assert_eq!(target.message_id, None);
+        let channel = "https://teams.microsoft.com/l/meetup-join/19%3aabc%40thread.tacv2/1700000000123?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        let target = target_from_join_url(channel).unwrap();
+        assert_eq!(target.thread_id, "19:abc@thread.tacv2");
+        assert_eq!(target.message_id.as_deref(), Some("1700000000123"));
         let plain = "https://teams.cloud.microsoft/l/meetup-join/19:meeting_x@thread.v2/0?context={\"Tid\":\"t\",\"Oid\":\"o\"}";
         assert_eq!(target_from_join_url(plain).unwrap().organizer_id, "o");
         assert!(target_from_join_url("https://example.com/other").is_none());

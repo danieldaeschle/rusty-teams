@@ -287,6 +287,7 @@ async fn run() {
         tenant_id: tenant_id.expect("tenant id"),
         organizer_id,
         meeting_data: None,
+        message_id: None,
     };
 
     let config = EngineConfig {
