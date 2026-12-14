@@ -52,7 +52,8 @@ async fn publish(uri: &str, mut counts: watch::Receiver<usize>) -> zbus::Result<
     // The dock can start after us or restart without the unread count changing.
     let mut owners = bus
         .receive_name_owner_changed_with_args(&[(0, "com.canonical.Unity")])
-        .await?;
+        .await
+        .ok();
     loop {
         let count = *counts.borrow_and_update();
         connection
@@ -66,7 +67,8 @@ async fn publish(uri: &str, mut counts: watch::Receiver<usize>) -> zbus::Result<
             .await?;
         tokio::select! {
             result = counts.changed() => if result.is_err() { break },
-            owner = owners.next() => if owner.is_none() { break },
+            // Some session buses allow updates but restrict name monitoring.
+            Some(_) = async { owners.as_mut()?.next().await } => {},
         }
     }
     Ok(())
