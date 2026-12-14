@@ -293,7 +293,12 @@ impl AppState {
                 .await;
                 if result.is_ok() {
                     // Keep only refreshed tokens: a toggle made meanwhile must survive.
-                    let _ = store::merge_google_tokens(&store, &fetched_accounts);
+                    let merge_store = store.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _turn = store::keyring_lock();
+                        store::merge_google_tokens(&merge_store, &fetched_accounts)
+                    })
+                    .await;
                 }
                 Some(result)
             };
@@ -305,7 +310,12 @@ impl AppState {
                 let result =
                     crate::caldav_sync::fetch_caldav_events(&mut fetched_accounts, from, to).await;
                 if result.is_ok() {
-                    let _ = store::merge_caldav_metadata(&store, &fetched_accounts);
+                    let merge_store = store.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _turn = store::keyring_lock();
+                        store::merge_caldav_metadata(&merge_store, &fetched_accounts)
+                    })
+                    .await;
                 }
                 Some(result)
             };
@@ -316,7 +326,7 @@ impl AppState {
                 Some(crate::ics_sync::fetch_ics_events(&accounts, from, to).await)
             };
             let (outlook, google, caldav, ics) = tokio::join!(outlook, google, caldav, ics);
-            // join! polls on this one task, so the two store merges above never interleave.
+            // The two store merges above hold the keyring turn, so they never interleave.
             // Results go in a fixed source order, whichever finished first.
             let mut combined = Vec::new();
             let mut failures = Vec::new();

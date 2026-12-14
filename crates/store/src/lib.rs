@@ -11,6 +11,7 @@ mod external_people;
 mod folders;
 mod image_files;
 mod images;
+mod keyring_lock;
 mod meeting_proposals;
 mod messages;
 mod meta;
@@ -37,6 +38,7 @@ pub use calendar_accounts::{
 pub use calendar_cache::CachedCalendarEvent;
 pub use error::{Error, Result};
 pub use image_files::ImageFileCache;
+pub use keyring_lock::{keyring_lock, try_keyring_lock};
 pub use migrations::latest_version;
 pub use models::{
     ActivityRecord, AgentMeetingRecord, AgentProposalMention, AgentProposalRecord,
