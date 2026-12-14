@@ -79,6 +79,17 @@ enum Pixels {
     Decoded(Arc<RenderImage>),
 }
 
+impl Pixels {
+    /// The decoded image, which may also be uploaded to a window's sprite atlas.
+    fn loaded(&self) -> Option<Arc<RenderImage>> {
+        match self {
+            Pixels::Item(item) => item.get()?.ok(),
+            Pixels::Decoding { .. } => None,
+            Pixels::Decoded(image) => Some(image.clone()),
+        }
+    }
+}
+
 struct Entry {
     pixels: Pixels,
     last_use: Instant,
@@ -89,6 +100,8 @@ struct Entry {
 struct BoundedImages {
     entries: HashMap<u64, Entry>,
     freed_bytes: u64,
+    released_textures: u64,
+    released_texture_bytes: u64,
     last_report: Option<Instant>,
 }
 
@@ -134,7 +147,9 @@ impl BoundedImages {
             && let Some(Ok(image)) = &result
         {
             entry.bytes = decoded_bytes(image);
-            self.trim(now);
+            for image in self.trim(now) {
+                cx.drop_image(image, Some(&mut *window));
+            }
         }
         result
     }
@@ -160,30 +175,47 @@ impl BoundedImages {
         }
     }
 
-    fn trim(&mut self, now: Instant) {
+    /// Removes the entries over budget and returns their loaded images, whose textures the caller must drop from the windows' sprite atlases.
+    fn trim(&mut self, now: Instant) -> Vec<Arc<RenderImage>> {
         let sizes: Vec<(u64, Instant, u64)> = self
             .entries
             .iter()
             .map(|(key, entry)| (*key, entry.last_use, entry.bytes))
             .collect();
-        let mut freed_bytes = 0;
+        let mut released = Vec::new();
         for key in evictions(sizes, now) {
-            freed_bytes += self.entries.remove(&key).map_or(0, |entry| entry.bytes);
+            let Some(entry) = self.entries.remove(&key) else {
+                continue;
+            };
+            self.freed_bytes += entry.bytes;
+            if let Some(image) = entry.pixels.loaded() {
+                self.released_textures += 1;
+                self.released_texture_bytes += entry.bytes;
+                released.push(image);
+            }
         }
-        self.freed_bytes += freed_bytes;
         if self
             .last_report
             .is_none_or(|last| now.duration_since(last) >= REPORT_EVERY)
         {
             self.last_report = Some(now);
             let kept_bytes: u64 = self.entries.values().map(|entry| entry.bytes).sum();
+            let textures = self
+                .entries
+                .values()
+                .filter(|entry| entry.pixels.loaded().is_some())
+                .count();
             app_base::diagnostics::record(&format!(
-                "images: {} kept ({} MB), {} MB freed so far",
+                "images: {} kept ({} MB, {} textures), {} MB freed so far, {} textures ({} MB) released",
                 self.entries.len(),
                 kept_bytes / MEGABYTE,
-                self.freed_bytes / MEGABYTE
+                textures,
+                self.freed_bytes / MEGABYTE,
+                self.released_textures,
+                self.released_texture_bytes / MEGABYTE
             ));
         }
+        released
     }
 }
 
@@ -278,6 +310,56 @@ mod tests {
     fn nothing_goes_under_budget() {
         let now = Instant::now() + Duration::from_secs(600);
         assert!(evictions(vec![(1, now - Duration::from_secs(300), MEGABYTE)], now).is_empty());
+    }
+
+    fn decoded(width: u32, height: u32) -> Pixels {
+        let pixels = image::RgbaImage::new(width, height);
+        Pixels::Decoded(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+    }
+
+    #[test]
+    fn trimming_hands_back_the_evicted_images_so_their_textures_can_be_dropped() {
+        let now = Instant::now() + Duration::from_secs(600);
+        let mut images = BoundedImages::default();
+        let old = decoded(1, 1);
+        let old_id = old.loaded().unwrap().id;
+        images.entries.insert(
+            1,
+            Entry {
+                pixels: old,
+                last_use: now - Duration::from_secs(300),
+                bytes: 32 * MEGABYTE,
+            },
+        );
+        images.entries.insert(
+            2,
+            Entry {
+                pixels: Pixels::Decoding {
+                    waiting: Vec::new(),
+                },
+                last_use: now - Duration::from_secs(400),
+                bytes: 0,
+            },
+        );
+        images.entries.insert(
+            3,
+            Entry {
+                pixels: decoded(1, 1),
+                last_use: now,
+                bytes: 32 * MEGABYTE,
+            },
+        );
+
+        let released = images.trim(now);
+
+        assert_eq!(
+            released.iter().map(|image| image.id).collect::<Vec<_>>(),
+            vec![old_id]
+        );
+        assert_eq!(images.entries.keys().copied().collect::<Vec<_>>(), vec![3]);
+        assert_eq!(images.released_textures, 1);
+        assert_eq!(images.released_texture_bytes, 32 * MEGABYTE);
+        assert_eq!(images.freed_bytes, 32 * MEGABYTE);
     }
 
     #[test]
