@@ -73,20 +73,18 @@ async fn card_submit_invokes_the_matching_bot_and_caches_the_apps() {
     assert_eq!(invokes[0].display_name, "Me Myself");
 }
 #[tokio::test]
-async fn card_action_falls_back_to_the_only_bot_app() {
+async fn card_action_from_an_unmatched_sender_never_reaches_the_only_bot_app() {
     let fake = Arc::new(Fake::default());
     *fake.apps.lock().unwrap() = vec![
         chat_app("app-tabs", "Tabs", &[]),
         chat_app("app-wiki", "Wiki", &[BOT_GUID]),
     ];
     let engine = card_engine(&fake, "unrelated-id").await;
-    engine
+    let outcome = engine
         .card_action(CHAT, "m0001", &submit_action(json!({})))
-        .await
-        .unwrap();
-    let invokes = fake.invokes.lock().unwrap();
-    assert_eq!(invokes[0].app_id, "app-wiki");
-    assert_eq!(invokes[0].bot_id, BOT_GUID);
+        .await;
+    assert!(outcome.is_err());
+    assert!(fake.invokes.lock().unwrap().is_empty());
 }
 #[tokio::test]
 async fn card_action_with_several_unmatched_bot_apps_is_an_error() {

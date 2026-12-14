@@ -46,7 +46,10 @@ fn command_for(invocation: &Invocation) -> Command {
     let mut command = Command::new(program);
     command.args(&invocation.args);
     if let Some(cwd) = &invocation.cwd {
-        if cwd.ends_with(crate::ANSWER_WORKING_DIR.trim_start_matches("~/")) {
+        if [crate::ANSWER_WORKING_DIR, crate::BUILD_WORKING_DIR]
+            .iter()
+            .any(|own| cwd.ends_with(own.trim_start_matches("~/")))
+        {
             let _ = std::fs::create_dir_all(cwd);
         }
         command.current_dir(cwd);
