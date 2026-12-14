@@ -697,17 +697,17 @@ impl Render for Composer {
                     cx.stop_propagation();
                 }
             }))
-            .capture_action(cx.listener(|this, _: &MovePageUp, window, cx| {
-                this.hand_paging_key_to_messages(ScrollMessagesPageUp, window, cx)
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageUp, window, cx| {
+                this.paging_key(MovePageUp, window, cx)
             }))
-            .capture_action(cx.listener(|this, _: &MovePageDown, window, cx| {
-                this.hand_paging_key_to_messages(ScrollMessagesPageDown, window, cx)
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageDown, window, cx| {
+                this.paging_key(MovePageDown, window, cx)
             }))
-            .capture_action(cx.listener(|this, _: &MoveHome, window, cx| {
-                this.hand_paging_key_to_messages(ScrollMessagesToTop, window, cx)
+            .on_action(cx.listener(|this, _: &ScrollMessagesToTop, window, cx| {
+                this.paging_key(MoveHome, window, cx)
             }))
-            .capture_action(cx.listener(|this, _: &MoveEnd, window, cx| {
-                this.hand_paging_key_to_messages(ScrollMessagesToBottom, window, cx)
+            .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, window, cx| {
+                this.paging_key(MoveEnd, window, cx)
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
                 if this.side_input_focused(window, cx) {

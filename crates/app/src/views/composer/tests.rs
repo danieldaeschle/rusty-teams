@@ -887,9 +887,10 @@ two https://c.d"
 
         scrolled.borrow_mut().clear();
         typist.type_text("draft");
-        typist.press("pageup pagedown home end");
+        typist.press("pageup pagedown home end home");
+        typist.type_text("X");
         assert!(scrolled.borrow().is_empty());
-        assert_eq!(typist.draft().text(), "draft");
+        assert_eq!(typist.draft().text(), "Xdraft");
     }
 
     #[gpui_kit::test]

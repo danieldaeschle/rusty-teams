@@ -12,6 +12,7 @@ use super::actions::{
 };
 
 const TEXT_FIELD_CONTEXT: &str = "Input";
+const COMPOSER_TEXT_FIELD_CONTEXT: &str = "Composer > Input";
 const OUTSIDE_COMPOSER_CONTEXT: &str = "!Composer";
 const OUTSIDE_TEXT_FIELD_CONTEXT: &str = "!Input && !Composer";
 const ALTERNATE_KEYS: &[(&str, &str)] = &[
@@ -305,6 +306,18 @@ pub fn bind_scopes(cx: &mut App, scopes: &[Scope]) {
     );
 }
 
+/// Only these keys, not every key bound to the same caret movements (Cmd+Left on
+/// macOS is also Home), so the composer can hand them to the message list.
+pub fn bind_composer_paging_keys(cx: &mut App) {
+    let context = Some(COMPOSER_TEXT_FIELD_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("pageup", ScrollMessagesPageUp, context),
+        KeyBinding::new("pagedown", ScrollMessagesPageDown, context),
+        KeyBinding::new("home", ScrollMessagesToTop, context),
+        KeyBinding::new("end", ScrollMessagesToBottom, context),
+    ]);
+}
+
 pub fn shortcuts_in(group: Group) -> impl Iterator<Item = &'static Shortcut> {
     SHORTCUTS
         .iter()
@@ -482,17 +495,19 @@ mod tests {
     #[gpui_kit::test]
     fn page_keys_scroll_messages_but_stay_with_text_fields(cx: &mut TestAppContext) {
         registered(cx);
-        let typing = ["AppShell", "Composer", "Input"];
+        cx.update(crate::views::composer::bind_keys);
         for (keys, scroll, edit) in [
             ("pageup", "ScrollMessagesPageUp", "MovePageUp"),
             ("pagedown", "ScrollMessagesPageDown", "MovePageDown"),
             ("home", "ScrollMessagesToTop", "MoveHome"),
             ("end", "ScrollMessagesToBottom", "MoveEnd"),
         ] {
-            let listed = bound_action(cx, keys, &["AppShell"]).unwrap();
-            assert!(listed.ends_with(scroll), "{keys}: {listed}");
-            let typed = bound_action(cx, keys, &typing).unwrap();
-            assert!(typed.ends_with(edit), "{keys}: {typed}");
+            for contexts in [&["AppShell"][..], &["AppShell", "Composer", "Input"][..]] {
+                let bound = bound_action(cx, keys, contexts).unwrap();
+                assert!(bound.ends_with(scroll), "{keys} in {contexts:?}: {bound}");
+            }
+            let other_field = bound_action(cx, keys, &["AppShell", "Input"]).unwrap();
+            assert!(other_field.ends_with(edit), "{keys}: {other_field}");
         }
     }
 

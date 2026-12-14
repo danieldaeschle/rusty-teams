@@ -17,8 +17,8 @@ pub enum MessageScroll {
 }
 
 impl ConversationView {
-    /// Scrolls the open message, thread or post list. Reaching the loading row
-    /// at either end loads more, as scrolling there with the wheel does.
+    /// Scrolls the open message, thread or post list as the wheel would: an open
+    /// reaction list closes, and reaching the loading row at either end loads more.
     pub fn scroll_messages(&mut self, scroll: MessageScroll, cx: &mut Context<Self>) {
         if self.current.is_none()
             || self.draft_active
@@ -28,6 +28,8 @@ impl ConversationView {
         {
             return;
         }
+        self.close_reaction_details(cx);
+        self.resume_older(cx);
         if scroll == MessageScroll::Bottom && self.is_detached() {
             self.leave_detached(cx);
             return;
