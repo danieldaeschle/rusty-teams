@@ -1425,6 +1425,7 @@ dependencies = [
  "chrono-tz",
  "futures-util",
  "iana-time-zone",
+ "log",
  "percent-encoding",
  "quick-xml 0.37.5",
  "rand 0.9.5",

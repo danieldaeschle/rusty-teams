@@ -271,6 +271,52 @@ fn an_upsert_without_links_keeps_the_stored_links() {
 }
 
 #[test]
+fn an_older_page_does_not_replace_a_newer_version() {
+    let store = Store::open_in_memory().unwrap();
+    let edited = MessageRecord {
+        edited_at: Some(at(30)),
+        body_html: "<p>edited</p>".to_owned(),
+        ..message("c1", "m1", 1)
+    };
+    let deleted = MessageRecord {
+        deleted: true,
+        body_html: String::new(),
+        ..message("c1", "m2", 2)
+    };
+    store.upsert_messages(&[edited, deleted]).unwrap();
+
+    // The older page still lists the original versions, plus one message new to the store.
+    let kept = store
+        .upsert_older_messages(&[
+            message("c1", "m1", 1),
+            message("c1", "m2", 2),
+            message("c1", "m3", 3),
+        ])
+        .unwrap();
+    let mut kept: Vec<String> = kept.into_iter().collect();
+    kept.sort();
+    assert_eq!(kept, ["m1", "m2"]);
+    let ids_asked = ["m1".to_owned(), "m2".to_owned(), "m3".to_owned()];
+    let found = store.messages_by_id("c1", &ids_asked).unwrap();
+    assert_eq!(found["m1"].body_html, "<p>edited</p>");
+    assert!(found["m2"].deleted);
+    assert_eq!(found["m3"].body_html, "<p>message m3</p>");
+
+    // A later edit on an older page still lands, and the plain upsert replaces as before.
+    let later = MessageRecord {
+        edited_at: Some(at(40)),
+        body_html: "<p>edited again</p>".to_owned(),
+        ..message("c1", "m1", 1)
+    };
+    assert!(store.upsert_older_messages(&[later]).unwrap().is_empty());
+    let found = store.messages_by_id("c1", &ids_asked).unwrap();
+    assert_eq!(found["m1"].body_html, "<p>edited again</p>");
+    store.upsert_messages(&[message("c1", "m1", 1)]).unwrap();
+    let found = store.messages_by_id("c1", &ids_asked).unwrap();
+    assert_eq!(found["m1"].body_html, "<p>message m1</p>");
+}
+
+#[test]
 fn new_messages_start_without_links() {
     let store = Store::open_in_memory().unwrap();
     store.upsert_messages(&[message("c1", "m1", 1)]).unwrap();
@@ -1903,6 +1949,62 @@ fn migration_to_v29_names_departed_people_from_their_messages() {
         store.chat("gone").unwrap().unwrap().title,
         UNKNOWN_USER_NAME
     );
+}
+
+#[test]
+fn migration_to_v37_asks_again_for_chats_completed_without_an_older_page_link() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old.sqlite3");
+    let complete = SyncState {
+        newest_seen: Some(at(9)),
+        oldest_loaded: Some(at(9)),
+        has_more: false,
+        older_cursor: None,
+        delta_link: None,
+    };
+    {
+        let store = Store::open(&path).unwrap();
+        store
+            .upsert_chats(&[chat("chat", "A", Some(at(9)))])
+            .unwrap();
+        store.set_sync_state("chat", &complete).unwrap();
+        store.set_sync_state("48:notes", &complete).unwrap();
+        store
+            .set_sync_state("19:channel@thread.tacv2", &complete)
+            .unwrap();
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 36")
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let chat = store.sync_state("chat").unwrap().unwrap();
+    assert!(chat.has_more);
+    assert_eq!(chat.older_cursor, None);
+    assert_eq!(chat.oldest_loaded, Some(at(9)));
+    assert!(store.sync_state("48:notes").unwrap().unwrap().has_more);
+    let channel = store
+        .sync_state("19:channel@thread.tacv2")
+        .unwrap()
+        .unwrap();
+    assert!(!channel.has_more);
+    assert_eq!(channel.oldest_loaded, Some(at(9)));
+}
+
+#[test]
+fn a_chat_keeps_the_older_page_link_of_the_chat_service() {
+    let store = Store::open_in_memory().unwrap();
+    let link = "https://teams.cloud.microsoft/api/chatsvc/emea/v1/users/ME/conversations/19%3Aa%40thread.v2/messages?startTime=1&syncState=c29tZQ%3D%3D&pageSize=50";
+    let state = SyncState {
+        newest_seen: Some(at(9)),
+        oldest_loaded: Some(at(5)),
+        has_more: true,
+        older_cursor: Some(link.to_owned()),
+        delta_link: None,
+    };
+    store.set_sync_state("19:a@thread.v2", &state).unwrap();
+    assert_eq!(store.sync_state("19:a@thread.v2").unwrap(), Some(state));
 }
 
 #[test]
