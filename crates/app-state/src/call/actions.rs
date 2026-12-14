@@ -34,6 +34,8 @@ use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for}
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
 const SHARE_SOURCES_EVERY_TICKS: u32 = 10;
+/// How often a group call without an expiration is checked again.
+const LIVE_RECHECK: Duration = Duration::from_secs(60);
 pub(super) const NOT_CONNECTED_NOTICE: &str = "Not connected to Teams yet";
 const READ_ONLY_NOTICE: &str = "Calls are off in read-only mode";
 const NOT_CALLABLE_NOTICE: &str = "This chat cannot be called";
@@ -235,6 +237,13 @@ impl AppState {
             .find(|chat| chat.id == conversation_id);
         if chat.is_some_and(is_echo_chat) {
             self.start_test_call(cx);
+            return;
+        }
+        // The live state is on its way: a new call now could ring everyone while a call
+        // already runs. Start once the answer says which.
+        if self.is_group_chat(conversation_id) && self.live_refreshing.contains(conversation_id) {
+            self.pending_chat_calls
+                .insert(conversation_id.to_owned(), with_video);
             return;
         }
         let Some((spec, demo, model)) = self.chat_call_plan(conversation_id) else {
@@ -1626,7 +1635,7 @@ impl AppState {
             .get(conversation_id)
             .filter(|meeting| meeting.is_running(now_unix()))
             .filter(|meeting| {
-                if self.is_group_chat(conversation_id) {
+                if self.is_group_chat(conversation_id) && meeting.target().is_none() {
                     meeting.conversation_url.as_ref().is_some_and(|url| {
                         calling::signaling::routed_url(url).is_ok()
                             && !self.refused_calls.contains(url)
@@ -1637,11 +1646,13 @@ impl AppState {
             })
     }
 
-    /// The call that runs in a group chat. Meetings have an organizer and join another way.
+    /// The call that runs in a group chat. A meeting there has an organizer and a tenant
+    /// (`target()`), and joins through `join_meeting` as before.
     pub fn running_group_call(&self, conversation_id: &str) -> Option<RunningCall> {
         let call = self
             .running_meeting(conversation_id)
-            .filter(|_| self.is_group_chat(conversation_id))?;
+            .filter(|_| self.is_group_chat(conversation_id))
+            .filter(|call| call.target().is_none())?;
         Some(RunningCall {
             thread_id: conversation_id.to_owned(),
             conversation_url: call.conversation_url.clone()?,
@@ -1668,7 +1679,9 @@ impl AppState {
                     conversation_url: (conversation_id == DEMO_GROUP_CALL)
                         .then(|| "https://demo.conv.skype.com/conv/1".to_owned()),
                     expiration: Some(now_unix() + DEMO_LIVE_MINUTES * 60),
-                    organizer_id: Some("demo-jonas".to_owned()),
+                    // The group call is an ad-hoc call: no organizer, unlike the meetings.
+                    organizer_id: (conversation_id != DEMO_GROUP_CALL)
+                        .then(|| "demo-jonas".to_owned()),
                     tenant_id: Some("demo-tenant".to_owned()),
                     meeting_code: None,
                     passcode: None,
@@ -1731,6 +1744,11 @@ impl AppState {
                 if state.live_changed.remove(&conversation_id) {
                     state.refresh_live_meeting(&conversation_id, cx);
                 }
+                if !state.live_refreshing.contains(&conversation_id)
+                    && let Some(with_video) = state.pending_chat_calls.remove(&conversation_id)
+                {
+                    state.start_chat_call_with(&conversation_id, with_video, cx);
+                }
             })
             .ok();
         })
@@ -1744,6 +1762,13 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.live_refreshing.remove(&conversation_id);
+        if meeting
+            .as_ref()
+            .is_some_and(|meeting| meeting.expiration.is_none())
+            && self.is_group_chat(&conversation_id)
+        {
+            self.recheck_live_meeting(conversation_id.clone(), cx);
+        }
         let changed = match meeting {
             Some(meeting) => {
                 self.live_meetings
@@ -1756,6 +1781,26 @@ impl AppState {
             cx.emit(AppEvent::LiveMeeting);
             cx.notify();
         }
+    }
+
+    /// A live state without an expiration never runs out by itself, and a quiet chat sends no
+    /// message that would ask again. Ask on a timer while that state is known, so the Join pill
+    /// leaves when the call ends.
+    fn recheck_live_meeting(&mut self, conversation_id: String, cx: &mut Context<Self>) {
+        if self.mode.demo || !self.live_rechecks.insert(conversation_id.clone()) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LIVE_RECHECK).await;
+            this.update(cx, |state, cx| {
+                state.live_rechecks.remove(&conversation_id);
+                if state.live_meetings.contains_key(&conversation_id) {
+                    state.refresh_live_meeting(&conversation_id, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn on_thread_changed(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
@@ -3608,6 +3653,51 @@ mod tests {
                 assert!(state.watches_live_meeting(GROUP));
                 state.apply_live_meeting(GROUP.into(), None, cx);
                 assert!(state.running_group_call(GROUP).is_none());
+
+                // A meeting in the group chat keeps the meeting path and its Join.
+                let mut meeting = state_at(Some("https://api.conv.skype.com/conv/2"));
+                meeting.organizer_id = Some("organizer".into());
+                meeting.tenant_id = Some("tenant".into());
+                state.apply_live_meeting(GROUP.into(), Some(meeting), cx);
+                assert!(state.running_group_call(GROUP).is_none());
+                assert!(state.running_meeting(GROUP).is_some());
+                let (spec, _, _) = state.chat_call_plan(GROUP).unwrap();
+                assert!(matches!(spec, calling::CallSpec::People { .. }));
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_group_call_waits_for_the_live_state_and_rechecks_one_without_expiration(
+        cx: &mut TestAppContext,
+    ) {
+        const GROUP: &str = "19:waiting@thread.v2";
+        let app = app_with_chats(cx);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let mut group = state.sidebar.chats[1].clone();
+                group.id = GROUP.into();
+                group.kind = "group".into();
+                state.sidebar.chats.push(group);
+
+                // Meet now while the live state loads: nothing starts yet.
+                state.live_refreshing.insert(GROUP.into());
+                state.start_chat_call(GROUP, cx);
+                assert!(state.call.is_none());
+                assert_eq!(state.pending_chat_calls.get(GROUP), Some(&false));
+
+                // No expiration: a re-check is planned while the state is known.
+                let open_ended = calling::meeting::LiveMeeting {
+                    thread_id: GROUP.into(),
+                    conversation_url: Some("https://api.conv.skype.com/conv/3".into()),
+                    expiration: None,
+                    organizer_id: None,
+                    tenant_id: None,
+                    meeting_code: None,
+                    passcode: None,
+                };
+                state.apply_live_meeting(GROUP.into(), Some(open_ended), cx);
+                assert!(state.live_rechecks.contains(GROUP));
             })
         });
     }
