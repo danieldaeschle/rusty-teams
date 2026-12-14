@@ -15,11 +15,11 @@ Options were: keep the coloured pixmap, render a white or dark pixmap after gues
 
 With the default app icon, the tray item names a one-colour glyph of the logo, plain or with the unread dot. On start the app writes both glyphs into the user's `hicolor` (`symbolic/apps`), also when it runs from a package, and refreshes the icon caches when a file changed. Uninstall removes them.
 
-The coloured pixmap is still sent. It is what the host shows when the user chose another app icon in Settings, in a Flatpak (the host cannot read the sandbox's data folder), and when the glyphs cannot be written.
+The coloured pixmap is still sent. It is what the host shows in a Flatpak (the host cannot read the sandbox's data folder), and when the glyphs cannot be written.
 
 ## Consequences
 
 - The icon follows the panel on Plasma with an icon theme that follows the colour scheme, and on GTK hosts.
-- An icon theme that does not recolour shows the glyph's own light colour. On a light panel that is hard to see; choosing the other app icon brings the coloured one back.
+- An icon theme that does not recolour shows the glyph's own light colour. On a light panel that is hard to see. (A second app icon in Settings used to bring the coloured one back; that choice was removed with #533.)
 - A package install leaves two small files in the user's home after removal.
 - No setting for a coloured default icon in the tray.

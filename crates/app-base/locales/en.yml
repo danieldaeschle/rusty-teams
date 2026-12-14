@@ -101,7 +101,6 @@ settings:
     language: LANGUAGE
     regional_format: REGIONAL FORMAT
     theme: THEME
-    app_icon: APP ICON
     appearance_and_sound: APPEARANCE AND SOUND
     sound: SOUND
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Light
     theme_dark: Dark
     theme_high_contrast: High contrast
-    app_icon: App icon
-    app_icon_detail_windows: "Shown in the title bar, taskbar and tray. Pinned shortcuts keep the icon of the .exe"
-    app_icon_detail: "Shown in the title bar, taskbar and tray"
     language:
       title: Language
       detail: Language for Rusty Teams and controls
