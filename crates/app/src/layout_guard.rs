@@ -3604,6 +3604,46 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn sharing_a_card_only_message_image_opens_the_forward_dialog(cx: &mut TestAppContext) {
+        use gpui_kit::http_client::{FakeHttpClient, Response};
+
+        const CHAT: &str = "demo-chat-wiki-bot";
+        const IMAGE: &str = "b1-card-0-0-0-0";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| {
+            cx.set_http_client(FakeHttpClient::create(|_| async {
+                let mut png = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::new(2, 2).write_to(&mut png, image::ImageFormat::Png)?;
+                Ok(Response::new(png.into_inner().into()))
+            }));
+            state.update(cx, |state, cx| {
+                let mut record = state
+                    .store
+                    .messages_by_id(CHAT, &["b1".to_owned()])
+                    .unwrap()
+                    .remove("b1")
+                    .expect("Wiki Cloud card");
+                record.created_at = demo::at(0, 23, 59);
+                state.store.upsert_messages(&[record]).unwrap();
+                state.select(Selection::Chat(CHAT.to_owned()), cx);
+            });
+        });
+        collect(&mut visual, Some(IMAGE));
+        let image = visual.debug_bounds(IMAGE).unwrap().center();
+        visual.simulate_mouse_down(image, MouseButton::Right, Default::default());
+        visual.simulate_mouse_up(image, MouseButton::Right, Default::default());
+        visual.update(|window, cx| {
+            window.render_frame(cx);
+            let mut menu = window.within("popup-menu");
+            assert_eq!(menu.find(2usize).label(), Some("Share"));
+            menu.click(2usize, cx);
+        });
+        collect(&mut visual, Some(FORWARD_PREVIEW_TAG));
+    }
+
+    #[gpui_kit::test]
     fn forward_selection_footer_checks_and_dialog_keep_their_insets(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
