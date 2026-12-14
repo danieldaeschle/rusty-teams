@@ -115,6 +115,8 @@ pub enum AppEvent {
     },
     /// A new message in an org that is not open in this window.
     OrgMessage(crate::org_watch::OrgMessage),
+    /// For the window: show another org, or leave a refused one.
+    Org(crate::org_actions::OrgRequest),
     /// User-visible state changed and no more specific event applies.
     /// Prefer [`AppState::changed`]. Plain `notify` stays for presence, typing,
     /// and call timers/chrome (call windows still observe those).
@@ -190,10 +192,10 @@ pub struct AppState {
     pub org_unread: HashMap<String, HashSet<String>>,
     /// Tenant ids of the other orgs that refuse to renew their session until the user signs in.
     pub org_sign_in: HashSet<String>,
-    /// Tenant id of the guest org this start left because Microsoft refused its sign-in; told once online.
-    pub refused_org: Option<String>,
-    /// A failed org restart is told once; the refused guest org asks for it again on every retry.
-    pub(crate) org_restart_failure_shown: bool,
+    /// Whether the window shows this state's org. The others stay loaded behind it.
+    pub shown: bool,
+    /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
+    pub org_opener: Option<crate::backend::OrgOpener>,
     pub pending_jump: Option<(String, String)>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
@@ -447,8 +449,8 @@ impl AppState {
             orgs: app_base::orgs::Orgs::default(),
             org_unread: HashMap::new(),
             org_sign_in: HashSet::new(),
-            refused_org: None,
-            org_restart_failure_shown: false,
+            shown: true,
+            org_opener: None,
             pending_jump: None,
             cards: CardState::default(),
             task_dialog: None,
@@ -1885,15 +1887,6 @@ impl AppState {
                     // The account that signed in works: the next refusal may retry SSO off again.
                     app_base::account_context::clear_os_sso_refused(&self.account);
                 }
-                // Kept until the org list can name the org.
-                if self.connection == ConnectionState::Online
-                    && let Some(tenant_id) = self.refused_org.clone()
-                    && self.announce_refused_org(&tenant_id, cx)
-                {
-                    // It gets no live watch this start, so nothing would mark it later.
-                    self.org_sign_in.insert(tenant_id);
-                    self.refused_org = None;
-                }
                 self.refresh_connection_banner(cx);
                 cx.emit(AppEvent::Status);
             }
@@ -2024,6 +2017,10 @@ impl AppState {
                     return;
                 }
                 self.apply_recording_rights();
+                cx.emit(AppEvent::Status);
+            }
+            BackendEvent::Opener(opener) => {
+                self.org_opener = Some(opener);
                 cx.emit(AppEvent::Status);
             }
             BackendEvent::GuestOrgRefused(tenant_id) => {

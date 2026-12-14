@@ -110,6 +110,8 @@ pub enum BackendEvent {
     Synced(DateTime<Utc>),
     LiveRetry(Arc<Notify>),
     Orgs(Vec<app_base::orgs::Org>),
+    /// Opens the account's guest orgs on the home org's session.
+    Opener(OrgOpener),
     /// Microsoft refused the open guest org's tokens while the home org still signs in.
     GuestOrgRefused(String),
     OrgMessage(crate::org_watch::OrgMessage),
@@ -150,6 +152,7 @@ impl BackendEvent {
             BackendEvent::Synced(_) => "Synced".into(),
             BackendEvent::LiveRetry(_) => "LiveRetry".into(),
             BackendEvent::Orgs(_) => "Orgs".into(),
+            BackendEvent::Opener(_) => "Opener".into(),
             BackendEvent::GuestOrgRefused(_) => "GuestOrgRefused".into(),
             BackendEvent::OrgMessage(_) => "OrgMessage".into(),
             BackendEvent::OrgSignIn { .. } => "OrgSignIn".into(),
@@ -307,8 +310,6 @@ pub fn start(
     transport: Arc<dyn Transport>,
     ringable: bool,
     activity: watch::Receiver<bool>,
-    guest_tenant: Option<String>,
-    refused_org: Option<String>,
     presence: presence_link::Unregister,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
     start_with_context(
@@ -317,21 +318,18 @@ pub fn start(
         transport,
         ringable,
         activity,
-        guest_tenant,
-        refused_org,
         TeamsContext::Work,
         presence,
     )
 }
 
+/// Starts the account's home org into `store`. Its events bring an [`OrgOpener`] for the other orgs.
 pub fn start_with_context(
     account: Account,
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     ringable: bool,
     activity: watch::Receiver<bool>,
-    guest_tenant: Option<String>,
-    refused_org: Option<String>,
     context: TeamsContext,
     presence: presence_link::Unregister,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
@@ -340,16 +338,7 @@ pub fn start_with_context(
         crate::runtime::handle().spawn(request_count_loop());
     }
     crate::runtime::handle().spawn(supervise(
-        account,
-        store,
-        transport,
-        ringable,
-        activity,
-        guest_tenant,
-        refused_org,
-        context,
-        presence,
-        sender,
+        account, store, transport, ringable, activity, context, presence, sender,
     ));
     receiver
 }
@@ -360,8 +349,6 @@ async fn supervise(
     transport: Arc<dyn Transport>,
     ringable: bool,
     activity: watch::Receiver<bool>,
-    guest_tenant: Option<String>,
-    refused_org: Option<String>,
     context: TeamsContext,
     presence: presence_link::Unregister,
     events: EventSender,
@@ -372,21 +359,101 @@ async fn supervise(
         return;
     }
     let home = Home::connect(account, transport, &events).await;
+    let watches = OrgWatches::default();
     tokio::spawn(org_list(
         home.session.clone(),
-        guest_tenant.clone(),
-        refused_org,
+        watches.clone(),
         events.clone(),
     ));
     tokio::spawn(msal_key_loop(home.session.clone()));
-    let org = OrgBackend::open(&home, guest_tenant, store, &events);
+    let org = OrgBackend::open(&home, None, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
     let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
         let _ = ring_events.send(BackendEvent::Ring(event));
     });
-    let _ = events.send(BackendEvent::Calls(launcher));
+    let _ = events.send(BackendEvent::Calls(launcher.clone()));
+    let _ = events.send(BackendEvent::Opener(OrgOpener {
+        home: home.clone(),
+        launcher,
+        activity: activity.clone(),
+        presence: presence.clone(),
+        watches,
+    }));
     org.run(activity, presence, events).await;
+}
+
+/// Opens a guest org of a signed-in account on its home session, with the org's own cache and
+/// events, and stops that org's watch while it is open.
+#[derive(Clone)]
+pub struct OrgOpener {
+    home: Home,
+    launcher: Arc<CallLauncher>,
+    activity: watch::Receiver<bool>,
+    presence: presence_link::Unregister,
+    watches: OrgWatches,
+}
+
+impl OrgOpener {
+    pub fn open(&self, tenant: &str, store: Arc<Store>) -> OpenOrg {
+        self.watches.opened(tenant);
+        let (events, receiver) = mpsc::unbounded_channel();
+        let org = OrgBackend::open(&self.home, Some(tenant.to_owned()), store, &events);
+        let _ = events.send(BackendEvent::Calls(self.launcher.clone()));
+        let task = crate::runtime::handle().spawn(org.run(
+            self.activity.clone(),
+            self.presence.clone(),
+            events,
+        ));
+        OpenOrg {
+            events: Some(receiver),
+            task: task.abort_handle(),
+        }
+    }
+}
+
+/// A guest org's running sync. Dropping it stops the sync; the org gets no watch again until
+/// it is opened again.
+pub struct OpenOrg {
+    pub events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
+    task: tokio::task::AbortHandle,
+}
+
+impl Drop for OpenOrg {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The watches of the orgs that are not open, and the orgs that must not get one.
+#[derive(Clone, Default)]
+struct OrgWatches(Arc<std::sync::Mutex<WatchList>>);
+
+#[derive(Default)]
+struct WatchList {
+    running: std::collections::HashMap<String, tokio::task::AbortHandle>,
+    opened: std::collections::HashSet<String>,
+}
+
+impl OrgWatches {
+    fn opened(&self, tenant: &str) {
+        if let Ok(mut list) = self.0.lock() {
+            if let Some(watch) = list.running.remove(tenant) {
+                watch.abort();
+            }
+            list.opened.insert(tenant.to_owned());
+        }
+    }
+
+    fn start(&self, tenant: &str, watch: impl Future<Output = ()> + Send + 'static) {
+        let Ok(mut list) = self.0.lock() else {
+            return;
+        };
+        if !list.opened.contains(tenant) {
+            let task = tokio::spawn(watch);
+            list.running.insert(tenant.to_owned(), task.abort_handle());
+        }
+    }
 }
 
 /// What the orgs of one signed-in account share: the home tenant's session, the transport it
@@ -496,7 +563,9 @@ impl OrgBackend {
             store,
             engine,
         } = self;
-        tokio::spawn(forward_core_events(engine.clone(), events.clone()));
+        // Owned here, so stopping a guest org stops all of its loops.
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(forward_core_events(engine.clone(), events.clone()));
         let (nudge, nudges) = mpsc::unbounded_channel();
         let resend = Arc::new(Notify::new());
         let link = presence_link::start(&session, activity.clone(), resend.clone(), &presence);
@@ -508,13 +577,13 @@ impl OrgBackend {
         // The banner's retry and a finished sign-in reconnect everything at once, not only live updates.
         let reconnect = Arc::new(Notify::new());
         let _ = events.send(BackendEvent::LiveRetry(reconnect.clone()));
-        tokio::spawn(reconnect_loop(
+        tasks.spawn(reconnect_loop(
             reconnect,
             [home.session.clone(), session.clone()],
             nudge.clone(),
             live_retry.clone(),
         ));
-        tokio::spawn(realtime_loop(
+        tasks.spawn(realtime_loop(
             session.clone(),
             home.refusal.clone(),
             engine.clone(),
@@ -529,15 +598,17 @@ impl OrgBackend {
             first_read_started.clone(),
             network_back.clone(),
         ));
-        // A guest has no mailbox in the org it visits, so Outlook is read from the home tenant.
+        // A guest has no calendar in the org it visits: the home org keeps the Outlook calendar.
+        if guest_tenant.is_none() {
+            tasks.spawn(calendar_loop(
+                home.account.clone(),
+                home.session.clone(),
+                store,
+                events.clone(),
+            ));
+        }
         let open_guest = guest_tenant.map(|tenant| (tenant, home.session.clone()));
-        tokio::spawn(calendar_loop(
-            home.account.clone(),
-            home.session.clone(),
-            store,
-            events.clone(),
-        ));
-        tokio::spawn(presence_resubscribe_loop(engine.clone()));
+        tasks.spawn(presence_resubscribe_loop(engine.clone()));
         refresh_loop(
             engine,
             home.refusal,
@@ -608,15 +679,10 @@ async fn msal_key_loop(session: Session) {
 }
 
 /// Fetches the account's organizations once per start, retried a few times while sign-in settles,
-/// and keeps every org that is not open live for notifications.
-/// `refused_org` was left because its sign-in failed: its token searches would reload the shared Teams tab
-/// on every retry, so it gets no watch until the user opens it again.
-async fn org_list(
-    home: Session,
-    open_guest: Option<String>,
-    refused_org: Option<String>,
-    events: EventSender,
-) {
+/// and keeps every guest org that has not been open live for notifications. An org left because
+/// its sign-in failed gets no watch either: its token searches would reload the shared Teams tab
+/// on every retry.
+async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
     for _ in 0..ORG_LIST_ATTEMPTS {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
@@ -627,22 +693,16 @@ async fn org_list(
                         name: tenant.name,
                         guest: tenant.guest,
                     };
-                    let open = match &open_guest {
-                        Some(open) => *open == org.id,
-                        None => !org.guest,
-                    };
-                    if !open && refused_org.as_deref() != Some(org.id.as_str()) {
-                        let session = if org.guest {
-                            home.in_tenant(&org.id)
-                        } else {
-                            home.clone()
-                        };
-                        tokio::spawn(crate::org_watch::watch(
-                            session,
-                            org.clone(),
-                            tenant.user_id,
-                            events.clone(),
-                        ));
+                    if org.guest {
+                        watches.start(
+                            &org.id,
+                            crate::org_watch::watch(
+                                home.in_tenant(&org.id),
+                                org.clone(),
+                                tenant.user_id,
+                                events.clone(),
+                            ),
+                        );
                     }
                     orgs.push(org);
                 }
@@ -1543,6 +1603,19 @@ mod tests {
             request_count_line(&[], 10.0),
             "requests: 0 in the last 10 min, per min 0.0: none"
         );
+    }
+
+    #[test]
+    fn an_opened_org_stops_its_watch_and_gets_no_new_one() {
+        let _runtime = crate::runtime::handle().enter();
+        let watches = OrgWatches::default();
+        let running = |watches: &OrgWatches| watches.0.lock().unwrap().running.contains_key("a");
+        watches.start("a", std::future::pending());
+        assert!(running(&watches));
+        watches.opened("a");
+        assert!(!running(&watches));
+        watches.start("a", std::future::pending());
+        assert!(!running(&watches));
     }
 
     #[test]

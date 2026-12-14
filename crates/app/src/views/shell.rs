@@ -215,12 +215,19 @@ const DEMO_UPDATE_VARIABLE: &str = "TEAMS_DEMO_UPDATE";
 /// Entities created with the first main window that a reopened one takes over.
 #[derive(Clone)]
 struct KeptParts {
-    activity: Entity<ActivityCenter>,
+    /// One activity feed per loaded org.
+    activities: Vec<(Entity<AppState>, Entity<ActivityCenter>)>,
     notifications: Entity<NotificationCenter>,
     call_windows: Entity<CallWindows>,
 }
 
 impl Global for KeptParts {}
+
+/// The notification center, once the first main window made it.
+pub fn notification_center(cx: &App) -> Option<Entity<NotificationCenter>> {
+    cx.try_global::<KeptParts>()
+        .map(|kept| kept.notifications.clone())
+}
 
 /// Set while a start hidden in the tray has not reopened the last view yet. The user may first
 /// see another window than the one the app started with.
@@ -362,16 +369,29 @@ impl AppShell {
     ) -> Self {
         let kept = cx.try_global::<KeptParts>().cloned();
         let reopened = kept.is_some();
-        let activity = match &kept {
-            Some(kept) => {
-                kept.activity
-                    .update(cx, |activity, _| activity.attach_main_window(window));
-                kept.activity.clone()
+        let kept_activity = kept.as_ref().and_then(|kept| {
+            kept.activities
+                .iter()
+                .find(|(owner, _)| *owner == state)
+                .map(|(_, activity)| activity.clone())
+        });
+        let activity = match kept_activity {
+            Some(activity) => {
+                activity.update(cx, |activity, _| activity.attach_main_window(window));
+                activity
             }
             None => {
-                let call_media = cx.new(|_| CallMedia);
-                state.update(cx, |state, _| state.call_media = Some(call_media.clone()));
-                cx.new(|cx| ActivityCenter::new(state.clone(), window, cx))
+                if state.read(cx).call_media.is_none() {
+                    let call_media = cx.new(|_| CallMedia);
+                    state.update(cx, |state, _| state.call_media = Some(call_media));
+                }
+                let activity = cx.new(|cx| ActivityCenter::new(state.clone(), window, cx));
+                if kept.is_some() {
+                    cx.global_mut::<KeptParts>()
+                        .activities
+                        .push((state.clone(), activity.clone()));
+                }
+                activity
             }
         };
         let activity_panel = cx.new(|cx| ActivityPanel::new(state.clone(), activity.clone(), cx));
@@ -524,7 +544,7 @@ impl AppShell {
                     .new(|cx| NotificationCenter::new(state.clone(), activity.clone(), window, cx));
                 let call_windows = cx.new(|cx| CallWindows::new(state.clone(), window, cx));
                 cx.set_global(KeptParts {
-                    activity: activity.clone(),
+                    activities: vec![(state.clone(), activity.clone())],
                     notifications: notifications.clone(),
                     call_windows: call_windows.clone(),
                 });
@@ -899,6 +919,16 @@ impl AppShell {
         }
     }
 
+    /// Opens `target` once this org's chat list knows it.
+    pub(crate) fn open_later(&mut self, target: OpenTarget, cx: &mut Context<Self>) {
+        self.open_target = Some(target);
+        self.apply_open_target(cx);
+    }
+
+    pub(crate) fn take_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
     fn apply_open_target(&mut self, cx: &mut Context<Self>) {
         let Some(target) = &self.open_target else {
             return;
@@ -1217,7 +1247,7 @@ impl AppShell {
         });
     }
 
-    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let hidden = self
             .notifications
             .update(cx, |notifications, cx| notifications.intercept_close(cx));

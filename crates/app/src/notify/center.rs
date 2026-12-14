@@ -214,7 +214,13 @@ impl NotificationCenter {
             this.relocalize_tray();
             this.sync_tray(cx);
         });
-        let sources = vec![Source::watch(&app, cx)];
+        let loaded = crate::loaded_orgs::handle(cx)
+            .map(|orgs| orgs.read(cx).states())
+            .unwrap_or_default();
+        let mut sources = vec![Source::watch(&app, cx)];
+        for state in loaded.iter().filter(|state| **state != app) {
+            sources.push(Source::watch(state, cx));
+        }
         let activity_observation = cx.observe(&activity, |this, _, cx| this.refresh_badge(cx));
         let agent_subscription = crate::agents::runs_handle(cx).map(|runs| {
             cx.subscribe(&runs, |this, runs, event: &AgentRunsEvent, cx| {
@@ -516,6 +522,18 @@ impl NotificationCenter {
     fn play_urgent_sound(&self, cx: &App) {
         let file_name = self.settings.sounds.urgent_sound_type.file_name();
         sound_cache::play_or(file_name, platform::play_sound, cx);
+    }
+
+    /// The window shows `state` now: selection, badge and tray follow it.
+    pub fn show(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
+        self.watch_org(state, cx);
+        self.app = state.clone();
+        self.on_selection(cx);
+        self.sync_tray(cx);
+    }
+
+    pub fn forget_org(&mut self, state: &Entity<AppState>) {
+        self.sources.retain(|source| source.state != *state);
     }
 
     /// Toasts for the new chat messages of another loaded org, beside the ones of the org the window shows.
