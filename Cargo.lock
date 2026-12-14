@@ -1133,6 +1133,7 @@ dependencies = [
  "base64 0.22.1",
  "directories",
  "futures-util",
+ "libc",
  "log",
  "serde",
  "serde_json",

@@ -12,7 +12,7 @@ use crate::bidi::Bidi;
 use crate::config::{Config, Engine};
 use crate::error::BrowserError;
 use crate::http;
-use crate::launch::{LaunchRequest, Launcher, SystemLauncher};
+use crate::launch::{LaunchRequest, Launcher, Owner, SystemLauncher};
 use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, VersionInfo};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -95,8 +95,9 @@ struct Inner {
     bidi: Option<Bidi>,
     /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
-    /// A rejected owner is kept while the port answers; positive ownership is always rechecked.
-    owner: std::sync::Mutex<Option<bool>>,
+    /// The port's owner, kept while the port answers; this profile's browser only while its
+    /// process runs, so a listener that replaced it is checked again.
+    owner: std::sync::Mutex<Option<Owner>>,
     /// Counts the app's launches of the browser, so watchers reconnect at once.
     launches: tokio::sync::watch::Sender<u64>,
     /// The user name of the account the app is signed in as, once it knows it.
@@ -959,10 +960,12 @@ impl Browser {
         let timeouts = &self.inner.timeouts;
         let deadline = tokio::time::Instant::now() + timeouts.start;
         while tokio::time::Instant::now() < deadline {
-            if self.port_taken().await {
-                return Err(BrowserError::PortTaken(self.inner.config.port));
-            }
+            // The owner is told only once the port answers; checked before, a listener that
+            // binds in between would pass.
             if self.is_running().await {
+                if self.port_taken().await {
+                    return Err(BrowserError::PortTaken(self.inner.config.port));
+                }
                 return Ok(());
             }
             tokio::time::sleep(timeouts.poll).await;
@@ -1056,32 +1059,29 @@ impl Browser {
     }
 
     /// True when another program answers on the port: it is never driven, adopted, closed or
-    /// killed. Only rejections are cached; every positive ownership check is fresh.
+    /// killed. A listener whose owner cannot be told is taken as this profile's browser.
     pub async fn port_taken(&self) -> bool {
         let port = self.inner.config.port;
-        if !crate::launch::listening(port) {
+        if !crate::launch::answers(port).await {
             self.forget_owner();
             return false;
         }
-        if let Ok(owner) = self.inner.owner.lock()
-            && *owner == Some(false)
-        {
-            return true;
+        let cached = self.inner.owner.lock().ok().and_then(|owner| *owner);
+        match cached {
+            Some(Owner::Other) => return true,
+            // While this browser runs it holds the port, so no other program can listen on it.
+            Some(Owner::This { pid }) if self.inner.launcher.alive(pid) => return false,
+            _ => {}
         }
         let launcher = self.inner.launcher.clone();
-        let own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
+        let owner = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
             .await
             .ok()
             .flatten();
-        if own == Some(false)
-            && let Ok(mut owner) = self.inner.owner.lock()
-        {
-            *owner = own;
+        if let Ok(mut cached) = self.inner.owner.lock() {
+            *cached = owner;
         }
-        match own {
-            Some(own) => !own,
-            None => !self.inner.launcher.allows_unknown_owner(),
-        }
+        owner == Some(Owner::Other)
     }
 
     fn forget_owner(&self) {

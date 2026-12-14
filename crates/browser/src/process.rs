@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{Engine, Platform};
 use crate::error::BrowserError;
+use crate::launch::Owner;
 
 pub(crate) fn parse_ss_pid(output: &str) -> Option<u32> {
     let after = output.split("pid=").nth(1)?;
@@ -133,22 +134,45 @@ fn profile_lock_pid(profile: &str) -> Option<u32> {
 }
 
 /// Whether the browser listening on `port` runs `profile`. `None` when nothing listens or that
-/// cannot be told: Windows, WSL, `ss`/`lsof` failed, or a Firefox whose command line cannot be
-/// read. Chromium is told by the pid in its profile lock, Firefox by its `--profile` argument.
+/// cannot be told: Windows, WSL, `ss`/`lsof` failed or saw no socket (another network
+/// namespace), or a Firefox whose command line cannot be read. Chromium is told by the pid in
+/// its profile lock, Firefox by its `--profile` argument.
 pub(crate) fn listener_runs_profile(
     platform: Platform,
     port: u16,
     engine: Engine,
     profile: &str,
-) -> Option<bool> {
+) -> Option<Owner> {
     let pid = match localhost_listener(platform, port).ok()? {
         Listener::Nobody => return None,
-        Listener::Hidden => return Some(false),
+        Listener::Hidden => return Some(Owner::Other),
         Listener::Pid(pid) => pid,
     };
-    match engine {
-        Engine::Chromium => Some(profile_lock_pid(profile) == Some(pid)),
-        Engine::Firefox => firefox_runs_profile(platform, pid, profile),
+    let own = match engine {
+        Engine::Chromium => profile_lock_pid(profile) == Some(pid),
+        Engine::Firefox => firefox_runs_profile(platform, pid, profile)?,
+    };
+    Some(if own {
+        Owner::This { pid }
+    } else {
+        Owner::Other
+    })
+}
+
+/// Whether `pid` runs as this user. `kill(pid, 0)` fails for another user's process, so a PID
+/// taken over by another user never passes. Inside the Flatpak the PID is the host's and
+/// cannot be signalled from the sandbox, and Windows is not told here.
+pub(crate) fn alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        !crate::host::in_flatpak()
+            // SAFETY: signal 0 sends nothing; it only checks that the process may be signalled.
+            && i32::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
     }
 }
 

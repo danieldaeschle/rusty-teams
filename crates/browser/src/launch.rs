@@ -36,33 +36,37 @@ pub trait Launcher: Send + Sync {
         Ok(())
     }
 
-    /// Whether the browser on `port` runs this launcher's profile; `None` when that cannot be told.
-    fn runs_own_profile(&self, _port: u16) -> Option<bool> {
+    /// Who listens on `port`; `None` when that cannot be told.
+    fn runs_own_profile(&self, _port: u16) -> Option<Owner> {
         None
     }
 
-    /// Compatibility for platforms or engines where profile ownership cannot be inspected.
-    fn allows_unknown_owner(&self) -> bool {
+    /// Whether `pid` still runs as this user, told without starting a program. `false` when
+    /// that cannot be told, which makes the caller check the port's owner again.
+    fn alive(&self, _pid: u32) -> bool {
         false
     }
+}
+
+/// The program listening on the debugging port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    /// Another user's program or a browser of another profile.
+    Other,
+    /// The browser of this profile, as process `pid`.
+    This { pid: u32 },
 }
 
 const LISTEN_PROBE: Duration = Duration::from_millis(200);
 
 /// Of `candidates`, the port where this profile's browser already runs, else the first one
-/// nothing listens on. Unknown listeners are skipped unless the platform or engine requires
-/// the legacy compatibility path.
+/// nothing listens on. A port held by another user or profile is never chosen; one whose
+/// owner cannot be told is taken as this profile's.
 pub fn own_port(launcher: &dyn Launcher, candidates: &[u16]) -> Option<u16> {
     candidates
         .iter()
         .copied()
-        .find(|port| {
-            listening(*port)
-                && match launcher.runs_own_profile(*port) {
-                    Some(own) => own,
-                    None => launcher.allows_unknown_owner(),
-                }
-        })
+        .find(|port| listening(*port) && launcher.runs_own_profile(*port) != Some(Owner::Other))
         .or_else(|| candidates.iter().copied().find(|port| !listening(*port)))
 }
 
@@ -77,13 +81,21 @@ pub fn own_port_with_fallbacks(
     fallbacks
         .iter()
         .copied()
-        .find(|port| listening(*port) && launcher.runs_own_profile(*port) == Some(true))
+        .find(|port| {
+            listening(*port) && matches!(launcher.runs_own_profile(*port), Some(Owner::This { .. }))
+        })
         .or_else(|| own_port(launcher, candidates))
         .or_else(|| fallbacks.iter().copied().find(|port| !listening(*port)))
 }
 
 pub(crate) fn listening(port: u16) -> bool {
     TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
+}
+
+/// [`listening`] without blocking a runtime thread.
+pub(crate) async fn answers(port: u16) -> bool {
+    let connect = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+    matches!(tokio::time::timeout(LISTEN_PROBE, connect).await, Ok(Ok(_)))
 }
 
 pub struct ArgumentSpec<'a> {
@@ -341,12 +353,11 @@ impl Launcher for SystemLauncher {
         crate::process::stop_pid(self.config.platform, pid, term_at, give_up)
     }
 
-    fn allows_unknown_owner(&self) -> bool {
-        self.config.engine == Engine::Firefox
-            || matches!(self.config.platform, Platform::Windows | Platform::Wsl)
+    fn alive(&self, pid: u32) -> bool {
+        crate::process::alive(pid)
     }
 
-    fn runs_own_profile(&self, port: u16) -> Option<bool> {
+    fn runs_own_profile(&self, port: u16) -> Option<Owner> {
         crate::process::listener_runs_profile(
             self.config.platform,
             port,
@@ -385,11 +396,17 @@ mod tests {
             Ok(())
         }
 
-        fn runs_own_profile(&self, port: u16) -> Option<bool> {
+        fn runs_own_profile(&self, port: u16) -> Option<Owner> {
             self.0
                 .iter()
                 .find(|(owned, _)| *owned == port)
-                .map(|(_, own)| *own)
+                .map(|(_, own)| {
+                    if *own {
+                        Owner::This { pid: 1 }
+                    } else {
+                        Owner::Other
+                    }
+                })
         }
     }
 
@@ -463,11 +480,14 @@ mod tests {
     }
 
     #[test]
-    fn own_port_skips_a_browser_whose_owner_cannot_be_told() {
+    fn own_port_keeps_a_browser_whose_owner_cannot_be_told() {
         let held = listeners(1);
         let unknown = held[0].local_addr().unwrap().port();
         let free = free_port();
-        assert_eq!(own_port(&Owners(Vec::new()), &[unknown, free]), Some(free));
+        assert_eq!(
+            own_port(&Owners(Vec::new()), &[free, unknown]),
+            Some(unknown)
+        );
     }
 
     fn spec<'a>(headless: bool, urls: &'a [String]) -> ArgumentSpec<'a> {

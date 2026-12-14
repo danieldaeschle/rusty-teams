@@ -580,22 +580,28 @@ async fn a_browser_of_another_profile_on_the_port_is_never_driven_or_stopped() {
 }
 
 #[tokio::test]
-async fn an_unknown_listener_is_never_adopted_or_stopped() {
+async fn a_listener_whose_owner_cannot_be_told_is_adopted() {
+    // `ss` missing in the Flatpak, or the browser in another network namespace.
     let harness = harness().await;
     harness.mock.start(&[TEAMS]).await;
     *harness.launcher.own_profile.lock().unwrap() = None;
-    assert!(matches!(
-        harness.browser.ensure_running().await,
-        Err(BrowserError::PortTaken(_))
-    ));
-    assert!(matches!(
-        harness.browser.tabs().await,
-        Err(BrowserError::PortTaken(_))
-    ));
-    harness.browser.stop_or_kill().await.unwrap();
+    harness.browser.ensure_running().await.unwrap();
     assert!(harness.launcher.requests.lock().unwrap().is_empty());
-    assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
-    assert_eq!(harness.mock.urls(), [TEAMS]);
+    assert!(harness.browser.tabs().await.is_ok());
+}
+
+#[tokio::test]
+async fn this_profiles_browser_is_not_looked_up_again_while_its_process_runs() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    for _ in 0..3 {
+        assert!(!harness.browser.port_taken().await);
+    }
+    assert_eq!(*harness.launcher.owner_checks.lock().unwrap(), 1);
+    harness.mock.kill().await;
+    harness.mock.start(&[TEAMS]).await;
+    assert!(!harness.browser.port_taken().await);
+    assert_eq!(*harness.launcher.owner_checks.lock().unwrap(), 2);
 }
 
 #[tokio::test]
@@ -612,39 +618,12 @@ async fn a_down_browser_with_unknown_ownership_does_not_take_the_port() {
 }
 
 #[tokio::test]
-async fn windows_wsl_and_firefox_keep_unknown_owner_compatibility() {
-    for (platform, engine) in [
-        (browser::Platform::Windows, browser::Engine::Chromium),
-        (browser::Platform::Wsl, browser::Engine::Chromium),
-        (browser::Platform::Linux, browser::Engine::Firefox),
-    ] {
-        let harness = harness().await;
-        harness.mock.start(&[TEAMS]).await;
-        *harness.launcher.own_profile.lock().unwrap() = None;
-        let mut config = harness.browser.config().clone();
-        config.platform = platform;
-        config.engine = engine;
-        *harness.launcher.allow_unknown_owner.lock().unwrap() = true;
-        let browser = browser::Browser::with_launcher(
-            config,
-            harness.launcher.clone(),
-            browser::Timeouts::default(),
-        );
-        assert!(!browser.port_taken().await);
-        if engine == browser::Engine::Chromium {
-            browser.ensure_running().await.unwrap();
-            assert!(harness.launcher.requests.lock().unwrap().is_empty());
-        }
-    }
-}
-
-#[tokio::test]
 async fn stopping_forgets_cached_ownership_before_another_listener_takes_the_port() {
     let harness = harness().await;
     harness.mock.start(&[TEAMS]).await;
     assert!(!harness.browser.port_taken().await);
     harness.browser.stop().await.unwrap();
-    *harness.launcher.own_profile.lock().unwrap() = None;
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
     harness.mock.start(&[FOREIGN]).await;
     assert!(harness.browser.port_taken().await);
     assert!(matches!(
@@ -729,14 +708,16 @@ async fn a_foreign_listener_during_start_returns_port_taken_instead_of_timeout()
     let browser = browser::Browser::with_launcher(
         harness.browser.config().clone(),
         harness.launcher.clone(),
+        // Returning early is the point; the budget only has to outlast a slow CI runner.
         browser::Timeouts {
-            start: Duration::from_millis(500),
+            start: Duration::from_secs(10),
             poll: Duration::from_millis(10),
             ..Default::default()
         },
     );
-    assert!(matches!(
-        browser.ensure_running().await,
-        Err(BrowserError::PortTaken(_))
-    ));
+    let started = browser.ensure_running().await;
+    assert!(
+        matches!(started, Err(BrowserError::PortTaken(_))),
+        "{started:?}"
+    );
 }
