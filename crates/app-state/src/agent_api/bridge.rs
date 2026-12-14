@@ -290,6 +290,11 @@ pub async fn seed_reaction_watch(
     true
 }
 
+/// A changed policy needs a reseed, a set flag a rescan; otherwise the tick has nothing to do.
+fn watch_work_due(seeded: Option<&AgentPolicy>, policy: &AgentPolicy, rescan: bool) -> bool {
+    seeded != Some(policy) || rescan
+}
+
 pub async fn reseed_if_needed(
     watch: &SharedWatch,
     seeded: &mut Option<AgentPolicy>,
@@ -456,6 +461,14 @@ pub fn spawn_message_bridge(engine: Arc<Engine>, hub: Arc<AgentHub>, source: Arc
                     _ = ticker.tick() => {}
                     _ = wake.notified() => {}
                 }
+                // The policy is in memory; the store and `me_id` (SQLite) only when work is due.
+                if !watch_work_due(
+                    seeded.as_ref(),
+                    &hub.policy(),
+                    rescan.load(Ordering::SeqCst),
+                ) {
+                    continue;
+                }
                 let Ok(store) = mcp::TeamsSource::store(source.as_ref()) else {
                     continue;
                 };
@@ -565,7 +578,7 @@ mod tests {
     use super::{
         AgentHub, ReactionWatch, SharedWatch, apply, expire_reaction_proposals, locked,
         publish_reaction_changes, reactions_hash, rescan_watched, reseed_if_needed,
-        seed_reaction_watch,
+        seed_reaction_watch, watch_work_due,
     };
     use crate::runtime;
 
@@ -1006,5 +1019,18 @@ mod tests {
         store.upsert_messages(&[gone]).unwrap();
         rescan_watched(&SharedWatch::default(), &hub, &store, Some(ME));
         assert!(hub.pending_reactions(CONVERSATION).is_empty());
+    }
+
+    #[test]
+    fn the_watch_tick_touches_the_store_only_for_a_new_policy_or_a_rescan() {
+        let policy = AgentPolicy::default();
+        let changed = AgentPolicy {
+            enabled: !policy.enabled,
+            ..AgentPolicy::default()
+        };
+        assert!(watch_work_due(None, &policy, false));
+        assert!(watch_work_due(Some(&changed), &policy, false));
+        assert!(watch_work_due(Some(&policy), &policy, true));
+        assert!(!watch_work_due(Some(&policy), &policy, false));
     }
 }
