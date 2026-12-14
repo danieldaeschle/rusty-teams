@@ -156,9 +156,10 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// link stored when the load ended: a link back to one is a cycle, also when it spans several
     /// scrolls. Dropped on progress, and not used once another sync changed the stored link.
     older_links_read: Mutex<HashMap<String, (Option<String>, HashSet<String>)>>,
-    /// Chats whose stored older-page link was dropped as stale since a stored link last answered
-    /// or a load last yielded a message: a link refused again is an error, not another drop and walk from the newest page.
-    older_links_dropped: Mutex<HashSet<String>>,
+    /// Per chat, the older-page link last dropped as stale (until a stored link answers or a load
+    /// yields a message): the same link refused again is an error, not another drop and walk from
+    /// the newest page. A different link (from a later catch-up or walk) can be dropped again.
+    older_links_dropped: Mutex<HashMap<String, String>>,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -338,6 +339,8 @@ impl<R: Remote> SyncEngine<R> {
         conversation: &Conversation,
         seen_links: &mut HashSet<String>,
     ) -> Result<Vec<MessageRecord>> {
+        // At most one stale link dropped (and one walk from the newest page) per call.
+        let mut dropped = false;
         // A page can hold only events we do not show; walk on so one call yields something.
         for _ in 0..MAX_EMPTY_OLDER_PAGES {
             let state = self.store.sync_state(conversation_id)?.unwrap_or_default();
@@ -346,7 +349,7 @@ impl<R: Remote> SyncEngine<R> {
             }
             let records = match conversation {
                 Conversation::Chat => {
-                    self.load_older_chat(conversation_id, state.clone(), seen_links)
+                    self.load_older_chat(conversation_id, state.clone(), seen_links, &mut dropped)
                         .await?
                 }
                 Conversation::Channel { .. } => {
@@ -564,10 +567,10 @@ impl<R: Remote> SyncEngine<R> {
             },
             known => SyncState {
                 newest_seen: [known, newest_fetched].into_iter().flatten().max(),
-                // Stored messages before the gap are islands until older pages reach them; with
-                // no boundary read at all, every stored message is.
-                oldest_loaded: covered_fetched
-                    .or_else(|| known.map(|known| known + chrono::TimeDelta::milliseconds(1))),
+                // Stored messages before the gap are islands until older pages reach them. With
+                // no boundary read at all, keep the previous one: hiding every stored message
+                // would leave the chat looking empty when no older load can move it.
+                oldest_loaded: covered_fetched.or(previous.oldest_loaded),
                 has_more: has_next,
                 older_cursor: link,
                 delta_link: None,
@@ -589,6 +592,7 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         state: SyncState,
         seen_links: &mut HashSet<String>,
+        dropped: &mut bool,
     ) -> Result<Vec<MessageRecord>> {
         let (walked, page) = match self
             .older_chat_page(conversation_id, &state, seen_links)
@@ -604,17 +608,26 @@ impl<R: Remote> SyncEngine<R> {
                 }
                 found
             }
-            // One drop until a stored link answers or a load yields a message: a service that refuses every link would
-            // otherwise cost a walk from the newest page on every round of every scroll.
+            // One drop per call, and never the same link twice: a service that refuses every link
+            // would otherwise cost a walk from the newest page on every round of every scroll.
             Err(error)
-                if state.older_cursor.is_some()
+                if !*dropped
                     && is_stale_link(&error)
-                    && self
-                        .older_links_dropped
+                    && state.older_cursor.as_ref().is_some_and(|link| {
+                        self.older_links_dropped
+                            .lock()
+                            .unwrap()
+                            .get(conversation_id)
+                            != Some(link)
+                    }) =>
+            {
+                *dropped = true;
+                if let Some(link) = &state.older_cursor {
+                    self.older_links_dropped
                         .lock()
                         .unwrap()
-                        .insert(conversation_id.to_owned()) =>
-            {
+                        .insert(conversation_id.to_owned(), link.clone());
+                }
                 self.drop_older_link(conversation_id, &state, &error)?;
                 seen_links.clear();
                 return Ok(Vec::new());
@@ -698,9 +711,12 @@ impl<R: Remote> SyncEngine<R> {
         state: &SyncState,
         error: &Error,
     ) -> Result<()> {
+        let reason = match error_status(error) {
+            Some(status) => format!("HTTP {status}"),
+            None => "no longer usable".to_owned(),
+        };
         log::debug!(
-            "chat history: stored older-page link refused, walking from the newest page ({})",
-            error_status(error).unwrap_or_default()
+            "chat history: stored older-page link refused, walking from the newest page ({reason})"
         );
         let latest = self.store.sync_state(conversation_id)?.unwrap_or_default();
         if latest.older_cursor == state.older_cursor {

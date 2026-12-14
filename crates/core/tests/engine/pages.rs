@@ -1092,3 +1092,65 @@ async fn a_bad_request_or_gone_older_link_is_stale() {
         assert!(state.has_more, "{status}");
     }
 }
+#[tokio::test]
+async fn a_different_refused_link_is_dropped_in_a_later_load() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.chat_pages.lock().unwrap().push_back(chat_page(
+        vec![message(20, 20, "<p>known</p>")],
+        Some("link-a"),
+        Some(20),
+    ));
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    // link-a is dropped; the walk brings nothing new and stores link-b, refused too: the load
+    // ends on the error with link-b kept.
+    *fake.refused_chat_links.lock().unwrap() = Some(404);
+    fake.chat_links.lock().unwrap().clear();
+    fake.chat_pages.lock().unwrap().push_back(chat_page(
+        vec![message(20, 20, "<p>known</p>")],
+        Some("link-b"),
+        Some(19),
+    ));
+    assert!(engine.load_older(CHAT).await.is_err());
+    assert_eq!(
+        *fake.chat_links.lock().unwrap(),
+        [Some("link-a".to_owned()), None, Some("link-b".to_owned())]
+    );
+    let state = engine.store().sync_state(CHAT).unwrap().unwrap();
+    assert_eq!(state.older_cursor.as_deref(), Some("link-b"));
+
+    // A later scroll: link-b is not the link dropped before, so it is dropped and walked past.
+    fake.chat_pages.lock().unwrap().push_back(chat_page(
+        vec![message(30, 30, "<p>new</p>")],
+        None,
+        Some(30),
+    ));
+    let older = engine.load_older(CHAT).await.unwrap();
+    assert_eq!(ids_of(&older), ["m0030"]);
+}
+#[tokio::test]
+async fn a_catch_up_without_any_boundary_keeps_the_stored_messages_in_view() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.chat_pages.lock().unwrap().push_back(chat_page(
+        vec![message(10, 10, "<p>known</p>")],
+        Some("link-0"),
+        Some(10),
+    ));
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    // The newest page is empty and names an older page through a link this client does not follow.
+    fake.chat_pages
+        .lock()
+        .unwrap()
+        .push_back(teams_core::RemotePage {
+            older_unfollowed: true,
+            ..chat_page(Vec::new(), None, None)
+        });
+    engine.fetch_newer(CHAT).await.unwrap();
+    let state = engine.store().sync_state(CHAT).unwrap().unwrap();
+    assert!(state.has_more);
+    assert_eq!(state.oldest_loaded, Some(base() + Duration::minutes(10)));
+    assert_eq!(shown(&engine), ["m0010"]);
+}

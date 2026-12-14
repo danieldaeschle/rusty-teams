@@ -280,9 +280,11 @@ fn older_page_query(
 
 /// `query` names a `view` already.
 fn has_view(query: &str) -> bool {
-    query
-        .split('&')
-        .any(|pair| pair.split('=').next() == Some("view"))
+    query.split('&').any(|pair| {
+        pair.split('=')
+            .next()
+            .is_some_and(|key| key.eq_ignore_ascii_case("view"))
+    })
 }
 
 /// The path of `link` as written, between the authority and the query or fragment.
@@ -572,6 +574,13 @@ mod tests {
         assert_eq!(page.older_link, Some(with_view));
         let page = listing.messages("48:notes", 50).await.unwrap();
         assert_eq!(page.older_link, Some(format!("{NOTES_LIST}?{VIEW}")));
+    }
+
+    #[test]
+    fn a_view_key_is_found_in_any_case() {
+        assert!(has_view("syncState=a&View=x"));
+        assert!(has_view("VIEW=x"));
+        assert!(!has_view("syncState=view&preview=1"));
     }
 
     #[tokio::test]
