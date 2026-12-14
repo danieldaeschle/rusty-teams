@@ -39,6 +39,7 @@ const LIVE_RECHECK: Duration = Duration::from_secs(60);
 pub(super) const NOT_CONNECTED_NOTICE: &str = "Not connected to Teams yet";
 const READ_ONLY_NOTICE: &str = "Calls are off in read-only mode";
 const NOT_CALLABLE_NOTICE: &str = "This chat cannot be called";
+const LIVE_STATE_UNKNOWN_NOTICE: &str = "Couldn't check for a running call. Try again.";
 pub(super) const MEETING_UNAVAILABLE_NOTICE: &str = "This meeting cannot be joined";
 const ANSWER_FAILED_NOTICE: &str = "Could not answer the call";
 const CONSULT_ENDED_NOTICE: &str = "The consultation ended";
@@ -1738,8 +1739,18 @@ impl AppState {
             this.update(cx, |state, cx| {
                 state.live_refreshing.remove(&conversation_id);
                 // A failed request says nothing about the call, so the last known state stays.
-                if let Some(meeting) = answer {
-                    state.apply_live_meeting(conversation_id.clone(), meeting, cx);
+                let failed = answer.is_none();
+                match answer {
+                    Some(meeting) => state.apply_live_meeting(conversation_id.clone(), meeting, cx),
+                    // A failed request keeps the last state; an open-ended one is asked again.
+                    None if state
+                        .live_meetings
+                        .get(&conversation_id)
+                        .is_some_and(|meeting| meeting.expiration.is_none()) =>
+                    {
+                        state.recheck_live_meeting(conversation_id.clone(), cx)
+                    }
+                    None => {}
                 }
                 if state.live_changed.remove(&conversation_id) {
                     state.refresh_live_meeting(&conversation_id, cx);
@@ -1747,7 +1758,15 @@ impl AppState {
                 if !state.live_refreshing.contains(&conversation_id)
                     && let Some(with_video) = state.pending_chat_calls.remove(&conversation_id)
                 {
-                    state.start_chat_call_with(&conversation_id, with_video, cx);
+                    // A meeting runs: join it instead of ringing everyone. Without an answer
+                    // nobody knows whether a call runs, so nothing rings.
+                    if failed {
+                        state.raise_notice(LIVE_STATE_UNKNOWN_NOTICE.to_owned(), None, cx);
+                    } else if state.running_meeting(&conversation_id).is_some() {
+                        state.join_meeting_call(&conversation_id, cx);
+                    } else {
+                        state.start_chat_call_with(&conversation_id, with_video, cx);
+                    }
                 }
             })
             .ok();

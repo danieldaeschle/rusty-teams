@@ -89,11 +89,11 @@ pub fn header_call_controls(
 /// Takes the place of "Meet now" while a call runs in a group chat.
 fn join_call_pill(app: &Entity<AppState>, conversation_id: String) -> AnyElement {
     let app = app.clone();
-    let (key_app, key_id) = (app.clone(), conversation_id.clone());
     div()
         .id(HEADER_JOIN_CALL_TAG)
         .role(Role::Button)
         .aria_label(tr("common.join"))
+        // Focusable with a click handler: GPUI turns Enter and Space into a click.
         .tab_index(0)
         .debug_selector(|| HEADER_JOIN_CALL_TAG.into())
         .flex_none()
@@ -121,13 +121,6 @@ fn join_call_pill(app: &Entity<AppState>, conversation_id: String) -> AnyElement
             app.update(cx, |state, cx| {
                 state.join_chat_meeting(&conversation_id, cx)
             });
-        })
-        // A focused button joins with Enter or Space, as a click does.
-        .on_key_down(move |event: &KeyDownEvent, _, cx| {
-            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                cx.stop_propagation();
-                key_app.update(cx, |state, cx| state.join_chat_meeting(&key_id, cx));
-            }
         })
         .into_any_element()
 }
