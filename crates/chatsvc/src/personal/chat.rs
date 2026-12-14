@@ -4,8 +4,9 @@ use serde_json::Value;
 use session::{Request, Session};
 
 use super::cookie_fetch::PersonalCookieTransport;
-use super::hosts::{csa_updates_url, messages_url};
+use super::hosts::{conversations_backward_url, csa_updates_url, messages_url, thread_url};
 use super::protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
+use crate::chat_listing::ConversationPage;
 use crate::error::{Error, Result as ChatResult};
 use crate::messages::{ConversationRef, MessageTransport, Messages, ensure_success};
 
@@ -115,6 +116,43 @@ pub async fn fetch_messages<T: MessageTransport>(
         .await?;
     ensure_success(&answer)?;
     Ok(native_messages_from_list(&answer.body))
+}
+
+/// One page of personal chatsvc conversations, with `_metadata.backwardLink` kept on `teams.live.com`.
+pub async fn fetch_conversations_page<T: MessageTransport>(
+    transport: &T,
+    url: &str,
+) -> ChatResult<ConversationPage> {
+    let answer = transport.send(Request::get(url)).await?;
+    ensure_success(&answer)?;
+    parse_conversations_page(&answer.body, url)
+}
+
+pub fn parse_conversations_page(body: &Value, current_url: &str) -> ChatResult<ConversationPage> {
+    let conversations = body
+        .get("conversations")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| Error::UnexpectedAnswer("no conversations list".into()))?;
+    let next_url = body
+        .pointer("/_metadata/backwardLink")
+        .and_then(Value::as_str)
+        .and_then(conversations_backward_url)
+        .filter(|link| link != current_url && !conversations.is_empty());
+    Ok(ConversationPage {
+        conversations,
+        next_url,
+    })
+}
+
+/// Thread details and member roster for a personal `19:…` conversation.
+pub async fn fetch_thread<T: MessageTransport>(
+    transport: &T,
+    thread_id: &str,
+) -> ChatResult<Value> {
+    let answer = transport.send(Request::get(&thread_url(thread_id))).await?;
+    ensure_success(&answer)?;
+    Ok(answer.body)
 }
 
 /// Quoted replies use the same chatsvc `qtdMsgs` property the work client writes.
@@ -292,5 +330,24 @@ mod tests {
         let messages = native_messages_from_list(&body);
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0]["messagetype"], "RichText/Html");
+    }
+
+    #[test]
+    fn conversations_page_rewrites_backward_link_onto_teams_live() {
+        let current = crate::personal::conversations_page_url(200);
+        let body = json!({
+            "conversations": [{"id": "19:uni01_example@thread.v2"}],
+            "_metadata": {
+                "backwardLink": "https://msgapi.teams.live.com/v1/users/ME/conversations?startTime=42&pageSize=200"
+            }
+        });
+        let page = parse_conversations_page(&body, &current).unwrap();
+        assert_eq!(page.conversations.len(), 1);
+        assert_eq!(
+            page.next_url.as_deref(),
+            Some(
+                "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations?startTime=42&pageSize=200"
+            )
+        );
     }
 }
