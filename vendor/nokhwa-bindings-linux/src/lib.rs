@@ -41,11 +41,14 @@ mod internal {
         control::{Control, Flags, Type, Value},
         frameinterval::FrameIntervalEnum,
         framesize::FrameSizeEnum,
-        io::traits::{CaptureStream, Stream},
+        io::traits::CaptureStream,
         prelude::MmapStream,
         video::{capture::Parameters, Capture},
         Device, Format, FourCC,
     };
+    // rusty-teams patch: only the optional explicit stream start needs this trait.
+    #[cfg(feature = "no-arena-buffer")]
+    use v4l::io::traits::Stream;
 
     /// Attempts to convert a [`KnownCameraControl`] into a V4L2 Control ID.
     /// If the associated control is not found, this will return `None` (`ColorEnable`, `Roll`)
@@ -201,7 +204,54 @@ mod internal {
         Ok(device)
     }
 
-    fn get_device_format(device: &Device) -> Result<CameraFormat, NokhwaError> {
+    // rusty-teams patch: a camera can start in H264 even when it offers MJPEG.
+    // Compare raw FourCCs here. Only the negotiated format needs to be decodable.
+    fn configure_format(device: &impl Capture, format: CameraFormat) -> Result<(), NokhwaError> {
+        let current = device
+            .format()
+            .map_err(|why| NokhwaError::GetPropertyError {
+                property: "Resolution, FrameFormat".to_string(),
+                error: why.to_string(),
+            })?;
+        let fourcc = frameformat_to_fourcc(format.format());
+        if current.width != format.width()
+            || current.height != format.height()
+            || current.fourcc != fourcc
+        {
+            device
+                .set_format(&Format::new(format.width(), format.height(), fourcc))
+                .map_err(|why| NokhwaError::SetPropertyError {
+                    property: "Resolution, FrameFormat".to_string(),
+                    value: format.to_string(),
+                    error: why.to_string(),
+                })?;
+        }
+
+        // VIDIOC_S_FMT can reset the frame interval.
+        let interval = device
+            .params()
+            .map_err(|why| NokhwaError::GetPropertyError {
+                property: "V4L2 FrameRate".to_string(),
+                error: why.to_string(),
+            })?
+            .interval;
+        if interval.numerator != 1 || interval.denominator != format.frame_rate() {
+            device
+                .set_params(&Parameters::with_fps(format.frame_rate()))
+                .map_err(|why| NokhwaError::SetPropertyError {
+                    property: "Frame rate".to_string(),
+                    value: format.frame_rate().to_string(),
+                    error: why.to_string(),
+                })?;
+        }
+
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod negotiation_tests;
+
+    fn get_device_format(device: &impl Capture) -> Result<CameraFormat, NokhwaError> {
         match device.format() {
             Ok(format) => {
                 let frame_format =
@@ -368,34 +418,8 @@ mod internal {
                     error: "Failed to Fufill".to_string(),
                 })?;
 
-            let current_format = get_device_format(&device)?;
-
-            if current_format.width() != format.width()
-                || current_format.height() != format.height()
-                || current_format.format() != format.format()
-            {
-                if let Err(why) = device.set_format(&Format::new(
-                    format.width(),
-                    format.height(),
-                    frameformat_to_fourcc(format.format()),
-                )) {
-                    return Err(NokhwaError::SetPropertyError {
-                        property: "Resolution, FrameFormat".to_string(),
-                        value: format.to_string(),
-                        error: why.to_string(),
-                    });
-                }
-            }
-
-            if current_format.frame_rate() != format.frame_rate() {
-                if let Err(why) = device.set_params(&Parameters::with_fps(format.frame_rate())) {
-                    return Err(NokhwaError::SetPropertyError {
-                        property: "Frame rate".to_string(),
-                        value: format.frame_rate().to_string(),
-                        error: why.to_string(),
-                    });
-                }
-            }
+            // rusty-teams patch: configure the selected format before decoding it.
+            configure_format(&*device, format)?;
 
             let device_caps = device
                 .query_caps()
