@@ -227,11 +227,17 @@ impl VideoReceive {
                 });
             if wanted != self.screen_held {
                 let route_after = wanted.as_ref().map(|_| VideoKey::Screen);
-                // Both sharers use `VideoKey::Screen`, so until the mixer accepts the new
-                // source the line stays unrouted; the requester then drops any old frame.
-                let switching = self.screen_held.is_some() && requester.is_some();
-                let route_now = route_after.clone().filter(|_| !switching);
-                self.router.set(&slot.mid, route_now);
+                // Both sharers use `VideoKey::Screen`. Unrouting bumps the line's generation,
+                // so frames fetched from the old source are dropped. With a requester the line
+                // stays unrouted until the mixer accepts the switch; the requester then forgets
+                // the hub entry and routes it again.
+                let switching = self.screen_held.is_some();
+                if switching {
+                    self.router.set(&slot.mid, None);
+                }
+                if !(switching && requester.is_some()) {
+                    self.router.set(&slot.mid, route_after.clone());
+                }
                 if let Some(requester) = requester {
                     requester.send(
                         SourceRequest {
