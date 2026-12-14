@@ -20,8 +20,9 @@ const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(5),
 ];
 const START_RETRY_STEADY: Duration = Duration::from_secs(10);
-pub(super) const NOT_READY: &str =
-    "Could not reach the Teams calling service. Check your connection and try again.";
+pub(super) fn not_ready() -> String {
+    app_base::ui_locale::tr("calls.notice.service_unreachable")
+}
 const READY_WAIT: Duration = Duration::from_secs(30);
 
 pub struct CallLauncher {
@@ -156,7 +157,7 @@ impl CallLauncher {
     ) -> Result<MeetingTarget, String> {
         self.ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .resolve_meeting(meeting_data)
             .await
             .map_err(|error| error.to_string())
@@ -166,7 +167,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         chatsvc::Calendar::new(&session)
             .create_meet_now(subject)
@@ -181,7 +182,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         let graph = graph::Graph::new(session);
         let mut attendees = Vec::with_capacity(draft.people.len());
@@ -213,7 +214,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         let event = self.resolve_new_event(draft).await?;
         chatsvc::Calendar::new(&session)
@@ -230,7 +231,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         chatsvc::Calendar::new(&session)
             .create_event_with_join(&event, join_url)
@@ -258,7 +259,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         chatsvc::Calendar::new(&session)
             .respond(event_id, ical_uid, reply, send_response, comment)
@@ -274,7 +275,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         chatsvc::Calendar::new(&session)
             .event_details(event_id, ical_uid)
@@ -290,7 +291,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         chatsvc::Calendar::new(&session)
             .delete_event(event_id, ical_uid)
@@ -306,7 +307,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         chatsvc::Calendar::new(&session)
             .calendar_view(start, end)
@@ -319,7 +320,7 @@ impl CallLauncher {
         start: chrono::DateTime<chrono::Utc>,
         end: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<chatsvc::Reminder>, String> {
-        let session = self.engine().ok_or_else(|| NOT_READY.to_owned())?.session();
+        let session = self.engine().ok_or_else(|| not_ready())?.session();
         chatsvc::Calendar::new(&session)
             .reminder_view(start, end)
             .await
@@ -334,7 +335,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         chatsvc::Calendar::new(&session)
             .snooze_reminder(event_id, until)
@@ -346,7 +347,7 @@ impl CallLauncher {
         let session = self
             .ready_engine()
             .await
-            .ok_or_else(|| NOT_READY.to_owned())?
+            .ok_or_else(|| not_ready())?
             .session();
         chatsvc::Calendar::new(&session)
             .dismiss_reminder(event_id)
@@ -446,7 +447,7 @@ async fn queue_outgoing(
     let ended = |reason| CallUpdate::State(CallState::Ended { reason });
     match control.until_hangup(wait_until_ready(ready, timeout)).await {
         Err(_) => control.send(ended(EndReason::Cancelled)),
-        Ok(None) => control.send(ended(EndReason::Failed(NOT_READY.to_owned()))),
+        Ok(None) => control.send(ended(EndReason::Failed(not_ready()))),
         Ok(Some(engine)) => {
             let (concurrent, start_camera) = match kind {
                 OutgoingKind::Audio => (false, false),
@@ -540,7 +541,7 @@ mod tests {
         assert_eq!(
             handle.updates.recv().await,
             Some(CallUpdate::State(CallState::Ended {
-                reason: EndReason::Failed(NOT_READY.to_owned())
+                reason: EndReason::Failed(not_ready())
             }))
         );
     }

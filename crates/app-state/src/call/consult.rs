@@ -38,7 +38,11 @@ impl AppState {
             })
         };
         let Some(handle) = handle else {
-            self.raise_notice("Not connected to Teams yet".to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_connected"),
+                None,
+                cx,
+            );
             return;
         };
         self.begin_consult(target, handle, cx);
@@ -117,7 +121,7 @@ impl AppState {
         };
         match update {
             CallUpdate::Notice(text) => {
-                self.raise_notice(app_base::ui_locale::localize_notice(&text), None, cx);
+                self.raise_notice(super::actions::localize_call_notice(&text), None, cx);
                 return;
             }
             CallUpdate::TransferResult { succeeded } => {
@@ -151,7 +155,14 @@ impl AppState {
             }
         });
         if let Some(consult) = consult {
-            self.raise_notice(format!("{} hung up", consult.held_name), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr_with(
+                    "calls.notice.consult_hung_up",
+                    &[("name", consult.held_name.as_str())],
+                ),
+                None,
+                cx,
+            );
         }
         self.refresh_call_history_after_call(cx);
         cx.emit(AppEvent::Call);

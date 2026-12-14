@@ -502,9 +502,11 @@ fn active_portal_error(
         CaptureError::StoppedByUser => Some(ActiveShareStop::Quiet),
         CaptureError::Permanent if delegated && seen_frame => Some(ActiveShareStop::Quiet),
         CaptureError::StartFailed | CaptureError::Interrupted => {
-            Some(ActiveShareStop::Notice("macOS stopped the capture"))
+            Some(ActiveShareStop::Notice(crate::notices::STOP_REASON_MACOS))
         }
-        CaptureError::Permanent => Some(ActiveShareStop::Notice("the system stopped the capture")),
+        CaptureError::Permanent => {
+            Some(ActiveShareStop::Notice(crate::notices::STOP_REASON_SYSTEM))
+        }
         CaptureError::Temporary | CaptureError::SourceGone => None,
     }
 }
@@ -740,11 +742,11 @@ mod tests {
         );
         assert_eq!(
             active_portal_error(CaptureError::Interrupted, true, true),
-            Some(ActiveShareStop::Notice("macOS stopped the capture"))
+            Some(ActiveShareStop::Notice(crate::notices::STOP_REASON_MACOS))
         );
         assert_eq!(
             active_portal_error(CaptureError::StartFailed, true, true),
-            Some(ActiveShareStop::Notice("macOS stopped the capture"))
+            Some(ActiveShareStop::Notice(crate::notices::STOP_REASON_MACOS))
         );
         assert_eq!(
             active_portal_error(CaptureError::Permanent, true, true),
@@ -752,11 +754,11 @@ mod tests {
         );
         assert_eq!(
             active_portal_error(CaptureError::Permanent, true, false),
-            Some(ActiveShareStop::Notice("the system stopped the capture"))
+            Some(ActiveShareStop::Notice(crate::notices::STOP_REASON_SYSTEM))
         );
         assert_eq!(
             active_portal_error(CaptureError::Permanent, false, true),
-            Some(ActiveShareStop::Notice("the system stopped the capture"))
+            Some(ActiveShareStop::Notice(crate::notices::STOP_REASON_SYSTEM))
         );
         assert_eq!(
             active_portal_error(CaptureError::SourceGone, true, true),

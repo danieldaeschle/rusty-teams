@@ -210,8 +210,14 @@ pub fn disconnect_notice(
 ) -> Option<String> {
     let lost = &listed(previous, choice)?.name;
     Some(match fallback {
-        Some(device) => format!("{lost} disconnected. Using {}.", device.name),
-        None => format!("{lost} disconnected."),
+        Some(device) => crate::notices::notice_with_two_details(
+            crate::notices::DEVICE_DISCONNECTED_USING_NOTICE,
+            lost,
+            &device.name,
+        ),
+        None => {
+            crate::notices::notice_with_detail(crate::notices::DEVICE_DISCONNECTED_NOTICE, lost)
+        }
     })
 }
 
@@ -653,8 +659,12 @@ mod tests {
         let (before, after) = headset_lists();
         let explicit = DeviceChoice::Device("{h}".into());
         assert_eq!(
-            disconnect_notice(&after, &explicit, before.first()).as_deref(),
-            Some("Headset disconnected. Using Speakers.")
+            disconnect_notice(&after, &explicit, before.first()),
+            Some(crate::notices::notice_with_two_details(
+                crate::notices::DEVICE_DISCONNECTED_USING_NOTICE,
+                "Headset",
+                "Speakers"
+            ))
         );
     }
 

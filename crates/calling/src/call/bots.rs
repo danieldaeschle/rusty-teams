@@ -155,10 +155,7 @@ pub(super) async fn run_bot_steps(
                     continue;
                 }
                 let Some(thread) = meeting_chat else {
-                    return fail(
-                        flow,
-                        "This call has no chat for the captions and the recording",
-                    );
+                    return fail(flow, crate::notices::CAPTIONS_NO_CHAT_NOTICE);
                 };
                 *bot_pending = true;
                 let added = remote

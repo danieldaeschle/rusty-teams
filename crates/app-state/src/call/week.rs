@@ -12,7 +12,6 @@ use super::week_grid::{
 };
 use crate::app_state::AppState;
 
-pub const CALENDAR_LOAD_FAILURE: &str = "We couldn't load your calendar.";
 const CACHE_KEEP_DAYS: i64 = 90;
 const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
 
@@ -368,7 +367,7 @@ impl AppState {
                     Vec::new(),
                     vec![CalendarLoadFailure {
                         source: CalendarSource::Outlook,
-                        message: CALENDAR_LOAD_FAILURE.to_owned(),
+                        message: app_base::ui_locale::tr("calls.notice.calendar_load_failed"),
                         sign_in: false,
                     }],
                 )
