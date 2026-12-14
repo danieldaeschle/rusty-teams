@@ -580,6 +580,62 @@ async fn a_browser_of_another_profile_on_the_port_is_never_driven_or_stopped() {
 }
 
 #[tokio::test]
+async fn a_listener_whose_owner_cannot_be_told_is_adopted() {
+    // `ss` missing in the Flatpak, or the browser in another network namespace.
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    harness.browser.ensure_running().await.unwrap();
+    assert!(harness.launcher.requests.lock().unwrap().is_empty());
+    assert!(harness.browser.tabs().await.is_ok());
+}
+
+#[tokio::test]
+async fn this_profiles_browser_is_not_looked_up_again_while_its_process_runs() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    for _ in 0..3 {
+        assert!(!harness.browser.port_taken().await);
+    }
+    assert_eq!(*harness.launcher.owner_checks.lock().unwrap(), 1);
+    harness.mock.kill().await;
+    harness.mock.start(&[TEAMS]).await;
+    assert!(!harness.browser.port_taken().await);
+    assert_eq!(*harness.launcher.owner_checks.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_down_browser_with_unknown_ownership_does_not_take_the_port() {
+    let harness = harness().await;
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    assert!(!harness.browser.port_taken().await);
+    harness.mock.start(&[FOREIGN]).await;
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
+    assert!(harness.browser.port_taken().await);
+    harness.mock.kill().await;
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    assert!(!harness.browser.port_taken().await);
+}
+
+#[tokio::test]
+async fn stopping_forgets_cached_ownership_before_another_listener_takes_the_port() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    assert!(!harness.browser.port_taken().await);
+    harness.browser.stop().await.unwrap();
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
+    harness.mock.start(&[FOREIGN]).await;
+    assert!(harness.browser.port_taken().await);
+    assert!(matches!(
+        harness.browser.tabs().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    harness.browser.stop_or_kill().await.unwrap();
+    assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
+    assert_eq!(harness.mock.urls(), [FOREIGN]);
+}
+
+#[tokio::test]
 async fn the_browser_of_this_profile_on_the_port_is_adopted() {
     let harness = harness().await;
     harness.mock.start(&[TEAMS]).await;
@@ -608,15 +664,60 @@ async fn a_left_over_visible_mode_does_not_pass_another_browser_for_the_sign_in_
 }
 
 #[tokio::test]
-async fn the_owner_is_asked_again_once_the_port_stopped_answering() {
+async fn rejected_ownership_is_forgotten_once_the_port_stops_answering() {
     let harness = harness().await;
     harness.mock.start(&[TEAMS]).await;
-    *harness.launcher.own_profile.lock().unwrap() = Some(true);
-    assert!(!harness.browser.port_taken().await);
     *harness.launcher.own_profile.lock().unwrap() = Some(false);
-    assert!(!harness.browser.port_taken().await);
-    harness.mock.kill_now();
-    assert!(!harness.browser.is_running().await);
-    harness.mock.start(&[TEAMS]).await;
     assert!(harness.browser.port_taken().await);
+    *harness.launcher.own_profile.lock().unwrap() = Some(true);
+    assert!(harness.browser.port_taken().await);
+    harness.mock.kill().await;
+    assert!(!harness.browser.port_taken().await);
+    harness.mock.start(&[TEAMS]).await;
+    assert!(!harness.browser.port_taken().await);
+}
+
+#[tokio::test]
+async fn a_rebound_listener_is_rejected_without_observing_a_quiet_gap() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    assert!(!harness.browser.port_taken().await);
+    harness.mock.kill().await;
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
+    harness.mock.start(&[FOREIGN]).await;
+    // No browser probe ran between the first listener closing and the second binding.
+    assert!(harness.browser.is_running().await);
+    assert!(matches!(
+        harness.browser.tabs().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    assert!(
+        !harness
+            .mock
+            .requests()
+            .contains(&"GET /json/list".to_owned())
+    );
+    harness.browser.stop_or_kill().await.unwrap();
+    assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_foreign_listener_during_start_returns_port_taken_instead_of_timeout() {
+    let harness = harness().await;
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
+    let browser = browser::Browser::with_launcher(
+        harness.browser.config().clone(),
+        harness.launcher.clone(),
+        // Returning early is the point; the budget only has to outlast a slow CI runner.
+        browser::Timeouts {
+            start: Duration::from_secs(10),
+            poll: Duration::from_millis(10),
+            ..Default::default()
+        },
+    );
+    let started = browser.ensure_running().await;
+    assert!(
+        matches!(started, Err(BrowserError::PortTaken(_))),
+        "{started:?}"
+    );
 }
