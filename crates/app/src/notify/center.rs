@@ -1362,20 +1362,27 @@ impl NotificationCenter {
     /// Windows, sounds or desktop notifications to place or update this tick.
     fn needs_sync(&self, cx: &App) -> bool {
         let state = self.app.read(cx);
-        let needs_sync = !self.stack.is_empty()
+        !self.stack.is_empty()
             || !self.windows.is_empty()
             || self.pill.is_some()
             || !self.call_windows.is_empty()
             || state.rings.is_ringing()
-            || !state.meeting_toasts.is_empty();
-        // `desktop_published` mirrors the toasts, rings and reminders above: the sync after
-        // the last one goes closes their desktop notifications and empties it.
-        #[cfg(target_os = "linux")]
-        let needs_sync = needs_sync
-            || !self.desktop_close.is_empty()
+            || !state.meeting_toasts.is_empty()
+            || self.desktop_pending()
+    }
+
+    /// `desktop_published` mirrors the toasts, rings and reminders above: the sync after
+    /// the last one goes closes their desktop notifications and empties it.
+    #[cfg(target_os = "linux")]
+    fn desktop_pending(&self) -> bool {
+        !self.desktop_close.is_empty()
             || !self.desktop_withdraw.is_empty()
-            || !self.desktop_published.is_empty();
-        needs_sync
+            || !self.desktop_published.is_empty()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn desktop_pending(&self) -> bool {
+        false
     }
 
     /// Idle, the loop sleeps until the next meeting reminder check, at most [`IDLE_TICK`].
