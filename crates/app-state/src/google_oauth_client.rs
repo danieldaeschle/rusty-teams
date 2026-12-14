@@ -133,7 +133,13 @@ async fn delete_secret(teams_account: &Account) -> Result<(), GoogleClientSaveEr
 async fn spawn_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, GoogleClientSaveError> + Send + 'static,
 ) -> Result<T, GoogleClientSaveError> {
-    match tokio::task::spawn_blocking(work).await {
+    // The keyring turn lives inside the blocking call, so a dropped caller cannot end it early.
+    match tokio::task::spawn_blocking(|| {
+        let _turn = store::keyring_lock();
+        work()
+    })
+    .await
+    {
         Ok(result) => result,
         Err(_) => Err(GoogleClientSaveError::Failed),
     }

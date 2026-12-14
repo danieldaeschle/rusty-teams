@@ -285,6 +285,9 @@ fn with_google_entry<T: Send>(
     std::thread::scope(|scope| {
         scope
             .spawn(move || {
+                // Never wait: sync and UI-thread callers land here, and a merge that already
+                // holds the turn calls in from this other thread. Take the turn only if free.
+                let _turn = crate::try_keyring_lock();
                 keyring::Entry::new(GOOGLE_SERVICE, account_id)
                     .and_then(operation)
                     .map_err(|_| ())

@@ -3,16 +3,22 @@
 const SERVICE: &str = "rusty-teams.caldav";
 
 pub fn store_password(account_id: &str, password: &str) -> Result<(), String> {
+    // Sync callers (sign-out, disconnect) never wait; the async wrappers below hold the turn.
+    let _turn = store::try_keyring_lock();
     let entry = keyring::Entry::new(SERVICE, account_id).map_err(|e| e.to_string())?;
     entry.set_password(password).map_err(|e| e.to_string())
 }
 
 pub fn load_password(account_id: &str) -> Result<String, String> {
+    // Sync callers (sign-out, disconnect) never wait; the async wrappers below hold the turn.
+    let _turn = store::try_keyring_lock();
     let entry = keyring::Entry::new(SERVICE, account_id).map_err(|e| e.to_string())?;
     entry.get_password().map_err(|e| e.to_string())
 }
 
 pub fn delete_password(account_id: &str) -> Result<(), String> {
+    // Sync callers (sign-out, disconnect) never wait; the async wrappers below hold the turn.
+    let _turn = store::try_keyring_lock();
     let entry = keyring::Entry::new(SERVICE, account_id).map_err(|e| e.to_string())?;
     match entry.delete_credential() {
         Ok(()) => Ok(()),
@@ -22,15 +28,21 @@ pub fn delete_password(account_id: &str) -> Result<(), String> {
 }
 
 pub async fn store_password_async(account_id: String, password: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || store_password(&account_id, &password))
-        .await
-        .map_err(|error| error.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let _turn = store::keyring_lock();
+        store_password(&account_id, &password)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 pub async fn load_password_async(account_id: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || load_password(&account_id))
-        .await
-        .map_err(|error| error.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let _turn = store::keyring_lock();
+        load_password(&account_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Redact credentials that must never appear in diagnostics or support bundles.
