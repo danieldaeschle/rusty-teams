@@ -1,7 +1,7 @@
 //! The mailbox's other calendars (holidays, shared, secondary) and the Microsoft 365 group
 //! calendars, read through Graph. The Teams middle tier only serves the default calendar.
 
-use chrono::{DateTime, Duration, NaiveDateTime, NaiveTime, Utc};
+use chrono::{DateTime, Duration, FixedOffset, Local, NaiveDateTime, NaiveTime, Utc};
 use serde_json::Value;
 use session::{GRAPH, Request, Scope};
 
@@ -29,10 +29,29 @@ pub struct OtherCalendar {
     pub name: String,
     /// A Microsoft 365 group calendar (Outlook lists it under "Groups").
     pub group: bool,
+    /// The user's own calendar, such as a holiday or birthday calendar. Not a colleague's
+    /// shared calendar and not a group.
+    pub owned: bool,
 }
 
-/// The mailbox calendars without the default one, which the Teams view already shows.
+fn owner_address(entry: &Value) -> Option<&str> {
+    entry
+        .pointer("/owner/address")
+        .and_then(Value::as_str)
+        .filter(|address| !address.is_empty())
+}
+
+/// The mailbox calendars without the default one, which the Teams view already shows. A
+/// calendar is the user's own when its owner is the default calendar's owner.
 pub fn parse_mailbox_calendars(body: &Value) -> Vec<OtherCalendar> {
+    let me = entries(body)
+        .find(|entry| {
+            entry
+                .get("isDefaultCalendar")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .and_then(owner_address);
     entries(body)
         .filter(|entry| {
             !entry
@@ -45,6 +64,10 @@ pub fn parse_mailbox_calendars(body: &Value) -> Vec<OtherCalendar> {
                 id: text(entry, "id")?,
                 name: text(entry, "name").unwrap_or_default(),
                 group: false,
+                owned: match (me, owner_address(entry)) {
+                    (Some(me), Some(owner)) => owner.eq_ignore_ascii_case(me),
+                    _ => true,
+                },
             })
         })
         .collect()
@@ -64,14 +87,18 @@ pub fn parse_group_calendars(body: &Value) -> Vec<OtherCalendar> {
                 id: text(entry, "id")?,
                 name: text(entry, "displayName").unwrap_or_default(),
                 group: true,
+                owned: false,
             })
         })
         .collect()
 }
 
-/// Events of a Graph `calendarView` page, asked for in UTC.
-pub fn parse_graph_events(body: &Value) -> Vec<CalendarEvent> {
-    entries(body).filter_map(parse_graph_event).collect()
+/// Events of a Graph `calendarView` page, asked for in UTC. `local` is the user's UTC offset,
+/// which places all-day events on their day.
+pub fn parse_graph_events(body: &Value, local: FixedOffset) -> Vec<CalendarEvent> {
+    entries(body)
+        .filter_map(|entry| parse_graph_event(entry, local))
+        .collect()
 }
 
 fn entries(body: &Value) -> impl Iterator<Item = &Value> {
@@ -89,9 +116,11 @@ fn graph_time(value: &Value) -> Option<DateTime<Utc>> {
 }
 
 /// Graph moves an all-day event into the asked time zone, so an Italian holiday starts at 23:00
-/// UTC the day before. The nearest midnight is the day it belongs to, as Google all-day events.
-fn day_start(time: DateTime<Utc>) -> DateTime<Utc> {
-    (time + Duration::hours(12))
+/// UTC the day before. Read in the user's zone, where the mailbox's own all-day events start at
+/// midnight, the nearest midnight is the day it belongs to. It is kept as midnight UTC of that
+/// day, as Google all-day events are.
+fn day_start(time: DateTime<Utc>, local: FixedOffset) -> DateTime<Utc> {
+    (time.with_timezone(&local) + Duration::hours(12))
         .date_naive()
         .and_time(NaiveTime::MIN)
         .and_utc()
@@ -122,7 +151,7 @@ fn graph_show_as(entry: &Value) -> super::ShowAs {
     }
 }
 
-fn parse_graph_event(entry: &Value) -> Option<CalendarEvent> {
+fn parse_graph_event(entry: &Value, local: FixedOffset) -> Option<CalendarEvent> {
     let all_day = entry
         .get("isAllDay")
         .and_then(Value::as_bool)
@@ -130,8 +159,8 @@ fn parse_graph_event(entry: &Value) -> Option<CalendarEvent> {
     let mut start = graph_time(entry.get("start")?)?;
     let mut end = graph_time(entry.get("end")?)?;
     if all_day {
-        start = day_start(start);
-        end = day_start(end).max(start + Duration::days(1));
+        start = day_start(start, local);
+        end = day_start(end, local).max(start + Duration::days(1));
     }
     let join_url = entry
         .pointer("/onlineMeeting/joinUrl")
@@ -203,7 +232,8 @@ fn calendar_view_url(calendar: &OtherCalendar, start: DateTime<Utc>, end: DateTi
 impl<T: CardTransport> Calendar<T> {
     /// The mailbox calendars other than the default one.
     pub async fn mailbox_calendars(&self) -> Result<Vec<OtherCalendar>> {
-        let url = format!("{GRAPH}/v1.0/me/calendars?$select=id,name,isDefaultCalendar&$top=100");
+        let url =
+            format!("{GRAPH}/v1.0/me/calendars?$select=id,name,isDefaultCalendar,owner&$top=100");
         let mut found = Vec::new();
         self.graph_pages(url, CALENDARS_SCOPE, |body| {
             found.extend(parse_mailbox_calendars(body))
@@ -238,9 +268,10 @@ impl<T: CardTransport> Calendar<T> {
         } else {
             CALENDARS_SCOPE
         };
+        let local = *Local::now().offset();
         let mut events = Vec::new();
         self.graph_pages(calendar_view_url(calendar, start, end), scope, |body| {
-            events.extend(parse_graph_events(body))
+            events.extend(parse_graph_events(body, local))
         })
         .await?;
         for event in &mut events {
@@ -250,6 +281,22 @@ impl<T: CardTransport> Calendar<T> {
         }
         events.sort_by_key(|event| (event.start, event.end));
         Ok(events)
+    }
+
+    /// The events of several calendars, asked for at the same time. One result per calendar,
+    /// in the same order.
+    pub async fn other_calendar_views(
+        &self,
+        calendars: &[OtherCalendar],
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Vec<Result<Vec<CalendarEvent>>> {
+        futures_util::future::join_all(
+            calendars
+                .iter()
+                .map(|calendar| self.other_calendar_view(calendar, start, end)),
+        )
+        .await
     }
 
     async fn graph_pages(
@@ -290,14 +337,26 @@ mod tests {
 
     #[test]
     fn the_default_calendar_stays_out_of_the_other_calendars() {
+        let me = json!({"name": "Me", "address": "me@example.com"});
         let body = json!({"value": [
-            {"id": "AAA", "name": "Calendar", "isDefaultCalendar": true},
-            {"id": "BBB", "name": "Holidays in Italy", "isDefaultCalendar": false},
+            {"id": "AAA", "name": "Calendar", "isDefaultCalendar": true, "owner": me},
+            {"id": "BBB", "name": "Holidays in Italy", "isDefaultCalendar": false, "owner": me},
             {"id": "CCC", "name": "Birthdays"},
+            {"id": "DDD", "name": "Megan Bowen", "owner": {"address": "megan@example.com"}},
         ]});
         let calendars = parse_mailbox_calendars(&body);
-        let names: Vec<&str> = calendars.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["Holidays in Italy", "Birthdays"]);
+        let names: Vec<(&str, bool)> = calendars
+            .iter()
+            .map(|c| (c.name.as_str(), c.owned))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Holidays in Italy", true),
+                ("Birthdays", true),
+                ("Megan Bowen", false)
+            ]
+        );
         assert!(calendars.iter().all(|calendar| !calendar.group));
     }
 
@@ -314,6 +373,27 @@ mod tests {
         assert!(groups.iter().all(|group| group.group));
     }
 
+    fn offset(hours: i32) -> FixedOffset {
+        FixedOffset::east_opt(hours * 3600).unwrap()
+    }
+
+    #[test]
+    fn a_holiday_keeps_its_day_from_samoa_to_new_zealand_summer() {
+        let christmas = Utc.with_ymd_and_hms(2026, 12, 25, 0, 0, 0).unwrap();
+        for hours in [-11, -10, -5, 0, 1, 9, 13, 14] {
+            let start = christmas - Duration::hours(hours.into());
+            let body = json!({"value": [{
+                "id": "h1",
+                "isAllDay": true,
+                "start": {"dateTime": start.format(GRAPH_READ_FORMAT).to_string()},
+                "end": {"dateTime": (start + Duration::days(1)).format(GRAPH_READ_FORMAT).to_string()},
+            }]});
+            let events = parse_graph_events(&body, offset(hours));
+            assert_eq!(events[0].start, christmas, "UTC{hours:+}");
+            assert_eq!(events[0].end, christmas + Duration::days(1), "UTC{hours:+}");
+        }
+    }
+
     #[test]
     fn a_holiday_moved_into_utc_keeps_its_own_day() {
         let body = json!({"value": [{
@@ -324,7 +404,7 @@ mod tests {
             "start": {"dateTime": "2026-12-24T23:00:00.0000000", "timeZone": "UTC"},
             "end": {"dateTime": "2026-12-25T23:00:00.0000000", "timeZone": "UTC"},
         }]});
-        let events = parse_graph_events(&body);
+        let events = parse_graph_events(&body, offset(1));
         assert_eq!(events.len(), 1);
         let holiday = &events[0];
         assert!(holiday.all_day);
@@ -352,7 +432,7 @@ mod tests {
             "responseStatus": {"response": "accepted"},
             "iCalUId": "uid-1",
         }]});
-        let event = &parse_graph_events(&body)[0];
+        let event = &parse_graph_events(&body, offset(1))[0];
         assert!(!event.all_day);
         assert_eq!(
             event.start,
@@ -372,6 +452,7 @@ mod tests {
             id: "g1".into(),
             name: "Team".into(),
             group: true,
+            owned: false,
         };
         assert_eq!(
             calendar_view_url(&group, start, end),

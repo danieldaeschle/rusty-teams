@@ -279,6 +279,10 @@ fn reminder_source_events(state: &AppState) -> Vec<CalendarEvent> {
         return events;
     }
     for event in &state.calendar_week.events {
+        // Group and shared calendars hold other people's meetings: no toast for those.
+        if event.source == chatsvc::CalendarSource::OutlookOther {
+            continue;
+        }
         if !events
             .iter()
             .any(|existing| existing.object_id == event.object_id)

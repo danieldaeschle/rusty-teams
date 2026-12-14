@@ -330,9 +330,12 @@ impl EventPeek {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_expand(cx)))
     }
 
-    /// Google-only: which calendar owns the event.
+    /// Google and the other Outlook calendars: which calendar owns the event.
     fn calendar_row(&self) -> Option<Div> {
-        if self.event.source != CalendarSource::Google {
+        if !matches!(
+            self.event.source,
+            CalendarSource::Google | CalendarSource::OutlookOther
+        ) {
             return None;
         }
         let name = self

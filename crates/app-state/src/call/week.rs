@@ -359,21 +359,17 @@ impl AppState {
                     }),
                 }
             }
-            let (other_events, other_failures) =
+            let (other_events, other_failure) =
                 crate::outlook_calendar_sync::fetch_other_outlook_events(
                     &outlook, &store, from, to,
                 )
                 .await;
             combined.extend(other_events);
-            failures.extend(
-                other_failures
-                    .into_iter()
-                    .map(|message| CalendarLoadFailure {
-                        source: CalendarSource::OutlookOther,
-                        message,
-                        sign_in: false,
-                    }),
-            );
+            failures.extend(other_failure.map(|message| CalendarLoadFailure {
+                source: CalendarSource::OutlookOther,
+                message,
+                sign_in: false,
+            }));
             crate::diagnostics::record(load_summary(
                 from,
                 to,

@@ -68,7 +68,7 @@ impl CalendarSource {
             CalendarSource::Google => "Google",
             CalendarSource::CalDav => "CalDAV",
             CalendarSource::Ics => "ICS",
-            CalendarSource::OutlookOther => "Outlook",
+            CalendarSource::OutlookOther => "Outlook calendars",
         }
     }
 
