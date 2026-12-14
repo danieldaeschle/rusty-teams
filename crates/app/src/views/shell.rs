@@ -43,7 +43,9 @@ use super::title_bar::{mode_label, render_title_bar, update_button};
 use super::window_zoom::{WindowZoom, change_zoom};
 use crate::activity::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
-use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for};
+use crate::app_state::{
+    AppEvent, AppState, QuickView, Selection, selection_for, selection_for_or_store,
+};
 use crate::call::{CallMedia, CallWindows, ZoomStep};
 use crate::chat_filter::ChatFilterPill;
 use crate::notice::NoticeAction;
@@ -965,15 +967,22 @@ impl AppShell {
         message_id: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(selection) = selection_for(&self.state.read(cx).sidebar, conversation_id) else {
+        let state = self.state.read(cx);
+        let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
+        drop(state);
+        let Some(selection) = selection else {
             return false;
         };
         let message_id = message_id.to_owned();
         self.state.update(cx, |state, cx| {
-            if message_id.is_empty() {
-                state.select(selection, cx)
+            if !message_id.is_empty() {
+                state.jump_to_message(selection, message_id, cx);
+            } else if state.selection.as_ref() == Some(&selection) {
+                // Conversation already open — still emit so the view scrolls/refreshes.
+                cx.emit(crate::app_state::AppEvent::Selection);
+                cx.notify();
             } else {
-                state.jump_to_message(selection, message_id, cx)
+                state.select(selection, cx);
             }
         });
         true

@@ -322,6 +322,26 @@ pub fn selection_for(sidebar: &Sidebar, conversation_id: &str) -> Option<Selecti
         .then(|| Selection::Channel(conversation_id.to_owned()))
 }
 
+/// Like [`selection_for`] but falls back to the store for conversations that
+/// have not yet appeared in the sidebar (e.g. a background chat with a new
+/// notification before the first sync).
+pub fn selection_for_or_store(
+    sidebar: &Sidebar,
+    store: &store::Store,
+    conversation_id: &str,
+) -> Option<Selection> {
+    if let Some(sel) = selection_for(sidebar, conversation_id) {
+        return Some(sel);
+    }
+    if store.channel(conversation_id).ok().flatten().is_some() {
+        return Some(Selection::Channel(conversation_id.to_owned()));
+    }
+    if store.chat(conversation_id).ok().flatten().is_some() {
+        return Some(Selection::Chat(conversation_id.to_owned()));
+    }
+    None
+}
+
 pub fn chat_title(chat: &ChatRecord) -> String {
     chat.display_title()
 }
