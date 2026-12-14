@@ -100,7 +100,8 @@ impl AgentRuns {
 
     fn arm(&self, wakeup: PendingWakeup, cx: &mut Context<Self>) {
         let delay = (wakeup.due_at - Utc::now()).to_std().unwrap_or_default();
-        let needs_mcp = self.uses_mcp(&wakeup.session_id);
+        // Every run gets its MCP credential in the environment, so it waits for the server.
+        let needs_mcp = mcp_bridge::wanted(cx);
         cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
@@ -158,18 +159,6 @@ impl AgentRuns {
         self.persist(cx);
         self.ensure_ticking(cx);
         cx.notify();
-    }
-
-    fn uses_mcp(&self, session_id: &str) -> bool {
-        self.latest_run_of(session_id)
-            .and_then(|run_id| self.get(run_id))
-            .and_then(|run| {
-                self.settings
-                    .agents
-                    .iter()
-                    .find(|agent| agent.id == run.agent_id)
-            })
-            .is_some_and(|agent| !agent.mcp_config_flag.is_empty())
     }
 
     fn latest_run_of(&self, session_id: &str) -> Option<u64> {

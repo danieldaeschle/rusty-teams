@@ -363,16 +363,11 @@ impl AgentRuns {
         if self.lanes.is_empty() {
             return;
         }
-        let needs_mcp = self.runs.iter().any(|run| {
-            run.is_running()
-                && (self.resume_queue.contains(&run.id) || run.is_queued())
-                && self
-                    .settings
-                    .agents
-                    .iter()
-                    .find(|agent| agent.id == run.agent_id)
-                    .is_some_and(|agent| !agent.mcp_config_flag.is_empty())
-        });
+        // Every run gets its MCP credential in the environment, flag or not.
+        let needs_mcp = mcp_bridge::wanted(cx)
+            && self.runs.iter().any(|run| {
+                run.is_running() && (self.resume_queue.contains(&run.id) || run.is_queued())
+            });
         cx.spawn(async move |this, cx| {
             let mut waited = Duration::ZERO;
             while needs_mcp

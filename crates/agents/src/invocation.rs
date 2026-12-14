@@ -5,6 +5,11 @@ use crate::profile::{AgentProfile, Environment};
 use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 
 const WSL_PROGRAM: &str = "wsl.exe";
+/// Every run with the MCP server on gets its endpoint and credential here, so a CLI configured
+/// from the environment (omp, or any `mcp.json` with `${RUSTY_TEAMS_MCP_TOKEN}`) uses the run's
+/// own credential.
+const MCP_URL_ENV: &str = "RUSTY_TEAMS_MCP_URL";
+const MCP_TOKEN_ENV: &str = "RUSTY_TEAMS_MCP_TOKEN";
 const APP_STOP_SCRIPT: &str = r#"for p in $(pgrep -f -- "$1"); do c=$(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null) || continue; case "$c" in *app-stop-marker*) continue;; esac; case "$c" in *" -p "*|*" --print "*) ;; *) continue;; esac; case "$c" in *--output-format*) ;; *) continue;; esac; case "$c" in *"--session-id $1 "*) kill -9 "$p";; *"--resume $1 "*) case "$c" in *--fork-session*) ;; *) kill -9 "$p";; esac;; esac; done"#;
 const SESSION_FLAG: &str = "--session-id {session_id}";
 const RESUME_FLAG: &str = "--resume {session_id}";
@@ -195,6 +200,10 @@ pub fn build_invocation(
         .collect::<Result<Vec<_>, _>>()?;
     let mut cleanup = Vec::new();
     let mut env = Vec::new();
+    if let Some(endpoint) = mcp {
+        env.push((MCP_URL_ENV.to_string(), endpoint.url.clone()));
+        env.push((MCP_TOKEN_ENV.to_string(), endpoint.token.clone()));
+    }
     if let Some(endpoint) = mcp
         && let Some(directory) = mcp_config_directory
         && !profile.mcp_config_flag.is_empty()
@@ -204,9 +213,8 @@ pub fn build_invocation(
             // Codex has no --mcp-config. Replace the installed entry without hiding other servers.
             let url = serde_json::to_string(&endpoint.url).expect("a string serializes");
             tokens.push(format!(
-                "mcp_servers.teams={{url={url},bearer_token_env_var=\"RUSTY_TEAMS_MCP_TOKEN\"}}"
+                "mcp_servers.teams={{url={url},bearer_token_env_var=\"{MCP_TOKEN_ENV}\"}}"
             ));
-            env.push(("RUSTY_TEAMS_MCP_TOKEN".to_string(), endpoint.token.clone()));
         } else {
             let path = write_mcp_config(directory, session_id, endpoint)?;
             tokens.push(mcp_config_argument(
@@ -249,7 +257,7 @@ pub fn build_invocation(
                 if !wslenv.is_empty() {
                     wslenv.push(':');
                 }
-                wslenv.push_str("RUSTY_TEAMS_MCP_TOKEN/u");
+                wslenv.push_str(&format!("{MCP_URL_ENV}/u:{MCP_TOKEN_ENV}/u"));
                 env.push(("WSLENV".to_string(), wslenv));
             }
             Ok(RunPlan {
@@ -622,9 +630,52 @@ mod tests {
         );
         assert_eq!(
             plan.run.env,
-            vec![("RUSTY_TEAMS_MCP_TOKEN".to_string(), endpoint.token)]
+            vec![
+                (MCP_URL_ENV.to_string(), endpoint.url),
+                (MCP_TOKEN_ENV.to_string(), endpoint.token)
+            ]
         );
         assert!(plan.cleanup.is_empty());
+    }
+
+    #[test]
+    fn an_agent_without_a_config_flag_gets_the_run_endpoint_from_the_environment() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut profile = AgentProfile::claude_host();
+        profile.command = "omp -p --session-id {session_id}".to_string();
+        profile.mcp_config_flag.clear();
+        let endpoint = McpEndpoint {
+            token: "run-credential".into(),
+            ..endpoint()
+        };
+        let plan = build_invocation(
+            &profile,
+            &AgentAction::default(),
+            "p",
+            "sid",
+            Some(&endpoint),
+            Some(directory.path()),
+        )
+        .unwrap();
+        assert_eq!(plan.run.args, ["-p", "--session-id", "sid"]);
+        assert_eq!(
+            plan.run.env,
+            vec![
+                (MCP_URL_ENV.to_string(), endpoint.url),
+                (MCP_TOKEN_ENV.to_string(), endpoint.token)
+            ]
+        );
+        assert!(plan.cleanup.is_empty());
+        let without_endpoint = build_invocation(
+            &profile,
+            &AgentAction::default(),
+            "p",
+            "sid",
+            None,
+            Some(directory.path()),
+        )
+        .unwrap();
+        assert!(without_endpoint.run.env.is_empty());
     }
 
     #[test]
@@ -663,11 +714,9 @@ mod tests {
             .iter()
             .find(|(key, _)| key == "WSLENV")
             .unwrap();
-        assert!(
-            wslenv
-                .split(':')
-                .any(|entry| entry == "RUSTY_TEAMS_MCP_TOKEN/u")
-        );
+        for forwarded in ["RUSTY_TEAMS_MCP_URL/u", "RUSTY_TEAMS_MCP_TOKEN/u"] {
+            assert!(wslenv.split(':').any(|entry| entry == forwarded));
+        }
         if let Ok(inherited) = std::env::var("WSLENV") {
             assert!(wslenv.starts_with(&inherited));
         }

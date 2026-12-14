@@ -9,6 +9,10 @@ pub fn endpoint(cx: &App) -> Option<agents::McpEndpoint> {
     })
 }
 
+pub fn wanted(cx: &App) -> bool {
+    crate::agent_api::mcp_wanted(cx)
+}
+
 pub fn session_endpoint(session_id: &str, cx: &App) -> Option<agents::McpEndpoint> {
     crate::agent_api::session_mcp_endpoint(session_id, cx).map(|endpoint| agents::McpEndpoint {
         url: endpoint.url,

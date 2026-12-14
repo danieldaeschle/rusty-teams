@@ -193,6 +193,11 @@ pub fn mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     }
 }
 
+/// Whether the user turned the MCP server on, running yet or not.
+pub fn mcp_wanted(cx: &App) -> bool {
+    handle(cx).is_some_and(|api| api.read(cx).hub.policy().enabled)
+}
+
 pub fn session_mcp_endpoint(session_id: &str, cx: &App) -> Option<McpEndpoint> {
     let mut endpoint = mcp_endpoint(cx)?;
     endpoint.token = handle(cx)?.read(cx).hub.session_token(session_id);

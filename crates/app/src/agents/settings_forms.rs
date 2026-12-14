@@ -329,7 +329,7 @@ impl AgentsSettings {
                             "MCP config flag",
                             text_field(&form_state.mcp_flag, true, false, cx),
                             Some(hint(
-                                "Passes the Teams MCP endpoint to the agent. Empty = none.",
+                                "Passes the Teams MCP endpoint to the agent. Empty = no flag. With the MCP server on, every run also gets RUSTY_TEAMS_MCP_URL and RUSTY_TEAMS_MCP_TOKEN in its environment.",
                             )),
                             None,
                         ))
