@@ -1231,6 +1231,7 @@ auth:
     checking: Checking…
 shell:
   settings_and_more: Settings and more
+  show_apps: Show apps
   search_hint: Search chats, people and channels
   restart_to_update: Restart to update
   restarting: Restarting...

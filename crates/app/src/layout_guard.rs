@@ -565,6 +565,8 @@ mod frames {
         )
     }
 
+    const RAIL_TAG: &str = "shell/islands/rail";
+
     fn violations(
         tags: &[Tag],
         window: Bounds<Pixels>,
@@ -576,7 +578,13 @@ mod frames {
                 .find(|(tag, _)| *tag == path)
                 .map(|(_, bounds)| *bounds)
         };
-        for path in expected {
+        // A narrow window folds the rail into the title bar's menu button.
+        let folded = app_ui_kit::layout::rail_collapsed(f32::from(window.size.width));
+        for &path in expected {
+            let path = match path {
+                RAIL_TAG if folded => crate::views::shell::rail_flyout::SHOW_APPS_TAG,
+                path => path,
+            };
             if bounds_of(path).is_none() {
                 found.push((
                     format!("{path}:missing"),
@@ -675,6 +683,8 @@ mod frames {
                 &RECAP_TAB,
                 &RECAP_REGION,
                 &PEOPLE_PANEL,
+                &crate::views::shell::rail_flyout::SHOW_APPS_TAG,
+                &crate::views::shell::rail_flyout::RAIL_FLYOUT_TAG,
             ])
             .chain(&AGENT_TAGS)
             .chain(SETTINGS_TAGS)
@@ -1469,7 +1479,8 @@ mod frames {
     fn a_narrow_composer_puts_its_actions_below_a_full_width_input(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.simulate_resize(size(px(760.), px(700.)));
+        // Narrow enough that the conversation is tight even with the rail folded away.
+        visual.simulate_resize(size(px(700.), px(700.)));
         collect(&mut visual, Some(COMPOSER_STACKED_ACTIONS_TAG));
         let bounds_of = |visual: &mut VisualTestContext, path: &'static str| {
             visual
@@ -1971,7 +1982,8 @@ mod frames {
         let tags = collect(&mut visual, None);
         let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
         let main = visual.debug_bounds(MAIN).expect("main area rendered");
-        assert_eq!(f32::from(list.size.width), 240.);
+        // The rail has folded away at 640, so only the outer gap is left of the list.
+        assert_eq!(f32::from(list.size.width), 640. - 3. * ISLAND_GAP - 360.);
         assert_eq!(f32::from(main.left() - list.right()), ISLAND_GAP);
         let window = rectangle(0., 0., 640., 800.);
         let found: Vec<String> = violations(&tags, window, &[SIDEBAR, MAIN])
@@ -1984,6 +1996,47 @@ mod frames {
         collect(&mut visual, None);
         let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
         assert_eq!(f32::from(list.size.width), 520.);
+    }
+
+    /// Below the fold width the rail leaves the islands; the title bar's menu button opens it over
+    /// them, and a click outside closes it again. A wide window brings the rail back in place.
+    #[gpui_kit::test]
+    fn a_narrow_window_folds_the_rail_into_the_menu_button(cx: &mut TestAppContext) {
+        use crate::views::shell::rail_flyout::{RAIL_FLYOUT_TAG, SHOW_APPS_TAG};
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(700.), px(800.)));
+        collect(&mut visual, Some(SHOW_APPS_TAG));
+        assert!(visual.debug_bounds(RAIL_TAG).is_none(), "rail stays folded");
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        assert_eq!(f32::from(list.left()), ISLAND_GAP);
+
+        let button = visual.debug_bounds(SHOW_APPS_TAG).expect("menu button");
+        visual.simulate_click(button.center(), Default::default());
+        collect(&mut visual, Some(RAIL_FLYOUT_TAG));
+        let flyout = visual.debug_bounds(RAIL_FLYOUT_TAG).expect("flyout open");
+        let rail = visual.debug_bounds(RAIL_TAG).expect("rail in the flyout");
+        assert!(
+            contains(flyout, rail),
+            "rail {} leaves the flyout {}",
+            describe(rail),
+            describe(flyout)
+        );
+
+        let main = visual.debug_bounds(MAIN).expect("main area rendered");
+        visual.simulate_click(main.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(
+            visual.debug_bounds(RAIL_FLYOUT_TAG).is_none(),
+            "outside click closes"
+        );
+
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, Some(RAIL_TAG));
+        assert!(
+            visual.debug_bounds(SHOW_APPS_TAG).is_none(),
+            "no menu button when wide"
+        );
     }
 
     #[gpui_kit::test]

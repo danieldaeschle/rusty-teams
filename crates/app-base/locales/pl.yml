@@ -741,6 +741,7 @@ auth:
     checking: Sprawdzanie…
 shell:
   settings_and_more: Ustawienia i nie tylko
+  show_apps: Pokaż aplikacje
   search_hint: Szukaj czatów, osób i kanałów
   restart_to_update: Uruchom ponownie, aby zaktualizować
   restarting: Ponowne uruchamianie...

@@ -734,6 +734,7 @@ auth:
     checking: Verifica in corso…
 shell:
   settings_and_more: Impostazioni e altro
+  show_apps: Mostra app
   search_hint: Cerca chat, persone e canali
   restart_to_update: Riavvia per aggiornare
   restarting: Riavvio in corso...

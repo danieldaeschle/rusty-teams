@@ -728,6 +728,7 @@ auth:
     checking: Verificando…
 shell:
   settings_and_more: Configurações e mais
+  show_apps: Mostrar aplicativos
 status_menu:
   guest_org: "%{name} (Convidado)"
   view_account: Ver conta
