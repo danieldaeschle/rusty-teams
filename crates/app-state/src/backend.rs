@@ -371,111 +371,186 @@ async fn supervise(
         crate::personal_sync::supervise_personal(store, transport, events).await;
         return;
     }
-    let refusal = RefusalOnce {
-        account: account.clone(),
-        handled: Arc::default(),
-    };
-    let home = loop {
-        match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
-            Ok(session) => break session,
-            Err(error) => {
-                let state = classify_session_error(&error);
-                let switch = matches!(state, ConnectionState::UnsupportedAccount);
-                let wait = retry_after(&state);
-                let _ = events.send(BackendEvent::Connection(state));
-                if switch {
-                    refuse_consumer_token(&refusal, &events).await;
-                }
-                // UnsupportedAccount waits a minute: no sign-in loop, and a work account in the same browser is picked up.
-                tokio::time::sleep(wait).await;
-            }
-        }
-    };
+    let home = Home::connect(account, transport, &events).await;
     tokio::spawn(org_list(
-        home.clone(),
+        home.session.clone(),
         guest_tenant.clone(),
         refused_org,
         events.clone(),
     ));
-    tokio::spawn(msal_key_loop(home.clone()));
+    tokio::spawn(msal_key_loop(home.session.clone()));
+    let org = OrgBackend::open(&home, guest_tenant, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
-    // Chat files of a guest org go to the home OneDrive: the guest tenant has none.
-    let (session, home_drive) = match &guest_tenant {
-        Some(tenant) => (home.in_tenant(tenant), Some(home.clone())),
-        None => (home.clone(), None),
-    };
-    let build = || {
-        let graph = Graph::new(session.clone());
-        let graph = match &home_drive {
-            Some(home) => graph.with_home_drive(home.clone()),
-            None => graph,
-        };
-        SyncEngine::new(graph, store.clone())
-            .with_folder_source(Arc::new(ChatsvcFolderSource::new(&session)))
-    };
-    let engine = image_directory(&account)
-        .and_then(|directory| {
-            build()
-                .with_image_dir(&directory, IMAGE_CACHE_MAX_BYTES)
-                .ok()
-        })
-        .unwrap_or_else(build);
-    let engine = Arc::new(engine);
-    let _ = events.send(BackendEvent::Engine(engine.clone()));
     let ring_events = events.clone();
-    let launcher = CallLauncher::start(transport, ringable, move |event| {
+    let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
         let _ = ring_events.send(BackendEvent::Ring(event));
     });
     let _ = events.send(BackendEvent::Calls(launcher));
-    tokio::spawn(forward_core_events(engine.clone(), events.clone()));
-    let (nudge, nudges) = mpsc::unbounded_channel();
-    let resend = Arc::new(Notify::new());
-    let link = presence_link::start(&session, activity.clone(), resend.clone(), &presence);
-    let live_retry = Arc::new(Notify::new());
-    let live_refused = Arc::new(AtomicBool::new(false));
-    let live = Arc::new(AtomicBool::new(false));
-    let first_read_started = Arc::new(AtomicBool::new(false));
-    let network_back = Arc::new(Notify::new());
-    // The banner's retry and a finished sign-in reconnect everything at once, not only live updates.
-    let reconnect = Arc::new(Notify::new());
-    let _ = events.send(BackendEvent::LiveRetry(reconnect.clone()));
-    tokio::spawn(reconnect_loop(
-        reconnect,
-        [home.clone(), session.clone()],
-        nudge.clone(),
-        live_retry.clone(),
-    ));
-    tokio::spawn(realtime_loop(
-        session.clone(),
-        refusal.clone(),
-        engine.clone(),
-        events.clone(),
-        nudge,
-        activity,
-        resend,
-        link,
-        live_retry,
-        live_refused.clone(),
-        live.clone(),
-        first_read_started.clone(),
-        network_back.clone(),
-    ));
-    // A guest has no mailbox in the org it visits, so Outlook is read from the home tenant.
-    let open_guest = guest_tenant.map(|tenant| (tenant, home.clone()));
-    tokio::spawn(calendar_loop(account, home, store.clone(), events.clone()));
-    tokio::spawn(presence_resubscribe_loop(engine.clone()));
-    refresh_loop(
-        engine,
-        refusal,
-        events,
-        nudges,
-        open_guest,
-        live_refused,
-        live,
-        first_read_started,
-        network_back,
-    )
-    .await;
+    org.run(activity, presence, events).await;
+}
+
+/// What the orgs of one signed-in account share: the home tenant's session, the transport it
+/// runs on and the consumer token decision.
+#[derive(Clone)]
+struct Home {
+    account: Account,
+    session: Session,
+    transport: Arc<dyn Transport>,
+    refusal: RefusalOnce,
+}
+
+impl Home {
+    async fn connect(
+        account: Account,
+        transport: Arc<dyn Transport>,
+        events: &EventSender,
+    ) -> Home {
+        let refusal = RefusalOnce {
+            account: account.clone(),
+            handled: Arc::default(),
+        };
+        let session = loop {
+            match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
+                Ok(session) => break session,
+                Err(error) => {
+                    let state = classify_session_error(&error);
+                    let switch = matches!(state, ConnectionState::UnsupportedAccount);
+                    let wait = retry_after(&state);
+                    let _ = events.send(BackendEvent::Connection(state));
+                    if switch {
+                        refuse_consumer_token(&refusal, events).await;
+                    }
+                    // UnsupportedAccount waits a minute: no sign-in loop, and a work account in the same browser is picked up.
+                    tokio::time::sleep(wait).await;
+                }
+            }
+        };
+        Home {
+            account,
+            session,
+            transport,
+            refusal,
+        }
+    }
+}
+
+/// One org's sync: its engine on the org's own cache and the loops that keep it current.
+struct OrgBackend {
+    home: Home,
+    session: Session,
+    guest_tenant: Option<String>,
+    store: Arc<Store>,
+    engine: Arc<Engine>,
+}
+
+impl OrgBackend {
+    /// Builds the org's engine and hands it to the window.
+    fn open(
+        home: &Home,
+        guest_tenant: Option<String>,
+        store: Arc<Store>,
+        events: &EventSender,
+    ) -> OrgBackend {
+        // Chat files of a guest org go to the home OneDrive: the guest tenant has none.
+        let (session, home_drive) = match &guest_tenant {
+            Some(tenant) => (home.session.in_tenant(tenant), Some(home.session.clone())),
+            None => (home.session.clone(), None),
+        };
+        let build = || {
+            let graph = Graph::new(session.clone());
+            let graph = match &home_drive {
+                Some(home) => graph.with_home_drive(home.clone()),
+                None => graph,
+            };
+            SyncEngine::new(graph, store.clone())
+                .with_folder_source(Arc::new(ChatsvcFolderSource::new(&session)))
+        };
+        let engine = image_directory(&home.account)
+            .and_then(|directory| {
+                build()
+                    .with_image_dir(&directory, IMAGE_CACHE_MAX_BYTES)
+                    .ok()
+            })
+            .unwrap_or_else(build);
+        let engine = Arc::new(engine);
+        let _ = events.send(BackendEvent::Engine(engine.clone()));
+        OrgBackend {
+            home: home.clone(),
+            session,
+            guest_tenant,
+            store,
+            engine,
+        }
+    }
+
+    async fn run(
+        self,
+        activity: watch::Receiver<bool>,
+        presence: presence_link::Unregister,
+        events: EventSender,
+    ) {
+        let OrgBackend {
+            home,
+            session,
+            guest_tenant,
+            store,
+            engine,
+        } = self;
+        tokio::spawn(forward_core_events(engine.clone(), events.clone()));
+        let (nudge, nudges) = mpsc::unbounded_channel();
+        let resend = Arc::new(Notify::new());
+        let link = presence_link::start(&session, activity.clone(), resend.clone(), &presence);
+        let live_retry = Arc::new(Notify::new());
+        let live_refused = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(AtomicBool::new(false));
+        let first_read_started = Arc::new(AtomicBool::new(false));
+        let network_back = Arc::new(Notify::new());
+        // The banner's retry and a finished sign-in reconnect everything at once, not only live updates.
+        let reconnect = Arc::new(Notify::new());
+        let _ = events.send(BackendEvent::LiveRetry(reconnect.clone()));
+        tokio::spawn(reconnect_loop(
+            reconnect,
+            [home.session.clone(), session.clone()],
+            nudge.clone(),
+            live_retry.clone(),
+        ));
+        tokio::spawn(realtime_loop(
+            session.clone(),
+            home.refusal.clone(),
+            engine.clone(),
+            events.clone(),
+            nudge,
+            activity,
+            resend,
+            link,
+            live_retry,
+            live_refused.clone(),
+            live.clone(),
+            first_read_started.clone(),
+            network_back.clone(),
+        ));
+        // A guest has no mailbox in the org it visits, so Outlook is read from the home tenant.
+        let open_guest = guest_tenant.map(|tenant| (tenant, home.session.clone()));
+        tokio::spawn(calendar_loop(
+            home.account.clone(),
+            home.session.clone(),
+            store,
+            events.clone(),
+        ));
+        tokio::spawn(presence_resubscribe_loop(engine.clone()));
+        refresh_loop(
+            engine,
+            home.refusal,
+            events,
+            nudges,
+            open_guest,
+            live_refused,
+            live,
+            first_read_started,
+            network_back,
+        )
+        .await;
+    }
 }
 
 /// Runs a reconnect asked for by the UI: token waits may start again at once, the chat list
