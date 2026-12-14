@@ -20,6 +20,8 @@ use crate::standout::Cutout;
 
 const CHANNELS: usize = 4;
 const MASK_SMOOTHING: f32 = 0.35;
+const STILL_SMOOTHING: f32 = 0.8;
+const STILL_LUMA: f32 = 3.;
 const MOTION_GAIN: f32 = 2.;
 const SLOW_INFERENCE: Duration = Duration::from_millis(22);
 const VERY_SLOW_INFERENCE: Duration = Duration::from_millis(45);
@@ -250,14 +252,53 @@ fn stride_for(inference: Duration) -> u64 {
     }
 }
 
-fn smooth_into(current: &mut Mask, fresh: Mask) {
+fn still_cells(before: &LumaGrid, now: &LumaGrid, width: usize, height: usize) -> Vec<bool> {
+    if before.is_empty() || (before.width, before.height) != (now.width, now.height) {
+        return vec![false; width * height];
+    }
+    let differences: Vec<f32> = before
+        .values
+        .iter()
+        .zip(&now.values)
+        .map(|(old, new)| new - old)
+        .collect();
+    let mut sorted = differences.clone();
+    sorted.sort_by(f32::total_cmp);
+    let exposure = sorted[sorted.len() / 2];
+    let (columns, rows) = (now.width, now.height);
+    let mut moved = vec![false; columns * rows];
+    for (index, difference) in differences.iter().enumerate() {
+        if (difference - exposure).abs() <= STILL_LUMA {
+            continue;
+        }
+        let (column, row) = (index % columns, index / columns);
+        for near_row in row.saturating_sub(1)..=(row + 1).min(rows - 1) {
+            for near_column in column.saturating_sub(1)..=(column + 1).min(columns - 1) {
+                moved[near_row * columns + near_column] = true;
+            }
+        }
+    }
+    (0..width * height)
+        .map(|index| {
+            let column = (index % width) * columns / width;
+            let row = (index / width) * rows / height;
+            !moved[row * columns + column]
+        })
+        .collect()
+}
+
+fn smooth_into(current: &mut Mask, fresh: Mask, still: &[bool]) {
     if (current.width, current.height, current.matte) != (fresh.width, fresh.height, fresh.matte) {
         *current = fresh;
         return;
     }
-    for (value, new) in current.values.iter_mut().zip(fresh.values) {
+    for ((value, new), &still) in current.values.iter_mut().zip(fresh.values).zip(still) {
         let change = new - *value;
-        let smoothing = MASK_SMOOTHING * (1. - change.abs() * MOTION_GAIN).max(0.);
+        let smoothing = if still {
+            STILL_SMOOTHING
+        } else {
+            MASK_SMOOTHING * (1. - change.abs() * MOTION_GAIN).max(0.)
+        };
         *value += change * (1. - smoothing);
     }
 }
@@ -279,7 +320,8 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
         shared.stride.store(stride, Ordering::Relaxed);
         *shared.model.lock().expect("model lock") = inference.model();
         smoothed = propagate(&smoothed, &smoothed_reference, &reference);
-        smooth_into(&mut smoothed, fresh);
+        let still = still_cells(&smoothed_reference, &reference, fresh.width, fresh.height);
+        smooth_into(&mut smoothed, fresh, &still);
         smoothed_reference.clone_from(&reference);
         let mut outbox = shared.outbox.lock().expect("outbox lock");
         outbox.mask.clone_from(&smoothed);
@@ -441,6 +483,61 @@ mod tests {
                     .abs()
             })
             .sum()
+    }
+
+    fn grid(value: f32) -> LumaGrid {
+        LumaGrid {
+            width: 16,
+            height: 9,
+            values: vec![value; 16 * 9],
+        }
+    }
+
+    fn flicker_after(before: &LumaGrid, now: &LumaGrid) -> f32 {
+        let mut smoothed = Mask::filled(32, 18, 1.);
+        let (mut lowest, mut highest) = (1f32, 0f32);
+        for round in 0..30 {
+            let fresh = Mask::filled(32, 18, if round % 2 == 0 { 0. } else { 1. });
+            let still = still_cells(before, now, 32, 18);
+            smooth_into(&mut smoothed, fresh, &still);
+            if round >= 10 {
+                lowest = lowest.min(smoothed.values[0]);
+                highest = highest.max(smoothed.values[0]);
+            }
+        }
+        highest - lowest
+    }
+
+    #[test]
+    fn a_mask_that_flips_on_a_still_picture_stays_calm() {
+        assert!(flicker_after(&grid(100.), &grid(101.)) < 0.15);
+    }
+
+    #[test]
+    fn a_mask_on_a_moving_picture_follows_the_model() {
+        let mut now = grid(100.);
+        now.values[..4].fill(160.);
+        assert!(flicker_after(&grid(100.), &now) > 0.9);
+    }
+
+    #[test]
+    fn an_exposure_shift_of_the_whole_picture_is_not_motion() {
+        assert!(flicker_after(&grid(100.), &grid(130.)) < 0.15);
+    }
+
+    #[test]
+    fn only_cells_near_a_luma_change_count_as_moving() {
+        let before = grid(100.);
+        let mut now = grid(100.);
+        now.values[0] = 160.;
+        let still = still_cells(&before, &now, 16, 9);
+        assert!(!still[0] && !still[1] && !still[16]);
+        assert!(still[3] && still[8 * 16 + 15]);
+        assert!(
+            still_cells(&LumaGrid::default(), &now, 16, 9)
+                .iter()
+                .all(|cell| !cell)
+        );
     }
 
     #[test]
