@@ -1,3 +1,4 @@
+pub(crate) mod chat_list_resize;
 mod team_keys;
 
 use std::sync::Arc;
@@ -55,7 +56,7 @@ use crate::theme;
 use crate::updater::{self, IdleInputs, UpdateStatus};
 use crate::user_activity::{self, UserInput};
 use crate::window_corners::WindowCorners as _;
-use app_ui_kit::layout::{ISLAND_GAP, SIDEBAR_WIDTH};
+use app_ui_kit::layout::ISLAND_GAP;
 use app_ui_kit::render::hooks::RenderHooks;
 use gpui_kit::prelude::FluentBuilder as _;
 
@@ -251,6 +252,9 @@ pub struct AppShell {
     open_target: Option<OpenTarget>,
     /// The view of the last run this window opened with.
     restored_view: Option<LastView>,
+    /// The list width while the user drags its edge: written to the app state on release, so
+    /// the views that watch the app state do not render on every mouse move.
+    list_drag: Option<chat_list_resize::ListDrag>,
     /// The view the running save will store, or the last save stored.
     noted_view: Option<LastView>,
     _save_view: Option<Task<()>>,
@@ -572,6 +576,7 @@ impl AppShell {
             focus_handle,
             open_target,
             restored_view: None,
+            list_drag: None,
             noted_view: None,
             _save_view: None,
             starting_hidden: false,
@@ -1329,9 +1334,15 @@ impl AppShell {
         quick_view_open: bool,
         calls_open: bool,
         manage_team_open: bool,
-        cx: &App,
+        window: &Window,
+        cx: &mut Context<Self>,
     ) -> Div {
-        h_flex()
+        let window_width = f32::from(window.viewport_size().width);
+        let list_width = self
+            .list_drag
+            .map_or(self.state.read(cx).chat_list_width, |drag| drag.width)
+            .shown(window_width);
+        let islands = h_flex()
             .debug_selector(|| "shell/islands".into())
             .flex_1()
             .min_h_0()
@@ -1345,7 +1356,7 @@ impl AppShell {
                     group.child(
                         self.sidebar.clone().cached(
                             StyleRefinement::default()
-                                .w(px(SIDEBAR_WIDTH))
+                                .w(px(list_width))
                                 .h_full()
                                 .flex_none(),
                         ),
@@ -1374,7 +1385,16 @@ impl AppShell {
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
                 _ => hosted_conversation(self.conversation.clone(), cx).into_any_element(),
-            })
+            });
+        if show_sidebar {
+            self.resizable_list(islands, list_width, cx)
+        } else {
+            // The list went away during a drag, so no release will reach the handle.
+            if self.list_drag.is_some() {
+                cx.defer_in(window, |this, _, cx| this.end_list_drag(cx));
+            }
+            islands
+        }
     }
 }
 
@@ -1715,6 +1735,7 @@ impl Render for AppShell {
                             quick_view_open,
                             calls_open,
                             manage_team_open,
+                            window,
                             cx,
                         ),
                         &self.splash,
