@@ -1799,7 +1799,7 @@ mod re_offer_tests {
         let mut call = restarted_share_with_locked_sender().await;
         let timeline = Timeline::new(false);
         let notice =
-            finish_share_answer(&mut call.local_video, Change::IceRestart, true, &timeline)
+            finish_share_answer(&mut call.local_video, &Change::IceRestart, true, &timeline)
                 .expect("a failed restart must not leave the presenter sharing");
         assert!(notice.starts_with(SHARING_START_NOTICE));
         assert!(!call.local_video.sharing());
@@ -1808,7 +1808,7 @@ mod re_offer_tests {
             MediaDescription::share(false)
         );
         assert!(
-            finish_share_answer(&mut call.local_video, Change::IceRestart, true, &timeline)
+            finish_share_answer(&mut call.local_video, &Change::IceRestart, true, &timeline)
                 .is_none()
         );
         let (browser, signaled) = call.share().await;
