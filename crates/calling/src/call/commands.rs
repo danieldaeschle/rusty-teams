@@ -1503,16 +1503,21 @@ pub(super) async fn on_command(
         }
         Some(CallCommand::Hangup) | None => {
             // Stop publishing before leave so remotes do not keep a frozen camera tile.
-            stop_local_publish(
-                &mut s.local_video,
-                &s.remote,
-                &s.media_links,
-                &mut s.media_description_request,
+            let control = &*control;
+            leave_then(
+                state,
                 control,
                 timeline,
+                stop_local_publish(
+                    &mut s.local_video,
+                    &s.remote,
+                    &s.media_links,
+                    &mut s.media_description_request,
+                    control,
+                    timeline,
+                ),
             )
             .await;
-            advance(state, CallSignal::LocalLeave, control);
             return Ok(DriveStep::Stop);
         }
     }
