@@ -32,12 +32,6 @@ impl AppIcon {
         AppIcon::ALL.into_iter().find(|icon| icon.key() == key)
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            AppIcon::RustyTeams => "Rusty Teams",
-        }
-    }
-
     pub fn png(self) -> &'static [u8] {
         match self {
             AppIcon::RustyTeams => RUSTY_TEAMS_ICON_PNG,

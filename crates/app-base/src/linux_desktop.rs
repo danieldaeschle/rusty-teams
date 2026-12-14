@@ -296,16 +296,20 @@ pub fn show_app_icon(bytes: &'static [u8], is_default: bool) {
         if LATEST.load(Ordering::SeqCst) != request {
             return;
         }
-        let changed = match icon_plan(&layout, bytes, is_default) {
-            IconPlan::Keep => false,
+        let plan = icon_plan(&layout, bytes, is_default);
+        let applied = match plan {
+            IconPlan::Keep => true,
             IconPlan::Write => install_icon(&layout, bytes).is_ok(),
             IconPlan::Remove => ICON_SIZES
                 .iter()
                 .all(|size| remove(layout.icon_file(*size)).is_ok()),
         };
+        let changed = applied && plan != IconPlan::Keep;
         let marker = layout.chosen_icon_marker();
         if is_default {
-            let _ = remove(marker);
+            if applied {
+                let _ = remove(marker);
+            }
         } else if fs::create_dir_all(layout.install_dir()).is_ok() {
             let _ = fs::write(marker, b"");
         }

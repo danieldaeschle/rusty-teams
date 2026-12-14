@@ -20,6 +20,6 @@ The coloured pixmap is still sent. It is what the host shows in a Flatpak (the h
 ## Consequences
 
 - The icon follows the panel on Plasma with an icon theme that follows the colour scheme, and on GTK hosts.
-- An icon theme that does not recolour shows the glyph's own light colour. On a light panel that is hard to see. (Until 0.9 a second app icon in Settings brought the coloured one back; that choice is gone.)
+- An icon theme that does not recolour shows the glyph's own light colour. On a light panel that is hard to see. (A second app icon in Settings used to bring the coloured one back; that choice was removed with #533.)
 - A package install leaves two small files in the user's home after removal.
 - No setting for a coloured default icon in the tray.
