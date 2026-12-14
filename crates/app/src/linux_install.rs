@@ -20,9 +20,7 @@ pub fn start(cx: &mut App) {
     let (Ok(executable), Some(layout)) = (std::env::current_exe(), Layout::current()) else {
         return;
     };
-    if linux_desktop::is_packaged(&executable, std::env::var_os("APPIMAGE").as_deref()) {
-        return;
-    }
+    // Before the package check: an `APPIMAGE` inherited from a launcher must not hide this copy.
     if linux_desktop::is_installed(&executable, &layout) {
         // Keeps the menu entry pointing at this file, e.g. after it was deleted by hand.
         if !layout.desktop_file().is_file()
@@ -30,6 +28,9 @@ pub fn start(cx: &mut App) {
         {
             linux_desktop::refresh_desktop_caches(&layout);
         }
+        return;
+    }
+    if is_packaged() {
         return;
     }
     let dont_ask = cx
@@ -126,6 +127,13 @@ pub enum Installation {
     /// Another binary is installed; this one runs from elsewhere.
     OtherCopy,
     NotInstalled,
+}
+
+/// Installed by a package or started from an AppImage, which the app does not install itself.
+pub fn is_packaged() -> bool {
+    std::env::current_exe().is_ok_and(|executable| {
+        linux_desktop::is_packaged(&executable, std::env::var_os("APPIMAGE").as_deref())
+    })
 }
 
 pub fn installation() -> Installation {
