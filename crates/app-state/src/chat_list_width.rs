@@ -1,10 +1,9 @@
-//! The width of the chat list column, dragged by the user and the same in every org.
+//! The width of the chat list column, dragged by the user. Like the theme, it is kept in the
+//! org's local database, so sign-out removes it with the rest of the org's data.
 
-use std::path::PathBuf;
-
-use app_base::app_settings::AppSettings;
 use app_ui_kit::layout::{ISLAND_GAP, RAIL_WIDTH, SIDEBAR_WIDTH};
 use gpui_kit::Context;
+use store::Store;
 
 use crate::app_state::AppState;
 
@@ -12,30 +11,45 @@ pub const CHAT_LIST_MIN_WIDTH: f32 = 240.;
 pub const CHAT_LIST_MAX_WIDTH: f32 = 520.;
 /// The list gives way before the conversation gets narrower than this, down to its own minimum.
 const MAIN_MIN_WIDTH: f32 = 360.;
+const META_CHAT_LIST_WIDTH: &str = "ui.chat_list_width";
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct ChatListWidth {
     /// What the user dragged; `None` is the default.
     chosen: Option<f32>,
-    unsaved: bool,
-    /// `None` in the demo, which must not touch the settings of the installed app.
-    file: Option<PathBuf>,
 }
 
 impl ChatListWidth {
-    pub fn load(file: Option<PathBuf>) -> Self {
-        ChatListWidth {
-            chosen: file
-                .as_deref()
-                .and_then(|path| AppSettings::load(path).chat_list_width),
-            unsaved: false,
-            file,
-        }
+    pub fn load(store: &Store) -> Self {
+        let chosen = store
+            .meta(META_CHAT_LIST_WIDTH)
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|width| width.is_finite());
+        ChatListWidth { chosen }
     }
 
     /// The width on screen: the chosen one, narrower while the window has no room for it.
     pub fn shown(&self, window_width: f32) -> f32 {
         fit(self.chosen.unwrap_or(SIDEBAR_WIDTH), window_width)
+    }
+
+    /// The width after the pointer moved to `width` during a drag that started at `start`.
+    /// A push against the limit of a narrow window is not a new choice: the wider width the
+    /// drag started with stays for a wider window later.
+    pub fn dragged(start: ChatListWidth, width: f32, window_width: f32) -> ChatListWidth {
+        let wanted = width
+            .round()
+            .clamp(CHAT_LIST_MIN_WIDTH, CHAT_LIST_MAX_WIDTH);
+        let shown = fit(wanted, window_width);
+        let started = start.chosen.unwrap_or(SIDEBAR_WIDTH);
+        let chosen = if shown < wanted && started > shown {
+            start.chosen
+        } else {
+            Some(shown)
+        };
+        ChatListWidth { chosen }
     }
 }
 
@@ -47,35 +61,20 @@ fn fit(width: f32, window_width: f32) -> f32 {
 }
 
 impl AppState {
-    pub fn drag_chat_list_width(&mut self, width: f32, window_width: f32, cx: &mut Context<Self>) {
-        let width = fit(width.round(), window_width);
-        // Unchanged also means held back by a narrow window: the wider choice stays for later.
-        if width != self.chat_list_width.shown(window_width) {
-            self.chat_list_width.chosen = Some(width);
-            self.chat_list_width.unsaved = true;
-            cx.notify();
-        }
-    }
-
-    pub fn reset_chat_list_width(&mut self, cx: &mut Context<Self>) {
-        self.chat_list_width.chosen = None;
-        self.chat_list_width.unsaved = true;
-        self.save_chat_list_width();
-        cx.notify();
-    }
-
-    /// Writes a dragged width. Does nothing when no drag changed it.
-    pub fn save_chat_list_width(&mut self) {
-        if !std::mem::take(&mut self.chat_list_width.unsaved) {
+    /// Keeps a width at the end of a drag, or the default after a double click.
+    pub fn set_chat_list_width(&mut self, width: ChatListWidth, cx: &mut Context<Self>) {
+        if width == self.chat_list_width {
             return;
         }
-        let chosen = self.chat_list_width.chosen;
-        if let Some(file) = &self.chat_list_width.file
-            && let Err(error) =
-                AppSettings::update(file, |settings| settings.chat_list_width = chosen)
-        {
+        self.chat_list_width = width;
+        let value = width
+            .chosen
+            .map(|width| width.to_string())
+            .unwrap_or_default();
+        if let Err(error) = self.store.set_meta(META_CHAT_LIST_WIDTH, &value) {
             log::warn!("chat list width not saved: {error}");
         }
+        cx.notify();
     }
 }
 
@@ -98,35 +97,31 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_width_gives_way_to_a_narrow_window() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("app-settings.json");
-        AppSettings::update(&file, |settings| settings.chat_list_width = Some(410.)).unwrap();
-        let width = ChatListWidth::load(Some(file));
-        assert_eq!(width.shown(1920.), 410.);
-        assert_eq!(width.shown(700.), 268.);
-        assert_eq!(ChatListWidth::load(None).shown(1920.), SIDEBAR_WIDTH);
+    fn a_narrow_window_holds_the_list_back_without_changing_the_choice() {
+        let start = ChatListWidth { chosen: Some(450.) };
+        assert_eq!(start.shown(1920.), 450.);
+        assert_eq!(start.shown(700.), 268.);
+        // Narrower and back to the limit within one drag keeps the wider width.
+        let narrower = ChatListWidth::dragged(start, 250., 700.);
+        assert_eq!(narrower.chosen, Some(250.));
+        assert_eq!(ChatListWidth::dragged(start, 600., 700.), start);
+        // In a wide window the drag is the new choice.
+        assert_eq!(
+            ChatListWidth::dragged(start, 300.4, 1920.).chosen,
+            Some(300.)
+        );
     }
 
     #[gpui_kit::test]
     fn a_drag_and_a_reset_are_still_there_after_a_restart(cx: &mut TestAppContext) {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("app-settings.json");
         let store = Arc::new(store::Store::open_in_memory().unwrap());
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        let restarted = || ChatListWidth::load(Some(file.clone())).shown(1920.);
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let restarted = || ChatListWidth::load(&store).shown(1920.);
+        assert_eq!(restarted(), SIDEBAR_WIDTH);
         app.update(cx, |state, cx| {
-            state.chat_list_width = ChatListWidth::load(Some(file.clone()));
-            state.drag_chat_list_width(450., 1920., cx);
-            state.save_chat_list_width();
+            state.set_chat_list_width(ChatListWidth { chosen: Some(450.) }, cx);
             assert_eq!(restarted(), 450.);
-
-            // A push against the limit of a narrow window is not a new choice.
-            state.drag_chat_list_width(470., 700., cx);
-            state.save_chat_list_width();
-            assert_eq!(restarted(), 450.);
-
-            state.reset_chat_list_width(cx);
+            state.set_chat_list_width(ChatListWidth::default(), cx);
             assert_eq!(restarted(), SIDEBAR_WIDTH);
         });
     }

@@ -1843,6 +1843,83 @@ mod frames {
         assert_eq!(width(&mut visual), before);
     }
 
+    /// The app state, watched by many views, only changes when the drag ends.
+    #[gpui_kit::test]
+    fn the_chat_list_width_reaches_the_app_state_on_release(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let saved = |visual: &mut VisualTestContext| {
+            app.read_with(visual, |state, _| state.chat_list_width.shown(1280.))
+        };
+        let before = saved(&mut visual);
+        let from = visual
+            .debug_bounds(CHAT_LIST_HANDLE_TAG)
+            .expect("chat list handle rendered")
+            .center();
+        let to = point(from.x + px(80.), from.y);
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(
+            point(from.x + px(10.), from.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        assert_eq!(f32::from(list.size.width), before + 80.);
+        assert_eq!(saved(&mut visual), before);
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        assert_eq!(saved(&mut visual), before + 80.);
+    }
+
+    /// The widest list in the narrowest window: the list gives way, the conversation keeps its
+    /// room and nothing overlaps.
+    #[gpui_kit::test]
+    fn the_widest_chat_list_gives_way_in_a_640_window(cx: &mut TestAppContext) {
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let from = visual
+            .debug_bounds(CHAT_LIST_HANDLE_TAG)
+            .expect("chat list handle rendered")
+            .center();
+        let to = point(from.x + px(900.), from.y);
+        visual.simulate_mouse_down(from, MouseButton::Left, Default::default());
+        visual.simulate_mouse_move(
+            point(from.x + px(10.), from.y),
+            MouseButton::Left,
+            Default::default(),
+        );
+        visual.simulate_mouse_move(to, MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(to, MouseButton::Left, Default::default());
+        collect(&mut visual, None);
+        assert_eq!(
+            app.read_with(&visual, |state, _| state.chat_list_width.shown(1920.)),
+            520.
+        );
+        visual.simulate_resize(size(px(640.), px(800.)));
+        let tags = collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        let main = visual.debug_bounds(MAIN).expect("main area rendered");
+        assert_eq!(f32::from(list.size.width), 240.);
+        assert_eq!(f32::from(main.left() - list.right()), ISLAND_GAP);
+        let window = rectangle(0., 0., 640., 800.);
+        let found: Vec<String> = violations(&tags, window, &[SIDEBAR, MAIN])
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        assert!(found.is_empty(), "{}", found.join("\n"));
+        // A wider window gets the chosen width back.
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        collect(&mut visual, None);
+        let list = visual.debug_bounds(SIDEBAR).expect("chat list rendered");
+        assert_eq!(f32::from(list.size.width), 520.);
+    }
+
     #[gpui_kit::test]
     fn dragging_the_side_panel_keeps_the_toolbar_as_it_is(cx: &mut TestAppContext) {
         let (handle, app) = mount(cx);
