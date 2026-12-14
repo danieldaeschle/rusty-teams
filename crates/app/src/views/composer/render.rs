@@ -896,7 +896,7 @@ impl Render for Composer {
                             .bg(theme::surface_raised())
                             .border_1()
                             .border_color(if focused {
-                                theme::accent()
+                                crate::active_appearance::highlight_color_or_accent(cx)
                             } else {
                                 transparent_black()
                             })

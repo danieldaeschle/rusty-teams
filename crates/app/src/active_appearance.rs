@@ -110,6 +110,32 @@ pub fn set_post_input_outline(outline: PostInputOutline, store: &Store, cx: &mut
     cx.refresh_windows();
 }
 
+pub fn set_auto_fold_read_posts(enabled: bool, store: &Store, cx: &mut App) {
+    let settings = AppearanceSettings {
+        auto_fold_read_posts: enabled,
+        ..current(cx)
+    };
+    store_settings(settings, store, cx);
+    cx.refresh_windows();
+}
+
+pub fn highlight_color(cx: &App) -> Option<Hsla> {
+    let outline = current(cx).post_input_outline;
+    if let Some(hex) = outline.fixed_rgb() {
+        return Some(rgb(hex).into());
+    }
+    match outline {
+        PostInputOutline::Accent => Some(theme::accent()),
+        PostInputOutline::Subtle => Some(theme::border()),
+        PostInputOutline::None => None,
+        _ => None,
+    }
+}
+
+pub fn highlight_color_or_accent(cx: &App) -> Hsla {
+    highlight_color(cx).unwrap_or_else(theme::accent)
+}
+
 /// The dock and app grid show the `.desktop` icon; it follows the chosen app icon.
 #[cfg(target_os = "linux")]
 pub fn show_app_icon_on_desktop(cx: &App) {

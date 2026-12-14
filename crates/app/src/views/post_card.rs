@@ -24,7 +24,6 @@ use super::translation_line::translation_line;
 use super::widgets::{icon, symbol};
 use crate::active_appearance;
 use crate::agents::run_chip;
-use crate::appearance::PostInputOutline;
 use crate::data::Directory;
 use crate::rows::{Delivery, MessageRow, PostRow};
 use crate::theme;
@@ -65,6 +64,8 @@ pub struct PostActions {
     pub open_thread: Option<PostAction>,
     pub open_reply: Option<PostAction>,
     pub reply_editor: Option<AnyElement>,
+    pub folded: bool,
+    pub toggle_fold: Option<PostAction>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -413,24 +414,12 @@ fn replies_link(label: String, post_index: usize, open: Option<PostAction>) -> S
         .child(label)
 }
 
-fn outline_color(outline: PostInputOutline) -> Option<Hsla> {
-    if let Some(hex) = outline.fixed_rgb() {
-        return Some(rgb(hex).into());
-    }
-    match outline {
-        PostInputOutline::Accent => Some(theme::accent()),
-        PostInputOutline::Subtle => Some(theme::border()),
-        PostInputOutline::None => None,
-        _ => None,
-    }
-}
-
 fn reply_footer(
     post_index: usize,
     open: Option<PostAction>,
     editor: Option<AnyElement>,
     directory: &Directory,
-    outline: PostInputOutline,
+    outline: Option<Hsla>,
 ) -> Option<Div> {
     let footer = v_flex()
         .w_full()
@@ -478,7 +467,7 @@ fn reply_footer(
                         .items_center()
                         .rounded(px(8.))
                         .bg(theme::surface_raised())
-                        .when_some(outline_color(outline), |button, color| {
+                        .when_some(outline, |button, color| {
                             button.border_1().border_color(color)
                         })
                         .cursor_pointer()
@@ -523,7 +512,7 @@ pub fn post_in_channel_card(
     announce: PostAction,
     cx: &App,
 ) -> AnyElement {
-    let outline = active_appearance::current(cx).post_input_outline;
+    let outline = active_appearance::highlight_color(cx);
     let own_avatar = directory.me.as_ref().map(|me| {
         div().flex_none().child(person_avatar(
             directory,
@@ -540,9 +529,7 @@ pub fn post_in_channel_card(
         .gap(px(CARD_GAP))
         .rounded(px(CARD_RADIUS))
         .bg(theme::surface_raised())
-        .when_some(outline_color(outline), |card, color| {
-            card.border_1().border_color(color)
-        })
+        .when_some(outline, |card, color| card.border_1().border_color(color))
         .cursor_pointer()
         .on_click(move |_, window, cx| open(window, cx))
         .child(
@@ -576,7 +563,8 @@ pub fn post_in_channel_card(
         .into_any_element()
 }
 
-fn new_post_badge() -> Div {
+fn new_post_badge(cx: &App) -> Div {
+    let highlight = active_appearance::highlight_color_or_accent(cx);
     div()
         .absolute()
         .top(px(CARD_PADDING + (ROOT_AVATAR - NEW_BADGE_HEIGHT) / 2.))
@@ -586,14 +574,14 @@ fn new_post_badge() -> Div {
         .flex()
         .items_center()
         .rounded_full()
-        .bg(theme::mention_background(false))
+        .bg(highlight.opacity(0.18))
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::accent_text())
+        .text_color(highlight)
         .child(NEW_LABEL)
 }
 
-fn new_post_stripe() -> Div {
+fn new_post_stripe(cx: &App) -> Div {
     div()
         .absolute()
         .top_0()
@@ -601,7 +589,104 @@ fn new_post_stripe() -> Div {
         .left_0()
         .w(px(NEW_STRIPE_WIDTH))
         .rounded_l(px(CARD_RADIUS))
-        .bg(theme::accent())
+        .bg(active_appearance::highlight_color_or_accent(cx))
+}
+
+fn post_preview_text(post: &PostRow) -> String {
+    if let Some(subject) = post
+        .root
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return subject.to_owned();
+    }
+    "(folded post)".to_owned()
+}
+
+fn render_folded_post(
+    post: &PostRow,
+    index: usize,
+    toggle_fold: Option<PostAction>,
+    directory: &Directory,
+    cx: &App,
+) -> AnyElement {
+    let total_replies = post.replies.len() + post.hidden_reply_count;
+    let reply_badge = (total_replies > 0).then(|| {
+        if total_replies == 1 {
+            "1 reply".to_owned()
+        } else {
+            format!("{total_replies} replies")
+        }
+    });
+    let avatar = person_avatar(
+        directory,
+        post.root.sender_id.as_deref(),
+        &post.root.author,
+        FOOTER_AVATAR,
+    );
+    let mut row = h_flex()
+        .id(ElementId::Name(format!("post-folded-{index}").into()))
+        .debug_selector(|| POST_CARD_TAG.into())
+        .relative()
+        .w_full()
+        .px(px(CARD_PADDING))
+        .py(px(8.))
+        .gap(px(8.))
+        .items_center()
+        .rounded(px(CARD_RADIUS))
+        .bg(theme::row_hover())
+        .hover(|el| el.bg(theme::reply_surface()))
+        .cursor_pointer()
+        .when_some(toggle_fold, |el, toggle| {
+            el.on_click(move |_, window, cx| toggle(window, cx))
+        })
+        .child(icon(IconName::ChevronRight, 14., theme::text_muted()))
+        .child(div().flex_none().child(avatar))
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text_strong())
+                .child(post.root.author.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(13.))
+                .text_color(theme::text_muted())
+                .child(post_preview_text(post)),
+        )
+        .when_some(reply_badge, |el, label| {
+            el.child(
+                div()
+                    .flex_none()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_soft())
+                    .child(label),
+            )
+        })
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
+                .child(post.root.time.clone()),
+        );
+    if post.is_new {
+        row = row.child(new_post_stripe(cx));
+    }
+    div()
+        .w_full()
+        .px(px(20.))
+        .pt(px(6.))
+        .child(row)
+        .into_any_element()
 }
 
 pub fn render_post(
@@ -617,7 +702,12 @@ pub fn render_post(
         open_thread,
         open_reply,
         reply_editor,
+        folded,
+        toggle_fold,
     } = actions;
+    if folded {
+        return render_folded_post(post, index, toggle_fold, directory, cx);
+    }
     let mut card = v_flex()
         .debug_selector(|| POST_CARD_TAG.into())
         .relative()
@@ -651,7 +741,7 @@ pub fn render_post(
             .when(closes_card, |block| block.rounded_b(px(CARD_RADIUS))),
         );
     }
-    let outline = active_appearance::current(cx).post_input_outline;
+    let outline = active_appearance::highlight_color(cx);
     card = card.children(reply_footer(
         index,
         open_reply,
@@ -659,8 +749,30 @@ pub fn render_post(
         directory,
         outline,
     ));
+    if let Some(toggle) = toggle_fold {
+        let right_inset = if post.is_new {
+            CARD_PADDING + 52.
+        } else {
+            CARD_PADDING
+        };
+        card = card.child(
+            h_flex()
+                .id(ElementId::Name(format!("post-fold-{index}").into()))
+                .absolute()
+                .top(px(CARD_PADDING + (ROOT_AVATAR - 22.) / 2.))
+                .right(px(right_inset))
+                .size(px(22.))
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|el| el.bg(theme::reply_surface()))
+                .on_click(move |_, window, cx| toggle(window, cx))
+                .child(icon(IconName::ChevronDown, 14., theme::text_muted())),
+        );
+    }
     if post.is_new {
-        card = card.child(new_post_stripe()).child(new_post_badge());
+        card = card.child(new_post_stripe(cx)).child(new_post_badge(cx));
     }
     div()
         .w_full()

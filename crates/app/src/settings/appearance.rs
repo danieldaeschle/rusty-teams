@@ -1,7 +1,9 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::rows::{Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled};
+use super::rows::{
+    Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled, toggle_row,
+};
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
@@ -141,8 +143,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             ),
         ))
         .child(control_row(
-            "Channel input outline",
-            "Border color around Post in channel and Reply in thread",
+            "Input & unread highlight",
+            "Color for message inputs, post/reply outlines, and unread highlights",
             select_with_width(
                 "settings-post-input-outline",
                 current.post_input_outline.label(),
@@ -151,6 +153,21 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 outline_choices,
             ),
         ))
+        .child({
+            let app = app.clone();
+            let auto_fold = current.auto_fold_read_posts;
+            toggle_row(
+                "settings-auto-fold-read-posts",
+                "Auto-fold read channel posts",
+                "Collapse read posts in Posts-mode channels to a single line",
+                theme::text_muted(),
+                auto_fold,
+            )
+            .on_click(move |_, _, cx| {
+                let store = app.read(cx).store.clone();
+                active_appearance::set_auto_fold_read_posts(!auto_fold, &store, cx);
+            })
+        })
         .child(choice_group(
             tr("settings.appearance.color_scheme"),
             tr("settings.appearance.color_scheme_detail"),

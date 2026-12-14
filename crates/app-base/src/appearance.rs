@@ -8,6 +8,7 @@ const APP_ICON_KEY: &str = "app_icon";
 const THEME_KEY: &str = "theme";
 const ZOOM_KEY: &str = "zoom";
 const POST_INPUT_OUTLINE_KEY: &str = "post_input_outline";
+const AUTO_FOLD_READ_POSTS_KEY: &str = "auto_fold_read_posts";
 pub const ZOOM_STEPS: [f32; 14] = [
     0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3., 4.,
 ];
@@ -183,6 +184,7 @@ pub struct AppearanceSettings {
     pub theme: ThemeChoice,
     pub zoom: f32,
     pub post_input_outline: PostInputOutline,
+    pub auto_fold_read_posts: bool,
 }
 
 impl Default for AppearanceSettings {
@@ -193,6 +195,7 @@ impl Default for AppearanceSettings {
             theme: ThemeChoice::default(),
             zoom: DEFAULT_ZOOM,
             post_input_outline: PostInputOutline::default(),
+            auto_fold_read_posts: false,
         }
     }
 }
@@ -264,12 +267,13 @@ pub fn save(store: &Store, settings: &AppearanceSettings) {
 
 fn serialize(settings: &AppearanceSettings) -> String {
     format!(
-        "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{POST_INPUT_OUTLINE_KEY}={}",
+        "{COLOR_SCHEME_KEY}={}\n{APP_ICON_KEY}={}\n{THEME_KEY}={}\n{ZOOM_KEY}={}\n{POST_INPUT_OUTLINE_KEY}={}\n{AUTO_FOLD_READ_POSTS_KEY}={}",
         settings.color_scheme.id,
         settings.app_icon.key(),
         settings.theme.key(),
         settings.zoom,
         settings.post_input_outline.key(),
+        settings.auto_fold_read_posts,
     )
 }
 
@@ -302,6 +306,11 @@ fn parse(text: &str) -> AppearanceSettings {
                     settings.post_input_outline = outline;
                 }
             }
+            Some((AUTO_FOLD_READ_POSTS_KEY, value)) => {
+                if let Ok(enabled) = value.parse::<bool>() {
+                    settings.auto_fold_read_posts = enabled;
+                }
+            }
             _ => {}
         }
     }
@@ -329,6 +338,7 @@ mod tests {
             theme: ThemeChoice::FollowOperatingSystem,
             zoom: 1.25,
             post_input_outline: PostInputOutline::Emerald,
+            auto_fold_read_posts: true,
         };
         assert_eq!(parse(&serialize(&settings)), settings);
     }
@@ -352,6 +362,7 @@ mod tests {
             theme: ThemeChoice::Light,
             zoom: 0.9,
             post_input_outline: PostInputOutline::Amber,
+            auto_fold_read_posts: true,
         };
         save(&store, &changed);
         assert_eq!(load(&store), changed);

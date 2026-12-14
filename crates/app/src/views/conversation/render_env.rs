@@ -571,12 +571,31 @@ impl RenderEnv {
                 }
             }
         }
+        let auto_fold = crate::active_appearance::current(cx).auto_fold_read_posts;
+        let default_folded = auto_fold && !post.is_new && reply_editor.is_none();
+        let folded = self
+            .view
+            .upgrade()
+            .map(|view| view.read(cx).is_post_folded(&root_key, default_folded))
+            .unwrap_or(default_folded);
+        let toggle_fold: Option<PostAction> = Some({
+            let view = self.view.clone();
+            let root_key = root_key.clone();
+            Box::new(move |_, cx| {
+                view.update(cx, |this, cx| {
+                    this.toggle_post_fold(root_key.clone(), default_folded, cx)
+                })
+                .ok();
+            })
+        });
         PostActions {
             root,
             replies,
             open_thread,
             open_reply,
             reply_editor,
+            folded,
+            toggle_fold,
         }
     }
 
