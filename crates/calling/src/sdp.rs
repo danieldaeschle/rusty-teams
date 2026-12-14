@@ -1545,9 +1545,17 @@ fn browser_rtp_from_teams(
         attributes.extend(stream_ssrc_attributes(source, 0, role));
     }
     attributes.push(Attribute::flag("rtcp-mux"));
+    let rejected = source.port == "0";
+    if rejected && source.direction().is_none() {
+        attributes.push(Attribute::flag("inactive"));
+    }
     Media {
         kind: source.kind.clone(),
-        port: BROWSER_PORT.to_owned(),
+        port: if rejected {
+            "0".to_owned()
+        } else {
+            BROWSER_PORT.to_owned()
+        },
         proto: BROWSER_PROTO.to_owned(),
         formats: source.formats.clone(),
         connection: Some(BROWSER_CONNECTION.to_owned()),
@@ -2078,6 +2086,18 @@ mod tests {
                 .media
                 .iter()
                 .all(|line| line.mid().is_some_and(|mid| !mid.is_empty())),
+            "{}",
+            remote.browser_sdp
+        );
+        assert_eq!(browser.media[1].port, "0", "{}", remote.browser_sdp);
+        assert_eq!(
+            browser.media[1].direction(),
+            Some("inactive"),
+            "{}",
+            remote.browser_sdp
+        );
+        assert!(
+            remote.browser_sdp.contains("a=group:BUNDLE 0\r\n"),
             "{}",
             remote.browser_sdp
         );
