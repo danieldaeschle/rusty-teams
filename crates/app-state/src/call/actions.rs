@@ -820,6 +820,11 @@ impl AppState {
         self.transcript_panel = None;
         if back_to_held {
             self.call = self.held_call.take();
+            // Frames that came while the call was held were never drained, and
+            // the hub sends no `VideoReady` again until they are.
+            if let Some(call) = self.call.as_mut() {
+                call.pictures.apply(&call.video, cx);
+            }
         }
         self.stop_system_mic();
         match (next_move, end_screen) {

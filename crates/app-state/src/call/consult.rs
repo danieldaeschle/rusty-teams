@@ -423,6 +423,24 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn video_that_came_while_held_shows_once_the_call_is_back(cx: &mut TestAppContext) {
+        let (app, _held_control, _consult_control) = consulting(cx);
+        let key = calling::VideoKey::Person("8:orgid:chris".into());
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let hub = state.held_call.as_ref().unwrap().video.clone();
+                hub.publish(key.clone(), calling::VideoPicture::solid(4, 4, 10, 20, 30));
+                state.apply_call_update(HELD_ID, CallUpdate::VideoReady, cx);
+                state.resume_held_call(cx);
+                state.apply_call_update(CONSULT_ID, ended(), cx);
+                let call = state.call.as_ref().expect("held call is back");
+                assert_eq!(call.id, HELD_ID);
+                assert!(call.pictures.live(&key, Instant::now()).is_some());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn held_call_updates_never_reach_the_visible_consult_call(cx: &mut TestAppContext) {
         let (app, _held_control, _consult_control) = consulting(cx);
         cx.update(|cx| {
