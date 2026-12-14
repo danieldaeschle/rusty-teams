@@ -10,15 +10,15 @@ use store::Sidebar;
 use teams_core::{ForcedAvailability, ForcedKind};
 
 use super::badge::{Badge, badge_for};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::desktop_payload::{self, DesktopKey, DesktopPayload, MessageLabels, action};
 #[cfg(target_os = "linux")]
-use super::desktop_payload::{
-    self, DesktopKey, DesktopPayload, MeetingLabels, MessageLabels, RingLabels, action,
-};
+use super::desktop_payload::{MeetingLabels, RingLabels};
 use super::incoming::IncomingTracker;
 use super::layout::{self, MEETING_HEIGHT, Slot, ring_height};
 use super::meeting_view::MeetingToastView;
 use super::platform::{self, NativeHandle, Tray, TrayCommand, TrayPresence, WorkArea};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::platform::{
     BusNotification, DesktopNotifications, NotificationEvent, NotificationImage,
 };
@@ -158,19 +158,19 @@ pub struct NotificationCenter {
     tray: Option<Tray>,
     #[cfg(target_os = "linux")]
     launcher_badge: Option<platform::LauncherBadge>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     desktop: Option<DesktopNotifications>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     desktop_close: Vec<String>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     desktop_published: HashSet<String>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     desktop_history: super::desktop_history::DesktopHistory,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     desktop_targets: super::desktop_targets::DesktopTargets,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     desktop_withdraw: Vec<String>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     desktop_avatar_cache: HashMap<String, (u64, NotificationImage)>,
     last_tray_presence: Option<TrayPresence>,
     app_icon: AppIcon,
@@ -180,6 +180,8 @@ pub struct NotificationCenter {
     _activity_observation: Subscription,
     _appearance_observation: Subscription,
     _locale_observation: Subscription,
+    #[cfg(target_os = "macos")]
+    _activation_observation: Subscription,
     _agent_subscription: Option<Subscription>,
     started_at: DateTime<Utc>,
     known_proposals: HashSet<String>,
@@ -217,6 +219,14 @@ impl NotificationCenter {
             this.last_tray_presence = None;
             this.relocalize_tray();
             this.sync_tray(cx);
+        });
+        #[cfg(target_os = "macos")]
+        let activation_observation = cx.observe_window_activation(window, |this, window, _cx| {
+            if window.is_window_active()
+                && let Some(desktop) = &this.desktop
+            {
+                desktop.refresh_authorization();
+            }
         });
         let loaded = crate::loaded_orgs::handle(cx)
             .map(|orgs| orgs.read(cx).states())
@@ -273,23 +283,26 @@ impl NotificationCenter {
                     cx,
                 ))
             }),
-            #[cfg(target_os = "linux")]
-            desktop: if app.read(cx).mode.demo {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            desktop: if app.read(cx).mode.demo
+                && !std::env::var_os("TEAMS_DEMO_DESKTOP_NOTIFICATIONS")
+                    .is_some_and(|value| !value.is_empty())
+            {
                 None
             } else {
                 DesktopNotifications::start(waker.clone())
             },
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             desktop_close: Vec::new(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             desktop_published: HashSet::new(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             desktop_history: Default::default(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             desktop_targets: Default::default(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             desktop_withdraw: Vec::new(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             desktop_avatar_cache: HashMap::new(),
             last_tray_presence,
             app_icon,
@@ -303,6 +316,8 @@ impl NotificationCenter {
             _activity_observation: activity_observation,
             _appearance_observation: appearance_observation,
             _locale_observation: locale_observation,
+            #[cfg(target_os = "macos")]
+            _activation_observation: activation_observation,
             _agent_subscription: agent_subscription,
             waker,
         };
@@ -435,6 +450,10 @@ impl NotificationCenter {
         self.main_window = window.window_handle();
         self.main_native = platform::native_handle(window);
         platform::set_window_icon(window, self.app_icon.png());
+        #[cfg(target_os = "macos")]
+        if let Some(desktop) = &self.desktop {
+            desktop.refresh_authorization();
+        }
     }
 
     pub fn start_in_background(&self, window: &mut Window, cx: &mut App) {
@@ -1070,9 +1089,20 @@ impl NotificationCenter {
         self.sync_windows(cx);
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn desktop_active(&self) -> bool {
+        self.desktop
+            .as_ref()
+            .is_some_and(|desktop| !desktop.failed())
+    }
+
     fn sync_windows(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "linux")]
-        if self.desktop.is_some() {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.desktop_active() {
+            let stale: Vec<u64> = self.windows.keys().copied().collect();
+            for id in stale {
+                self.close_window(id, cx);
+            }
             // Cards first: a card still opening holds back its banner.
             self.sync_ring_cards(cx);
             self.sync_desktop(cx);
@@ -1392,7 +1422,7 @@ impl NotificationCenter {
     }
 
     fn drop_toast(&mut self, id: u64, cx: &mut Context<Self>) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.queue_desktop_close(DesktopKey::Message(id));
         let fast = self.animated(FAST_FADE);
         self.stack.dismiss(id, Instant::now(), fast);
@@ -1460,21 +1490,26 @@ impl NotificationCenter {
                 .update(cx, |state, cx| state.tick_meeting_reminders(show, cx));
         }
         let needs_sync = self.needs_sync(cx);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self
             .desktop
             .as_ref()
             .is_some_and(DesktopNotifications::failed)
         {
-            self.desktop = None;
+            // Keep the macOS handle alive so re-enabling notifications in System Settings
+            // resumes native banners on the next window activation without restarting.
+            #[cfg(target_os = "linux")]
+            {
+                self.desktop = None;
+            }
             self.desktop_published.clear();
             self.desktop_withdraw.clear();
             self.desktop_history = Default::default();
             self.desktop_targets = Default::default();
         }
         // Poll desktop actions before sync so dismiss/reply land in the same tick.
-        #[cfg(target_os = "linux")]
-        if self.desktop.is_some() {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.desktop_active() {
             self.poll_desktop(cx);
         }
         if needs_sync {
@@ -1516,14 +1551,14 @@ impl NotificationCenter {
 
     /// `desktop_published` mirrors the toasts, rings and reminders above: the sync after
     /// the last one goes closes their desktop notifications and empties it.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn desktop_pending(&self) -> bool {
         !self.desktop_close.is_empty()
             || !self.desktop_withdraw.is_empty()
             || !self.desktop_published.is_empty()
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn desktop_pending(&self) -> bool {
         false
     }
@@ -1581,7 +1616,7 @@ impl NotificationCenter {
 
     /// Only a withdrawal wakes the loop: a wake during a tick would start the next one at
     /// once.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn withdraw_desktop(&mut self, withdraw: Vec<String>) {
         if !withdraw.is_empty() {
             self.desktop_withdraw.extend(withdraw);
@@ -1589,13 +1624,13 @@ impl NotificationCenter {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn queue_desktop_close(&mut self, key: DesktopKey) {
         self.desktop_close.push(key.replace_token());
         self.waker.wake();
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn message_labels() -> MessageLabels {
         MessageLabels {
             mark_read: crate::i18n::tr("notify.mark_read"),
@@ -1621,7 +1656,7 @@ impl NotificationCenter {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn to_bus(
         payload: DesktopPayload,
         image: Option<NotificationImage>,
@@ -1645,7 +1680,7 @@ impl NotificationCenter {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn avatar_notification_image(
         &mut self,
         state: &AppState,
@@ -1683,20 +1718,27 @@ impl NotificationCenter {
         Some(image)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn sync_desktop(&mut self, cx: &mut Context<Self>) {
         if self.desktop.is_none() {
             return;
         }
         let preview_on = shows_preview(&self.settings);
         let message_labels = Self::message_labels();
-        let ring_labels = Self::ring_labels();
-        let meeting_labels = Self::meeting_labels();
         let mut visible = Vec::new();
         let mut visible_logical = HashSet::new();
         let mut used_avatars = HashSet::new();
-        let message_toasts: Vec<_> = self.stack.visible().to_vec();
+        let message_toasts: Vec<_> = self
+            .stack
+            .visible()
+            .iter()
+            .filter(|toast| !toast.dismissed)
+            .cloned()
+            .collect();
+        #[cfg(target_os = "linux")]
         let (ring_payloads, meeting_payloads) = {
+            let ring_labels = Self::ring_labels();
+            let meeting_labels = Self::meeting_labels();
             let state = self.home.read(cx);
             let rings: Vec<_> = state
                 .rings
@@ -1778,6 +1820,9 @@ impl NotificationCenter {
             visible_logical.insert(payload.key.replace_token());
             visible.push(Self::to_bus(payload, image, Some(toast.count)));
         }
+        // On macOS, calls and meetings stay on the app's own floating cards
+        // (sync_ring_cards) to avoid duplicate native and application-drawn alerts.
+        #[cfg(target_os = "linux")]
         for (payload, caller_id) in ring_payloads {
             if let Some(user_id) = caller_id.as_deref() {
                 used_avatars.insert(user_id.to_owned());
@@ -1786,6 +1831,7 @@ impl NotificationCenter {
             visible_logical.insert(payload.key.replace_token());
             visible.push(Self::to_bus(payload, image, None));
         }
+        #[cfg(target_os = "linux")]
         for payload in meeting_payloads {
             visible_logical.insert(payload.key.replace_token());
             visible.push(Self::to_bus(payload, None, None));
@@ -1810,7 +1856,7 @@ impl NotificationCenter {
         self.desktop_published = visible_logical;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn poll_desktop(&mut self, cx: &mut Context<Self>) {
         let Some(desktop) = &self.desktop else {
             return;
@@ -1846,7 +1892,7 @@ impl NotificationCenter {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn handle_desktop_action(
         &mut self,
         logical_key: &str,
@@ -2061,8 +2107,8 @@ impl NotificationCenter {
             .collect();
         self.unread_mentions
             .retain(|conversation_id| still_unread.contains(conversation_id.as_str()));
-        #[cfg(target_os = "linux")]
-        if self.desktop.is_some() {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if self.desktop_active() {
             let showing: HashSet<&str> = self
                 .stack
                 .visible()
@@ -2300,7 +2346,7 @@ impl NotificationCenter {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn handle_expired_action(&mut self, id: u64, action_id: &str, cx: &mut Context<Self>) {
         let Some(target) = self.desktop_targets.get(id).cloned() else {
             return;
@@ -2316,7 +2362,7 @@ impl NotificationCenter {
         self.open_target(target, cx);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn open_target(
         &mut self,
         target: super::desktop_targets::DesktopTarget,
@@ -2334,12 +2380,12 @@ impl NotificationCenter {
         self.open_conversation(&target.conversation_id, target.message_id, cx);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn target_state(&self, target: &super::desktop_targets::DesktopTarget) -> Entity<AppState> {
         target.source.clone().unwrap_or_else(|| self.app.clone())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn reply_to_target(&mut self, id: u64, text: String, cx: &mut Context<Self>) {
         let Some(target) = self.desktop_targets.get(id).cloned() else {
             return;
@@ -2402,6 +2448,7 @@ impl NotificationCenter {
             sound: self.settings.sounds.notification_sound,
             urgent_sound: false,
         };
+        self.stack.remove_conversation("test-notification");
         self.throttle = SoundThrottle::default();
         let app = self.app.clone();
         self.present(&app, &incoming, decision, cx);
@@ -2572,10 +2619,10 @@ fn wrapped_lines(text: &str, width: f32, cx: &App) -> usize {
         .sum()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const CLOSED_BY_USER: u32 = 2;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn parse_logical_key(key: &str) -> Option<DesktopKey> {
     let (kind, id) = key.split_once(':')?;
     let id = id.parse().ok()?;
@@ -2876,7 +2923,7 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn ring_card_close_token_matches_the_published_ring() {
         use super::DesktopKey;
