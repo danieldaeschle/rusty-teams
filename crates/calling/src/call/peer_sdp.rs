@@ -100,6 +100,22 @@ pub(super) enum Change {
     Share(bool),
 }
 
+impl Change {
+    pub(super) fn hold() -> Self {
+        Self::Hold {
+            sending_camera_mid: None,
+        }
+    }
+
+    pub(super) fn remember_hold_camera(&mut self, peer: &PeerConnection, camera_mid: &str) {
+        if let Self::Hold { sending_camera_mid } = self {
+            let sends =
+                RemoteSends::of(peer, camera_mid, None, sending_camera_mid.as_deref()).camera;
+            *sending_camera_mid = sends.then(|| camera_mid.to_owned());
+        }
+    }
+}
+
 pub(super) struct SamePeerOffer {
     pub(super) browser_offer: String,
     pub(super) signaled: SignaledOffer,
@@ -114,11 +130,7 @@ impl SamePeerOffer {
         camera_mid: &str,
     ) -> GlareResend {
         rollback_offer(peer).await;
-        if let Change::Hold { sending_camera_mid } = &mut self.change {
-            let sends =
-                RemoteSends::of(peer, camera_mid, None, sending_camera_mid.as_deref()).camera;
-            *sending_camera_mid = sends.then(|| camera_mid.to_owned());
-        }
+        self.change.remember_hold_camera(peer, camera_mid);
         GlareResend {
             change: self.change,
             reply_tags: self.reply_tags,
@@ -1521,21 +1533,21 @@ mod re_offer_tests {
     }
 
     impl IncomingDirectCall {
-        async fn collide_hold(&mut self, remote: &str, collision: &str) -> Change {
-            self.receive(&camera_offer(remote)).await;
+        async fn collide_hold(&mut self, change: Change, collision: &str) -> Change {
             let (browser_offer, signaled) = self.hold_offer(true, false).await;
             let pending = SamePeerOffer {
                 browser_offer,
                 signaled,
-                change: Change::Hold {
-                    sending_camera_mid: None,
-                },
+                change,
                 reply_tags: Vec::new(),
             };
-            let resend = pending
+            let mut resend = pending
                 .rollback_for_glare(&self.peer, &self.camera_mid)
                 .await;
             self.receive(&camera_offer(collision)).await;
+            resend
+                .change
+                .remember_hold_camera(&self.peer, &self.camera_mid);
             resend.change
         }
 
@@ -1566,7 +1578,8 @@ mod re_offer_tests {
             ("sendrecv", "recvonly", INACTIVE),
         ] {
             let mut call = IncomingDirectCall::answered().await;
-            let change = call.collide_hold(remote, collision).await;
+            call.receive(&camera_offer(remote)).await;
+            let change = call.collide_hold(Change::hold(), collision).await;
             call.accept_hold(change, false).await;
             let (_, resumed) = call.hold_offer(false, false).await;
             assert_eq!(
@@ -1579,22 +1592,63 @@ mod re_offer_tests {
     }
 
     #[tokio::test]
+    async fn hold_glare_tracks_camera_changes_before_and_during_retry() {
+        for (remote, first, expected) in [
+            ("sendrecv", "recvonly", INACTIVE),
+            ("recvonly", "sendrecv", "recvonly"),
+            ("sendrecv", INACTIVE, "recvonly"),
+        ] {
+            for retry in [false, true] {
+                let mut call = IncomingDirectCall::answered().await;
+                call.receive(&camera_offer(remote)).await;
+                let mut change = call.collide_hold(Change::hold(), first).await;
+                if retry {
+                    change = call.collide_hold(change, INACTIVE).await;
+                } else {
+                    call.receive(&camera_offer(INACTIVE)).await;
+                    change.remember_hold_camera(&call.peer, &call.camera_mid);
+                }
+                call.accept_hold(change, false).await;
+                let (browser, resumed) = call.hold_offer(false, false).await;
+                assert_eq!(
+                    directions_labelled(&resumed.sdp, "main-video"),
+                    [expected],
+                    "{remote}, first {first}, retry {retry}"
+                );
+                let declined = resumed
+                    .sdp
+                    .replace("a=setup:actpass", "a=setup:passive")
+                    .replace("a=recvonly", "a=inactive");
+                apply_hold_answer(
+                    &call.peer,
+                    &declined,
+                    &resumed,
+                    &browser,
+                    &Change::Resume,
+                    Some(&call.camera_mid),
+                    &mut call.held_camera_mid,
+                )
+                .await
+                .unwrap();
+                let (_, next) = call.hold_offer(false, false).await;
+                assert_eq!(directions_labelled(&next.sdp, "main-video"), [INACTIVE]);
+                call.peer.close();
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn rejected_hold_after_glare_does_not_restore_video_on_the_next_hold() {
         let mut call = IncomingDirectCall::answered().await;
-        let change = call.collide_hold("sendrecv", INACTIVE).await;
+        call.receive(&camera_offer("sendrecv")).await;
+        let change = call.collide_hold(Change::hold(), INACTIVE).await;
         call.hold_offer(true, false).await;
         rollback_offer(&call.peer).await;
         undo_change(change, &mut call.local_video, &call.control);
         let (_, next) = call.hold_offer(false, false).await;
         assert_eq!(directions_labelled(&next.sdp, "main-video"), [INACTIVE]);
         rollback_offer(&call.peer).await;
-        call.accept_hold(
-            Change::Hold {
-                sending_camera_mid: None,
-            },
-            false,
-        )
-        .await;
+        call.accept_hold(Change::hold(), false).await;
         let (_, resumed) = call.hold_offer(false, false).await;
         assert_eq!(directions_labelled(&resumed.sdp, "main-video"), [INACTIVE]);
         call.peer.close();
@@ -1616,13 +1670,7 @@ mod re_offer_tests {
         {
             let mut call = IncomingDirectCall::answered().await;
             call.receive(&camera_offer(remote)).await;
-            call.accept_hold(
-                Change::Hold {
-                    sending_camera_mid: None,
-                },
-                camera_before,
-            )
-            .await;
+            call.accept_hold(Change::hold(), camera_before).await;
             if re_offer {
                 call.receive_with_hold(&camera_offer(INACTIVE), true).await;
             }
@@ -1665,13 +1713,7 @@ mod re_offer_tests {
             let (_, next) = call.hold_offer(false, false).await;
             assert_eq!(directions_labelled(&next.sdp, "main-video"), [INACTIVE]);
             rollback_offer(&call.peer).await;
-            call.accept_hold(
-                Change::Hold {
-                    sending_camera_mid: None,
-                },
-                false,
-            )
-            .await;
+            call.accept_hold(Change::hold(), false).await;
             let (_, next) = call.hold_offer(false, false).await;
             assert_eq!(
                 directions_labelled(&next.sdp, "main-video"),

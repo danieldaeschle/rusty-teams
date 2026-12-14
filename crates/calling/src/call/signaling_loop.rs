@@ -920,6 +920,12 @@ pub(super) async fn on_callback(
                                             .record("video lines not attached", error.to_string());
                                     }
                                 }
+                                if let Some(resend) = &mut s.glare_resend {
+                                    resend.change.remember_hold_camera(
+                                        &s.current.peer,
+                                        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+                                    );
+                                }
                                 if answered.receiving_share_mid != s.remote_direct_share {
                                     if let Some(mid) = &s.remote_direct_share {
                                         s.video.router().set(mid, None);
