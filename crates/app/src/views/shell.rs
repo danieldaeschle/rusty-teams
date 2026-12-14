@@ -141,7 +141,10 @@ fn open_link(url: &str, cx: &mut App) {
             return;
         }
         let text = opening_link_text(url);
+        let browser = crate::external_browser::load(&app.read(cx).store);
         app.update(cx, |state, cx| state.raise_notice(text, None, cx));
+        crate::external_browser::open_url_for_browser(cx, &browser, url);
+        return;
     }
     app_base::open_link::open_url(cx, url);
 }
@@ -321,6 +324,16 @@ impl AppShell {
     pub(crate) fn set_update_status(&mut self, update: UpdateStatus, cx: &mut Context<Self>) {
         self.update = update;
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_dial_people(
+        &mut self,
+        people: Vec<super::new_chat::Pick>,
+        cx: &mut Context<Self>,
+    ) {
+        self.calls_page
+            .update(cx, |page, cx| page.set_dial_people(people, cx));
     }
 
     fn focus_opened_quick_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
