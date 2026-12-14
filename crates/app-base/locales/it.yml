@@ -101,7 +101,6 @@ settings:
     language: LINGUA
     regional_format: FORMATO INTERNAZIONALE
     theme: TEMA
-    app_icon: ICONA DELL'APP
     appearance_and_sound: ASPETTO E SUONI
     sound: SUONI
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Chiaro
     theme_dark: Scuro
     theme_high_contrast: Contrasto elevato
-    app_icon: Icona dell'app
-    app_icon_detail_windows: "Mostrata nella barra del titolo, nella barra delle applicazioni e nell'area di notifica. I collegamenti aggiunti mantengono l'icona del file .exe"
-    app_icon_detail: "Mostrata nella barra del titolo, nella barra delle applicazioni e nell'area di notifica"
     language:
       title: Lingua
       detail: Lingua di Rusty Teams e dei controlli

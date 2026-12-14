@@ -5,10 +5,9 @@ use super::rows::{Choice, ROW_INSET, caption, control_row, radio, select_with_wi
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
-use crate::appearance::{AppIcon, ThemeChoice};
+use crate::appearance::ThemeChoice;
 use crate::i18n::tr;
 use crate::theme::{self, Palette};
-use crate::views::title_bar::app_icon_image;
 use app_base::ui_locale::LocalePreference;
 
 const TILE_WIDTH: f32 = 168.;
@@ -17,7 +16,6 @@ const TILE_GAP: f32 = 12.;
 const TILE_RADIUS: f32 = 12.;
 const PREVIEW_HEIGHT: f32 = 96.;
 const PREVIEW_RADIUS: f32 = TILE_RADIUS - TILE_PADDING;
-const PREVIEW_ICON_SIZE: f32 = 48.;
 const THEME_SELECT_WIDTH: f32 = 240.;
 const LANGUAGE_SELECT_WIDTH: f32 = 240.;
 
@@ -25,16 +23,6 @@ fn language_label(pref: LocalePreference) -> String {
     match pref {
         LocalePreference::Auto => tr("settings.appearance.language.follow_system"),
         LocalePreference::Fixed(code) => app_base::ui_locale::native_name(code),
-    }
-}
-fn app_icon_detail() -> String {
-    #[cfg(windows)]
-    {
-        tr("settings.appearance.app_icon_detail_windows")
-    }
-    #[cfg(not(windows))]
-    {
-        tr("settings.appearance.app_icon_detail")
     }
 }
 
@@ -69,23 +57,6 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .on_click(move |_, _, cx| {
             let store = app.read(cx).store.clone();
             active_appearance::set_color_scheme(scheme, &store, cx);
-        })
-    });
-    let icon_tiles = AppIcon::ALL.into_iter().map(|icon| {
-        let app = app.clone();
-        tile(
-            SharedString::from(format!("settings-app-icon-{}", icon.key())),
-            icon.label(),
-            icon == current.app_icon,
-            icon_preview(icon),
-        )
-        .on_click(move |_, _, cx| {
-            let store = app.read(cx).store.clone();
-            active_appearance::set_app_icon(icon, &store, cx);
-            #[cfg(target_os = "linux")]
-            if !app.read(cx).mode.demo {
-                active_appearance::show_app_icon_on_desktop(cx);
-            }
         })
     });
     let theme_choices = ThemeChoice::ALL
@@ -130,12 +101,6 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             tr("settings.appearance.color_scheme"),
             tr("settings.appearance.color_scheme_detail"),
             scheme_tiles,
-        ))
-        .child(caption(tr("settings.caption.app_icon")))
-        .child(choice_group(
-            tr("settings.appearance.app_icon"),
-            app_icon_detail(),
-            icon_tiles,
         ))
 }
 
@@ -242,12 +207,4 @@ fn scheme_preview(palette: &Palette) -> Div {
                     ),
             ),
     )
-}
-
-fn icon_preview(icon: AppIcon) -> Div {
-    preview_frame(theme::background())
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(img(app_icon_image(icon)).size(px(PREVIEW_ICON_SIZE)))
 }

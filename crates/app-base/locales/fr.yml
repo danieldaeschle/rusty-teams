@@ -92,7 +92,6 @@ settings:
     language: LANGUE
     regional_format: FORMAT RÉGIONAL
     theme: THÈME
-    app_icon: "ICÔNE DE L'APPLICATION"
     appearance_and_sound: APPARENCE ET SON
     sound: SON
   calendar:
@@ -239,9 +238,6 @@ settings:
     theme_light: Clair
     theme_dark: Sombre
     theme_high_contrast: Contraste élevé
-    app_icon: "Icône de l'application"
-    app_icon_detail_windows: "Affichée dans la barre de titre, la barre des tâches et la zone de notification. Les raccourcis épinglés gardent l'icône du .exe"
-    app_icon_detail: Affichée dans la barre de titre, la barre des tâches et la zone de notification
     language:
       title: Langue
       detail: Langue de Rusty Teams et des commandes

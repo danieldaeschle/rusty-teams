@@ -101,7 +101,6 @@ settings:
     language: SPRACHE
     regional_format: REGIONALES FORMAT
     theme: DESIGN
-    app_icon: APP-SYMBOL
     appearance_and_sound: DARSTELLUNG UND TON
     sound: TON
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Hell
     theme_dark: Dunkel
     theme_high_contrast: Hoher Kontrast
-    app_icon: App-Symbol
-    app_icon_detail_windows: "In Titelleiste, Taskleiste und Infobereich. Angeheftete Verknüpfungen behalten das Symbol der .exe"
-    app_icon_detail: "In Titelleiste, Taskleiste und Infobereich"
     language:
       title: Sprache
       detail: Sprache für Rusty Teams und Steuerelemente
