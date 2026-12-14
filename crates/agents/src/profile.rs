@@ -99,6 +99,14 @@ impl AgentProfile {
         self.open_session_command = replacement.to_string();
     }
 
+    /// The presets open sessions in Windows Terminal, which only Windows has.
+    pub fn without_windows_terminal(mut self) -> Self {
+        if !cfg!(windows) {
+            self.open_session_command.clear();
+        }
+        self
+    }
+
     pub fn claude_wsl() -> Self {
         Self {
             id: "claude".to_string(),

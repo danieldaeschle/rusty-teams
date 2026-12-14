@@ -172,8 +172,25 @@ pub fn open_settings(cx: &mut App) {
     }
 }
 
-pub fn has_session(session_id: &str, cx: &App) -> bool {
-    runs_handle(cx).is_some_and(|runs| runs.read(cx).by_session(session_id).is_some())
+/// Ids of the agents with an open session command. Codex, Cursor and Antigravity have none.
+pub fn session_openers(cx: &App) -> Vec<String> {
+    let Some(handle) = cx.try_global::<AppHandle>() else {
+        return Vec::new();
+    };
+    store::load_settings(&handle.0.read(cx).store)
+        .agents
+        .into_iter()
+        .filter(|profile| !profile.open_session_command.trim().is_empty())
+        .map(|profile| profile.id)
+        .collect()
+}
+
+/// True when "Open session" can do something: the run is known and its agent still
+/// exists with an open session command.
+pub fn can_open_session(session_id: &str, cx: &App) -> bool {
+    runs_handle(cx)
+        .and_then(|runs| runs.read(cx).by_session(session_id).cloned())
+        .is_some_and(|run| session_openers(cx).contains(&run.agent_id))
 }
 
 pub fn open_session(session_id: &str, cx: &mut App) {

@@ -1483,8 +1483,14 @@ impl ConversationView {
             return (false, HashSet::new());
         };
         let mut snapshot: HashMap<String, AgentRun> = HashMap::new();
+        let openers = crate::agents::session_openers(cx);
         for run in runs.read(cx).for_conversation(&conversation_id) {
-            snapshot.insert(run.message_id.clone(), run.clone());
+            let mut run = run.clone();
+            // The chip shows "Open session" only for a session id; hide it when the agent cannot open one.
+            if !openers.contains(&run.agent_id) {
+                run.session_id.clear();
+            }
+            snapshot.insert(run.message_id.clone(), run);
         }
         let layouts: HashMap<String, (usize, bool)> = snapshot
             .iter()

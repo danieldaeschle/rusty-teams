@@ -37,11 +37,26 @@ pub struct AgentSettings {
 
 impl Default for AgentSettings {
     fn default() -> Self {
+        // WSL exists only on Windows; elsewhere the agents run on this computer.
+        let (agents, claude) = if cfg!(windows) {
+            (
+                vec![AgentProfile::claude_wsl(), AgentProfile::copilot_wsl()],
+                AgentProfile::claude_wsl().id,
+            )
+        } else {
+            (
+                vec![
+                    AgentProfile::claude_host().without_windows_terminal(),
+                    AgentProfile::copilot_host().without_windows_terminal(),
+                ],
+                AgentProfile::claude_host().id,
+            )
+        };
         Self {
-            agents: vec![AgentProfile::claude_wsl(), AgentProfile::copilot_wsl()],
+            agents,
             actions: vec![
-                AgentAction::answer_this("claude"),
-                AgentAction::build_this("claude"),
+                AgentAction::answer_this(&claude),
+                AgentAction::build_this(&claude),
             ],
             resume_interrupted_runs: true,
             recent_working_dirs: HashMap::new(),
@@ -160,6 +175,26 @@ mod tests {
     }
 
     #[test]
+    fn default_agents_run_where_the_app_runs() {
+        let settings = AgentSettings::default();
+        for agent in &settings.agents {
+            assert_eq!(
+                matches!(agent.environment, crate::profile::Environment::Wsl { .. }),
+                cfg!(windows),
+                "{}",
+                agent.id
+            );
+            if !cfg!(windows) {
+                assert!(
+                    !agent.open_session_command.contains("wt.exe"),
+                    "{}",
+                    agent.id
+                );
+            }
+        }
+    }
+
+    #[test]
     fn from_json_migrates_legacy_wsl_open_session_commands_only() {
         let legacy = AgentSettings::from_json(&format!(
             r#"{{"agents":[{{"id":"claude","open_session_command":"{}"}},{{"id":"copilot","open_session_command":"{}"}},{{"id":"mine","open_session_command":"wt.exe wsl.exe -e claude --resume {{session_id}}"}}]}}"#,
@@ -253,10 +288,10 @@ mod tests {
             agent_id: "ghost".to_string(),
         }));
         assert!(problems.contains(&SettingsProblem::EmptyCommand {
-            agent_id: "copilot".to_string(),
+            agent_id: settings.agents[1].id.clone(),
         }));
         assert!(problems.contains(&SettingsProblem::UnknownPlaceholder {
-            item_id: "claude".to_string(),
+            item_id: settings.agents[0].id.clone(),
             placeholder: "bogus".to_string(),
         }));
         assert!(problems.contains(&SettingsProblem::UnknownPlaceholder {

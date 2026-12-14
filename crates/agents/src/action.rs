@@ -73,15 +73,18 @@ impl AgentAction {
     }
 
     /// The extra args to run with `profile`. The defaults are Claude Code flags; for
-    /// Copilot CLI an untouched default becomes its Copilot equivalent. Args the
+    /// Copilot CLI an untouched default becomes its Copilot equivalent, and other
+    /// CLIs (Codex, Cursor, Antigravity) get none, as they reject them. Args the
     /// user changed are passed as they are.
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
-        if profile.output != OutputFormat::CopilotJsonl {
-            return &self.extra_args;
-        }
+        let (answer, build) = match profile.output {
+            OutputFormat::ClaudeStreamJson => return &self.extra_args,
+            OutputFormat::CopilotJsonl => (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS),
+            OutputFormat::Text => ("", ""),
+        };
         match self.extra_args.as_str() {
-            ANSWER_ARGS => COPILOT_ANSWER_ARGS,
-            BUILD_ARGS => COPILOT_BUILD_ARGS,
+            ANSWER_ARGS => answer,
+            BUILD_ARGS => build,
             other => other,
         }
     }
@@ -181,6 +184,23 @@ mod tests {
             ..AgentAction::build_this("copilot")
         };
         assert_eq!(edited.extra_args_for(&copilot), "--allow-all-tools");
+    }
+
+    #[test]
+    fn text_clis_get_no_claude_flags_for_the_default_actions() {
+        for profile in [
+            AgentProfile::codex_host(),
+            AgentProfile::cursor_host(),
+            AgentProfile::agy_host(),
+        ] {
+            assert_eq!(AgentAction::answer_this("x").extra_args_for(&profile), "");
+            assert_eq!(AgentAction::build_this("x").extra_args_for(&profile), "");
+            let edited = AgentAction {
+                extra_args: "--model o3".to_string(),
+                ..AgentAction::answer_this("x")
+            };
+            assert_eq!(edited.extra_args_for(&profile), "--model o3");
+        }
     }
 
     #[test]

@@ -696,7 +696,12 @@ impl NotificationCenter {
         let toast = AgentToast {
             kind: AgentToastKind::Run {
                 run_id: run.id,
-                session_id: run.session_id.clone(),
+                // Empty when the agent cannot open a session, so the toast offers no "Open session".
+                session_id: if crate::agents::can_open_session(&run.session_id, cx) {
+                    run.session_id.clone()
+                } else {
+                    String::new()
+                },
                 failed,
             },
             header: format!(
