@@ -95,7 +95,7 @@ struct Inner {
     bidi: Option<Bidi>,
     /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
-    /// Whether the browser on the port runs this profile, kept while the port keeps answering.
+    /// A rejected owner is kept while the port answers; positive ownership is always rechecked.
     owner: std::sync::Mutex<Option<bool>>,
     /// Counts the app's launches of the browser, so watchers reconnect at once.
     launches: tokio::sync::watch::Sender<u64>,
@@ -959,7 +959,10 @@ impl Browser {
         let timeouts = &self.inner.timeouts;
         let deadline = tokio::time::Instant::now() + timeouts.start;
         while tokio::time::Instant::now() < deadline {
-            if self.is_running().await && !self.port_taken().await {
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(self.inner.config.port));
+            }
+            if self.is_running().await {
                 return Ok(());
             }
             tokio::time::sleep(timeouts.poll).await;
@@ -1053,8 +1056,7 @@ impl Browser {
     }
 
     /// True when another program answers on the port: it is never driven, adopted, closed or
-    /// killed. The answer is kept until the port stops answering or the app starts or stops its
-    /// browser.
+    /// killed. Only rejections are cached; every positive ownership check is fresh.
     pub async fn port_taken(&self) -> bool {
         let port = self.inner.config.port;
         if !crate::launch::listening(port) {
@@ -1062,33 +1064,23 @@ impl Browser {
             return false;
         }
         if let Ok(owner) = self.inner.owner.lock()
-            && let Some(own) = *owner
+            && *owner == Some(false)
         {
-            return !own;
+            return true;
         }
         let launcher = self.inner.launcher.clone();
         let own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
             .await
             .ok()
             .flatten();
-        if own.is_some()
+        if own == Some(false)
             && let Ok(mut owner) = self.inner.owner.lock()
         {
             *owner = own;
         }
         match own {
             Some(own) => !own,
-            // Windows/WSL and Firefox retain their legacy compatibility path until
-            // ownership can be verified without breaking sign-in.
-            None if self.inner.config.engine == Engine::Firefox
-                || matches!(
-                    self.inner.config.platform,
-                    crate::config::Platform::Windows | crate::config::Platform::Wsl
-                ) =>
-            {
-                false
-            }
-            None => true,
+            None => !self.inner.launcher.allows_unknown_owner(),
         }
     }
 
