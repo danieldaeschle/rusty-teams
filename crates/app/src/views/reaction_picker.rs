@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -13,7 +14,7 @@ use gpui_kit::*;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 
-use super::customize_reactions::{CUSTOMIZE_TOOLTIP, open_customize_reactions};
+use super::customize_reactions::open_customize_reactions;
 use super::skin_tone_choices::{tone_badge, tone_choices};
 use super::widgets::icon;
 use crate::app_state::AppState;
@@ -240,7 +241,9 @@ impl ReactionPicker {
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::popup_hover()))
                 .child(icon(IconName::Settings, 16., theme::text_soft()))
-                .tooltip(|window, cx| Tooltip::new(CUSTOMIZE_TOOLTIP).build(window, cx))
+                .tooltip(|window, cx| {
+                    Tooltip::new(tr("reactions.customize_tooltip")).build(window, cx)
+                })
                 .on_click(cx.listener(|this, _, window, cx| this.open_customize(window, cx)))
                 .into_any_element()
         })

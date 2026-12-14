@@ -13,7 +13,7 @@ use super::switcher::{Candidate, candidate_avatar, clamp_highlight};
 use super::widgets::{icon, symbol};
 use crate::app_state::{AppState, Selection};
 use crate::fuzzy;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::message_actions::{ForwardItem, ForwardSource};
 use crate::notice::short_error;
 use crate::runtime;
@@ -35,13 +35,10 @@ const PREVIEW_GAP: f32 = 6.;
 const PREVIEW_MAX_HEIGHT: f32 = 240.;
 pub const FORWARD_CARD_TAG: &str = "forward-dialog";
 pub const FORWARD_PREVIEW_TAG: &str = "forward-dialog/preview";
-pub const DIALOG_TITLE: &str = "Forward this message";
-pub const DIALOG_SUBTITLE: &str = "You can forward to any chat or channel.";
 const CLOSE_SIZE: f32 = 28.;
 const FIELD_HEIGHT: f32 = 36.;
 const BUTTON_HEIGHT: f32 = 32.;
 const DISABLED_OPACITY: f32 = 0.4;
-const EMPTY_PREVIEW: &str = "Attachment";
 
 pub enum ForwardDialogEvent {
     Close,
@@ -81,9 +78,9 @@ impl ForwardDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search chats and channels"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("forward.search_placeholder")));
         let comment =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Add a message (optional)"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("forward.message_placeholder")));
         let subscriptions = [
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.subscribe_in(&comment, window, Self::on_comment_event),
@@ -176,7 +173,7 @@ impl ForwardDialog {
         let comment = self.comment.read(cx).value().trim().to_owned();
         let state = self.app.read(cx);
         if state.mode.read_only {
-            self.error = Some("Read-only mode: message not forwarded".to_owned());
+            self.error = Some(tr("forward.read_only"));
             cx.notify();
             return;
         }
@@ -192,7 +189,7 @@ impl ForwardDialog {
                 });
                 cx.emit(sent);
             } else {
-                self.error = Some("Not connected".to_owned());
+                self.error = Some(tr("forward.not_connected"));
                 cx.notify();
             }
             return;
@@ -211,7 +208,7 @@ impl ForwardDialog {
             let outcome = match receiver.await {
                 Ok(Ok(_)) => Ok(()),
                 Ok(Err(error)) => Err(short_error(&error)),
-                Err(_) => Err("cancelled".to_owned()),
+                Err(_) => Err(tr("state.cancelled")),
             };
             this.update(cx, |this, cx| {
                 this.sending = false;
@@ -241,13 +238,13 @@ impl ForwardDialog {
                         div()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(DIALOG_TITLE),
+                            .child(tr("forward.title")),
                     )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
-                            .child(DIALOG_SUBTITLE),
+                            .child(tr("forward.subtitle")),
                     ),
             )
             .child(
@@ -283,7 +280,7 @@ impl ForwardDialog {
                         .min_w_0()
                         .truncate()
                         .text_size(px(13.))
-                        .child(format!("To: {}", target.title)),
+                        .child(tr_with("forward.to", &[("title", &target.title)])),
                 )
                 .child(
                     div()
@@ -392,7 +389,7 @@ impl ForwardDialog {
             .when(self.sending, |button| {
                 button.child(icon(IconName::Loader, 14., theme::on_accent()))
             })
-            .child("Forward");
+            .child(tr("forward.action"));
         if enabled {
             button
                 .cursor_pointer()
@@ -431,7 +428,7 @@ pub fn preview_lines(message_count: usize) -> usize {
 
 fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
     let text = match item.text.trim() {
-        "" => EMPTY_PREVIEW.to_owned(),
+        "" => tr("forward.attachment"),
         text => text.to_owned(),
     };
     v_flex()

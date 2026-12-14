@@ -307,6 +307,10 @@ settings:
       detail: "Calendar weeks, months and date pickers start on this day"
       auto: "Automatic (%{day})"
   chats:
+    channel_newest_first: "Newest activity first"
+    channel_oldest_first: "Oldest first"
+    channel_posts: "Channel posts"
+    channel_posts_detail: "Order of posts in a channel's Posts feed"
     density: Message density
     read_receipts: Read receipts
     message_actions: Show message actions on right click

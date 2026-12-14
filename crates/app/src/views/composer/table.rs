@@ -14,6 +14,7 @@ use teams_core::{
 };
 
 use super::{Composer, DraftDecorations, StepKind};
+use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::actions::{
     DeleteTable, DeleteTableColumn, DeleteTableRow, InsertTableColumnLeft, InsertTableColumnRight,
@@ -727,7 +728,7 @@ impl Composer {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.accept_table_menu(Some(edit), window, cx)
                 }))
-                .child(edit.label())
+                .child(edit_label(edit))
         });
         Some(
             v_flex()
@@ -801,7 +802,13 @@ impl Composer {
                     div()
                         .text_size(px(12.))
                         .text_color(theme::text_muted())
-                        .child(format!("Insert {}x{} table", picker.columns, picker.rows)),
+                        .child(tr_with(
+                            "composer.table.insert",
+                            &[
+                                ("columns", &picker.columns.to_string()),
+                                ("rows", &picker.rows.to_string()),
+                            ],
+                        )),
                 )
                 .child(grid)
                 .into_any_element(),
@@ -867,22 +874,34 @@ impl Composer {
     }
 }
 
+fn edit_label(edit: TableEdit) -> String {
+    tr(match edit {
+        TableEdit::InsertRowAbove => "composer.table_edit.insert_row_above",
+        TableEdit::InsertRowBelow => "composer.table_edit.insert_row_below",
+        TableEdit::InsertColumnLeft => "composer.table_edit.insert_column_left",
+        TableEdit::InsertColumnRight => "composer.table_edit.insert_column_right",
+        TableEdit::DeleteRow => "composer.table_edit.delete_row",
+        TableEdit::DeleteColumn => "composer.table_edit.delete_column",
+        TableEdit::DeleteTable => "composer.table_edit.delete_table",
+    })
+}
+
 fn table_menu(menu: NativeMenu) -> NativeMenu {
     let menu = TableEdit::INSERTS
         .into_iter()
         .fold(menu, |menu, edit| {
-            menu.menu(edit.label(), edit_action(edit))
+            menu.menu(edit_label(edit), edit_action(edit))
         })
         .separator();
     TableEdit::DELETES
         .into_iter()
         .fold(menu, |menu, edit| {
-            menu.menu(edit.label(), edit_action(edit))
+            menu.menu(edit_label(edit), edit_action(edit))
         })
         .separator()
-        .menu("Cut", Box::new(Cut))
-        .menu("Copy", Box::new(Copy))
-        .menu("Paste", Box::new(Paste))
+        .menu(tr("app_menu.cut"), Box::new(Cut))
+        .menu(tr("app_menu.copy"), Box::new(Copy))
+        .menu(tr("app_menu.paste"), Box::new(Paste))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

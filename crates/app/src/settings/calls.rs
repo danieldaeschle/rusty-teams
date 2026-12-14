@@ -2,6 +2,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::rows::{Choice, caption, control_row, select, text_button};
+use crate::i18n::tr;
 use crate::notify::NotificationCenter;
 use crate::notify::sounds::{Ringtone, RingtoneCallType};
 
@@ -13,7 +14,10 @@ pub fn render(center: &Entity<NotificationCenter>, cx: &App) -> Div {
             *call_type == RingtoneCallType::Regular || ringtones.get(*call_type) != Ringtone::Ring
         })
         .map(|call_type| ringtone_row(center, call_type, ringtones.get(call_type)));
-    v_flex().w_full().child(caption("RINGTONES")).children(rows)
+    v_flex()
+        .w_full()
+        .child(caption(tr("settings.caption.ringtones")))
+        .children(rows)
 }
 
 fn ringtone_row(
@@ -25,7 +29,7 @@ fn ringtone_row(
         .iter()
         .map(|ringtone| {
             let (center, ringtone) = (center.clone(), *ringtone);
-            Choice::new(ringtone.label(), ringtone == current, move |cx| {
+            Choice::new(ringtone_label(ringtone), ringtone == current, move |cx| {
                 center.update(cx, |center, cx| {
                     center.update_settings(cx, |settings| {
                         settings.sounds.ringtones.set(call_type, ringtone)
@@ -38,14 +42,14 @@ fn ringtone_row(
     let (id, preview_id) = ringtone_ids(call_type);
     let preview_center = center.clone();
     control_row(
-        call_type.label(),
+        call_type_label(call_type),
         "",
         h_flex()
             .gap(px(8.))
             .items_center()
-            .child(select(id, current.label(), false, choices))
+            .child(select(id, ringtone_label(current), false, choices))
             .child(
-                text_button(preview_id, "Preview").on_click(move |_, _, cx| {
+                text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {
                     preview_center.update(cx, |center, cx| {
                         center.preview_sound(current.file_name(), cx)
                     })
@@ -61,4 +65,20 @@ fn ringtone_ids(call_type: RingtoneCallType) -> (&'static str, &'static str) {
         RingtoneCallType::CallQueue => ("ringtone-call-queue", "ringtone-call-queue-preview"),
         RingtoneCallType::Delegate => ("ringtone-delegate", "ringtone-delegate-preview"),
     }
+}
+
+fn ringtone_label(ringtone: Ringtone) -> String {
+    match ringtone {
+        Ringtone::Ring => tr("settings.sound_choice.default"),
+        other => other.label().to_owned(),
+    }
+}
+
+fn call_type_label(call_type: RingtoneCallType) -> String {
+    tr(match call_type {
+        RingtoneCallType::Regular => "settings.ringtone_type.regular",
+        RingtoneCallType::CallGroup => "settings.ringtone_type.call_group",
+        RingtoneCallType::CallQueue => "settings.ringtone_type.call_queue",
+        RingtoneCallType::Delegate => "settings.ringtone_type.delegate",
+    })
 }

@@ -6,22 +6,19 @@ use super::account::{DENSITY, ENTER_KEY, Labeled, account_select, label_of};
 use super::rows::{Choice, caption, control_row, select, toggle_row};
 use crate::app_state::AppState;
 use crate::chat_settings_actions::ChannelPostOrder;
+use crate::i18n::tr;
 use crate::theme;
 
 const CHANNEL_POST_ORDER: [Labeled<ChannelPostOrder>; 2] = [
     Labeled {
-        label: "Newest activity first",
+        label: "settings.chats.channel_newest_first",
         value: ChannelPostOrder::NewestFirst,
     },
     Labeled {
-        label: "Oldest first",
+        label: "settings.chats.channel_oldest_first",
         value: ChannelPostOrder::OldestFirst,
     },
 ];
-
-const MARKDOWN_DETAIL: &str = "Use mark-down language to define the structure and appearance of messages. Your formatting will take effect once you send your message. When this is on, the formatting options menu won't be visible.";
-const ACTIONS_DETAIL: &str = "Reactions and More options appear when you right click a message instead of when you point at it.";
-const RECEIPTS_DETAIL: &str = "Let people know when you've seen their messages and know when they've seen yours. Close and reopen any chat windows for the setting to take effect in those chats.";
 
 pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let state = app.read(cx);
@@ -36,19 +33,19 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .iter()
         .map(|option| {
             let (app, value) = (app.clone(), option.value);
-            Choice::new(option.label, value == channel_post_order, move |cx| {
+            Choice::new(tr(option.label), value == channel_post_order, move |cx| {
                 app.update(cx, |state, cx| state.set_channel_post_order(value, cx))
             })
         })
         .collect();
     v_flex()
         .w_full()
-        .child(caption("CHAT LIST"))
+        .child(caption(tr("settings.caption.chat_list")))
         .child(
             toggle_row(
                 "settings-muted-section",
-                "Show muted items in their own section",
-                "Read from your Teams account",
+                tr("settings.chats.muted_section"),
+                tr("settings.chats.read_from_account"),
                 theme::text_muted(),
                 muted_section,
             )
@@ -58,21 +55,21 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 })
             }),
         )
-        .child(caption("CHATS"))
+        .child(caption(tr("settings.caption.chats")))
         .child(account_select(
             app,
             (
                 "settings-message-density",
-                "Message density",
-                "Compact your chats and see more messages",
+                tr("settings.chats.density"),
+                tr("settings.chats.density_detail"),
             ),
             &DENSITY,
             settings.message_density,
             ChatSettingChange::MessageDensity,
         ))
         .child(control_row(
-            "Channel posts",
-            "Order of posts in a channel's Posts feed",
+            tr("settings.chats.channel_posts"),
+            tr("settings.chats.channel_posts_detail"),
             select(
                 "settings-channel-post-order",
                 label_of(&CHANNEL_POST_ORDER, channel_post_order),
@@ -84,8 +81,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             app,
             (
                 "settings-enter-key",
-                "When writing a message, press Enter to",
-                "This setting doesn't apply when message formatting is active.",
+                tr("settings.chats.enter_to"),
+                tr("settings.chats.enter_detail"),
             ),
             &ENTER_KEY,
             settings.enter_key,
@@ -94,8 +91,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(
             toggle_row(
                 "settings-markdown",
-                "Format messages using mark-down",
-                MARKDOWN_DETAIL,
+                tr("settings.chats.markdown"),
+                tr("settings.chats.markdown_detail"),
                 theme::text_muted(),
                 markdown_mode,
             )
@@ -106,8 +103,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(
             toggle_row(
                 "settings-actions-on-right-click",
-                "Show message actions on right click",
-                ACTIONS_DETAIL,
+                tr("settings.chats.message_actions"),
+                tr("settings.chats.message_actions_detail"),
                 theme::text_muted(),
                 actions_on_right_click,
             )
@@ -120,8 +117,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         .child(
             toggle_row(
                 "settings-read-receipts",
-                "Read receipts",
-                RECEIPTS_DETAIL,
+                tr("settings.chats.read_receipts"),
+                tr("settings.chats.read_receipts_detail"),
                 theme::text_muted(),
                 settings.read_receipts,
             )

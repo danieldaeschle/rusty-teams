@@ -152,7 +152,7 @@ impl ConversationView {
             let message = if mode.context == app_base::account_context::TeamsContext::Personal {
                 crate::i18n::tr("notice.personal_reaction_unavailable")
             } else {
-                "Read-only mode: reaction not sent".to_owned()
+                crate::i18n::tr("conversation.notice.read_only_reaction")
             };
             self.show_notice(&message, cx);
             return ReactionAttempt::Blocked;
@@ -328,7 +328,13 @@ impl ConversationView {
         }
         self.rebuild(false, cx);
         if let Err(error) = outcome {
-            self.show_notice(&format!("Reaction failed: {error}"), cx);
+            self.show_notice(
+                &crate::i18n::tr_with(
+                    "conversation.notice.reaction_failed",
+                    &[("error", &error.to_string())],
+                ),
+                cx,
+            );
         }
     }
     pub(super) fn record_reaction_use(&mut self, glyph: &str, cx: &mut Context<Self>) {

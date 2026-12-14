@@ -1,4 +1,4 @@
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_with};
 use crate::views::image_memory::bounded;
 use std::path::PathBuf;
 
@@ -92,14 +92,11 @@ pub fn hold_panel(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElemen
         HoldState::Active => return None,
         HoldState::Local => (
             tr("calls.chrome.on_hold"),
-            format!(
-                "{} cannot hear you and you cannot hear them.",
-                model.peer_name
-            ),
+            tr_with("calls.hold.local_detail", &[("name", &model.peer_name)]),
         ),
         HoldState::Remote => (
             tr("calls.chrome.you_on_hold"),
-            format!("{} put the call on hold.", model.peer_name),
+            tr_with("calls.hold.remote_detail", &[("name", &model.peer_name)]),
         ),
     };
     let resume = (model.hold == HoldState::Local).then(|| {
@@ -311,14 +308,19 @@ pub fn confirm_record_action(
     let app = app.clone();
     window.open_alert_dialog(cx, move |alert, _, _| {
         let app = app.clone();
-        let cancel = Button::new("recording-cancel").label(tr("common.cancel")).on_click(|_, window, cx| window.close_dialog(cx));
-        let stop = Button::new("recording-stop").label(tr("common.stop")).danger().on_click(move |_, window, cx| {
-            app.update(cx, |state, cx| state.run_call_record_action(action, cx));
-            window.close_dialog(cx);
-        });
+        let cancel = Button::new("recording-cancel")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let stop = Button::new("recording-stop")
+            .label(tr("common.stop"))
+            .danger()
+            .on_click(move |_, window, cx| {
+                app.update(cx, |state, cx| state.run_call_record_action(action, cx));
+                window.close_dialog(cx);
+            });
         alert
             .title(title)
-            .description("The file is saved to the organizer's OneDrive and the link arrives in the meeting chat.")
+            .description(tr("calls.record.stop_detail"))
             .footer(DialogFooter::new().child(cancel).child(stop))
             .on_ok(|_, _, _| false)
     });

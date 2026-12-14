@@ -307,6 +307,10 @@ settings:
       detail: Les semaines, les mois et les sélecteurs de date du calendrier commencent ce jour-là
       auto: "Automatique (%{day})"
   chats:
+    channel_newest_first: "Activité la plus récente d'abord"
+    channel_oldest_first: "Plus anciens d'abord"
+    channel_posts: "Publications des canaux"
+    channel_posts_detail: "Ordre des publications dans le fil Publications d'un canal"
     density: Densité des messages
     read_receipts: Accusés de lecture
     message_actions: Afficher les actions du message au clic droit
@@ -1796,6 +1800,8 @@ fun_picker:
   all_emojis: Tous les emojis
   search_emoji: Rechercher un emoji
   search_gifs: Rechercher des GIF
+  results: Résultats
+  no_emoji_found: Aucun emoji trouvé
   search_stickers: Rechercher des autocollants
   no_emoji_results: "Aucun emoji pour « %{query} »"
   no_gifs: Aucun GIF trouvé

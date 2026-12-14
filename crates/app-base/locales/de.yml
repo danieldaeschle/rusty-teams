@@ -307,6 +307,10 @@ settings:
       detail: "Wochen, Monate und Datumsauswahl im Kalender beginnen an diesem Tag"
       auto: "Automatisch (%{day})"
   chats:
+    channel_newest_first: "Neueste Aktivität zuerst"
+    channel_oldest_first: "Älteste zuerst"
+    channel_posts: "Kanalbeiträge"
+    channel_posts_detail: "Reihenfolge der Beiträge im Beitragsfeed eines Kanals"
     density: Nachrichtendichte
     read_receipts: Lesebestätigungen
     message_actions: Nachrichtenaktionen per Rechtsklick anzeigen

@@ -144,7 +144,7 @@ impl MeetingForm {
         cx.spawn_in(window, async move |this, cx| {
             let outcome = created
                 .await
-                .unwrap_or_else(|_| Err("The request was cancelled.".to_owned()));
+                .unwrap_or_else(|_| Err(tr("calendar.dialog.request_cancelled")));
             this.update_in(cx, |form, window, cx| match outcome {
                 Ok(()) => window.close_dialog(cx),
                 Err(message) => {
@@ -181,6 +181,15 @@ pub(super) fn labeled(label: &str, field: impl IntoElement) -> Div {
         .child(field)
 }
 
+fn repeat_label(repeat: Repeat) -> String {
+    tr(match repeat {
+        Repeat::Never => "calls.meeting.repeat_never",
+        Repeat::Daily => "calls.meeting.repeat_daily",
+        Repeat::Weekdays => "calls.meeting.repeat_weekdays",
+        Repeat::Weekly => "calls.meeting.repeat_weekly",
+    })
+}
+
 impl Render for MeetingForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let repeat_form = cx.entity();
@@ -189,13 +198,13 @@ impl Render for MeetingForm {
         let repeat_button = Button::new("meeting-repeat")
             .outline()
             .w(px(OPTION_WIDTH))
-            .label(current_repeat.label())
+            .label(repeat_label(current_repeat))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
                 Repeat::ALL.into_iter().fold(menu, |menu, repeat| {
                     let form = repeat_form.clone();
                     menu.item(
-                        PopupMenuItem::new(repeat.label())
+                        PopupMenuItem::new(repeat_label(repeat))
                             .checked(repeat == current_repeat)
                             .on_click(move |_, _, cx| {
                                 form.update(cx, |form, cx| form.set_repeat(repeat, cx))

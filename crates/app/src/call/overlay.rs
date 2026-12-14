@@ -17,7 +17,7 @@ use super::share_overlay::{
 use crate::app_state::AppState;
 use crate::notify::platform::{self, NativeHandle, ScreenRect, ShareGeometry, WorkArea};
 use crate::views::call_mini_window::MiniWindowView;
-use crate::views::call_pop_out::{POP_OUT_SIZE, POP_OUT_TITLE, SharePopOutView};
+use crate::views::call_pop_out::{POP_OUT_SIZE, SharePopOutView, pop_out_title};
 use crate::views::call_share_gallery::ShareGalleryView;
 use crate::views::call_window::{
     CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE, CallWindowView, call_window_title,
@@ -676,7 +676,7 @@ impl CallWindows {
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
-                title: Some(POP_OUT_TITLE.into()),
+                title: Some(pop_out_title().into()),
                 ..Default::default()
             }),
             ..Default::default()

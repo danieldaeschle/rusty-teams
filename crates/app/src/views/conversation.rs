@@ -1460,7 +1460,7 @@ impl ConversationView {
                     .map(|agent| agent.name.clone())
                     .unwrap_or_default();
                 DelegateEntry {
-                    label: action.label.clone(),
+                    label: crate::agents::display_action_label(&action.label),
                     agent_name,
                     action: Rc::new(move |_, cx| crate::agents::delegate(request.clone(), cx)),
                 }
@@ -1800,7 +1800,7 @@ impl Render for ConversationView {
                 .items_center()
                 .justify_center()
                 .text_color(theme::text_muted())
-                .child("Select a chat or channel")
+                .child(tr("conversation.select_chat"))
                 .into_any_element();
         }
         let in_feed = self.in_feed();
@@ -1884,7 +1884,7 @@ impl Render for ConversationView {
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
                             .child(icon(IconName::Loader, 12., theme::text_muted()))
-                            .child("Loading older messages")
+                            .child(tr("conversation.loading_older"))
                             .into_any_element()
                     }
                     Some(Row::LoadNewer) => {
@@ -1903,7 +1903,7 @@ impl Render for ConversationView {
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
                             .child(icon(IconName::Loader, 12., theme::text_muted()))
-                            .child("Loading newer messages")
+                            .child(tr("conversation.loading_newer"))
                             .into_any_element()
                     }
                     Some(Row::Start(start)) => {
@@ -1941,7 +1941,7 @@ impl Render for ConversationView {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(theme::text_muted())
-                                    .child("This is the beginning of the conversation"),
+                                    .child(tr("conversation.beginning")),
                             )
                             .into_any_element()
                     }
@@ -1954,10 +1954,10 @@ impl Render for ConversationView {
         .wheel_mask(false)
         .jump_button(!newest_on_top)
         .force_jump_button(detached)
-        .with_jump_button_label(jump::JUMP_TO_NEWEST_LABEL)
+        .with_jump_button_label(jump::jump_to_newest_label())
         .with_jump_button_renderer(|button| {
             button
-                .label(jump::JUMP_TO_NEWEST_LABEL)
+                .label(jump::jump_to_newest_label())
                 .tooltip(jump::jump_to_newest_tooltip())
                 .border_0()
                 .bg(theme::accent())
@@ -2054,7 +2054,7 @@ impl Render for ConversationView {
                 .justify_center()
                 .text_size(px(13.))
                 .text_color(theme::text_muted())
-                .child("No posts in this channel yet")
+                .child(tr("conversation.no_posts"))
                 .into_any_element()
         } else {
             scroller.into_any_element()
@@ -2414,7 +2414,7 @@ fn add_people_button(app: &Entity<AppState>, chat_id: &str) -> AnyElement {
         .ghost()
         .compact()
         .icon(IconName::UserPlus)
-        .tooltip("Add people")
+        .tooltip(tr("members.add_people"))
         .on_click(move |_, window, cx| open_add_people(&app, &chat_id, true, window, cx))
         .into_any_element()
 }

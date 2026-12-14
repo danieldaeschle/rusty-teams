@@ -99,9 +99,9 @@ impl ConversationView {
         let page = match result {
             Ok(Ok(page)) => page,
             Ok(Err(error)) => {
-                self.notice = Some(format!(
-                    "Could not load the message: {}",
-                    short_error(&error)
+                self.notice = Some(crate::i18n::tr_with(
+                    "conversation.notice.load_message_failed",
+                    &[("error", &short_error(&error))],
                 ));
                 cx.notify();
                 return;
@@ -109,7 +109,7 @@ impl ConversationView {
             Err(_) => return,
         };
         let (Some(oldest), Some(newest)) = (page.oldest, page.newest) else {
-            self.notice = Some("Could not find the message".to_owned());
+            self.notice = Some(crate::i18n::tr("conversation.notice.message_not_found"));
             cx.notify();
             return;
         };
@@ -212,7 +212,10 @@ impl ConversationView {
                     _ => detached.newer_cursor = None,
                 }
                 if let Ok(Err(error)) = failure {
-                    self.notice = Some(format!("Could not load messages: {}", short_error(&error)));
+                    self.notice = Some(crate::i18n::tr_with(
+                        "conversation.notice.load_messages_failed",
+                        &[("error", &short_error(&error))],
+                    ));
                 }
                 self.rebuild(false, cx);
                 return;

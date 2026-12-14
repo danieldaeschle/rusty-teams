@@ -1,4 +1,5 @@
 use crate::views::image_memory::bounded;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -65,11 +66,11 @@ impl Tab {
         Tab::ALL.into_iter().find(|tab| tab.key() == key)
     }
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Tab::Emoji => "Emoji",
-            Tab::Gif => "GIF",
-            Tab::Sticker => "Sticker",
+            Tab::Emoji => tr("fun_picker.tab_emoji"),
+            Tab::Gif => tr("fun_picker.tab_gif"),
+            Tab::Sticker => tr("fun_picker.tab_sticker"),
         }
     }
 
@@ -95,8 +96,9 @@ enum GifState {
     Disabled,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum EmojiRow {
-    Header(&'static str),
+    Header(String),
     Cells(Vec<String>),
 }
 
@@ -763,7 +765,7 @@ impl Render for FunPicker {
                         .justify_end()
                         .text_size(px(10.5))
                         .text_color(theme::text_faint())
-                        .child("Powered by GIPHY"),
+                        .child(tr("fun_picker.powered_by_giphy")),
                 )
             })
     }

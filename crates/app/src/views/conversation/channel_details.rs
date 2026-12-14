@@ -12,7 +12,7 @@ use super::{ChannelPane, ConversationView};
 use crate::app_state::Selection;
 use crate::channel_files::{SharedContent, SharedItem};
 use crate::chat_members::{MemberRow, member_rows};
-use crate::find_in_chat::FIND_IN_CHANNEL;
+use crate::find_in_chat::find_in_channel;
 use crate::format;
 use crate::i18n::tr;
 use crate::rows::reply_excerpt;
@@ -155,7 +155,7 @@ impl ConversationView {
                 .ghost()
                 .size(px(BUTTON_SIZE))
                 .rounded(px(8.))
-                .tooltip(FIND_IN_CHANNEL)
+                .tooltip(find_in_channel())
                 .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx)))
                 .into_any_element(),
         )
