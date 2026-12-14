@@ -563,12 +563,14 @@ struct SyncClock {
     full_tried: Option<Instant>,
     /// The last chat list read that worked, alone or as part of a full read.
     chats_ok: Option<Instant>,
+    /// The last chat list read started, worked or not.
+    chats_tried: Option<Instant>,
 }
 
 impl SyncClock {
     /// While live updates are off or failing, a full read every [`REFRESH_INTERVAL`]. While live,
     /// a full read every [`LIVE_REFRESH_INTERVAL`] and the chat list every [`LIVE_CHATS_INTERVAL`].
-    /// A failed full read is tried again after [`REFRESH_INTERVAL`] either way.
+    /// A failed read is tried again after [`REFRESH_INTERVAL`] either way.
     fn due(&self, live: bool, now: Instant) -> Option<Resync> {
         // Reads start a moment after their tick, so the next tick comes a little short of them.
         const SLACK: Duration = Duration::from_secs(5);
@@ -579,7 +581,10 @@ impl SyncClock {
             && (!live || due(self.full_ok, LIVE_REFRESH_INTERVAL));
         if full {
             Some(Resync::Full)
-        } else if live && due(self.chats_ok, LIVE_CHATS_INTERVAL) {
+        } else if live
+            && due(self.chats_ok, LIVE_CHATS_INTERVAL)
+            && due(self.chats_tried, REFRESH_INTERVAL)
+        {
             Some(Resync::Chats)
         } else {
             None
@@ -587,6 +592,7 @@ impl SyncClock {
     }
 
     fn record(&mut self, resync: Resync, started: Instant, chats_ok: bool, folders_ok: bool) {
+        self.chats_tried = Some(started);
         if chats_ok {
             self.chats_ok = Some(started);
         }
@@ -1152,6 +1158,16 @@ mod tests {
         clock.record(Resync::Chats, after(start, 340), true, false);
         assert_eq!(clock.due(true, after(start, 360)), None);
         assert_eq!(clock.due(true, after(start, 599)), Some(Resync::Full));
+    }
+
+    #[test]
+    fn a_failed_chat_list_read_is_tried_again_after_two_minutes_while_live() {
+        let start = Instant::now();
+        let mut clock = SyncClock::default();
+        clock.record(Resync::Full, start, true, true);
+        clock.record(Resync::Chats, after(start, 180), false, false);
+        assert_eq!(clock.due(true, after(start, 240)), None);
+        assert_eq!(clock.due(true, after(start, 299)), Some(Resync::Chats));
     }
 
     #[test]

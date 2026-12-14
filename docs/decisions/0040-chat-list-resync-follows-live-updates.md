@@ -17,15 +17,15 @@ The options were:
 
 ## Decision
 
-- While live updates work, the chat list and the folders are read every 10 minutes, and the chat list alone every 3 minutes. The client handles no live push for a read done on another device (`MemberConsumptionHorizonUpdate` only refreshes read receipts of open chats, other resource types are ignored), so only the chat list read clears that unread mark. While live updates are off or failing, everything is read every 120 s as before.
-- A full read that fails is tried again after 120 s, live or not.
+- While live updates work, the chat list and the folders are read every 10 minutes, and the chat list alone every 3 minutes. No push the app handles carries a read done on another device (`MemberConsumptionHorizonUpdate` only refreshes read receipts of open chats; a `ConversationUpdate` push may exist, but the parser drops it as `other`), so only the chat list read clears that unread mark. While live updates are off or failing, everything is read every 120 s as before.
+- A read that fails, full or chat list only, is tried again after 120 s, live or not.
 - A reconnect after a loss and a message loss read both at once.
 - A new message, a thread change or an unknown chat reads only the chat list, after the same 2 s settle. That keeps unread marks, new chats and renames prompt.
 - Pinned chats and channels come from the folder read. The pins loop is gone.
 
 ## Consequences
 
-- About 175 fewer requests an hour while idle (about 290 down to about 115), and 3 fewer per incoming message (the folder read).
+- About 175 fewer requests an hour while idle (about 290 down to about 115: a full read every 10 minutes, the chat list alone at 3, 6 and 9 minutes), and 3 fewer per incoming message (the folder read).
 - A chat read on another device loses its unread mark here within 3 minutes (before: within 2).
 - Changes Teams never pushes reach the app up to 10 minutes late while live updates work: folder edits on another client, a hide or mute from another device, a new team. Before, it was up to 2 minutes.
 - Pins made on another client show after the next folder read, not within 90 s.
