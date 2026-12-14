@@ -721,3 +721,11 @@ async fn a_foreign_listener_during_start_returns_port_taken_instead_of_timeout()
         "{started:?}"
     );
 }
+
+#[tokio::test]
+async fn mocks_never_share_a_port() {
+    let mut ports = std::collections::HashSet::new();
+    for _ in 0..200 {
+        assert!(ports.insert(common::MockChrome::new().await.port));
+    }
+}
