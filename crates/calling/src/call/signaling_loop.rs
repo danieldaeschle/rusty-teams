@@ -1566,6 +1566,8 @@ pub(super) async fn on_peer_event(
                 s.video.router().clone(),
                 control.video.clone(),
                 live.video_counters.clone(),
+                timeline.clone(),
+                s.video.screen_recovery(),
             ));
         }
         PeerEvent::Data(frame) => {
@@ -1750,6 +1752,8 @@ pub(super) async fn on_next_peer(
                 s.video.router().clone(),
                 control.video.clone(),
                 live.video_counters.clone(),
+                timeline.clone(),
+                s.video.screen_recovery(),
             ));
         }
         PeerEvent::Track(remote_track) => {

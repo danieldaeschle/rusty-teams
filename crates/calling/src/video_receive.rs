@@ -1,7 +1,7 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use libwebrtc::video_stream::native::NativeVideoStream;
@@ -21,6 +21,88 @@ use crate::video_quality::VideoQuality;
 
 const HISTORY_LIMIT: usize = 16;
 const REQUEST_LABEL: &str = "POST applyChannelParameters";
+const SHARE_RECOVERY_COOLDOWN: Duration = Duration::from_secs(15);
+const SHARE_MAX_RECOVERY_ATTEMPTS: u8 = 3;
+
+#[derive(Debug, Default)]
+struct ShareResolutionTracker {
+    last: Option<(u32, u32)>,
+    peak_pixels: u64,
+    last_recovery_at: Option<Instant>,
+    attempts: u8,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ShareResolutionObservation {
+    change_detail: Option<String>,
+    should_recover: bool,
+}
+
+impl ShareResolutionTracker {
+    fn observe(&mut self, width: u32, height: u32, now: Instant) -> ShareResolutionObservation {
+        let size = (width, height);
+        let pixels = u64::from(width) * u64::from(height);
+        let change_detail = match self.last {
+            None => Some(format!("initial {width}x{height}")),
+            Some(prev) if prev != size => {
+                Some(format!("{}x{} -> {width}x{height}", prev.0, prev.1))
+            }
+            _ => None,
+        };
+        self.last = Some(size);
+        let mut should_recover = false;
+        if pixels >= self.peak_pixels {
+            self.peak_pixels = pixels;
+            self.attempts = 0;
+        } else if pixels > 0
+            && pixels.saturating_mul(2) <= self.peak_pixels
+            && self.attempts < SHARE_MAX_RECOVERY_ATTEMPTS
+            && self
+                .last_recovery_at
+                .is_none_or(|last| now.duration_since(last) >= SHARE_RECOVERY_COOLDOWN)
+        {
+            self.attempts += 1;
+            self.last_recovery_at = Some(now);
+            should_recover = true;
+        }
+        ShareResolutionObservation {
+            change_detail,
+            should_recover,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct ScreenRecovery {
+    target: Arc<Mutex<Option<(mpsc::UnboundedSender<QueuedRequest>, SourceRequest)>>>,
+}
+
+impl ScreenRecovery {
+    fn set(&self, sender: mpsc::UnboundedSender<QueuedRequest>, request: SourceRequest) {
+        *self.target.lock().expect("screen recovery lock") = Some((sender, request));
+    }
+
+    fn clear(&self) {
+        *self.target.lock().expect("screen recovery lock") = None;
+    }
+
+    fn trigger(&self, timeline: &Timeline, width: u32, height: u32) {
+        let active = self.target.lock().expect("screen recovery lock").clone();
+        if let Some((sender, request)) = active {
+            timeline.record(
+                "share resolution recovery",
+                format!(
+                    "re-requesting mid {} source {:?} after drop to {width}x{height}",
+                    request.mid, request.source
+                ),
+            );
+            let _ = sender.send(QueuedRequest {
+                request,
+                route_after: Some(VideoKey::Screen),
+            });
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct VideoCounters {
@@ -34,10 +116,13 @@ pub fn spawn_video_pump(
     router: VideoRouter,
     hub: Arc<VideoHub>,
     counters: Arc<VideoCounters>,
+    timeline: Timeline,
+    screen_recovery: ScreenRecovery,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut stream = NativeVideoStream::new(track);
         let mut gates: HashMap<VideoKey, FrameGate> = HashMap::new();
+        let mut share_resolution = ShareResolutionTracker::default();
         while let Some(frame) = stream.next().await {
             counters.received.fetch_add(1, Ordering::Relaxed);
             let Some(key) = router.key_for(&mid) else {
@@ -52,6 +137,16 @@ pub fn spawn_video_pump(
             let Some(picture) = picture_from_frame(frame, key.max_width()) else {
                 continue;
             };
+            if key == VideoKey::Screen {
+                let observation =
+                    share_resolution.observe(picture.width, picture.height, Instant::now());
+                if let Some(detail) = observation.change_detail {
+                    timeline.record("share resolution", detail);
+                }
+                if observation.should_recover {
+                    screen_recovery.trigger(&timeline, picture.width, picture.height);
+                }
+            }
             counters.published.fetch_add(1, Ordering::Relaxed);
             hub.publish(key, picture);
         }
@@ -134,6 +229,7 @@ pub struct VideoReceive {
     history: Vec<String>,
     wants: Option<Vec<VideoWant>>,
     requester: Option<SourceRequester>,
+    screen_recovery: ScreenRecovery,
     incoming_enabled: bool,
     quality: VideoQuality,
     refresh_limits: bool,
@@ -150,10 +246,15 @@ impl VideoReceive {
             history: Vec::new(),
             wants: None,
             requester: None,
+            screen_recovery: ScreenRecovery::default(),
             incoming_enabled: true,
             quality: VideoQuality::default(),
             refresh_limits: false,
         }
+    }
+
+    pub fn screen_recovery(&self) -> ScreenRecovery {
+        self.screen_recovery.clone()
     }
 
     pub fn set_incoming_enabled(&mut self, enabled: bool) {
@@ -181,6 +282,7 @@ impl VideoReceive {
 
     pub fn negotiated(&mut self, table: SlotTable, requester: Option<SourceRequester>) {
         self.requester = requester;
+        self.screen_recovery.clear();
         self.held = vec![None; table.people.len()];
         self.screen_held = None;
         self.table = table;
@@ -188,6 +290,7 @@ impl VideoReceive {
 
     pub fn replace_requester(&mut self, requester: SourceRequester) {
         self.requester = Some(requester);
+        self.screen_recovery.clear();
         self.held.fill(None);
         self.screen_held = None;
     }
@@ -227,17 +330,21 @@ impl VideoReceive {
                 let route_after = wanted.as_ref().map(|_| VideoKey::Screen);
                 self.router.set(&slot.mid, route_after.clone());
                 if let Some(requester) = requester {
-                    requester.send(
-                        SourceRequest {
-                            mid: slot.mid,
-                            stream_id: slot.stream_id,
-                            source: wanted.as_ref().map(|assignment| assignment.source),
-                            screen: true,
-                            detail: TileDetail::Stage,
-                            quality: self.quality,
-                        },
-                        route_after,
-                    );
+                    let request = SourceRequest {
+                        mid: slot.mid,
+                        stream_id: slot.stream_id,
+                        source: wanted.as_ref().map(|assignment| assignment.source),
+                        screen: true,
+                        detail: TileDetail::Stage,
+                        quality: self.quality,
+                    };
+                    if request.source.is_some() {
+                        self.screen_recovery
+                            .set(requester.queue.clone(), request.clone());
+                    } else {
+                        self.screen_recovery.clear();
+                    }
+                    requester.send(request, route_after);
                 }
                 change.screen_sharer =
                     Some(wanted.as_ref().map(|assignment| assignment.mri.clone()));
@@ -435,5 +542,55 @@ mod tests {
                 Err(mpsc::error::TryRecvError::Empty)
             ));
         }
+    }
+
+    #[test]
+    fn share_resolution_tracker_logs_changes_and_rate_limits_recovery() {
+        let mut tracker = ShareResolutionTracker::default();
+        let t0 = Instant::now();
+        let first = tracker.observe(1152, 744, t0);
+        assert_eq!(first.change_detail.as_deref(), Some("initial 1152x744"));
+        assert!(!first.should_recover);
+
+        let same = tracker.observe(1152, 744, t0 + Duration::from_secs(1));
+        assert_eq!(same.change_detail, None);
+        assert!(!same.should_recover);
+
+        // Drop to half dimensions (quarter area) triggers recovery once.
+        let drop1 = tracker.observe(576, 372, t0 + Duration::from_secs(2));
+        assert_eq!(drop1.change_detail.as_deref(), Some("1152x744 -> 576x372"));
+        assert!(drop1.should_recover);
+
+        // Within cooldown, no second recovery.
+        let within_cooldown = tracker.observe(576, 372, t0 + Duration::from_secs(5));
+        assert_eq!(within_cooldown.change_detail, None);
+        assert!(!within_cooldown.should_recover);
+
+        // After cooldown, retries up to max attempts, then stops.
+        assert!(
+            tracker
+                .observe(576, 372, t0 + Duration::from_secs(20))
+                .should_recover
+        );
+        assert!(
+            tracker
+                .observe(576, 372, t0 + Duration::from_secs(40))
+                .should_recover
+        );
+        assert!(
+            !tracker
+                .observe(576, 372, t0 + Duration::from_secs(60))
+                .should_recover
+        );
+
+        // Returning to peak resets attempts.
+        let back = tracker.observe(1152, 744, t0 + Duration::from_secs(65));
+        assert_eq!(back.change_detail.as_deref(), Some("576x372 -> 1152x744"));
+        assert!(!back.should_recover);
+        assert!(
+            tracker
+                .observe(576, 372, t0 + Duration::from_secs(85))
+                .should_recover
+        );
     }
 }
