@@ -16,6 +16,8 @@ const COMPOSER_TEXT_FIELD_CONTEXT: &str = "Composer > Input";
 const OUTSIDE_COMPOSER_CONTEXT: &str = "!Composer";
 const OUTSIDE_TEXT_FIELD_CONTEXT: &str = "!Input && !Composer";
 const ALTERNATE_KEYS: &[(&str, &str)] = &[
+    ("Previous chat or channel", "ctrl-shift-tab"),
+    ("Next chat or channel", "ctrl-tab"),
     ("Zoom in on shared content", "alt-shift-+"),
     ("Insert column or row", "ctrl-alt-+"),
     ("Zoom in", "ctrl-+"),
@@ -508,6 +510,31 @@ mod tests {
             }
             let other_field = bound_action(cx, keys, &["AppShell", "Input"]).unwrap();
             assert!(other_field.ends_with(edit), "{keys}: {other_field}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_tab_switches_chats_also_while_typing(cx: &mut TestAppContext) {
+        registered(cx);
+        let action_of = |label: &str| {
+            action_name(
+                SHORTCUTS
+                    .iter()
+                    .find(|shortcut| shortcut.label == label)
+                    .unwrap(),
+            )
+        };
+        for contexts in [&["AppShell"][..], &["AppShell", "Composer", "Input"][..]] {
+            assert_eq!(
+                bound_action(cx, "ctrl-tab", contexts),
+                Some(action_of("Next chat or channel")),
+                "{contexts:?}"
+            );
+            assert_eq!(
+                bound_action(cx, "ctrl-shift-tab", contexts),
+                Some(action_of("Previous chat or channel")),
+                "{contexts:?}"
+            );
         }
     }
 
