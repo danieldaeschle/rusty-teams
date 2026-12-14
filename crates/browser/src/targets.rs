@@ -227,8 +227,9 @@ pub(crate) fn app_tab(tabs: &[Tab], app: App) -> Option<&Tab> {
     tabs.iter().find(|tab| tab.app == Some(app))
 }
 
-/// The Teams Free tab when the window has no work Teams tab: the bootstrap sign-in ended on a
-/// personal Microsoft account (ADR 0031). A parked Teams tab does not count as a work session.
+/// The Teams Free tab when the window has no usable work Teams tab: the bootstrap sign-in
+/// ended on a personal Microsoft account (ADR 0031). A parked Teams tab sleeps at robots.txt,
+/// so it is not a signed-in work session (same rule as `has_signed_in_app_tab`).
 pub(crate) fn personal_only_tab(tabs: &[Tab]) -> Option<&Tab> {
     if tabs
         .iter()
@@ -360,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn personal_only_tab_needs_a_usable_personal_tab_and_no_work_teams_tab() {
+    fn personal_only_tab_skips_parked_tabs_and_any_work_teams_tab() {
         let personal = tab_from_url("P".into(), "https://teams.live.com/v2/");
         assert_eq!(
             personal_only_tab(std::slice::from_ref(&personal)).map(|tab| tab.id.as_str()),
