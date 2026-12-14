@@ -39,23 +39,9 @@ fn frame_radii(window: &Window, cx: &App) -> Corners<Pixels> {
     let radius = cx
         .try_global::<WindowCornerRadius>()
         .map_or(px(0.0), |radius| radius.0);
-    match client_frame(window) {
-        None => Corners::all(px(0.0)),
-        Some(tiling) => corner_radii(radius, &tiling),
-    }
-}
-
-/// The tiling of a window that gets the client frame (shadow, border, resize band), `None`
-/// for one that gets none: server decorations, or a fixed-size window. A fixed-size window
-/// is a popup that fills its surface; the frame would take 20 px off each of its sides.
-fn client_frame(window: &Window) -> Option<Tiling> {
-    frame_tiling(window.window_decorations(), window.is_resizable())
-}
-
-fn frame_tiling(decorations: Decorations, resizable: bool) -> Option<Tiling> {
-    match decorations {
-        Decorations::Client { tiling } if resizable => Some(tiling),
-        _ => None,
+    match window.window_decorations() {
+        Decorations::Server => Corners::all(px(0.0)),
+        Decorations::Client { tiling } => corner_radii(radius, &tiling),
     }
 }
 
@@ -146,9 +132,9 @@ fn client_frame_insets(shadow_size: Pixels, tiling: &Tiling) -> Edges<Pixels> {
 /// Get the window paddings.
 pub fn window_paddings(window: &Window) -> Edges<Pixels> {
     let shadow_size = window.client_inset().unwrap_or(SHADOW_SIZE);
-    match client_frame(window) {
-        None => Edges::all(px(0.0)),
-        Some(tiling) => client_frame_insets(shadow_size, &tiling),
+    match window.window_decorations() {
+        Decorations::Server => Edges::all(px(0.0)),
+        Decorations::Client { tiling } => client_frame_insets(shadow_size, &tiling),
     }
 }
 
@@ -159,9 +145,9 @@ pub fn window_paddings(window: &Window) -> Edges<Pixels> {
 /// flush against the inside of the window frame.
 pub(crate) fn window_content_insets(window: &Window) -> Edges<Pixels> {
     let shadow_size = window.client_inset().unwrap_or(SHADOW_SIZE);
-    match client_frame(window) {
-        None => Edges::all(px(0.0)),
-        Some(tiling) => {
+    match window.window_decorations() {
+        Decorations::Server => Edges::all(px(0.0)),
+        Decorations::Client { tiling } => {
             let mut insets = client_frame_insets(shadow_size, &tiling);
             if !tiling.top {
                 insets.top += BORDER_SIZE;
@@ -188,12 +174,16 @@ impl ParentElement for WindowBorder {
 
 impl RenderOnce for WindowBorder {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let decorations = window.window_decorations();
         let mut children = self.children;
-        let Some(tiling) = client_frame(window) else {
+        if !uses_client_border(decorations) {
             return match children.len() {
                 1 => children.pop().unwrap(),
                 _ => div().size_full().children(children).into_any_element(),
             };
+        }
+        let Decorations::Client { tiling } = decorations else {
+            unreachable!("client border requires client decorations");
         };
 
         // Keep the platform client inset stable. When the window is tiled on all sides we stop drawing
@@ -325,6 +315,10 @@ impl RenderOnce for WindowBorder {
     }
 }
 
+fn uses_client_border(decorations: Decorations) -> bool {
+    matches!(decorations, Decorations::Client { .. })
+}
+
 fn cursor_style_for_resize_edge(edge: ResizeEdge) -> CursorStyle {
     match edge {
         ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
@@ -364,14 +358,11 @@ mod tests {
     }
 
     #[test]
-    fn only_resizable_client_decorated_windows_use_the_client_border() {
-        let client = Decorations::Client {
+    fn only_client_decorated_windows_use_the_client_border() {
+        assert!(!uses_client_border(Decorations::Server));
+        assert!(uses_client_border(Decorations::Client {
             tiling: Tiling::default(),
-        };
-        assert!(frame_tiling(Decorations::Server, true).is_none());
-        assert!(frame_tiling(client, true).is_some());
-        // A popup card fills its fixed-size surface.
-        assert!(frame_tiling(client, false).is_none());
+        }));
     }
 }
 

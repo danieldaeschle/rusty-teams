@@ -15,7 +15,7 @@ Options were: keep server decorations and hide the app's title bar on KDE (two l
 
 ## Decision
 
-Every window the app opens on Linux asks for client decorations. A fixed-size window gets no client frame (shadow, border, resize band) from the vendored `window_border`, so popups stay bare.
+Every window the app opens on Linux asks for client decorations. Popups keep the client frame (shadow, border) and grow by it, as on GNOME (`Root::content_sized`, #435).
 
 On Wayland, ring and meeting cards open as layer-shell surfaces on the overlay layer, anchored to the notification corner at the stack's margins, without keyboard focus. A compositor without layer shell (GNOME) and X11 keep the floating window. A layer surface cannot be moved, so a card whose slot changes is closed and opened again in the new slot.
 

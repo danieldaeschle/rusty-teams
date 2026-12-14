@@ -2351,7 +2351,7 @@ fn popup_options(slot: Slot, area: WorkArea) -> WindowOptions {
         show: true,
         kind: WindowKind::PopUp,
         // Linux: asked for server decorations (GPUI's default), KWin puts a title bar on the
-        // popup. A fixed-size window gets no client frame either, so it stays bare.
+        // popup. The window grows by the client frame instead (`Root::content_sized`).
         window_decorations: Some(WindowDecorations::Client),
         is_movable: false,
         is_resizable: false,
@@ -2525,8 +2525,6 @@ mod tests {
         let WindowKind::LayerShell(layer) = options.kind else {
             panic!("layer shell window");
         };
-        // Fixed size: the client frame leaves it alone and the card fills the surface.
-        assert!(!options.is_resizable);
         assert_eq!(layer.anchor, Anchor::BOTTOM | Anchor::RIGHT);
         assert_eq!(layer.margin, Some((px(0.), px(16.), px(12.), px(0.))));
 
