@@ -208,7 +208,7 @@ pub fn menus(updates: bool) -> Vec<Menu> {
         ]),
         // The OS actions also reach native dialogs (file picker); in our windows macOS
         // hands them back to GPUI as the text field actions.
-        Menu::new("Edit").items([
+        Menu::new(tr("app_menu.menu_edit")).items([
             MenuItem::os_action(tr("app_menu.undo"), Undo, OsAction::Undo),
             MenuItem::os_action(tr("app_menu.redo"), Redo, OsAction::Redo),
             MenuItem::separator(),
@@ -219,21 +219,21 @@ pub fn menus(updates: bool) -> Vec<Menu> {
             MenuItem::action(tr("app_menu.delete"), Delete),
             MenuItem::os_action(tr("app_menu.select_all"), SelectAll, OsAction::SelectAll),
         ]),
-        Menu::new("View").items([
+        Menu::new(tr("app_menu.menu_view")).items([
             MenuItem::action(tr("app_menu.actual_size"), ZoomReset),
             MenuItem::action(tr("app_menu.zoom_in"), ZoomIn),
             MenuItem::action(tr("app_menu.zoom_out"), ZoomOut),
             MenuItem::separator(),
             MenuItem::action(tr("app_menu.full_screen"), ToggleFullScreen),
         ]),
-        Menu::new("Window").items([
+        Menu::new(tr("app_menu.menu_window")).items([
             MenuItem::action(tr("app_menu.close"), CloseWindow),
             MenuItem::action(tr("app_menu.minimize"), MinimizeWindow),
             MenuItem::action(tr("app_menu.zoom"), ZoomWindow),
             MenuItem::separator(),
             MenuItem::action(tr("app_menu.bring_all_to_front"), BringAllToFront),
         ]),
-        Menu::new("Help").items(help),
+        Menu::new(tr("app_menu.menu_help")).items(help),
     ]
 }
 

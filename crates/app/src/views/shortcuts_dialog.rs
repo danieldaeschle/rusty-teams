@@ -2,7 +2,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
-use super::shortcuts::{Group, shortcuts_in};
+use super::shortcuts::{Group, label_text, shortcuts_in};
 use super::widgets::symbol;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
@@ -91,7 +91,7 @@ fn group_block(group: Group) -> Div {
             .justify_between()
             .gap(px(SECTION_GAP))
             .text_size(px(13.))
-            .child(div().flex_1().min_w_0().child(shortcut.label))
+            .child(div().flex_1().min_w_0().child(label_text(shortcut.label)))
             .child(key_chip(shortcut.display_keys()))
     });
     v_flex()

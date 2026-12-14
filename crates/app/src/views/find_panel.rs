@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use crate::i18n::tr;
 use chrono::{Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -15,9 +16,9 @@ use teams_core::substrate_search::{QueryRequest, QueryResults, QueryScope, Searc
 use super::widgets::icon;
 use crate::app_state::{AppState, Selection};
 use crate::find_in_chat::{
-    DATE_LABEL, DateRange, EMPTY_HINT, FIND_IN_CHANNEL, FIND_IN_CHAT, FROM_LABEL, FindFilters,
-    FindHit, HAS_ATTACHMENT_LABEL, LOAD_ERROR, LOADING, MENTIONS_LABEL, NO_RESULTS_CHANNEL,
-    NO_RESULTS_CHAT, Sender, from_local, from_record, from_server, group_by_month, merge,
+    DateRange, FindFilters, FindHit, Sender, date_label, empty_hint, find_in_channel, find_in_chat,
+    from_label, from_local, from_record, from_server, group_by_month, has_attachment_label,
+    load_error, loading, mentions_label, merge, no_results_channel, no_results_chat,
     no_results_with_filters, same_user, step_index,
 };
 use crate::format;
@@ -278,7 +279,7 @@ impl FindPanel {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::row_hover()))
-                    .tooltip(|window, cx| Tooltip::new("Close").build(window, cx))
+                    .tooltip(|window, cx| Tooltip::new(tr("common.close")).build(window, cx))
                     .child(icon(IconName::Close, 14., theme::text_muted()))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FindPanelEvent::Close))),
             )
@@ -316,14 +317,14 @@ impl FindPanel {
             .child(self.date_chip(panel))
             .child(self.toggle_chip(
                 "find-has-attachment",
-                HAS_ATTACHMENT_LABEL,
+                has_attachment_label(),
                 self.filters.has_attachment,
                 |filters| filters.has_attachment = !filters.has_attachment,
                 cx,
             ))
             .child(self.toggle_chip(
                 "find-mentions",
-                MENTIONS_LABEL,
+                mentions_label(),
                 self.filters.mentions_me,
                 |filters| filters.mentions_me = !filters.mentions_me,
                 cx,
@@ -334,7 +335,7 @@ impl FindPanel {
         let selected = self.filters.from.clone();
         let label = selected
             .as_ref()
-            .map_or(FROM_LABEL.to_owned(), |sender| sender.name.clone());
+            .map_or_else(from_label, |sender| sender.name.clone());
         let senders = self.senders.clone();
         chip_button("find-from", label, selected.is_some()).dropdown_menu(move |menu, _, _| {
             senders.iter().fold(menu, |menu, sender| {
@@ -360,31 +361,29 @@ impl FindPanel {
 
     fn date_chip(&self, panel: WeakEntity<FindPanel>) -> impl IntoElement {
         let selected = self.filters.date;
-        let label = selected.map_or(DATE_LABEL, DateRange::label);
-        chip_button("find-date", label.to_owned(), selected.is_some()).dropdown_menu(
-            move |menu, _, _| {
-                DateRange::ALL.into_iter().fold(menu, |menu, range| {
-                    let checked = selected == Some(range);
-                    let panel = panel.clone();
-                    menu.item(PopupMenuItem::new(range.label()).checked(checked).on_click(
-                        move |_, _, cx| {
-                            let pick = (!checked).then_some(range);
-                            panel
-                                .update(cx, |panel, cx| {
-                                    panel.update_filters(|filters| filters.date = pick, cx)
-                                })
-                                .ok();
-                        },
-                    ))
-                })
-            },
-        )
+        let label = selected.map_or_else(date_label, DateRange::label);
+        chip_button("find-date", label, selected.is_some()).dropdown_menu(move |menu, _, _| {
+            DateRange::ALL.into_iter().fold(menu, |menu, range| {
+                let checked = selected == Some(range);
+                let panel = panel.clone();
+                menu.item(PopupMenuItem::new(range.label()).checked(checked).on_click(
+                    move |_, _, cx| {
+                        let pick = (!checked).then_some(range);
+                        panel
+                            .update(cx, |panel, cx| {
+                                panel.update_filters(|filters| filters.date = pick, cx)
+                            })
+                            .ok();
+                    },
+                ))
+            })
+        })
     }
 
     fn toggle_chip(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: String,
         selected: bool,
         change: fn(&mut FindFilters),
         cx: &mut Context<Self>,
@@ -417,15 +416,15 @@ impl FindPanel {
                 no_results_with_filters(&self.query)
             } else {
                 match self.selection {
-                    Selection::Chat(_) => NO_RESULTS_CHAT.to_owned(),
-                    Selection::Channel(_) => NO_RESULTS_CHANNEL.to_owned(),
+                    Selection::Chat(_) => no_results_chat(),
+                    Selection::Channel(_) => no_results_channel(),
                 }
             }
         };
         match self.status {
-            Status::Idle => Some(EMPTY_HINT.to_owned()),
-            Status::Failed => Some(LOAD_ERROR.to_owned()),
-            Status::Loading if self.hits.is_empty() => Some(LOADING.to_owned()),
+            Status::Idle => Some(empty_hint()),
+            Status::Failed => Some(load_error()),
+            Status::Loading if self.hits.is_empty() => Some(loading()),
             Status::Ready if self.hits.is_empty() => Some(no_results()),
             _ => None,
         }
@@ -588,10 +587,10 @@ fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
         })
 }
 
-fn panel_title(selection: &Selection) -> &'static str {
+fn panel_title(selection: &Selection) -> String {
     match selection {
-        Selection::Chat(_) => FIND_IN_CHAT,
-        Selection::Channel(_) => FIND_IN_CHANNEL,
+        Selection::Chat(_) => find_in_chat(),
+        Selection::Channel(_) => find_in_channel(),
     }
 }
 

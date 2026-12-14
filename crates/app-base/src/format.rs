@@ -498,7 +498,7 @@ mod tests {
     fn calendar_names_follow_the_app_language() {
         let _guard = crate::ui_locale::locale_test_lock();
         let date = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
-        rust_i18n::set_locale("de");
+        crate::ui_locale::apply_locale("de");
         assert_eq!(weekday_name(Weekday::Mon, WeekdayWidth::Full), "Montag");
         assert_eq!(weekday_name(Weekday::Thu, WeekdayWidth::Short), "Do");
         assert_eq!(weekday_name(Weekday::Sun, WeekdayWidth::Letter), "S");
@@ -507,7 +507,7 @@ mod tests {
             month_name(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()),
             "März"
         );
-        rust_i18n::set_locale("en");
+        crate::ui_locale::apply_locale("en");
         assert_eq!(weekday_name(Weekday::Mon, WeekdayWidth::Full), "Monday");
         assert_eq!(weekday_name(Weekday::Thu, WeekdayWidth::Letter), "T");
     }
@@ -516,7 +516,7 @@ mod tests {
     fn calendar_range_reads_german_with_dots() {
         let _guard = crate::ui_locale::locale_test_lock();
         let date = |month, day| NaiveDate::from_ymd_opt(2026, month, day).unwrap();
-        rust_i18n::set_locale("de");
+        crate::ui_locale::apply_locale("de");
         set_date_locale(Some("de-CH"));
         assert_eq!(
             calendar_range_label(date(11, 16), date(11, 20)),
@@ -530,14 +530,14 @@ mod tests {
             calendar_range_label(date(11, 16), date(11, 16)),
             "16. November 2026"
         );
-        rust_i18n::set_locale("en");
+        crate::ui_locale::apply_locale("en");
         set_date_locale(None);
     }
 
     #[test]
     fn calendar_range_follows_the_account_locale() {
         let _guard = crate::ui_locale::locale_test_lock();
-        rust_i18n::set_locale("en");
+        crate::ui_locale::apply_locale("en");
         let date = |month, day| NaiveDate::from_ymd_opt(2026, month, day).unwrap();
         set_date_locale(Some("en-GB"));
         assert_eq!(

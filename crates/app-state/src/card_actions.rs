@@ -15,9 +15,15 @@ use crate::data::{is_one_on_one, others};
 use crate::runtime;
 use crate::task_dialog::{UrlDialog, UrlDialogNext, open_url_dialog};
 
-const NOT_CONNECTED: &str = "Not connected";
-const READ_ONLY: &str = "Read-only mode";
-const CANCELLED: &str = "Cancelled";
+fn not_connected() -> String {
+    app_base::ui_locale::tr("state.card.not_connected")
+}
+fn read_only() -> String {
+    app_base::ui_locale::tr("state.card.read_only")
+}
+fn cancelled() -> String {
+    app_base::ui_locale::tr("state.card.cancelled")
+}
 const DIALOG_MESSAGE_HOLD: std::time::Duration = std::time::Duration::from_millis(2200);
 
 pub enum CardTask {
@@ -48,8 +54,8 @@ impl AppState {
         let answer = self.card_answer(&scope, task);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
-                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(CANCELLED.to_owned())),
-                None => Err(NOT_CONNECTED.to_owned()),
+                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
+                None => Err(not_connected()),
             };
             this.update(cx, |state, cx| {
                 state.finish_card_task(scope, action_key, answer, cx)
@@ -68,7 +74,7 @@ impl AppState {
             return Some(runtime::spawn(crate::demo::card_answer(task)));
         }
         if self.mode.read_only {
-            return Some(runtime::spawn(async { Err(READ_ONLY.to_owned()) }));
+            return Some(runtime::spawn(async { Err(read_only()) }));
         }
         let engine = self.engine.clone()?;
         let (conversation_id, message_id) =
@@ -118,7 +124,12 @@ impl AppState {
                 if self.replace_card(&scope, &json, cx) {
                     self.mark_done(&scope, &action_key, cx);
                 } else {
-                    self.fail_card_action(&scope, &action_key, "Unreadable card".into(), cx);
+                    self.fail_card_action(
+                        &scope,
+                        &action_key,
+                        app_base::ui_locale::tr("state.card.unreadable"),
+                        cx,
+                    );
                 }
             }
             CardActionOutcome::Message(text) => {
@@ -148,8 +159,8 @@ impl AppState {
         let answer = self.card_answer(&scope, CardTask::Submit(result));
         cx.spawn(async move |this, cx| {
             let answer = match answer {
-                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(CANCELLED.to_owned())),
-                None => Err(NOT_CONNECTED.to_owned()),
+                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
+                None => Err(not_connected()),
             };
             this.update(cx, |state, cx| {
                 state.finish_url_dialog_submit(&scope, answer, cx)

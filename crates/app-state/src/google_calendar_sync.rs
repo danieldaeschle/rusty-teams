@@ -99,7 +99,7 @@ pub async fn insert_google_event(
         .google_accounts
         .iter()
         .position(|account| account.id == account_id)
-        .ok_or_else(|| format!("Google account {account_id} missing"))?;
+        .ok_or_else(|| app_base::ui_locale::tr("state.calendar.google_account_missing"))?;
     ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
@@ -126,7 +126,7 @@ pub async fn respond_google_event(
         .google_accounts
         .iter()
         .position(|account| account.id == account_id)
-        .ok_or_else(|| format!("Google account {account_id} missing"))?;
+        .ok_or_else(|| app_base::ui_locale::tr("state.calendar.google_account_missing"))?;
     ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
@@ -156,7 +156,7 @@ pub async fn delete_google_event(
         .google_accounts
         .iter()
         .position(|account| account.id == account_id)
-        .ok_or_else(|| format!("Google account {account_id} missing"))?;
+        .ok_or_else(|| app_base::ui_locale::tr("state.calendar.google_account_missing"))?;
     ensure_access_token(accounts, index, &oauth).await?;
     let access = accounts.google_accounts[index].tokens.access_token.clone();
     GoogleCalendar::new(access)
@@ -175,7 +175,7 @@ async fn ensure_access_token(
     let needs_refresh =
         account.tokens.expires_at <= now + 60 || account.tokens.access_token.is_empty();
     if needs_refresh && account.tokens.refresh_token.is_empty() {
-        return Err("google token refresh failed: credentials missing; sign in again".to_owned());
+        return Err(refresh_failed(CREDENTIALS_MISSING));
     }
     if needs_refresh {
         match refresh_access_token(oauth, &account.tokens.refresh_token).await {
@@ -191,7 +191,7 @@ async fn ensure_access_token(
                 };
             }
             Err(error) => {
-                let message = format!("google token refresh failed: {error}");
+                let message = refresh_failed(&error.to_string());
                 crate::diagnostics::record(format!("calls: {message}"));
                 // Surface to week load as CalendarLoadFailure — never Ok([]) for auth fail.
                 return Err(message);
@@ -201,13 +201,39 @@ async fn ensure_access_token(
     Ok(())
 }
 
+// Errors stay in English while they are passed around and compared; `localize_error`
+// translates them where they are shown.
+const REFRESH_FAILED_PREFIX: &str = "google token refresh failed: ";
+const CREDENTIALS_MISSING: &str = "credentials missing; sign in again";
+const MISSING_CLIENT_ID: &str = "Google Calendar is not included in this build.";
+
+fn refresh_failed(detail: &str) -> String {
+    format!("{REFRESH_FAILED_PREFIX}{detail}")
+}
+
 fn missing_client_id() -> String {
-    app_base::ui_locale::tr("settings.calendar.not_in_build")
+    MISSING_CLIENT_ID.to_owned()
 }
 
 /// True when another fetch cannot succeed until the user signs in to Google again.
 pub fn needs_sign_in(message: &str) -> bool {
-    message.starts_with("google token refresh failed:") || message == missing_client_id()
+    message.starts_with(REFRESH_FAILED_PREFIX) || message == MISSING_CLIENT_ID
+}
+
+/// The error text in the UI language. Other messages are returned as they are.
+pub fn localize_error(message: &str) -> String {
+    if message == MISSING_CLIENT_ID {
+        return app_base::ui_locale::tr("settings.calendar.not_in_build");
+    }
+    let Some(detail) = message.strip_prefix(REFRESH_FAILED_PREFIX) else {
+        return message.to_owned();
+    };
+    let detail = if detail == CREDENTIALS_MISSING {
+        app_base::ui_locale::tr("state.calendar.google_credentials_missing")
+    } else {
+        detail.to_owned()
+    };
+    app_base::ui_locale::tr_with("state.calendar.google_refresh_failed", &[("error", &detail)])
 }
 
 #[cfg(test)]

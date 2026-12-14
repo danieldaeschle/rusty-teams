@@ -167,6 +167,12 @@ impl CardState {
     }
 
     pub fn set_input_error(&mut self, input_key: &str, message: String) {
+        // The core crate keeps the English default; a card's own `errorMessage` is shown as sent.
+        let message = if message == "Invalid value" {
+            app_base::ui_locale::tr("state.card.invalid_value")
+        } else {
+            message
+        };
         self.input_errors.insert(input_key.to_owned(), message);
     }
 

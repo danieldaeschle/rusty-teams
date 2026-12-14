@@ -31,9 +31,6 @@ const CHIP_NAME_MAX_WIDTH: f32 = 180.;
 const FIELD_MIN_HEIGHT: f32 = 36.;
 const FIELD_PADDING: f32 = 8.;
 const EMPTY_ICON_SIZE: f32 = 72.;
-const NEW_CONVERSATION_TITLE: &str = "You're starting a new conversation";
-const NEW_CONVERSATION_HINT: &str = "Type your first message below.";
-const TO_PLACEHOLDER: &str = "Enter name or email";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
@@ -245,8 +242,11 @@ impl EventEmitter<NewChatEvent> for NewChatDraft {}
 
 impl NewChatDraft {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(TO_PLACEHOLDER));
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Group name (optional)"));
+        let query =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("new_chat.to_placeholder")));
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr("new_chat.group_name_placeholder"))
+        });
         let subscriptions = vec![
             cx.subscribe_in(&query, window, Self::on_query_event),
             cx.subscribe_in(&name, window, Self::on_name_event),
@@ -644,9 +644,9 @@ impl NewChatDraft {
         let query = self.query_text(cx);
         let directory = &self.app.read(cx).directory;
         let label = if query.is_empty() {
-            "Suggested"
+            tr("new_chat.suggested")
         } else {
-            "People"
+            tr("new_chat.people")
         };
         let rows = results.into_iter().enumerate().map(|(index, pick)| {
             let detail = pick_detail(&pick);
@@ -724,16 +724,16 @@ impl NewChatDraft {
             })
             .children(rows)
             .when(self.search_failed, |popup| {
-                popup.child(note("Search failed".to_owned(), theme::red_soft()))
+                popup.child(note(tr("new_chat.search_failed"), theme::red_soft()))
             })
             .when(self.searching && results_empty, |popup| {
-                popup.child(note("Searching ...".to_owned(), theme::text_muted()))
+                popup.child(note(tr("new_chat.searching"), theme::text_muted()))
             })
             .when(
                 !self.searching && !self.search_failed && results_empty,
                 |popup| {
                     popup.child(note(
-                        format!("No people found for \"{query}\""),
+                        tr_with("new_chat.no_people", &[("query", &query)]),
                         theme::text_muted(),
                     ))
                 },
@@ -779,7 +779,7 @@ impl NewChatDraft {
                 div()
                     .text_size(px(14.))
                     .text_color(theme::text_muted())
-                    .child("To:"),
+                    .child(tr("new_chat.to_label")),
             )
             .children(chips)
             .child(
@@ -812,7 +812,7 @@ impl NewChatDraft {
                     div()
                         .text_size(px(14.))
                         .text_color(theme::text_muted())
-                        .child("Name"),
+                        .child(tr("new_chat.name")),
                 )
                 .child(
                     div()
@@ -862,13 +862,13 @@ impl NewChatDraft {
                         .text_size(px(15.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
-                        .child(NEW_CONVERSATION_TITLE),
+                        .child(tr("new_chat.starting_title")),
                 )
                 .child(
                     div()
                         .text_size(px(13.))
                         .text_color(theme::text_muted())
-                        .child(NEW_CONVERSATION_HINT),
+                        .child(tr("new_chat.starting_hint")),
                 )
                 .into_any_element(),
             [chip] => column
@@ -889,7 +889,7 @@ impl NewChatDraft {
                     div()
                         .text_size(px(12.))
                         .text_color(theme::text_muted())
-                        .child("No messages yet. Say hi."),
+                        .child(tr("new_chat.no_messages")),
                 )
                 .into_any_element(),
             chips => {
@@ -908,9 +908,9 @@ impl NewChatDraft {
                         div()
                             .text_size(px(13.))
                             .text_color(theme::text_muted())
-                            .child(format!(
-                                "New group chat with you and {} people",
-                                chips.len()
+                            .child(tr_with(
+                                "new_chat.new_group",
+                                &[("count", &chips.len().to_string())],
                             )),
                     )
                     .into_any_element()

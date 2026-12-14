@@ -63,6 +63,46 @@ struct Host {
     guest_session_tenant: Mutex<Option<String>>,
 }
 
+fn describe_browser_error(error: &browser::BrowserError) -> String {
+    use crate::i18n::tr_with;
+    use browser::BrowserError;
+    let number = |value: &dyn std::fmt::Display| value.to_string();
+    match error {
+        BrowserError::NoBrowser(endpoint) => {
+            tr_with("errors.browser.no_browser", &[("endpoint", endpoint)])
+        }
+        BrowserError::ChromeNotFound(detail) => {
+            tr_with("errors.browser.chrome_not_found", &[("error", detail)])
+        }
+        BrowserError::Environment(detail) => {
+            tr_with("errors.browser.environment", &[("error", detail)])
+        }
+        BrowserError::PortBusy(port) => {
+            tr_with("errors.browser.port_busy", &[("port", &number(port))])
+        }
+        BrowserError::PortTaken(port) => {
+            tr_with("errors.browser.port_taken", &[("port", &number(port))])
+        }
+        BrowserError::StartTimeout { port, seconds } => tr_with(
+            "errors.browser.start_timeout",
+            &[("port", &number(port)), ("seconds", &number(seconds))],
+        ),
+        BrowserError::StopTimeout { port, seconds } => tr_with(
+            "errors.browser.stop_timeout",
+            &[("port", &number(port)), ("seconds", &number(seconds))],
+        ),
+        BrowserError::SessionTaken(port) => {
+            tr_with("errors.browser.session_taken", &[("port", &number(port))])
+        }
+        BrowserError::Http(detail) => tr_with("errors.browser.http", &[("error", detail)]),
+        BrowserError::Cdp(detail) => tr_with("errors.browser.devtools", &[("error", detail)]),
+        BrowserError::Parse(detail) => tr_with("errors.browser.parse", &[("error", detail)]),
+        BrowserError::Launch(error) => {
+            tr_with("errors.browser.launch", &[("error", &error.to_string())])
+        }
+    }
+}
+
 impl BrowserHost {
     /// `stale_guest_logins`: a guest org's sign-in page left open (e.g. after leaving that org)
     /// would ask the home org to sign in, so it is closed whenever the browser comes up.
@@ -218,7 +258,7 @@ impl BrowserHost {
                 Err(error) => {
                     log::warn!("browser login window failed: {error}");
                     host.set_login_launch(LoginLaunch::Idle);
-                    host.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                    host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                 }
             }
         });
@@ -281,7 +321,7 @@ impl BrowserHost {
                     host.set_guest_sign_in_tenant(None);
                     host.set_guest_sign_in_since(None);
                     host.set_login_launch(LoginLaunch::Idle);
-                    host.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                    host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                 }
             }
         });
@@ -397,7 +437,7 @@ impl BrowserHost {
                 };
                 if let Err(error) = hidden {
                     log::error!("Failed to switch Chrome to headless: {error}");
-                    self.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                    self.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                 } else {
                     if let Some(realm) = guest {
                         self.set_guest_session_tenant(Some(realm));
@@ -427,7 +467,7 @@ impl BrowserHost {
             }
             Err(error) => {
                 log::warn!("Could not detect Chrome/Chromium on system: {error}");
-                self.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                self.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                 return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
             }
         };
@@ -476,7 +516,7 @@ impl BrowserHost {
                 }
                 Err(error) => {
                     log::warn!("browser launch failed: {error}");
-                    host.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                    host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                 }
             }
             host.close_stale_guest_logins(&supervisor_browser);
@@ -519,7 +559,7 @@ impl BrowserHost {
                             Err(error) => {
                                 log::error!("Failed to open login window: {error}");
                                 host.publish_sign_in(BrowserSignInState::Failed(
-                                    error.to_string(),
+                                    describe_browser_error(&error),
                                 ));
                             }
                         }
@@ -537,7 +577,7 @@ impl BrowserHost {
                             let error =
                                 browser::BrowserError::PortTaken(supervisor_browser.config().port);
                             log::warn!("{error}: not using it");
-                            host.publish_sign_in(BrowserSignInState::Failed(error.to_string()));
+                            host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
                             continue;
                         }
                         log::info!("Chrome browser ready on port");

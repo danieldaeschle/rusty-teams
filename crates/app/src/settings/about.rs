@@ -2,6 +2,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::rows::{caption, control_row, text_button};
+use crate::i18n::tr;
 use crate::{format, updater};
 
 pub fn render() -> Div {
@@ -11,14 +12,14 @@ pub fn render() -> Div {
         .w_full()
         .child(caption("RUSTY TEAMS"))
         .child(control_row(
-            "Version",
+            tr("settings.help.version"),
             format::short_version(build_id, env!("CARGO_PKG_VERSION")),
             div(),
         ))
         .child(control_row(
-            "Build",
+            tr("settings.about.build"),
             build_id.to_owned(),
-            text_button("settings-copy-build", "Copy").on_click(move |_, _, cx| {
+            text_button("settings-copy-build", tr("common.copy")).on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
             }),
         ))

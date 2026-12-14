@@ -377,7 +377,7 @@ impl ConversationView {
                 .ghost()
                 .size(px(POP_IN_BUTTON_SIZE))
                 .rounded(px(8.))
-                .tooltip(chat_pop_out::POP_IN_TOOLTIP)
+                .tooltip(chat_pop_out::pop_in_tooltip())
                 .on_click(move |_, window, cx| {
                     chat_pop_out::return_to_main_window(&app, &chat_id, window, cx)
                 })

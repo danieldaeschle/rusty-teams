@@ -111,7 +111,7 @@ pub enum AppEvent {
     ChatSettings,
     FollowedStatus {
         user_id: String,
-        text: &'static str,
+        text: String,
     },
     /// A new message in an org that is not open in this window.
     OrgMessage(crate::org_watch::OrgMessage),
@@ -205,7 +205,7 @@ pub struct AppState {
     pub notice_count: u64,
     pub followed_presence: Vec<crate::presence_follow::FollowedPerson>,
     pub dismissed_absence_notices: std::collections::HashSet<String>,
-    pub followed_changes: Vec<(String, &'static str)>,
+    pub followed_changes: Vec<(String, String)>,
     pub keep_unread: Option<String>,
     pub restorable_deletes: crate::restorable_deletes::RestorableDeletes,
     pub typing: TypingState,
@@ -324,8 +324,46 @@ pub fn selection_for(sidebar: &Sidebar, conversation_id: &str) -> Option<Selecti
         .then(|| Selection::Channel(conversation_id.to_owned()))
 }
 
+/// Like [`selection_for`] but falls back to the store for conversations that
+/// have not yet appeared in the sidebar (e.g. a background chat with a new
+/// notification before the first sync).
+pub fn selection_for_or_store(
+    sidebar: &Sidebar,
+    store: &store::Store,
+    conversation_id: &str,
+) -> Option<Selection> {
+    if let Some(sel) = selection_for(sidebar, conversation_id) {
+        return Some(sel);
+    }
+    if store.channel(conversation_id).ok().flatten().is_some() {
+        return Some(Selection::Channel(conversation_id.to_owned()));
+    }
+    if store.chat(conversation_id).ok().flatten().is_some() {
+        return Some(Selection::Chat(conversation_id.to_owned()));
+    }
+    None
+}
+
 pub fn chat_title(chat: &ChatRecord) -> String {
-    chat.display_title()
+    if chat.title.trim().is_empty() && chat.member_summary.trim().is_empty() {
+        return app_base::ui_locale::tr("common.chat");
+    }
+    localized_title(chat.display_title())
+}
+
+/// Chat titles are stored with the English placeholders of the services ("(only you)",
+/// "Unknown User"); they are shown in the UI language.
+fn localized_title(title: String) -> String {
+    if title == "(only you)" {
+        app_base::ui_locale::tr("state.chat.only_you")
+    } else if title.contains(graph::UNKNOWN_USER_NAME) {
+        title.replace(
+            graph::UNKNOWN_USER_NAME,
+            &app_base::ui_locale::tr("state.chat.unknown_user"),
+        )
+    } else {
+        title
+    }
 }
 
 pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
@@ -335,7 +373,7 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
             .iter()
             .find(|chat| &chat.id == id)
             .map(chat_title)
-            .unwrap_or_else(|| "Chat".to_owned()),
+            .unwrap_or_else(|| app_base::ui_locale::tr("common.chat")),
         Selection::Channel(id) => sidebar
             .teams
             .iter()
@@ -345,7 +383,7 @@ pub fn selection_title(sidebar: &Sidebar, selection: &Selection) -> String {
                     .find(|channel| &channel.id == id)
                     .map(|channel| format!("{} / {}", team.team.name, channel.name))
             })
-            .unwrap_or_else(|| "Channel".to_owned()),
+            .unwrap_or_else(|| app_base::ui_locale::tr("state.channel.title_fallback")),
     }
 }
 
@@ -693,7 +731,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            "Chat list setting",
+            app_base::ui_locale::tr("state.label.chat_list_setting"),
             async move { engine.set_section_enabled(section, enabled).await },
             |state, cx| {
                 let stored = teams_core::stored_section_settings(&state.store);
@@ -714,7 +752,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            "Skin tone",
+            app_base::ui_locale::tr("state.label.skin_tone"),
             async move { engine.set_skin_tone(tone).await },
             move |state, _| {
                 let _ = teams_core::store_account_skin_tone(&state.store, previous);
@@ -1634,7 +1672,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            "Mark all as read",
+            app_base::ui_locale::tr("sidebar.mark_all_read"),
             async move { engine.mark_all_channels_read().await },
             move |state, cx| {
                 let _ = state.store.apply_channel_read_states(&previous_unread);

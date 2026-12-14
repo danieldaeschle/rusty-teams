@@ -34,7 +34,8 @@ pub(super) fn subject_input(
     cx: &mut Context<ConversationView>,
 ) -> Entity<InputState> {
     cx.new(|cx| {
-        InputState::new(window, cx).placeholder(crate::views::composer::SUBJECT_PLACEHOLDER)
+        InputState::new(window, cx)
+            .placeholder(crate::i18n::tr(crate::views::composer::SUBJECT_PLACEHOLDER))
     })
 }
 
@@ -533,7 +534,10 @@ impl ConversationView {
             Err(error) => Some(short_error(&error)),
         };
         if let Some(failure) = failure {
-            self.notice = Some(format!("Could not load all replies: {failure}"));
+            self.notice = Some(crate::i18n::tr_with(
+                "conversation.notice.load_replies_failed",
+                &[("error", &failure)],
+            ));
         }
         self.rebuild(false, cx);
     }

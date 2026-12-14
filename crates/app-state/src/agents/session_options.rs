@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use agents::{DesktopSession, Environment, RunningSession};
+use app_base::ui_locale::{tr, tr_with};
 use chrono::{DateTime, Datelike, Local, Utc};
 use mcp::install::{Homes, Location};
 
@@ -28,11 +29,17 @@ pub struct SessionOption {
 pub fn relative_age(now: DateTime<Utc>, then: DateTime<Utc>) -> String {
     let age = now - then;
     if age.num_minutes() < 1 {
-        "now".to_owned()
+        tr("agent_run.age_now")
     } else if age.num_hours() < 1 {
-        format!("{}m", age.num_minutes())
+        tr_with(
+            "agent_run.age_minutes",
+            &[("n", &age.num_minutes().to_string())],
+        )
     } else if age.num_days() < 1 {
-        format!("{}h", age.num_hours())
+        tr_with(
+            "agent_run.age_hours",
+            &[("n", &age.num_hours().to_string())],
+        )
     } else if age.num_days() < WEEK_DAYS {
         let weekday = then.with_timezone(&Local).weekday();
         crate::format::weekday_name(weekday, crate::format::WeekdayWidth::Short)
@@ -44,10 +51,10 @@ pub fn relative_age(now: DateTime<Utc>, then: DateTime<Utc>) -> String {
 fn run_meta(run: &AgentRun, now: DateTime<Utc>) -> String {
     let age = relative_age(now, run.ended_at.unwrap_or(run.started_at));
     match run.state {
-        RunState::Running => "Running".to_owned(),
-        RunState::Done => format!("Done - {age}"),
-        RunState::Failed { .. } => format!("Failed - {age}"),
-        RunState::Stopped => format!("Stopped - {age}"),
+        RunState::Running => tr("agents.panel.running"),
+        RunState::Done => tr_with("agent_run.meta_done", &[("age", age.as_str())]),
+        RunState::Failed { .. } => tr_with("agent_run.meta_failed", &[("age", age.as_str())]),
+        RunState::Stopped => tr_with("agent_run.meta_stopped", &[("age", age.as_str())]),
     }
 }
 
@@ -110,7 +117,7 @@ pub fn merged_options(
                 session_id: session.session_id.clone(),
                 working_dir,
                 label: truncated(&title, LABEL_CHARS),
-                meta: "Running".to_owned(),
+                meta: tr("agents.panel.running"),
                 running: true,
                 inbox: Some(InboxTarget {
                     session: session.clone(),
@@ -131,8 +138,13 @@ pub fn merged_options(
                 working_dir: session.working_dir.clone(),
                 label: truncated(&session.title, LABEL_CHARS),
                 meta: activity.map_or_else(
-                    || "Idle".to_owned(),
-                    |activity| format!("Idle - {}", relative_age(now, activity)),
+                    || tr("agent_run.idle"),
+                    |activity| {
+                        tr_with(
+                            "agent_run.idle_age",
+                            &[("age", relative_age(now, activity).as_str())],
+                        )
+                    },
                 ),
                 running: false,
                 inbox: None,
@@ -217,7 +229,7 @@ pub fn attach_inboxes(options: &mut [SessionOption], load: &SessionLoad) {
             .find(|session| session.session_id == option.session_id)
         {
             option.running = true;
-            option.meta = "Running".to_owned();
+            option.meta = tr("agents.panel.running");
             option.inbox = Some(InboxTarget {
                 session: session.clone(),
                 sessions_dir: load.sessions_dir.clone(),

@@ -12,7 +12,6 @@ use super::week_grid::{
 };
 use crate::app_state::AppState;
 
-pub const CALENDAR_LOAD_FAILURE: &str = "We couldn't load your calendar.";
 const CACHE_KEEP_DAYS: i64 = 90;
 const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
 
@@ -294,7 +293,12 @@ impl AppState {
                 .await;
                 if result.is_ok() {
                     // Keep only refreshed tokens: a toggle made meanwhile must survive.
-                    let _ = store::merge_google_tokens(&store, &fetched_accounts);
+                    let merge_store = store.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _turn = store::keyring_lock();
+                        store::merge_google_tokens(&merge_store, &fetched_accounts)
+                    })
+                    .await;
                 }
                 Some(result)
             };
@@ -306,7 +310,12 @@ impl AppState {
                 let result =
                     crate::caldav_sync::fetch_caldav_events(&mut fetched_accounts, from, to).await;
                 if result.is_ok() {
-                    let _ = store::merge_caldav_metadata(&store, &fetched_accounts);
+                    let merge_store = store.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _turn = store::keyring_lock();
+                        store::merge_caldav_metadata(&merge_store, &fetched_accounts)
+                    })
+                    .await;
                 }
                 Some(result)
             };
@@ -317,7 +326,7 @@ impl AppState {
                 Some(crate::ics_sync::fetch_ics_events(&accounts, from, to).await)
             };
             let (outlook, google, caldav, ics) = tokio::join!(outlook, google, caldav, ics);
-            // join! polls on this one task, so the two store merges above never interleave.
+            // The two store merges above hold the keyring turn, so they never interleave.
             // Results go in a fixed source order, whichever finished first.
             let mut combined = Vec::new();
             let mut failures = Vec::new();
@@ -336,6 +345,11 @@ impl AppState {
                 &mut combined,
                 &mut failures,
             );
+            for failure in &mut failures {
+                if matches!(failure.source, CalendarSource::Google) {
+                    failure.message = crate::google_calendar_sync::localize_error(&failure.message);
+                }
+            }
             let caldav_count = take_source(
                 caldav,
                 CalendarSource::CalDav,
@@ -368,7 +382,7 @@ impl AppState {
                     Vec::new(),
                     vec![CalendarLoadFailure {
                         source: CalendarSource::Outlook,
-                        message: CALENDAR_LOAD_FAILURE.to_owned(),
+                        message: app_base::ui_locale::tr("calls.notice.calendar_load_failed"),
                         sign_in: false,
                     }],
                 )

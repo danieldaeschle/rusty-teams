@@ -1,7 +1,6 @@
 pub mod recent;
 
 use app_base::emoji::typing;
-use gpui_kit::component::locale;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -148,12 +147,19 @@ fn best_match(emoji: &'static Emoji, query: &str) -> Option<(Tier, usize, Match)
 }
 
 pub fn glyphs() -> impl Iterator<Item = &'static str> {
-    index(&locale()).iter().map(|emoji| emoji.glyph)
+    index(&app_base::ui_locale::active_language())
+        .iter()
+        .map(|emoji| emoji.glyph)
 }
 
 /// Ranked by: recent, exact, shortcode prefix, localized prefix, word start, contains, emoji order.
 pub fn search(query: &str, recent: &[String], limit: usize) -> Vec<Match> {
-    search_in(&locale(), query, recent, limit)
+    search_in(
+        &app_base::ui_locale::active_language(),
+        query,
+        recent,
+        limit,
+    )
 }
 
 fn search_in(language: &str, query: &str, recent: &[String], limit: usize) -> Vec<Match> {

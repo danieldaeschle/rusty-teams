@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use chrono::{Local, Offset, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -55,7 +56,7 @@ impl Render for MeetingToastView {
         let dismiss_app = self.app.clone();
         let snooze = answer_button(
             "meeting-snooze",
-            "Snooze",
+            &tr("notify.snooze"),
             IconName::AlarmClock,
             theme::popup_hover(),
             theme::text(),
@@ -83,7 +84,7 @@ impl Render for MeetingToastView {
             });
         let join = answer_button(
             "meeting-join",
-            "Join",
+            &tr("notify.join"),
             IconName::Video,
             theme::accent(),
             theme::on_accent(),

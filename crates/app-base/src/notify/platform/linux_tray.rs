@@ -1,5 +1,5 @@
 //! Tray icon on Linux through the StatusNotifierItem D-Bus protocol (KDE Plasma
-//! natively; GNOME with the AppIndicator extension).
+//! natively; GNOME with the AppIndicator extension; other hosts such as Quickshell bars).
 
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -41,8 +41,8 @@ impl Labels {
             open: tr("tray.open"),
             notifications: tr("tray.notifications"),
             quit: tr("tray.quit"),
-            duration: tray_status::duration_menu_label().to_owned(),
-            reset: tray_status::reset_label().to_owned(),
+            duration: tray_status::duration_menu_label(),
+            reset: tray_status::reset_label(),
         }
     }
 }
@@ -77,7 +77,7 @@ fn status_submenu(item: &Item) -> MenuItem<Item> {
         let label = tray_status::choice_label(kind);
         entries.push(
             CheckmarkItem {
-                label: menu_label(label),
+                label: menu_label(&label),
                 checked: item.forced == Some(kind),
                 activate: Box::new(move |item: &mut Item| item.send(TrayCommand::SetStatus(kind))),
                 ..Default::default()
@@ -91,7 +91,7 @@ fn status_submenu(item: &Item) -> MenuItem<Item> {
     for duration in tray_status::STATUS_DURATIONS {
         duration_items.push(
             StandardItem {
-                label: menu_label(duration.label()),
+                label: menu_label(&duration.label()),
                 enabled: duration_enabled,
                 activate: Box::new(move |item: &mut Item| {
                     item.send(TrayCommand::SetStatusDuration(duration))
@@ -214,7 +214,9 @@ impl Tray {
             dotted,
             symbolic: is_default_icon(icon_png) && install_symbolic_icons(),
         };
-        let handle = match item.spawn() {
+        // Flatpak's bus proxy does not let the app own `org.kde.StatusNotifierItem-*`, so there the
+        // item registers with the host by its unique bus name instead.
+        let handle = match item.disable_dbus_name(in_flatpak()).spawn() {
             Ok(handle) => handle,
             Err(error) => {
                 log::warn!("no tray icon: {error}");
@@ -274,9 +276,13 @@ fn is_default_icon(icon_png: &[u8]) -> bool {
     icon_png == crate::appearance::AppIcon::default().png()
 }
 
+fn in_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some()
+}
+
 fn install_symbolic_icons() -> bool {
     // The tray host cannot read the sandbox's data folder: it would get a name it cannot load.
-    if std::env::var_os("FLATPAK_ID").is_some() {
+    if in_flatpak() {
         return false;
     }
     let Some(layout) = Layout::current() else {
@@ -463,9 +469,9 @@ mod tests {
             })
             .collect();
         for kind in tray_status::STATUS_CHOICES {
-            assert!(labels.contains(&tray_status::choice_label(kind)));
+            assert!(labels.contains(&tray_status::choice_label(kind).as_str()));
         }
-        assert!(labels.contains(&tray_status::reset_label()));
-        assert!(labels.contains(&tray_status::duration_menu_label()));
+        assert!(labels.contains(&tray_status::reset_label().as_str()));
+        assert!(labels.contains(&tray_status::duration_menu_label().as_str()));
     }
 }

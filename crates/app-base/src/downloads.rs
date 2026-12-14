@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::ui_locale::{tr, tr_with};
+
 const FALLBACK_FILE_NAME: &str = "file";
 const PART_SUFFIX: &str = ".part";
 /// What the temp name adds to the target name: "." + 6 random chars (tempfile's default) + ".part".
@@ -47,25 +49,28 @@ pub fn button_look(state: Option<&DownloadState>) -> ButtonLook {
         None => ButtonLook {
             symbol: "download",
             percent: None,
-            tooltip: "Download".to_owned(),
+            tooltip: tr("base.download.download"),
             clickable: true,
         },
         Some(DownloadState::Saving(percent)) => ButtonLook {
             symbol: "download",
             percent: Some(*percent),
-            tooltip: "Saving".to_owned(),
+            tooltip: tr("base.download.saving"),
             clickable: false,
         },
         Some(DownloadState::Saved(path)) => ButtonLook {
             symbol: "folder_open",
             percent: None,
-            tooltip: format!("Show in folder: {}", display_path(path, home_dir())),
+            tooltip: tr_with(
+                "base.download.show_in_folder",
+                &[("path", &display_path(path, home_dir()))],
+            ),
             clickable: true,
         },
         Some(DownloadState::Failed(reason)) => ButtonLook {
             symbol: "refresh",
             percent: None,
-            tooltip: format!("Save failed: {reason}. Click to retry"),
+            tooltip: tr_with("base.download.save_failed", &[("reason", reason.as_str())]),
             clickable: true,
         },
     }

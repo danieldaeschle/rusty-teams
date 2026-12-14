@@ -59,7 +59,7 @@ pub fn app_icon_image(app_icon: AppIcon) -> Arc<Image> {
         .clone()
 }
 
-fn mode_pill(label: &'static str) -> Div {
+fn mode_pill(label: String) -> Div {
     title_pill(label, theme::amber()).debug_selector(|| "shell/title-bar/mode-pill".into())
 }
 
@@ -83,11 +83,11 @@ fn title_pill(label: impl Into<SharedString>, color: Hsla) -> Div {
         .child(label.into())
 }
 
-pub fn mode_label(mode: Mode) -> Option<&'static str> {
+pub fn mode_label(mode: Mode) -> Option<String> {
     if mode.demo {
-        Some("Demo")
+        Some(tr("title_bar.demo"))
     } else if mode.read_only {
-        Some("Read-only")
+        Some(tr("title_bar.read_only"))
     } else {
         None
     }
@@ -162,7 +162,7 @@ struct Reserved {
 struct TitleBarRow {
     app_icon: AppIcon,
     account: Option<SharedString>,
-    mode_label: Option<&'static str>,
+    mode_label: Option<String>,
     controls: Vec<AnyElement>,
     on_search: Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
     on_close: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
@@ -174,7 +174,7 @@ struct TitleBarRow {
 pub fn render_title_bar(
     app_icon: AppIcon,
     account: Option<SharedString>,
-    mode_label: Option<&'static str>,
+    mode_label: Option<String>,
     controls: impl IntoIterator<Item = AnyElement>,
     on_search: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -330,6 +330,7 @@ impl RenderOnce for TitleBarRow {
 
 #[cfg(test)]
 mod tests {
+    use crate::i18n::tr;
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -371,7 +372,7 @@ mod tests {
                 .child(render_title_bar(
                     AppIcon::ALL[0],
                     Some("work".into()),
-                    Some("Demo"),
+                    Some(tr("title_bar.demo")),
                     [
                         update_button(&UpdateStatus::Ready, move |_, _, _| {
                             restarts.set(restarts.get() + 1)

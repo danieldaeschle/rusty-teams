@@ -8,7 +8,6 @@ use super::rules::{ChannelSignals, ChatKind, ChatSignals, Incoming, Preview};
 use crate::app_state::chat_title;
 
 const RECENT_WINDOW: usize = 20;
-const FILE_FALLBACK: &str = "File";
 const LATE_ARRIVALS_KEPT: usize = 500;
 
 #[derive(Default)]
@@ -323,7 +322,7 @@ pub fn preview_of(record: &MessageRecord) -> Preview {
     let file_name = teams_core::attachments(record)
         .into_iter()
         .find_map(|attachment| attachment.name);
-    Preview::Text(file_name.unwrap_or_else(|| FILE_FALLBACK.to_owned()))
+    Preview::Text(file_name.unwrap_or_else(|| app_base::ui_locale::tr("state.notify.file")))
 }
 
 #[cfg(test)]
@@ -731,7 +730,10 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(found.preview, Preview::Text(FILE_FALLBACK.into()));
+        assert_eq!(
+            found.preview,
+            Preview::Text(app_base::ui_locale::tr("state.notify.file"))
+        );
     }
 
     #[test]

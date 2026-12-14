@@ -133,7 +133,7 @@ fn call_row(
             popup
                 .when(can_call_back, |popup| {
                     popup.item(
-                        PopupMenuItem::new("Call back")
+                        PopupMenuItem::new(tr("calls.page.call_back"))
                             .icon(menu_icon(IconName::Phone))
                             .on_click(move |_, _, cx| {
                                 call_state.update(cx, |state, cx| {
@@ -144,7 +144,7 @@ fn call_row(
                 })
                 .when(can_open_chat, |popup| {
                     popup.item(
-                        PopupMenuItem::new("Open chat")
+                        PopupMenuItem::new(tr("calls.page.open_chat"))
                             .icon(menu_icon(IconName::MessageSquare))
                             .on_click(move |_, _, cx| {
                                 chat_state.update(cx, |state, cx| {
@@ -264,7 +264,7 @@ fn speed_dial_row(
             let remove_user_id = menu_user_id.clone();
             popup
                 .item(
-                    PopupMenuItem::new("Video call")
+                    PopupMenuItem::new(tr("calls.chrome.video_call"))
                         .icon(menu_icon(IconName::Video))
                         .on_click(move |_, _, cx| {
                             video_state.update(cx, |state, cx| {
@@ -273,7 +273,7 @@ fn speed_dial_row(
                         }),
                 )
                 .item(
-                    PopupMenuItem::new("Remove from speed dial")
+                    PopupMenuItem::new(tr("calls.page.remove_speed_dial"))
                         .icon(menu_icon(IconName::Delete))
                         .on_click(move |_, _, cx| {
                             remove_state.update(cx, |state, cx| {

@@ -22,9 +22,9 @@ pub fn create_targets(accounts: &CalendarAccounts) -> Vec<CalendarRef> {
 
 /// Format a partial-failure notice when the join link exists but a target failed.
 pub fn partial_create_notice(join_url: &str, failed: &[String]) -> String {
-    format!(
-        "Meeting link ready, but calendar write failed for {}: {join_url}",
-        failed.join(", ")
+    app_base::ui_locale::tr_with(
+        "calls.meeting.partial_create",
+        &[("calendars", failed.join(", ").as_str()), ("url", join_url)],
     )
 }
 
@@ -115,7 +115,8 @@ async fn write_target(
                 calendar_id,
                 &draft,
             )
-            .await?;
+            .await
+            .map_err(|error| crate::google_calendar_sync::localize_error(&error))?;
             Ok(format!("google:{}:{}", target.account_id, calendar_id))
         }
         CalendarProvider::CalDav => {

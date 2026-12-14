@@ -3,7 +3,6 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, 
 use gpui_kit::Context;
 use tokio::sync::oneshot;
 
-use super::actions::NOT_CONNECTED_NOTICE;
 use super::agenda::demo_join_url;
 use crate::app_state::AppState;
 use crate::runtime;
@@ -12,10 +11,6 @@ const AGENDA_KEYS: [&str; 4] = ["body", "bodyContent", "bodyContentType", "bodyP
 const HALF_HOUR_MINUTES: i64 = 30;
 /// Length of a new meeting when nothing else sets it (Teams: 30 minutes).
 pub const DEFAULT_LENGTH_MINUTES: i64 = 30;
-const READ_ONLY_MESSAGE: &str = "Meetings cannot be scheduled in read-only mode.";
-const RESPONSE_FAILED_NOTICE: &str = "Could not send your response";
-const DELETE_FAILED_NOTICE: &str = "Could not delete the meeting";
-const DELETE_READ_ONLY_NOTICE: &str = "Meetings cannot be deleted in read-only mode.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invitee {
@@ -75,15 +70,17 @@ pub fn draft_from_form(
 ) -> Result<MeetingDraft, String> {
     let subject = values.subject.trim();
     if subject.is_empty() {
-        return Err("Add a title.".to_owned());
+        return Err(app_base::ui_locale::tr("calls.meeting.err_title"));
     }
-    let date = values.date.ok_or_else(|| "Pick a date.".to_owned())?;
+    let date = values
+        .date
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_date"))?;
     let start = utc_of(zone, date, values.start)
-        .ok_or_else(|| "That start time does not exist.".to_owned())?;
-    let end =
-        utc_of(zone, date, values.end).ok_or_else(|| "That end time does not exist.".to_owned())?;
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_start"))?;
+    let end = utc_of(zone, date, values.end)
+        .ok_or_else(|| app_base::ui_locale::tr("calls.meeting.err_end"))?;
     if end <= start {
-        return Err("The end must be after the start.".to_owned());
+        return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
     }
     Ok(MeetingDraft {
         subject: subject.to_owned(),
@@ -100,11 +97,12 @@ pub fn draft_from_form(
 }
 
 pub fn attendee_for(invitee: &Invitee, looked_up: Option<String>) -> Result<Attendee, String> {
-    let address = invitee
-        .mail
-        .clone()
-        .or(looked_up)
-        .ok_or_else(|| format!("No email address found for {}.", invitee.name))?;
+    let address = invitee.mail.clone().or(looked_up).ok_or_else(|| {
+        app_base::ui_locale::tr_with(
+            "calls.meeting.err_no_email",
+            &[("name", invitee.name.as_str())],
+        )
+    })?;
     Ok(Attendee {
         name: invitee.name.clone(),
         address,
@@ -130,7 +128,7 @@ fn demo_event(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
         online: true,
         join_url: Some(demo_join_url("demo-new")),
         thread_id: None,
-        organizer_name: Some("You".to_owned()),
+        organizer_name: Some(app_base::ui_locale::tr("common.you")),
         organizer_address: None,
         ical_uid: None,
         show_as: draft.show_as,
@@ -177,11 +175,11 @@ impl AppState {
             return receiver;
         }
         if self.mode.read_only {
-            let _ = sender.send(Err(READ_ONLY_MESSAGE.to_owned()));
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.meeting.err_read_only")));
             return receiver;
         }
         let Some(launcher) = self.call_launcher.clone() else {
-            let _ = sender.send(Err(NOT_CONNECTED_NOTICE.to_owned()));
+            let _ = sender.send(Err(app_base::ui_locale::tr("calls.notice.not_connected")));
             return receiver;
         };
         let accounts = store::load_calendar_accounts(&self.store);
@@ -199,7 +197,7 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let outcome = created
                 .await
-                .unwrap_or_else(|_| Err("The request was cancelled.".to_owned()))
+                .unwrap_or_else(|_| Err(app_base::ui_locale::tr("calls.meeting.err_cancelled")))
                 .map(|_| ());
             if outcome.is_ok() {
                 this.update(cx, |state, cx| state.refresh_calendar(cx)).ok();
@@ -280,7 +278,7 @@ impl AppState {
 
     pub fn delete_calendar_event(&mut self, event_key: &str, cx: &mut Context<Self>) {
         if self.mode.read_only {
-            self.raise_notice(DELETE_READ_ONLY_NOTICE.to_owned(), None, cx);
+            self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), None, cx);
             return;
         }
         let Some(event) = self
@@ -334,7 +332,7 @@ impl AppState {
                         )
                         .await;
                         let _ = store::save_calendar_accounts(&store, &accounts);
-                        result
+                        result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
@@ -352,7 +350,7 @@ impl AppState {
                         result
                     }
                     chatsvc::CalendarSource::Ics => {
-                        Err("Read-only ICS subscriptions cannot delete events".into())
+                        Err(app_base::ui_locale::tr("calls.meeting.err_ics_delete"))
                     }
                 }
             }
@@ -367,7 +365,11 @@ impl AppState {
                 }
                 state.restore_calendar_event(snapshot);
                 cx.emit(crate::app_state::AppEvent::CallHistory);
-                state.raise_notice(DELETE_FAILED_NOTICE.to_owned(), None, cx);
+                state.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.delete_failed"),
+                    None,
+                    cx,
+                );
             })
             .ok();
         })
@@ -527,7 +529,11 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.mode.read_only {
-            self.raise_notice(RESPONSE_FAILED_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.response_failed"),
+                None,
+                cx,
+            );
             return;
         }
         let Some(event) = self
@@ -586,7 +592,7 @@ impl AppState {
                         )
                         .await;
                         let _ = store::save_calendar_accounts(&store, &accounts);
-                        result
+                        result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
@@ -605,7 +611,7 @@ impl AppState {
                         result
                     }
                     chatsvc::CalendarSource::Ics => {
-                        Err("Read-only ICS subscriptions cannot RSVP".into())
+                        Err(app_base::ui_locale::tr("calls.meeting.err_ics_rsvp"))
                     }
                 }
             }
@@ -619,7 +625,11 @@ impl AppState {
                 }
                 state.set_event_response(&event_id, previous);
                 cx.emit(crate::app_state::AppEvent::CallHistory);
-                state.raise_notice(RESPONSE_FAILED_NOTICE.to_owned(), None, cx);
+                state.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.response_failed"),
+                    None,
+                    cx,
+                );
             })
             .ok();
         })

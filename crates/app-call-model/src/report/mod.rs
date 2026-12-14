@@ -196,7 +196,10 @@ impl CallRecorder {
             CallUpdate::OwnHand(_) => self.confirm("hand"),
             CallUpdate::Reaction { mri, .. } if *mri == self.me.mri => self.confirm("reaction"),
             CallUpdate::Captions(CaptionState::Failed(message)) => {
-                self.settle("captions", Outcome::Failed(message.clone()));
+                self.settle(
+                    "captions",
+                    Outcome::Failed(app_base::ui_locale::localize_notice(message)),
+                );
             }
             CallUpdate::Captions(CaptionState::On) => self.confirm("captions"),
             CallUpdate::Caption(_) => self.captions += 1,
@@ -217,7 +220,9 @@ impl CallRecorder {
                 let present = entries.iter().filter(|entry| !entry.in_lobby).count();
                 self.peak_participants = self.peak_participants.max(present);
             }
-            CallUpdate::Notice(text) => self.notices.push((at_ms, text.clone())),
+            CallUpdate::Notice(text) => self
+                .notices
+                .push((at_ms, app_base::ui_locale::localize_notice(text))),
             CallUpdate::Health(health) => {
                 self.series.observe_health(health, at_ms);
                 if self.paths.last().map(|(_, path)| *path) != Some(health.path) {
