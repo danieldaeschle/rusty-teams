@@ -33,7 +33,7 @@ impl Shade {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub shade: Shade,
     pub background: u32,

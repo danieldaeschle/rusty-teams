@@ -168,6 +168,26 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 active_appearance::set_auto_fold_read_posts(!auto_fold, &store, cx);
             })
         })
+        .child(control_row(
+            "Custom theme file",
+            theme::config_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "~/.config/rustyteams/theme.toml".to_owned()),
+            h_flex()
+                .id("settings-reload-theme-file")
+                .h(px(30.))
+                .px(px(12.))
+                .items_center()
+                .rounded(px(6.))
+                .bg(theme::surface_raised())
+                .hover(|btn| btn.bg(theme::popup_hover()))
+                .cursor_pointer()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::text_strong())
+                .on_click(|_, _, cx| active_appearance::reload_theme_file(cx))
+                .child("Reload"),
+        ))
         .child(choice_group(
             tr("settings.appearance.color_scheme"),
             tr("settings.appearance.color_scheme_detail"),

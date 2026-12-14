@@ -30,8 +30,19 @@ pub fn install(store: &Store, cx: &mut App) {
     let system = system_theme(cx.window_appearance());
     theme::set_active_scheme(settings.color_scheme.id);
     theme::set_active_shade(settings.theme.shade(system));
+    if let Err(err) = theme::reload_overrides() {
+        log::warn!("failed to load theme overrides: {err}");
+    }
     zoom::set_factor(settings.zoom);
     cx.set_global(ActiveAppearance { settings, system });
+}
+
+pub fn reload_theme_file(cx: &mut App) {
+    if let Err(err) = theme::reload_overrides() {
+        log::warn!("failed to reload theme overrides: {err}");
+    }
+    theme::apply(cx);
+    cx.refresh_windows();
 }
 
 pub fn current(cx: &App) -> AppearanceSettings {
