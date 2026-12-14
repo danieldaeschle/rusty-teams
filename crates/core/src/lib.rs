@@ -44,6 +44,7 @@ mod italic;
 mod jumbo;
 mod legacy_card;
 mod library;
+mod line_fill;
 mod link_sync;
 mod links;
 mod mapping;

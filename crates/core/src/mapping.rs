@@ -50,10 +50,12 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         .map(OwnedPreview::from_graph);
     let last_event_system = preview.as_ref().is_some_and(|preview| preview.system);
     // Teams leaves calls, departures and renames out of the chat list line: the line of the message
-    // before stays. So does a body whose attachments the listing left out (Graph lists none).
+    // before stays. A message whose line the listing cannot read leaves the line unknown (no line
+    // time), so the chat's newest messages fill it.
     let keeps_stored_preview = preview
         .as_ref()
         .is_some_and(OwnedPreview::keeps_stored_line);
+    let line_unreadable = preview.as_ref().is_some_and(OwnedPreview::line_unreadable);
     ChatRecord {
         id: chat.id.clone(),
         kind: chat.chat_type.clone(),
@@ -64,7 +66,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
             .collect::<Vec<_>>()
             .join(", "),
         last_message_at,
-        preview_at: last_message_at.filter(|_| !keeps_stored_preview),
+        preview_at: last_message_at.filter(|_| !keeps_stored_preview && !line_unreadable),
         last_read_at,
         unread: !last_event_system
             && is_unread(chat.last_message_time(), last_read_at, last_from_me),
