@@ -599,46 +599,60 @@ async fn an_unknown_listener_is_never_adopted_or_stopped() {
 }
 
 #[tokio::test]
-async fn a_launch_without_the_matching_nonce_is_not_trusted() {
+async fn a_down_browser_with_unknown_ownership_does_not_take_the_port() {
     let harness = harness().await;
     *harness.launcher.own_profile.lock().unwrap() = None;
-    *harness.launcher.foreign.lock().unwrap() =
-        Some(vec![TEAMS, "about:blank#rusty-teams-owner-wrong"]);
-    let browser = browser::Browser::with_launcher(
-        harness.browser.config().clone(),
-        harness.launcher.clone(),
-        browser::Timeouts {
-            start: Duration::from_millis(200),
-            poll: Duration::from_millis(10),
-            ..Default::default()
-        },
-    );
-    assert!(matches!(
-        browser.ensure_running().await,
-        Err(BrowserError::StartTimeout { .. })
-    ));
-    assert!(browser.port_taken().await);
-    assert!(
-        !harness
-            .mock
-            .requests()
-            .iter()
-            .any(|request| request.starts_with("CDP "))
-    );
-    assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
+    assert!(!harness.browser.port_taken().await);
+    harness.mock.start(&[FOREIGN]).await;
+    *harness.launcher.own_profile.lock().unwrap() = Some(false);
+    assert!(harness.browser.port_taken().await);
+    harness.mock.kill().await;
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    assert!(!harness.browser.port_taken().await);
 }
 
 #[tokio::test]
-async fn a_fresh_launch_proves_unknown_ownership_with_its_nonce() {
+async fn windows_wsl_and_firefox_keep_unknown_owner_compatibility() {
+    for (platform, engine) in [
+        (browser::Platform::Windows, browser::Engine::Chromium),
+        (browser::Platform::Wsl, browser::Engine::Chromium),
+        (browser::Platform::Linux, browser::Engine::Firefox),
+    ] {
+        let harness = harness().await;
+        harness.mock.start(&[TEAMS]).await;
+        *harness.launcher.own_profile.lock().unwrap() = None;
+        let mut config = harness.browser.config().clone();
+        config.platform = platform;
+        config.engine = engine;
+        let browser = browser::Browser::with_launcher(
+            config,
+            harness.launcher.clone(),
+            browser::Timeouts::default(),
+        );
+        assert!(!browser.port_taken().await);
+        if engine == browser::Engine::Chromium {
+            browser.ensure_running().await.unwrap();
+            assert!(harness.launcher.requests.lock().unwrap().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn stopping_forgets_cached_ownership_before_another_listener_takes_the_port() {
     let harness = harness().await;
-    *harness.launcher.own_profile.lock().unwrap() = None;
-    harness.browser.ensure_running().await.unwrap();
+    harness.mock.start(&[TEAMS]).await;
     assert!(!harness.browser.port_taken().await);
-    assert_eq!(harness.mock.urls(), [TEAMS]);
-    harness.browser.login_window().await.unwrap();
-    let launches = harness.launcher.requests.lock().unwrap();
-    assert_ne!(launches[0].ownership_url, launches[1].ownership_url);
-    assert_eq!(harness.mock.urls(), [TEAMS]);
+    harness.browser.stop().await.unwrap();
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    harness.mock.start(&[FOREIGN]).await;
+    assert!(harness.browser.port_taken().await);
+    assert!(matches!(
+        harness.browser.tabs().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    harness.browser.stop_or_kill().await.unwrap();
+    assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
+    assert_eq!(harness.mock.urls(), [FOREIGN]);
 }
 
 #[tokio::test]

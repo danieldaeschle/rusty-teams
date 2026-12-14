@@ -97,8 +97,6 @@ struct Inner {
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
     /// Whether the browser on the port runs this profile, kept while the port keeps answering.
     owner: std::sync::Mutex<Option<bool>>,
-    /// Only a browser we just launched may prove ownership with this one-time blank tab.
-    launch_nonce: std::sync::Mutex<Option<String>>,
     /// Counts the app's launches of the browser, so watchers reconnect at once.
     launches: tokio::sync::watch::Sender<u64>,
     /// The user name of the account the app is signed in as, once it knows it.
@@ -265,7 +263,6 @@ impl Browser {
                 mcas,
                 other_wait: std::sync::Mutex::new(None),
                 owner: std::sync::Mutex::new(None),
-                launch_nonce: std::sync::Mutex::new(None),
                 launches: tokio::sync::watch::Sender::new(0),
                 login_hint: std::sync::OnceLock::new(),
                 apps,
@@ -895,14 +892,9 @@ impl Browser {
         let request = LaunchRequest {
             headless,
             start_urls: with_login_hint(start_urls, hint.as_deref()),
-            ownership_url: format!("about:blank#rusty-teams-owner-{}", uuid::Uuid::new_v4()),
         };
         self.forget_owner();
-        *self.inner.launch_nonce.lock().unwrap() = Some(request.ownership_url.clone());
-        if let Err(error) = self.inner.launcher.spawn(&request) {
-            self.inner.launch_nonce.lock().unwrap().take();
-            return Err(error);
-        }
+        self.inner.launcher.spawn(&request)?;
         self.inner.launches.send_modify(|launches| *launches += 1);
         let mode = if headless {
             Mode::Headless
@@ -913,19 +905,7 @@ impl Browser {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&config.mode_file, mode.file_content())?;
-        let running = self.wait_until_running().await;
-        if running.is_ok()
-            && let Some(id) = self.ownership_tab().await
-        {
-            if let Some(bidi) = &self.inner.bidi {
-                let _ = bidi.close_tab(&id).await;
-            } else {
-                let path = format!("/json/close/{id}");
-                let _ = http::request(config.port, "GET", &path, HTTP_TIMEOUT).await;
-            }
-        }
-        self.inner.launch_nonce.lock().unwrap().take();
-        running?;
+        self.wait_until_running().await?;
         self.open_ignored_start_urls(&request.start_urls).await
     }
 
@@ -1076,50 +1056,40 @@ impl Browser {
     /// killed. The answer is kept until the port stops answering or the app starts or stops its
     /// browser.
     pub async fn port_taken(&self) -> bool {
+        let port = self.inner.config.port;
+        if !crate::launch::listening(port) {
+            self.forget_owner();
+            return false;
+        }
         if let Ok(owner) = self.inner.owner.lock()
             && let Some(own) = *owner
         {
             return !own;
         }
         let launcher = self.inner.launcher.clone();
-        let port = self.inner.config.port;
-        let mut own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
+        let own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
             .await
             .ok()
             .flatten();
-        if own.is_none() && self.ownership_tab().await.is_some() {
-            own = Some(true);
-        }
         if own.is_some()
             && let Ok(mut owner) = self.inner.owner.lock()
         {
             *owner = own;
         }
-        own != Some(true)
-    }
-
-    /// Unknown listeners are never adopted across app runs. A just-launched browser can
-    /// prove it received our fresh start URL before any session data is sent to it.
-    async fn ownership_tab(&self) -> Option<String> {
-        let nonce = self.inner.launch_nonce.lock().ok()?.clone()?;
-        if let Some(bidi) = &self.inner.bidi {
-            return bidi
-                .contexts()
-                .await
-                .ok()?
-                .into_iter()
-                .find(|context| context.url == nonce)
-                .map(|context| context.id);
+        match own {
+            Some(own) => !own,
+            // Windows/WSL and Firefox retain their legacy compatibility path until
+            // ownership can be verified without breaking sign-in.
+            None if self.inner.config.engine == Engine::Firefox
+                || matches!(
+                    self.inner.config.platform,
+                    crate::config::Platform::Windows | crate::config::Platform::Wsl
+                ) =>
+            {
+                false
+            }
+            None => true,
         }
-        let response = http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT)
-            .await
-            .ok()?;
-        let targets: Vec<Value> = serde_json::from_slice(&response.body).ok()?;
-        targets.into_iter().find_map(|target| {
-            (target["type"] == "page" && target["url"] == nonce)
-                .then(|| target["id"].as_str().map(str::to_owned))
-                .flatten()
-        })
     }
 
     fn forget_owner(&self) {
@@ -1129,17 +1099,25 @@ impl Browser {
     }
 
     async fn stop_locked(&self, kill_fallback: bool) -> Result<(), BrowserError> {
+        self.forget_owner();
         if !self.is_running().await || self.port_taken().await {
             return Ok(());
         }
+        self.forget_owner();
         self.close_gracefully().await;
         let timeouts = &self.inner.timeouts;
-        if !self.wait_until_stopped().await && kill_fallback {
-            let launcher = self.inner.launcher.clone();
-            let port = self.inner.config.port;
-            let _ = tokio::task::spawn_blocking(move || launcher.kill_listener(port)).await;
-            self.wait_until_stopped().await;
+        if !self.wait_until_stopped().await {
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(self.inner.config.port));
+            }
+            if kill_fallback {
+                let launcher = self.inner.launcher.clone();
+                let port = self.inner.config.port;
+                let _ = tokio::task::spawn_blocking(move || launcher.kill_listener(port)).await;
+                self.wait_until_stopped().await;
+            }
         }
+        self.forget_owner();
         if self.is_running().await {
             return Err(BrowserError::StopTimeout {
                 port: self.inner.config.port,

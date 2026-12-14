@@ -79,10 +79,18 @@ fn parse_ss_listener(output: &str, port: u16) -> Listener {
         })
 }
 
-/// `lsof` lists only the sockets it may see, so on macOS another user's listener reads as
-/// nobody.
-fn parse_lsof_listener(output: &str) -> Listener {
-    parse_lsof_pid(output).map_or(Listener::Nobody, Listener::Pid)
+/// `lsof` hides other users' sockets: an answering port with no listed PID is not ours.
+fn parse_lsof_listener(output: &str, port: u16) -> Listener {
+    parse_lsof_pid(output).map_or_else(
+        || {
+            if crate::launch::listening(port) {
+                Listener::Hidden
+            } else {
+                Listener::Nobody
+            }
+        },
+        Listener::Pid,
+    )
 }
 
 /// Like [`run`], but a failed command is an error: inside the Flatpak `flatpak-spawn` starts
@@ -110,7 +118,7 @@ fn localhost_listener(platform: Platform, port: u16) -> Result<Listener, Browser
         Platform::Macos => {
             let address = format!("-iTCP@127.0.0.1:{port}");
             let output = run_listing("lsof", &["-nP", &address, "-sTCP:LISTEN"], Some(1))?;
-            Ok(parse_lsof_listener(&output))
+            Ok(parse_lsof_listener(&output, port))
         }
         Platform::Windows | Platform::Wsl => Err(BrowserError::Cdp(
             "the owner of a port is not read here".into(),
@@ -474,8 +482,11 @@ mod tests {
     #[test]
     fn reads_the_listener_from_lsof() {
         let table = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nHelium 4242 joe 45u IPv4 0xabc 0t0 TCP 127.0.0.1:9222 (LISTEN)\n";
-        assert_eq!(parse_lsof_listener(table), Listener::Pid(4242));
-        assert_eq!(parse_lsof_listener(""), Listener::Nobody);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(parse_lsof_listener(table, port), Listener::Pid(4242));
+        assert_eq!(parse_lsof_listener("", port), Listener::Hidden);
+        assert_eq!(parse_lsof_listener("", 0), Listener::Nobody);
     }
 
     #[test]

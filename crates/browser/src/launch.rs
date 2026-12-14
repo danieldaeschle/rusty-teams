@@ -10,8 +10,6 @@ use crate::error::BrowserError;
 pub struct LaunchRequest {
     pub headless: bool,
     pub start_urls: Vec<String>,
-    /// A fresh launch's blank tab, used to verify listeners whose PID cannot be inspected.
-    pub ownership_url: String,
 }
 
 pub trait Launcher: Send + Sync {
@@ -42,17 +40,29 @@ pub trait Launcher: Send + Sync {
     fn runs_own_profile(&self, _port: u16) -> Option<bool> {
         None
     }
+
+    /// Compatibility for platforms or engines where profile ownership cannot be inspected.
+    fn allows_unknown_owner(&self) -> bool {
+        false
+    }
 }
 
 const LISTEN_PROBE: Duration = Duration::from_millis(200);
 
 /// Of `candidates`, the port where this profile's browser already runs, else the first one
-/// nothing listens on. A listener is adopted only when it is known to run this profile.
+/// nothing listens on. Unknown listeners are skipped unless the platform or engine requires
+/// the legacy compatibility path.
 pub fn own_port(launcher: &dyn Launcher, candidates: &[u16]) -> Option<u16> {
     candidates
         .iter()
         .copied()
-        .find(|port| listening(*port) && launcher.runs_own_profile(*port) == Some(true))
+        .find(|port| {
+            listening(*port)
+                && match launcher.runs_own_profile(*port) {
+                    Some(own) => own,
+                    None => launcher.allows_unknown_owner(),
+                }
+        })
         .or_else(|| candidates.iter().copied().find(|port| !listening(*port)))
 }
 
@@ -72,7 +82,7 @@ pub fn own_port_with_fallbacks(
         .or_else(|| fallbacks.iter().copied().find(|port| !listening(*port)))
 }
 
-fn listening(port: u16) -> bool {
+pub(crate) fn listening(port: u16) -> bool {
     TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
 }
 
@@ -163,7 +173,11 @@ fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
         builder.mode(0o700);
         builder.create(profile)?;
         // Tighten profiles created by earlier versions too.
-        std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700))?;
+        if let Err(error) =
+            std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700))
+        {
+            log::warn!("could not restrict Firefox profile permissions: {error}");
+        }
     }
     #[cfg(not(unix))]
     builder.create(profile)?;
@@ -263,8 +277,6 @@ impl SystemLauncher {
 impl Launcher for SystemLauncher {
     fn spawn(&self, request: &LaunchRequest) -> Result<(), BrowserError> {
         let executable = self.config.executable()?;
-        let mut start_urls = request.start_urls.clone();
-        start_urls.push(request.ownership_url.clone());
         let arguments = match self.config.engine {
             Engine::Chromium => {
                 let agent = user_agent(
@@ -276,7 +288,7 @@ impl Launcher for SystemLauncher {
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: &agent,
-                    start_urls: &start_urls,
+                    start_urls: &request.start_urls,
                 })
             }
             Engine::Firefox => {
@@ -286,7 +298,7 @@ impl Launcher for SystemLauncher {
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: "",
-                    start_urls: &start_urls,
+                    start_urls: &request.start_urls,
                 })
             }
         };
@@ -327,6 +339,11 @@ impl Launcher for SystemLauncher {
         give_up: std::time::Instant,
     ) -> Result<(), BrowserError> {
         crate::process::stop_pid(self.config.platform, pid, term_at, give_up)
+    }
+
+    fn allows_unknown_owner(&self) -> bool {
+        self.config.engine == Engine::Firefox
+            || matches!(self.config.platform, Platform::Windows | Platform::Wsl)
     }
 
     fn runs_own_profile(&self, port: u16) -> Option<bool> {
