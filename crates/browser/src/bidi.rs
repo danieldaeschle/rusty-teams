@@ -1,7 +1,7 @@
 //! One WebDriver BiDi session for the whole app. Firefox allows a single session per browser and
 //! keeps it after the socket closes, so every caller shares this connection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,6 +33,8 @@ pub type Event = Value;
 pub struct Bidi {
     port: u16,
     connection: Arc<Mutex<Option<Connection>>>,
+    /// Tabs this session saw on Teams or Microsoft sign-in.
+    microsoft: Arc<std::sync::Mutex<HashSet<String>>>,
 }
 
 struct Connection {
@@ -53,7 +55,21 @@ impl Bidi {
         Bidi {
             port,
             connection: Arc::new(Mutex::new(None)),
+            microsoft: Arc::default(),
         }
+    }
+
+    /// Those of `ids` that this session saw on Teams or Microsoft sign-in.
+    pub(crate) fn reached_through_microsoft<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> HashSet<String> {
+        let Ok(seen) = self.microsoft.lock() else {
+            return HashSet::new();
+        };
+        ids.filter(|id| seen.contains(*id))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Events of every tab on the current connection, from the moment of the call. The stream
@@ -95,7 +111,12 @@ impl Bidi {
         .map_err(|error| BrowserError::NoBrowser(format!("{url}: {error}")))?;
         let (commands, receiver) = mpsc::unbounded_channel();
         let (events_sender, events) = broadcast::channel(EVENT_BUFFER);
-        tokio::spawn(pump(stream, receiver, events_sender));
+        tokio::spawn(pump(
+            stream,
+            receiver,
+            events_sender,
+            self.microsoft.clone(),
+        ));
         let opened = tokio::time::timeout(
             CONNECT_TIMEOUT,
             send(&commands, "session.new", json!({"capabilities": {}})),
@@ -109,6 +130,14 @@ impl Bidi {
             outcome => outcome?,
         };
         send(&commands, "session.subscribe", json!({"events": EVENTS})).await?;
+        if let Ok(tree) = send(&commands, "browsingContext.getTree", json!({"maxDepth": 0})).await {
+            note_microsoft(
+                &self.microsoft,
+                contexts_of(&tree)
+                    .iter()
+                    .map(|context| (&*context.id, &*context.url)),
+            );
+        }
         let open = Connection { commands, events };
         let value = read(&open);
         *connection = Some(open);
@@ -195,6 +224,7 @@ async fn pump<S>(
     mut stream: S,
     mut commands: mpsc::UnboundedReceiver<Call>,
     events: broadcast::Sender<Event>,
+    microsoft: Arc<std::sync::Mutex<HashSet<String>>>,
 ) where
     S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
         + futures_util::Sink<Message>
@@ -230,6 +260,14 @@ async fn pump<S>(
                         let _ = reply.send(answer_of(&method, &frame));
                     }
                 } else if frame["type"] == "event" {
+                    if frame["method"] == "browsingContext.load" {
+                        let params = &frame["params"];
+                        if let (Some(context), Some(url)) =
+                            (params["context"].as_str(), params["url"].as_str())
+                        {
+                            note_microsoft(&microsoft, std::iter::once((context, url)));
+                        }
+                    }
                     let _ = events.send(json!({"method": frame["method"], "params": frame["params"]}));
                 }
             }
@@ -240,6 +278,20 @@ async fn pump<S>(
             "{method}: BiDi connection closed"
         ))));
     }
+}
+
+fn note_microsoft<'a>(
+    seen: &std::sync::Mutex<HashSet<String>>,
+    contexts: impl Iterator<Item = (&'a str, &'a str)>,
+) {
+    let Ok(mut seen) = seen.lock() else {
+        return;
+    };
+    seen.extend(
+        contexts
+            .filter(|(_, url)| targets::is_microsoft_url(url))
+            .map(|(context, _)| context.to_owned()),
+    );
 }
 
 fn answer_of(method: &str, frame: &Value) -> Result<Value, BrowserError> {
@@ -315,6 +367,27 @@ pub fn remote_value_to_json(remote: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembers_only_tabs_seen_on_teams_or_microsoft_sign_in() {
+        let bidi = Bidi::new(0);
+        note_microsoft(
+            &bidi.microsoft,
+            [
+                ("a", "https://teams.cloud.microsoft/"),
+                ("b", "https://idp.example.org/login/"),
+                (
+                    "c",
+                    "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+                ),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            bidi.reached_through_microsoft(["a", "b", "c", "d"].into_iter()),
+            HashSet::from(["a".to_owned(), "c".to_owned()])
+        );
+    }
 
     #[tokio::test]
     async fn an_answer_larger_than_sixteen_megabytes_arrives() {
