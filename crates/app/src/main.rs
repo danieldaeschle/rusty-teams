@@ -337,8 +337,10 @@ fn main() {
             cx.on_app_quit(move |cx| {
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
-                if let Some(state) = cx.try_global::<crate::app_state::AppHandle>() {
-                    let state = state.0.clone();
+                let states = loaded_orgs::handle(cx)
+                    .map(|orgs| orgs.read(cx).states())
+                    .unwrap_or_default();
+                for state in states {
                     state.update(cx, |state, _| state.write_call_reports_on_quit());
                 }
                 // On macOS `run` never returns (NSApp terminates the process), so the

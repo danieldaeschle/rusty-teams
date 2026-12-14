@@ -1,5 +1,6 @@
 pub mod account;
 mod activity;
+mod app_settings;
 mod attachment_images;
 mod avatars;
 mod calendar_accounts;

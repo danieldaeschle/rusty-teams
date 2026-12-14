@@ -223,6 +223,12 @@ struct KeptParts {
 
 impl Global for KeptParts {}
 
+/// The call windows, once the first main window made them.
+pub fn call_windows(cx: &App) -> Option<Entity<CallWindows>> {
+    cx.try_global::<KeptParts>()
+        .map(|kept| kept.call_windows.clone())
+}
+
 /// The notification center, once the first main window made it.
 pub fn notification_center(cx: &App) -> Option<Entity<NotificationCenter>> {
     cx.try_global::<KeptParts>()

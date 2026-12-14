@@ -129,6 +129,10 @@ impl Source {
 
 pub struct NotificationCenter {
     app: Entity<AppState>,
+    /// The home org: rings and meeting reminders come from its registration and calendar.
+    home: Entity<AppState>,
+    /// The org that holds the call, else the home org.
+    calls: Entity<AppState>,
     activity: Entity<ActivityCenter>,
     main_window: AnyWindowHandle,
     main_native: Option<NativeHandle>,
@@ -217,6 +221,7 @@ impl NotificationCenter {
         let loaded = crate::loaded_orgs::handle(cx)
             .map(|orgs| orgs.read(cx).states())
             .unwrap_or_default();
+        let home = loaded.first().cloned().unwrap_or_else(|| app.clone());
         let mut sources = vec![Source::watch(&app, cx)];
         for state in loaded.iter().filter(|state| **state != app) {
             sources.push(Source::watch(state, cx));
@@ -291,6 +296,8 @@ impl NotificationCenter {
             shown_badge: None,
             shown_mention_dot: false,
             animations: platform::animations_enabled(),
+            calls: home.clone(),
+            home,
             app,
             activity,
             _activity_observation: activity_observation,
@@ -532,6 +539,14 @@ impl NotificationCenter {
         self.sync_tray(cx);
     }
 
+    /// Call sounds and the call's tray state follow the org that holds the call.
+    pub fn follow_call(&mut self, state: &Entity<AppState>, cx: &mut Context<Self>) {
+        if self.calls != *state {
+            self.calls = state.clone();
+            self.sync_call_sounds(cx);
+        }
+    }
+
     pub fn forget_org(&mut self, state: &Entity<AppState>) {
         self.sources.retain(|source| source.state != *state);
     }
@@ -552,15 +567,15 @@ impl NotificationCenter {
         match event {
             AppEvent::Messages(conversation_id) => self.on_messages(source, conversation_id, cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
+            AppEvent::Ring if *source == self.home => self.on_rings_changed(cx),
+            AppEvent::MeetingReminder if *source == self.home => self.on_meeting_reminder(cx),
+            AppEvent::MeetingChime if *source == self.home => self.on_meeting_chime(cx),
+            AppEvent::CallTone(tone) if *source == self.calls => self.on_call_tone(*tone, cx),
+            AppEvent::Call if *source == self.calls => self.sync_call_sounds(cx),
             _ if *source != self.app => {}
             AppEvent::Selection => self.on_selection(cx),
             AppEvent::Sidebar => self.refresh_badge(cx),
             AppEvent::Directory | AppEvent::Status => self.sync_tray(cx),
-            AppEvent::Ring => self.on_rings_changed(cx),
-            AppEvent::MeetingReminder => self.on_meeting_reminder(cx),
-            AppEvent::MeetingChime => self.on_meeting_chime(cx),
-            AppEvent::CallTone(tone) => self.on_call_tone(*tone, cx),
-            AppEvent::Call => self.sync_call_sounds(cx),
             AppEvent::SoundSettings => self.on_account_sounds(cx),
             AppEvent::ChatSettings => self.on_account_notifications(cx),
             AppEvent::FollowedStatus { user_id, text } => {
@@ -634,7 +649,8 @@ impl NotificationCenter {
             (Some(engine), Some(me)) => data::in_call(engine, &me.user_id),
             _ => false,
         };
-        let in_call = in_call(server_in_call, state.call.as_ref().map(|call| &call.model));
+        let call = self.calls.read(cx).call.as_ref();
+        let in_call = in_call(server_in_call, call.map(|call| &call.model));
         let paused = state.notifications_paused(chrono::Utc::now());
         Environment {
             chat_in_foreground: selected && self.main_window_active(cx),
@@ -973,8 +989,8 @@ impl NotificationCenter {
     }
 
     fn call_toasts(&self, cx: &App) -> Vec<(CallToast, f32)> {
-        let state = self.app.read(cx);
-        let in_call = state.call.is_some();
+        let in_call = self.calls.read(cx).call.is_some();
+        let state = self.home.read(cx);
         let rings = state
             .rings
             .ringing()
@@ -1033,7 +1049,7 @@ impl NotificationCenter {
         #[cfg(target_os = "linux")]
         {
             let still_ringing = self
-                .app
+                .home
                 .read(cx)
                 .rings
                 .ringing()
@@ -1201,7 +1217,7 @@ impl NotificationCenter {
     }
 
     fn on_meeting_reminder(&mut self, cx: &mut Context<Self>) {
-        if !self.app.read(cx).meeting_toasts.is_empty()
+        if !self.home.read(cx).meeting_toasts.is_empty()
             && !self.main_window_active(cx)
             && let Some(native) = self.main_native
         {
@@ -1227,7 +1243,7 @@ impl NotificationCenter {
 
     pub fn join_meeting_toast(&mut self, id: u64, cx: &mut Context<Self>) {
         self.raise_main_window(cx);
-        self.app
+        self.home
             .update(cx, |state, cx| state.join_meeting_toast(id, cx));
     }
 
@@ -1236,7 +1252,7 @@ impl NotificationCenter {
     }
 
     fn on_rings_changed(&mut self, cx: &mut Context<Self>) {
-        let ringing = self.app.read(cx).rings.is_ringing();
+        let ringing = self.home.read(cx).rings.is_ringing();
         if ringing
             && !self.main_window_active(cx)
             && let Some(native) = self.main_native
@@ -1257,14 +1273,14 @@ impl NotificationCenter {
             return;
         }
         let environment = self.environment("", cx);
-        let native_call = self.app.read(cx).call.is_some();
+        let native_call = self.calls.read(cx).call.is_some();
         if let Some(ringtone) = ringtone_for(&self.settings, native_call, environment.busy()) {
             self.ring_tone = Some(sound_cache::start(ringtone.file_name(), true, cx));
         }
     }
 
     fn sync_call_sounds(&mut self, cx: &Context<Self>) {
-        let model = self.app.read(cx).call.as_ref().map(|call| &call.model);
+        let model = self.calls.read(cx).call.as_ref().map(|call| &call.model);
         let ringback = should_ringback(model) && !self.demo_mode;
         let reconnecting =
             model.is_some_and(|model| model.is_reconnecting() && !model.lobby) && !self.demo_mode;
@@ -1421,17 +1437,17 @@ impl NotificationCenter {
         if !self.urgent_repeats.is_empty() {
             self.repeat_urgent(cx);
         }
-        if !self.app.read(cx).rings.is_empty() {
-            self.app.update(cx, |state, cx| state.tick_rings(cx));
+        if !self.home.read(cx).rings.is_empty() {
+            self.home.update(cx, |state, cx| state.tick_rings(cx));
         }
         if self
-            .app
+            .home
             .read(cx)
             .meeting_toasts
             .is_due_for_check(Utc::now())
         {
             let show = !self.reminders_quiet(cx);
-            self.app
+            self.home
                 .update(cx, |state, cx| state.tick_meeting_reminders(show, cx));
         }
         let needs_sync = self.needs_sync(cx);
@@ -1479,7 +1495,7 @@ impl NotificationCenter {
 
     /// Windows, sounds or desktop notifications to place or update this tick.
     fn needs_sync(&self, cx: &App) -> bool {
-        let state = self.app.read(cx);
+        let state = self.home.read(cx);
         !self.stack.is_empty()
             || !self.windows.is_empty()
             || self.pill.is_some()
@@ -1513,7 +1529,7 @@ impl NotificationCenter {
             return TICK;
         }
         let until_reminder = self
-            .app
+            .home
             .read(cx)
             .meeting_toasts
             .next_check()
@@ -1668,7 +1684,7 @@ impl NotificationCenter {
         let mut used_avatars = HashSet::new();
         let message_toasts: Vec<_> = self.stack.visible().to_vec();
         let (ring_payloads, meeting_payloads) = {
-            let state = self.app.read(cx);
+            let state = self.home.read(cx);
             let rings: Vec<_> = state
                 .rings
                 .ringing()
@@ -1753,7 +1769,7 @@ impl NotificationCenter {
             if let Some(user_id) = caller_id.as_deref() {
                 used_avatars.insert(user_id.to_owned());
             }
-            let image = self.avatar_notification_image(self.app.read(cx), caller_id.as_deref());
+            let image = self.avatar_notification_image(self.home.read(cx), caller_id.as_deref());
             visible_logical.insert(payload.key.replace_token());
             visible.push(Self::to_bus(payload, image, None));
         }
@@ -1809,7 +1825,7 @@ impl NotificationCenter {
                     if reason == CLOSED_BY_USER
                         && let Some(DesktopKey::Meeting(toast_id)) = parse_logical_key(&logical_key)
                     {
-                        self.app
+                        self.home
                             .update(cx, |state, cx| state.dismiss_meeting_toast(toast_id, cx));
                     }
                 }
@@ -1841,7 +1857,7 @@ impl NotificationCenter {
             DesktopKey::Message(id) if action_id == action::MARK_READ => self.mark_read(id, cx),
             DesktopKey::Ring(ring_id) if action_id == action::DECLINE => {
                 self.queue_desktop_close(DesktopKey::Ring(ring_id));
-                self.app
+                self.home
                     .update(cx, |state, cx| state.decline_ring(ring_id, cx));
             }
             DesktopKey::Ring(ring_id) if action_id == action::ACCEPT_AUDIO => {
@@ -1860,7 +1876,7 @@ impl NotificationCenter {
             }
             DesktopKey::Meeting(toast_id) if action_id == action::SNOOZE => {
                 self.queue_desktop_close(DesktopKey::Meeting(toast_id));
-                self.app
+                self.home
                     .update(cx, |state, cx| state.snooze_meeting_toast(toast_id, cx));
             }
             _ => {}
@@ -1940,13 +1956,13 @@ impl NotificationCenter {
 
     pub fn accept_ring(&mut self, ring_id: u64, mode: calling::AcceptMode, cx: &mut Context<Self>) {
         self.raise_main_window(cx);
-        self.app
+        self.home
             .update(cx, |state, cx| state.accept_ring(ring_id, mode, cx));
         self.finish_ring_card(ring_id, cx);
     }
 
     pub fn decline_ring(&mut self, ring_id: u64, cx: &mut Context<Self>) {
-        self.app
+        self.home
             .update(cx, |state, cx| state.decline_ring(ring_id, cx));
         self.finish_ring_card(ring_id, cx);
     }

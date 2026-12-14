@@ -35,6 +35,7 @@ impl GuestSetup {
         let home = home.read(cx);
         let mut orgs = home.orgs.clone();
         let (org_unread, org_sign_in) = (home.org_unread.clone(), home.org_sign_in.clone());
+        let home_store = home.store.clone();
         orgs.activate(org);
         let store = if self.mode.demo {
             let store = Store::open_in_memory().expect("in-memory store");
@@ -48,6 +49,7 @@ impl GuestSetup {
             };
             account_session::open_store(&path)
         };
+        store.take_app_settings_from(home_store);
         cx.new(|_| {
             let mut state = AppState::new(Arc::new(store), self.mode);
             state.account = self.account.clone();
@@ -149,6 +151,7 @@ impl LoadedOrgs {
                 self.start_waiting(cx);
             }
             AppEvent::Sidebar => self.share_unread(&state, cx),
+            AppEvent::Call => self.follow_call(cx),
             _ => {}
         }
     }
@@ -205,6 +208,7 @@ impl LoadedOrgs {
         let home = self.home.clone();
         self.share_unread(&home, cx);
         self.share_unread(&state, cx);
+        self.follow_call(cx);
         state
     }
 
@@ -227,6 +231,27 @@ impl LoadedOrgs {
                 events.forward(guest.state.clone(), cx);
             }
             guest.open = Some(open);
+        }
+    }
+
+    /// One call at a time across orgs: the others refuse a second one, and the call windows and
+    /// call sounds follow the org that holds the call.
+    pub(crate) fn follow_call(&mut self, cx: &mut Context<Self>) {
+        let states = self.states();
+        let holder = states
+            .iter()
+            .find(|state| state.read(cx).call.is_some())
+            .cloned();
+        for state in &states {
+            let elsewhere = holder.as_ref().is_some_and(|holder| holder != state);
+            state.update(cx, |state, _| state.call_elsewhere = elsewhere);
+        }
+        let target = holder.unwrap_or_else(|| self.home.clone());
+        if let Some(center) = crate::views::shell::notification_center(cx) {
+            center.update(cx, |center, cx| center.follow_call(&target, cx));
+        }
+        if let Some(windows) = crate::views::shell::call_windows(cx) {
+            windows.update(cx, |windows, _| windows.follow(&target));
         }
     }
 
@@ -318,6 +343,7 @@ impl MainRoot {
         let orgs = handle(cx).expect("loaded orgs are installed before the main window");
         let state = orgs.read(cx).shown().clone();
         let shell = cx.new(|cx| AppShell::new(state.clone(), open_target, startup, window, cx));
+        orgs.update(cx, |orgs, cx| orgs.follow_call(cx));
         let root = MainRoot {
             shells: vec![(state, shell.clone())],
             shown: shell,

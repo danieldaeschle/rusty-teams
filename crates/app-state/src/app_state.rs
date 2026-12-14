@@ -196,6 +196,8 @@ pub struct AppState {
     pub shown: bool,
     /// Opens the account's guest orgs once the home org signed in; only the home org's state has it.
     pub org_opener: Option<crate::backend::OrgOpener>,
+    /// Another loaded org holds the call: one call at a time across orgs, like Teams.
+    pub call_elsewhere: bool,
     pub pending_jump: Option<(String, String)>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
@@ -451,6 +453,7 @@ impl AppState {
             org_sign_in: HashSet::new(),
             shown: true,
             org_opener: None,
+            call_elsewhere: false,
             pending_jump: None,
             cards: CardState::default(),
             task_dialog: None,

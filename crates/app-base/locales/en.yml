@@ -537,6 +537,7 @@ install:
 calls:
   notice:
     not_connected: Not connected to Teams yet
+    call_elsewhere: "You're already in a call in another org"
     read_only: Calls are off in read-only mode
     not_callable: This chat cannot be called
     meeting_unavailable: This meeting cannot be joined
