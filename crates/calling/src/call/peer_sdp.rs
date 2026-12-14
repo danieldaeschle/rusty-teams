@@ -1659,7 +1659,19 @@ mod re_offer_tests {
             finish_share_answer(&mut call.local_video, Change::IceRestart, true, &timeline)
                 .expect("a failed restart must not leave the presenter sharing");
         assert!(notice.starts_with(SHARING_START_NOTICE));
+        assert_eq!(
+            timeline
+                .entries()
+                .iter()
+                .filter(|entry| entry.label == "share parameter retry failed")
+                .count(),
+            1
+        );
         assert!(!call.local_video.sharing());
+        assert_eq!(
+            mixer_share_description(&call.local_video),
+            MediaDescription::share(false)
+        );
         assert!(
             finish_share_answer(&mut call.local_video, Change::IceRestart, true, &timeline)
                 .is_none()
@@ -1688,6 +1700,9 @@ mod re_offer_tests {
         .await
         .unwrap();
         call.accept(&browser, &signaled).await;
+        let mid = call.local_video.share_mid().unwrap();
+        let sender = call.local_video.share_line().unwrap().sender();
+        assert!(!sender.parameters().encodings[0].active);
         assert!(
             finish_share_answer(
                 &mut call.local_video,
@@ -1698,6 +1713,10 @@ mod re_offer_tests {
             .is_none()
         );
         assert!(call.local_video.share_live());
+        assert_eq!(
+            mixer_share_description(&call.local_video),
+            MediaDescription::share_line(mid, true)
+        );
         call.assert_sharing("mixer answer");
         call.peer.close();
     }
