@@ -61,6 +61,7 @@ pub mod profile_model;
 pub mod profile_state;
 pub mod reaction_model;
 pub mod regional_format;
+pub mod renewal_wait;
 pub mod restorable_deletes;
 pub mod rows;
 pub mod scheduled;
