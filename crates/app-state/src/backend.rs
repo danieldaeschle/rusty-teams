@@ -507,6 +507,7 @@ async fn refresh_loop(
     let mut interval = tokio::time::interval(REFRESH_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut forwards_healing = false;
+    let mut first_tick = true;
     loop {
         tokio::select! {
             _ = interval.tick() => {}
@@ -518,7 +519,12 @@ async fn refresh_loop(
                 while nudges.try_recv().is_ok() {}
             }
         }
-        match engine.refresh_sidebar().await {
+        let result = if std::mem::take(&mut first_tick) && engine.refresh_cache_on_start() {
+            engine.refresh_sidebar_full().await
+        } else {
+            engine.refresh_sidebar().await
+        };
+        match result {
             Ok(_) => {
                 if !std::mem::replace(&mut forwards_healing, true) {
                     let engine = engine.clone();

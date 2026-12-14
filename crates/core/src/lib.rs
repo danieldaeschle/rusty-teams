@@ -194,6 +194,11 @@ pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::NOTES_CHAT_ID;
+pub use sidebar_sync::{
+    DEFAULT_TEAMS_REFRESH_INTERVAL_MINS, load_refresh_cache_on_start,
+    load_teams_refresh_interval_mins, save_refresh_cache_on_start,
+    save_teams_refresh_interval_mins,
+};
 pub use skin_tone::{skin_tone, store_account_skin_tone};
 pub use spans::{Align, CODE_BLOCK_ITEMTYPE, FontSize, Span, html_to_spans};
 pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};
