@@ -211,7 +211,7 @@ fn remove_account(data_dir: &Path) -> Vec<String> {
                 .collect();
         }
     }
-    remove_caldav_passwords(&account_paths(data_dir));
+    remove_calendar_credentials(&account_paths(data_dir));
     // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -253,9 +253,9 @@ fn cache_suffix(name: &str) -> Option<&str> {
     .then_some(suffix)
 }
 
-/// CalDAV app passwords sit in the OS keyring, outside the files, one per account of every org.
-fn remove_caldav_passwords(targets: &[PathBuf]) {
-    let account_ids: Vec<String> = targets
+/// Calendar credentials sit in the OS keyring, outside the files, for every org.
+fn remove_calendar_credentials(targets: &[PathBuf]) {
+    let accounts: Vec<store::CalendarAccounts> = targets
         .iter()
         .filter(|path| {
             path.file_name()
@@ -264,19 +264,28 @@ fn remove_caldav_passwords(targets: &[PathBuf]) {
                 == Some("")
         })
         .filter_map(|path| store::Store::open(path).ok())
-        .flat_map(|store| store::load_calendar_accounts(&store).caldav_accounts)
-        .map(|account| account.id)
+        .filter_map(|store| store.meta(store::CALENDAR_ACCOUNTS_KEY).ok().flatten())
+        .filter_map(|json| store::CalendarAccounts::from_json(&json).ok())
         .collect();
-    if account_ids.is_empty() {
+    if accounts.is_empty() {
         return;
     }
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        for account_id in account_ids {
-            if let Err(error) = crate::caldav_credentials::delete_password(&account_id) {
-                app_base::diagnostics::record(format!(
-                    "sign-out: CalDAV password not removed: {error}"
-                ));
+        for accounts in accounts {
+            for account in accounts.caldav_accounts {
+                if let Err(error) = crate::caldav_credentials::delete_password(&account.id) {
+                    app_base::diagnostics::record(format!(
+                        "sign-out: CalDAV password not removed: {error}"
+                    ));
+                }
+            }
+            for account in accounts.google_accounts {
+                if let Err(error) = store::delete_google_refresh_token(&account.id) {
+                    app_base::diagnostics::record(format!(
+                        "sign-out: Google refresh token not removed: {error}"
+                    ));
+                }
             }
         }
         let _ = sender.send(());

@@ -986,6 +986,52 @@ pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     ranges
 }
 
+/// A one-line label whose emoji take the color emoji font. The parent keeps the same weight and
+/// color: a name without emoji takes them from there, and truncation measures with them. Left to the system fallback, an
+/// emoji in bold text comes out as a monochrome outline: for a heavier weight the fallback skips
+/// the color font, which only has a regular face.
+pub fn emoji_label(text: SharedString, weight: FontWeight, color: Hsla) -> StyledText {
+    match emoji_label_runs(&text, weight, color) {
+        Some(runs) => StyledText::new(text).with_runs(runs),
+        None => StyledText::new(text),
+    }
+}
+
+fn emoji_label_runs(text: &str, weight: FontWeight, color: Hsla) -> Option<Vec<TextRun>> {
+    let glyphs = emoji_glyph_ranges(text);
+    if glyphs.is_empty() {
+        return None;
+    }
+    let run = |len: usize, family: SharedString| TextRun {
+        len,
+        font: Font {
+            weight,
+            ..font(family)
+        },
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for range in glyphs {
+        if range.end <= at {
+            continue;
+        }
+        let start = range.start.max(at);
+        if at < start {
+            runs.push(run(start - at, theme::font_family()));
+        }
+        runs.push(run(range.end - start, theme::EMOJI_FONT_FAMILY.into()));
+        at = range.end;
+    }
+    if at < text.len() {
+        runs.push(run(text.len() - at, theme::font_family()));
+    }
+    Some(runs)
+}
+
 /// The first code point of every emoji in the picker's index (emojibase). ✓, ★ and other
 /// symbols that are not emoji are left out, so they keep the text font.
 fn emoji_starts() -> &'static std::collections::HashSet<char> {
@@ -1370,12 +1416,13 @@ fn luminance(color: Rgba) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{Rgba, rgb, transparent_black};
+    use app_base::theme;
+    use gpui_kit::{FontWeight, Rgba, black, rgb, transparent_black};
 
     use super::{
         ColumnWidth, IMAGE_CELL_MIN, MIN_CONTRAST, column_widths, contrast, emoji_glyph_ranges,
-        hide_ranges, keycap_ranges, line_and_word_width, readable, shrink_factors,
-        split_highlights,
+        emoji_label_runs, hide_ranges, keycap_ranges, line_and_word_width, readable,
+        shrink_factors, split_highlights,
     };
     use crate::render::TableCell;
 
@@ -1513,8 +1560,31 @@ mod tests {
         );
         assert!(emoji_glyph_ranges("plain text").is_empty());
     }
-    use app_base::theme;
-    use gpui_kit::{FontWeight, HighlightStyle};
+
+    #[test]
+    fn a_label_gives_only_its_emoji_the_emoji_font() {
+        let runs = |text| {
+            emoji_label_runs(text, FontWeight::BOLD, black()).map(|runs| {
+                runs.iter()
+                    .map(|run| (run.len, run.font.family.to_string(), run.font.weight))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let (text, emoji) = (
+            theme::font_family().to_string(),
+            theme::EMOJI_FONT_FAMILY.to_owned(),
+        );
+        assert_eq!(runs("Team ✔ ▶"), None);
+        assert_eq!(
+            runs("Team 🤘 now"),
+            Some(vec![
+                (5, text.clone(), FontWeight::BOLD),
+                ("🤘".len(), emoji, FontWeight::BOLD),
+                (4, text, FontWeight::BOLD),
+            ])
+        );
+    }
+    use gpui_kit::HighlightStyle;
 
     #[test]
     fn a_keycap_inside_bold_text_gets_runs_of_its_own() {

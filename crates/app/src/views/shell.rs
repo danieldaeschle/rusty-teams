@@ -170,6 +170,9 @@ fn jump_to_quoted(message_id: String, cx: &mut App) {
 #[cfg(windows)]
 fn watch_releases(running_tag: &'static str, cx: &mut App) {
     use app_base::release_feed;
+    if !app_base::release_signature::required() {
+        return;
+    }
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(release_feed::FIRST_CHECK_DELAY)
