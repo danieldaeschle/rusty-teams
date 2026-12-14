@@ -69,6 +69,8 @@ pub enum LiveState {
 pub enum BackendEvent {
     Connection(ConnectionState),
     BrowserSignIn(BrowserSignInState),
+    /// The host of the page the managed sign-in window shows, while it is open.
+    SignInHost(Option<String>),
     Engine(Arc<Engine>),
     Calls(Arc<CallLauncher>),
     Calendar(Vec<CalendarEvent>),
@@ -105,6 +107,7 @@ impl BackendEvent {
         match self {
             BackendEvent::Connection(_) => "Connection".into(),
             BackendEvent::BrowserSignIn(_) => "BrowserSignIn".into(),
+            BackendEvent::SignInHost(_) => "SignInHost".into(),
             BackendEvent::Engine(_) => "Engine".into(),
             BackendEvent::Calls(_) => "Calls".into(),
             BackendEvent::Calendar(_) => "Calendar".into(),

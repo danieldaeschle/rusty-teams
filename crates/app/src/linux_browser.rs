@@ -113,6 +113,15 @@ impl BrowserHost {
         let _ = self.0.ui_events.send(BackendEvent::BrowserSignIn(state));
     }
 
+    /// Tells the banner which host the sign-in window shows, when that changed.
+    fn publish_sign_in_host(&self, shown: &mut Option<String>, host: Option<String>) {
+        if *shown == host {
+            return;
+        }
+        shown.clone_from(&host);
+        let _ = self.0.ui_events.send(BackendEvent::SignInHost(host));
+    }
+
     fn set_login_launch(&self, launch: LoginLaunch) {
         self.0.login_launch.store(launch as u8, Ordering::SeqCst);
     }
@@ -318,6 +327,7 @@ impl BrowserHost {
     /// Moves a managed visible Chrome window back to headless once Teams sign-in completes, matching WebView2 on Windows.
     async fn hide_after_login(self, browser: browser::Browser, headless_notify: Arc<Notify>) {
         let mut tracker = HideAfterLogin::default();
+        let mut shown_host = None;
         loop {
             tokio::time::sleep(HIDE_POLL).await;
             if browser.is_busy() {
@@ -326,11 +336,18 @@ impl BrowserHost {
             }
             if !browser.is_visible_managed() {
                 tracker.reset();
+                self.publish_sign_in_host(&mut shown_host, None);
                 self.set_guest_sign_in_tenant(None);
                 self.set_guest_sign_in_since(None);
                 continue;
             }
             let status = browser.status().await.ok();
+            self.publish_sign_in_host(
+                &mut shown_host,
+                status
+                    .as_ref()
+                    .and_then(|status| status.sign_in_host.clone()),
+            );
             let guest = self.guest_sign_in_tenant();
             let teams_loaded = status.as_ref().is_some_and(|status| {
                 status.running
@@ -841,6 +858,7 @@ mod tests {
             mode,
             tabs,
             login_state,
+            sign_in_host: None,
         }
     }
 

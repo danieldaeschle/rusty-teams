@@ -695,6 +695,7 @@ auth:
     personal_account_unsupported: "Les comptes Microsoft personnels ne sont pas encore pris en charge. Connectez-vous avec un compte professionnel ou scolaire. L'application vérifie à nouveau une fois par minute."
     live_unavailable: Mises à jour en direct indisponibles
     last_synced: "Dernière synchronisation %{time}"
+    sign_in_page: "Page de connexion : %{host}"
 shell:
   settings_and_more: Paramètres et plus
 status_menu:

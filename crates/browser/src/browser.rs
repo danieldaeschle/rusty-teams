@@ -37,6 +37,8 @@ pub struct Status {
     pub mode: Mode,
     pub tabs: Vec<Tab>,
     pub login_state: LoginState,
+    /// The host of the page a pending sign-in shows.
+    pub sign_in_host: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +304,7 @@ impl Browser {
                 mode: Mode::Visible,
                 tabs: Vec::new(),
                 login_state: LoginState::Unknown,
+                sign_in_host: None,
             });
         }
         let tabs = self.tabs().await?;
@@ -310,6 +313,8 @@ impl Browser {
             running: true,
             mode: self.mode(),
             login_state: targets::login_state(&tabs, self.inner.apps, &via_microsoft),
+            sign_in_host: targets::sign_in_page(&tabs, self.inner.apps, &via_microsoft)
+                .and_then(|tab| tab.host.clone()),
             tabs,
         })
     }
