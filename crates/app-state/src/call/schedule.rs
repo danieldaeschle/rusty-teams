@@ -1,4 +1,4 @@
-use chatsvc::{Attendee, CalendarEvent, Repeat, Reply, ResponseType};
+use chatsvc::{Attendee, CalendarEvent, Repeat, Reply, ResponseType, ShowAs};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
 use tokio::sync::oneshot;
@@ -34,6 +34,7 @@ pub struct MeetingDraft {
     pub time_zone_name: Option<String>,
     pub repeat: Repeat,
     pub details: String,
+    pub show_as: ShowAs,
     pub people: Vec<Invitee>,
 }
 
@@ -63,6 +64,7 @@ pub struct FormValues {
     pub end: NaiveTime,
     pub repeat: Repeat,
     pub details: String,
+    pub show_as: ShowAs,
     pub people: Vec<Invitee>,
 }
 
@@ -92,6 +94,7 @@ pub fn draft_from_form(
         time_zone_name,
         repeat: values.repeat,
         details: values.details.trim().to_owned(),
+        show_as: values.show_as,
         people: values.people,
     })
 }
@@ -130,7 +133,7 @@ fn demo_event(draft: &MeetingDraft, serial: u64) -> CalendarEvent {
         organizer_name: Some("You".to_owned()),
         organizer_address: None,
         ical_uid: None,
-        show_as: Default::default(),
+        show_as: draft.show_as,
         dial_in: None,
         response: ResponseType::Organizer,
         ..Default::default()
@@ -689,6 +692,7 @@ mod tests {
                 end: time(11, 30),
                 repeat: Repeat::Weekly,
                 details: "  Agenda  ".into(),
+                show_as: ShowAs::OutOfOffice,
                 people: Vec::new(),
             },
             &plus_two(),
@@ -706,6 +710,8 @@ mod tests {
             Utc.with_ymd_and_hms(2026, 10, 14, 9, 30, 0).unwrap()
         );
         assert_eq!(draft.repeat, Repeat::Weekly);
+        assert_eq!(draft.show_as, ShowAs::OutOfOffice);
+        assert_eq!(demo_event(&draft, 1).show_as, ShowAs::OutOfOffice);
         assert_eq!(draft.local_start.to_string(), "2026-10-14 11:00:00");
         assert_eq!(draft.local_end.to_string(), "2026-10-14 11:30:00");
         assert_eq!(
@@ -724,6 +730,7 @@ mod tests {
                 end,
                 repeat: Repeat::Never,
                 details: String::new(),
+                show_as: ShowAs::Busy,
                 people: Vec::new(),
             };
             draft_from_form(values, &plus_two(), None)
