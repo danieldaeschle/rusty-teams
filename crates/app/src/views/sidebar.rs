@@ -41,7 +41,7 @@ use crate::notice::truncated;
 use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
     SectionInput, SectionKind, Step, build_sections, channel_badge, channel_name_style,
-    channel_shown, channel_shows_unread, deleted_chat_preview, empty_folder_hint,
+    channel_shown, channel_shows_unread, chat_name_style, deleted_chat_preview, empty_folder_hint,
     older_chats_trigger_resets, step_id, team_badge, team_channel_rows, team_hoisted,
     team_name_style, visible_channel_ids, wants_older_chats,
 };
@@ -1120,22 +1120,18 @@ impl SidebarView {
             Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
             None => avatar,
         };
-        let name_weight = if unread {
-            FontWeight::BOLD
-        } else {
-            FontWeight::NORMAL
-        };
+        let name_style = chat_name_style(unread, selected);
         let name = div()
             .flex_1()
             .min_w_0()
             .truncate()
             .text_size(px(14.))
-            .font_weight(name_weight)
-            .text_color(theme::text())
+            .font_weight(name_weight(name_style))
+            .text_color(name_color(name_style))
             .child(emoji_label(
                 item.title.clone().into(),
-                name_weight,
-                theme::text(),
+                name_weight(name_style),
+                name_color(name_style),
             ));
         let row_group = SharedString::from(format!("chat-row-{}", item.id));
         let time = h_flex()
