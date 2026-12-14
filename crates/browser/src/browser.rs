@@ -97,6 +97,8 @@ struct Inner {
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
     /// Whether the browser on the port runs this profile, kept while the port keeps answering.
     owner: std::sync::Mutex<Option<bool>>,
+    /// Only a browser we just launched may prove ownership with this one-time blank tab.
+    launch_nonce: std::sync::Mutex<Option<String>>,
     /// Counts the app's launches of the browser, so watchers reconnect at once.
     launches: tokio::sync::watch::Sender<u64>,
     /// The user name of the account the app is signed in as, once it knows it.
@@ -263,6 +265,7 @@ impl Browser {
                 mcas,
                 other_wait: std::sync::Mutex::new(None),
                 owner: std::sync::Mutex::new(None),
+                launch_nonce: std::sync::Mutex::new(None),
                 launches: tokio::sync::watch::Sender::new(0),
                 login_hint: std::sync::OnceLock::new(),
                 apps,
@@ -359,14 +362,14 @@ impl Browser {
     }
 
     pub async fn tabs(&self) -> Result<Vec<Tab>, BrowserError> {
+        if self.port_taken().await {
+            return Err(BrowserError::PortTaken(self.inner.config.port));
+        }
         let tabs = if let Some(bidi) = &self.inner.bidi {
             bidi.tabs().await?
         } else {
             let response =
                 http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await?;
-            if self.port_taken().await {
-                return Err(BrowserError::PortTaken(self.inner.config.port));
-            }
             targets::parse_tabs(&response.body)?
         };
         self.note_mcas(&tabs);
@@ -892,9 +895,14 @@ impl Browser {
         let request = LaunchRequest {
             headless,
             start_urls: with_login_hint(start_urls, hint.as_deref()),
+            ownership_url: format!("about:blank#rusty-teams-owner-{}", uuid::Uuid::new_v4()),
         };
         self.forget_owner();
-        self.inner.launcher.spawn(&request)?;
+        *self.inner.launch_nonce.lock().unwrap() = Some(request.ownership_url.clone());
+        if let Err(error) = self.inner.launcher.spawn(&request) {
+            self.inner.launch_nonce.lock().unwrap().take();
+            return Err(error);
+        }
         self.inner.launches.send_modify(|launches| *launches += 1);
         let mode = if headless {
             Mode::Headless
@@ -905,7 +913,19 @@ impl Browser {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&config.mode_file, mode.file_content())?;
-        self.wait_until_running().await?;
+        let running = self.wait_until_running().await;
+        if running.is_ok()
+            && let Some(id) = self.ownership_tab().await
+        {
+            if let Some(bidi) = &self.inner.bidi {
+                let _ = bidi.close_tab(&id).await;
+            } else {
+                let path = format!("/json/close/{id}");
+                let _ = http::request(config.port, "GET", &path, HTTP_TIMEOUT).await;
+            }
+        }
+        self.inner.launch_nonce.lock().unwrap().take();
+        running?;
         self.open_ignored_start_urls(&request.start_urls).await
     }
 
@@ -959,7 +979,7 @@ impl Browser {
         let timeouts = &self.inner.timeouts;
         let deadline = tokio::time::Instant::now() + timeouts.start;
         while tokio::time::Instant::now() < deadline {
-            if self.is_running().await {
+            if self.is_running().await && !self.port_taken().await {
                 return Ok(());
             }
             tokio::time::sleep(timeouts.poll).await;
@@ -1063,16 +1083,43 @@ impl Browser {
         }
         let launcher = self.inner.launcher.clone();
         let port = self.inner.config.port;
-        let own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
+        let mut own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
             .await
             .ok()
             .flatten();
+        if own.is_none() && self.ownership_tab().await.is_some() {
+            own = Some(true);
+        }
         if own.is_some()
             && let Ok(mut owner) = self.inner.owner.lock()
         {
             *owner = own;
         }
-        own == Some(false)
+        own != Some(true)
+    }
+
+    /// Unknown listeners are never adopted across app runs. A just-launched browser can
+    /// prove it received our fresh start URL before any session data is sent to it.
+    async fn ownership_tab(&self) -> Option<String> {
+        let nonce = self.inner.launch_nonce.lock().ok()?.clone()?;
+        if let Some(bidi) = &self.inner.bidi {
+            return bidi
+                .contexts()
+                .await
+                .ok()?
+                .into_iter()
+                .find(|context| context.url == nonce)
+                .map(|context| context.id);
+        }
+        let response = http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT)
+            .await
+            .ok()?;
+        let targets: Vec<Value> = serde_json::from_slice(&response.body).ok()?;
+        targets.into_iter().find_map(|target| {
+            (target["type"] == "page" && target["url"] == nonce)
+                .then(|| target["id"].as_str().map(str::to_owned))
+                .flatten()
+        })
     }
 
     fn forget_owner(&self) {

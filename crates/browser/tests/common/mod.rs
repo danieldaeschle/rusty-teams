@@ -293,7 +293,11 @@ impl Launcher for FakeLauncher {
         let mock = self.mock.clone();
         let urls = match self.foreign.lock().unwrap().take() {
             Some(foreign) => foreign.into_iter().map(str::to_owned).collect(),
-            None => request.start_urls.clone(),
+            None => {
+                let mut urls = request.start_urls.clone();
+                urls.push(request.ownership_url.clone());
+                urls
+            }
         };
         tokio::spawn(async move {
             let refs: Vec<&str> = urls.iter().map(String::as_str).collect();
@@ -339,7 +343,7 @@ pub async fn harness() -> Harness {
         fail: Mutex::new(false),
         foreign: Mutex::default(),
         kills: Mutex::default(),
-        own_profile: Mutex::default(),
+        own_profile: Mutex::new(Some(true)),
     });
     let timeouts = Timeouts {
         start: Duration::from_secs(5),

@@ -10,6 +10,8 @@ use crate::error::BrowserError;
 pub struct LaunchRequest {
     pub headless: bool,
     pub start_urls: Vec<String>,
+    /// A fresh launch's blank tab, used to verify listeners whose PID cannot be inspected.
+    pub ownership_url: String,
 }
 
 pub trait Launcher: Send + Sync {
@@ -45,13 +47,12 @@ pub trait Launcher: Send + Sync {
 const LISTEN_PROBE: Duration = Duration::from_millis(200);
 
 /// Of `candidates`, the port where this profile's browser already runs, else the first one
-/// nothing listens on. A port held by a browser of another profile is never chosen; one whose
-/// owner cannot be told is taken as this profile's.
+/// nothing listens on. A listener is adopted only when it is known to run this profile.
 pub fn own_port(launcher: &dyn Launcher, candidates: &[u16]) -> Option<u16> {
     candidates
         .iter()
         .copied()
-        .find(|port| listening(*port) && launcher.runs_own_profile(*port) != Some(false))
+        .find(|port| listening(*port) && launcher.runs_own_profile(*port) == Some(true))
         .or_else(|| candidates.iter().copied().find(|port| !listening(*port)))
 }
 
@@ -154,7 +155,18 @@ user_pref("privacy.clearOnShutdown.offlineApps", false);
 "#;
 
 fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(profile)?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        builder.mode(0o700);
+        builder.create(profile)?;
+        // Tighten profiles created by earlier versions too.
+        std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    builder.create(profile)?;
     std::fs::write(Path::new(profile).join("user.js"), FIREFOX_PREFS)
 }
 
@@ -251,6 +263,8 @@ impl SystemLauncher {
 impl Launcher for SystemLauncher {
     fn spawn(&self, request: &LaunchRequest) -> Result<(), BrowserError> {
         let executable = self.config.executable()?;
+        let mut start_urls = request.start_urls.clone();
+        start_urls.push(request.ownership_url.clone());
         let arguments = match self.config.engine {
             Engine::Chromium => {
                 let agent = user_agent(
@@ -262,7 +276,7 @@ impl Launcher for SystemLauncher {
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: &agent,
-                    start_urls: &request.start_urls,
+                    start_urls: &start_urls,
                 })
             }
             Engine::Firefox => {
@@ -272,7 +286,7 @@ impl Launcher for SystemLauncher {
                     profile: &self.config.profile,
                     headless: request.headless,
                     user_agent: "",
-                    start_urls: &request.start_urls,
+                    start_urls: &start_urls,
                 })
             }
         };
@@ -432,14 +446,11 @@ mod tests {
     }
 
     #[test]
-    fn own_port_keeps_a_browser_whose_owner_cannot_be_told() {
+    fn own_port_skips_a_browser_whose_owner_cannot_be_told() {
         let held = listeners(1);
         let unknown = held[0].local_addr().unwrap().port();
         let free = free_port();
-        assert_eq!(
-            own_port(&Owners(Vec::new()), &[free, unknown]),
-            Some(unknown)
-        );
+        assert_eq!(own_port(&Owners(Vec::new()), &[unknown, free]), Some(free));
     }
 
     fn spec<'a>(headless: bool, urls: &'a [String]) -> ArgumentSpec<'a> {
@@ -507,6 +518,29 @@ mod tests {
         );
         let visible = firefox_arguments(&spec(false, &urls));
         assert!(!visible.iter().any(|argument| argument.contains("headless")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn firefox_profile_is_private_including_existing_profiles() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("firefox");
+        write_firefox_prefs(profile.to_str().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_firefox_prefs(profile.to_str().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::read_to_string(profile.join("user.js")).unwrap(),
+            FIREFOX_PREFS
+        );
     }
 
     #[test]

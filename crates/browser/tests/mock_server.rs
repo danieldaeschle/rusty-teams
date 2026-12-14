@@ -580,6 +580,68 @@ async fn a_browser_of_another_profile_on_the_port_is_never_driven_or_stopped() {
 }
 
 #[tokio::test]
+async fn an_unknown_listener_is_never_adopted_or_stopped() {
+    let harness = harness().await;
+    harness.mock.start(&[TEAMS]).await;
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    assert!(matches!(
+        harness.browser.ensure_running().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    assert!(matches!(
+        harness.browser.tabs().await,
+        Err(BrowserError::PortTaken(_))
+    ));
+    harness.browser.stop_or_kill().await.unwrap();
+    assert!(harness.launcher.requests.lock().unwrap().is_empty());
+    assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
+    assert_eq!(harness.mock.urls(), [TEAMS]);
+}
+
+#[tokio::test]
+async fn a_launch_without_the_matching_nonce_is_not_trusted() {
+    let harness = harness().await;
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    *harness.launcher.foreign.lock().unwrap() =
+        Some(vec![TEAMS, "about:blank#rusty-teams-owner-wrong"]);
+    let browser = browser::Browser::with_launcher(
+        harness.browser.config().clone(),
+        harness.launcher.clone(),
+        browser::Timeouts {
+            start: Duration::from_millis(200),
+            poll: Duration::from_millis(10),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(
+        browser.ensure_running().await,
+        Err(BrowserError::StartTimeout { .. })
+    ));
+    assert!(browser.port_taken().await);
+    assert!(
+        !harness
+            .mock
+            .requests()
+            .iter()
+            .any(|request| request.starts_with("CDP "))
+    );
+    assert_eq!(*harness.launcher.kills.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_fresh_launch_proves_unknown_ownership_with_its_nonce() {
+    let harness = harness().await;
+    *harness.launcher.own_profile.lock().unwrap() = None;
+    harness.browser.ensure_running().await.unwrap();
+    assert!(!harness.browser.port_taken().await);
+    assert_eq!(harness.mock.urls(), [TEAMS]);
+    harness.browser.login_window().await.unwrap();
+    let launches = harness.launcher.requests.lock().unwrap();
+    assert_ne!(launches[0].ownership_url, launches[1].ownership_url);
+    assert_eq!(harness.mock.urls(), [TEAMS]);
+}
+
+#[tokio::test]
 async fn the_browser_of_this_profile_on_the_port_is_adopted() {
     let harness = harness().await;
     harness.mock.start(&[TEAMS]).await;
