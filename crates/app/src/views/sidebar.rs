@@ -931,7 +931,11 @@ impl SidebarView {
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_soft())
-                    .child(section.name.clone()),
+                    .child(emoji_label(
+                        section.name.clone().into(),
+                        FontWeight::SEMIBOLD,
+                        theme::text_soft(),
+                    )),
             )
             .when(section.collapsed && section.unread_chats > 0, |header| {
                 header.child(count_badge(section.unread_chats, false))
@@ -1117,18 +1121,21 @@ impl SidebarView {
             Some(kind) => with_presence(avatar, kind, avatar_size, ring).into_any_element(),
             None => avatar,
         };
+        let name_weight = if unread {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        };
         let name = div()
             .flex_1()
             .min_w_0()
             .truncate()
             .text_size(px(14.))
+            .font_weight(name_weight)
+            .text_color(theme::text())
             .child(emoji_label(
                 item.title.clone().into(),
-                if unread {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                },
+                name_weight,
                 theme::text(),
             ));
         let row_group = SharedString::from(format!("chat-row-{}", item.id));
@@ -1557,6 +1564,8 @@ impl SidebarView {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(13.5))
+                                    .font_weight(name_weight(name_style))
+                                    .text_color(name_color(name_style))
                                     .child(emoji_label(
                                         format!("{} / {}", team.name, channel.name).into(),
                                         name_weight(name_style),
@@ -1679,7 +1688,11 @@ impl SidebarView {
                         .text_size(px(13.5))
                         .font_weight(name_weight(name_style))
                         .text_color(name_color(name_style))
-                        .child(entry.team.name.clone()),
+                        .child(emoji_label(
+                            entry.team.name.clone().into(),
+                            name_weight(name_style),
+                            name_color(name_style),
+                        )),
                 )
                 .children(badge.map(mention_badge))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1859,7 +1872,11 @@ impl SidebarView {
                             .text_size(px(13.5))
                             .font_weight(name_weight(name_style))
                             .text_color(name_color(name_style))
-                            .child(channel.name.clone()),
+                            .child(emoji_label(
+                                channel.name.clone().into(),
+                                name_weight(name_style),
+                                name_color(name_style),
+                            )),
                     )
                     .when(is_private_channel(channel), |name| {
                         name.child(div().flex_none().child(symbol(

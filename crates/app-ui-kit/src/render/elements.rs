@@ -986,7 +986,8 @@ pub fn emoji_glyph_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
     ranges
 }
 
-/// A one-line label whose emoji take the color emoji font. Left to the system fallback, an
+/// A one-line label whose emoji take the color emoji font. The parent keeps the same weight and
+/// color: a name without emoji takes them from there, and truncation measures with them. Left to the system fallback, an
 /// emoji in bold text comes out as a monochrome outline: for a heavier weight the fallback skips
 /// the color font, which only has a regular face.
 pub fn emoji_label(text: SharedString, weight: FontWeight, color: Hsla) -> StyledText {
@@ -1015,10 +1016,14 @@ fn emoji_label_runs(text: &str, weight: FontWeight, color: Hsla) -> Option<Vec<T
     let mut runs = Vec::new();
     let mut at = 0;
     for range in glyphs {
-        if at < range.start {
-            runs.push(run(range.start - at, theme::font_family()));
+        if range.end <= at {
+            continue;
         }
-        runs.push(run(range.len(), theme::EMOJI_FONT_FAMILY.into()));
+        let start = range.start.max(at);
+        if at < start {
+            runs.push(run(start - at, theme::font_family()));
+        }
+        runs.push(run(range.end - start, theme::EMOJI_FONT_FAMILY.into()));
         at = range.end;
     }
     if at < text.len() {
