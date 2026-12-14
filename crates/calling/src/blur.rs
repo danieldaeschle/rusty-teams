@@ -22,6 +22,7 @@ const CHANNELS: usize = 4;
 const MASK_SMOOTHING: f32 = 0.35;
 const STILL_SMOOTHING: f32 = 0.8;
 const STILL_LUMA: f32 = 3.;
+const FLIP: f32 = 0.25;
 const MOTION_GAIN: f32 = 2.;
 const SLOW_INFERENCE: Duration = Duration::from_millis(22);
 const VERY_SLOW_INFERENCE: Duration = Duration::from_millis(45);
@@ -287,14 +288,16 @@ fn still_cells(before: &LumaGrid, now: &LumaGrid, width: usize, height: usize) -
         .collect()
 }
 
-fn smooth_into(current: &mut Mask, fresh: Mask, still: &[bool]) {
+fn smooth_into(current: &mut Mask, fresh: &Mask, previous: &Mask, still: &[bool]) {
     if (current.width, current.height, current.matte) != (fresh.width, fresh.height, fresh.matte) {
-        *current = fresh;
+        current.clone_from(fresh);
         return;
     }
-    for ((value, new), &still) in current.values.iter_mut().zip(fresh.values).zip(still) {
+    let same_size = (previous.width, previous.height) == (fresh.width, fresh.height);
+    for (index, (value, &new)) in current.values.iter_mut().zip(&fresh.values).enumerate() {
         let change = new - *value;
-        let smoothing = if still {
+        let flipped = same_size && (new - previous.values[index]).abs() > FLIP;
+        let smoothing = if still[index] && flipped {
             STILL_SMOOTHING
         } else {
             MASK_SMOOTHING * (1. - change.abs() * MOTION_GAIN).max(0.)
@@ -306,6 +309,7 @@ fn smooth_into(current: &mut Mask, fresh: Mask, still: &[bool]) {
 fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
     let mut smoothed = Mask::default();
     let mut smoothed_reference = LumaGrid::default();
+    let mut previous_fresh = Mask::default();
     while let Some((source_frame, frame)) = shared.inbox.take() {
         let reference = LumaGrid::of(&frame);
         let started = Instant::now();
@@ -321,7 +325,8 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
         *shared.model.lock().expect("model lock") = inference.model();
         smoothed = propagate(&smoothed, &smoothed_reference, &reference);
         let still = still_cells(&smoothed_reference, &reference, fresh.width, fresh.height);
-        smooth_into(&mut smoothed, fresh, &still);
+        smooth_into(&mut smoothed, &fresh, &previous_fresh, &still);
+        previous_fresh = fresh;
         smoothed_reference.clone_from(&reference);
         let mut outbox = shared.outbox.lock().expect("outbox lock");
         outbox.mask.clone_from(&smoothed);
@@ -495,11 +500,13 @@ mod tests {
 
     fn flicker_after(before: &LumaGrid, now: &LumaGrid) -> f32 {
         let mut smoothed = Mask::filled(32, 18, 1.);
+        let mut previous = Mask::filled(32, 18, 1.);
         let (mut lowest, mut highest) = (1f32, 0f32);
         for round in 0..30 {
             let fresh = Mask::filled(32, 18, if round % 2 == 0 { 0. } else { 1. });
             let still = still_cells(before, now, 32, 18);
-            smooth_into(&mut smoothed, fresh, &still);
+            smooth_into(&mut smoothed, &fresh, &previous, &still);
+            previous = fresh;
             if round >= 10 {
                 lowest = lowest.min(smoothed.values[0]);
                 highest = highest.max(smoothed.values[0]);
@@ -518,6 +525,17 @@ mod tests {
         let mut now = grid(100.);
         now.values[..4].fill(160.);
         assert!(flicker_after(&grid(100.), &now) > 0.9);
+    }
+
+    #[test]
+    fn a_change_the_model_repeats_on_a_still_picture_is_followed() {
+        let picture = grid(100.);
+        let still = still_cells(&picture, &picture, 32, 18);
+        let mut smoothed = Mask::filled(32, 18, 1.);
+        let (first, second) = (Mask::filled(32, 18, 0.), Mask::filled(32, 18, 0.));
+        smooth_into(&mut smoothed, &first, &Mask::filled(32, 18, 1.), &still);
+        smooth_into(&mut smoothed, &second, &first, &still);
+        assert!(smoothed.values[0] < 0.1);
     }
 
     #[test]
