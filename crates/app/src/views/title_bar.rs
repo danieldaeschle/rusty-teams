@@ -13,11 +13,11 @@ use crate::i18n::tr;
 use crate::theme;
 use crate::updater::UpdateStatus;
 
-pub const TITLE_BAR_HEIGHT: f32 = 40.;
-const SEARCH_WIDTH: f32 = 380.;
+pub const TITLE_BAR_HEIGHT: f32 = 48.;
+const SEARCH_WIDTH: f32 = 470.;
 const SEARCH_MIN_WIDTH: f32 = 240.;
 const SEARCH_MIN_VISIBLE_WIDTH: f32 = 36.;
-const SEARCH_HEIGHT: f32 = 28.;
+const SEARCH_HEIGHT: f32 = 32.;
 const SEARCH_GAP: f32 = 8.;
 const SHORTCUT_MIN_WIDTH: f32 = 200.;
 const SHORTCUT_HINT: &str = "Ctrl K";
