@@ -115,7 +115,8 @@ async fn write_target(
                 calendar_id,
                 &draft,
             )
-            .await?;
+            .await
+            .map_err(|error| crate::google_calendar_sync::localize_error(&error))?;
             Ok(format!("google:{}:{}", target.account_id, calendar_id))
         }
         CalendarProvider::CalDav => {

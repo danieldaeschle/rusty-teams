@@ -309,6 +309,8 @@ pub struct ConversationView {
     pin_previews: HashMap<String, pins::PinPreview>,
     pin_fetches: HashSet<String>,
     notice: Option<String>,
+    /// The notice raised by a failed older-messages load, to clear it once a load works.
+    older_failed_notice: Option<String>,
     scheduled_failure: Option<scheduled::ScheduledFailure>,
     scheduled_in_flight: HashSet<String>,
     drag_file_count: usize,
@@ -942,6 +944,7 @@ impl ConversationView {
             pin_previews: HashMap::new(),
             pin_fetches: HashSet::new(),
             notice: None,
+            older_failed_notice: None,
             scheduled_failure: None,
             scheduled_in_flight: HashSet::new(),
             drag_file_count: 0,

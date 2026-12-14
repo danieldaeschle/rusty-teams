@@ -175,9 +175,7 @@ async fn ensure_access_token(
     let needs_refresh =
         account.tokens.expires_at <= now + 60 || account.tokens.access_token.is_empty();
     if needs_refresh && account.tokens.refresh_token.is_empty() {
-        return Err(refresh_failed(&app_base::ui_locale::tr(
-            "state.calendar.google_credentials_missing",
-        )));
+        return Err(refresh_failed(CREDENTIALS_MISSING));
     }
     if needs_refresh {
         match refresh_access_token(oauth, &account.tokens.refresh_token).await {
@@ -203,17 +201,39 @@ async fn ensure_access_token(
     Ok(())
 }
 
+// Errors stay in English while they are passed around and compared; `localize_error`
+// translates them where they are shown.
+const REFRESH_FAILED_PREFIX: &str = "google token refresh failed: ";
+const CREDENTIALS_MISSING: &str = "credentials missing; sign in again";
+const MISSING_CLIENT_ID: &str = "Google Calendar is not included in this build.";
+
 fn refresh_failed(detail: &str) -> String {
-    app_base::ui_locale::tr_with("state.calendar.google_refresh_failed", &[("error", detail)])
+    format!("{REFRESH_FAILED_PREFIX}{detail}")
 }
 
 fn missing_client_id() -> String {
-    app_base::ui_locale::tr("settings.calendar.not_in_build")
+    MISSING_CLIENT_ID.to_owned()
 }
 
 /// True when another fetch cannot succeed until the user signs in to Google again.
 pub fn needs_sign_in(message: &str) -> bool {
-    message.starts_with(&refresh_failed("")) || message == missing_client_id()
+    message.starts_with(REFRESH_FAILED_PREFIX) || message == MISSING_CLIENT_ID
+}
+
+/// The error text in the UI language. Other messages are returned as they are.
+pub fn localize_error(message: &str) -> String {
+    if message == MISSING_CLIENT_ID {
+        return app_base::ui_locale::tr("settings.calendar.not_in_build");
+    }
+    let Some(detail) = message.strip_prefix(REFRESH_FAILED_PREFIX) else {
+        return message.to_owned();
+    };
+    let detail = if detail == CREDENTIALS_MISSING {
+        app_base::ui_locale::tr("state.calendar.google_credentials_missing")
+    } else {
+        detail.to_owned()
+    };
+    app_base::ui_locale::tr_with("state.calendar.google_refresh_failed", &[("error", &detail)])
 }
 
 #[cfg(test)]

@@ -1436,13 +1436,10 @@ impl ConversationView {
             Ok(Ok(records)) => {
                 current.older_failures = 0;
                 current.older_retry_at = None;
-                if self
-                    .notice
-                    .as_deref()
-                    .is_some_and(|notice| notice.starts_with(&tr("conversation.older_failed")))
-                {
+                if self.older_failed_notice.is_some() && self.notice == self.older_failed_notice {
                     self.notice = None;
                 }
+                self.older_failed_notice = None;
                 if records.is_empty() {
                     current.older_empty_rounds += 1;
                     let rounds = current.older_empty_rounds;
@@ -1509,7 +1506,9 @@ impl ConversationView {
         current.older_failures += 1;
         app_base::diagnostics::record(&format!("chat: older page failed: {error}"));
         if current.older_failures == 1 {
-            self.notice = Some(format!("{}: {error}", tr("conversation.older_failed")));
+            let notice = format!("{}: {error}", tr("conversation.older_failed"));
+            self.older_failed_notice = Some(notice.clone());
+            self.notice = Some(notice);
         }
         self.schedule_older(delay, cx);
     }

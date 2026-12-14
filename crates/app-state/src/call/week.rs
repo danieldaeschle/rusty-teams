@@ -335,6 +335,11 @@ impl AppState {
                 &mut combined,
                 &mut failures,
             );
+            for failure in &mut failures {
+                if matches!(failure.source, CalendarSource::Google) {
+                    failure.message = crate::google_calendar_sync::localize_error(&failure.message);
+                }
+            }
             let caldav_count = take_source(
                 caldav,
                 CalendarSource::CalDav,

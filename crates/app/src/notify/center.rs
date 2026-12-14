@@ -689,7 +689,7 @@ impl NotificationCenter {
             "notify.agent_finished"
         };
         let body = if failed {
-            run.current_step.clone()
+            run.shown_step()
         } else {
             first_lines(&run.final_text, AGENT_BODY_LINES)
         };

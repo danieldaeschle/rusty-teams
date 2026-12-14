@@ -35,9 +35,8 @@ const TICK: Duration = Duration::from_secs(1);
 const PROGRESS_PERSIST_INTERVAL: Duration = Duration::from_secs(5);
 const RESUME_PARALLEL_LIMIT: usize = 3;
 
-fn queued_step() -> String {
-    tr("agent_run.queued")
-}
+/// Stored as is: the step is saved with the run, so it must not depend on the UI language.
+const QUEUED_STEP: &str = "Queued";
 
 fn opened_notice() -> String {
     tr("agent_run.opened_in_terminal")
@@ -107,6 +106,15 @@ fn launched_by_default() -> bool {
 impl AgentRun {
     pub fn is_running(&self) -> bool {
         self.state == RunState::Running
+    }
+
+    /// The current step as shown: the stored queued marker is translated here.
+    pub fn shown_step(&self) -> String {
+        if self.current_step == QUEUED_STEP {
+            tr("agent_run.queued")
+        } else {
+            self.current_step.clone()
+        }
     }
 
     pub fn is_queued(&self) -> bool {
@@ -775,7 +783,7 @@ impl AgentRuns {
             Admit::Launch => self.launch(run_id, cx),
             Admit::Queued => {
                 if let Some(run) = self.run_mut(run_id) {
-                    run.push_step(queued_step());
+                    run.push_step(QUEUED_STEP.to_owned());
                 }
             }
         }
@@ -940,7 +948,7 @@ impl AgentRuns {
     fn mark_launching(&mut self, run_id: u64) {
         if let Some(run) = self.run_mut(run_id) {
             run.pending_prompt = None;
-            if run.current_step == queued_step() {
+            if run.current_step == QUEUED_STEP {
                 run.started_at = Utc::now();
                 run.push_step(tr("agent_run.starting"));
             }

@@ -332,7 +332,7 @@ impl AppState {
                         )
                         .await;
                         let _ = store::save_calendar_accounts(&store, &accounts);
-                        result
+                        result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
@@ -592,7 +592,7 @@ impl AppState {
                         )
                         .await;
                         let _ = store::save_calendar_accounts(&store, &accounts);
-                        result
+                        result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
