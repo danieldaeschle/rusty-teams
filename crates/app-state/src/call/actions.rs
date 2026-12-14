@@ -188,7 +188,7 @@ fn demo_consult_target() -> TransferCandidate {
 }
 
 /// Clears the pictures and share stage of a share or camera that is no longer on.
-fn drop_stopped_media(call: &mut ActiveCall, cx: &mut App) {
+pub(super) fn drop_stopped_media(call: &mut ActiveCall, cx: &mut App) {
     if call.model.local_share_source.is_none() {
         call.pictures.forget(&VideoKey::LocalScreen, cx);
     }
