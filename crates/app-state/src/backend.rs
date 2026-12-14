@@ -5,8 +5,8 @@ use std::time::Duration;
 use app_base::account_context::TeamsContext;
 use calling::EngineEvent;
 use chatsvc::{
-    Calendar, CalendarEvent, EventKind, MessageEvent, Pins, Realtime, RealtimeConfig,
-    RealtimeEvent, StatusKind, TypingEvent,
+    Calendar, CalendarEvent, EventKind, MessageEvent, Realtime, RealtimeConfig, RealtimeEvent,
+    StatusKind, TypingEvent,
 };
 use chrono::{DateTime, Local, Offset, Utc};
 use graph::Graph;
@@ -26,9 +26,14 @@ const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
 /// Personal accounts stay on the stop message. A later work sign-in in the same browser is picked up without a restart, and without the 8s sign-in loop.
 const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60);
+/// How often the chat list and the folders are read again while live updates are off or failing.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
+/// The same while live updates arrive: pushes carry new messages and thread changes, and a
+/// reconnect or a message loss resyncs at once, so this only catches what Teams never pushes
+/// (folder edits on another client, a hide or mute from another device).
+const LIVE_REFRESH_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const REFRESH_SETTLE: Duration = Duration::from_secs(2);
-const PINS_INTERVAL: Duration = Duration::from_secs(90);
+const REQUEST_COUNT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const CALENDAR_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const CALENDAR_MIN_GAP: Duration = Duration::from_secs(30);
 const ORG_LIST_ATTEMPTS: usize = 5;
@@ -64,6 +69,16 @@ pub enum LiveState {
     Reconnecting,
     MessageLoss,
     Failed,
+}
+
+/// What a nudge to the sync loop asks for. Nudges that arrive together are merged into the larger one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Resync {
+    /// The chat list: unread marks, new chats, renames. A new message's preview and order are
+    /// already stored by `fetch_newer`.
+    Chats,
+    /// The chat list and the folders, as on the interval: pushes may have been missed.
+    Full,
 }
 
 pub enum BackendEvent {
@@ -201,6 +216,9 @@ struct RefusalOnce {
     handled: Arc<std::sync::OnceLock<()>>,
 }
 
+/// The request count is for the whole process, so one loop logs it.
+static REQUEST_COUNT_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConsumerRefusal {
     /// OS single sign-on may have picked the Windows account: show the account picker.
@@ -306,6 +324,9 @@ pub fn start_with_context(
     presence: presence_link::Unregister,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
+    if REQUEST_COUNT_STARTED.set(()).is_ok() {
+        crate::runtime::handle().spawn(request_count_loop());
+    }
     crate::runtime::handle().spawn(supervise(
         account,
         store,
@@ -401,6 +422,7 @@ async fn supervise(
     let live_retry = Arc::new(Notify::new());
     let _ = events.send(BackendEvent::LiveRetry(live_retry.clone()));
     let live_refused = Arc::new(AtomicBool::new(false));
+    let live = Arc::new(AtomicBool::new(false));
     tokio::spawn(realtime_loop(
         session.clone(),
         refusal.clone(),
@@ -412,13 +434,13 @@ async fn supervise(
         link,
         live_retry,
         live_refused.clone(),
+        live.clone(),
     ));
     // A guest has no mailbox in the org it visits, so Outlook is read from the home tenant.
     let open_guest = guest_tenant.map(|tenant| (tenant, home.clone()));
     tokio::spawn(calendar_loop(account, home, store.clone(), events.clone()));
-    tokio::spawn(pins_loop(session, events.clone()));
     tokio::spawn(presence_resubscribe_loop(engine.clone()));
-    refresh_loop(engine, refusal, events, nudges, open_guest, live_refused).await;
+    refresh_loop(engine, refusal, events, nudges, open_guest, live_refused, live).await;
 }
 
 /// Gives the MSAL cache key an expiry once the page is signed in, so the next start can read the
@@ -518,29 +540,49 @@ async fn forward_core_events(engine: Arc<Engine>, events: EventSender) {
     }
 }
 
+/// Whether an interval tick reads the chat list and folders again: every tick while live updates
+/// are off or failing, otherwise once the last full read is [`LIVE_REFRESH_INTERVAL`] old.
+fn tick_resyncs(live: bool, since_full: Option<Duration>) -> bool {
+    // `since_full` is measured from when the read started, a moment after its tick.
+    const TICK_SLACK: Duration = Duration::from_secs(5);
+    !live || since_full.is_none_or(|since| since + TICK_SLACK >= LIVE_REFRESH_INTERVAL)
+}
+
 /// `open_guest` is the open guest org's tenant id with the home session.
 async fn refresh_loop(
     engine: Arc<Engine>,
     refusal: RefusalOnce,
     events: EventSender,
-    mut nudges: mpsc::UnboundedReceiver<()>,
+    mut nudges: mpsc::UnboundedReceiver<Resync>,
     open_guest: Option<(String, Session)>,
     live_refused: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
 ) {
     let mut interval = tokio::time::interval(REFRESH_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut forwards_healing = false;
+    let mut last_full: Option<tokio::time::Instant> = None;
     loop {
-        tokio::select! {
-            _ = interval.tick() => {}
-            nudge = nudges.recv() => {
-                if nudge.is_none() {
-                    return;
+        let resync = tokio::select! {
+            _ = interval.tick() => {
+                let since_full = last_full.map(|at| at.elapsed());
+                if !tick_resyncs(live.load(Ordering::SeqCst), since_full) {
+                    continue;
                 }
-                tokio::time::sleep(REFRESH_SETTLE).await;
-                while nudges.try_recv().is_ok() {}
+                Resync::Full
             }
-        }
+            nudge = nudges.recv() => {
+                let Some(mut resync) = nudge else {
+                    return;
+                };
+                tokio::time::sleep(REFRESH_SETTLE).await;
+                while let Ok(more) = nudges.try_recv() {
+                    resync = resync.max(more);
+                }
+                resync
+            }
+        };
+        let started = tokio::time::Instant::now();
         match engine.refresh_sidebar().await {
             Ok(_) => {
                 if !std::mem::replace(&mut forwards_healing, true) {
@@ -555,10 +597,17 @@ async fn refresh_loop(
                     live_refused.load(Ordering::SeqCst),
                 )));
                 let _ = events.send(BackendEvent::Synced(Utc::now()));
-                if let Err(error) = engine.refresh_folders().await {
-                    crate::diagnostics::record(format!(
+                if resync == Resync::Chats {
+                    continue;
+                }
+                match engine.refresh_folders().await {
+                    Ok(()) => {
+                        last_full = Some(started);
+                        let _ = events.send(BackendEvent::Favorites(favorite_ids(&engine)));
+                    }
+                    Err(error) => crate::diagnostics::record(format!(
                         "sync: chat folders and channel layout not refreshed: {error}"
-                    ));
+                    )),
                 }
             }
             Err(error) => {
@@ -590,13 +639,15 @@ async fn realtime_loop(
     refusal: RefusalOnce,
     engine: Arc<Engine>,
     events: EventSender,
-    nudge: mpsc::UnboundedSender<()>,
+    nudge: mpsc::UnboundedSender<Resync>,
     mut activity: watch::Receiver<bool>,
     resend: Arc<Notify>,
     link: mpsc::UnboundedSender<LinkSignal>,
     live_retry: Arc<Notify>,
     live_refused: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
 ) {
+    let mut gap = LiveGap::default();
     loop {
         let _ = events.send(BackendEvent::Live(LiveState::Connecting));
         let config = RealtimeConfig {
@@ -608,7 +659,7 @@ async fn realtime_loop(
             Ok(mut realtime) => {
                 // Signed in again: sync now, so the app shows itself online without waiting.
                 if live_refused.swap(false, Ordering::SeqCst) {
-                    let _ = nudge.send(());
+                    let _ = nudge.send(Resync::Full);
                 }
                 loop {
                     let event = tokio::select! {
@@ -625,6 +676,7 @@ async fn realtime_loop(
                     let Some(event) = event else { break };
                     match event {
                         RealtimeEvent::Message(message) => {
+                            live.store(true, Ordering::SeqCst);
                             let _ = events.send(BackendEvent::Live(LiveState::Live));
                             if let Some(conversation_id) = thread_signal(&message) {
                                 let _ = events.send(BackendEvent::ThreadChanged(conversation_id));
@@ -659,6 +711,10 @@ async fn realtime_loop(
                                     status.kind, status.detail
                                 ));
                             }
+                            live.store(status.kind == StatusKind::Connected, Ordering::SeqCst);
+                            if gap.resyncs_after(status.kind) {
+                                let _ = nudge.send(Resync::Full);
+                            }
                             let _ = events.send(BackendEvent::Live(live_state_for(status.kind)));
                             if let Some(signal) = link_signal_for(status.kind) {
                                 let _ = link.send(signal);
@@ -683,10 +739,14 @@ async fn realtime_loop(
                         }
                     }
                 }
+                live.store(false, Ordering::SeqCst);
+                gap.lost();
                 let _ = events.send(BackendEvent::Live(LiveState::Reconnecting));
                 let _ = link.send(LinkSignal::Disconnected);
             }
             Err(error) => {
+                live.store(false, Ordering::SeqCst);
+                gap.lost();
                 crate::diagnostics::record(format!("live: start failed: {error}"));
                 // Microsoft refused the session's renewal: retrying every few seconds cannot heal
                 // it, a sign-in can, so the app asks for one (#297). A guest org's refusal has its
@@ -710,6 +770,31 @@ async fn realtime_loop(
         tokio::select! {
             _ = tokio::time::sleep(REALTIME_RETRY) => {}
             _ = live_retry.notified() => {}
+        }
+    }
+}
+
+/// Tracks whether pushes may have been missed since live updates last worked.
+#[derive(Debug, Default)]
+struct LiveGap {
+    open: bool,
+}
+
+impl LiveGap {
+    fn lost(&mut self) {
+        self.open = true;
+    }
+
+    /// Whether this status asks for a full resync: a connect after a loss, or a message loss.
+    /// The first connect needs none, the start already reads everything.
+    fn resyncs_after(&mut self, kind: StatusKind) -> bool {
+        match kind {
+            StatusKind::Connected => std::mem::take(&mut self.open),
+            StatusKind::MessageLoss => true,
+            StatusKind::Disconnected | StatusKind::Error => {
+                self.lost();
+                false
+            }
         }
     }
 }
@@ -768,13 +853,23 @@ pub enum RefreshPlan {
     },
 }
 
+/// The chat list read a live event asks for. A new message or a thread change can mark a chat
+/// unread, rename it or add it; the folders only change on the interval or after a reconnect.
+fn event_resync(kind: &EventKind, unknown: bool) -> Option<Resync> {
+    (unknown || matches!(kind, EventKind::NewMessage | EventKind::ThreadUpdate))
+        .then_some(Resync::Chats)
+}
+
 async fn handle_message_event(
     engine: Arc<Engine>,
-    nudge: mpsc::UnboundedSender<()>,
+    nudge: mpsc::UnboundedSender<Resync>,
     events: EventSender,
     event: MessageEvent,
 ) {
     let Some(plan) = refresh_plan(&event) else {
+        if let Some(resync) = event_resync(&event.kind, false) {
+            let _ = nudge.send(resync);
+        }
         return;
     };
     let outcome = match &plan {
@@ -791,8 +886,8 @@ async fn handle_message_event(
             .map(|_| ()),
     };
     let unknown = matches!(outcome, Err(teams_core::Error::UnknownConversation(_)));
-    if unknown || event.kind == EventKind::NewMessage {
-        let _ = nudge.send(());
+    if let Some(resync) = event_resync(&event.kind, unknown) {
+        let _ = nudge.send(resync);
     }
     if let (
         Ok(()),
@@ -941,25 +1036,48 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
     }
 }
 
-async fn pins_loop(session: Session, events: EventSender) {
-    let pins = Pins::new(&session);
-    let mut chat_ids: Vec<String> = Vec::new();
-    let mut channel_ids: Vec<String> = Vec::new();
-    let mut interval = tokio::time::interval(PINS_INTERVAL);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+/// Pinned chats and pinned channels for the Favorites section, as the last folder read stored
+/// them. The same CSA reads feed the folders, so the pins need no requests of their own.
+fn favorite_ids(engine: &Engine) -> Vec<String> {
+    let chats = engine
+        .chat_folders()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|folder| folder.kind == teams_core::FolderKind::Favorites)
+        .map(|folder| folder.conversation_ids)
+        .unwrap_or_default();
+    let channels = engine.pinned_channels().unwrap_or_default();
+    chats.into_iter().chain(channels).collect()
+}
+
+/// Requests per minute by endpoint family, every ten minutes, so a change in sync traffic shows.
+async fn request_count_loop() {
+    let mut since = tokio::time::Instant::now();
     loop {
-        interval.tick().await;
-        if let Ok(pinned) = pins.pinned_chats().await {
-            chat_ids = pinned.chat_ids;
-        }
-        if let Ok(pinned) = pins.pinned_channels().await {
-            channel_ids = pinned.channel_ids;
-        }
-        let combined = chat_ids.iter().chain(channel_ids.iter()).cloned().collect();
-        if events.send(BackendEvent::Favorites(combined)).is_err() {
-            return;
-        }
+        tokio::time::sleep(REQUEST_COUNT_INTERVAL).await;
+        let counts = session::take_request_counts();
+        let minutes = since.elapsed().as_secs_f64() / 60.0;
+        since = tokio::time::Instant::now();
+        crate::diagnostics::record(request_count_line(&counts, minutes));
     }
+}
+
+fn request_count_line(counts: &[(&str, u64)], minutes: f64) -> String {
+    let total: u64 = counts.iter().map(|(_, count)| count).sum();
+    let per_minute = |count: u64| count as f64 / minutes.max(1.0 / 60.0);
+    let families: Vec<String> = counts
+        .iter()
+        .map(|(family, count)| format!("{family} {:.1}", per_minute(*count)))
+        .collect();
+    format!(
+        "requests: {total} in the last {minutes:.0} min, per min {:.1}: {}",
+        per_minute(total),
+        if families.is_empty() {
+            "none".to_owned()
+        } else {
+            families.join(", ")
+        }
+    )
 }
 
 #[cfg(test)]
@@ -967,6 +1085,62 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn interval_resyncs_every_tick_until_live_then_every_ten_minutes() {
+        assert!(tick_resyncs(false, Some(Duration::from_secs(118))));
+        assert!(tick_resyncs(true, None));
+        assert!(!tick_resyncs(true, Some(Duration::from_secs(120))));
+        assert!(!tick_resyncs(true, Some(Duration::from_secs(480))));
+        // The tick five intervals on, measured a moment short of it, is due.
+        assert!(tick_resyncs(true, Some(Duration::from_millis(599_900))));
+        assert!(tick_resyncs(true, Some(Duration::from_secs(720))));
+    }
+
+    #[test]
+    fn a_reconnect_or_message_loss_resyncs_but_the_first_connect_does_not() {
+        let mut gap = LiveGap::default();
+        assert!(!gap.resyncs_after(StatusKind::Connected));
+        assert!(!gap.resyncs_after(StatusKind::Disconnected));
+        assert!(gap.resyncs_after(StatusKind::Connected));
+        assert!(!gap.resyncs_after(StatusKind::Connected));
+        assert!(gap.resyncs_after(StatusKind::MessageLoss));
+        assert!(!gap.resyncs_after(StatusKind::Error));
+        assert!(gap.resyncs_after(StatusKind::Connected));
+        gap.lost();
+        assert!(gap.resyncs_after(StatusKind::Connected));
+    }
+
+    #[test]
+    fn live_events_read_only_the_chat_list_and_merge_into_a_full_resync() {
+        assert_eq!(
+            event_resync(&EventKind::NewMessage, false),
+            Some(Resync::Chats)
+        );
+        assert_eq!(
+            event_resync(&EventKind::ThreadUpdate, false),
+            Some(Resync::Chats)
+        );
+        assert_eq!(
+            event_resync(&EventKind::MessageUpdate, true),
+            Some(Resync::Chats)
+        );
+        assert_eq!(event_resync(&EventKind::MessageUpdate, false), None);
+        assert_eq!(event_resync(&EventKind::ReadReceipt, false), None);
+        assert_eq!(Resync::Chats.max(Resync::Full), Resync::Full);
+    }
+
+    #[test]
+    fn request_count_line_gives_rates_per_family() {
+        assert_eq!(
+            request_count_line(&[("csa folders", 30), ("chatsvc chat list", 5)], 10.0),
+            "requests: 35 in the last 10 min, per min 3.5: csa folders 3.0, chatsvc chat list 0.5"
+        );
+        assert_eq!(
+            request_count_line(&[], 10.0),
+            "requests: 0 in the last 10 min, per min 0.0: none"
+        );
+    }
 
     #[test]
     fn a_refused_live_start_asks_for_sign_in_until_live_works_again() {
