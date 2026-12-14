@@ -534,6 +534,8 @@ impl Player {
         match self.client.render(width, height) {
             Ok(bgra) => {
                 self.observed.rendered = true;
+                self.observed.width = i64::from(size.0);
+                self.observed.height = i64::from(size.1);
                 Some(DecodedFrame {
                     width,
                     height,
