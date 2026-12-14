@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -13,7 +14,7 @@ use crate::scope::Scope;
 use crate::session::Session;
 use crate::trace::{Phase, TimedConnectLayer, TimedResolver, current};
 
-const TOKEN_BODY: &str = "return token;";
+pub(crate) const TOKEN_BODY: &str = "return token;";
 const CONCURRENCY: usize = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -37,12 +38,20 @@ struct HeldToken {
     app: App,
     token: String,
     usable_until: Instant,
+    fetched_at: Instant,
+    /// Came from a refresh-token grant, not from the app's own token cache.
+    forced: bool,
 }
 
 /// Sends requests from Rust; the app tab is asked only for an access token, which stays in memory until shortly before it expires.
 pub(crate) struct NativeHttp {
     client: reqwest::Client,
     tokens: Mutex<HashMap<TokenKey, HeldToken>>,
+    /// One lookup per scope at a time: callers that miss together share its answer.
+    lookups: Mutex<HashMap<TokenKey, Arc<tokio::sync::Mutex<()>>>>,
+    /// When a scope's last lookup failed, and whether it was forced: callers that queued behind
+    /// it share the failure instead of each running a full lookup in turn.
+    failed: Mutex<HashMap<TokenKey, (Instant, bool)>>,
     max_bytes: u64,
 }
 
@@ -58,6 +67,8 @@ impl NativeHttp {
         Some(NativeHttp {
             client,
             tokens: Mutex::new(HashMap::new()),
+            lookups: Mutex::new(HashMap::new()),
+            failed: Mutex::new(HashMap::new()),
             max_bytes,
         })
     }
@@ -69,10 +80,118 @@ impl NativeHttp {
             .remove(&TokenKey::of(scope));
     }
 
-    fn held(&self, scope: &Scope) -> Option<(App, String)> {
+    /// The held token, if still usable. With `fresh_since`, only one a forced lookup got after
+    /// that moment: a 401 asks for a new token, and the app cache may still hold the old one.
+    fn held(&self, scope: &Scope, fresh_since: Option<Instant>) -> Option<(App, String)> {
         let tokens = self.tokens.lock().expect("token lock");
         let held = tokens.get(&TokenKey::of(scope))?;
-        (Instant::now() < held.usable_until).then(|| (held.app, held.token.clone()))
+        let fresh = fresh_since.is_none_or(|since| held.forced && held.fetched_at >= since);
+        (fresh && Instant::now() < held.usable_until).then(|| (held.app, held.token.clone()))
+    }
+
+    fn keep(&self, scope: &Scope, app: App, token: &str, margin: Duration, forced: bool) {
+        let Some(usable_until) = usable_until(token, margin) else {
+            return;
+        };
+        self.tokens.lock().expect("token lock").insert(
+            TokenKey::of(scope),
+            HeldToken {
+                app,
+                token: token.to_owned(),
+                usable_until,
+                fetched_at: Instant::now(),
+                forced,
+            },
+        );
+    }
+
+    /// The held token, or one `lookup` for all callers of the same scope that miss together.
+    /// Callers that queued behind a failed lookup get `shared_failure` instead of running another.
+    async fn single_flight<E, F, Fut>(
+        &self,
+        scope: &Scope,
+        force_refresh: bool,
+        margin: Duration,
+        lookup: F,
+        shared_failure: impl FnOnce() -> E,
+    ) -> Result<(App, String), E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<(App, String), E>>,
+    {
+        let asked = Instant::now();
+        if !force_refresh && let Some(held) = self.held(scope, None) {
+            trace_token("token cached");
+            return Ok(held);
+        }
+        let gate = self
+            .lookups
+            .lock()
+            .expect("lookup lock")
+            .entry(TokenKey::of(scope))
+            .or_default()
+            .clone();
+        let _turn = gate.lock().await;
+        // The caller ahead of us may have fetched it while we waited.
+        if let Some(held) = self.held(scope, force_refresh.then_some(asked)) {
+            trace_token("token cached");
+            return Ok(held);
+        }
+        let failed_while_queued = self
+            .failed
+            .lock()
+            .expect("failure lock")
+            .get(&TokenKey::of(scope))
+            .is_some_and(|&(at, forced)| at >= asked && (forced || !force_refresh));
+        if failed_while_queued {
+            trace_token("token lookup ahead failed");
+            return Err(shared_failure());
+        }
+        match lookup().await {
+            Ok((app, token)) => {
+                self.failed
+                    .lock()
+                    .expect("failure lock")
+                    .remove(&TokenKey::of(scope));
+                self.keep(scope, app, &token, margin, force_refresh);
+                Ok((app, token))
+            }
+            Err(error) => {
+                self.failed
+                    .lock()
+                    .expect("failure lock")
+                    .insert(TokenKey::of(scope), (Instant::now(), force_refresh));
+                Err(error)
+            }
+        }
+    }
+
+    /// An access token for `scope` from `app`'s tab, held like the ones for native requests.
+    pub(crate) async fn token_in(
+        &self,
+        session: &Session,
+        app: App,
+        scope: &Scope,
+        force_refresh: bool,
+    ) -> crate::error::Result<String> {
+        let margin = session.config.refresh_margin;
+        let lookup = move || async move {
+            let value = session
+                .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
+                .await?;
+            match value {
+                Value::String(token) => Ok((app, token)),
+                _ => Err(crate::error::Error::Cdp("token lookup gave no text".into())),
+            }
+        };
+        let shared_failure = || crate::error::Error::NoFreshToken {
+            scope: scope.to_string(),
+            detail: " (the lookup just before failed)".into(),
+        };
+        let (_, token) = self
+            .single_flight(scope, force_refresh, margin, lookup, shared_failure)
+            .await?;
+        Ok(token)
     }
 
     /// `None` hands the batch to the page path, which waits for sign-in, reloads and explains failures.
@@ -114,49 +233,36 @@ impl NativeHttp {
         scope: &Scope,
         force_refresh: bool,
     ) -> Option<(App, String)> {
-        let trace = current();
-        if !force_refresh && let Some(held) = self.held(scope) {
-            if let Some(trace) = &trace {
-                trace.token("token cached".into());
-            }
-            return Some(held);
-        }
-        let started = tokio::time::Instant::now();
-        for app in App::ALL {
-            let Ok(Value::String(token)) = session
-                .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
-                .await
-            else {
-                continue;
-            };
-            let Some(usable_until) = usable_until(&token, session.config.refresh_margin) else {
-                break;
-            };
-            self.tokens.lock().expect("token lock").insert(
-                TokenKey::of(scope),
-                HeldToken {
-                    app,
-                    token: token.clone(),
-                    usable_until,
-                },
-            );
-            if let Some(trace) = &trace {
+        let margin = session.config.refresh_margin;
+        let lookup = move || async move {
+            let started = tokio::time::Instant::now();
+            for app in App::ALL {
+                let Ok(Value::String(token)) = session
+                    .run_with_token(app, scope, TOKEN_BODY, &json!({}), force_refresh)
+                    .await
+                else {
+                    continue;
+                };
                 let how = if force_refresh {
                     "token refreshed (forced) in"
                 } else {
                     "token from page in"
                 };
-                trace.token(format!("{how} {} ms", started.elapsed().as_millis()));
+                trace_token(&format!("{how} {} ms", started.elapsed().as_millis()));
+                return Ok((app, token));
             }
-            return Some((app, token));
-        }
-        if let Some(trace) = &trace {
-            trace.token(format!(
+            trace_token(&format!(
                 "no native token after {} ms",
                 started.elapsed().as_millis()
             ));
-        }
-        None
+            Err(())
+        };
+        // A token without a readable expiry is a lookup that worked, so it is not shared as a
+        // failure, but it is not held either, and the page path sends the requests instead.
+        self.single_flight(scope, force_refresh, margin, lookup, || ())
+            .await
+            .ok()
+            .filter(|(_, token)| usable_until(token, margin).is_some())
     }
 
     async fn execute(&self, request: &Request, credential: Option<&(App, String)>) -> ApiResponse {
@@ -258,6 +364,12 @@ impl NativeHttp {
     }
 }
 
+fn trace_token(line: &str) {
+    if let Some(trace) = current() {
+        trace.token(line.to_owned());
+    }
+}
+
 const TEAMS_BEARER_PATHS: [&str; 2] = ["/api/", "/registrar/"];
 
 /// Both rustls providers end up compiled in through dependencies, and then rustls refuses to pick one on its own.
@@ -317,6 +429,32 @@ fn usable_until(token: &str, margin: Duration) -> Option<Instant> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_token_without_a_readable_expiry_is_not_held_or_shared_as_a_failure() {
+        use crate::session::SessionConfig;
+        use crate::test_tab::ScriptedTab;
+        let tab = ScriptedTab::answering(vec![json!("not-a-jwt"), json!("not-a-jwt")]);
+        let config = SessionConfig {
+            native_http: true,
+            ..SessionConfig::default()
+        };
+        let session = Session::with_transport(tab.clone(), config).await.unwrap();
+        let native = NativeHttp::new(Duration::from_secs(5), 1).unwrap();
+        let scope = Scope::graph("User.Read");
+        assert_eq!(
+            native.token(&session, &scope, false).await,
+            None,
+            "the page path sends it"
+        );
+        assert!(native.held(&scope, None).is_none());
+        assert!(
+            native.failed.lock().unwrap().is_empty(),
+            "not a failure to share"
+        );
+        assert_eq!(native.token(&session, &scope, false).await, None);
+        assert_eq!(tab.expressions().len(), 2, "each caller looks it up");
+    }
 
     fn token_expiring_at(exp: u64) -> String {
         format!(
