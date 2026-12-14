@@ -1,11 +1,12 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use browser::{
-    Browser, BrowserError, Config, ConfigInputs, LaunchRequest, Launcher, Platform, Timeouts,
+    Browser, BrowserError, Config, ConfigInputs, LaunchRequest, Launcher, Owner, Platform, Timeouts,
 };
 use futures_util::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -35,6 +36,8 @@ pub struct MockChrome {
     pub state: Arc<Mutex<MockState>>,
     kill: Arc<Notify>,
     task: Mutex<Option<JoinHandle<()>>>,
+    /// Counts starts, standing in for the listening process's PID.
+    starts: AtomicU32,
 }
 
 impl MockChrome {
@@ -47,11 +50,13 @@ impl MockChrome {
             state: Arc::default(),
             kill: Arc::new(Notify::new()),
             task: Mutex::new(None),
+            starts: AtomicU32::new(0),
         })
     }
 
     pub async fn start(&self, urls: &[&str]) {
         let listener = TcpListener::bind(("127.0.0.1", self.port)).await.unwrap();
+        self.starts.fetch_add(1, Ordering::SeqCst);
         {
             let mut state = self.state.lock().unwrap();
             state.tabs = numbered(urls);
@@ -282,6 +287,8 @@ pub struct FakeLauncher {
     pub foreign: Mutex<Option<Vec<&'static str>>>,
     pub kills: Mutex<usize>,
     pub own_profile: Mutex<Option<bool>>,
+    /// How often the owner of the port was looked up.
+    pub owner_checks: Mutex<usize>,
 }
 
 impl Launcher for FakeLauncher {
@@ -308,8 +315,20 @@ impl Launcher for FakeLauncher {
         Ok(())
     }
 
-    fn runs_own_profile(&self, _port: u16) -> Option<bool> {
-        *self.own_profile.lock().unwrap()
+    fn runs_own_profile(&self, _port: u16) -> Option<Owner> {
+        *self.owner_checks.lock().unwrap() += 1;
+        let pid = self.mock.starts.load(Ordering::SeqCst);
+        self.own_profile.lock().unwrap().map(|own| {
+            if own {
+                Owner::This { pid }
+            } else {
+                Owner::Other
+            }
+        })
+    }
+
+    fn alive(&self, pid: u32) -> bool {
+        pid == self.mock.starts.load(Ordering::SeqCst)
     }
 }
 
@@ -339,7 +358,8 @@ pub async fn harness() -> Harness {
         fail: Mutex::new(false),
         foreign: Mutex::default(),
         kills: Mutex::default(),
-        own_profile: Mutex::default(),
+        own_profile: Mutex::new(Some(true)),
+        owner_checks: Mutex::default(),
     });
     let timeouts = Timeouts {
         start: Duration::from_secs(5),
