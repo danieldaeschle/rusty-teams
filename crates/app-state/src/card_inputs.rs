@@ -26,9 +26,15 @@ const NUMBER_PATTERN: &str = r"^-?\d*\.?\d*$";
 const AREA_MIN_ROWS: usize = 3;
 const AREA_MAX_ROWS: usize = 8;
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
-const NOT_CONNECTED: &str = "Not connected";
-const READ_ONLY: &str = "Read-only mode";
-const SEARCH_FAILED: &str = "Search failed";
+fn not_connected() -> String {
+    app_base::ui_locale::tr("state.card.not_connected")
+}
+fn read_only() -> String {
+    app_base::ui_locale::tr("state.card.read_only")
+}
+fn search_failed() -> String {
+    app_base::ui_locale::tr("state.card.search_failed")
+}
 const INLINE_ACTION_SUFFIX: &str = "inline";
 
 pub type SearchAnswer = Result<Vec<InputChoice>, String>;
@@ -123,7 +129,7 @@ impl SearchableListDelegate for ChoiceList {
                 })
                 .ok();
             let answer = match receiver {
-                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(SEARCH_FAILED.into())),
+                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(search_failed())),
                 None => return,
             };
             cx.update(|window, cx| {
@@ -453,10 +459,10 @@ impl AppState {
             });
         }
         if self.mode.read_only {
-            return runtime::spawn(async { Err(READ_ONLY.to_owned()) });
+            return runtime::spawn(async { Err(read_only()) });
         }
         let Some(engine) = self.engine.clone() else {
-            return runtime::spawn(async { Err(NOT_CONNECTED.to_owned()) });
+            return runtime::spawn(async { Err(not_connected()) });
         };
         let (conversation_id, message_id) =
             (scope.conversation_id.clone(), scope.message_id.clone());
@@ -480,7 +486,7 @@ impl AppState {
     ) {
         match answer {
             Ok(choices) => {
-                if self.cards.input_error(key) == Some(SEARCH_FAILED) {
+                if self.cards.input_error(key) == Some(search_failed().as_str()) {
                     self.cards.clear_input_errors(&[key.to_owned()]);
                     self.announce_cards(scope, cx);
                 }
@@ -498,7 +504,7 @@ impl AppState {
                 }
             }
             Err(_) => {
-                self.cards.set_input_error(key, SEARCH_FAILED.to_owned());
+                self.cards.set_input_error(key, search_failed());
                 self.announce_cards(scope, cx);
             }
         }

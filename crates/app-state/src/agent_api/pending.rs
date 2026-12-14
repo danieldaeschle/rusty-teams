@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Utc};
 use mcp::ReactionProposal;
 use store::{Sidebar, Store};
@@ -36,16 +37,19 @@ pub struct PendingProposal {
 
 impl PendingProposal {
     pub fn title(&self) -> String {
-        let what = match self.kind {
-            PendingKind::Reply { .. } => "a reply",
-            PendingKind::Reaction { .. } => "a reaction",
+        let key = match self.kind {
+            PendingKind::Reply { .. } => "agent_api.proposes_reply",
+            PendingKind::Reaction { .. } => "agent_api.proposes_reaction",
         };
-        format!("{} proposes {what}", self.agent)
+        tr_with(key, &[("agent", self.agent)])
     }
 
     pub fn headline(&self, conversation: Option<&str>) -> String {
         match conversation {
-            Some(conversation) => format!("{} in {conversation}", self.title()),
+            Some(conversation) => tr_with(
+                "agent_api.headline_in",
+                &[("title", self.title().as_str()), ("chat", conversation)],
+            ),
             None => self.title(),
         }
     }
@@ -57,7 +61,10 @@ impl PendingProposal {
                 glyph,
                 excerpt: Some(excerpt),
                 ..
-            } => format!("{glyph} to: {excerpt}"),
+            } => tr_with(
+                "agent_api.reaction_to",
+                &[("glyph", glyph.as_str()), ("excerpt", excerpt.as_str())],
+            ),
             PendingKind::Reaction { glyph, .. } => glyph.clone(),
         }
     }

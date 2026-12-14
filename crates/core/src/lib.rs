@@ -190,7 +190,12 @@ pub use message_window::{JumpPlan, WINDOW_PAGE_SIZE, WindowPage, jump_plan, with
 pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
 pub use presence::{Activity, Availability, Presence};
-pub use preview::{is_event_preview, preview_text};
+pub use preview::{
+    AUDIO_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW, IMAGE_PREVIEW,
+    LOOP_PREVIEW, RECORDING_READY_PREVIEW, RECORDING_STARTED_PREVIEW, RECORDING_STOPPED_PREVIEW,
+    TRANSCRIPT_PREVIEW, USER_ADDED_PREVIEW, USER_JOINED_PREVIEW, VIDEO_PREVIEW, is_event_preview,
+    preview_text,
+};
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use agents::{AgentAction, AgentProfile, Environment};
 pub use app_base::agents::{lanes, settings_problems};
+use app_base::ui_locale::{tr, tr_with};
 pub use app_ui_kit::{settings_controls, spinner};
 use gpui_kit::*;
 
@@ -82,7 +83,10 @@ pub fn start_run(
         runs.start_with(action_id, conversation_id, message_id, extra, options, cx)
     });
     if let Err(error) = started {
-        raise_notice(format!("Agent could not start: {error}"), cx);
+        raise_notice(
+            tr_with("agent_run.could_not_start", &[("error", error.as_str())]),
+            cx,
+        );
     }
 }
 
@@ -126,7 +130,10 @@ pub fn retry_run(run_id: u64, cx: &mut App) {
     };
     let retried = runs.update(cx, |runs, cx| runs.retry(run_id, cx));
     if let Err(error) = retried {
-        raise_notice(format!("Agent could not start: {error}"), cx);
+        raise_notice(
+            tr_with("agent_run.could_not_start", &[("error", error.as_str())]),
+            cx,
+        );
     }
 }
 
@@ -173,10 +180,7 @@ pub fn open_session(session_id: &str, cx: &mut App) {
     let run = runs_handle(cx).and_then(|runs| runs.read(cx).by_session(session_id).cloned());
     match run {
         Some(run) => open_run_session(&run, cx),
-        None => raise_notice(
-            "This session was not started from this app, open it in your terminal".to_owned(),
-            cx,
-        ),
+        None => raise_notice(tr("agent_run.not_from_app"), cx),
     }
 }
 
@@ -190,7 +194,7 @@ fn open_run_session(run: &AgentRun, cx: &mut App) {
         .iter()
         .find(|profile| profile.id == run.agent_id)
     else {
-        raise_notice("The agent of this run no longer exists".to_owned(), cx);
+        raise_notice(tr("agent_run.agent_gone"), cx);
         return;
     };
     let action = AgentAction {
@@ -198,7 +202,7 @@ fn open_run_session(run: &AgentRun, cx: &mut App) {
         ..AgentAction::default()
     };
     let spawned = agents::open_session_invocation(profile, &action, &run.session_id)
-        .map_err(|error| error.to_string())
+        .map_err(|error| crate::notice::errors::describe_invocation(&error))
         .and_then(|invocation| {
             std::process::Command::new(&invocation.program)
                 .args(&invocation.args)
@@ -207,7 +211,20 @@ fn open_run_session(run: &AgentRun, cx: &mut App) {
                 .map_err(|error| error.to_string())
         });
     if let Err(error) = spawned {
-        raise_notice(format!("Could not open the session: {error}"), cx);
+        raise_notice(
+            tr_with("agent_run.could_not_open", &[("error", error.as_str())]),
+            cx,
+        );
+    }
+}
+
+/// The two actions every new install starts with are stored under their English labels; while the
+/// user has not renamed them they are shown in the UI language.
+pub fn display_action_label(label: &str) -> String {
+    match label {
+        "Answer this" => tr("agent_run.action_answer"),
+        "Build this" => tr("agent_run.action_build"),
+        other => other.to_owned(),
     }
 }
 
@@ -217,12 +234,12 @@ pub fn environment_label(environment: &Environment) -> String {
             if cfg!(windows) {
                 "Windows".to_owned()
             } else {
-                "This computer".to_owned()
+                tr("agents.settings.host")
             }
         }
         Environment::Wsl { distro: None } => "WSL".to_owned(),
         Environment::Wsl {
             distro: Some(distro),
-        } => format!("WSL - {distro}"),
+        } => tr_with("agent_run.wsl_distro", &[("distro", distro.as_str())]),
     }
 }

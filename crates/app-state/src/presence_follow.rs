@@ -6,14 +6,27 @@ use crate::app_state::{AppEvent, AppState};
 use crate::data::{Presence, PresenceKind};
 
 const FOLLOWED_META_KEY: &str = "presence.followed";
-pub const NOTIFY_WHEN_AVAILABLE: &str = "Notify when available";
-pub const TURN_OFF_NOTIFICATIONS: &str = "Turn off notifications";
-pub const MANAGE_STATUS_NOTIFICATIONS: &str = "Manage status notifications";
-pub const STATUS_NOTIFICATIONS_DESCRIPTION: &str =
-    "Keep track of someone's status and get notified when they appear available or offline.";
-pub const TURN_OFF: &str = "Turn off";
-pub const NOW_AVAILABLE: &str = "Now available";
-pub const NOW_OFFLINE: &str = "Now offline";
+pub fn notify_when_available() -> String {
+    app_base::ui_locale::tr("state.presence.notify_when_available")
+}
+pub fn turn_off_notifications() -> String {
+    app_base::ui_locale::tr("state.notifications.turn_off")
+}
+pub fn manage_status_notifications() -> String {
+    app_base::ui_locale::tr("state.presence.manage_notifications")
+}
+pub fn status_notifications_description() -> String {
+    app_base::ui_locale::tr("state.presence.notifications_description")
+}
+pub fn turn_off() -> String {
+    app_base::ui_locale::tr("state.presence.turn_off")
+}
+pub fn now_available() -> String {
+    app_base::ui_locale::tr("state.presence.now_available")
+}
+pub fn now_offline() -> String {
+    app_base::ui_locale::tr("state.presence.now_offline")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FollowedPerson {
@@ -37,7 +50,7 @@ fn save_followed(store: &Store, followed: &[FollowedPerson]) {
 }
 
 /// Teams only tells about a change to available or offline from another known status.
-pub fn status_change_text(previous: Presence, next: PresenceKind) -> Option<&'static str> {
+pub fn status_change_text(previous: Presence, next: PresenceKind) -> Option<String> {
     let Presence::Live(previous) = previous else {
         return None;
     };
@@ -45,17 +58,17 @@ pub fn status_change_text(previous: Presence, next: PresenceKind) -> Option<&'st
         return None;
     }
     match next {
-        PresenceKind::Available => Some(NOW_AVAILABLE),
-        PresenceKind::Offline => Some(NOW_OFFLINE),
+        PresenceKind::Available => Some(now_available()),
+        PresenceKind::Offline => Some(now_offline()),
         _ => None,
     }
 }
 
 pub fn follow_notice(name: &str, follow: bool) -> String {
     if follow {
-        format!("You are now following the presence of {name}")
+        app_base::ui_locale::tr_with("state.presence.following", &[("name", name)])
     } else {
-        format!("You are no longer following the presence of {name}")
+        app_base::ui_locale::tr_with("state.presence.unfollowing", &[("name", name)])
     }
 }
 
@@ -141,7 +154,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use super::{NOW_AVAILABLE, NOW_OFFLINE, follow_notice, status_change_text};
+    use super::{follow_notice, now_available, now_offline, status_change_text};
     use crate::data::{Presence, PresenceKind};
 
     #[test]
@@ -149,11 +162,11 @@ mod tests {
         let busy = Presence::Live(PresenceKind::Busy);
         assert_eq!(
             status_change_text(busy, PresenceKind::Available),
-            Some(NOW_AVAILABLE)
+            Some(now_available())
         );
         assert_eq!(
             status_change_text(busy, PresenceKind::Offline),
-            Some(NOW_OFFLINE)
+            Some(now_offline())
         );
         assert_eq!(status_change_text(busy, PresenceKind::Away), None);
         assert_eq!(status_change_text(busy, PresenceKind::OutOfOffice), None);

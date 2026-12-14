@@ -14,12 +14,14 @@ pub struct PendingWakeup {
 
 impl PendingWakeup {
     fn step(&self) -> String {
-        format!(
-            "Wakes up at {} - {}",
-            self.due_at
-                .with_timezone(&Local)
-                .format(app_base::format::clock_format()),
-            self.reason
+        let time = self
+            .due_at
+            .with_timezone(&Local)
+            .format(app_base::format::clock_format())
+            .to_string();
+        tr_with(
+            "agent_run.wakes_up",
+            &[("time", time.as_str()), ("reason", self.reason.as_str())],
         )
     }
 
@@ -152,7 +154,10 @@ impl AgentRuns {
             launched: false,
             ..origin
         };
-        run.push_step(format!("Woke up - {}", wakeup.reason));
+        run.push_step(tr_with(
+            "agent_run.woke_up",
+            &[("reason", wakeup.reason.as_str())],
+        ));
         self.runs.push(run);
         self.dispatch(run_id, cx);
         self.persist(cx);

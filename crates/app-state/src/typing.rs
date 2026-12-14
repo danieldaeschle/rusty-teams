@@ -10,7 +10,6 @@ use crate::sidebar_model::Face;
 
 pub const SEND_INTERVAL: Duration = Duration::from_secs(20);
 pub const REMOTE_TIMEOUT: Duration = Duration::from_secs(22);
-const UNKNOWN_NAME: &str = "Someone";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Typer {
@@ -102,7 +101,7 @@ impl TypingState {
             .map(|typer| Face {
                 user_id: Some(typer.user_id.clone()),
                 name: match typer.name.trim() {
-                    "" => UNKNOWN_NAME.to_owned(),
+                    "" => app_base::ui_locale::tr("state.someone"),
                     name => name.to_owned(),
                 },
             })

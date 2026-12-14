@@ -100,7 +100,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            "Setting",
+            app_base::ui_locale::tr("state.label.setting"),
             async move { engine.save_chat_setting(change).await.map(|_| ()) },
             move |state, cx| state.apply_chat_settings(previous, cx),
             |_, _| {},
@@ -183,7 +183,7 @@ impl AppState {
         let owned_id = chat_id.to_owned();
         let revert_id = owned_id.clone();
         self.run_chat_action(
-            "Chat notifications",
+            app_base::ui_locale::tr("state.label.chat_notifications"),
             async move {
                 engine
                     .set_chat_notifications(&owned_id, mode, desktop)
