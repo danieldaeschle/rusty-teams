@@ -185,20 +185,35 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         message_id: &str,
     ) -> Result<(ChatApp, String)> {
-        let sender_application_id = self
+        let record = self
             .store
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
             .remove(message_id)
-            .and_then(|record| record.sender_application_id);
+            .ok_or(Error::Unsupported("a card from an unknown app"))?;
+        let sender_application_id = record.sender_application_id.as_deref();
+        let attachments = crate::stored::attachments(&record);
         let apps = self.chat_apps(conversation_id).await?;
-        let matched = sender_application_id.as_deref().and_then(|sender| {
+        let matched = sender_application_id.and_then(|sender| {
             apps.iter()
                 .find(|app| app.has_bot(sender) || app.app_id == sender)
         });
-        // A card posted by a person must never reach a bot: that would invoke it as the viewer.
-        let app = matched.ok_or(Error::Unsupported("a card from an unknown app"))?;
+        // A message extension posts as the user, but retains its app identity on the card.
+        let app = matched
+            .or_else(|| {
+                let mut ids = attachments
+                    .iter()
+                    .filter(|card| card.is_card())
+                    .filter_map(|card| card.teams_app_id.as_deref());
+                let id = ids.next()?;
+                if ids.any(|other| other != id) {
+                    return None;
+                }
+                apps.iter().find(|app| app.app_id == id)
+            })
+            .ok_or(Error::Unsupported("a card from an unknown app"))?;
         let bot_id = sender_application_id
             .filter(|sender| app.has_bot(sender))
+            .map(str::to_owned)
             .or_else(|| app.bot_ids.first().cloned())
             .ok_or(Error::Unsupported("a card from an app without a bot"))?;
         Ok((app.clone(), bot_id))

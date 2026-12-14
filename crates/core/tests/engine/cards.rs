@@ -73,18 +73,48 @@ async fn card_submit_invokes_the_matching_bot_and_caches_the_apps() {
     assert_eq!(invokes[0].display_name, "Me Myself");
 }
 #[tokio::test]
-async fn card_action_from_an_unmatched_sender_never_reaches_the_only_bot_app() {
+async fn card_action_never_falls_back_to_the_only_bot_app() {
     let fake = Arc::new(Fake::default());
     *fake.apps.lock().unwrap() = vec![
         chat_app("app-tabs", "Tabs", &[]),
         chat_app("app-wiki", "Wiki", &[BOT_GUID]),
     ];
     let engine = card_engine(&fake, "unrelated-id").await;
-    let outcome = engine
-        .card_action(CHAT, "m0001", &submit_action(json!({})))
-        .await;
-    assert!(outcome.is_err());
+    assert!(
+        engine
+            .card_action(CHAT, "m0001", &submit_action(json!({})))
+            .await
+            .is_err()
+    );
     assert!(fake.invokes.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn message_extension_card_routes_by_its_persisted_app_id() {
+    let fake = Arc::new(Fake::default());
+    *fake.apps.lock().unwrap() = vec![
+        chat_app("app-other", "Other", &["other-bot"]),
+        chat_app("app-wiki", "Wiki", &[BOT_GUID]),
+    ];
+    let engine = chat_engine(&fake, small_pages()).await;
+    let mut value = json!({
+        "id": "m0001", "messageType": "message",
+        "createdDateTime": base().to_rfc3339(),
+        "body": {"contentType": "html", "content": "<attachment id=\"a1\"></attachment>"}
+    });
+    value["from"] = json!({"user": {"id": "user-author", "displayName": "Author"}});
+    value["attachments"] = json!([{
+        "id": "a1", "contentType": "application/vnd.microsoft.card.adaptive",
+        "teamsAppId": "app-wiki", "content": "{\"type\":\"AdaptiveCard\",\"body\":[]}"
+    }]);
+    fake.set_chat_messages(vec![serde_json::from_value(value).unwrap()]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    engine
+        .card_action(CHAT, "m0001", &submit_action(json!({})))
+        .await
+        .unwrap();
+    let invokes = fake.invokes.lock().unwrap();
+    assert_eq!(invokes[0].app_id, "app-wiki");
+    assert_eq!(invokes[0].bot_id, BOT_GUID);
 }
 #[tokio::test]
 async fn card_action_with_several_unmatched_bot_apps_is_an_error() {

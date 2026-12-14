@@ -619,6 +619,11 @@ fn collect_image_urls<'card>(
             CardElement::Image(image) => urls.push(&image.url),
             CardElement::ImageSet(images) => urls.extend(images.iter().map(|image| &*image.url)),
             CardElement::Actions(set) => collect_image_urls(&[], set, urls),
+            CardElement::Media(media) => {
+                if let Some(poster) = &media.poster_url {
+                    urls.push(poster);
+                }
+            }
             _ => {}
         }
         for nested in item.element.nested_items() {

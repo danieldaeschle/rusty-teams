@@ -178,6 +178,12 @@ impl AppState {
             CardActionOutcome::Failed(reason) => self.note_card(scope, short_reason(&reason), cx),
             CardActionOutcome::Dialog(dialog) => {
                 if let TaskDialogKind::Url { url, .. } = &dialog.kind {
+                    if !app
+                        .as_ref()
+                        .is_some_and(|(app, _)| app.allows_task_url(url))
+                    {
+                        return UrlDialogNext::Close;
+                    }
                     return UrlDialogNext::Navigate {
                         url: url.clone(),
                         width: dialog.width,
@@ -304,7 +310,7 @@ impl AppState {
             TaskDialogKind::Url { url, fallback_url } => {
                 let allowed = match &app {
                     Some((app, _)) => app.allows_task_url(&url),
-                    None => url.starts_with("https://"),
+                    None => false,
                 };
                 if !allowed {
                     app_base::diagnostics::record(
@@ -512,12 +518,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_continued_url_task_from_an_unknown_app_is_refused(cx: &mut TestAppContext) {
+        let (next, _) = finish(
+            cx,
+            Ok((
+                dialog(TaskDialogKind::Url {
+                    url: "https://bot.example/next".into(),
+                    fallback_url: "https://bot.example/next".into(),
+                }),
+                None,
+            )),
+        );
+        assert_eq!(next, UrlDialogNext::Close);
+    }
+
+    #[gpui_kit::test]
     fn a_continued_url_task_navigates_the_open_dialog(cx: &mut TestAppContext) {
         let kind = TaskDialogKind::Url {
             url: "https://bot.example/next".into(),
             fallback_url: "https://bot.example/next".into(),
         };
-        let (next, _) = finish(cx, Ok((dialog(kind), None)));
+        let app = chatsvc::ChatApp {
+            app_id: "app".into(),
+            name: "Bot".into(),
+            bot_ids: vec!["bot".into()],
+            small_image_url: None,
+            accent_color: None,
+            web_application_resource: None,
+            valid_domains: vec!["bot.example".into()],
+        };
+        let (next, _) = finish(cx, Ok((dialog(kind), Some((app, "bot".into())))));
         assert_eq!(
             next,
             UrlDialogNext::Navigate {

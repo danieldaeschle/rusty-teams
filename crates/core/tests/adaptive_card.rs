@@ -590,6 +590,9 @@ fn image_urls_cover_sets_columns_containers_tables_carousels_and_show_cards() {
     let card = parse(json!({
         "body": [
             {"type": "Image", "url": "https://img.example/a.png"},
+            {"type": "Media", "poster": "https://img.example/poster.png", "sources": [
+                {"mimeType": "video/mp4", "url": "https://video.example/movie.mp4"}
+            ]},
             {"type": "ImageSet", "images": [{"type": "Image", "url": "https://img.example/b.png"}]},
             {"type": "ColumnSet", "columns": [{"type": "Column", "items": [
                 {"type": "Image", "url": "https://img.example/c.png"}
@@ -618,6 +621,7 @@ fn image_urls_cover_sets_columns_containers_tables_carousels_and_show_cards() {
         card.image_urls(),
         [
             "https://img.example/a.png",
+            "https://img.example/poster.png",
             "https://img.example/b.png",
             "https://img.example/c.png",
             "https://img.example/d.png",

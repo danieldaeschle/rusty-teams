@@ -549,8 +549,8 @@ async fn notify(
                 &*crate::app_name(),
                 replaces_id,
                 "",
-                note.summary.as_str(),
-                note.body.as_str(),
+                escape_markup(&note.summary),
+                escape_markup(&note.body),
                 action_refs,
                 hints,
                 note.timeout_ms,
@@ -562,6 +562,23 @@ async fn notify(
         .body()
         .deserialize()
         .map_err(|error| error.to_string())
+}
+
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod markup_tests {
+    #[test]
+    fn notification_text_cannot_inject_links() {
+        assert_eq!(
+            super::escape_markup("<a href=\"x\">A&B</a>"),
+            "&lt;a href=\"x\"&gt;A&amp;B&lt;/a&gt;"
+        );
+    }
 }
 
 async fn receive_signal(

@@ -10,7 +10,7 @@ use teams_core::{
     AdaptiveCard, CardAction, CardActionKind, CardColumn, CardElement, CardFact, CardImage,
     CardInput, CardItem, CardSpacing, CardText, ColumnWidth, ContainerLayout, ContainerStyle,
     HorizontalAlignment, ImageSize, TextColor, TextSize, VerticalAlignment, WidthClass,
-    is_account_image_url, split_overflow,
+    split_overflow,
 };
 
 use super::card_carousel::carousel_view;
@@ -60,7 +60,7 @@ const LARGE_IMAGE: f32 = 160.;
 const IMAGE_PENDING_HEIGHT: f32 = 16.;
 /// Tallest an image without a fixed height may grow, so a very tall picture from a bot cannot stretch the row.
 const IMAGE_MAX_AUTO_HEIGHT: f32 = CARD_FULL_WIDTH;
-const EXTERNAL_IMAGE_SCHEMES: [&str; 2] = ["https://", "http://"];
+const EXTERNAL_IMAGE_SCHEMES: [&str; 1] = ["https://"];
 const ACTION_OVERFLOW_LABEL: &str = "...";
 const ACTION_OVERFLOW_TOOLTIP: &str = "More actions";
 const OVERFLOW_PANEL_PADDING: f32 = 4.;
@@ -365,7 +365,7 @@ fn element_view(
             context,
         ),
         CardElement::Facts(facts) => facts_view(facts, id, context.cx),
-        CardElement::Media(media) => media_view(media, id),
+        CardElement::Media(media) => media_view(media, id, context.cx),
         CardElement::Icon(icon) => selectable(
             icon_view(icon),
             icon.select_action.as_ref(),
@@ -701,23 +701,12 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     {
         return pending(width);
     }
-    // The Teams URL proxy and AMS answer only with the account's token: such images come from the engine's cache.
-    // A failed download keeps the grey strip, as a failed public image does; message images have no failed look either.
-    // A public https picture comes from the engine too, so its size is known and the row is measured
-    // again once it is in. It loads in the view without an engine or image folder (the demo), after a
-    // failed download (a host the session cannot reach), and for plain http. Its size is known only once
-    // decoded and nothing measures the row again then, so it keeps the square box such pictures had
-    // before; a bar image wants the engine path.
+    // Remote images are fetched by the engine through Teams, never by GPUI.
     let state = context.cx.global::<AppHandle>().0.read(context.cx);
     let cached = state.directory.image(&image.url).cloned();
-    let engine_loads = is_account_image_url(&image.url)
-        || (image.url.starts_with("https://")
-            && state.loads_public_images()
-            && !state.directory.image_failed(&image.url));
     let (source, natural, height) = match cached {
         Some(entry) => (bounded(entry.path), entry.size, height),
-        None if engine_loads => return pending(width),
-        None => (bounded(image.url.clone()), None, height.or(Some(width))),
+        None => return pending(width),
     };
     let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
