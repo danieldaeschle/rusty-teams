@@ -113,6 +113,15 @@ impl AgentSettings {
             {
                 *agent = host_preset_of(agent.clone());
             }
+            // Windows Terminal never starts off Windows; an empty command hides "Open session".
+            if !cfg!(windows)
+                && agent
+                    .open_session_command
+                    .trim_start()
+                    .starts_with("wt.exe")
+            {
+                agent.open_session_command.clear();
+            }
         }
         for action in &mut settings.actions {
             action.migrate_defaults();
@@ -226,7 +235,11 @@ mod tests {
         } else {
             assert_eq!(loaded.agents[..2], AgentSettings::default().agents[..]);
         }
-        assert_eq!(loaded.agents[2], edited);
+        assert_eq!(loaded.agents[2].command, edited.command);
+        assert_eq!(
+            loaded.agents[2].open_session_command.is_empty(),
+            !cfg!(windows)
+        );
     }
 
     #[test]
@@ -249,17 +262,25 @@ mod tests {
             crate::profile::LEGACY_COPILOT_WSL_OPEN_SESSION,
         ))
         .unwrap();
+        // Off Windows every wt.exe command is cleared, as Windows Terminal cannot start there.
+        let on_windows = |command: &str| {
+            if cfg!(windows) {
+                command.to_string()
+            } else {
+                String::new()
+            }
+        };
         assert_eq!(
             legacy.agents[0].open_session_command,
-            AgentProfile::claude_wsl().open_session_command
+            on_windows(&AgentProfile::claude_wsl().open_session_command)
         );
         assert_eq!(
             legacy.agents[1].open_session_command,
-            AgentProfile::copilot_wsl().open_session_command
+            on_windows(&AgentProfile::copilot_wsl().open_session_command)
         );
         assert_eq!(
             legacy.agents[2].open_session_command,
-            "wt.exe wsl.exe -e claude --resume {session_id}"
+            on_windows("wt.exe wsl.exe -e claude --resume {session_id}")
         );
     }
 

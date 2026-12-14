@@ -652,7 +652,7 @@ impl AgentsSettings {
 
 type Preset = (&'static str, fn() -> AgentProfile);
 
-fn agent_presets() -> [Preset; 9] {
+fn agent_presets() -> Vec<Preset> {
     fn custom() -> AgentProfile {
         AgentProfile {
             id: "custom".to_owned(),
@@ -662,20 +662,30 @@ fn agent_presets() -> [Preset; 9] {
             ..AgentProfile::default()
         }
     }
-    [
-        (
-            "Claude Code (WSL)",
-            AgentProfile::claude_wsl as fn() -> AgentProfile,
-        ),
-        ("Claude Code (Windows)", AgentProfile::claude_host),
-        ("Copilot CLI (WSL)", AgentProfile::copilot_wsl),
-        ("Ollama", AgentProfile::ollama),
+    // WSL and the "Windows" Claude preset exist only on Windows.
+    let clis: [Preset; 3] = if cfg!(windows) {
+        [
+            ("Claude Code (WSL)", AgentProfile::claude_wsl),
+            ("Claude Code (Windows)", AgentProfile::claude_host),
+            ("Copilot CLI (WSL)", AgentProfile::copilot_wsl),
+        ]
+    } else {
+        [
+            ("Claude Code", AgentProfile::claude_host),
+            ("Copilot CLI", AgentProfile::copilot_host),
+            ("Codex CLI", AgentProfile::codex_host),
+        ]
+    };
+    let mut presets = clis.to_vec();
+    presets.extend([
+        ("Ollama", AgentProfile::ollama as fn() -> AgentProfile),
         ("OpenAI", AgentProfile::openai),
         ("OpenRouter", AgentProfile::openrouter),
         ("Anthropic", AgentProfile::anthropic),
         ("OpenAI-compatible", AgentProfile::openai_compatible),
         ("Custom", custom),
-    ]
+    ]);
+    presets
 }
 
 fn write_with_label(settings: &agents::AgentSettings) -> String {
