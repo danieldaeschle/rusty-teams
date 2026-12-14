@@ -31,7 +31,7 @@ use crate::screen::{
     PortalFollowUp, ShareKind, ShareSource, start_portal_capture, start_screen_capture,
 };
 use crate::send_control::{
-    EncoderLimits, KEYFRAME_NUDGE, LayerPlan, SendLimit, encoder_limits, plan_layers,
+    EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, plan_layers,
 };
 use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
@@ -407,10 +407,13 @@ impl LocalVideo {
             } else {
                 Self::apply_framerate_cap_to_plans(&mut plans, share_fps);
             }
-            if plans.iter().any(|plan| plan.keyframe) {
-                Self::set_layers(&sender, &plans, KEYFRAME_NUDGE)?;
+            Self::set_layers(&sender, &plans)?;
+            let rids = keyframe_rids(&plans);
+            if !rids.is_empty() {
+                sender
+                    .generate_key_frame(&rids)
+                    .map_err(|error| Error::Webrtc(error.to_string()))?;
             }
-            Self::set_layers(&sender, &plans, 1.0)?;
             return Ok(Some(plans));
         }
         let Some(limit) = limits.first() else {
@@ -428,10 +431,12 @@ impl LocalVideo {
                     .map_or(share_fps, |max| max.min(share_fps)),
             );
         }
+        Self::set_limits(&sender, &encoder)?;
         if limit.keyframe {
-            Self::set_limits(&sender, &encoder, KEYFRAME_NUDGE)?;
+            sender
+                .generate_key_frame(&[])
+                .map_err(|error| Error::Webrtc(error.to_string()))?;
         }
-        Self::set_limits(&sender, &encoder, 1.0)?;
         Ok(Some(vec![LayerPlan {
             rid: rids.into_iter().next().unwrap_or_default(),
             active: true,
@@ -497,17 +502,15 @@ impl LocalVideo {
         }
     }
 
-    fn set_layers(sender: &RtpSender, plans: &[LayerPlan], nudge: f64) -> Result<()> {
+    fn set_layers(sender: &RtpSender, plans: &[LayerPlan]) -> Result<()> {
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
             let Some(plan) = plans.iter().find(|plan| plan.rid == encoding.rid) else {
                 continue;
             };
-            let nudged = nudge != 1.0 && plan.keyframe;
             encoding.active = plan.active;
             let Some(limits) = &plan.limits else { continue };
-            encoding.scale_resolution_down_by =
-                Some(limits.scale_down_by * if nudged { nudge } else { 1.0 });
+            encoding.scale_resolution_down_by = Some(limits.scale_down_by);
             if let Some(framerate) = limits.max_framerate {
                 encoding.max_framerate = Some(framerate);
             }
@@ -518,10 +521,10 @@ impl LocalVideo {
             .map_err(|error| Error::Webrtc(error.to_string()))
     }
 
-    fn set_limits(sender: &RtpSender, limits: &EncoderLimits, nudge: f64) -> Result<()> {
+    fn set_limits(sender: &RtpSender, limits: &EncoderLimits) -> Result<()> {
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
-            encoding.scale_resolution_down_by = Some(limits.scale_down_by * nudge);
+            encoding.scale_resolution_down_by = Some(limits.scale_down_by);
             if let Some(framerate) = limits.max_framerate {
                 encoding.max_framerate = Some(framerate);
             }

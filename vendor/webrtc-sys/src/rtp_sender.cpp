@@ -207,6 +207,15 @@ void RtpSender::set_parameters(RtpParameters params) const {
     throw std::runtime_error(serialize_error(to_error(error)));
 }
 
+void RtpSender::generate_key_frame(const rust::Vec<rust::String>& rids) const {
+  std::vector<std::string> native_rids;
+  for (const auto& rid : rids)
+    native_rids.push_back(std::string(rid));
+  auto error = sender_->GenerateKeyFrame(native_rids);
+  if (!error.ok())
+    throw std::runtime_error(serialize_error(to_error(error)));
+}
+
 void RtpSender::set_video_encoder_backend(VideoEncoderBackend backend) const {
   if (sender_->media_type() != webrtc::MediaType::VIDEO) {
     RTC_LOG(LS_WARNING)
