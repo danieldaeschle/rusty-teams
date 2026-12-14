@@ -108,11 +108,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# The same icon the Windows exe embeds (assets/icon/app.rc); iconutil compiles
-# whatever sizes the set has, all downscaled from the 256px original.
+# macOS-only icon: white rounded tile with Rusty Teams mark. Windows and Linux
+# keep their own icons; this PNG is only used by the macOS bundle.
 iconset="$(mktemp -d)/teams.iconset"
 mkdir -p "$iconset"
-png="$repoRoot/crates/app/assets/icon/teams-fast-256.png"
+png="$repoRoot/crates/app/assets/icon/teams-macos-256.png"
 for size in 16 32 64 128 256; do
   sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
 done
