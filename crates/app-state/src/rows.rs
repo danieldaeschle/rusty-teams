@@ -21,6 +21,7 @@ pub use crate::call_rows::{
 };
 use crate::call_rows::{CallClock, CallNames, CallSource, CallTimeline, call_card, roster_card};
 use crate::card_state::CardOverride;
+use crate::chat_settings_actions::ChannelPostOrder;
 use crate::format;
 use crate::reaction_model::{Reactor, UNKNOWN_REACTOR};
 use crate::render::blocks::{Inline, strip_image_placeholders};
@@ -1122,6 +1123,7 @@ pub fn thread_list_rows(
     records: &[MessageRecord],
     context: &RowContext,
     has_older: bool,
+    order: ChannelPostOrder,
 ) -> Vec<Row> {
     let events: Vec<Option<CallEvent>> = records.iter().map(call_event).collect();
     let timeline = CallTimeline::new(&events);
@@ -1146,7 +1148,14 @@ pub fn thread_list_rows(
         .map(|(id, (record, _))| (*id, *record))
         .collect();
     let mut threads = group_threads(records);
-    threads.sort_by_key(|thread| std::cmp::Reverse(last_activity(thread, &records_by_id)));
+    match order {
+        ChannelPostOrder::NewestFirst => {
+            threads.sort_by_key(|thread| std::cmp::Reverse(last_activity(thread, &records_by_id)));
+        }
+        ChannelPostOrder::OldestFirst => {
+            threads.sort_by_key(|thread| last_activity(thread, &records_by_id));
+        }
+    }
     let mut rows: Vec<Row> = threads
         .iter()
         .filter_map(|thread| {
@@ -1174,15 +1183,28 @@ pub fn thread_list_rows(
         })
         .collect();
     if has_older {
-        rows.push(Row::LoadOlder);
+        match order {
+            ChannelPostOrder::NewestFirst => {
+                rows.push(Row::LoadOlder);
+            }
+            ChannelPostOrder::OldestFirst => {
+                rows.insert(0, Row::LoadOlder);
+            }
+        }
     }
     rows
 }
 
-pub fn place_local_rows(rows: &mut Vec<Row>, local: Vec<MessageRow>) {
+pub fn place_local_rows(rows: &mut Vec<Row>, local: Vec<MessageRow>, order: ChannelPostOrder) {
+    let newest_first = order == ChannelPostOrder::NewestFirst;
     for message in local {
         let Some(root_id) = message.reply_root.clone() else {
-            rows.insert(0, Row::Post(Box::new(PostRow::local(message))));
+            let row = Row::Post(Box::new(PostRow::local(message)));
+            if newest_first {
+                rows.insert(0, row);
+            } else {
+                rows.push(row);
+            }
             continue;
         };
         let position = rows
@@ -1193,7 +1215,11 @@ pub fn place_local_rows(rows: &mut Vec<Row>, local: Vec<MessageRow>) {
             if let Row::Post(post) = &mut row {
                 post.replies.push(message);
             }
-            rows.insert(0, row);
+            if newest_first {
+                rows.insert(0, row);
+            } else {
+                rows.push(row);
+            }
         }
     }
 }
@@ -1711,7 +1737,7 @@ mod tests {
             record("r3", None, 10, 6),
             record("x1", Some("r1"), 11, 6),
         ];
-        let rows = thread_list_rows(&records, &context(), false);
+        let rows = thread_list_rows(&records, &context(), false, ChannelPostOrder::NewestFirst);
         assert_eq!(keys(&rows), vec!["r1", "r3", "r2"]);
     }
 
@@ -1725,14 +1751,14 @@ mod tests {
         blank.sender_id = None;
         blank.body_html = String::new();
         let records = vec![record("r1", None, 8, 6), joined, blank];
-        let rows = thread_list_rows(&records, &context(), false);
+        let rows = thread_list_rows(&records, &context(), false, ChannelPostOrder::NewestFirst);
         assert_eq!(keys(&rows), vec!["r1"]);
     }
 
     #[test]
     fn feed_puts_load_older_at_the_bottom() {
         let records = vec![record("r1", None, 8, 6), record("r2", None, 9, 6)];
-        let rows = thread_list_rows(&records, &context(), true);
+        let rows = thread_list_rows(&records, &context(), true, ChannelPostOrder::NewestFirst);
         assert_eq!(keys(&rows), vec!["r2", "r1", LOAD_OLDER_KEY]);
     }
 
@@ -1743,7 +1769,7 @@ mod tests {
             records.push(reply_by(&format!("x{hour}"), "r1", "Ada Lovelace", hour));
         }
         records.reverse();
-        let rows = thread_list_rows(&records, &context(), false);
+        let rows = thread_list_rows(&records, &context(), false, ChannelPostOrder::NewestFirst);
         let post = post_of(&rows[0]);
         let shown: Vec<&str> = post
             .replies
@@ -1763,7 +1789,7 @@ mod tests {
             reply_by("x2", "r1", "Ben", 3),
             reply_by("x3", "r1", "Cy", 4),
         ];
-        let rows = thread_list_rows(&records, &context(), false);
+        let rows = thread_list_rows(&records, &context(), false, ChannelPostOrder::NewestFirst);
         assert_eq!(post_of(&rows[0]).hidden_replies_label(), None);
         assert_eq!(post_of(&rows[0]).replies.len(), 3);
     }
@@ -1781,7 +1807,7 @@ mod tests {
                 20 + index as u32,
             ));
         }
-        let rows = thread_list_rows(&records, &context(), false);
+        let rows = thread_list_rows(&records, &context(), false, ChannelPostOrder::NewestFirst);
         post_of(&rows[0]).hidden_replies_label().unwrap()
     }
 
@@ -1817,11 +1843,15 @@ mod tests {
             record("r2", None, 9, 6),
             reply_by("x1", "r1", "Ada", 10),
         ];
-        let mut rows = thread_list_rows(&records, &context(), true);
+        let mut rows = thread_list_rows(&records, &context(), true, ChannelPostOrder::NewestFirst);
         let mut pending_reply = message_row(&record("pending-1", Some("r2"), 12, 6), &context());
         pending_reply.reply_root = Some("r2".into());
         let pending_post = message_row(&record("pending-2", None, 12, 6), &context());
-        place_local_rows(&mut rows, vec![pending_reply, pending_post]);
+        place_local_rows(
+            &mut rows,
+            vec![pending_reply, pending_post],
+            ChannelPostOrder::NewestFirst,
+        );
         assert_eq!(keys(&rows), vec!["pending-2", "r2", "r1", LOAD_OLDER_KEY]);
         let replies: Vec<&str> = post_of(&rows[1])
             .replies
@@ -1832,11 +1862,53 @@ mod tests {
     }
 
     #[test]
+    fn oldest_first_sorts_threads_by_ascending_activity_and_puts_loader_on_top() {
+        let records = vec![
+            record("r1", None, 8, 6),
+            record("r2", None, 9, 6),
+            record("r3", None, 10, 6),
+            record("x1", Some("r1"), 11, 6),
+        ];
+        let rows = thread_list_rows(&records, &context(), true, ChannelPostOrder::OldestFirst);
+        assert_eq!(keys(&rows), vec![LOAD_OLDER_KEY, "r2", "r3", "r1"]);
+    }
+
+    #[test]
+    fn oldest_first_places_local_posts_and_replies_at_the_bottom() {
+        let records = vec![
+            record("r1", None, 8, 6),
+            record("r2", None, 9, 6),
+            reply_by("x1", "r1", "Ada", 10),
+        ];
+        let mut rows = thread_list_rows(&records, &context(), true, ChannelPostOrder::OldestFirst);
+        let mut pending_reply = message_row(&record("pending-1", Some("r2"), 12, 6), &context());
+        pending_reply.reply_root = Some("r2".into());
+        let pending_post = message_row(&record("pending-2", None, 12, 6), &context());
+        place_local_rows(
+            &mut rows,
+            vec![pending_reply, pending_post],
+            ChannelPostOrder::OldestFirst,
+        );
+        assert_eq!(keys(&rows), vec![LOAD_OLDER_KEY, "r1", "r2", "pending-2"]);
+        let replies: Vec<&str> = post_of(&rows[2])
+            .replies
+            .iter()
+            .map(|reply| reply.key.as_str())
+            .collect();
+        assert_eq!(replies, vec!["pending-1"]);
+    }
+
+    #[test]
     fn local_reply_to_an_unloaded_post_is_not_shown() {
-        let mut rows = thread_list_rows(&[record("r1", None, 8, 6)], &context(), false);
+        let mut rows = thread_list_rows(
+            &[record("r1", None, 8, 6)],
+            &context(),
+            false,
+            ChannelPostOrder::NewestFirst,
+        );
         let mut orphan = message_row(&record("pending-1", Some("gone"), 12, 6), &context());
         orphan.reply_root = Some("gone".into());
-        place_local_rows(&mut rows, vec![orphan]);
+        place_local_rows(&mut rows, vec![orphan], ChannelPostOrder::NewestFirst);
         assert_eq!(keys(&rows), vec!["r1"]);
     }
 
@@ -1844,7 +1916,12 @@ mod tests {
     fn subject_reaches_the_post_root() {
         let mut with_subject = record("r1", None, 8, 6);
         with_subject.subject = Some("Release plan".into());
-        let rows = thread_list_rows(&[with_subject, record("r2", None, 7, 6)], &context(), false);
+        let rows = thread_list_rows(
+            &[with_subject, record("r2", None, 7, 6)],
+            &context(),
+            false,
+            ChannelPostOrder::NewestFirst,
+        );
         assert_eq!(
             post_of(&rows[0]).root.subject.as_deref(),
             Some("Release plan")
@@ -2354,16 +2431,21 @@ mod tests {
             record_by("mine", "me", 12, 0, 7),
         ];
         let read_until = Utc.with_ymd_and_hms(2026, 10, 7, 10, 0, 0).unwrap();
-        let new: Vec<(String, bool)> = thread_list_rows(&records, &call_context(), false)
-            .into_iter()
-            .map(|row| {
-                let Row::Post(mut post) = row else {
-                    panic!("not a post")
-                };
-                post.mark_new_after(read_until);
-                (post.root.key.clone(), post.is_new)
-            })
-            .collect();
+        let new: Vec<(String, bool)> = thread_list_rows(
+            &records,
+            &call_context(),
+            false,
+            ChannelPostOrder::NewestFirst,
+        )
+        .into_iter()
+        .map(|row| {
+            let Row::Post(mut post) = row else {
+                panic!("not a post")
+            };
+            post.mark_new_after(read_until);
+            (post.root.key.clone(), post.is_new)
+        })
+        .collect();
         assert!(new.contains(&("fresh".to_owned(), true)));
         assert!(new.contains(&("old".to_owned(), false)));
         assert!(new.contains(&("mine".to_owned(), false)));
@@ -2373,7 +2455,12 @@ mod tests {
     fn meet_now_root_is_a_post_with_the_ended_meeting_card() {
         let records = fixture_records("channel_adhoc_meeting.json");
         assert_eq!(records.len(), 2);
-        let rows = thread_list_rows(&records, &call_context(), false);
+        let rows = thread_list_rows(
+            &records,
+            &call_context(),
+            false,
+            ChannelPostOrder::NewestFirst,
+        );
         assert_eq!(rows.len(), 1);
         let post = feed_post(&rows[0]);
         assert_eq!(post.root.key, records[0].message_id);
@@ -2391,7 +2478,12 @@ mod tests {
     fn meet_now_root_without_an_end_can_be_joined() {
         let mut records = fixture_records("channel_adhoc_meeting.json");
         records.truncate(1);
-        let rows = thread_list_rows(&records, &call_context(), false);
+        let rows = thread_list_rows(
+            &records,
+            &call_context(),
+            false,
+            ChannelPostOrder::NewestFirst,
+        );
         let card = feed_post(&rows[0]).root.call.clone().unwrap();
         assert_eq!(card.title, "Meeting started");
         assert!(card.started);
@@ -2402,7 +2494,12 @@ mod tests {
         let mut records = fixture_records("channel_scheduled_meeting.json");
         records.sort_by_key(|record| record.created_at);
         assert_eq!(records.len(), 3);
-        let rows = thread_list_rows(&records, &call_context(), false);
+        let rows = thread_list_rows(
+            &records,
+            &call_context(),
+            false,
+            ChannelPostOrder::NewestFirst,
+        );
         let post = feed_post(&rows[0]);
         assert!(post.root.call.is_none());
         assert!(post.replies.is_empty());
@@ -2435,7 +2532,12 @@ mod tests {
             record.reply_to_id = Some(root_id.clone());
             records.push(record);
         }
-        let rows = thread_list_rows(&records, &call_context(), false);
+        let rows = thread_list_rows(
+            &records,
+            &call_context(),
+            false,
+            ChannelPostOrder::NewestFirst,
+        );
         let post = feed_post(&rows[0]);
         assert_eq!(post.replies.len(), 1);
         assert_eq!(post.hidden_reply_count, 0);
@@ -2457,6 +2559,14 @@ mod tests {
             9,
             call_event_of(CallPhase::Ended, "x", "u", Some(5), &["u", "me"]),
         )];
-        assert!(thread_list_rows(&records, &call_context(), false).is_empty());
+        assert!(
+            thread_list_rows(
+                &records,
+                &call_context(),
+                false,
+                ChannelPostOrder::NewestFirst
+            )
+            .is_empty()
+        );
     }
 }

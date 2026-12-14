@@ -79,6 +79,7 @@ use crate::app_state::{AppEvent, AppState, Selection, selection_title};
 use crate::backend::Engine;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
+use crate::chat_settings_actions::ChannelPostOrder;
 use crate::demo_library::DemoLibrary;
 use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
 use crate::emoji;
@@ -264,6 +265,7 @@ pub struct ConversationView {
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
+    last_channel_post_order: ChannelPostOrder,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
     draft_active: bool,
@@ -349,6 +351,7 @@ struct RebuildPlan {
     syncing_messages: bool,
     can_load_older: bool,
     start: Option<StartInfo>,
+    channel_post_order: ChannelPostOrder,
 }
 
 struct LoadedRecords {
@@ -421,7 +424,10 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
                 (rows, has_older)
             }
         },
-        ViewMode::ThreadList => (thread_list_rows(records, context, has_older), has_older),
+        ViewMode::ThreadList => (
+            thread_list_rows(records, context, has_older, plan.channel_post_order),
+            has_older,
+        ),
         ViewMode::Thread(root_id) => (thread_rows(records, root_id, context), false),
     };
     BuiltRows {
@@ -876,6 +882,7 @@ impl ConversationView {
                 measure: typing_measure,
             }
         });
+        let last_channel_post_order = app.read(cx).channel_post_order;
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
@@ -891,6 +898,7 @@ impl ConversationView {
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
+            last_channel_post_order,
             older_anchor: None,
             draft,
             draft_active: false,
@@ -1087,7 +1095,16 @@ impl ConversationView {
             | AppEvent::Call => {}
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),
-            AppEvent::Translation | AppEvent::ChatSettings => self.rebuild(false, cx),
+            AppEvent::Translation => self.rebuild(false, cx),
+            AppEvent::ChatSettings => {
+                let order = self.channel_post_order(cx);
+                let order_changed = order != self.last_channel_post_order;
+                self.last_channel_post_order = order;
+                if order_changed {
+                    self.feed_stash = None;
+                }
+                self.rebuild(order_changed && self.in_feed(), cx);
+            }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
             AppEvent::Typing => cx.notify(),
             AppEvent::Scheduled => self.rebuild(false, cx),
@@ -1787,9 +1804,10 @@ impl Render for ConversationView {
                 .into_any_element();
         }
         let in_feed = self.in_feed();
+        let newest_on_top = self.feed_newest_first(cx);
         let detached = self.is_detached();
         let rows_seen = self.feed_rows_seen.replace(usize::MAX);
-        if in_feed && rows_seen != usize::MAX {
+        if newest_on_top && rows_seen != usize::MAX {
             self.feed_at_top = rows_seen == 0;
         }
         let forward_selection = self.active_forward_selection(cx);
@@ -1934,7 +1952,7 @@ impl Render for ConversationView {
         )
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
         .wheel_mask(false)
-        .jump_button(!in_feed)
+        .jump_button(!newest_on_top)
         .force_jump_button(detached)
         .with_jump_button_label(jump::JUMP_TO_NEWEST_LABEL)
         .with_jump_button_renderer(|button| {
@@ -2011,8 +2029,13 @@ impl Render for ConversationView {
         let recap_active = self.recap_active();
         let empty_channel = in_feed && self.rows.borrow().is_empty();
         let new_post = self.render_new_post(cx);
+        let (top_new_post, bottom_new_post) = if newest_on_top {
+            (new_post, None)
+        } else {
+            (None, new_post)
+        };
         self.watch_feed_scroll(cx);
-        let feed_scrolled = new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
+        let feed_scrolled = top_new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
         let body = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
             let draft = self.draft.read(cx);
             let group_name = draft.group_name(cx);
@@ -2047,7 +2070,7 @@ impl Render for ConversationView {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .children(new_post.map(|post| runway(post, comfy)))
+            .children(top_new_post.map(|post| runway(post, comfy)))
             .child(
                 timeline
                     .debug_selector(|| TIMELINE_TAG.into())
@@ -2083,6 +2106,7 @@ impl Render for ConversationView {
                 self.render_draft_error(cx)
                     .map(|error| runway(error, comfy)),
             )
+            .children(bottom_new_post.map(|post| runway(post, comfy)))
             .when(
                 !in_feed && !recap_active && !self.shared_active(),
                 |column| match &forward_selection {
@@ -2802,5 +2826,106 @@ mod tests {
         assert!(!ConversationView::denies_access(
             &teams_core::Error::Unsupported("refresh")
         ));
+    }
+
+    #[gpui_kit::test]
+    fn channel_post_order_flips_rows_and_loader_position_on_change(cx: &mut TestAppContext) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel_id = store
+            .sidebar()
+            .unwrap()
+            .teams
+            .iter()
+            .flat_map(|team| team.channels.iter())
+            .find(|channel| !store.messages(&channel.id, None, 1).unwrap().is_empty())
+            .expect("demo seeds a channel with posts")
+            .id
+            .clone();
+        let oldest_seeded = store.messages(&channel_id, None, 1000).unwrap()[0].created_at;
+        let older: Vec<_> = (1..=(super::CHANNEL_OPEN_LIMIT as i64 + 5))
+            .map(|minute| store::MessageRecord {
+                conversation_id: channel_id.clone(),
+                message_id: format!("older-post-{minute:03}"),
+                sender_id: Some("user-older".into()),
+                sender_name: Some("Older Example".into()),
+                created_at: oldest_seeded - chrono::Duration::minutes(minute),
+                body_html: format!("<p>older post {minute}</p>"),
+                links_json: "[]".into(),
+                attachments_json: "[]".into(),
+                reactions_json: "[]".into(),
+                mentions_json: "[]".into(),
+                ..Default::default()
+            })
+            .collect();
+        store.upsert_messages(&older).unwrap();
+
+        let (view, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.selection = Some(Selection::Channel(channel_id.clone()));
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (view, app)
+        });
+
+        // Default: newest activity first, loader at the bottom.
+        let (first_key_newest, last_post_key_newest) = cx.update(|cx| {
+            let rows = view.read(cx).rows.borrow();
+            assert!(matches!(rows.last(), Some(Row::LoadOlder)));
+            let first = rows.first().unwrap().key().to_owned();
+            let last_post = rows[rows.len() - 2].key().to_owned();
+            (first, last_post)
+        });
+
+        // Switch to oldest first: loader moves to top, order reverses.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx)
+            });
+        });
+        cx.update(|cx| {
+            let rows = view.read(cx).rows.borrow();
+            assert!(matches!(rows.first(), Some(Row::LoadOlder)));
+            assert_eq!(rows[1].key(), last_post_key_newest);
+            assert_eq!(rows.last().unwrap().key(), first_key_newest);
+        });
+
+        // Paging older posts in OldestFirst loads more posts while keeping newest at the bottom.
+        cx.update(|cx| {
+            let before = view.read(cx).rows.borrow().len();
+            view.update(cx, |this, cx| this.request_older(cx));
+            let rows = view.read(cx).rows.borrow();
+            assert!(rows.len() > before);
+            assert!(!matches!(rows.first(), Some(Row::LoadOlder)));
+            assert_eq!(rows.last().unwrap().key(), first_key_newest);
+        });
+
+        // Entering a thread and changing the order invalidates feed_stash so back_to_threads resets cleanly.
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.enter_thread_mode(first_key_newest.clone(), cx);
+            });
+            assert!(view.read(cx).feed_stash.is_some());
+            app.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::NewestFirst, cx)
+            });
+        });
+        cx.update(|cx| {
+            assert!(view.read(cx).feed_stash.is_none());
+            view.update(cx, |this, cx| this.back_to_threads(cx));
+        });
+        cx.update(|cx| {
+            let rows = view.read(cx).rows.borrow();
+            assert_eq!(rows.first().unwrap().key(), first_key_newest);
+        });
     }
 }

@@ -188,7 +188,7 @@ impl ConversationView {
             self.close_new_post(cx);
         }
         self.rebuild(false, cx);
-        if !self.in_feed() {
+        if !self.feed_newest_first(cx) {
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
         }

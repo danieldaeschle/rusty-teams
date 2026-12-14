@@ -17,7 +17,7 @@ pub(super) fn jump_to_newest_tooltip() -> SharedString {
 
 impl ConversationView {
     pub fn jump_to_last_read_or_newest(&mut self, cx: &mut Context<Self>) {
-        if self.current.is_none() || self.in_feed() {
+        if self.current.is_none() || self.feed_newest_first(cx) {
             return;
         }
         if self.is_detached() {

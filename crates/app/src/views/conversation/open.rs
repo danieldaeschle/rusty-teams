@@ -639,7 +639,7 @@ impl ConversationView {
             return;
         }
         let subscription = cx.observe(&self.scroller, |this, _, cx| {
-            if this.in_feed() {
+            if this.feed_newest_first(cx) {
                 cx.notify();
             }
         });
@@ -750,6 +750,7 @@ impl ConversationView {
             syncing_messages: current.sync.messages,
             can_load_older: self.app.read(cx).engine.is_some(),
             start: self.start_info(cx),
+            channel_post_order: self.channel_post_order(cx),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
@@ -809,7 +810,7 @@ impl ConversationView {
                 .collect()
         };
         if in_feed {
-            place_local_rows(&mut rows, local);
+            place_local_rows(&mut rows, local, plan.channel_post_order);
         } else {
             rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
         }
@@ -873,11 +874,11 @@ impl ConversationView {
         let old_rows = std::mem::replace(&mut *self.rows.borrow_mut(), new_rows);
         self.drop_stale_reaction_details();
         let new_len = self.rows.borrow().len();
-        let in_feed = self.in_feed();
+        let newest_on_top = self.feed_newest_first(cx);
         let older_anchor = self.older_anchor.take().and_then(|key| {
             let top_was_loader = matches!(old_rows.first(), Some(Row::LoadOlder));
             let index = self.rows.borrow().iter().position(|row| row.key() == key)?;
-            (top_was_loader && !in_feed).then_some(index)
+            (top_was_loader && !newest_on_top).then_some(index)
         });
         if reset {
             let marker_index = self
@@ -888,7 +889,7 @@ impl ConversationView {
             self.feed_at_top = true;
             self.scroller.update(cx, |scroller, cx| {
                 scroller.reset(new_len, cx);
-                if in_feed {
+                if newest_on_top {
                     scroller.scroll_to_item(0, cx);
                     return;
                 }
@@ -915,7 +916,7 @@ impl ConversationView {
         let top_changed = splice
             .as_ref()
             .is_some_and(|splice| splice.range.start == 0);
-        let keep_top = in_feed && (old_rows.is_empty() || (self.feed_at_top && top_changed));
+        let keep_top = newest_on_top && (old_rows.is_empty() || (self.feed_at_top && top_changed));
         self.scroller.update(cx, |scroller, cx| {
             if let Some(splice) = splice
                 && !scroller.splice(splice.range, splice.count, cx)

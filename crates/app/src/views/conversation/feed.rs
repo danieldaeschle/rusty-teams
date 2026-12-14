@@ -10,6 +10,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+use crate::chat_settings_actions::ChannelPostOrder;
+
 use super::{ConversationView, ViewMode};
 use crate::i18n::tr;
 use crate::notice::short_error;
@@ -43,6 +45,14 @@ impl ConversationView {
                 .current
                 .as_ref()
                 .is_some_and(|current| current.mode == ViewMode::ThreadList)
+    }
+
+    pub(super) fn channel_post_order(&self, cx: &App) -> ChannelPostOrder {
+        self.app.read(cx).channel_post_order
+    }
+
+    pub(super) fn feed_newest_first(&self, cx: &App) -> bool {
+        self.in_feed() && self.channel_post_order(cx) == ChannelPostOrder::NewestFirst
     }
 
     pub fn start_channel_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
