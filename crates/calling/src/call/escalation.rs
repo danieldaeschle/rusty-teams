@@ -819,16 +819,7 @@ pub(super) fn finish_share_answer(
         if !video.share_live() {
             return None;
         }
-        let error = if from_mixer {
-            // Meeting shares use media descriptions, so no further offer is guaranteed.
-            let Err(retry_error) = video.apply_pending_share_parameters() else {
-                return None;
-            };
-            timeline.record("share parameter retry failed", retry_error.to_string());
-            retry_error
-        } else {
-            error
-        };
+        // The answer was the retry. Meeting shares need not negotiate another offer.
         notice_with_detail(SHARING_START_NOTICE, error)
     } else {
         return None;
