@@ -31,6 +31,8 @@ const MAX_PARALLEL: usize = 4;
 pub fn missing_permission(error: &Error) -> bool {
     match error {
         Error::Session(session::Error::Api { status, .. }) => matches!(status, 401 | 403),
+        // The Teams web app has no grant for the scope at all.
+        Error::Session(session::Error::LoginRequired(reason)) => reason.contains("not granted"),
         Error::Session(session::Error::NoFreshToken { detail, .. }) => {
             let detail = detail.to_ascii_lowercase();
             ["consent", "invalid_scope", "aadsts65001", "aadsts70011"]
@@ -489,6 +491,11 @@ mod tests {
             " (AADSTS65001: The user or administrator has not consented)"
         )));
         assert!(!missing_permission(&token(" [teams: waiting for the tab]")));
+        let login = |reason: &str| Error::Session(session::Error::LoginRequired(reason.into()));
+        assert!(missing_permission(&login(
+            "the Teams web app is not granted https://graph.microsoft.com/Group.Read.All"
+        )));
+        assert!(!missing_permission(&login("the session expired")));
     }
 
     #[test]

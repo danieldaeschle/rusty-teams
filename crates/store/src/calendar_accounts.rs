@@ -155,6 +155,9 @@ pub struct OutlookCalendarInfo {
     /// A colleague's calendar shared into the mailbox (read with `Calendars.Read.Shared`).
     #[serde(default)]
     pub shared: bool,
+    /// The last load was refused for lack of permission. The list says so next to the name.
+    #[serde(default)]
+    pub no_access: bool,
 }
 
 impl OutlookCalendarInfo {
@@ -167,6 +170,7 @@ impl OutlookCalendarInfo {
             group,
             selected: !group,
             shared: false,
+            no_access: false,
         }
     }
 }
@@ -688,6 +692,7 @@ pub fn merge_outlook_calendars(
                             .find(|known| known.id == calendar.id && known.group == calendar.group)
                         {
                             calendar.selected = known.selected;
+                            calendar.no_access = known.no_access;
                         }
                         calendar
                     })
@@ -703,6 +708,28 @@ pub fn merge_outlook_calendars(
         accounts.outlook_calendars = previous;
     }
     Ok(accounts)
+}
+
+/// Record which other Outlook calendars were refused for lack of permission (`true`) or
+/// loaded (`false`). Saves only when a mark changed, so a toggle made meanwhile stays.
+pub fn set_outlook_calendar_access(store: &Store, marks: &[(String, bool, bool)]) -> Result<()> {
+    let mut accounts = load_calendar_accounts(store);
+    let mut changed = false;
+    for (id, group, no_access) in marks {
+        if let Some(calendar) = accounts
+            .outlook_calendars
+            .iter_mut()
+            .find(|calendar| &calendar.id == id && calendar.group == *group)
+            && calendar.no_access != *no_access
+        {
+            calendar.no_access = *no_access;
+            changed = true;
+        }
+    }
+    if changed {
+        save_calendar_accounts(store, &accounts)?;
+    }
+    Ok(())
 }
 
 /// Keep CalDAV metadata that a fetch refreshed without clobbering toggles.
@@ -784,6 +811,11 @@ mod tests {
             .collect();
         assert_eq!(kept, [("h", false), ("g", true)]);
         assert_eq!(load_calendar_accounts(&store), second);
+
+        set_outlook_calendar_access(&store, &[("g".into(), true, true)]).unwrap();
+        let marked = load_calendar_accounts(&store);
+        assert!(marked.outlook_calendars[1].no_access);
+        assert!(marked.outlook_calendars[1].selected, "the check box stays");
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub use calendar_accounts::{
     CalendarRef, GoogleAccount, GoogleCalendarInfo, GoogleTokenSet, IcsSubscription,
     OutlookCalendarInfo, delete_google_refresh_token, finish_google_token_cleanup,
     load_calendar_accounts, merge_caldav_metadata, merge_google_tokens, merge_outlook_calendars,
-    save_calendar_accounts,
+    save_calendar_accounts, set_outlook_calendar_access,
 };
 pub use calendar_cache::CachedCalendarEvent;
 pub use error::{Error, Result};

@@ -627,6 +627,7 @@ calendar:
     add_calendar: Add calendar
     my_calendars: My calendars
     outlook_groups: Groups
+    outlook_no_access: No access
     show_all: Show all
     show_fewer: Show fewer
     series: Series

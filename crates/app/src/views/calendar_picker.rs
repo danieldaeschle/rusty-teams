@@ -292,6 +292,16 @@ fn outlook_row(
             });
         },
     )
+    // Turned on but refused for lack of permission: say why its events are missing.
+    .when(calendar.selected && calendar.no_access, |row| {
+        row.child(
+            div()
+                .flex_none()
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
+                .child(tr("calendar.view.outlook_no_access")),
+        )
+    })
 }
 
 /// "Show all" / "Show fewer" under a long group.

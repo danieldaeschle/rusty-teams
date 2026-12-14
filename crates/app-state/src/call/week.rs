@@ -621,6 +621,10 @@ pub fn seed_demo_outlook_calendars(store: &store::Store) {
     let mut vacation =
         store::OutlookCalendarInfo::new("demo-group-vacation", "Team vacation", true);
     vacation.selected = true;
+    // Turned on but refused, to show the "No access" note.
+    let mut marketing = store::OutlookCalendarInfo::new("demo-group-marketing", "Marketing", true);
+    marketing.selected = true;
+    marketing.no_access = true;
     let _ = store::merge_outlook_calendars(
         store,
         Some(vec![
@@ -629,7 +633,7 @@ pub fn seed_demo_outlook_calendars(store: &store::Store) {
         ]),
         Some(vec![
             store::OutlookCalendarInfo::new("demo-group-design", "Design guild", true),
-            store::OutlookCalendarInfo::new("demo-group-marketing", "Marketing", true),
+            marketing,
             vacation,
         ]),
     );
@@ -650,10 +654,9 @@ fn demo_other_calendars(
     entries
         .iter()
         .filter_map(|(calendar_id, subject, day, days)| {
-            let calendar = accounts
-                .outlook_calendars
-                .iter()
-                .find(|calendar| calendar.id == *calendar_id && calendar.selected)?;
+            let calendar = accounts.outlook_calendars.iter().find(|calendar| {
+                calendar.id == *calendar_id && calendar.selected && !calendar.no_access
+            })?;
             let start = (monday + Duration::days(*day))
                 .and_time(chrono::NaiveTime::MIN)
                 .and_utc();

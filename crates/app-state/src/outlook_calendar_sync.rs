@@ -14,25 +14,31 @@ const LIST_REFRESH: Duration = Duration::from_secs(10 * 60);
 /// A week seen a moment ago is not asked for again: going back and forth stays quiet.
 const VIEW_CACHE: Duration = Duration::from_secs(2 * 60);
 
-/// When each account's store last got a list. Keyed by store, so another account lists at once.
-static LAST_LIST: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+/// When an account last got a list. Keyed by account, so another account lists at once.
+static LAST_LIST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
-/// Store, calendar id, group, range start and end (Unix seconds).
-type ViewKey = (usize, String, bool, i64, i64);
+/// Account, calendar id, group, range start and end (Unix seconds).
+type ViewKey = (String, String, bool, i64, i64);
 
 static VIEWS: Mutex<Option<HashMap<ViewKey, (Instant, Vec<CalendarEvent>)>>> = Mutex::new(None);
 
-fn store_key(store: &Store) -> usize {
-    std::ptr::from_ref(store) as usize
+/// The signed-in user's id. A store opened for another account after a switch may reuse the
+/// old store's address, so the address alone could serve the old account's list and events.
+fn account_key(store: &Store) -> String {
+    store
+        .meta("me_user_id")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| format!("store-{:p}", std::ptr::from_ref(store)))
 }
 
 /// True when this store's list was never read, or was read more than `LIST_REFRESH` ago.
-fn list_due(store: usize) -> bool {
+fn list_due(account: &str) -> bool {
     LAST_LIST
         .lock()
         .map(|last| {
-            !last.is_some_and(|(listed_for, listed)| {
-                listed_for == store && listed.elapsed() < LIST_REFRESH
+            !last.as_ref().is_some_and(|(listed_for, listed)| {
+                listed_for == account && listed.elapsed() < LIST_REFRESH
             })
         })
         .unwrap_or(true)
@@ -40,9 +46,9 @@ fn list_due(store: usize) -> bool {
 
 /// Only a list that came back waits for the next refresh. A failed one is asked again on the
 /// next load, so a sign-in that was not ready yet does not hide the calendars for ten minutes.
-fn mark_listed(store: usize) {
+fn mark_listed(account: &str) {
     if let Ok(mut last) = LAST_LIST.lock() {
-        *last = Some((store, Instant::now()));
+        *last = Some((account.to_owned(), Instant::now()));
     }
 }
 
@@ -126,15 +132,15 @@ pub async fn fetch_other_outlook_events(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> (Vec<CalendarEvent>, Option<String>) {
-    let store_id = store_key(store);
+    let account = account_key(store);
     let mut accounts = store::load_calendar_accounts(store);
-    if list_due(store_id) {
+    if list_due(&account) {
         let (mailbox, groups) =
             tokio::join!(calendar.mailbox_calendars(), calendar.group_calendars());
         let mailbox = listed_or_hidden(mailbox, "outlook calendars", accounts.outlook_selected);
         let groups = listed_or_hidden(groups, "group calendars", accounts.outlook_selected);
         if mailbox.is_some() || groups.is_some() {
-            mark_listed(store_id);
+            mark_listed(&account);
         }
         crate::diagnostics::record(list_summary(mailbox.as_deref(), groups.as_deref()));
         match store::merge_outlook_calendars(store, mailbox, groups) {
@@ -146,7 +152,7 @@ pub async fn fetch_other_outlook_events(
     }
     let key = |info: &OutlookCalendarInfo| -> ViewKey {
         (
-            store_id,
+            account.clone(),
             info.id.clone(),
             info.group,
             start.timestamp(),
@@ -176,21 +182,30 @@ pub async fn fetch_other_outlook_events(
         .collect();
     let mut failed = 0;
     let mut first_error = None;
+    // (id, group, no access) for the calendars that answered or were refused.
+    let mut access = Vec::new();
     let results = calendar.other_calendar_views(&calendars, start, end).await;
     for (info, result) in wanted.iter().zip(results) {
         match result {
             Ok(found) => {
                 remember_view(key(info), &found);
                 events.extend(found);
+                access.push((info.id.clone(), info.group, false));
             }
-            Err(error) if missing_permission(&error) => crate::diagnostics::record(format!(
-                "calls: a calendar left out, no permission: {error}"
-            )),
+            Err(error) if missing_permission(&error) => {
+                crate::diagnostics::record(format!(
+                    "calls: a calendar left out, no permission: {error}"
+                ));
+                access.push((info.id.clone(), info.group, true));
+            }
             Err(error) => {
                 failed += 1;
                 first_error.get_or_insert_with(|| error.to_string());
             }
         }
+    }
+    if let Err(error) = store::set_outlook_calendar_access(store, &access) {
+        crate::diagnostics::record(format!("calls: calendar access not saved: {error}"));
     }
     if !calendars.is_empty() {
         crate::diagnostics::record(format!(
@@ -230,9 +245,9 @@ mod tests {
 
     #[test]
     fn another_account_lists_its_calendars_at_once() {
-        mark_listed(1);
-        assert!(!list_due(1));
-        assert!(list_due(2));
+        mark_listed("user-1");
+        assert!(!list_due("user-1"));
+        assert!(list_due("user-2"));
     }
 
     #[test]
