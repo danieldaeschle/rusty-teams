@@ -384,8 +384,12 @@ pub fn amber() -> Hsla {
     color(palette().amber)
 }
 
-pub fn start_meeting_background() -> Hsla {
-    color(palette().start_meeting_background)
+pub fn join_button_bg() -> Hsla {
+    color(palette().join_button_bg)
+}
+
+pub fn join_button_fg() -> Hsla {
+    color(palette().join_button_fg)
 }
 
 pub fn out_of_office() -> Hsla {

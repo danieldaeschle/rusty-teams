@@ -88,7 +88,8 @@ pub struct Palette {
     pub inline_code_border: u32,
     pub code_frame: u32,
     pub table_header: u32,
-    pub start_meeting_background: u32,
+    pub join_button_bg: u32,
+    pub join_button_fg: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -165,7 +166,8 @@ const DARK_BASE: Palette = Palette {
     inline_code_border: 0xffffff1a,
     code_frame: 0xffffff3d,
     table_header: 0xffffff0d,
-    start_meeting_background: 0xd1d5db,
+    join_button_bg: 0xd1d5db,
+    join_button_fg: 0xce6a3b,
 };
 
 const LIGHT_BASE: Palette = Palette {
@@ -178,6 +180,8 @@ const LIGHT_BASE: Palette = Palette {
     inline_code_border: 0x00000014,
     code_frame: 0x0000002e,
     table_header: 0x00000008,
+    join_button_bg: 0xd1d5db,
+    join_button_fg: 0xb4501f,
     ..DARK_BASE
 };
 

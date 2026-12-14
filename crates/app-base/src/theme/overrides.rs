@@ -81,7 +81,8 @@ fn format_palette_section(header: &str, p: &Palette) -> String {
          # green = \"#{:06X}\"\n\
          # red = \"#{:06X}\"\n\
          # amber = \"#{:06X}\"\n\
-         # start_meeting_background = \"#{:06X}\"\n",
+         # join_button_bg = \"#{:06X}\"\n\
+         # join_button_fg = \"#{:06X}\"\n",
         p.background,
         p.surface,
         p.surface_raised,
@@ -106,7 +107,8 @@ fn format_palette_section(header: &str, p: &Palette) -> String {
         p.green,
         p.red,
         p.amber,
-        p.start_meeting_background,
+        p.join_button_bg,
+        p.join_button_fg,
     )
 }
 
@@ -300,7 +302,8 @@ fn apply_map(palette: &mut Palette, map: &HashMap<String, u32>) {
             "inline_code_border" => palette.inline_code_border = value,
             "code_frame" => palette.code_frame = value,
             "table_header" => palette.table_header = value,
-            "start_meeting_background" => palette.start_meeting_background = value,
+            "join_button_bg" => palette.join_button_bg = value,
+            "join_button_fg" => palette.join_button_fg = value,
             _ => {}
         }
     }
@@ -319,7 +322,8 @@ mod tests {
             [dark]
             background = 0x101216
             green = '#22c55e'
-            start_meeting_background = "#334155"
+            join_button_bg = "#334155"
+            join_button_fg = "#f8fafc"
             bad = "not-a-color"
 
             [light]
@@ -331,7 +335,8 @@ mod tests {
         assert_eq!(dark.accent, 0x1E5EFF);
         assert_eq!(dark.background, 0x101216);
         assert_eq!(dark.green, 0x22c55e);
-        assert_eq!(dark.start_meeting_background, 0x334155);
+        assert_eq!(dark.join_button_bg, 0x334155);
+        assert_eq!(dark.join_button_fg, 0xf8fafc);
 
         let light_base = schemes::default_scheme().palette(Shade::Light);
         let light = parsed.apply(light_base);

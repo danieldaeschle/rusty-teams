@@ -44,7 +44,7 @@ pub fn header_call_controls(
         let (background, foreground) = if running {
             (theme::green(), theme::white())
         } else {
-            (theme::start_meeting_background(), theme::accent())
+            (theme::join_button_bg(), theme::join_button_fg())
         };
         controls.push(
             h_flex()
