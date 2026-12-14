@@ -1112,7 +1112,12 @@ impl AgentRuns {
         }
         let session_id = snapshot.session_id.clone();
         let was_active = self.lanes.finished(&session_id, run_id);
-        if was_active {
+        if was_active
+            && self
+                .lanes
+                .get(&session_id)
+                .is_some_and(|lane| lane.active.is_empty())
+        {
             mcp_bridge::revoke_session_token(&session_id, cx);
             if let Some(launch_session_id) = &snapshot.launch_session_id {
                 mcp_bridge::revoke_session_token(launch_session_id, cx);
