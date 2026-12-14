@@ -150,19 +150,19 @@ mod tests {
         let _guard = crate::i18n::locale_test_lock();
         assert_eq!(
             label_of(&DENSITY, MessageDensity::Compact),
-            "settings.account.density_compact"
+            "Compact"
         );
         assert_eq!(
             label_of(&UP_ARROW, UpArrowBehavior::default()),
-            "settings.account.up_edit"
+            "Edit last message"
         );
         assert_eq!(
             label_of(&MEETING_CHATS, MeetingChatNotifications::default()),
-            "settings.account.meeting_mute_until_join"
+            "Mute until I join or send a message"
         );
         assert_eq!(
             label_of(&CHAT_MESSAGES, ActivityAlert::OnlyBanner),
-            "settings.account.alert_banner"
+            "Show in banner"
         );
         assert_eq!(label_of(&MENTIONS, ActivityAlert::Off), "");
     }

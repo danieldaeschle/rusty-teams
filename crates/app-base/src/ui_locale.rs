@@ -147,10 +147,11 @@ pub fn apply_locale(locale: &str) {
     });
     // The catalog language of a test thread stays on that thread, so tests that read text
     // without the lock never see another test's language.
+    // `gpui_kit` shares the same process-wide `rust_i18n` language, so it is left alone too.
     if !thread_scoped {
         rust_i18n::set_locale(locale);
+        gpui_kit::component::set_locale(locale);
     }
-    gpui_kit::component::set_locale(locale);
 }
 
 pub fn load(store: &Store) -> LocalePreference {
@@ -235,7 +236,6 @@ pub struct LocaleTestGuard {
 impl Drop for LocaleTestGuard {
     fn drop(&mut self) {
         THREAD_LOCALE.with(|cell| *cell.borrow_mut() = None);
-        gpui_kit::component::set_locale("en");
     }
 }
 
@@ -244,7 +244,6 @@ pub fn locale_test_lock() -> LocaleTestGuard {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
     THREAD_LOCALE.with(|cell| *cell.borrow_mut() = Some("en".to_owned()));
-    gpui_kit::component::set_locale("en");
     LocaleTestGuard { _lock: lock }
 }
 

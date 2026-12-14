@@ -503,8 +503,14 @@ mod tests {
                     .into_iter()
                     .filter(|term| !translated.contains(term))
                 {
+                    // A page may write the text itself or take it from the catalog.
+                    let in_catalog = source
+                        .split('"')
+                        .skip(1)
+                        .step_by(2)
+                        .any(|key| key.contains('.') && crate::i18n::tr(key) == term);
                     assert!(
-                        source.contains(&term),
+                        source.contains(&term) || in_catalog,
                         "{term} is not on {}",
                         label(section)
                     );
