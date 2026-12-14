@@ -939,6 +939,31 @@ impl Composer {
                 .is_some_and(|popup| !popup.candidates.is_empty())
     }
 
+    /// Page Up, Page Down, Home and End scroll the messages only while there is
+    /// no text, menu or edit the keys could act on.
+    fn paging_keys_scroll_messages(&self, window: &Window, cx: &App) -> bool {
+        !self.side_input_focused(window, cx)
+            && !self.cell_has_focus(window, cx)
+            && self.table_menu.is_none()
+            && self.link_editor.is_none()
+            && self.schedule.is_none()
+            && !self.popup_is_open()
+            && self.editing.is_none()
+            && self.is_empty(cx)
+    }
+
+    fn hand_paging_key_to_messages(
+        &mut self,
+        scroll: impl Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.paging_keys_scroll_messages(window, cx) {
+            cx.stop_propagation();
+            window.dispatch_action(Box::new(scroll), cx);
+        }
+    }
+
     fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
         if let Some(popup) = self.slash_popup.as_mut() {
             popup.move_highlight(delta);

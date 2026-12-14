@@ -190,6 +190,30 @@ impl MessageScrollerState {
         true
     }
 
+    /// Scroll one viewport up, keeping `overlap` of the old view in sight.
+    pub fn page_up(&mut self, overlap: gpui::Pixels, cx: &mut Context<Self>) {
+        let step = self.page_step(overlap);
+        self.list_state.scroll_by(-step);
+        cx.notify();
+    }
+
+    /// Scroll one viewport down, keeping `overlap` of the old view in sight.
+    ///
+    /// Reaching the bottom resumes tail following, as the wheel does.
+    pub fn page_down(&mut self, overlap: gpui::Pixels, cx: &mut Context<Self>) {
+        let step = self.page_step(overlap);
+        self.list_state.scroll_by(step);
+        cx.notify();
+    }
+
+    fn page_step(&self, overlap: gpui::Pixels) -> gpui::Pixels {
+        page_step(
+            self.list_state.viewport_bounds().size.height,
+            self.top_inset,
+            overlap,
+        )
+    }
+
     /// Return the space kept free above the first row.
     pub fn top_inset(&self) -> gpui::Pixels {
         self.top_inset
@@ -224,6 +248,16 @@ impl MessageScrollerState {
     fn valid_range(&self, range: &Range<usize>) -> bool {
         range.start <= range.end && range.end <= self.list_state.item_count()
     }
+}
+
+/// Distance of one page: the part of the viewport not covered by the top
+/// inset, minus the overlap. Zero before the first layout.
+fn page_step(
+    viewport_height: gpui::Pixels,
+    top_inset: gpui::Pixels,
+    overlap: gpui::Pixels,
+) -> gpui::Pixels {
+    (viewport_height - top_inset - overlap).max(px(0.))
 }
 
 /// A virtualized message list with optional scrollbar and jump-to-latest UI.

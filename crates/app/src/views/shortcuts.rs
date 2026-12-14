@@ -45,6 +45,10 @@ actions!(
         PreviousConversation,
         NextConversation,
         JumpToLastReadOrNewest,
+        ScrollMessagesPageUp,
+        ScrollMessagesPageDown,
+        ScrollMessagesToTop,
+        ScrollMessagesToBottom,
         GoToComposeBox,
         ReplyToLastMessage,
         PreviousUnreadConversation,
@@ -166,6 +170,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Go to a specific chat or channel", "ctrl-g", Some("cmd-g"), OpenSwitcher),
     shortcut!(Navigation, Global, "Go to compose box", "ctrl-r", Some("cmd-r"), GoToComposeBox),
     shortcut!(Navigation, GlobalOverTextFields, "Open filter", "ctrl-shift-f", Some("cmd-shift-f"), OpenChatFilter),
+    shortcut!(Navigation, OutsideTextFields, "Scroll messages up one page", "pageup", None, ScrollMessagesPageUp),
+    shortcut!(Navigation, OutsideTextFields, "Scroll messages down one page", "pagedown", None, ScrollMessagesPageDown),
+    shortcut!(Navigation, OutsideTextFields, "Scroll messages to the top", "home", None, ScrollMessagesToTop),
+    shortcut!(Navigation, OutsideTextFields, "Scroll messages to the bottom", "end", None, ScrollMessagesToBottom),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by unread chats only", "ctrl-alt-u", None, FilterUnreadChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by chats only", "ctrl-alt-c", None, FilterNonMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by meeting chats only", "ctrl-alt-b", None, FilterMeetingChats),
@@ -276,6 +284,10 @@ pub fn display_keys(keys: &str) -> String {
             "down" => "Down".to_owned(),
             "enter" => "Enter".to_owned(),
             "space" => "Space".to_owned(),
+            "pageup" => "Page Up".to_owned(),
+            "pagedown" => "Page Down".to_owned(),
+            "home" => "Home".to_owned(),
+            "end" => "End".to_owned(),
             "=" => "Plus".to_owned(),
             "-" => "Minus".to_owned(),
             other => other.to_uppercase(),
@@ -461,6 +473,27 @@ mod tests {
         assert_eq!(display_keys("alt-shift--"), "Alt+Shift+Minus");
         assert_eq!(display_keys("alt-shift-0"), "Alt+Shift+0");
         assert_eq!(display_keys("ctrl-alt--"), "Ctrl+Alt+Minus");
+        assert_eq!(display_keys("pageup"), "Page Up");
+        assert_eq!(display_keys("pagedown"), "Page Down");
+        assert_eq!(display_keys("home"), "Home");
+        assert_eq!(display_keys("end"), "End");
+    }
+
+    #[gpui_kit::test]
+    fn page_keys_scroll_messages_but_stay_with_text_fields(cx: &mut TestAppContext) {
+        registered(cx);
+        let typing = ["AppShell", "Composer", "Input"];
+        for (keys, scroll, edit) in [
+            ("pageup", "ScrollMessagesPageUp", "MovePageUp"),
+            ("pagedown", "ScrollMessagesPageDown", "MovePageDown"),
+            ("home", "ScrollMessagesToTop", "MoveHome"),
+            ("end", "ScrollMessagesToBottom", "MoveEnd"),
+        ] {
+            let listed = bound_action(cx, keys, &["AppShell"]).unwrap();
+            assert!(listed.ends_with(scroll), "{keys}: {listed}");
+            let typed = bound_action(cx, keys, &typing).unwrap();
+            assert!(typed.ends_with(edit), "{keys}: {typed}");
+        }
     }
 
     #[gpui_kit::test]
