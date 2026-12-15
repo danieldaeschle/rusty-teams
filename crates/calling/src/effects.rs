@@ -11,7 +11,7 @@ use crate::luma_effects::{
     apply_table, gamma_table, mean_luma, smooth_gamma, soften_luma, target_gamma,
 };
 use crate::mask::Mask;
-use crate::matte::{Planes, refine};
+use crate::matte::{Planes, refine, tighten_edges};
 use crate::motion::{LumaGrid, propagate_for_display};
 use crate::standout::Cutout;
 
@@ -250,6 +250,9 @@ impl EffectsStage {
     }
 
     fn compose_background(&mut self, mut buffer: I420Buffer) -> I420Buffer {
+        // Only shrink this frame's display copy, never the mask used for motion
+        // tracking or smoothing across frames.
+        tighten_edges(&mut self.shown);
         #[cfg(target_os = "linux")]
         if self.compose_on_gpu(&mut buffer) {
             return buffer;
