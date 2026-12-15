@@ -68,10 +68,18 @@ pub fn compose_image(
     });
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum BackgroundMode {
+    #[default]
+    Off,
+    Pending,
+    Enabled,
+}
+
 /// Shared between the UI command and the camera thread.
 #[derive(Default)]
 pub struct BlurSettings {
-    enabled: AtomicBool,
+    background: Mutex<BackgroundMode>,
     standout: AtomicBool,
     average_micros: AtomicU32,
     picture: Mutex<Option<Arc<BackgroundPicture>>>,
@@ -92,11 +100,24 @@ impl BlurSettings {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        self.enabled.store(enabled, Ordering::Relaxed);
+        *self.background.lock().expect("background lock") = if enabled {
+            BackgroundMode::Enabled
+        } else {
+            BackgroundMode::Off
+        };
+    }
+
+    pub fn wait_for_background(&self) {
+        *self.background.lock().expect("background lock") = BackgroundMode::Pending;
+        self.set_picture(None);
+    }
+
+    pub(crate) fn background(&self) -> BackgroundMode {
+        *self.background.lock().expect("background lock")
     }
 
     pub fn enabled(&self) -> bool {
-        self.enabled.load(Ordering::Relaxed)
+        self.background() != BackgroundMode::Off
     }
 
     pub fn set_standout(&self, standout: bool) {
@@ -202,6 +223,22 @@ impl BlurStage {
     pub(crate) fn picture_planes(&mut self, width: usize, height: usize) -> Option<&PicturePlanes> {
         self.refresh_covered(width, height);
         self.covered.as_ref().map(|covered| &covered.planes)
+    }
+
+    /// Use the same crop as the compositor, without sampling any camera pixels.
+    pub(crate) fn background_only(&mut self, buffer: &mut I420Buffer) {
+        let (width, height) = (buffer.width() as usize, buffer.height() as usize);
+        let (y, u, v) = buffer.data_mut();
+        if let Some(picture) = self.picture_planes(width, height) {
+            y.copy_from_slice(&picture.planes[0]);
+            u.copy_from_slice(&picture.planes[1]);
+            v.copy_from_slice(&picture.planes[2]);
+        } else {
+            // Limited-range I420 black.
+            y.fill(16);
+            u.fill(128);
+            v.fill(128);
+        }
     }
 
     pub fn compose(&mut self, buffer: &mut I420Buffer, matte: &Matte) {
@@ -348,7 +385,7 @@ pub struct MaskSource {
 }
 
 impl MaskSource {
-    /// The models load on the worker, so the first frames pass unchanged instead of the camera thread waiting on them.
+    /// The models load on the worker; the mask stays empty until the first result.
     pub fn new() -> Result<Self> {
         Ok(Self::spawn(|| LadderSegmenter::new().ok()))
     }

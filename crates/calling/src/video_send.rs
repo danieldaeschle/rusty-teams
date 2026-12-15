@@ -539,6 +539,10 @@ impl LocalVideo {
         unpack_size(self.camera.frame_size.load(Ordering::Relaxed)).filter(|_| self.camera_on())
     }
 
+    pub fn wait_for_background(&self) {
+        self.blur.wait_for_background();
+    }
+
     pub fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
         self.blur.set_picture(picture);
         self.blur.set_enabled(enabled);

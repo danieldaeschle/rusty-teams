@@ -250,6 +250,19 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    if inner.config.wait_for_background
+        && (options.start_camera || accept_mode == AcceptMode::Video)
+    {
+        let background = control.initial_background()?;
+        control
+            .until_hangup(apply_background(
+                background,
+                &local_video,
+                control.updates(),
+                timeline,
+            ))
+            .await?;
+    }
     let mut camera_choice = options.camera.clone();
     if options.start_camera {
         match local_video.preview_camera(&camera_choice) {

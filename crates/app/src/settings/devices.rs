@@ -12,7 +12,7 @@ use super::rows::{
     text_button, toggle_row,
 };
 use crate::app_state::AppState;
-use crate::call::{BackgroundPick, CameraPreview};
+use crate::call::CameraPreview;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 use crate::views::call_extras::{CameraMenu, background_items};
@@ -84,7 +84,6 @@ pub struct DevicesView {
     cameras: Vec<DeviceEntry>,
     audio_devices: DeviceLists,
     camera: DeviceChoice,
-    background: BackgroundPick,
     preview_blocked: bool,
     _app_subscription: Subscription,
     _release: Subscription,
@@ -134,7 +133,6 @@ impl DevicesView {
                 DeviceLists::default()
             },
             camera,
-            background: BackgroundPick::None,
             preview_blocked,
             _app_subscription: app_subscription,
             _release: release,
@@ -212,13 +210,10 @@ impl DevicesView {
     /// The menu sets the app's background, as in a call; the preview follows it.
     fn sync_background(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        let pick = state.call_background.clone();
-        if pick == self.background {
-            return;
-        }
-        if let Some(choice) = state.call_backgrounds.choice_for(&pick) {
-            self.preview.set_background(choice);
-            self.background = pick;
+        if self
+            .preview
+            .sync_background(&state.call_backgrounds, &state.call_background)
+        {
             cx.notify();
         }
     }

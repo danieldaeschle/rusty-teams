@@ -413,6 +413,7 @@ async fn start_engine(
     let dump_dir = crate::support::call_dumps_dir();
     let config = EngineConfig {
         ringable,
+        wait_for_background: true,
         dump_dir,
         ..EngineConfig::default()
     };

@@ -20,6 +20,8 @@ const CHANNELS: usize = 3;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackgroundChoice {
     None,
+    /// The camera must stay covered until the requested background is ready.
+    Pending,
     Blur,
     Image(PathBuf),
 }

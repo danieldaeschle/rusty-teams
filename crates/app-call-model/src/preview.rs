@@ -12,7 +12,7 @@ use calling::{BackgroundChoice, CallUpdate, CameraEffects, DeviceChoice, VideoHu
 use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use super::background::BackgroundLibrary;
+use super::background::{BackgroundLibrary, BackgroundPick};
 use super::pictures::CallPictures;
 
 const PREVIEW_MAX_WIDTH: u32 = 640;
@@ -22,6 +22,7 @@ pub struct CameraPreview {
     hub: Arc<VideoHub>,
     pictures: CallPictures,
     blur: Arc<BlurSettings>,
+    applied_background: Option<BackgroundPick>,
     background_request: Arc<Mutex<u64>>,
     capture: Option<Capture>,
     frames: Arc<AtomicU64>,
@@ -37,6 +38,7 @@ impl CameraPreview {
             hub: VideoHub::new(sender),
             pictures: CallPictures::default(),
             blur: Arc::new(BlurSettings::default()),
+            applied_background: Some(BackgroundPick::None),
             background_request: Arc::new(Mutex::new(0)),
             capture: None,
             frames: Arc::new(AtomicU64::new(0)),
@@ -91,7 +93,21 @@ impl CameraPreview {
         }
     }
 
-    pub fn set_background(&self, choice: BackgroundChoice) {
+    pub fn sync_background(&mut self, library: &BackgroundLibrary, pick: &BackgroundPick) -> bool {
+        if self.applied_background.as_ref() == Some(pick) {
+            return false;
+        }
+        let choice = library.choice_for(pick);
+        // Recheck an uncached picture when its download notifies the view.
+        if choice.is_none() && self.applied_background.is_none() {
+            return false;
+        }
+        self.applied_background = choice.as_ref().map(|_| pick.clone());
+        self.set_background(choice.unwrap_or(BackgroundChoice::Pending));
+        true
+    }
+
+    fn set_background(&self, choice: BackgroundChoice) {
         let mut latest = self
             .background_request
             .lock()
@@ -100,18 +116,20 @@ impl CameraPreview {
         let request = *latest;
         match choice {
             BackgroundChoice::None => self.apply_background(false, None),
+            BackgroundChoice::Pending => self.blur.wait_for_background(),
             BackgroundChoice::Blur => self.apply_background(true, None),
             BackgroundChoice::Image(path) => {
+                self.blur.wait_for_background();
                 let blur = self.blur.clone();
                 let latest_request = self.background_request.clone();
                 std::thread::spawn(move || {
                     let picture = BackgroundPicture::load(&path).ok();
                     let latest = latest_request.lock().expect("background request lock");
-                    if *latest == request {
-                        // A picture that cannot be read leaves no background, not the one chosen before.
-                        let shown = picture.is_some();
-                        blur.set_picture(picture.map(Arc::new));
-                        blur.set_enabled(shown);
+                    if *latest == request
+                        && let Some(picture) = picture
+                    {
+                        blur.set_picture(Some(Arc::new(picture)));
+                        blur.set_enabled(true);
                     }
                 });
             }
@@ -182,6 +200,20 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{CameraPreview, frames_per_second};
+    use crate::background::{BackgroundLibrary, BackgroundPick};
+
+    #[test]
+    fn a_missing_preview_background_keeps_the_camera_covered_until_none_is_chosen() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = BackgroundLibrary::new(directory.path().to_owned());
+        let (mut preview, _receiver) = CameraPreview::new();
+        let pick = BackgroundPick::Default("office".into());
+        assert!(preview.sync_background(&library, &pick));
+        assert!(preview.blur.enabled());
+        assert!(!preview.sync_background(&library, &pick));
+        assert!(preview.sync_background(&library, &BackgroundPick::None));
+        assert!(!preview.blur.enabled());
+    }
 
     #[test]
     fn frames_per_second_divides_by_elapsed_time() {

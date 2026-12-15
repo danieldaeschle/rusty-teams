@@ -443,9 +443,7 @@ impl AppState {
         if self.call_output != DeviceChoice::SystemDefault {
             self.send_call_command(CallCommand::SelectOutput(self.call_output.clone()));
         }
-        if self.call_background != BackgroundPick::None {
-            self.send_background_command(cx);
-        }
+        self.send_background_command(cx);
         self.send_call_command(CallCommand::SetCameraEffects(self.call_effects));
         self.refresh_call_backgrounds(cx);
         self.new_chat = false;
@@ -1289,6 +1287,9 @@ impl AppState {
         let BackgroundPick::Default(id) = pick else {
             return;
         };
+        self.send_call_command(CallCommand::SetBackground(
+            calling::BackgroundChoice::Pending,
+        ));
         let Some(image) = self.call_backgrounds.find(&id).cloned() else {
             return;
         };
@@ -1341,7 +1342,13 @@ impl AppState {
             this.update(cx, |state, cx| {
                 state.call_backgrounds.refreshing = false;
                 if let Some(catalog) = catalog {
+                    let newly_available = matches!(&state.call_background, BackgroundPick::Default(id)
+                        if state.call_backgrounds.find(id).is_none()
+                            && catalog.iter().any(|image| &image.id == id));
                     state.call_backgrounds.images = catalog;
+                    if newly_available {
+                        state.send_background_command(cx);
+                    }
                 }
                 cx.notify();
             })
@@ -2262,6 +2269,7 @@ mod tests {
             )))
         );
         assert!(commands.contains(&CallCommand::SetVideoQuality(VideoQuality::Auto)));
+        assert!(commands.contains(&CallCommand::SetBackground(BackgroundChoice::None)));
         assert_eq!(
             load_input(&store),
             DeviceChoice::Device("unplugged-mic".into())
@@ -2683,14 +2691,19 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_default_image_that_is_not_downloaded_yet_sends_nothing(cx: &mut TestAppContext) {
+    fn a_default_image_that_is_not_downloaded_yet_keeps_the_camera_covered(
+        cx: &mut TestAppContext,
+    ) {
         let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state.set_call_background(BackgroundPick::Default("office_01".into()), cx)
             })
         });
-        assert_eq!(control.try_recv_command(), None);
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetBackground(BackgroundChoice::Pending))
+        );
     }
 
     #[gpui_kit::test]

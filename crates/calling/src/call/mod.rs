@@ -127,7 +127,7 @@ const OUTGOING_TIMEOUT: Duration = Duration::from_secs(90);
 const BROKER_IDLE_WAIT: Duration = Duration::from_millis(500);
 const BROKER_RETRY_WAIT: Duration = Duration::from_secs(3);
 const CAMERA_EFFECTS_FAILED_NOTICE: &str =
-    "Background effects could not start, your camera is sent without them";
+    "Camera effects could not start. Your camera view stays hidden while a background is selected.";
 const SETUP_STEP_TIMEOUT: Duration = Duration::from_secs(30);
 const DIRECT_OUTGOING_TIMEOUT: Duration = Duration::from_secs(185);
 const FAR_FUTURE: Duration = Duration::from_secs(60 * 60 * 24 * 365);
@@ -386,6 +386,7 @@ pub async fn run_test_call(
 ) -> Result<CallReport> {
     let config = EngineConfig {
         ringable: false,
+        wait_for_background: false,
         routing: options.routing.clone(),
         relay_host: options.relay_host.clone(),
         trace: options.trace,
