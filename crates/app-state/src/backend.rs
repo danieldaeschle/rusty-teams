@@ -47,6 +47,8 @@ const CALENDAR_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const CALENDAR_MIN_GAP: Duration = Duration::from_secs(30);
 const ORG_LIST_ATTEMPTS: usize = 5;
 const REALTIME_RETRY: Duration = Duration::from_secs(15);
+/// Failed starts in a row double the wait up to this; each start looks up a token in the tab.
+const REALTIME_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
 const ARRIVAL_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(3),
@@ -433,6 +435,7 @@ async fn supervise(
     let live_refused = Arc::new(AtomicBool::new(false));
     let live = Arc::new(AtomicBool::new(false));
     let first_read_started = Arc::new(AtomicBool::new(false));
+    let network_back = Arc::new(Notify::new());
     // The banner's retry and a finished sign-in reconnect everything at once, not only live updates.
     let reconnect = Arc::new(Notify::new());
     let _ = events.send(BackendEvent::LiveRetry(reconnect.clone()));
@@ -455,6 +458,7 @@ async fn supervise(
         live_refused.clone(),
         live.clone(),
         first_read_started.clone(),
+        network_back.clone(),
     ));
     // A guest has no mailbox in the org it visits, so Outlook is read from the home tenant.
     let open_guest = guest_tenant.map(|tenant| (tenant, home.clone()));
@@ -469,6 +473,7 @@ async fn supervise(
         live_refused,
         live,
         first_read_started,
+        network_back,
     )
     .await;
 }
@@ -650,8 +655,10 @@ async fn refresh_loop(
     live_refused: Arc<AtomicBool>,
     live: Arc<AtomicBool>,
     first_read_started: Arc<AtomicBool>,
+    network_back: Arc<Notify>,
 ) {
     let mut interval = tokio::time::interval(SYNC_TICK);
+    let mut sync_failing = false;
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut forwards_healing = false;
     let mut clock = SyncClock::default();
@@ -679,6 +686,10 @@ async fn refresh_loop(
         first_read_started.store(true, Ordering::SeqCst);
         match engine.refresh_sidebar().await {
             Ok(_) => {
+                // Only a live start waiting out its backoff hears this; nothing is kept for later.
+                if std::mem::take(&mut sync_failing) {
+                    network_back.notify_waiters();
+                }
                 if !std::mem::replace(&mut forwards_healing, true) {
                     let engine = engine.clone();
                     tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
@@ -714,6 +725,7 @@ async fn refresh_loop(
             }
             Err(error) => {
                 clock.record(resync, started, false, false);
+                sync_failing = true;
                 // The plain sign-in window shows the home org's Teams and closes again, so the guest org needs its own.
                 if let Some((tenant, home)) = &open_guest
                     && refresh_refused(&error)
@@ -750,8 +762,10 @@ async fn realtime_loop(
     live_refused: Arc<AtomicBool>,
     live: Arc<AtomicBool>,
     first_read_started: Arc<AtomicBool>,
+    network_back: Arc<Notify>,
 ) {
     let mut gap = LiveGap::default();
+    let mut failed_starts = 0u32;
     loop {
         let _ = events.send(BackendEvent::Live(LiveState::Connecting));
         let config = RealtimeConfig {
@@ -759,8 +773,15 @@ async fn realtime_loop(
             retry: Some(live_retry.clone()),
             ..RealtimeConfig::default()
         };
-        match Realtime::start_with(&session, config).await {
+        let (start, woke) =
+            crate::live_backoff::noticing_resume(Realtime::start_with(&session, config)).await;
+        if woke {
+            failed_starts = 0;
+        }
+        match start {
             Ok(mut realtime) => {
+                let started = tokio::time::Instant::now();
+                let mut proven = false;
                 // Signed in again: sync now, so the app shows itself online without waiting.
                 if live_refused.swap(false, Ordering::SeqCst) {
                     let _ = nudge.send(Resync::Full);
@@ -778,6 +799,10 @@ async fn realtime_loop(
                         }
                     };
                     let Some(event) = event else { break };
+                    if !proven && proves_live(&event) {
+                        proven = true;
+                        failed_starts = 0;
+                    }
                     match event {
                         RealtimeEvent::Message(message) => {
                             live.store(true, Ordering::SeqCst);
@@ -851,15 +876,30 @@ async fn realtime_loop(
                 gap.lost();
                 let _ = events.send(BackendEvent::Live(LiveState::Reconnecting));
                 let _ = link.send(LinkSignal::Disconnected);
+                // A start that drops before it worked counts as a failed one, or it would loop at
+                // the base wait.
+                if start_worked(proven, started.elapsed()) {
+                    failed_starts = 0;
+                } else {
+                    failed_starts = failed_starts.saturating_add(1);
+                    crate::diagnostics::record(format!(
+                        "live: ended right after start (try {failed_starts}, next in {} s)",
+                        realtime_retry(failed_starts).as_secs()
+                    ));
+                }
             }
             Err(error) => {
                 live.store(false, Ordering::SeqCst);
                 gap.lost();
-                crate::diagnostics::record(format!("live: start failed: {error}"));
+                let refused = session.tenant().is_none() && live_start_refused(&error);
+                failed_starts = failures_after_error(failed_starts, awaits_sign_in(&error));
+                crate::diagnostics::record(format!(
+                    "live: start failed (try {failed_starts}, next in {} s): {error}",
+                    realtime_retry(failed_starts).as_secs()
+                ));
                 // Microsoft refused the session's renewal: retrying every few seconds cannot heal
                 // it, a sign-in can, so the app asks for one (#297). A guest org's refusal has its
                 // own path in the sync loop. Any other failure clears the mark.
-                let refused = session.tenant().is_none() && live_start_refused(&error);
                 live_refused.store(refused, Ordering::SeqCst);
                 if refused {
                     let _ = events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
@@ -875,9 +915,16 @@ async fn realtime_loop(
                 let _ = link.send(LinkSignal::Disconnected);
             }
         }
+        let wait = crate::live_backoff::jittered(realtime_retry(failed_starts));
         tokio::select! {
-            _ = tokio::time::sleep(REALTIME_RETRY) => {}
-            _ = live_retry.notified() => {}
+            resumed = crate::live_backoff::sleep_noticing_resume(wait) => {
+                if resumed {
+                    failed_starts = 0;
+                }
+            }
+            // A Retry press, or a sync that works again after failing: the network is back.
+            _ = live_retry.notified() => failed_starts = 0,
+            _ = network_back.notified() => failed_starts = 0,
         }
     }
 }
@@ -928,6 +975,45 @@ impl LiveGap {
             }
         }
     }
+}
+
+/// A start counts as working once it stayed up this long, or once something arrived on it.
+const REALTIME_PROVEN_AFTER: Duration = Duration::from_secs(60);
+
+/// Anything but a status that is not Connected shows the connection carries pushes.
+fn proves_live(event: &RealtimeEvent) -> bool {
+    match event {
+        RealtimeEvent::Status(status) => status.kind == StatusKind::Connected,
+        _ => true,
+    }
+}
+
+fn start_worked(proven: bool, up_for: Duration) -> bool {
+    proven || up_for >= REALTIME_PROVEN_AFTER
+}
+
+/// The session was refused, or its tab shows the sign-in page after that.
+fn awaits_sign_in(error: &chatsvc::Error) -> bool {
+    live_start_refused(error)
+        || matches!(
+            error,
+            chatsvc::Error::Session(session::Error::LoginRequired(_))
+        )
+}
+
+/// Nothing signals a finished sign-in here on Windows, so a start that awaits one keeps the base
+/// wait and live updates come back soon after it.
+fn failures_after_error(failed_starts: u32, awaits_sign_in: bool) -> u32 {
+    if awaits_sign_in {
+        1
+    } else {
+        failed_starts.saturating_add(1)
+    }
+}
+
+/// The wait before the next start; after a start that worked and then ended, the base wait.
+fn realtime_retry(failed_starts: u32) -> Duration {
+    crate::live_backoff::doubling(REALTIME_RETRY, REALTIME_RETRY_MAX, failed_starts)
 }
 
 async fn presence_resubscribe_loop(engine: Arc<Engine>) {
@@ -1202,6 +1288,51 @@ fn request_count_line(counts: &[(&str, u64)], minutes: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_start_that_drops_at_once_still_backs_off() {
+        assert!(!start_worked(false, Duration::from_secs(5)));
+        assert!(start_worked(false, REALTIME_PROVEN_AFTER));
+        assert!(start_worked(true, Duration::ZERO));
+        let mut failed_starts = 0;
+        for _ in 0..3 {
+            if !start_worked(false, Duration::from_secs(1)) {
+                failed_starts += 1;
+            }
+        }
+        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY * 4);
+    }
+
+    #[test]
+    fn a_start_that_awaits_a_sign_in_keeps_the_base_wait() {
+        let failed = |error| awaits_sign_in(&chatsvc::Error::Session(error));
+        assert!(failed(session::Error::LoginRequired("x".into())));
+        assert!(failed(session::Error::NoFreshToken {
+            scope: "s".into(),
+            detail: "invalid_grant".into(),
+        }));
+        assert!(!failed(session::Error::NoAppTab));
+        let mut failed_starts = 0;
+        for _ in 0..4 {
+            failed_starts = failures_after_error(failed_starts, true);
+        }
+        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY);
+        failed_starts = failures_after_error(failed_starts, false);
+        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY * 2);
+    }
+
+    #[test]
+    fn only_a_connected_status_or_a_push_proves_the_connection() {
+        let status = |kind| {
+            RealtimeEvent::Status(chatsvc::StatusEvent {
+                kind,
+                detail: String::new(),
+            })
+        };
+        assert!(proves_live(&status(StatusKind::Connected)));
+        assert!(!proves_live(&status(StatusKind::Disconnected)));
+        assert!(proves_live(&RealtimeEvent::Presence(Vec::new())));
+    }
+
     use std::time::Duration;
 
     use super::*;
