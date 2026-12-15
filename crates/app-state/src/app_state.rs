@@ -2198,6 +2198,7 @@ impl AppState {
         match event {
             BackendEvent::Connection(connection) => {
                 if matches!(connection, ConnectionState::LoginRequired) {
+                    chatsvc::ams::forget_skype_tokens();
                     // A stored Teams Free session would keep sending through a tab that no
                     // longer matches the expected account. Clones in the outbox and the
                     // realtime receiver share this revoke.
