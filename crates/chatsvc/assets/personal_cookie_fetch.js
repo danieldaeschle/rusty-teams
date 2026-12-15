@@ -1,4 +1,4 @@
-// Personal Teams Free page-fetch on teams.live.com (ADR 0027).
+// Personal Teams Free page-fetch on teams.live.com (ADR 0031).
 // Acquires a SkypeToken via consumer authz inside the page (never returned to Rust),
 // then calls chatsvc/CSA with X-Skypetoken (or AMS with skype_token). Cookies alone are not enough.
 try {
@@ -89,6 +89,7 @@ try {
       return { error: { status: 0, body: "authz_no_skypetoken" } };
     }
     cache.token = skype;
+    cache.ams = answer.regionGtms && answer.regionGtms.ams;
     cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
     return { token: skype, fresh: true };
   };
@@ -181,8 +182,64 @@ try {
     return { init };
   };
 
-  let acquired = await acquireSkype(false);
+  // Creates an AMS image readable by the conversation's members, then stores its bytes, as Teams
+  // web does. The host comes from the account's own authz answer (regionGtms.ams).
+  const uploadImage = async (skypeToken) => {
+    let ams;
+    try {
+      ams = new URL(cache.ams);
+    } catch (error) {
+      return { status: 0, body: "authz_no_ams_host" };
+    }
+    if (ams.protocol !== "https:" || ams.port || !ams.hostname.endsWith(".asm.skype.com")) {
+      return { status: 0, body: "authz_untrusted_ams_host" };
+    }
+    const objects = ams.origin + "/v1/objects/";
+    const auth = {
+      Authorization: "skype_token " + skypeToken,
+      "x-ms-client-version": "1415/1.0.0.2018090100",
+    };
+    const refused = async (step, response) => ({
+      status: response.status,
+      retryAfter: response.headers.get("Retry-After"),
+      body: step + "_" + (await response.text()).slice(0, 300),
+    });
+    const created = await fetch(objects, {
+      method: "POST",
+      headers: { ...auth, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        type: "pish/image",
+        permissions: { [args.upload.conversationId]: ["read"] },
+        sharingMode: "Inline",
+        filename: args.upload.filename,
+      }),
+    });
+    if (!created.ok) return refused("create", created);
+    const id = (await created.json()).id;
+    const bytes = Uint8Array.from(atob(args.upload.base64), (character) => character.charCodeAt(0));
+    const stored = await fetch(objects + encodeURIComponent(id) + "/content/imgpsh", {
+      method: "PUT",
+      headers: {
+        ...auth,
+        "Content-Type": "application/octet-stream",
+        "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}`,
+      },
+      body: bytes,
+    });
+    if (!stored.ok) return refused("put", stored);
+    return { status: stored.status, body: { id, base: ams.origin } };
+  };
+
+  // A token cached by an older script has no AMS host next to it.
+  let acquired = await acquireSkype(Boolean(args.upload) && !cache.ams);
   if (acquired.error) return acquired.error;
+  if (args.upload) {
+    const uploaded = await uploadImage(acquired.token);
+    if (uploaded.status !== 401 || acquired.fresh) return uploaded;
+    acquired = await acquireSkype(true);
+    if (acquired.error) return acquired.error;
+    return await uploadImage(acquired.token);
+  }
   if (args.authMode === "cookie") {
     const primed = await ensureImageAuthCookie(acquired.token, false);
     if (primed.error) return primed.error;
