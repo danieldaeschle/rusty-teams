@@ -32,6 +32,10 @@ pub struct SessionConfig {
     /// After a wait for a scope's token times out, further requests for it fail without waiting for this long.
     pub token_cooldown: Duration,
     pub token_poll: Duration,
+    /// How long the reloaded tab must stay on the Microsoft sign-in page before a token wait gives
+    /// up early. A silent sign-in passes through that page too, e.g. WebView2 signing in with the
+    /// Windows account under device-based Conditional Access.
+    pub login_page_wait: Duration,
     pub evaluate_timeout: Duration,
     pub max_throttle_retries: usize,
     pub max_retry_wait: Duration,
@@ -49,6 +53,7 @@ impl Default for SessionConfig {
             token_wait: Duration::from_secs(60),
             token_cooldown: Duration::from_secs(180),
             token_poll: Duration::from_secs(3),
+            login_page_wait: Duration::from_secs(15),
             evaluate_timeout: Duration::from_secs(60),
             max_throttle_retries: 3,
             max_retry_wait: Duration::from_secs(30),
@@ -345,6 +350,11 @@ impl Session {
         Ok(results)
     }
 
+    /// Lets the next request for every scope wait for a token again, e.g. right after sign-in.
+    pub fn end_token_cooldowns(&self) {
+        self.no_token_until.lock().unwrap().clear();
+    }
+
     async fn find_token_and_run(
         &self,
         requests: &[&Request],
@@ -428,12 +438,49 @@ impl Session {
                 }
                 self.reload_all().await;
                 let deadline = Instant::now() + self.config.token_wait;
+                let mut refusals = 0;
+                let mut on_login_page_since: Option<Instant> = None;
                 while Instant::now() < deadline {
                     sleep(self.config.token_poll).await;
                     self.drop_all().await;
-                    if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await?
-                    {
+                    let mut round = TokenSearch::default();
+                    let found = self.run_in_any_tab(requests, scope, &mut round).await?;
+                    if let Some(results) = found {
                         return Ok((results, Path::Page));
+                    }
+                    if let Some(reason) = &round.refresh_error {
+                        keep_refresh_error(&mut search.refresh_error, reason);
+                    }
+                    // Each app keeps its latest line, as when a single search runs on.
+                    for line in round.pages {
+                        let app = line.split_once(':').map_or(line.as_str(), |(app, _)| app);
+                        let prefix = format!("{app}:");
+                        search.pages.retain(|seen| !seen.starts_with(&prefix));
+                        search.pages.push(line);
+                    }
+                    // The reloaded page already tried its silent renewal: waiting out the rest of
+                    // token_wait cannot help once it refuses twice in a row, a clear answer, or
+                    // stays on the sign-in page for login_page_wait. A reload can pass through
+                    // the sign-in page and come back signed in by itself, so that is timed.
+                    let refused = round
+                        .refresh_error
+                        .as_deref()
+                        .is_some_and(crate::error::is_refusal);
+                    refusals = if refused { refusals + 1 } else { 0 };
+                    let login_pending = self
+                        .transport
+                        .diagnose()
+                        .await
+                        .is_ok_and(|diagnosis| diagnosis.login_pending);
+                    on_login_page_since = if login_pending {
+                        Some(on_login_page_since.unwrap_or_else(Instant::now))
+                    } else {
+                        None
+                    };
+                    let stuck_on_login_page = on_login_page_since
+                        .is_some_and(|since| since.elapsed() >= self.config.login_page_wait);
+                    if refusals >= 2 || stuck_on_login_page {
+                        break;
                     }
                 }
                 self.no_token_until.lock().unwrap().insert(
