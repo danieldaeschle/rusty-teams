@@ -139,9 +139,8 @@ impl DevicesView {
         };
         view.load_devices(demo, cx);
         view.sync_background(cx);
-        // Teams' backgrounds are otherwise fetched only when a call starts.
         let app = view.app.clone();
-        cx.defer(move |cx| app.update(cx, |state, cx| state.refresh_call_backgrounds(cx)));
+        cx.defer(move |cx| app.update(cx, |state, cx| state.prepare_preview_backgrounds(cx)));
         view.start_preview(cx);
         view
     }
@@ -240,6 +239,9 @@ impl DevicesView {
                 "calls.prejoin.camera_failed",
                 &[("detail", reason.as_str())],
             ),
+            None if self.preview.background_failed() => {
+                tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)
+            }
             None => self
                 .preview
                 .fps()

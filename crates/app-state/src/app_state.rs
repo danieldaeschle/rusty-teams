@@ -297,6 +297,7 @@ pub struct AppState {
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
+    pub(crate) preview_backgrounds_pending: bool,
     pub transfer_picker: Option<AnyView>,
     pub transcript_panel: Option<AnyView>,
     pub rings: Rings,
@@ -547,6 +548,7 @@ impl AppState {
             } else {
                 crate::call::BackgroundLibrary::new(crate::call::default_cache_directory())
             },
+            preview_backgrounds_pending: false,
             transfer_picker: None,
             transcript_panel: None,
             rings: Rings::default(),
@@ -1918,6 +1920,9 @@ impl AppState {
                 launcher.set_default_camera(self.call_camera.clone());
                 launcher.set_default_mic(self.call_mic);
                 self.call_launcher = Some(launcher);
+                if self.preview_backgrounds_pending {
+                    self.prepare_preview_backgrounds(cx);
+                }
                 self.load_own_time_zone(cx);
                 // A conversation reopened at start asked before calls were ready.
                 if let Some(selection) = self.selection.clone() {

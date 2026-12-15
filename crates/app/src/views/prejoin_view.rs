@@ -165,6 +165,8 @@ impl PrejoinView {
             view.load_devices(cx);
         }
         view.sync_background(cx);
+        let app = view.app.clone();
+        cx.defer(move |cx| app.update(cx, |state, cx| state.prepare_preview_backgrounds(cx)));
         view.restart_preview(cx);
         view
     }
@@ -308,6 +310,9 @@ impl PrejoinView {
             .flatten();
         let me = state.directory.me.clone();
         let face = match (&image, self.options.camera_on) {
+            (_, true) if self.preview.background_failed() => {
+                centered_note(&tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE))
+            }
             (Some(image), _) => img(ImageSource::Render(image.clone()))
                 .size_full()
                 .object_fit(ObjectFit::Contain)

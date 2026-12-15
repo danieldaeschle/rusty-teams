@@ -134,7 +134,7 @@ impl CallLauncher {
         cache: &BackgroundCache,
         thumbnails: usize,
     ) -> Option<Vec<DefaultBackground>> {
-        let session = self.engine()?.session();
+        let session = self.ready_engine().await?.session();
         let catalog = cache.refresh_catalog(&session).await.ok()?;
         for image in catalog.iter().take(thumbnails) {
             let _ = cache.ensure_thumbnail(&session, image).await;
@@ -147,7 +147,7 @@ impl CallLauncher {
         cache: &BackgroundCache,
         image: &DefaultBackground,
     ) -> Option<std::path::PathBuf> {
-        let session = self.engine()?.session();
+        let session = self.ready_engine().await?.session();
         cache.ensure_image(&session, image).await.ok()
     }
 
