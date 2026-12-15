@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
+use calling::call::prejoin::{Attendance, Attendee};
 use calling::{CallCommand, CallSpec, MeetingTarget, MuteCommand};
 use gpui_kit::Context;
+use tokio::sync::watch;
 
 use super::demo::{DemoCall, demo_guests};
 use super::end_screen::join_tone;
@@ -103,6 +107,13 @@ pub struct MeetingJoin {
 pub struct PendingJoin {
     pub id: u64,
     pub join: MeetingJoin,
+    attendance: watch::Receiver<Arc<Attendance>>,
+}
+
+impl PendingJoin {
+    pub fn attendance(&self) -> Arc<Attendance> {
+        self.attendance.borrow().clone()
+    }
 }
 
 impl AppState {
@@ -121,9 +132,34 @@ impl AppState {
         }
         self.prejoin_count += 1;
         self.call_end = None;
+        let (updates, attendance) = watch::channel(Arc::default());
+        if self.mode.demo {
+            let people: Vec<_> = demo_guests(join.demo.guests)
+                .into_iter()
+                .map(|(mri, name)| Attendee {
+                    user_id: mri.strip_prefix("8:orgid:").map(str::to_owned),
+                    name,
+                })
+                .collect();
+            updates.send_replace(Arc::new(Attendance {
+                count: people.len(),
+                people,
+            }));
+        } else if !self.mode.read_only
+            && let Some(launcher) = self.call_launcher.clone()
+        {
+            let target = join.target.clone();
+            let live_url = self
+                .running_meeting(&target.thread_id)
+                .and_then(|meeting| meeting.prejoin_url(&target));
+            crate::runtime::handle().spawn(async move {
+                launcher.watch_prejoin(target, live_url, updates).await;
+            });
+        }
         self.prejoin = Some(PendingJoin {
             id: self.prejoin_count,
             join,
+            attendance,
         });
         self.new_chat = false;
         cx.notify();
@@ -133,6 +169,7 @@ impl AppState {
         let Some(pending) = self.prejoin.take() else {
             return;
         };
+        drop(pending.attendance);
         let _ = self.store.set_meta(OPTIONS_META_KEY, &options.to_meta());
         self.join_options = options.clone();
         self.start_meeting(pending.join, Some(&options), cx);

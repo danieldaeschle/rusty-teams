@@ -81,6 +81,7 @@ pub struct Member {
     pub muted: bool,
     pub server_muted: bool,
     pub in_lobby: bool,
+    pub(crate) joined: bool,
     pub audio_sources: Vec<u32>,
     pub video_source: Option<u32>,
     pub screen_source: Option<u32>,
@@ -158,6 +159,9 @@ impl Roster {
         let Some(participants) = body["participants"].as_object() else {
             return self.lobby_count != old_lobby_count;
         };
+        // MultiPartyEndpoint is a full membership list, not a delta. Presence
+        // in the list can be the only indication that a participant is active.
+        let full = body["type"] == "MultiPartyEndpoint";
         for (mri, participant) in participants {
             let state = participant["state"].as_str().or_else(|| {
                 let endpoints = participant["endpoints"].as_object()?;
@@ -499,6 +503,16 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .iter()
             .any(|endpoint| endpoint_server_muted(endpoint))
     };
+    // A roster-only subscriber can have an endpoint without a call. A reduced
+    // roster can also omit endpoint information altogether.
+    let joined = if participant.get("endpoints").is_none() {
+        previous.is_none_or(|member| member.joined)
+    } else {
+        in_call.iter().any(|endpoint| {
+            endpoint["call"].is_object()
+                && endpoint["endpointState"]["endpointProperties"]["preheatProperties"] != 1
+        })
+    };
     let audio_sources = in_call
         .iter()
         .flat_map(|endpoint| audio_streams(endpoint))
@@ -514,6 +528,7 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         muted,
         server_muted,
         in_lobby,
+        joined,
         audio_sources,
         video_source: sending_source(&in_call, VIDEO),
         screen_source: sending_source(&in_call, SCREEN),

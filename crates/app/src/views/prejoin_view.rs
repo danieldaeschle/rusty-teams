@@ -7,6 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,7 +17,7 @@ use super::call_extras::{CameraMenu, background_items, quality_items};
 use super::call_view::{device_items, round_control};
 use crate::app_state::AppState;
 use crate::call::{AudioChoice, CameraPreview, JoinOptions, PendingJoin};
-use crate::i18n::{tr, tr_args};
+use crate::i18n::{tr, tr_args, tr_with};
 use crate::theme;
 
 const CONTENT_WIDTH: f32 = 560.;
@@ -486,15 +487,87 @@ fn centered_note(text: &str) -> AnyElement {
         .into_any_element()
 }
 
+impl PrejoinView {
+    fn attendance(&self, pending: &PendingJoin) -> Option<AnyElement> {
+        let attendance = pending.attendance();
+        let label = match attendance.count {
+            0 => return None,
+            1 => tr("calls.prejoin.joined_one"),
+            100.. => tr("calls.prejoin.joined_over_99"),
+            count => tr_with(
+                "calls.prejoin.joined_many",
+                &[("count", &count.to_string())],
+            ),
+        };
+        if attendance.people.is_empty() {
+            return Some(centered_note(&label));
+        }
+        let app = self.app.clone();
+        Some(
+            Popover::new("prejoin-people")
+                .anchor(Anchor::TopRight)
+                .offset(px(6.))
+                .trigger(
+                    Button::new("prejoin-people-button")
+                        .ghost()
+                        .compact()
+                        .icon(IconName::Users)
+                        .label(label)
+                        .tooltip(tr("calls.prejoin.in_meeting")),
+                )
+                .content(move |_, _, cx| {
+                    let state = app.read(cx);
+                    v_flex()
+                        .w(px(250.))
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(tr("calls.prejoin.in_meeting")),
+                        )
+                        .child(
+                            v_flex()
+                                .id("prejoin-people-list")
+                                .max_h(px(280.))
+                                .overflow_y_scroll()
+                                .children(attendance.people.iter().map(|person| {
+                                    h_flex()
+                                        .flex_none()
+                                        .py(px(4.))
+                                        .gap(px(8.))
+                                        .child(person_avatar(
+                                            &state.directory,
+                                            person.user_id.as_deref(),
+                                            &person.name,
+                                            28.,
+                                        ))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .truncate()
+                                                .child(person.name.clone()),
+                                        )
+                                })),
+                        )
+                })
+                .into_any_element(),
+        )
+    }
+}
+
 impl Render for PrejoinView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self
+        let pending = self
             .app
             .read(cx)
             .prejoin
             .as_ref()
+            .filter(|pending| pending.id == self.pending_id);
+        let title = pending
             .map(|pending| pending.join.title.clone())
             .unwrap_or_default();
+        let attendance = pending.and_then(|pending| self.attendance(pending));
         let audio_on = self.options.audio == AudioChoice::Computer;
         let (cameras, camera) = (self.cameras.clone(), self.camera.clone());
         // The call opens the system default for a saved device that is not listed, so the
@@ -593,12 +666,20 @@ impl Render for PrejoinView {
                             .flex_none()
                             .gap(px(2.))
                             .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(20.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::text_strong())
-                                    .child(title),
+                                h_flex()
+                                    .w_full()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(20.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme::text_strong())
+                                            .child(title),
+                                    )
+                                    .children(attendance),
                             )
                             .child(
                                 div()

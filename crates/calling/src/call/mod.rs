@@ -5,6 +5,7 @@ mod escalation;
 mod media_ticks;
 mod mic_start;
 mod peer_sdp;
+pub mod prejoin;
 mod recovery;
 #[cfg(test)]
 #[path = "tests/recovery_drive.rs"]
