@@ -14,7 +14,7 @@
 
 [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
 
-<img src=".github/app-demo.png" alt="Rusty Teams" width="900">
+https://github.com/user-attachments/assets/4c49409b-8333-4418-9064-51117ee1b68a
 
 </div>
 
