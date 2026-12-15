@@ -569,15 +569,20 @@ mod tests {
             ..Mode::default()
         };
         let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        let (handle, mut control) = calling::call_channel();
         app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
             state.start_meet_now(cx);
             assert!(state.prejoin.as_ref().unwrap().attendance().count >= 3);
             state.confirm_prejoin(JoinOptions::default(), PrejoinMic::Saved, cx);
             assert!(state.call.as_ref().unwrap().model.muted);
             assert!(state.join_options.mic_on);
             assert!(load_join_options(&state.store).mic_on);
-            state.leave_call(cx);
         });
+        let mute_commands: Vec<_> = std::iter::from_fn(|| control.try_recv_command())
+            .filter(|command| matches!(command, CallCommand::Mute(_)))
+            .collect();
+        assert_eq!(mute_commands, [CallCommand::Mute(MuteCommand::Mute)]);
     }
 
     #[test]
