@@ -47,7 +47,7 @@ impl GuestSetup {
                 Some(folder) => folder.join(file),
                 None => account_session::data_path(&self.account, &file),
             };
-            account_session::open_store(&path)
+            account_session::open_store(&path, &self.account)
         };
         store.take_app_settings_from(home_store);
         cx.new(|_| {

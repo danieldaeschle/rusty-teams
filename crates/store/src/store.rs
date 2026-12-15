@@ -46,10 +46,25 @@ pub struct Store {
 
 impl Store {
     pub fn open_default(account: &crate::account::Account) -> Result<Self> {
-        Self::open(&default_database_path(account)?)
+        Self::open_in_account(&default_database_path(account)?, account)
     }
 
+    /// Opens a cache of `account`: its data folder is made private also when it already existed.
+    pub fn open_in_account(path: &Path, account: &crate::account::Account) -> Result<Self> {
+        let folder = default_database_path(account)
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_owned));
+        Self::open_with_private_folder(path, folder.as_deref())
+    }
+
+    /// Opens a cache; only a folder it creates is made private.
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_private_folder(path, None)
+    }
+
+    fn open_with_private_folder(path: &Path, private_folder: Option<&Path>) -> Result<Self> {
+        #[cfg(not(unix))]
+        let _ = private_folder;
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -72,10 +87,7 @@ impl Store {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let default_parent = default_database_path(crate::account::process())
-                    .ok()
-                    .and_then(|path| path.parent().map(Path::to_owned));
-                if created || default_parent.as_deref() == Some(parent) {
+                if created || private_folder == Some(parent) {
                     std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
                         .map_err(|source| Error::DataDirectory {
                             path: parent.display().to_string(),
@@ -304,6 +316,23 @@ mod tests {
             drop(reopened);
             std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_account_folder_is_made_private_and_another_folder_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let (own, other) = (directory.path().join("own"), directory.path().join("other"));
+        for folder in [&own, &other] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Store::open_with_private_folder(&folder.join("cache.sqlite3"), Some(&own)).unwrap();
+        }
+        let mode = |folder: &std::path::Path| {
+            std::fs::metadata(folder).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!((mode(&own), mode(&other)), (0o700, 0o755));
     }
 
     #[cfg(unix)]
