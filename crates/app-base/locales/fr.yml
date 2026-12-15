@@ -2428,6 +2428,7 @@ share_bar:
   keep_visible: "Garder la barre visible"
   unpin: "Désépingler la barre"
 shared_tab:
+  copy_links: "Copier les liens (%{count})"
   create_hint: "Entrée pour créer, Échap pour annuler"
   empty_library: "Aucun fichier pour le moment. Importez ou déposez des fichiers ici."
   empty_messages: "Aucun fichier ni lien n'a encore été partagé dans ce canal."

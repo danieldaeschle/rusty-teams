@@ -818,3 +818,5 @@ regional:
     pl: Polen
     se: Zweden
     us: Verenigde Staten
+shared_tab:
+  copy_links: "Koppelingen kopiëren (%{count})"

@@ -935,3 +935,5 @@ typing:
   tooltip_one: "%{name} sta scrivendo"
   tooltip_two: "%{first} e %{second} stanno scrivendo"
   tooltip_many: Stanno scrivendo
+shared_tab:
+  copy_links: "Copia collegamenti (%{count})"
