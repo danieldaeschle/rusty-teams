@@ -6,12 +6,9 @@ use super::widgets::symbol;
 use crate::active_appearance;
 use crate::app_state::AppState;
 use crate::appearance::{self, DEFAULT_ZOOM};
+use crate::i18n::tr;
 use crate::theme;
 
-const ZOOM_LABEL: &str = "Zoom";
-const ZOOM_IN_LABEL: &str = "Zoom in";
-const ZOOM_OUT_LABEL: &str = "Zoom out";
-const ZOOM_RESET_LABEL: &str = "Reset zoom";
 const DEFAULT_PERCENT: u32 = 100;
 const MINIMUM_TOAST_PERCENT: u32 = 60;
 const MAXIMUM_TOAST_PERCENT: u32 = 400;
@@ -40,15 +37,15 @@ impl WindowZoom {
 
 pub fn toast_text(previous_percent: u32, percent: u32) -> String {
     let state = if percent == DEFAULT_PERCENT {
-        "Default size"
+        tr("window_zoom.default_size")
     } else if percent <= MINIMUM_TOAST_PERCENT {
-        "Minimum zoom"
+        tr("window_zoom.minimum")
     } else if percent >= MAXIMUM_TOAST_PERCENT {
-        "Maximum zoom"
+        tr("window_zoom.maximum")
     } else if percent > previous_percent {
-        "Zoomed in"
+        tr("window_zoom.zoomed_in")
     } else {
-        "Zoomed out"
+        tr("window_zoom.zoomed_out")
     };
     format!("{percent}% \u{b7} {state}")
 }
@@ -77,7 +74,7 @@ fn zoom_button(
     app: &Entity<AppState>,
     id: &'static str,
     glyph: &'static str,
-    label: &'static str,
+    label: String,
     change: WindowZoom,
     enabled: bool,
 ) -> Stateful<Div> {
@@ -91,7 +88,7 @@ fn zoom_button(
         .justify_center()
         .rounded(px(BUTTON_RADIUS))
         .child(symbol(glyph, BUTTON_ICON, theme::text()))
-        .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .when(!enabled, |button| button.opacity(DISABLED_OPACITY))
         .when(enabled, |button| {
             button
@@ -114,7 +111,11 @@ pub fn menu_row(app: &Entity<AppState>, cx: &App) -> Div {
         .gap(px(8.))
         .items_center()
         .justify_between()
-        .child(div().text_color(theme::text()).child(ZOOM_LABEL))
+        .child(
+            div()
+                .text_color(theme::text())
+                .child(tr("window_zoom.zoom")),
+        )
         .child(
             h_flex()
                 .flex_none()
@@ -124,7 +125,7 @@ pub fn menu_row(app: &Entity<AppState>, cx: &App) -> Div {
                     app,
                     "window-zoom-out",
                     "zoom_out",
-                    ZOOM_OUT_LABEL,
+                    tr("window_zoom.zoom_out"),
                     WindowZoom::Out,
                     true,
                 ))
@@ -138,7 +139,7 @@ pub fn menu_row(app: &Entity<AppState>, cx: &App) -> Div {
                     app,
                     "window-zoom-in",
                     "zoom_in",
-                    ZOOM_IN_LABEL,
+                    tr("window_zoom.zoom_in"),
                     WindowZoom::In,
                     true,
                 ))
@@ -146,7 +147,7 @@ pub fn menu_row(app: &Entity<AppState>, cx: &App) -> Div {
                     app,
                     "window-zoom-reset",
                     "refresh",
-                    ZOOM_RESET_LABEL,
+                    tr("window_zoom.reset"),
                     WindowZoom::Reset,
                     zoomed,
                 )),

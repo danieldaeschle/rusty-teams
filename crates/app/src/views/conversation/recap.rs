@@ -21,14 +21,14 @@ use crate::demo_recap;
 use crate::downloads::{self, DownloadState};
 use crate::i18n::tr;
 use crate::notice::short_error;
-use crate::recap::{DELETE_QUESTION, Load, save_name};
+use crate::recap::{Load, delete_question, save_name};
 use crate::rows::{MeetingInfo, MeetingSlot};
 use crate::runtime;
 use crate::views::channel_tabs::{ChannelPane, render_chat_bar};
 use crate::views::recap_tab::{RecapCommand, RecapDownload, RecapRun, RecapView, render_recap};
 use crate::views::shared_tab::{SharedCommand, SharedRun};
 
-const SEARCH_PLACEHOLDER: &str = "Search transcript";
+const SEARCH_PLACEHOLDER: &str = "conversation.recap.search_transcript";
 const RECORDING_EXTENSION: &str = "mp4";
 const EXPIRY_OCCURRENCES: usize = 3;
 const EXPIRY_CACHE_PREFIX: &str = "recording_expiry/";
@@ -37,7 +37,7 @@ pub(super) fn search_input(
     window: &mut Window,
     cx: &mut Context<ConversationView>,
 ) -> Entity<InputState> {
-    cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER))
+    cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)))
 }
 
 /// What a meeting chat's cached recording events looked like when its occurrences were listed
@@ -574,7 +574,7 @@ impl ConversationView {
                     window.close_dialog(cx);
                 });
             alert
-                .title(DELETE_QUESTION)
+                .title(delete_question())
                 .footer(DialogFooter::new().child(cancel).child(delete))
                 .on_ok(|_, _, _| false)
         });
@@ -620,7 +620,10 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if let Err(reason) = outcome {
-            self.notice = Some(format!("Recording not deleted: {reason}"));
+            self.notice = Some(crate::i18n::tr_with(
+                "conversation.notice.recording_not_deleted",
+                &[("reason", &reason)],
+            ));
             cx.notify();
             return;
         }
@@ -693,9 +696,10 @@ impl ConversationView {
             return;
         }
         let (Some(engine), Some(details)) = (engine, details) else {
-            self.recap
-                .downloads
-                .insert(download, DownloadState::Failed("not connected".to_owned()));
+            self.recap.downloads.insert(
+                download,
+                DownloadState::Failed(crate::i18n::tr("conversation.notice.not_connected")),
+            );
             return;
         };
         drop(runtime::spawn(async move {

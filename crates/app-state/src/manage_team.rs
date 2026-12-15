@@ -90,7 +90,11 @@ impl AppState {
             return;
         }
         let Some(engine) = self.engine.clone() else {
-            self.finish_member_load(team_id, Err("Not connected yet".to_owned()), cx);
+            self.finish_member_load(
+                team_id,
+                Err(app_base::ui_locale::tr("state.team.not_connected")),
+                cx,
+            );
             return;
         };
         let lookup = team_id.to_owned();
@@ -134,7 +138,7 @@ impl AppState {
             }
             Err(error) => {
                 app_base::diagnostics::record(format!("manage team: members failed: {error}"));
-                MembersLoad::Failed("Couldn't load the members. Try again later.".to_owned())
+                MembersLoad::Failed(app_base::ui_locale::tr("state.team.members_failed"))
             }
         };
         self.request_avatars(user_ids, cx);

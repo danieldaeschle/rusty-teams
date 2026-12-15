@@ -882,6 +882,178 @@ fn preview_updates_only_for_newer_messages() {
 }
 
 #[test]
+fn a_listed_line_that_cannot_be_read_keeps_a_known_line_of_the_same_message() {
+    let store = Store::open_in_memory().unwrap();
+    let unreadable = |id: &str, minute: u32| chat(id, id, Some(at(minute)));
+    let mut read = chat("read", "Read", Some(at(5)));
+    read.last_message_preview = Some("Sent a file".to_owned());
+    read.preview_at = Some(at(5));
+    let mut empty = chat("empty", "Empty", Some(at(5)));
+    empty.preview_at = Some(at(5));
+    let mut newer = chat("newer", "Newer", Some(at(8)));
+    newer.last_message_preview = Some("Later".to_owned());
+    newer.preview_at = Some(at(8));
+    store.upsert_chats(&[read, empty, newer]).unwrap();
+
+    store
+        .upsert_chats(&[
+            unreadable("read", 5),
+            unreadable("empty", 5),
+            unreadable("newer", 6),
+        ])
+        .unwrap();
+    let read = store.chat("read").unwrap().unwrap();
+    assert_eq!(read.last_message_preview.as_deref(), Some("Sent a file"));
+    assert_eq!(read.preview_at, Some(at(5)));
+    // A line known to be empty stays known for the same listed message.
+    let empty = store.chat("empty").unwrap().unwrap();
+    assert_eq!(empty.preview_at, Some(at(5)));
+    let newer = store.chat("newer").unwrap().unwrap();
+    assert_eq!(newer.last_message_preview.as_deref(), Some("Later"));
+    assert_eq!(newer.last_message_at, Some(at(8)));
+    assert!(store.chats_with_unknown_line(50).unwrap().is_empty());
+
+    // A newer listed message the listing cannot read leaves the line unknown.
+    store
+        .upsert_chats(&[unreadable("read", 9), unreadable("empty", 9)])
+        .unwrap();
+    let read = store.chat("read").unwrap().unwrap();
+    assert_eq!(read.last_message_preview, None);
+    assert_eq!(read.preview_at, None);
+    assert_eq!(read.last_message_at, Some(at(9)));
+    assert_eq!(
+        store.chats_with_unknown_line(50).unwrap(),
+        vec![("empty".to_owned(), at(9)), ("read".to_owned(), at(9))]
+    );
+}
+
+#[test]
+fn unknown_lines_are_listed_newest_first_until_known_or_listed_empty() {
+    let store = Store::open_in_memory().unwrap();
+    let unknown = |id: &str, minute: u32| {
+        let mut record = chat(id, id, Some(at(minute)));
+        record.keeps_stored_preview = true;
+        record
+    };
+    let mut known = chat("known", "Known", Some(at(8)));
+    known.last_message_preview = Some("Hi".to_owned());
+    known.preview_at = Some(at(8));
+    let mut deleted = chat("deleted", "Deleted", Some(at(7)));
+    deleted.last_message_deleted = true;
+    deleted.preview_at = Some(at(7));
+    store
+        .upsert_chats(&[unknown("older", 3), unknown("newer", 6), known, deleted])
+        .unwrap();
+    assert_eq!(
+        store.chats_with_unknown_line(50).unwrap(),
+        vec![("newer".to_owned(), at(6)), ("older".to_owned(), at(3))]
+    );
+
+    // The listing names a message known to have no line (its line time set, no text).
+    let mut empty = chat("newer", "newer", Some(at(6)));
+    empty.preview_at = Some(at(6));
+    store.upsert_chats(&[empty]).unwrap();
+    let newer = store.chat("newer").unwrap().unwrap();
+    assert_eq!(newer.preview_at, Some(at(6)));
+    assert_eq!(newer.last_message_preview, None);
+    assert_eq!(
+        store.chats_with_unknown_line(50).unwrap(),
+        vec![("older".to_owned(), at(3))]
+    );
+    // A later message fills a line known to be empty.
+    let preview = ChatPreview {
+        text: Some("Back again"),
+        sender_id: None,
+        sender_name: None,
+        deleted: false,
+    };
+    assert!(
+        store
+            .update_chat_preview("newer", at(9), &preview, false)
+            .unwrap()
+    );
+}
+
+#[test]
+fn unknown_lines_are_looked_up_only_in_the_first_rows_of_the_chat_list() {
+    let store = Store::open_in_memory().unwrap();
+    let unknown = |id: &str, minute: u32| {
+        let mut record = chat(id, id, Some(at(minute)));
+        record.keeps_stored_preview = true;
+        record
+    };
+    let mut known = chat("known", "Known", Some(at(9)));
+    known.last_message_preview = Some("Hi".to_owned());
+    known.preview_at = Some(at(9));
+    store
+        .upsert_chats(&[
+            known,
+            unknown("second", 8),
+            unknown("third", 7),
+            unknown("fourth", 6),
+        ])
+        .unwrap();
+    // A known line still takes a row: the cap counts chat list rows, not unknown lines.
+    assert_eq!(
+        store.chats_with_unknown_line(3).unwrap(),
+        vec![("second".to_owned(), at(8)), ("third".to_owned(), at(7))]
+    );
+    assert!(store.chats_with_unknown_line(1).unwrap().is_empty());
+}
+
+#[test]
+fn a_filled_line_writes_only_the_line_and_only_when_the_read_reaches_the_last_message() {
+    let store = Store::open_in_memory().unwrap();
+    let mut listed = chat("a", "A", Some(at(10)));
+    listed.keeps_stored_preview = true;
+    listed.unread = false;
+    store.upsert_chats(&[listed]).unwrap();
+    let preview = |text| ChatPreview {
+        text: Some(text),
+        sender_id: Some("user-ada"),
+        sender_name: Some("Ada"),
+        deleted: false,
+    };
+
+    // A read that ends before the listed last message would store an older line behind it.
+    assert!(
+        !store
+            .fill_chat_line("a", at(9), at(8), &preview("stale"))
+            .unwrap()
+    );
+    // A line newer than the listed last message is not this listing's line.
+    assert!(
+        !store
+            .fill_chat_line("a", at(12), at(11), &preview("later"))
+            .unwrap()
+    );
+    assert!(
+        store
+            .fill_chat_line("a", at(10), at(7), &preview("before the call"))
+            .unwrap()
+    );
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.preview_at, Some(at(7)));
+    assert_eq!(record.last_message_at, Some(at(10)));
+    assert!(!record.unread);
+    // The same line again changes nothing; an older one does not replace it.
+    assert!(
+        !store
+            .fill_chat_line("a", at(10), at(7), &preview("before the call"))
+            .unwrap()
+    );
+    assert!(
+        !store
+            .fill_chat_line("a", at(10), at(6), &preview("older"))
+            .unwrap()
+    );
+}
+
+#[test]
 fn a_line_never_known_behind_a_call_is_filled_from_an_older_message() {
     let store = Store::open_in_memory().unwrap();
     let mut call = chat("a", "A", Some(at(9)));
@@ -1014,6 +1186,29 @@ fn a_lagging_listing_keeps_the_chat_unread_for_the_kept_line() {
     // Read on another device past the kept line: the chat is read.
     store.upsert_chats(&[listed(6, 10, false)]).unwrap();
     assert!(!store.chat("a").unwrap().unwrap().unread);
+}
+
+#[test]
+fn a_lagging_unreadable_listing_keeps_the_time_and_unread_of_a_known_empty_line() {
+    let store = Store::open_in_memory().unwrap();
+    let mut empty = chat("a", "A", Some(at(9)));
+    empty.preview_at = Some(at(9));
+    empty.last_read_at = Some(at(7));
+    empty.unread = true;
+    store.upsert_chats(&[empty]).unwrap();
+    // A delayed listing names an older message it cannot read: no line time, not a kept line.
+    let mut lagging = chat("a", "A", Some(at(6)));
+    lagging.last_read_at = Some(at(7));
+    lagging.unread = false;
+    store.upsert_chats(&[lagging]).unwrap();
+    let record = store.chat("a").unwrap().unwrap();
+    assert_eq!(record.preview_at, Some(at(9)));
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.last_message_at, Some(at(9)));
+    assert!(
+        record.unread,
+        "the known-empty line at 9 is after the last read at 7"
+    );
 }
 
 #[test]

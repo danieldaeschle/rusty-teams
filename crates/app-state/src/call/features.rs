@@ -274,9 +274,12 @@ impl AppState {
             }
         };
         let notice = if moved.returning {
-            "Moving you back to the main meeting".to_owned()
+            app_base::ui_locale::tr("calls.notice.moving_main")
         } else {
-            format!("Moving you to {}", moved.room_name)
+            app_base::ui_locale::tr_with(
+                "calls.notice.moving_room",
+                &[("room", moved.room_name.as_str())],
+            )
         };
         call.pending_move = Some(pending);
         self.raise_notice(notice, None, cx);

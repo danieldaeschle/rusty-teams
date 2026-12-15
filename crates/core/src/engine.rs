@@ -160,6 +160,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// yields a message): the same link refused again is an error, not another drop and walk from
     /// the newest page. A different link (from a later catch-up or walk) can be dropped again.
     older_links_dropped: Mutex<HashMap<String, String>>,
+    /// One chat list line fill at a time ([`Self::fill_unknown_lines`]).
+    pub(crate) line_fill_running: AtomicBool,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -205,6 +207,7 @@ impl<R: Remote> SyncEngine<R> {
             bot_partners: Mutex::default(),
             older_links_read: Mutex::default(),
             older_links_dropped: Mutex::default(),
+            line_fill_running: AtomicBool::new(false),
         }
     }
 

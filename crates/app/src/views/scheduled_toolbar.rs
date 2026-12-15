@@ -6,6 +6,7 @@ use gpui_kit::*;
 use super::message_actions::{Action, bar_button};
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::icon;
+use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 
 pub struct ScheduledMenu {
@@ -20,7 +21,7 @@ fn element_id(prefix: &str, key: &str) -> ElementId {
     ElementId::Name(format!("{prefix}-{key}").into())
 }
 
-fn text_button(id: ElementId, label: &'static str) -> Stateful<Div> {
+fn text_button(id: ElementId, label: String) -> Stateful<Div> {
     bar_button(id)
         .w_auto()
         .px(px(8.))
@@ -48,20 +49,24 @@ pub fn scheduled_toolbar(menu: ScheduledMenu) -> AnyElement {
             GlobalState::suppress_text_selection(cx)
         })
         .child(
-            text_button(element_id("scheduled-edit", &key), "Edit").on_click(
-                move |_, window, cx| {
-                    cx.stop_propagation();
-                    edit(window, cx);
-                },
-            ),
+            text_button(
+                element_id("scheduled-edit", &key),
+                tr("scheduled_toolbar.edit"),
+            )
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                edit(window, cx);
+            }),
         )
         .child(
-            text_button(element_id("scheduled-send-now", &key), "Send now").on_click(
-                move |_, window, cx| {
-                    cx.stop_propagation();
-                    send_now(window, cx);
-                },
-            ),
+            text_button(
+                element_id("scheduled-send-now", &key),
+                tr("message_row.send_now"),
+            )
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                send_now(window, cx);
+            }),
         )
         .child(
             bar_button(element_id("scheduled-delete", &key))

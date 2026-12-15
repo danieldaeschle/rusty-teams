@@ -16,12 +16,6 @@ pub enum LoopbackKind {
     Synthetic,
 }
 
-impl LoopbackKind {
-    pub fn excludes_own_playback(self) -> bool {
-        matches!(self, LoopbackKind::ProcessExclude | LoopbackKind::Synthetic)
-    }
-}
-
 pub struct LoopbackStart {
     pub capture: Capture,
     pub kind: LoopbackKind,

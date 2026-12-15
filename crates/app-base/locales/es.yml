@@ -697,6 +697,7 @@ auth:
     personal_account_unsupported: Las cuentas personales de Microsoft aún no son compatibles. Inicia sesión con una cuenta profesional o educativa. La aplicación lo comprueba de nuevo una vez por minuto.
     live_unavailable: Actualizaciones en directo no disponibles
     last_synced: "Última sincronización %{time}"
+    sign_in_page: "Página de inicio de sesión: %{host}"
 shell:
   settings_and_more: Configuración y más
 status_menu:

@@ -16,17 +16,17 @@ pub enum SectionNameTarget {
 }
 
 impl SectionNameTarget {
-    fn title(&self) -> &'static str {
+    fn title(&self) -> String {
         match self {
-            SectionNameTarget::New => "New section",
-            SectionNameTarget::Rename { .. } => "Rename section",
+            SectionNameTarget::New => tr("sidebar.new_section"),
+            SectionNameTarget::Rename { .. } => tr("sidebar.rename_section"),
         }
     }
 
-    fn confirm_label(&self) -> &'static str {
+    fn confirm_label(&self) -> String {
         match self {
-            SectionNameTarget::New => "Create",
-            SectionNameTarget::Rename { .. } => "Rename",
+            SectionNameTarget::New => tr("common.create"),
+            SectionNameTarget::Rename { .. } => tr("section_dialog.rename"),
         }
     }
 }
@@ -56,7 +56,7 @@ impl SectionNameForm {
         };
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Section name")
+                .placeholder(tr("section_dialog.name_placeholder"))
                 .default_value(current)
         });
         let subscription = cx.subscribe_in(&name, window, Self::on_enter);
@@ -121,7 +121,7 @@ pub fn open_section_name_dialog(
             .child(
                 Button::new("section-name-confirm")
                     .primary()
-                    .label(confirm_label)
+                    .label(confirm_label.clone())
                     .on_click(move |_, window, cx| {
                         if submit_form.update(cx, |form, cx| form.submit(cx)) {
                             window.close_dialog(cx);
@@ -129,7 +129,7 @@ pub fn open_section_name_dialog(
                     }),
             );
         dialog
-            .title(title)
+            .title(title.clone())
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .footer(footer)

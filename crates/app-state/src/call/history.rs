@@ -13,10 +13,6 @@ use crate::notice::short_error;
 use crate::runtime;
 
 const ORGID_PREFIX: &str = "8:orgid:";
-const UNKNOWN_NAME: &str = "Unknown";
-const MEETING_TITLE: &str = "Meeting";
-const NO_CHAT_NOTICE: &str = "No chat with this person yet";
-const NO_MEETING_CHAT_NOTICE: &str = "This meeting chat is not available";
 const REFRESH_DELAY_AFTER_CALL: std::time::Duration = std::time::Duration::from_secs(4);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,20 +42,22 @@ pub fn duration_label(seconds: i64) -> String {
 
 pub fn subline(entry: &CallLogEntry) -> String {
     if entry.missed() {
-        return "Missed call".to_owned();
+        return app_base::ui_locale::tr("calls.model.log_missed");
     }
     let kind = if entry.is_meeting {
-        "Meeting"
+        app_base::ui_locale::tr("calls.model.meeting")
     } else {
         match (entry.direction, entry.outcome) {
-            (CallDirection::Incoming, CallOutcome::Declined) => return "Declined call".to_owned(),
-            (CallDirection::Incoming, _) => "Incoming",
-            (CallDirection::Outgoing, _) => "Outgoing",
+            (CallDirection::Incoming, CallOutcome::Declined) => {
+                return app_base::ui_locale::tr("calls.model.log_declined");
+            }
+            (CallDirection::Incoming, _) => app_base::ui_locale::tr("calls.model.log_incoming"),
+            (CallDirection::Outgoing, _) => app_base::ui_locale::tr("calls.model.log_outgoing"),
         }
     };
     match entry.duration_seconds {
         Some(seconds) => format!("{kind} \u{b7} {}", duration_label(seconds)),
-        None => kind.to_owned(),
+        None => kind,
     }
 }
 
@@ -99,7 +97,10 @@ pub fn call_rows<'a>(
                 .as_deref()
                 .and_then(|thread_id| chats_by_id.get(thread_id).copied());
             let title = if entry.is_meeting {
-                thread_chat.map_or_else(|| MEETING_TITLE.to_owned(), chat_title)
+                thread_chat.map_or_else(
+                    || app_base::ui_locale::tr("calls.model.meeting"),
+                    chat_title,
+                )
             } else {
                 entry
                     .peer_name
@@ -108,7 +109,7 @@ pub fn call_rows<'a>(
                         let user_id = user_id.as_deref()?;
                         names.get(user_id).map(|name| (*name).to_owned())
                     })
-                    .unwrap_or_else(|| UNKNOWN_NAME.to_owned())
+                    .unwrap_or_else(|| app_base::ui_locale::tr("calls.model.unknown"))
             };
             CallRow {
                 key: entry.call_id.clone(),
@@ -291,15 +292,15 @@ impl AppState {
         };
         match self.one_on_one_chat_with(user_id) {
             Some(chat_id) => self.start_chat_call(&chat_id, cx),
-            None => self.raise_notice(NO_CHAT_NOTICE.to_owned(), None, cx),
+            None => self.raise_notice(app_base::ui_locale::tr("calls.notice.no_chat"), None, cx),
         }
     }
 
     pub fn open_chat_of_call_row(&mut self, row: &CallRow, cx: &mut Context<Self>) {
         let notice = if row.meeting {
-            NO_MEETING_CHAT_NOTICE
+            app_base::ui_locale::tr("calls.notice.no_meeting_chat")
         } else {
-            NO_CHAT_NOTICE
+            app_base::ui_locale::tr("calls.notice.no_chat")
         };
         match self.chat_of_call_row(row) {
             Some(chat_id) => self.select(Selection::Chat(chat_id), cx),

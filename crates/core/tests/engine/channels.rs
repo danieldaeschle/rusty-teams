@@ -67,6 +67,43 @@ async fn channel_threads_are_flattened_and_paged_by_cursor() {
         Err(Error::Unsupported(_))
     ));
 }
+
+#[tokio::test]
+async fn a_flat_send_in_a_channel_meeting_chat_goes_to_chatsvc_not_a_new_post() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let meeting = "19:meeting_abc@thread.v2";
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: meeting.into(),
+            team_id: "team-1".into(),
+            name: "Standup".into(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+
+    engine
+        .send_message(meeting, "anchor test", None)
+        .await
+        .unwrap();
+
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].0, meeting);
+    assert!(
+        fake.calls()
+            .iter()
+            .all(|call| !call.starts_with("post subject")),
+        "{:?}",
+        fake.calls()
+    );
+}
 async fn squad_channel(fake: &Arc<Fake>, pages: Vec<Vec<Message>>) -> SyncEngine<Handle> {
     *fake.teams.lock().unwrap() =
         vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];

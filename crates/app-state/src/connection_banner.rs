@@ -11,6 +11,8 @@ pub const SHOW_AFTER: Duration = Duration::from_secs(4);
 pub const CONNECTING_SHOW_AFTER: Duration = Duration::from_secs(15);
 pub const MIN_VISIBLE: Duration = Duration::from_secs(3);
 const DEMO_OFFLINE_VARIABLE: &str = "TEAMS_DEMO_OFFLINE";
+/// Shows the sign-in banner in the demo, its value as the host the window shows.
+const DEMO_SIGN_IN_VARIABLE: &str = "TEAMS_DEMO_SIGN_IN";
 const DEMO_LAST_SYNC_AGO: chrono::Duration = chrono::Duration::minutes(12);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +117,16 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
     }
 }
 
+/// The host the sign-in window shows, so the user can tell whose page asks for the password.
+pub fn sign_in_page_text(host: &str) -> String {
+    app_base::ui_locale::tr("auth.banner.sign_in_page").replace("%{host}", host)
+}
+
+fn sign_in_page_detail(kind: BannerKind, host: Option<&str>) -> Option<String> {
+    let host = host.filter(|_| kind == BannerKind::SignIn)?;
+    Some(sign_in_page_text(host))
+}
+
 /// The way back to the home org, offered while an open guest org cannot connect.
 fn leave_label(kind: BannerKind, orgs: &app_base::orgs::Orgs) -> Option<String> {
     let stuck = matches!(
@@ -186,12 +198,20 @@ fn show_after(kind: BannerKind) -> Duration {
 impl AppState {
     pub fn refresh_connection_banner(&mut self, cx: &mut Context<Self>) {
         let wanted = if self.mode.demo {
-            let offline = std::env::var_os(DEMO_OFFLINE_VARIABLE).is_some();
-            if offline {
-                self.last_sync
-                    .get_or_insert_with(|| Utc::now() - DEMO_LAST_SYNC_AGO);
+            if let Some(host) = std::env::var(DEMO_SIGN_IN_VARIABLE)
+                .ok()
+                .filter(|host| !host.is_empty())
+            {
+                self.sign_in_host = Some(host);
+                Some(BannerKind::SignIn)
+            } else {
+                let offline = std::env::var_os(DEMO_OFFLINE_VARIABLE).is_some();
+                if offline {
+                    self.last_sync
+                        .get_or_insert_with(|| Utc::now() - DEMO_LAST_SYNC_AGO);
+                }
+                offline.then_some(BannerKind::Offline)
             }
-            offline.then_some(BannerKind::Offline)
         } else {
             banner_kind(&self.connection, self.live, &self.browser_sign_in)
         };
@@ -219,6 +239,9 @@ impl AppState {
     pub fn connection_banner_text(&self) -> Option<BannerText> {
         let kind = self.connection_banner.visible()?;
         let mut banner = banner_text(kind, self.last_sync);
+        if let Some(detail) = sign_in_page_detail(kind, self.sign_in_host.as_deref()) {
+            banner.detail = Some(detail);
+        }
         banner.leave = leave_label(kind, &self.orgs);
         Some(banner)
     }
@@ -238,7 +261,7 @@ mod tests {
 
     use super::{
         BannerKind, BannerTiming, CONNECTING_SHOW_AFTER, MIN_VISIBLE, SHOW_AFTER, back_to_home,
-        banner_kind, banner_text, leave_label,
+        banner_kind, banner_text, leave_label, sign_in_page_detail,
     };
 
     use crate::backend::{ConnectionState, LiveState};
@@ -398,5 +421,13 @@ mod tests {
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         assert!(banner_text(BannerKind::SignIn, None).action.is_none());
         assert!(banner_text(BannerKind::Offline, None).action.is_none());
+    }
+
+    #[test]
+    fn the_sign_in_banner_names_the_host_the_window_shows() {
+        let detail = sign_in_page_detail(BannerKind::SignIn, Some("idp.example.org"));
+        assert!(detail.is_some_and(|detail| detail.contains("idp.example.org")));
+        assert!(sign_in_page_detail(BannerKind::SignIn, None).is_none());
+        assert!(sign_in_page_detail(BannerKind::Offline, Some("idp.example.org")).is_none());
     }
 }

@@ -31,6 +31,7 @@ use super::super::widgets::{icon, symbol};
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
 use super::table::{TableKey, TableLineMenu, is_table_token};
+use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
 use crate::theme::{self};
@@ -162,7 +163,7 @@ impl Composer {
                 .items_center()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child("Formatted from Markdown")
+                .child(tr("composer.render.markdown_formatted"))
                 .child(
                     div()
                         .px(px(4.))
@@ -173,7 +174,7 @@ impl Composer {
                         .text_color(theme::text())
                         .child("Ctrl+Z"),
                 )
-                .child("plain text"),
+                .child(tr("composer.render.plain_text")),
         )
     }
     pub(super) fn render_edit_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -205,11 +206,11 @@ impl Composer {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::accent_text())
                                 .child(match edit.scheduled {
-                                    Some(send_at) => format!(
-                                        "Editing scheduled message - {}",
-                                        scheduled_label(send_at, Utc::now())
+                                    Some(send_at) => tr_with(
+                                        "composer.render.editing_scheduled",
+                                        &[("time", &scheduled_label(send_at, Utc::now()))],
                                     ),
-                                    None => "Editing message".to_owned(),
+                                    None => tr("composer.render.editing"),
                                 }),
                         )
                         .child(
@@ -259,7 +260,10 @@ impl Composer {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::accent_text())
-                                .child(format!("Replying to {}", reply.author)),
+                                .child(tr_with(
+                                    "composer.render.replying_to",
+                                    &[("name", reply.author.as_str())],
+                                )),
                         )
                         .child(
                             div()

@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, tooltip::Tooltip};
 use gpui_kit::*;
@@ -48,7 +49,7 @@ fn stop_button(app: &Entity<AppState>) -> Stateful<Div> {
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|button| button.opacity(0.85))
-        .child("Stop sharing")
+        .child(tr("calls.chrome.stop_sharing"))
         .on_click(move |_, _, cx| app.update(cx, |state, cx| state.stop_call_share(cx)))
 }
 
@@ -61,7 +62,9 @@ fn sound_button(app: &Entity<AppState>, sound: bool) -> Stateful<Div> {
     };
     round_control("share-bar-sound", glyph, background, foreground)
         .size(px(BUTTON_SIZE))
-        .tooltip(|window, cx| Tooltip::new("Include computer sound").build(window, cx))
+        .tooltip(|window, cx| {
+            Tooltip::new(tr("calls.chrome.include_computer_sound")).build(window, cx)
+        })
         .on_click(move |_, _, cx| {
             app.update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
         })
@@ -78,9 +81,9 @@ fn pin_button(windows: &Entity<CallWindows>, pinned: bool) -> Stateful<Div> {
         .size(px(BUTTON_SIZE))
         .tooltip(move |window, cx| {
             Tooltip::new(if pinned {
-                "Unpin the bar"
+                tr("share_bar.unpin")
             } else {
-                "Keep the bar visible"
+                tr("share_bar.keep_visible")
             })
             .build(window, cx)
         })

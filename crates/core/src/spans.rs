@@ -950,7 +950,7 @@ fn squeeze_spaces(text: &str) -> String {
     let mut squeezed = String::with_capacity(text.len());
     let mut previous_space = false;
     for character in text.chars() {
-        let is_space = character.is_whitespace() && character != '\u{a0}';
+        let is_space = character.is_whitespace() && !matches!(character, '\u{a0}' | '\u{202f}');
         if is_space {
             if !previous_space {
                 squeezed.push(' ');
@@ -1002,6 +1002,16 @@ mod tests {
         assert!(
             children.contains(&Span::Text(format!(" {expected}"))),
             "{children:?}"
+        );
+    }
+
+    /// French sets a no-break space or a narrow one before `?`; neither becomes a plain
+    /// space, where the line could break.
+    #[test]
+    fn no_break_spaces_stay_no_break_spaces() {
+        assert_eq!(
+            html_to_spans("vendredi\u{a0}? samedi\u{202f}?"),
+            vec![Span::Text("vendredi\u{a0}? samedi\u{202f}?".into())]
         );
     }
 

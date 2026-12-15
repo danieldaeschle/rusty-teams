@@ -57,15 +57,15 @@ pub enum PresenceKind {
 }
 
 impl PresenceKind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            PresenceKind::Available => "Available",
-            PresenceKind::Busy => "Busy",
-            PresenceKind::DoNotDisturb => "Do not disturb",
-            PresenceKind::Away => "Away",
-            PresenceKind::OutOfOffice => "Out of office",
-            PresenceKind::Offline => "Offline",
-            PresenceKind::Unknown => "",
+            PresenceKind::Available => app_base::ui_locale::tr("status.available"),
+            PresenceKind::Busy => app_base::ui_locale::tr("status.busy"),
+            PresenceKind::DoNotDisturb => app_base::ui_locale::tr("status.do_not_disturb"),
+            PresenceKind::Away => app_base::ui_locale::tr("status.away"),
+            PresenceKind::OutOfOffice => app_base::ui_locale::tr("state.presence.out_of_office"),
+            PresenceKind::Offline => app_base::ui_locale::tr("status.offline"),
+            PresenceKind::Unknown => String::new(),
         }
     }
 
@@ -334,7 +334,7 @@ impl Directory {
         }
     }
 
-    pub fn status_label(&self, user_id: &str, presence: Presence) -> &'static str {
+    pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
         match self.activity.get(user_id) {
             Some(activity) if matches!(presence, Presence::Live(_)) => activity_label(*activity),
             _ => presence.kind().label(),
@@ -634,7 +634,8 @@ fn folder_kind(kind: &str) -> FolderKind {
     }
 }
 
-pub fn folders(store: &Store, pinned_ids: &[String]) -> Vec<FolderInfo> {
+/// The stored folders. Before the first folder read, an empty Favorites folder.
+pub fn folders(store: &Store) -> Vec<FolderInfo> {
     let stored: Vec<FolderInfo> = store
         .folders()
         .unwrap_or_default()
@@ -655,7 +656,7 @@ pub fn folders(store: &Store, pinned_ids: &[String]) -> Vec<FolderInfo> {
         name: String::new(),
         kind: FolderKind::Favorites,
         expanded: None,
-        conversation_ids: pinned_ids.to_vec(),
+        conversation_ids: Vec::new(),
     }]
 }
 
@@ -734,12 +735,14 @@ pub fn shown_presence(availability: Availability, activity: Option<Activity>) ->
     }
 }
 
-pub fn activity_label(activity: Activity) -> &'static str {
+pub fn activity_label(activity: Activity) -> String {
     match activity {
-        Activity::InACall => "In a call",
-        Activity::InAConferenceCall | Activity::InAMeeting => "In a meeting",
-        Activity::Presenting => "Presenting",
-        Activity::OutOfOffice => "Out of office",
+        Activity::InACall => app_base::ui_locale::tr("state.presence.in_call"),
+        Activity::InAConferenceCall | Activity::InAMeeting => {
+            app_base::ui_locale::tr("state.presence.in_meeting")
+        }
+        Activity::Presenting => app_base::ui_locale::tr("state.presence.presenting"),
+        Activity::OutOfOffice => app_base::ui_locale::tr("state.presence.out_of_office"),
     }
 }
 

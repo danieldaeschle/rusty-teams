@@ -722,6 +722,7 @@ auth:
     personal_account_unsupported: Gli account Microsoft personali non sono ancora supportati. Accedi con un account aziendale o dell'istituto di istruzione. L'app ricontrolla una volta al minuto.
     live_unavailable: Aggiornamenti in tempo reale non disponibili
     last_synced: "Ultima sincronizzazione %{time}"
+    sign_in_page: "Pagina di accesso: %{host}"
   email_prompt:
     title: Accedi a Teams
     hint: Immetti il tuo indirizzo di posta elettronica in modo che l'app possa distinguere un account aziendale o dell'istituto di istruzione da uno personale.

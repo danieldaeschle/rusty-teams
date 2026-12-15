@@ -11,14 +11,13 @@ use gpui_kit::*;
 
 use super::environment_label;
 use super::runs::AgentRuns;
-use super::settings_controls::{
-    Choice, MenuEntry, PAGE_PADDING, dropdown, link_dropdown, section_header,
-};
-use super::settings_forms::resume_toggle;
-use crate::i18n::{tr, tr_args};
+use super::settings_controls::{Choice, MenuEntry, PAGE_PADDING, dropdown, section_header};
+use super::settings_forms::{link_dropdown, resume_toggle};
+use crate::i18n::{tr, tr_args, tr_with};
 use crate::runtime;
 use crate::theme;
 use crate::views::widgets::icon;
+use state::notice::errors::localize_agent_message;
 
 const DEFAULT_DISTRO: &str = "Ubuntu";
 const PROMPT_MIN_ROWS: usize = 4;
@@ -240,7 +239,12 @@ impl AgentsSettings {
             }));
         self.action_form = Some(ActionForm {
             id: action.id.clone(),
-            label: self.line_input(&action.label, window, cx, Self::commit_action),
+            label: self.line_input(
+                &super::display_action_label(&action.label),
+                window,
+                cx,
+                Self::commit_action,
+            ),
             working_dir: self.line_input(&action.working_dir, window, cx, Self::commit_action),
             prompt,
             extra_args: self.line_input(&action.extra_args, window, cx, Self::commit_action),
@@ -335,7 +339,7 @@ impl AgentsSettings {
         cx.spawn(async move |this, cx| {
             let result = receiver
                 .await
-                .unwrap_or_else(|_| Err("cancelled".to_owned()));
+                .unwrap_or_else(|_| Err(tr("state.cancelled")));
             this.update(cx, |this, cx| {
                 if this.models_request != ticket {
                     return;
@@ -345,14 +349,17 @@ impl AgentsSettings {
                         let count = names.len();
                         this.models = names;
                         this.probe = Probe::Found(if count == 1 {
-                            "1 model".to_owned()
+                            tr("agents.settings.models_one")
                         } else {
-                            format!("{count} models")
+                            tr_with(
+                                "agents.settings.models_many",
+                                &[("count", &count.to_string())],
+                            )
                         });
                     }
                     Err(error) => {
                         this.models.clear();
-                        this.probe = Probe::Missing(error);
+                        this.probe = Probe::Missing(localize_agent_message(&error));
                     }
                 }
                 cx.notify();
@@ -535,7 +542,7 @@ impl AgentsSettings {
             return;
         }
         if profile.command.trim().is_empty() {
-            self.probe = Probe::Missing("The command is empty".to_owned());
+            self.probe = Probe::Missing(tr("agents.settings.command_empty"));
             cx.notify();
             return;
         }
@@ -546,11 +553,11 @@ impl AgentsSettings {
         cx.spawn(async move |this, cx| {
             let result = receiver
                 .await
-                .unwrap_or_else(|_| Err("cancelled".to_owned()));
+                .unwrap_or_else(|_| Err(tr("state.cancelled")));
             this.update(cx, |this, cx| {
                 this.probe = match result {
                     Ok(line) => Probe::Found(line),
-                    Err(error) => Probe::Missing(error),
+                    Err(error) => Probe::Missing(localize_agent_message(&error)),
                 };
                 cx.notify();
             })
@@ -818,7 +825,7 @@ impl AgentsSettings {
             let this = this.clone();
             Button::new("add-action")
                 .link()
-                .label("+ Add action")
+                .label(tr("agents.settings.add_action"))
                 .on_click(move |_, window, cx| {
                     this.update(cx, |this, cx| this.add_action(window, cx))
                 })
@@ -864,7 +871,7 @@ impl AgentsSettings {
             list_row(
                 ("action-row", index),
                 None,
-                action.label.clone(),
+                super::display_action_label(&action.label),
                 format!("{agent_name} - {}", action.working_dir),
                 None,
             )
@@ -947,7 +954,10 @@ impl AgentsSettings {
             ))
             .child(section_header(
                 agents_header.clone(),
-                Some(link_dropdown("add-agent", "+ Add agent", preset_entries).into_any_element()),
+                Some(
+                    link_dropdown("add-agent", tr("agents.settings.add_agent"), preset_entries)
+                        .into_any_element(),
+                ),
             ))
             .child(v_flex().w_full().px(px(8.)).children(agent_rows))
             .child(section_header(

@@ -20,7 +20,6 @@ use crate::theme;
 const SETTINGS_WIDTH: f32 = 460.;
 const CHIP_HEIGHT: f32 = 30.;
 const SECTION_GAP: f32 = 14.;
-const RECORD_LABEL: &str = "Record and transcribe";
 const BLOCKED_WIDTH: f32 = 236.;
 const LOCK_SIZE: f32 = 13.;
 const REASON_SIZE: f32 = 11.;
@@ -36,9 +35,13 @@ pub fn record_items(
         return popup;
     }
     match model.record_menu_block() {
-        Some((block, feature)) => {
-            blocked_items(popup, RECORD_LABEL, Some(IconName::Video), block, feature)
-        }
+        Some((block, feature)) => blocked_items(
+            popup,
+            tr("calls.record.label"),
+            Some(IconName::Video),
+            block,
+            feature,
+        ),
         None => record_submenu(popup, window, cx, app, model),
     }
 }
@@ -57,7 +60,7 @@ fn record_submenu(
     let app = app.clone();
     popup.submenu_with_icon(
         Some(Icon::new(IconName::Video)),
-        RECORD_LABEL,
+        tr("calls.record.label"),
         window,
         cx,
         move |mut menu, _, _| {
@@ -78,18 +81,19 @@ fn record_submenu(
 
 fn blocked_items(
     mut popup: PopupMenu,
-    label: &'static str,
+    label: impl Into<SharedString>,
     icon_name: Option<IconName>,
     block: RecordBlock,
     feature: RecordFeature,
 ) -> PopupMenu {
+    let label: SharedString = label.into();
     let reason = block.reason(feature);
     let title = PopupMenuItem::element(move |_, _| {
         h_flex()
             .w(px(BLOCKED_WIDTH))
             .items_center()
             .justify_between()
-            .child(label)
+            .child(label.clone())
             .when(block.locked(), |row| {
                 row.child(icon(IconName::Lock, LOCK_SIZE, theme::text_muted()))
             })
@@ -117,12 +121,12 @@ pub fn transcript_and_settings_items(popup: PopupMenu, app: &Entity<AppState>) -
     let (transcript_app, settings_app) = (app.clone(), app.clone());
     popup
         .item(
-            PopupMenuItem::new("Show transcript")
+            PopupMenuItem::new(tr("calls.record.show_transcript"))
                 .icon(IconName::LayoutList)
                 .on_click(move |_, window, cx| open_transcript(&transcript_app, window, cx)),
         )
         .item(
-            PopupMenuItem::new("Captions settings")
+            PopupMenuItem::new(tr("calls.record.captions_settings"))
                 .icon(IconName::Settings)
                 .on_click(move |_, window, cx| open_captions_settings(&settings_app, window, cx)),
         )
@@ -163,7 +167,7 @@ fn choice_chip(
         .on_click(move |_, _, cx| on_click(cx))
 }
 
-fn section(title: &'static str, chips: Vec<Stateful<Div>>) -> Div {
+fn section(title: String, chips: Vec<Stateful<Div>>) -> Div {
     v_flex()
         .gap(px(8.))
         .child(
@@ -234,15 +238,15 @@ pub fn open_captions_settings(app: &Entity<AppState>, window: &mut Window, cx: &
             })
             .collect();
         dialog
-            .title("Captions settings")
+            .title(tr("calls.record.captions_settings"))
             .w(px(SETTINGS_WIDTH))
             .child(
                 v_flex()
                     .id("captions-settings")
                     .gap(px(SECTION_GAP))
-                    .child(section("Spoken language", languages))
-                    .child(section("Size", sizes))
-                    .child(section("Position", positions)),
+                    .child(section(tr("calls.record.spoken_language"), languages))
+                    .child(section(tr("calls.record.size"), sizes))
+                    .child(section(tr("calls.record.position"), positions)),
             )
             .footer(
                 DialogFooter::new().child(

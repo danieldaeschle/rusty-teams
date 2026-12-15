@@ -12,7 +12,6 @@ use super::week_grid::{
 };
 use crate::app_state::AppState;
 
-pub const CALENDAR_LOAD_FAILURE: &str = "We couldn't load your calendar.";
 const CACHE_KEEP_DAYS: i64 = 90;
 const CACHE_KEEP_AHEAD_DAYS: i64 = 365;
 
@@ -268,114 +267,126 @@ impl AppState {
         let receiver = crate::runtime::spawn(async move {
             let started = Instant::now();
             let accounts = store::load_calendar_accounts(&store);
-            let mut fetched_accounts = accounts.clone();
+            // The sources do not depend on each other, so fetch them together: a load takes
+            // as long as the slowest source, not the sum. A fetch that refreshes account data
+            // works on its own copy and merges only its own part back.
+            let outlook = async {
+                if !accounts.outlook_selected {
+                    return None;
+                }
+                let result = Calendar::new(engine.remote().session())
+                    .calendar_view(from, to)
+                    .await;
+                Some(
+                    result
+                        .map(|events| (events, Vec::new()))
+                        .map_err(|error| error.to_string()),
+                )
+            };
+            let google = async {
+                if !accounts.has_google() {
+                    return None;
+                }
+                let mut fetched_accounts = accounts.clone();
+                let result = crate::google_calendar_sync::fetch_google_events(
+                    &teams_account,
+                    &store,
+                    &mut fetched_accounts,
+                    from,
+                    to,
+                )
+                .await;
+                if result.is_ok() {
+                    // Keep only refreshed tokens: a toggle made meanwhile must survive.
+                    let merge_store = store.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _turn = store::keyring_lock();
+                        store::merge_google_tokens(&merge_store, &fetched_accounts)
+                    })
+                    .await;
+                }
+                Some(result)
+            };
+            let caldav = async {
+                if !accounts.has_caldav() {
+                    return None;
+                }
+                let mut fetched_accounts = accounts.clone();
+                let result =
+                    crate::caldav_sync::fetch_caldav_events(&mut fetched_accounts, from, to).await;
+                if result.is_ok() {
+                    let merge_store = store.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _turn = store::keyring_lock();
+                        store::merge_caldav_metadata(&merge_store, &fetched_accounts)
+                    })
+                    .await;
+                }
+                Some(result)
+            };
+            let ics = async {
+                if !accounts.has_ics() {
+                    return None;
+                }
+                Some(crate::ics_sync::fetch_ics_events(&accounts, from, to).await)
+            };
+            // The mailbox's other calendars and the group calendars, read through Graph.
+            // Refusals for lack of permission stay out of the failures.
+            let other_outlook = async {
+                let calendar = Calendar::new(engine.remote().session());
+                let (events, failure) = crate::outlook_calendar_sync::fetch_other_outlook_events(
+                    &calendar, &store, from, to,
+                )
+                .await;
+                Some(Ok((events, failure.into_iter().collect())))
+            };
+            let (outlook, google, caldav, ics, other_outlook) =
+                tokio::join!(outlook, google, caldav, ics, other_outlook);
+            // The two store merges above hold the keyring turn, so they never interleave.
+            // Results go in a fixed source order, whichever finished first.
             let mut combined = Vec::new();
             let mut failures = Vec::new();
-            let outlook = Calendar::new(engine.remote().session());
-            // The other Outlook calendars load beside the rest: a slow group calendar does not
-            // hold back the default calendar, Google or CalDAV.
-            let others = crate::outlook_calendar_sync::fetch_other_outlook_events(
-                &outlook, &store, from, to,
+            let no_sign_in = |_: &str| false;
+            let outlook_count = take_source(
+                outlook,
+                CalendarSource::Outlook,
+                no_sign_in,
+                &mut combined,
+                &mut failures,
             );
-            let sources = async {
-                let mut outlook_count = None;
-                if accounts.outlook_selected {
-                    match outlook.calendar_view(from, to).await {
-                        Ok(events) => {
-                            outlook_count = Some(events.len());
-                            combined.extend(events);
-                        }
-                        Err(error) => failures.push(CalendarLoadFailure {
-                            source: CalendarSource::Outlook,
-                            message: error.to_string(),
-                            sign_in: false,
-                        }),
-                    }
+            let google_count = take_source(
+                google,
+                CalendarSource::Google,
+                crate::google_calendar_sync::needs_sign_in,
+                &mut combined,
+                &mut failures,
+            );
+            for failure in &mut failures {
+                if matches!(failure.source, CalendarSource::Google) {
+                    failure.message = crate::google_calendar_sync::localize_error(&failure.message);
                 }
-                let mut google_count = None;
-                if accounts.has_google() {
-                    match crate::google_calendar_sync::fetch_google_events(
-                        &teams_account,
-                        &store,
-                        &mut fetched_accounts,
-                        from,
-                        to,
-                    )
-                    .await
-                    {
-                        Ok((events, account_errors)) => {
-                            // Keep only refreshed tokens: a toggle made meanwhile must survive.
-                            let _ = store::merge_google_tokens(&store, &fetched_accounts);
-                            google_count = Some(events.len());
-                            combined.extend(events);
-                            for message in account_errors {
-                                failures.push(CalendarLoadFailure {
-                                    source: CalendarSource::Google,
-                                    sign_in: crate::google_calendar_sync::needs_sign_in(&message),
-                                    message,
-                                });
-                            }
-                        }
-                        Err(error) => failures.push(CalendarLoadFailure {
-                            source: CalendarSource::Google,
-                            sign_in: crate::google_calendar_sync::needs_sign_in(&error),
-                            message: error,
-                        }),
-                    }
-                }
-                let mut caldav_count = None;
-                if accounts.has_caldav() {
-                    match crate::caldav_sync::fetch_caldav_events(&mut fetched_accounts, from, to)
-                        .await
-                    {
-                        Ok((events, partial)) => {
-                            let _ = store::merge_caldav_metadata(&store, &fetched_accounts);
-                            caldav_count = Some(events.len());
-                            combined.extend(events);
-                            for message in partial {
-                                failures.push(CalendarLoadFailure {
-                                    source: CalendarSource::CalDav,
-                                    message,
-                                    sign_in: false,
-                                });
-                            }
-                        }
-                        Err(error) => failures.push(CalendarLoadFailure {
-                            source: CalendarSource::CalDav,
-                            message: error,
-                            sign_in: false,
-                        }),
-                    }
-                }
-                if accounts.has_ics() {
-                    match crate::ics_sync::fetch_ics_events(&accounts, from, to).await {
-                        Ok((events, partial)) => {
-                            combined.extend(events);
-                            for message in partial {
-                                failures.push(CalendarLoadFailure {
-                                    source: CalendarSource::Ics,
-                                    message,
-                                    sign_in: false,
-                                });
-                            }
-                        }
-                        Err(error) => failures.push(CalendarLoadFailure {
-                            source: CalendarSource::Ics,
-                            message: error,
-                            sign_in: false,
-                        }),
-                    }
-                }
-                (outlook_count, google_count, caldav_count)
-            };
-            let ((other_events, other_failure), (outlook_count, google_count, caldav_count)) =
-                tokio::join!(others, sources);
-            combined.extend(other_events);
-            failures.extend(other_failure.map(|message| CalendarLoadFailure {
-                source: CalendarSource::OutlookOther,
-                message,
-                sign_in: false,
-            }));
+            }
+            let caldav_count = take_source(
+                caldav,
+                CalendarSource::CalDav,
+                no_sign_in,
+                &mut combined,
+                &mut failures,
+            );
+            take_source(
+                ics,
+                CalendarSource::Ics,
+                no_sign_in,
+                &mut combined,
+                &mut failures,
+            );
+            take_source(
+                other_outlook,
+                CalendarSource::OutlookOther,
+                no_sign_in,
+                &mut combined,
+                &mut failures,
+            );
             crate::diagnostics::record(load_summary(
                 from,
                 to,
@@ -394,7 +405,7 @@ impl AppState {
                     Vec::new(),
                     vec![CalendarLoadFailure {
                         source: CalendarSource::Outlook,
-                        message: CALENDAR_LOAD_FAILURE.to_owned(),
+                        message: app_base::ui_locale::tr("calls.notice.calendar_load_failed"),
                         sign_in: false,
                     }],
                 )
@@ -527,6 +538,36 @@ pub(crate) fn keep_failed_sources(
     }
     events.sort_by_key(|event| (event.start, event.end));
     events
+}
+
+/// One source's fetch result: events plus partial failures, or the error that stopped it.
+type SourceFetch = Option<Result<(Vec<CalendarEvent>, Vec<String>), String>>;
+
+/// Adds one source's events and failures; returns its event count when it loaded.
+fn take_source(
+    fetched: SourceFetch,
+    source: CalendarSource,
+    needs_sign_in: fn(&str) -> bool,
+    events: &mut Vec<CalendarEvent>,
+    failures: &mut Vec<CalendarLoadFailure>,
+) -> Option<usize> {
+    let failure = |message: String| CalendarLoadFailure {
+        source,
+        sign_in: needs_sign_in(&message),
+        message,
+    };
+    match fetched? {
+        Ok((found, partial)) => {
+            let count = found.len();
+            events.extend(found);
+            failures.extend(partial.into_iter().map(failure));
+            Some(count)
+        }
+        Err(message) => {
+            failures.push(failure(message));
+            None
+        }
+    }
 }
 
 /// One diagnostics line per grid load, so an empty week can be traced to its cause.
@@ -848,7 +889,7 @@ mod tests {
 
     use super::{
         CalendarLoadFailure, cached_events, dates_range, keep_failed_sources, load_summary,
-        save_cached_events,
+        save_cached_events, take_source,
     };
     use crate::app_state::{AppState, Mode};
 
@@ -1053,6 +1094,73 @@ mod tests {
             load_summary(from, to, Some(3), None, None, 412, &failures),
             "calendar grid: 2026-11-15T23:00Z..2026-11-20T23:00Z outlook=3 google=- caldav=- in 412 ms; \
              Google failed: client_secret is missing"
+        );
+    }
+
+    #[test]
+    fn sources_add_events_and_failures_in_source_order() {
+        let mut events = Vec::new();
+        let mut failures = Vec::new();
+        let sign_in = |message: &str| message.starts_with("token");
+        let no_sign_in = |_: &str| false;
+        let outlook = take_source(
+            Some(Ok((
+                vec![event("outlook", CalendarSource::Outlook, 9)],
+                Vec::new(),
+            ))),
+            CalendarSource::Outlook,
+            no_sign_in,
+            &mut events,
+            &mut failures,
+        );
+        let google = take_source(
+            Some(Ok((
+                vec![event("google", CalendarSource::Google, 10)],
+                vec!["token expired".into()],
+            ))),
+            CalendarSource::Google,
+            sign_in,
+            &mut events,
+            &mut failures,
+        );
+        let caldav = take_source(
+            Some(Err("server down".into())),
+            CalendarSource::CalDav,
+            no_sign_in,
+            &mut events,
+            &mut failures,
+        );
+        let ics = take_source(
+            None,
+            CalendarSource::Ics,
+            no_sign_in,
+            &mut events,
+            &mut failures,
+        );
+
+        assert_eq!(
+            (outlook, google, caldav, ics),
+            (Some(1), Some(1), None, None)
+        );
+        let ids: Vec<&str> = events
+            .iter()
+            .map(|event| event.object_id.as_str())
+            .collect();
+        assert_eq!(ids, ["outlook", "google"]);
+        assert_eq!(
+            failures,
+            [
+                CalendarLoadFailure {
+                    source: CalendarSource::Google,
+                    message: "token expired".into(),
+                    sign_in: true,
+                },
+                CalendarLoadFailure {
+                    source: CalendarSource::CalDav,
+                    message: "server down".into(),
+                    sign_in: false,
+                },
+            ]
         );
     }
 }

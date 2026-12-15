@@ -119,7 +119,7 @@ pub struct DeliveryActions {
 
 pub struct RowSelect {
     pub checked: bool,
-    pub blocked: Option<&'static str>,
+    pub blocked: Option<String>,
     pub toggle: std::rc::Rc<dyn Fn(&mut App)>,
 }
 
@@ -288,7 +288,7 @@ pub(super) fn day_separator(label: &str) -> Div {
 
 pub(super) fn new_marker() -> Div {
     separator_pill(
-        "New",
+        &tr("message_row.new"),
         theme::mention_background(false),
         theme::accent_text(),
     )
@@ -620,7 +620,7 @@ pub(super) fn forwarded_header() -> Div {
         .text_size(px(FORWARDED_SIZE))
         .text_color(theme::text_muted())
         .child(icon(IconName::Forward, FORWARDED_SIZE, theme::text_muted()))
-        .child("Forwarded")
+        .child(tr("message_row.forwarded"))
 }
 
 /// Every time and tick ends `META_RIGHT_INSET` from the bubble edge, inside a padded bubble or under a big emoji.
@@ -659,7 +659,7 @@ fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
         .line_height(px(14.))
         .italic()
         .text_color(tint)
-        .when(row.edited, |meta| meta.child("Edited"))
+        .when(row.edited, |meta| meta.child(tr("message_row.edited")))
         .when(saved, |meta| {
             meta.child(icon(
                 IconName::Bookmark,
@@ -805,12 +805,7 @@ pub(super) fn has_text(row: &MessageRow) -> bool {
             && row.adaptive_cards.is_empty())
 }
 
-fn delivery_link(
-    index: usize,
-    name: &str,
-    label: &'static str,
-    action: RowAction,
-) -> Stateful<Div> {
+fn delivery_link(index: usize, name: &str, label: String, action: RowAction) -> Stateful<Div> {
     div()
         .id(ElementId::Name(format!("{name}-{index}").into()))
         .cursor_pointer()
@@ -832,7 +827,7 @@ pub(super) fn delivery_note(
         delete,
         send_now,
     } = delivery;
-    let note = |text: &'static str| {
+    let note = |text: String| {
         h_flex()
             .gap(px(4.))
             .text_size(px(11.))
@@ -844,20 +839,25 @@ pub(super) fn delivery_note(
             None
         }
         Delivery::Failed(_) => Some(
-            note("Failed to send.")
-                .child(delivery_link(index, "retry", "Retry", retry))
-                .child(delivery_link(index, "delete", "Delete", delete))
+            note(tr("message_row.send_failed"))
+                .child(delivery_link(index, "retry", tr("common.retry"), retry))
+                .child(delivery_link(index, "delete", tr("common.delete"), delete))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::DeliveryFailed) => Some(
-            note("Couldn't send at the scheduled time.")
-                .child(delivery_link(index, "send-now", "Send now", send_now))
-                .child(delivery_link(index, "delete", "Delete", delete))
+            note(tr("message_row.scheduled_failed"))
+                .child(delivery_link(
+                    index,
+                    "send-now",
+                    tr("message_row.send_now"),
+                    send_now,
+                ))
+                .child(delivery_link(index, "delete", tr("common.delete"), delete))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::ChangeFailed) => Some(
-            note("Couldn't change the scheduled message.")
-                .child(delivery_link(index, "retry", "Retry", retry))
+            note(tr("message_row.scheduled_change_failed"))
+                .child(delivery_link(index, "retry", tr("common.retry"), retry))
                 .into_any_element(),
         ),
     }
@@ -1106,7 +1106,7 @@ fn selectable_body(select: RowSelect, index: usize, body: impl IntoElement) -> S
         .child(div().flex_1().min_w_0().child(body))
         .map(|row| match blocked {
             Some(reason) => row.tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(reason).build(window, cx)
+                gpui_kit::component::tooltip::Tooltip::new(reason.clone()).build(window, cx)
             }),
             None => row.cursor_pointer().on_click(move |_, _, cx| {
                 cx.stop_propagation();

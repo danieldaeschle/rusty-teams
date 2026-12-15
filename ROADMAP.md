@@ -33,7 +33,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Sign in on Windows through embedded WebView2, single sign-on | Done |  |
 | Start from the local cache, no spinner | Done |  |
 | Updates | Done | Windows downloads quietly and restarts when idle and not in a call. Linux under `~/.local` asks first. Other installs open the release page. Flatpak does not check |
-| Tray icon, close to tray | Done | Linux: StatusNotifierItem (KDE, GNOME with AppIndicator). macOS: menu-bar via `tray-icon`, same close-to-tray path as Linux. Windows: `tray-icon` |
+| Tray icon, close to tray | Done | Linux: StatusNotifierItem (KDE, GNOME with AppIndicator, other hosts such as a Quickshell bar on Hyprland), Flatpak included. macOS: menu-bar via `tray-icon`, same close-to-tray path as Linux. Windows: `tray-icon` |
 | Linux install and menu entry | Done | Offers to install itself to `~/.local/share/rusty-teams` with a `.desktop` entry (Settings > General to install, replace, remove or ask again); the Teams icon is downloaded from Microsoft, not shipped. That copy updates itself after asking. Other Linux installs open the release page. Flatpak does not check |
 | Sign in on Linux without starting Chrome by hand | Done | The app starts the browser picked in Settings > General (Automatic: the default browser when it is supported, else the first installed of Chrome, Chromium, Edge, Brave, Helium, Vivaldi) headless with its own profile, shows the window for the login and hides it again afterwards; a watchdog restarts a dead or hung browser |
 | Single sign-on through the device on Linux | Partial | With Microsoft's Intune broker or Himmelblau on the session bus, the sign-in of the account the broker holds carries its device cookie, so conditional access that requires a registered or compliant device lets it through (ADR 0028). Chromium browsers only, Flatpak included; not with Firefox |
@@ -168,7 +168,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Notification settings | Done |  |
 | Light theme, follow system theme | Done | Follow OS, Light, Dark, High contrast |
 | UI scale | Done | Ctrl+= / Ctrl+- / Ctrl+0, 50-400 %, also in the status menu |
-| UI language | Done | English and German, follows the OS by default |
+| UI language | Done | English, German, French, Spanish, Italian, Dutch, Polish and Brazilian Portuguese; follows the OS by default. A key missing from a language shows in English |
 
 ## Calls and meetings
 

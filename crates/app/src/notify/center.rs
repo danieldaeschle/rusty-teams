@@ -44,11 +44,12 @@ use crate::active_locale::ActiveLocale;
 use crate::activity::ActivityCenter;
 use crate::agent_api::{self, pending::PendingProposal};
 use crate::agents::{AgentRun, AgentRunsEvent, RunState};
-use crate::app_state::{AppEvent, AppState, selection_for};
+use crate::app_state::{AppEvent, AppState, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
 use crate::data::{self, Directory, PresenceKind};
+use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
 use crate::own_status;
 use crate::runtime;
@@ -354,7 +355,7 @@ impl NotificationCenter {
         {
             self.app.update(cx, |state, cx| {
                 state.raise_notice(
-                    format!("Auto-start could not be changed: {error}"),
+                    tr_with("notify.auto_start_failed", &[("error", &error.to_string())]),
                     None,
                     cx,
                 )
@@ -487,7 +488,7 @@ impl NotificationCenter {
             AppEvent::ChatSettings => self.on_account_notifications(cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
             AppEvent::FollowedStatus { user_id, text } => {
-                self.present_status_change(user_id, text, cx)
+                self.present_status_change(user_id, &text, cx)
             }
             _ => {}
         }
@@ -561,7 +562,7 @@ impl NotificationCenter {
             .chat_desktop_notifications(&incoming.conversation_id);
         let bubble_text = match &incoming.preview {
             Preview::Text(text) => text.replace('\n', " "),
-            Preview::Image => "Sent a picture".to_owned(),
+            Preview::Image => tr("notify.sent_picture"),
         };
         self.app.update(cx, |state, cx| {
             state.note_call_chat_message(
@@ -682,9 +683,13 @@ impl NotificationCenter {
             return;
         }
         let failed = matches!(run.state, RunState::Failed { .. });
-        let verb = if failed { "failed" } else { "finished" };
+        let title_key = if failed {
+            "notify.agent_failed"
+        } else {
+            "notify.agent_finished"
+        };
         let body = if failed {
-            run.current_step.clone()
+            run.shown_step()
         } else {
             first_lines(&run.final_text, AGENT_BODY_LINES)
         };
@@ -700,12 +705,16 @@ impl NotificationCenter {
                 run.agent_name,
                 run.elapsed_text()
             ),
-            title: format!(
-                "{} {verb}: {} for {}",
-                run.agent_name, run.action_label, run.sender_name
+            title: tr_with(
+                title_key,
+                &[
+                    ("agent", run.agent_name.as_str()),
+                    ("action", run.action_label.as_str()),
+                    ("sender", run.sender_name.as_str()),
+                ],
             ),
             body: if body.is_empty() {
-                "Done".to_owned()
+                tr("notify.agent_done")
             } else {
                 body
             },
@@ -1986,13 +1995,19 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         self.raise_main_window(cx);
-        let selection = selection_for(&self.app.read(cx).sidebar, conversation_id);
+        let state = self.app.read(cx);
+        let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
+        drop(state);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
-                if message_id.is_empty() {
-                    state.select(selection, cx)
+                if !message_id.is_empty() {
+                    state.jump_to_message(selection, message_id, cx);
+                } else if state.selection.as_ref() == Some(&selection) {
+                    // Conversation already open — still emit so the view scrolls/refreshes.
+                    cx.emit(crate::app_state::AppEvent::Selection);
+                    cx.notify();
                 } else {
-                    state.jump_to_message(selection, message_id, cx)
+                    state.select(selection, cx);
                 }
             });
         }

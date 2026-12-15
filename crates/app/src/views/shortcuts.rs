@@ -262,6 +262,17 @@ impl Shortcut {
     }
 }
 
+/// Display text for a shortcut label. The English label stays the lookup identifier.
+pub fn label_text(label: &str) -> String {
+    let slug = label
+        .to_lowercase()
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("_");
+    tr(&format!("shortcuts.label.{slug}"))
+}
+
 pub fn keys_for_label(label: &str) -> Option<String> {
     SHORTCUTS
         .iter()

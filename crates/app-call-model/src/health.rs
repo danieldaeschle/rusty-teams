@@ -63,9 +63,9 @@ impl HealthState {
 
 pub fn level_text(level: NetworkLevel) -> &'static str {
     match level {
-        NetworkLevel::Good => "Good",
-        NetworkLevel::Poor => "Poor",
-        NetworkLevel::Bad => "Bad",
+        NetworkLevel::Good => crate::i18n::tr_static("calls.model.level_good"),
+        NetworkLevel::Poor => crate::i18n::tr_static("calls.model.level_poor"),
+        NetworkLevel::Bad => crate::i18n::tr_static("calls.model.level_bad"),
     }
 }
 
@@ -83,30 +83,47 @@ fn rate_text(kilobits_per_second: f64) -> String {
 pub fn network_rows(sample: &HealthSample) -> Vec<(&'static str, String)> {
     vec![
         (
-            "Packet loss",
+            crate::i18n::tr_static("calls.model.net_loss"),
             format!(
                 "{}%",
                 app_base::format::decimal_label(sample.loss_percent, 1)
             ),
         ),
-        ("Round trip", format!("{:.0} ms", sample.round_trip_ms)),
-        ("Jitter", format!("{:.0} ms", sample.jitter_ms)),
-        ("Sent", rate_text(sample.sent_kbps)),
-        ("Received", rate_text(sample.received_kbps)),
+        (
+            crate::i18n::tr_static("calls.model.net_round_trip"),
+            format!("{:.0} ms", sample.round_trip_ms),
+        ),
+        (
+            crate::i18n::tr_static("calls.model.net_jitter"),
+            format!("{:.0} ms", sample.jitter_ms),
+        ),
+        (
+            crate::i18n::tr_static("calls.model.net_sent"),
+            rate_text(sample.sent_kbps),
+        ),
+        (
+            crate::i18n::tr_static("calls.model.net_received"),
+            rate_text(sample.received_kbps),
+        ),
     ]
 }
 
 pub fn transport_text(health: &CallHealth) -> String {
     match health.transport.srtp_cipher.as_str() {
-        "" => "Transport: DTLS-SRTP".to_owned(),
-        cipher => format!("Transport: DTLS-SRTP ({cipher})"),
+        "" => app_base::ui_locale::tr("calls.model.transport"),
+        cipher => {
+            app_base::ui_locale::tr_with("calls.model.transport_cipher", &[("cipher", cipher)])
+        }
     }
 }
 
 pub fn media_text(health: &CallHealth, peer_name: &str) -> Option<String> {
     match health.path {
-        MediaPath::Direct => Some(format!("Media: direct to {peer_name}")),
-        MediaPath::Mixer => Some("Media: via Microsoft media server".to_owned()),
+        MediaPath::Direct => Some(app_base::ui_locale::tr_with(
+            "calls.model.media_direct",
+            &[("name", peer_name)],
+        )),
+        MediaPath::Mixer => Some(app_base::ui_locale::tr("calls.model.media_mixer")),
         MediaPath::Pending => None,
     }
 }

@@ -23,6 +23,8 @@ pub struct MockState {
     pub opened: usize,
     pub hung: bool,
     pub ignore_close: bool,
+    /// Earlier pages per tab id, before its current URL.
+    pub history: std::collections::HashMap<String, Vec<String>>,
 }
 
 fn numbered(urls: &[&str]) -> Vec<(String, String)> {
@@ -135,6 +137,13 @@ impl MockChrome {
         self.state.lock().unwrap().tabs = numbered(urls);
     }
 
+    pub fn set_history(&self, id: &str, earlier: &[&str]) {
+        self.state.lock().unwrap().history.insert(
+            id.to_owned(),
+            earlier.iter().map(|url| (*url).to_owned()).collect(),
+        );
+    }
+
     pub fn set_attached(&self, ids: &[&str]) {
         self.state.lock().unwrap().attached = ids.iter().map(|id| (*id).to_owned()).collect();
     }
@@ -187,6 +196,35 @@ async fn handle_connection(
                     std::future::pending::<()>().await;
                 }
                 serde_json::json!({"result": {"type": "number", "value": 2}})
+            }
+            ("Page.getNavigationHistory", Some(id)) => {
+                let urls = {
+                    let state = state.lock().unwrap();
+                    state
+                        .tabs
+                        .iter()
+                        .find(|(tab_id, _)| tab_id == id)
+                        .map(|(_, current)| {
+                            let mut urls = state.history.get(id).cloned().unwrap_or_default();
+                            urls.push(current.clone());
+                            urls
+                        })
+                };
+                let Some(urls) = urls else {
+                    let reply =
+                        serde_json::json!({"id": request["id"], "error": {"message": "No target"}});
+                    let _ = futures_util::SinkExt::send(
+                        &mut socket,
+                        tokio_tungstenite::tungstenite::Message::text(reply.to_string()),
+                    )
+                    .await;
+                    return;
+                };
+                let entries: Vec<_> = urls
+                    .iter()
+                    .map(|url| serde_json::json!({"url": url}))
+                    .collect();
+                serde_json::json!({"currentIndex": entries.len() - 1, "entries": entries})
             }
             ("Target.getTargets", None) => {
                 let state = state.lock().unwrap();

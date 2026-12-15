@@ -1,4 +1,4 @@
-use calling::{CallCommand, CallHandle, CallSpec, CallUpdate, Callee};
+use calling::{CallCommand, CallHandle, CallSpec, CallUpdate, Callee, VideoKey};
 use gpui_kit::*;
 
 use super::demo::{DemoCall, start_demo_call};
@@ -38,7 +38,11 @@ impl AppState {
             })
         };
         let Some(handle) = handle else {
-            self.raise_notice("Not connected to Teams yet".to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_connected"),
+                None,
+                cx,
+            );
             return;
         };
         self.begin_consult(target, handle, cx);
@@ -117,7 +121,7 @@ impl AppState {
         };
         match update {
             CallUpdate::Notice(text) => {
-                self.raise_notice(app_base::ui_locale::localize_notice(&text), None, cx);
+                self.raise_notice(super::actions::localize_call_notice(&text), None, cx);
                 return;
             }
             CallUpdate::TransferResult { succeeded } => {
@@ -130,7 +134,18 @@ impl AppState {
             | CallUpdate::Stats { .. }
             | CallUpdate::Sample(_)
             | CallUpdate::Health(_) => return,
-            other => held.model.apply(other),
+            CallUpdate::VideoStopped(key) => {
+                held.pictures.forget(&key, cx);
+                return;
+            }
+            other => {
+                let sharer_before = held.model.screen_sharer.clone();
+                held.model.apply(other);
+                if held.model.screen_sharer != sharer_before {
+                    held.pictures.forget(&VideoKey::Screen, cx);
+                }
+                super::actions::drop_stopped_media(held, cx);
+            }
         }
         if held.model.ended_reason().is_none() {
             return;
@@ -151,7 +166,14 @@ impl AppState {
             }
         });
         if let Some(consult) = consult {
-            self.raise_notice(format!("{} hung up", consult.held_name), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr_with(
+                    "calls.notice.consult_hung_up",
+                    &[("name", consult.held_name.as_str())],
+                ),
+                None,
+                cx,
+            );
         }
         self.refresh_call_history_after_call(cx);
         cx.emit(AppEvent::Call);
@@ -409,6 +431,123 @@ mod tests {
             consult_control.try_recv_command(),
             Some(CallCommand::Hangup)
         );
+    }
+
+    #[gpui_kit::test]
+    fn video_that_came_while_held_shows_once_the_call_is_back(cx: &mut TestAppContext) {
+        let (app, _held_control, _consult_control) = consulting(cx);
+        // A hub whose `VideoReady` notices the test can read.
+        let (mut held_media, _) = calling::call_channel();
+        let hub = held_media.video.clone();
+        let key = calling::VideoKey::Person("8:orgid:chris".into());
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.held_call.as_mut().unwrap().video = hub.clone();
+                hub.publish(key.clone(), calling::VideoPicture::solid(4, 4, 10, 20, 30));
+                assert_eq!(held_media.updates.try_recv(), Ok(CallUpdate::VideoReady));
+                state.apply_call_update(HELD_ID, CallUpdate::VideoReady, cx);
+                state.apply_call_update(CONSULT_ID, ended(), cx);
+                let call = state.call.as_ref().expect("held call is back");
+                assert_eq!(call.id, HELD_ID);
+                assert!(call.pictures.live(&key, Instant::now()).is_some());
+            })
+        });
+        // The next frame of the call that is back announces itself again.
+        hub.publish(key, calling::VideoPicture::solid(4, 4, 40, 50, 60));
+        assert_eq!(held_media.updates.try_recv(), Ok(CallUpdate::VideoReady));
+    }
+
+    #[gpui_kit::test]
+    fn a_share_that_stopped_while_held_is_gone_once_the_call_is_back(cx: &mut TestAppContext) {
+        let (app, _held_control, _consult_control) = consulting(cx);
+        let key = calling::VideoKey::Screen;
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let held = state.held_call.as_mut().unwrap();
+                held.model
+                    .apply(CallUpdate::ScreenShare(Some("8:orgid:chris".into())));
+                held.video
+                    .publish(key.clone(), calling::VideoPicture::solid(4, 4, 10, 20, 30));
+                held.pictures.apply(&held.video, cx);
+                held.stage_fullscreen = true;
+                held.share_stage.popped = true;
+                state.apply_call_update(HELD_ID, CallUpdate::ScreenShare(None), cx);
+                state.apply_call_update(CONSULT_ID, ended(), cx);
+                let call = state.call.as_ref().expect("held call is back");
+                assert_eq!(call.id, HELD_ID);
+                assert!(call.pictures.live(&key, Instant::now()).is_none());
+                assert!(!call.stage_fullscreen);
+                assert!(!call.share_stage.popped);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_new_sharer_while_held_does_not_show_the_old_share(cx: &mut TestAppContext) {
+        let (app, _held_control, _consult_control) = consulting(cx);
+        let key = calling::VideoKey::Screen;
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let held = state.held_call.as_mut().unwrap();
+                held.model
+                    .apply(CallUpdate::ScreenShare(Some("8:orgid:chris".into())));
+                held.video
+                    .publish(key.clone(), calling::VideoPicture::solid(4, 4, 10, 20, 30));
+                held.pictures.apply(&held.video, cx);
+                let new_sharer = CallUpdate::ScreenShare(Some("8:orgid:dana".into()));
+                state.apply_call_update(HELD_ID, new_sharer, cx);
+                state.apply_call_update(CONSULT_ID, ended(), cx);
+                let call = state.call.as_ref().expect("held call is back");
+                assert_eq!(call.model.screen_sharer.as_deref(), Some("8:orgid:dana"));
+                assert!(call.pictures.live(&key, Instant::now()).is_none());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_share_stopped_and_started_again_while_held_comes_back_unzoomed(cx: &mut TestAppContext) {
+        let (app, _held_control, _consult_control) = consulting(cx);
+        let chris = || CallUpdate::ScreenShare(Some("8:orgid:chris".into()));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let held = state.held_call.as_mut().unwrap();
+                held.model.apply(chris());
+                held.stage_fullscreen = true;
+                held.share_stage.popped = true;
+                held.share_stage
+                    .view
+                    .zoom_around(2., (0., 0.), (100., 100.));
+                assert!(held.share_stage.view.is_zoomed());
+                state.apply_call_update(HELD_ID, CallUpdate::ScreenShare(None), cx);
+                state.apply_call_update(HELD_ID, chris(), cx);
+                state.apply_call_update(CONSULT_ID, ended(), cx);
+                let call = state.call.as_ref().expect("held call is back");
+                assert_eq!(call.model.screen_sharer.as_deref(), Some("8:orgid:chris"));
+                assert!(!call.stage_fullscreen);
+                assert!(!call.share_stage.popped);
+                assert!(!call.share_stage.view.is_zoomed());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_video_that_stopped_while_held_is_gone_once_the_call_is_back(cx: &mut TestAppContext) {
+        let (app, _held_control, _consult_control) = consulting(cx);
+        let key = calling::VideoKey::Person("8:orgid:chris".into());
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let held = state.held_call.as_mut().unwrap();
+                held.video
+                    .publish(key.clone(), calling::VideoPicture::solid(4, 4, 10, 20, 30));
+                held.pictures.apply(&held.video, cx);
+                state.apply_call_update(HELD_ID, CallUpdate::VideoStopped(key.clone()), cx);
+                let held = state.held_call.as_ref().unwrap();
+                assert!(held.pictures.live(&key, Instant::now()).is_none());
+                state.apply_call_update(CONSULT_ID, ended(), cx);
+                let call = state.call.as_ref().expect("held call is back");
+                assert!(call.pictures.live(&key, Instant::now()).is_none());
+            })
+        });
     }
 
     #[gpui_kit::test]

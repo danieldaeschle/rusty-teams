@@ -1,3 +1,5 @@
+pub mod errors;
+
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -32,8 +34,14 @@ pub struct Notice {
     pub action: Option<NoticeAction>,
 }
 
-pub fn short_error(error: &dyn std::fmt::Display) -> String {
-    error.to_string().chars().take(MAX_REASON_CHARS).collect()
+/// The error text for a toast or a status line: typed errors of the crates without i18n are
+/// described in the UI language, anything else uses its `Display` text.
+pub fn short_error<E: std::fmt::Display + 'static>(error: &E) -> String {
+    errors::describe_known(error)
+        .unwrap_or_else(|| error.to_string())
+        .chars()
+        .take(MAX_REASON_CHARS)
+        .collect()
 }
 
 pub fn truncated(text: &str, limit: usize) -> String {

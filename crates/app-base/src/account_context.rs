@@ -105,12 +105,30 @@ impl TeamsContext {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AccountContext {
     pub context: TeamsContext,
-    /// Opaque home-account key from MSAL when known; empty until first successful sign-in.
+    /// The email typed at the cold-start prompt. Empty when the context was adopted without one,
+    /// and again once a work sign-in in the app's own browser (Linux, macOS) has finished.
     #[serde(default)]
     pub account_key: String,
 }
 
 impl AccountContext {
+    /// The email typed at the cold-start prompt. `None` for a key that is no email.
+    pub fn typed_email(&self) -> Option<&str> {
+        let key = self.account_key.trim();
+        key.contains('@').then_some(key)
+    }
+
+    /// Empties a typed email in the file at `path` and keeps the rest of the context. Once a
+    /// sign-in has finished that email names nobody: the sign-in may have ended in another account.
+    pub fn forget_typed_email(path: &Path) -> std::io::Result<()> {
+        let mut account_context = AccountContext::load(path);
+        if account_context.typed_email().is_none() {
+            return Ok(());
+        }
+        account_context.account_key.clear();
+        account_context.save(path)
+    }
+
     pub fn path(account: &Account) -> Option<PathBuf> {
         account.data_local_dir().map(|root| root.join(CONTEXT_FILE))
     }
@@ -144,23 +162,6 @@ impl AccountContext {
     pub fn database_file_name(&self) -> String {
         self.context.database_file().to_owned()
     }
-}
-
-/// Persist context after login claims are known (consumer tenant → Personal).
-pub fn adopt_from_tenant_id(
-    account: &Account,
-    tenant_id: &str,
-    account_key: impl Into<String>,
-) -> Option<AccountContext> {
-    let context = TeamsContext::from_tenant_id(tenant_id)?;
-    let adopted = AccountContext {
-        context,
-        account_key: account_key.into(),
-    };
-    if let Some(path) = AccountContext::path(account) {
-        let _ = adopted.save(&path);
-    }
-    Some(adopted)
 }
 
 /// Force the next cold start onto the personal path (consumer token refused on work).
@@ -417,6 +418,43 @@ mod tests {
             None
         );
         assert!(!context_path.exists());
+    }
+
+    #[test]
+    fn only_a_typed_email_is_read_back_from_the_account_key() {
+        let keyed = |account_key: &str| AccountContext {
+            context: TeamsContext::Work,
+            account_key: account_key.to_owned(),
+        };
+        assert_eq!(
+            keyed(" ada@contoso.example ").typed_email(),
+            Some("ada@contoso.example")
+        );
+        assert_eq!(keyed("").typed_email(), None);
+        assert_eq!(keyed("abc").typed_email(), None);
+    }
+
+    #[test]
+    fn a_finished_sign_in_forgets_the_typed_email_and_keeps_the_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join(CONTEXT_FILE);
+
+        AccountContext::forget_typed_email(&context_path).unwrap();
+        assert!(!context_path.exists());
+
+        let typed = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "ada@contoso.example".to_owned(),
+        };
+        typed.save(&context_path).unwrap();
+        AccountContext::forget_typed_email(&context_path).unwrap();
+        assert_eq!(
+            AccountContext::load(&context_path),
+            AccountContext {
+                context: TeamsContext::Personal,
+                account_key: String::new(),
+            }
+        );
     }
 
     #[test]

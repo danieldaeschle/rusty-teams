@@ -108,7 +108,13 @@ impl AppState {
     fn restart_on(&mut self, next: Orgs, added: Option<(&str, &str)>, cx: &mut Context<Self>) {
         if !self.save_orgs(&next) {
             if !self.mode.demo {
-                self.raise_restart_failure(&format!("{} not saved", app_base::orgs::ORGS_FILE), cx);
+                self.raise_restart_failure(
+                    &app_base::ui_locale::tr_with(
+                        "state.org.not_saved",
+                        &[("file", app_base::orgs::ORGS_FILE)],
+                    ),
+                    cx,
+                );
             }
             return;
         }

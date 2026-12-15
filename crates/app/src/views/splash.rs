@@ -40,6 +40,8 @@ pub struct StartupFacts<'a> {
     pub synced: bool,
     pub demo: bool,
     pub opening: Option<String>,
+    /// The host the sign-in window shows, while it is open.
+    pub sign_in_host: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +120,10 @@ fn browser_phase(facts: &StartupFacts) -> Option<Phase> {
         BrowserSignInState::AwaitingSignIn => Some(Phase::Loading {
             status: tr("auth.splash.awaiting_browser"),
             running: false,
-            hint: late_browser_hint,
+            hint: facts
+                .sign_in_host
+                .map(crate::connection_banner::sign_in_page_text)
+                .or(late_browser_hint),
         }),
         BrowserSignInState::Finishing => Some(Phase::Loading {
             status: tr("auth.splash.finishing"),
@@ -338,6 +343,7 @@ mod tests {
             synced: false,
             demo: false,
             opening: None,
+            sign_in_host: None,
         }
     }
 
@@ -451,6 +457,18 @@ mod tests {
         };
         assert!(!running);
         assert_translated(&status);
+    }
+
+    #[test]
+    fn browser_awaiting_sign_in_names_the_host_of_the_sign_in_page() {
+        let connecting = ConnectionState::Connecting;
+        let awaiting = BrowserSignInState::AwaitingSignIn;
+        let mut facts = facts_with(2_000, &connecting, &awaiting);
+        facts.sign_in_host = Some("idp.example.org");
+        let Phase::Loading { hint, .. } = phase(&facts) else {
+            panic!("still loading")
+        };
+        assert!(hint.is_some_and(|hint| hint.contains("idp.example.org")));
     }
 
     #[test]

@@ -584,6 +584,33 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn emoji_suggestions_follow_a_language_change_without_retyping(cx: &mut TestAppContext) {
+        use app_base::ui_locale::LocalePreference;
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let set_language = |language, cx: &mut gpui_kit::App| {
+            let store = composer.read(cx).app.read(cx).store.clone();
+            crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+        };
+        typist.act(|_, cx| set_language("de", cx));
+        typist.type_text(":daumen");
+        assert!(
+            typist
+                .cx
+                .update(|cx| composer.read(cx).emoji_popup.is_some())
+        );
+        typist.act(|_, cx| set_language("en", cx));
+        assert!(
+            typist
+                .cx
+                .update(|cx| composer.read(cx).emoji_popup.is_none())
+        );
+        assert_eq!(typist.value(), ":daumen");
+    }
+
+    #[gpui_kit::test]
     fn an_inserted_emoji_lands_at_the_cursor(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("ab");

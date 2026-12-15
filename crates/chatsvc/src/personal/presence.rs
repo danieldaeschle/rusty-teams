@@ -1,8 +1,8 @@
 //! Consumer presence read for personal Teams Free.
 //!
-//! Proven live on 2026-12-05: `POST teams.live.com/ups/global/v1/presence/getpresence/` with
-//! `X-Skypetoken` (attached by [`PersonalCookieTransport`]) and
-//! `x-ms-client-consumer-type: teams4life` answers 200 with the same
+//! Proven live: `POST https://presence.teams.live.com/v1/presence/getpresence/`
+//! (`regionGtms.unifiedPresence`) with `X-Skypetoken` (attached by [`PersonalCookieTransport`])
+//! and `x-ms-client-consumer-type: teams4life` answers 200 with the same
 //! `[{mri, presence: {availability, activity, …}}]` shape the work client parses.
 //! The enterprise host `presence.teams.microsoft.com` answers 401 for the consumer token, so
 //! personal presence must stay on this host.
@@ -16,8 +16,7 @@ use crate::error::Result as ChatResult;
 use crate::messages::{MessageTransport, ensure_success};
 use crate::presence::{MAX_PRESENCE_IDS, UserPresence};
 
-pub const PERSONAL_PRESENCE_URL: &str =
-    "https://teams.live.com/ups/global/v1/presence/getpresence/";
+pub const PERSONAL_PRESENCE_URL: &str = "https://presence.teams.live.com/v1/presence/getpresence/";
 /// The consumer web client sends this; the service answers 400 with
 /// «Consumer client type header must not be empty» when it is missing.
 pub const CONSUMER_CLIENT_TYPE_HEADER: &str = "x-ms-client-consumer-type";
@@ -76,6 +75,7 @@ pub fn parse_presences(body: &Value) -> Vec<UserPresence> {
                 user_id: mri
                     .strip_prefix(ORGID_PREFIX)
                     .or_else(|| mri.strip_prefix(LIVE_PREFIX))
+                    .or_else(|| mri.strip_prefix("8:"))
                     .unwrap_or(mri)
                     .to_owned(),
                 availability: presence.get("availability")?.as_str()?.to_owned(),

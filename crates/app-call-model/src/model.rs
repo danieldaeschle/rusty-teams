@@ -28,7 +28,6 @@ use super::stage_layout::{
 use super::transcript::{Transcript, TranscriptEntry};
 use super::view_settings::{CallLayout, ViewSettings};
 
-pub const TEST_CALL_TITLE: &str = "Test call";
 pub const ECHO_NAME: &str = "Teams echo";
 pub const ECHO_MRI: &str = calling::signaling::ECHO_BOT_MRI;
 const ORGID_PREFIX: &str = "8:orgid:";
@@ -108,10 +107,17 @@ impl ConsultCall {
 
     pub fn banner_text(&self) -> String {
         match self.transfer {
-            ConsultTransfer::Idle => format!("{} is on hold", self.held_name),
-            ConsultTransfer::Pending | ConsultTransfer::Done => {
-                format!("Transferring {} to {}...", self.held_name, self.target.1)
-            }
+            ConsultTransfer::Idle => app_base::ui_locale::tr_with(
+                "calls.model.consult_on_hold",
+                &[("name", self.held_name.as_str())],
+            ),
+            ConsultTransfer::Pending | ConsultTransfer::Done => app_base::ui_locale::tr_with(
+                "calls.model.consult_transferring",
+                &[
+                    ("name", self.held_name.as_str()),
+                    ("target", self.target.1.as_str()),
+                ],
+            ),
         }
     }
 }
@@ -420,7 +426,7 @@ impl CallModel {
     pub fn test() -> Self {
         Self::base(
             CallKind::Test,
-            TEST_CALL_TITLE,
+            &app_base::ui_locale::tr("calls.model.test_call"),
             ECHO_NAME,
             vec![Tile::invited(ECHO_MRI, ECHO_NAME)],
         )
@@ -586,7 +592,7 @@ impl CallModel {
             return;
         }
         let speaker = if entry.display_name.is_empty() {
-            "Someone".to_owned()
+            app_base::ui_locale::tr("calls.model.someone")
         } else {
             entry.display_name
         };
@@ -1117,8 +1123,14 @@ impl CallModel {
             .find(|tile| &tile.mri == sharer)
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
-            .unwrap_or("Someone");
-        Some(format!("{name} is sharing"))
+            .map_or_else(
+                || app_base::ui_locale::tr("calls.model.someone"),
+                str::to_owned,
+            );
+        Some(app_base::ui_locale::tr_with(
+            "calls.model.is_sharing",
+            &[("name", name.as_str())],
+        ))
     }
 
     pub fn whiteboard_label(&self) -> Option<String> {
@@ -1129,8 +1141,14 @@ impl CallModel {
             .and_then(|presenter| self.tiles.iter().find(|tile| tile.mri == presenter))
             .map(|tile| tile.name.as_str())
             .filter(|name| !name.is_empty())
-            .unwrap_or("Someone");
-        Some(format!("{name} is sharing a whiteboard"))
+            .map_or_else(
+                || app_base::ui_locale::tr("calls.model.someone"),
+                str::to_owned,
+            );
+        Some(app_base::ui_locale::tr_with(
+            "calls.model.is_sharing_whiteboard",
+            &[("name", name.as_str())],
+        ))
     }
 
     pub fn whiteboard_url(&self) -> Option<&str> {
@@ -1166,12 +1184,13 @@ impl CallModel {
     }
 
     pub fn tile_caption(&self, tile: &Tile) -> Option<&'static str> {
+        use crate::i18n::tr_static;
         match tile.state {
             TileState::Invited => Some(match self.progress {
-                Some(Progress::Ringing) => "Ringing",
-                _ => "Calling...",
+                Some(Progress::Ringing) => tr_static("calls.model.ringing"),
+                _ => tr_static("calls.model.calling"),
             }),
-            TileState::Left => Some("Left"),
+            TileState::Left => Some(tr_static("calls.model.left")),
             TileState::Present | TileState::InLobby => None,
         }
     }
@@ -1183,10 +1202,10 @@ impl CallModel {
 
     pub fn connecting_text(&self) -> &'static str {
         match (self.kind, self.progress) {
-            (CallKind::Meeting, _) => "Joining...",
-            (_, _) if self.incoming => "Connecting...",
-            (_, Some(Progress::Ringing)) => "Ringing",
-            _ => "Calling...",
+            (CallKind::Meeting, _) => crate::i18n::tr_static("calls.model.joining"),
+            (_, _) if self.incoming => crate::i18n::tr_static("calls.model.connecting"),
+            (_, Some(Progress::Ringing)) => crate::i18n::tr_static("calls.model.ringing"),
+            _ => crate::i18n::tr_static("calls.model.calling"),
         }
     }
 
@@ -1300,18 +1319,28 @@ pub fn format_elapsed(elapsed: Duration) -> String {
 }
 
 pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &str) -> String {
+    use app_base::ui_locale::{tr, tr_with};
     let ended = || match elapsed {
-        Some(elapsed) => format!("Call ended {}", format_elapsed(elapsed)),
-        None => "Call ended".to_owned(),
+        Some(elapsed) => tr_with(
+            "calls.model.call_ended_after",
+            &[("elapsed", format_elapsed(elapsed).as_str())],
+        ),
+        None => tr("calls.model.call_ended"),
     };
     match reason {
-        EndReason::Cancelled => "Call cancelled".to_owned(),
-        EndReason::Dropped => "Call dropped".to_owned(),
-        EndReason::Failed(message) => format!("Call failed: {message}"),
+        EndReason::Cancelled => tr("calls.model.call_cancelled"),
+        EndReason::Dropped => tr("calls.model.end_dropped"),
+        EndReason::Failed(message) => {
+            tr_with("calls.model.call_failed", &[("message", message.as_str())])
+        }
         EndReason::LocalHangup => ended(),
-        EndReason::Remote(EndKind::Declined) => format!("{peer_name} declined"),
-        EndReason::Remote(EndKind::NoAnswer) => "No answer".to_owned(),
-        EndReason::Remote(EndKind::Unavailable) => format!("{peer_name} is not available"),
+        EndReason::Remote(EndKind::Declined) => {
+            tr_with("calls.model.peer_declined", &[("name", peer_name)])
+        }
+        EndReason::Remote(EndKind::NoAnswer) => tr("calls.model.no_answer"),
+        EndReason::Remote(EndKind::Unavailable) => {
+            tr_with("calls.model.peer_unavailable", &[("name", peer_name)])
+        }
         EndReason::Remote(_) => ended(),
     }
 }

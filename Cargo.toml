@@ -55,6 +55,7 @@ webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
 nokhwa = { path = "vendor/nokhwa" }
 nokhwa-bindings-macos = { path = "vendor/nokhwa-bindings-macos" }
+xim-ctext = { path = "vendor/xim-ctext" }
 
 [profile.dev]
 debug = "line-tables-only"

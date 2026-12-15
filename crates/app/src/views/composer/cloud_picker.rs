@@ -8,7 +8,7 @@ use gpui_kit::*;
 use teams_core::{CloudFile, DriveEntry, DriveFolder, QuickSite};
 
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::shared_tab::{entry_badge, modified_text};
@@ -16,7 +16,6 @@ use crate::views::widgets::symbol;
 use crate::window_corners::WindowCorners as _;
 
 pub const CLOUD_PICKER_TAG: &str = "composer/cloud-picker";
-pub const ATTACH_CLOUD_LABEL: &str = "Attach cloud files";
 const PANEL_WIDTH: f32 = 1052.;
 const PANEL_HEIGHT: f32 = 742.;
 const PANEL_MARGIN: f32 = 32.;
@@ -38,12 +37,13 @@ enum Place {
 }
 
 impl Place {
-    fn columns(self) -> [&'static str; 3] {
-        match self {
-            Place::Home => ["Name", "Opened", "Owner"],
-            Place::Shared => ["Name", "Date shared", "Shared by"],
-            Place::MyFiles | Place::Site(_) => ["Name", "Modified", "Modified By"],
-        }
+    fn columns(self) -> [String; 3] {
+        let keys = match self {
+            Place::Home => ["col_name", "col_opened", "col_owner"],
+            Place::Shared => ["col_name", "col_shared_date", "col_shared_by"],
+            Place::MyFiles | Place::Site(_) => ["col_name", "col_modified", "col_modified_by"],
+        };
+        keys.map(|key| tr(&format!("composer.cloud.{key}")))
     }
 }
 
@@ -118,9 +118,15 @@ fn demo_rows() -> Vec<DriveEntry> {
 pub fn opened_ago(time: DateTime<Utc>, now: DateTime<Utc>) -> Option<String> {
     let minutes = (now - time).num_minutes().max(0);
     match minutes {
-        0 => Some("Just now".into()),
-        1..60 => Some(format!("{minutes}m ago")),
-        60..1440 => Some(format!("{}h ago", minutes / 60)),
+        0 => Some(tr("composer.cloud.just_now")),
+        1..60 => Some(tr_with(
+            "composer.cloud.minutes_ago",
+            &[("count", &minutes.to_string())],
+        )),
+        60..1440 => Some(tr_with(
+            "composer.cloud.hours_ago",
+            &[("count", &(minutes / 60).to_string())],
+        )),
         _ => None,
     }
 }
@@ -229,8 +235,8 @@ impl CloudPicker {
 
     fn root_name(&self) -> String {
         match self.place {
-            Place::Site(_) => "Documents".into(),
-            _ => "My files".into(),
+            Place::Site(_) => tr("composer.cloud.documents"),
+            _ => tr("composer.cloud.my_files"),
         }
     }
 
@@ -307,8 +313,8 @@ impl CloudPicker {
 
     fn title(&self) -> String {
         match self.place {
-            Place::Home => "Home".into(),
-            Place::Shared => "Shared with you".into(),
+            Place::Home => tr("composer.cloud.home"),
+            Place::Shared => tr("composer.cloud.shared_with_you"),
             Place::MyFiles | Place::Site(_) => self
                 .crumbs
                 .last()
@@ -358,7 +364,7 @@ impl CloudPicker {
     }
 
     fn navigation(&self, cx: &mut Context<Self>) -> Div {
-        let section = |label: &'static str| {
+        let section = |label: String| {
             div()
                 .pt(px(20.))
                 .pb(px(6.))
@@ -393,23 +399,29 @@ impl CloudPicker {
                     .text_color(theme::text_strong())
                     .child("OneDrive"),
             )
-            .child(self.nav_row("cloud-picker-home", "home", "Home".into(), Place::Home, cx))
+            .child(self.nav_row(
+                "cloud-picker-home",
+                "home",
+                tr("composer.cloud.home"),
+                Place::Home,
+                cx,
+            ))
             .child(self.nav_row(
                 "cloud-picker-mine",
                 "folder",
-                "My files".into(),
+                tr("composer.cloud.my_files"),
                 Place::MyFiles,
                 cx,
             ))
             .child(self.nav_row(
                 "cloud-picker-shared",
                 "group",
-                "Shared".into(),
+                tr("composer.cloud.shared"),
                 Place::Shared,
                 cx,
             ))
             .when(!self.sites.is_empty(), |nav| {
-                nav.child(section("Quick access")).child(
+                nav.child(section(tr("composer.cloud.quick_access"))).child(
                     v_flex()
                         .id("cloud-picker-sites")
                         .flex_1()
@@ -569,7 +581,7 @@ impl CloudPicker {
     }
 
     fn table(&self, cx: &mut Context<Self>) -> AnyElement {
-        let note = |text: &'static str| {
+        let note = |text: String| {
             div()
                 .p(px(16.))
                 .text_size(px(13.))
@@ -579,9 +591,9 @@ impl CloudPicker {
         };
         let now = Utc::now();
         let body: Vec<AnyElement> = match &self.rows {
-            Rows::Loading => vec![note("Loading ...")],
-            Rows::Failed => vec![note("Couldn't load files.")],
-            Rows::Ready(entries) if entries.is_empty() => vec![note("This folder is empty.")],
+            Rows::Loading => vec![note(tr("composer.attach.loading"))],
+            Rows::Failed => vec![note(tr("composer.attach.failed"))],
+            Rows::Ready(entries) if entries.is_empty() => vec![note(tr("composer.cloud.empty"))],
             Rows::Ready(entries) => entries
                 .iter()
                 .enumerate()
@@ -690,6 +702,7 @@ mod tests {
 
     #[test]
     fn home_shows_hours_ago_like_the_onedrive_picker() {
+        let _guard = crate::i18n::locale_test_lock();
         let now = Utc.with_ymd_and_hms(2026, 11, 10, 22, 0, 0).unwrap();
         assert_eq!(
             opened_ago(now - chrono::Duration::hours(9), now).as_deref(),
@@ -704,6 +717,7 @@ mod tests {
 
     #[test]
     fn each_place_has_the_picker_columns() {
+        let _guard = crate::i18n::locale_test_lock();
         assert_eq!(Place::Home.columns(), ["Name", "Opened", "Owner"]);
         assert_eq!(
             Place::Shared.columns(),

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration};
 use graph::{Chat, Message};
 use serde_json::json;
-use store::{ChannelLayoutRecord, ChannelRecord, TeamLayoutRecord, TeamRecord};
+use store::{ChannelLayoutRecord, ChannelRecord, Store, TeamLayoutRecord, TeamRecord};
 use teams_core::{CoreEvent, SyncConfig, SyncEngine};
 
 use super::channels::{channel_engine, thread};
@@ -494,6 +494,378 @@ async fn a_chat_listed_with_a_call_last_gets_its_line_when_opened() {
         record.last_message_preview.as_deref(),
         Some("before the call")
     );
+}
+fn ended_call(minute: i64) -> serde_json::Value {
+    json!({
+        "id": format!("call-{minute}"), "messageType": "systemEventMessage",
+        "createdDateTime": (base() + Duration::minutes(minute)).to_rfc3339(),
+        "body": {"contentType": "html", "content": ""},
+        "eventDetail": {
+            "@odata.type": "#microsoft.graph.callEndedEventMessageDetail",
+            "callId": "c1", "callDuration": "PT1M2S", "callEventType": "meeting",
+            "callParticipants": [],
+        },
+    })
+}
+fn listed_with_call(minute: i64) -> Chat {
+    let mut listed = chat(CHAT, Some("Planning"), minute, minute, "user-ada", false);
+    listed.last_message_preview = Some(serde_json::from_value(ended_call(minute)).unwrap());
+    listed
+}
+#[tokio::test]
+async fn a_listed_line_never_known_is_filled_without_opening_the_chat() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![listed_with_call(40)];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let unread_before = engine.sidebar().unwrap().chats[0].unread;
+    fake.set_chat_messages(vec![
+        message(4, 30, "<p>before the call</p>"),
+        serde_json::from_value(ended_call(40)).unwrap(),
+        // Arrived after the listing: not this listing's line, and the chat time stays.
+        message(5, 50, "<p>after the listing</p>"),
+        serde_json::from_value(ended_call(55)).unwrap(),
+    ]);
+    let requests_before = *fake.chat_calls.lock().unwrap();
+    let mut events = engine.subscribe();
+
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    // The chat list hears about the filled line at once.
+    assert_eq!(events.try_recv().unwrap(), CoreEvent::SidebarChanged);
+    assert!(events.try_recv().is_err());
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(record.unread, unread_before);
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+    // Read only: opening the chat later still starts from its own sync.
+    assert!(engine.open_conversation(CHAT).unwrap().is_empty());
+
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+}
+#[tokio::test]
+async fn a_page_of_only_calls_leaves_the_line_unknown_until_a_newer_listed_message() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![listed_with_call(40)];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    fake.set_chat_messages(vec![serde_json::from_value(ended_call(40)).unwrap()]);
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.preview_at, None);
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+    // Asked once for this listed message.
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+
+    // A newer listed message is asked for once more.
+    *fake.chats.lock().unwrap() = vec![listed_with_call(60)];
+    engine.refresh_sidebar().await.unwrap();
+    fake.set_chat_messages(vec![
+        message(6, 58, "<p>back from the call</p>"),
+        serde_json::from_value(ended_call(60)).unwrap(),
+    ]);
+    let requests_before = *fake.chat_calls.lock().unwrap();
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || true)
+        .await;
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("back from the call")
+    );
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+}
+#[tokio::test]
+async fn a_failed_line_read_is_tried_once_more_on_a_later_run() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![listed_with_call(40)];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    *fake.chat_messages_fail.lock().unwrap() = true;
+    let requests_before = *fake.chat_calls.lock().unwrap();
+    for _ in 0..3 {
+        engine
+            .fill_unknown_lines(std::time::Duration::ZERO, || true)
+            .await;
+    }
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 2);
+}
+#[tokio::test]
+async fn a_line_fill_stops_when_the_session_is_gone() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![listed_with_call(40)];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    engine
+        .fill_unknown_lines(std::time::Duration::ZERO, || false)
+        .await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
+}
+fn listed_calls(count: usize) -> Vec<Chat> {
+    (0..count)
+        .map(|n| {
+            let minute = 100 - n as i64;
+            let mut listed = chat(
+                &format!("19:chat-{n}@thread.v2"),
+                Some("Planning"),
+                minute,
+                minute,
+                "user-ada",
+                false,
+            );
+            listed.last_message_preview = Some(serde_json::from_value(ended_call(minute)).unwrap());
+            listed
+        })
+        .collect()
+}
+fn no_pause() -> std::time::Duration {
+    std::time::Duration::ZERO
+}
+#[tokio::test]
+async fn a_line_fill_run_asks_for_at_most_20_chats() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = listed_calls(25);
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    // An empty page leaves every line unknown.
+    fake.set_chat_messages(Vec::new());
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 20);
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 25);
+}
+#[tokio::test]
+async fn a_line_fill_asks_only_for_the_first_50_rows_of_the_chat_list() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = listed_calls(60);
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    fake.set_chat_messages(Vec::new());
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    for _ in 0..5 {
+        engine.fill_unknown_lines(no_pause(), || true).await;
+    }
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 50);
+}
+#[tokio::test]
+async fn a_restart_does_not_ask_again_for_the_same_listed_message() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![listed_with_call(40)];
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let engine =
+        SyncEngine::with_config(Handle(fake.clone()), store.clone(), SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    fake.set_chat_messages(vec![serde_json::from_value(ended_call(40)).unwrap()]);
+    let requests_before = *fake.chat_calls.lock().unwrap();
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+    drop(engine);
+
+    let restarted = SyncEngine::with_config(Handle(fake.clone()), store, SyncConfig::default());
+    restarted.refresh_sidebar().await.unwrap();
+    let requests_before = *fake.chat_calls.lock().unwrap();
+    restarted.fill_unknown_lines(no_pause(), || true).await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
+
+    // A newer listed message is asked for once.
+    *fake.chats.lock().unwrap() = vec![listed_with_call(60)];
+    restarted.refresh_sidebar().await.unwrap();
+    let requests_before = *fake.chat_calls.lock().unwrap();
+    restarted.fill_unknown_lines(no_pause(), || true).await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+}
+#[tokio::test]
+async fn a_line_fill_stops_at_the_first_failed_read() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = listed_calls(5);
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    *fake.chat_messages_fail.lock().unwrap() = true;
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 1);
+}
+#[tokio::test]
+async fn only_one_line_fill_runs_at_a_time() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = listed_calls(25);
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    fake.set_chat_messages(Vec::new());
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    // The second run starts while the first waits after its first page: it returns at once
+    // instead of asking for the 5 chats the first run left.
+    let pause = std::time::Duration::from_millis(5);
+    tokio::join!(
+        engine.fill_unknown_lines(pause, || true),
+        engine.fill_unknown_lines(pause, || true),
+    );
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 20);
+    // Once the first run ended, the next one starts.
+    engine.fill_unknown_lines(no_pause(), || true).await;
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before + 25);
+}
+fn cached(id: &str, minute: i64, body: &str) -> store::MessageRecord {
+    store::MessageRecord {
+        conversation_id: CHAT.into(),
+        message_id: id.into(),
+        sender_id: Some("user-ada".into()),
+        sender_name: Some("Ada Example".into()),
+        created_at: base() + Duration::minutes(minute),
+        body_html: body.into(),
+        attachments_json: "[]".into(),
+        reactions_json: "[]".into(),
+        mentions_json: "[]".into(),
+        links_json: "[]".into(),
+        ..Default::default()
+    }
+}
+/// Listed with a card whose text the listing left out.
+fn listed_with_card(minute: i64) -> Chat {
+    let mut listed = chat(CHAT, Some("Planning"), minute, minute, "user-ada", false);
+    listed.last_message_preview = Some(
+        serde_json::from_value(json!({
+            "id": format!("m{minute}"), "messageType": "message",
+            "createdDateTime": (base() + Duration::minutes(minute)).to_rfc3339(),
+            "from": {"user": {"id": "user-ada", "displayName": "Ada Example"}},
+            "body": {"contentType": "html", "content": "<attachment id=\"1\"></attachment>"},
+        }))
+        .unwrap(),
+    );
+    listed
+}
+#[tokio::test]
+async fn a_line_in_the_cache_is_filled_without_a_request_or_a_pause() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![listed_with_card(40)];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(engine.sidebar().unwrap().chats[0].preview_at, None);
+    // Cached after the listing, e.g. by a sync of the chat that did not touch the row.
+    engine
+        .store()
+        .upsert_messages(&[cached("m40", 40, "<p>the card's text</p>")])
+        .unwrap();
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    // A pause after a cached line would hold the run for an hour.
+    let hour = std::time::Duration::from_secs(3600);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        engine.fill_unknown_lines(hour, || true),
+    )
+    .await
+    .expect("no pause after a cached line");
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("the card's text")
+    );
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
+}
+/// Lists the chat with a call at minute 40, then caches a message at minute 30 and a sync boundary
+/// at `newest_seen`, as a sync that read the newest messages (the call row not stored) leaves them.
+async fn cached_short_of_the_listed_call(fake: &Arc<Fake>, newest_seen: i64) -> SyncEngine<Handle> {
+    *fake.chats.lock().unwrap() = vec![listed_with_call(40)];
+    let engine = engine_with(fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert_eq!(
+        engine.sidebar().unwrap().chats[0].last_message_preview,
+        None
+    );
+    engine
+        .store()
+        .upsert_messages(&[cached("m30", 30, "<p>before the call</p>")])
+        .unwrap();
+    engine
+        .store()
+        .set_sync_state(
+            CHAT,
+            &store::SyncState {
+                newest_seen: Some(base() + Duration::minutes(newest_seen)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    engine
+}
+#[tokio::test]
+async fn a_sync_boundary_at_the_listed_time_fills_the_line_from_the_cache() {
+    let fake = Arc::new(Fake::default());
+    let engine = cached_short_of_the_listed_call(&fake, 40).await;
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        engine.fill_unknown_lines(std::time::Duration::from_secs(3600), || true),
+    )
+    .await
+    .expect("no pause after a cached line");
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("before the call")
+    );
+    assert_eq!(record.last_message_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
+}
+#[tokio::test]
+async fn a_sync_boundary_before_the_listed_time_leaves_the_line_unknown() {
+    let fake = Arc::new(Fake::default());
+    let engine = cached_short_of_the_listed_call(&fake, 35).await;
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(record.last_message_preview, None);
+    assert_eq!(record.preview_at, None);
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
+}
+#[tokio::test]
+async fn a_listed_line_that_cannot_be_read_is_filled_from_the_cache_by_the_sync() {
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![listed_with_card(40)];
+    let engine = engine_with(&fake, SyncConfig::default());
+    engine
+        .store()
+        .upsert_messages(&[
+            cached("m30", 30, "<p>before</p>"),
+            cached("m40", 40, "<p>the card's text</p>"),
+        ])
+        .unwrap();
+    let requests_before = *fake.chat_calls.lock().unwrap();
+
+    engine.refresh_sidebar().await.unwrap();
+    let record = engine.sidebar().unwrap().chats.remove(0);
+    assert_eq!(
+        record.last_message_preview.as_deref(),
+        Some("the card's text")
+    );
+    assert_eq!(record.preview_at, Some(base() + Duration::minutes(40)));
+    assert_eq!(*fake.chat_calls.lock().unwrap(), requests_before);
 }
 #[tokio::test]
 async fn a_kept_line_fills_from_the_cache_only_when_it_reaches_the_listed_time() {

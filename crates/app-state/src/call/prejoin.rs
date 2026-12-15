@@ -18,8 +18,8 @@ pub enum AudioChoice {
 impl AudioChoice {
     pub fn label(self) -> &'static str {
         match self {
-            AudioChoice::Computer => "Computer audio",
-            AudioChoice::NoAudio => "Don't use audio",
+            AudioChoice::Computer => app_call_model::i18n::tr_static("calls.model.audio_computer"),
+            AudioChoice::NoAudio => app_call_model::i18n::tr_static("calls.model.audio_none"),
         }
     }
 }

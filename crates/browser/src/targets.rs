@@ -110,6 +110,8 @@ pub struct Tab {
     pub parked: bool,
     /// An `http` or `https` page, not one of the browser's own (`chrome://...`, `about:blank`).
     pub web: bool,
+    /// An `https` page.
+    pub secure: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -199,6 +201,7 @@ pub(crate) fn tab_from_url(id: String, url: &str) -> Tab {
         login,
         parked,
         web,
+        secure: secure.is_some(),
     }
 }
 
@@ -215,8 +218,86 @@ pub(crate) fn start_tabs_settled(tabs: &[Tab]) -> bool {
     tabs.iter().any(|tab| tab.web || tab.host.is_some())
 }
 
-pub(crate) fn login_state(tabs: &[Tab]) -> LoginState {
-    if tabs.iter().any(|tab| tab.login) {
+/// Microsoft's own domains: an organisation's identity provider is never on one of them.
+const MICROSOFT_DOMAINS: [&str; 9] = [
+    "microsoft.com",
+    "microsoftonline.com",
+    "live.com",
+    "office.com",
+    "office365.com",
+    "microsoft365.com",
+    "cloud.microsoft",
+    "sharepoint.com",
+    "mcas.ms",
+];
+
+fn on_microsoft_domain(host: &str) -> bool {
+    MICROSOFT_DOMAINS.iter().any(|domain| {
+        host == *domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.ends_with('.'))
+    })
+}
+
+fn app_host(host: &str) -> bool {
+    let host = unproxied_host(host);
+    KNOWN_APPS.iter().any(|app| app.hosts().contains(&host))
+}
+
+/// True for an https page of a Teams app.
+pub(crate) fn is_app_url(url: &str) -> bool {
+    https_host(url).is_some_and(|host| app_host(&host))
+}
+
+/// Other https pages that may be the organisation's identity provider, while none of `apps`
+/// has a tab. They count only when their tab started on Teams.
+pub(crate) fn provider_candidates<'a>(tabs: &'a [Tab], apps: &[App]) -> Vec<&'a Tab> {
+    if tabs
+        .iter()
+        .any(|tab| tab.app.is_some_and(|app| apps.contains(&app)))
+    {
+        return Vec::new();
+    }
+    tabs.iter()
+        .filter(|tab| tab.secure && !tab.login && tab.app.is_none())
+        .filter(|tab| {
+            tab.host.as_deref().is_some_and(|host| {
+                !RETIRED_HOSTS.contains(&unproxied_host(host)) && !on_microsoft_domain(host)
+            })
+        })
+        .collect()
+}
+
+/// True when a `Page.getNavigationHistory` result starts on Teams and has moved on since.
+pub(crate) fn started_on_teams(history: &serde_json::Value) -> bool {
+    let current = history["currentIndex"].as_u64().unwrap_or(0);
+    current > 0
+        && history["entries"][0]["url"]
+            .as_str()
+            .is_some_and(is_app_url)
+}
+
+/// The page a pending sign-in shows: a Microsoft sign-in page, or one of the
+/// [`provider_candidates`] whose tab is in `from_teams`.
+pub(crate) fn sign_in_page<'a>(
+    tabs: &'a [Tab],
+    apps: &[App],
+    from_teams: &HashSet<String>,
+) -> Option<&'a Tab> {
+    tabs.iter().find(|tab| tab.login).or_else(|| {
+        provider_candidates(tabs, apps)
+            .into_iter()
+            .find(|tab| from_teams.contains(&tab.id))
+    })
+}
+
+pub(crate) fn sign_in_pending(tabs: &[Tab], apps: &[App], from_teams: &HashSet<String>) -> bool {
+    sign_in_page(tabs, apps, from_teams).is_some()
+}
+
+pub(crate) fn login_state(tabs: &[Tab], apps: &[App], from_teams: &HashSet<String>) -> LoginState {
+    if sign_in_pending(tabs, apps, from_teams) {
         LoginState::Required
     } else {
         LoginState::NotRequired
@@ -305,7 +386,10 @@ mod tests {
         assert_eq!(tabs[0].app, None);
         assert_eq!(tabs[0].host.as_deref(), Some("outlook.cloud.microsoft"));
         assert_eq!(tabs[1].app, Some(App::Teams));
-        assert_eq!(login_state(&tabs), LoginState::NotRequired);
+        assert_eq!(
+            login_state(&tabs, &APPS, &HashSet::new()),
+            LoginState::NotRequired
+        );
         assert!(!format!("{tabs:?}").contains("secret"));
     }
 
@@ -314,14 +398,166 @@ mod tests {
         let list = r#"[{"id":"L","type":"page","url":"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x"}]"#;
         let tabs = parse_tabs(list.as_bytes()).unwrap();
         assert!(tabs[0].login);
-        assert_eq!(login_state(&tabs), LoginState::Required);
+        assert_eq!(
+            login_state(&tabs, &APPS, &HashSet::new()),
+            LoginState::Required
+        );
     }
 
     #[test]
     fn login_live_counts() {
         let tabs =
             parse_tabs(br#"[{"id":"L","type":"page","url":"https://login.live.com/"}]"#).unwrap();
-        assert_eq!(login_state(&tabs), LoginState::Required);
+        assert_eq!(
+            login_state(&tabs, &APPS, &HashSet::new()),
+            LoginState::Required
+        );
+    }
+
+    const IDP: &str = "https://idp.example.org/portal/example.org/login/";
+
+    fn via(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    fn history(urls: &[&str], current: usize) -> serde_json::Value {
+        let entries: Vec<_> = urls
+            .iter()
+            .map(|url| serde_json::json!({"url": url}))
+            .collect();
+        serde_json::json!({"currentIndex": current, "entries": entries})
+    }
+
+    #[test]
+    fn an_identity_provider_page_reached_from_teams_is_a_pending_sign_in() {
+        let tabs = [page("i", IDP)];
+        assert!(!tabs[0].login);
+        assert_eq!(provider_candidates(&tabs, &APPS).len(), 1);
+        assert!(sign_in_pending(&tabs, &APPS, &via(&["i"])));
+        assert_eq!(
+            sign_in_page(&tabs, &APPS, &via(&["i"])).map(|tab| tab.id.as_str()),
+            Some("i")
+        );
+        assert_eq!(
+            login_state(&tabs, &APPS, &via(&["i"])),
+            LoginState::Required
+        );
+    }
+
+    #[test]
+    fn a_page_not_reached_from_teams_is_no_pending_sign_in() {
+        let tabs = [page("i", IDP)];
+        assert!(!sign_in_pending(&tabs, &APPS, &HashSet::new()));
+        assert_eq!(
+            login_state(&tabs, &APPS, &HashSet::new()),
+            LoginState::NotRequired
+        );
+    }
+
+    #[test]
+    fn a_page_beside_teams_is_no_pending_sign_in() {
+        let tabs = [
+            page("i", IDP),
+            page("t", "https://teams.cloud.microsoft/v2/"),
+        ];
+        assert!(provider_candidates(&tabs, &APPS).is_empty());
+        assert!(!sign_in_pending(&tabs, &APPS, &via(&["i"])));
+    }
+
+    #[test]
+    fn only_a_tab_of_the_managed_apps_hides_the_pending_sign_in() {
+        let idp = page("i", IDP);
+        let personal = page("p", "https://teams.live.com/v2/");
+        let work = page("t", "https://teams.cloud.microsoft/v2/");
+        let reached = via(&["i"]);
+        assert!(sign_in_pending(
+            &[idp.clone(), personal.clone()],
+            &APPS,
+            &reached
+        ));
+        assert!(!sign_in_pending(
+            &[idp.clone(), personal],
+            &PERSONAL_APPS,
+            &reached
+        ));
+        assert!(sign_in_pending(
+            &[idp, work.clone()],
+            &PERSONAL_APPS,
+            &reached
+        ));
+        assert!(!sign_in_pending(&[work], &PERSONAL_APPS, &via(&["t"])));
+    }
+
+    #[test]
+    fn retired_outlook_microsoft_or_blank_pages_are_never_candidates() {
+        for url in [
+            "https://outlook.office.com/mail/",
+            "https://outlook.cloud.microsoft/mail/",
+            "https://outlook.office.com.mcas.ms/mail/",
+            "https://www.office.com/",
+            "https://www.microsoft365.com/",
+            "https://contoso.sharepoint.com/sites/x",
+            "https://contoso.sharepoint.com.mcas.ms/sites/x",
+            "https://device.login.microsoftonline.com/",
+            "about:blank",
+            "http://idp.example.org/login/",
+        ] {
+            let tabs = [page("x", url)];
+            assert!(provider_candidates(&tabs, &APPS).is_empty(), "{url}");
+            assert!(!sign_in_pending(&tabs, &APPS, &via(&["x"])), "{url}");
+        }
+        assert!(!sign_in_pending(&[], &APPS, &HashSet::new()));
+        for url in [
+            IDP,
+            "https://notmicrosoft.com/",
+            "https://sts.contoso-office.com/adfs/ls/",
+        ] {
+            assert_eq!(
+                provider_candidates(&[page("x", url)], &APPS).len(),
+                1,
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tab_that_started_on_teams_counts() {
+        let teams = "https://teams.cloud.microsoft/?login_hint=x";
+        let login = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+        let mcas = "https://teams.cloud.microsoft.mcas.ms/";
+        assert!(started_on_teams(&history(&[teams, IDP], 1)));
+        assert!(started_on_teams(&history(&[mcas, IDP], 1)));
+        assert!(started_on_teams(&history(&[teams, login, IDP, IDP], 3)));
+    }
+
+    #[test]
+    fn a_tab_that_started_elsewhere_or_is_back_on_teams_does_not_count() {
+        let teams = "https://teams.cloud.microsoft/";
+        let login = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+        let sharepoint = "https://contoso.sharepoint.com/sites/x";
+        assert!(!started_on_teams(&history(&[IDP], 0)));
+        assert!(!started_on_teams(&history(&[teams, IDP], 0)));
+        assert!(!started_on_teams(&history(&[login, IDP], 1)));
+        assert!(!started_on_teams(&history(&[sharepoint, login, IDP], 2)));
+        assert!(!started_on_teams(&history(&[IDP, teams, IDP], 2)));
+        assert!(!started_on_teams(&history(
+            &["https://teams.cloud.microsoft.evil.example/", IDP],
+            1
+        )));
+        assert!(!started_on_teams(&history(
+            &["http://teams.cloud.microsoft/", IDP],
+            1
+        )));
+        assert!(!started_on_teams(&serde_json::json!({})));
+    }
+
+    #[test]
+    fn app_urls() {
+        assert!(is_app_url("https://teams.cloud.microsoft/v2/"));
+        assert!(is_app_url("https://teams.live.com/v2/"));
+        assert!(!is_app_url("https://login.live.com/"));
+        assert!(!is_app_url(IDP));
+        assert!(!is_app_url("http://teams.cloud.microsoft/"));
     }
 
     #[test]
@@ -372,7 +608,10 @@ mod tests {
         assert!(tabs[1].parked);
         assert_eq!(tabs[2].app, None);
         assert_eq!(tabs[3].app, None);
-        assert_eq!(login_state(&tabs), LoginState::NotRequired);
+        assert_eq!(
+            login_state(&tabs, &APPS, &HashSet::new()),
+            LoginState::NotRequired
+        );
         assert!(has_mcas_app_tab(&tabs[..1]));
         assert!(!has_mcas_app_tab(&tabs[3..]));
         assert!(!has_mcas_app_tab(&parse_tabs(LIST.as_bytes()).unwrap()));
@@ -428,7 +667,10 @@ mod tests {
         assert!(!tabs[2].parked && tabs[2].app == Some(App::Teams));
         assert!(!tabs[3].parked && tabs[3].app.is_none());
         assert!(tabs[..1].iter().all(|tab| !tab.login));
-        assert_eq!(login_state(&tabs[..1]), LoginState::NotRequired);
+        assert_eq!(
+            login_state(&tabs[..1], &APPS, &HashSet::new()),
+            LoginState::NotRequired
+        );
         assert_eq!(
             app_tab(&tabs[..1], App::Teams).map(|tab| tab.id.as_str()),
             Some("T")

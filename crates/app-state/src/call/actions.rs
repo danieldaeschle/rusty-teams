@@ -34,12 +34,6 @@ use crate::app_state::{AppEvent, AppState, Selection, chat_title, selection_for}
 const LOBBY_TONE_THROTTLE: Duration = Duration::from_secs(30);
 const TIMER_REFRESH: Duration = Duration::from_millis(500);
 const SHARE_SOURCES_EVERY_TICKS: u32 = 10;
-pub(super) const NOT_CONNECTED_NOTICE: &str = "Not connected to Teams yet";
-const READ_ONLY_NOTICE: &str = "Calls are off in read-only mode";
-const NOT_CALLABLE_NOTICE: &str = "This chat cannot be called";
-pub(super) const MEETING_UNAVAILABLE_NOTICE: &str = "This meeting cannot be joined";
-const ANSWER_FAILED_NOTICE: &str = "Could not answer the call";
-const CONSULT_ENDED_NOTICE: &str = "The consultation ended";
 const DEMO_CONSULT_TARGET: (&str, &str) = ("8:orgid:demo-guest-1", "Jonas Ortega");
 const MEETING_KIND: &str = "meeting";
 const DEMO_LOBBY_MEETING: &str = "demo-chat-meeting-retro";
@@ -193,8 +187,48 @@ fn demo_consult_target() -> TransferCandidate {
     }
 }
 
+/// Clears the pictures and share stage of a share or camera that is no longer on.
+pub(super) fn drop_stopped_media(call: &mut ActiveCall, cx: &mut App) {
+    if call.model.local_share_source.is_none() {
+        call.pictures.forget(&VideoKey::LocalScreen, cx);
+    }
+    if call.model.screen_sharer.is_none() {
+        call.stage_fullscreen = false;
+        call.share_stage.end();
+        call.pictures.forget(&VideoKey::Screen, cx);
+    }
+    if !call.model.camera_on {
+        call.pictures.forget(&VideoKey::LocalCamera, cx);
+    }
+}
+
 fn now_unix() -> i64 {
     chrono::Utc::now().timestamp()
+}
+
+/// Resolves a call notice payload: a catalog key with up to two details (`%{detail}`,
+/// `%{detail2}`). A detail that is itself a `calls.notice.` key is translated first.
+pub(super) fn localize_call_notice(payload: &str) -> String {
+    use app_base::ui_locale::{NOTICE_DETAIL_SEP, tr, tr_with};
+    let mut parts = payload.split(NOTICE_DETAIL_SEP);
+    let key = parts.next().unwrap_or_default();
+    let details: Vec<String> = parts
+        .map(|detail| {
+            if detail.starts_with("calls.notice.") && !detail.contains(' ') {
+                tr(detail)
+            } else {
+                detail.to_owned()
+            }
+        })
+        .collect();
+    match details.as_slice() {
+        [] => localize_notice(payload),
+        [first] => tr_with(key, &[("detail", first.as_str())]),
+        [first, second, ..] => tr_with(
+            key,
+            &[("detail", first.as_str()), ("detail2", second.as_str())],
+        ),
+    }
 }
 
 impl AppState {
@@ -243,7 +277,11 @@ impl AppState {
             .find(|chat| chat.id == conversation_id);
         let plan = chat.and_then(|chat| plan_for_chat(chat, self.directory.me.as_ref()));
         let Some(plan) = plan else {
-            self.raise_notice(NOT_CALLABLE_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.not_callable"),
+                None,
+                cx,
+            );
             return;
         };
         let spec = CallSpec::People {
@@ -281,11 +319,19 @@ impl AppState {
             return;
         }
         let Some(meeting) = self.running_meeting(conversation_id).cloned() else {
-            self.raise_notice(MEETING_UNAVAILABLE_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                None,
+                cx,
+            );
             return;
         };
         let Some(target) = meeting.target() else {
-            self.raise_notice(MEETING_UNAVAILABLE_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.meeting_unavailable"),
+                None,
+                cx,
+            );
             return;
         };
         let demo = DemoMeeting {
@@ -321,14 +367,18 @@ impl AppState {
             return Some(start_demo_call(demo));
         }
         if self.mode.read_only {
-            self.raise_notice(READ_ONLY_NOTICE.to_owned(), None, cx);
+            self.raise_notice(app_base::ui_locale::tr("calls.notice.read_only"), None, cx);
             return None;
         }
         match self.call_launcher.clone() {
             Some(launcher) if with_video => Some(launcher.start_video_call(spec)),
             Some(launcher) => Some(launcher.start_call(spec)),
             None => {
-                self.raise_notice(NOT_CONNECTED_NOTICE.to_owned(), None, cx);
+                self.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.not_connected"),
+                    None,
+                    cx,
+                );
                 None
             }
         }
@@ -647,7 +697,7 @@ impl AppState {
                 return;
             }
             CallUpdate::Notice(text) => {
-                self.raise_notice(localize_notice(&text), None, cx);
+                self.raise_notice(localize_call_notice(&text), None, cx);
                 return;
             }
             CallUpdate::WhiteboardUrl(url) => {
@@ -721,9 +771,6 @@ impl AppState {
             call.people_open = false;
             self.transcript_panel = None;
         }
-        if call.model.local_share_source.is_none() {
-            call.pictures.forget(&VideoKey::LocalScreen, cx);
-        }
         if call.model.screen_sharer != sharer_before {
             call.pictures.forget(&VideoKey::Screen, cx);
         }
@@ -732,14 +779,7 @@ impl AppState {
                 .commands
                 .send(CallCommand::SetCaptionLanguage(language));
         }
-        if call.model.screen_sharer.is_none() {
-            call.stage_fullscreen = false;
-            call.share_stage.end();
-            call.pictures.forget(&VideoKey::Screen, cx);
-        }
-        if !call.model.camera_on {
-            call.pictures.forget(&VideoKey::LocalCamera, cx);
-        }
+        drop_stopped_media(call, cx);
         let Some(reason) = call.model.ended_reason().cloned() else {
             cx.emit(AppEvent::Call);
             cx.notify();
@@ -756,7 +796,9 @@ impl AppState {
             Some(consult) if consult.transfer == ConsultTransfer::Done => {
                 format!("Call transferred to {}", consult.target.1)
             }
-            Some(_) if self.held_call.is_some() => CONSULT_ENDED_NOTICE.to_owned(),
+            Some(_) if self.held_call.is_some() => {
+                app_base::ui_locale::tr("calls.notice.consult_ended")
+            }
             _ => ended_notice(&reason, elapsed, &call.model.peer_name),
         };
         let back_to_held = consult
@@ -783,6 +825,13 @@ impl AppState {
         self.transcript_panel = None;
         if back_to_held {
             self.call = self.held_call.take();
+            // Frames that came while the call was held were never drained, and
+            // the hub sends no `VideoReady` again until they are.
+            // Shares and the camera that stopped while held were never cleared.
+            if let Some(call) = self.call.as_mut() {
+                call.pictures.apply(&call.video, cx);
+                drop_stopped_media(call, cx);
+            }
         }
         self.stop_system_mic();
         match (next_move, end_screen) {
@@ -1432,6 +1481,7 @@ impl AppState {
         if let Some(call) = self.call.as_mut().filter(|_| !scene.is_one_to_one()) {
             call.meeting_target = Some(calling::MeetingTarget {
                 thread_id: conversation_id.to_owned(),
+                message_id: None,
                 tenant_id: "demo-tenant".to_owned(),
                 organizer_id: "demo-me".to_owned(),
                 meeting_data: None,
@@ -1523,7 +1573,11 @@ impl AppState {
             return;
         }
         let Some(launcher) = self.call_launcher.clone() else {
-            self.raise_notice(ANSWER_FAILED_NOTICE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.answer_failed"),
+                None,
+                cx,
+            );
             return;
         };
         let receiver =
@@ -1532,7 +1586,11 @@ impl AppState {
             let handle = receiver.await.ok().flatten();
             this.update(cx, |state, cx| match handle {
                 Some(handle) => state.begin_call(handle, model, conversation_id, cx),
-                None => state.raise_notice(ANSWER_FAILED_NOTICE.to_owned(), None, cx),
+                None => state.raise_notice(
+                    app_base::ui_locale::tr("calls.notice.answer_failed"),
+                    None,
+                    cx,
+                ),
             })
             .ok();
         })
@@ -1587,6 +1645,7 @@ impl AppState {
                 conversation_id.to_owned(),
                 LiveMeeting {
                     thread_id: conversation_id.to_owned(),
+                    message_id: None,
                     conversation_url: None,
                     expiration: Some(now_unix() + DEMO_LIVE_MINUTES * 60),
                     organizer_id: Some("demo-jonas".to_owned()),
@@ -2966,6 +3025,7 @@ mod tests {
             room_name: "Room 1".into(),
             target: calling::MeetingTarget {
                 thread_id: "19:meeting_room@thread.v2".into(),
+                message_id: None,
                 tenant_id: "t".into(),
                 organizer_id: "o".into(),
                 meeting_data: None,
@@ -2977,6 +3037,7 @@ mod tests {
     fn main_target() -> calling::MeetingTarget {
         calling::MeetingTarget {
             thread_id: "19:meeting_main@thread.v2".into(),
+            message_id: None,
             tenant_id: "t".into(),
             organizer_id: "o".into(),
             meeting_data: None,
@@ -3444,6 +3505,7 @@ mod tests {
         let app = app_with_chats(cx);
         let meeting = calling::meeting::LiveMeeting {
             thread_id: "19:meeting@thread.v2".into(),
+            message_id: None,
             conversation_url: None,
             expiration: Some(chrono::Utc::now().timestamp() + 600),
             organizer_id: Some("org".into()),

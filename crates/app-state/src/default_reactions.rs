@@ -64,7 +64,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            "Customising default reactions",
+            app_base::ui_locale::tr("state.label.default_reactions"),
             async move { engine.set_default_reactions(&reaction_ids).await },
             move |state, cx| {
                 let _ = teams_core::store_account_default_reactions(&state.store, Some(&previous));

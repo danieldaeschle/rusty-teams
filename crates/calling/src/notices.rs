@@ -55,6 +55,26 @@ pub const INVITE_PERSON_FAILED_NOTICE: &str = "calls.notice.invite_person_failed
 pub const SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.spotlight_failed";
 pub const STOP_SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.stop_spotlight_failed";
 
+pub const CAPTIONS_NO_CHAT_NOTICE: &str = "calls.notice.captions_no_chat";
+pub const MIC_DEFAULT_FALLBACK_NOTICE: &str = "calls.notice.mic_default_fallback";
+pub const MIC_UNAVAILABLE_SHARING_NOTICE: &str = "calls.notice.mic_unavailable_sharing";
+pub const COMPUTER_SOUND_FAILED_NOTICE: &str = "calls.notice.computer_sound_failed";
+pub const MIC_PROCESSING_FAILED_NOTICE: &str = "calls.notice.mic_processing_failed";
+pub const DEVICE_DISCONNECTED_NOTICE: &str = "calls.notice.device_disconnected";
+pub const DEVICE_DISCONNECTED_USING_NOTICE: &str = "calls.notice.device_disconnected_using";
+/// Details of a screen share stop. They are catalog keys, resolved when the notice is shown.
+pub const STOP_REASON_MACOS: &str = "calls.notice.stop_reason_macos";
+pub const STOP_REASON_SYSTEM: &str = "calls.notice.stop_reason_system";
+
+/// Two details after the key: `detail` then `detail2` in the catalog text.
+pub fn notice_with_two_details(
+    key: &'static str,
+    detail: impl std::fmt::Display,
+    detail2: impl std::fmt::Display,
+) -> String {
+    format!("{key}{NOTICE_DETAIL_SEP}{detail}{NOTICE_DETAIL_SEP}{detail2}")
+}
+
 pub fn notice_with_detail(key: &'static str, detail: impl std::fmt::Display) -> String {
     format!("{key}{NOTICE_DETAIL_SEP}{detail}")
 }

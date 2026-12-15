@@ -19,7 +19,6 @@ const META_TEAMS_AT: &str = "teams_refreshed_at";
 const META_NEW_CHANNEL_AT: &str = "teams_new_channel_refreshed_at";
 const NEW_CHANNEL_REFRESH_GAP: Duration = Duration::minutes(1);
 const META_CHATS_NEXT_LINK: &str = "chats_next_link";
-const KEPT_PREVIEW_MESSAGES: usize = 5;
 const META_CHATS_EXHAUSTED: &str = "chats_exhausted";
 
 #[derive(Default)]
@@ -335,30 +334,18 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    /// A kept line that was never set (Graph sends no text for card-only bodies) comes from the cached
-    /// messages, but only when they reach the chat's listed time: a cache filled by a window around an
-    /// older message or by older pages is not the newest page, and its newest row would be an old line.
-    /// Otherwise the line stays unknown until the chat is opened.
+    /// A line never set behind a kept or unreadable listed message (a call, an event, a card the
+    /// listing has no text for) comes from the cached messages when they reach the listed one; else
+    /// [`Self::fill_unknown_lines`] asks for it.
     fn fill_kept_previews(&self, records: &[ChatRecord]) -> Result<()> {
-        for record in records.iter().filter(|record| record.keeps_stored_preview) {
-            let Some(stored) = self
-                .store
-                .chat(&record.id)?
-                .filter(|chat| chat.last_message_preview.is_none())
-            else {
-                continue;
-            };
-            let recent = self
-                .store
-                .messages(&record.id, None, KEPT_PREVIEW_MESSAGES)?;
-            let listed = stored.last_message_at.max(record.last_message_at);
-            let newest_seen = self
-                .store
-                .sync_state(&record.id)?
-                .and_then(|state| state.newest_seen);
-            let newest_cached = recent.last().map(|message| message.created_at);
-            if reaches(newest_seen, listed) || reaches(newest_cached, listed) {
-                self.update_chat_preview(&recent, true)?;
+        let without_line_time = |record: &&ChatRecord| {
+            record.keeps_stored_preview
+                || (record.preview_at.is_none() && !record.without_last_message)
+        };
+        for record in records.iter().filter(without_line_time) {
+            let stored = self.store.chat(&record.id)?;
+            if stored.is_some_and(|chat| chat.last_message_preview.is_none()) {
+                self.fill_line_from_cache(&record.id)?;
             }
         }
         Ok(())
@@ -535,11 +522,4 @@ fn store_chat_paging(store: &Store, paging: &ChatPaging) -> Result<()> {
     store.set_meta(META_CHATS_NEXT_LINK, paging.next_link().unwrap_or_default())?;
     store.set_meta(META_CHATS_EXHAUSTED, &paging.is_exhausted().to_string())?;
     Ok(())
-}
-
-/// Whether the cached messages, newest at `cached`, reach the chat's `listed` time.
-fn reaches(cached: Option<DateTime<Utc>>, listed: Option<DateTime<Utc>>) -> bool {
-    cached
-        .zip(listed)
-        .is_some_and(|(cached, listed)| cached >= listed)
 }
