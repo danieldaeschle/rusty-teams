@@ -453,16 +453,17 @@ async fn a_token_wait_stops_once_the_reloaded_page_refuses_twice() {
     );
 }
 
-#[tokio::test]
-async fn a_token_wait_stops_once_the_tab_stays_on_the_sign_in_page() {
+const TEAMS_AND_SIGN_IN_TABS: [&str; 2] = [
+    "https://teams.cloud.microsoft/v2/",
+    "https://login.microsoftonline.com/common/oauth2/authorize",
+];
+
+async fn wait_on_sign_in_page(token_wait: Duration, login_page_wait: Duration) -> Duration {
     let missing = json!({"noToken": true});
-    let tabs = vec![
-        "https://teams.cloud.microsoft/v2/",
-        "https://login.microsoftonline.com/common/oauth2/authorize",
-    ];
-    let browser = start_browser(vec![missing; 40], tabs).await;
+    let browser = start_browser(vec![missing; 400], TEAMS_AND_SIGN_IN_TABS.to_vec()).await;
     let config = SessionConfig {
-        token_wait: Duration::from_secs(30),
+        token_wait,
+        login_page_wait,
         ..fast_config()
     };
     let session = Session::connect_with(&browser.endpoint, config)
@@ -479,10 +480,20 @@ async fn a_token_wait_stops_once_the_tab_stays_on_the_sign_in_page() {
         .await
         .unwrap_err();
     assert!(matches!(error, Error::LoginRequired(_)), "{error}");
-    assert!(started.elapsed() < Duration::from_secs(5));
-    assert_eq!(
-        browser.expressions.lock().unwrap().len(),
-        3,
-        "one try before the reload, two polls on the sign-in page after it"
-    );
+    started.elapsed()
+}
+
+#[tokio::test]
+async fn a_token_wait_stops_once_the_tab_stayed_on_the_sign_in_page_for_the_login_page_wait() {
+    let waited = wait_on_sign_in_page(Duration::from_secs(30), Duration::from_millis(300)).await;
+    assert!(waited >= Duration::from_millis(300), "{waited:?}");
+    assert!(waited < Duration::from_secs(5), "{waited:?}");
+}
+
+#[tokio::test]
+async fn a_shorter_stay_on_the_sign_in_page_does_not_end_the_token_wait() {
+    // A silent sign-in passes through the sign-in page: until login_page_wait has passed, the
+    // wait goes on as before.
+    let waited = wait_on_sign_in_page(Duration::from_millis(500), Duration::from_secs(30)).await;
+    assert!(waited >= Duration::from_millis(500), "{waited:?}");
 }
