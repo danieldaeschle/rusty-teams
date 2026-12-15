@@ -7,7 +7,6 @@ use super::FENCE;
 use super::LINK_AT;
 use super::MARKDOWN_INDENT;
 use super::PASTED_BULLETS;
-use super::PLAIN_LANGUAGE;
 
 use std::ops::Range;
 
@@ -826,7 +825,14 @@ impl Draft {
                 }
                 LineKind::Rule => html.push_str(&RULE_HTML.repeat(run.len())),
                 LineKind::Code(language) => {
-                    let language = language.as_deref().unwrap_or(PLAIN_LANGUAGE);
+                    let raw_code = run
+                        .iter()
+                        .map(|line| line.content.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let language = language
+                        .as_deref()
+                        .unwrap_or_else(|| crate::detect_code_language(&raw_code));
                     html.push_str(&format!(
                         "<pre class=\"language-{} skipProofing\" spellcheck=\"false\"><code>",
                         // Teams' ids are case-sensitive: `dockerFile`.

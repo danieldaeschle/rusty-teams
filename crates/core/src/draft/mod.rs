@@ -24,7 +24,6 @@ const LINK_SCHEMES: [&str; 3] = ["http://", "https://", "mailto:"];
 const AUTOLINK_PREFIXES: [&str; 4] = ["http://", "https://", "www.", "mailto:"];
 const AUTOLINK_TRAILING: &str = ".,;:!?'\"";
 const FENCE: &str = "```";
-const PLAIN_LANGUAGE: &str = "plaintext";
 const MARKDOWN_INDENT: usize = 2;
 
 static TYPED_LINK: LazyLock<Regex> =
