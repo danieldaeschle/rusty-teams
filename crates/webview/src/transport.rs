@@ -14,7 +14,10 @@ use tokio::sync::{
 
 use crate::dialog::{DialogCommand, DialogEvent, DialogHandle, DialogSpec};
 
+#[cfg(windows)]
 const ENDPOINT_NAME: &str = "WebView2";
+#[cfg(target_os = "macos")]
+const ENDPOINT_NAME: &str = "WKWebView";
 const READY_WAIT: Duration = Duration::from_secs(30);
 
 pub(crate) enum UiRequest {
@@ -110,7 +113,7 @@ impl Transport for WebViewTransport {
             let settled = state.wait_for(|state| state.ready || state.failure.is_some());
             let state = tokio::time::timeout(self.ready_wait, settled)
                 .await
-                .map_err(|_| no_browser("WebView2 did not start in time".into()))?
+                .map_err(|_| no_browser(format!("{ENDPOINT_NAME} did not start in time")))?
                 .map_err(|_| no_browser("the webview thread stopped".into()))?;
             match &state.failure {
                 Some(reason) if !state.ready => {

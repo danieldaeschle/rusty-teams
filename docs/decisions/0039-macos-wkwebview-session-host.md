@@ -30,3 +30,5 @@ Windows keeps WebView2. Linux keeps managed Chrome and Firefox. Nothing above th
 - Visible embeds are a later step: channel website tabs, inline video, and task dialogs need the GPUI window NSView as a parent, which GPUI exposes through its window handle.
 
 Probe results (2026-12-15, crates/webview/examples/wk_probe.rs): a hidden WKWebView with a Safari user agent loaded teams.cloud.microsoft, redirected to the MSAL authorize endpoint, and reported title and readyState complete. A document-start user script marker was present on both documents. A 500 ms interval in the hidden web view ticked at full rate over the probe window. Sign-in completion still needs a visible-window test with a real account.
+
+Host probe (2026-12-15, crates/webview/examples/wk_host_probe.rs): the host reached ready, opened the Teams tab, evaluated page probes, set and read back a cookie alongside the real Teams cookies, delivered a binding event, and navigated with evaluate agreeing afterwards. One runtime gap: WKHTTPCookieStore setCookies:completionHandler: was not found on this macOS, so set_cookies uses per-cookie setCookie: calls.
