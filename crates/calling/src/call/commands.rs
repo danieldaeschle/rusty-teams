@@ -6,10 +6,10 @@ use super::setup::{DriveState, DriveStep};
 use super::*;
 
 pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
-    tell_media_descriptions(
+    tell_share_update(
         &s.remote,
         &s.media_links,
-        mixer_share_description(&s.local_video),
+        &s.local_video,
         &mut s.media_description_request,
         timeline,
     );

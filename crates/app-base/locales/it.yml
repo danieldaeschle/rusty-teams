@@ -455,6 +455,7 @@ calls:
     camera_effects_failed: Impossibile avviare gli effetti della videocamera. Il video rimane nascosto finché è selezionato uno sfondo.
     camera_stopped: "Fotocamera interrotta: %{detail}"
     screen_share_stopped: "Condivisione dello schermo interrotta: %{detail}"
+    share_stopped_group_call: "La condivisione dello schermo si è interrotta quando la chiamata è diventata di gruppo"
     admit_failed: Impossibile ammettere questa persona
     admit_all_failed: Impossibile ammettere tutti
     deny_failed: Impossibile rifiutare questa persona

@@ -6,6 +6,7 @@ mod media_ticks;
 mod mic_start;
 mod peer_sdp;
 mod setup;
+mod share_carry;
 mod signaling_loop;
 mod stats;
 mod teardown;
@@ -16,6 +17,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use self::share_carry::{
+    ShareCarry, carry_share_to_own_line, share_carry_failed, stop_carried_share,
+};
 use self::{audio_switch::*, bots::*, escalation::*, peer_sdp::*, stats::*, teardown::*};
 
 use chatsvc::TrouterCallback;
@@ -74,10 +78,11 @@ use crate::notices::{
     NOT_CONNECTED_FOR_VIDEO, ON_HOLD_NOTICE, RAISE_HAND_FAILED_NOTICE, REACTION_FAILED_NOTICE,
     RECORDING_JOIN_FAILED_NOTICE, RECORDING_NOT_STARTED_NOTICE, RECORDING_START_FAILED_NOTICE,
     RECORDING_STOP_FAILED_NOTICE, REMOVE_PARTICIPANT_FAILED_NOTICE, RESUME_FAILED_NOTICE,
-    SHARE_QUEUED_NOTICE, SHARE_REFUSED_NOTICE, SHARING_START_NOTICE, SPOTLIGHT_FAILED_NOTICE,
-    STOP_SPOTLIGHT_FAILED_NOTICE, TRANSFER_CALL_FAILED_NOTICE, TRANSFER_FAILED_NOTICE,
-    TRANSFER_NOT_ALLOWED_NOTICE, TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE,
-    WHITEBOARD_OPEN_FAILED_NOTICE, WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
+    SHARE_QUEUED_NOTICE, SHARE_REFUSED_NOTICE, SHARE_STOPPED_GROUP_CALL_NOTICE,
+    SHARING_START_NOTICE, SPOTLIGHT_FAILED_NOTICE, STOP_SPOTLIGHT_FAILED_NOTICE,
+    TRANSFER_CALL_FAILED_NOTICE, TRANSFER_FAILED_NOTICE, TRANSFER_NOT_ALLOWED_NOTICE,
+    TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE, WHITEBOARD_OPEN_FAILED_NOTICE,
+    WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
 };
 use crate::organizer::{MeetingCapability, Modality, StateStep, Target, modality_steps};
 use crate::outcome::{embedded_end, failed_participant_count, outcome_summary};
@@ -117,7 +122,7 @@ use crate::video_layout::{
 use crate::video_receive::{
     ReceiveChange, SourceRequester, VideoCounters, VideoReceive, spawn_video_pump,
 };
-use crate::video_send::{LocalVideo, SendSource, VideoMode};
+use crate::video_send::{LocalVideo, SendSource, VideoMode, line_sends};
 use crate::whiteboard;
 
 const END_CALLBACK_WAIT: Duration = Duration::from_secs(4);
@@ -595,6 +600,7 @@ async fn drive(
         let same_peer_grace_until = session.same_peer_grace_until;
         let outgoing_deadline = session.outgoing_deadline;
         let keep_alive_at = session.keep_alive_at;
+        let share_carry_at = session.share_carry.deadline();
         let restart_ready = session.restart_requested
             && session.same_peer.is_none()
             && session.next.is_none()
@@ -632,6 +638,9 @@ async fn drive(
             }
             _ = sleep_until(keep_alive_at.unwrap_or_else(far_future)), if keep_alive_at.is_some() => {
                 DriveWake::KeepAlive
+            }
+            _ = sleep_until(share_carry_at.unwrap_or_else(far_future)), if share_carry_at.is_some() => {
+                DriveWake::ShareCarry
             }
         };
         let step = match wake {
@@ -872,6 +881,10 @@ async fn drive(
                 )
                 .await?
             }
+            DriveWake::ShareCarry => {
+                carry_share_to_own_line(&mut session, options, live, control, timeline).await;
+                setup::DriveStep::Stay
+            }
         };
         match step {
             setup::DriveStep::Stop => break,
@@ -906,6 +919,7 @@ enum DriveWake {
     SamePeerGrace,
     OutgoingTimeout,
     KeepAlive,
+    ShareCarry,
 }
 
 fn far_future() -> Instant {

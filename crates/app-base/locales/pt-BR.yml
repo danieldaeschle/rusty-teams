@@ -445,6 +445,7 @@ calls:
     camera_effects_failed: Não foi possível iniciar os efeitos da câmera. Seu vídeo ficará oculto enquanto um plano de fundo estiver selecionado.
     camera_stopped: "Câmera parou: %{detail}"
     screen_share_stopped: "Compartilhamento de tela parou: %{detail}"
+    share_stopped_group_call: "O compartilhamento de tela parou quando a chamada passou a ser em grupo"
     admit_failed: Não foi possível admitir essa pessoa
     admit_all_failed: Não foi possível admitir todos
     deny_failed: Não foi possível recusar essa pessoa

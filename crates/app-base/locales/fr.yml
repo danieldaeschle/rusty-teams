@@ -595,6 +595,7 @@ calls:
     camera_effects_failed: Impossible de démarrer les effets de caméra. Votre vidéo reste masquée tant qu’un arrière-plan est sélectionné.
     camera_stopped: "Caméra arrêtée : %{detail}"
     screen_share_stopped: "Partage d'écran arrêté : %{detail}"
+    share_stopped_group_call: "Le partage d'écran s'est arrêté quand l'appel est devenu un appel de groupe"
     admit_failed: "Impossible d'admettre cette personne"
     admit_all_failed: "Impossible d'admettre tout le monde"
     deny_failed: Impossible de refuser cette personne

@@ -595,6 +595,7 @@ calls:
     camera_effects_failed: Die Kameraeffekte konnten nicht gestartet werden. Ihr Video bleibt ausgeblendet, solange ein Hintergrund ausgewählt ist.
     camera_stopped: "Kamera gestoppt: %{detail}"
     screen_share_stopped: "Bildschirmfreigabe gestoppt: %{detail}"
+    share_stopped_group_call: "Bildschirmfreigabe gestoppt, weil aus dem Anruf ein Gruppenanruf wurde"
     admit_failed: Diese Person konnte nicht zugelassen werden
     admit_all_failed: Nicht alle konnten zugelassen werden
     deny_failed: Diese Person konnte nicht abgewiesen werden
