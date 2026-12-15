@@ -220,9 +220,19 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
                     &state.read(cx).account,
                 );
             }
+            // For the typed work email the restart takes the account alone, as the prompt's own
+            // relaunch does: `--personal` would put the personal context in its place.
+            let arguments = match pending.next_email {
+                Some(_) => store::account::process()
+                    .arguments()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                None => app_base::start_flags::current_restart_arguments(),
+            };
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
-                    .args(app_base::start_flags::current_restart_arguments())
+                    .args(arguments)
                     .env(
                         app_base::updater::RELAUNCH_ENV,
                         std::process::id().to_string(),
@@ -256,17 +266,23 @@ fn marker_path(account: &Account) -> Option<PathBuf> {
         .map(|folder| folder.join(MARKER_FILE))
 }
 
-/// A sign-out that a later start still retries. Its start asks for an email instead of
-/// signing in: a sign-in now would be removed by that retry. A marker that cannot be read
-/// does not hold the prompt, or one that stays unreadable would hold it at every start.
-pub fn retry_pending(account: &Account) -> bool {
-    marker_path(account)
-        .and_then(|marker| std::fs::read_to_string(marker).ok())
-        .is_some_and(|text| retried(&text))
+/// What the start's [`finish_pending`] did.
+#[derive(Debug, Default)]
+pub struct Finished {
+    /// The text key of the notice the window shows.
+    pub notice: Option<&'static str>,
+    /// A later start retries the sign-out. This one asks for an email instead of signing in:
+    /// that retry would remove a sign-in made now.
+    pub left_to_retry: bool,
 }
 
-fn retried(marker_text: &str) -> bool {
-    Pending::read(marker_text).attempts < MAX_ATTEMPTS
+/// Whether the marker asks a later start to retry, after the start's `notice`. A sign-out
+/// given up is not retried, whatever stays on disk, and a marker that cannot be read does not
+/// hold the prompt either, or one that stays unreadable would hold it at every start.
+fn left_to_retry(marker: &Path, notice: Option<&str>) -> bool {
+    notice != Some("sign_out.given_up")
+        && std::fs::read_to_string(marker)
+            .is_ok_and(|text| Pending::read(&text).attempts < MAX_ATTEMPTS)
 }
 
 /// Runs at start, before the store, the orgs and the sign-in browser open: after a sign-out,
@@ -275,15 +291,23 @@ fn retried(marker_text: &str) -> bool {
 /// Windows the WebView2 folders.
 ///
 /// When something cannot be removed the marker stays, so the next start tries again (up to
-/// [`MAX_ATTEMPTS`] starts). Returns the text key of the notice the window shows then.
-pub fn finish_pending(account: &Account) -> Option<&'static str> {
-    let marker = marker_path(account).filter(|marker| marker.exists())?;
-    let data_dir = marker.parent()?;
-    finish_pending_with(
+/// [`MAX_ATTEMPTS`] starts).
+pub fn finish_pending(account: &Account) -> Finished {
+    let Some(marker) = marker_path(account).filter(|marker| marker.exists()) else {
+        return Finished::default();
+    };
+    let Some(data_dir) = marker.parent() else {
+        return Finished::default();
+    };
+    let notice = finish_pending_with(
         &marker,
         |work_only| remove_account(account, data_dir, work_only),
         |email| app_base::account_context::after_work_account_removed(account, email),
-    )
+    );
+    Finished {
+        notice,
+        left_to_retry: left_to_retry(&marker, notice),
+    }
 }
 
 /// The marker's part of [`finish_pending`]. `remove` removes the account, or its work context
@@ -294,7 +318,7 @@ fn finish_pending_with(
     remove: impl FnOnce(bool) -> Vec<String>,
     work_removed: impl FnOnce(Option<&str>),
 ) -> Option<&'static str> {
-    let text = match std::fs::read_to_string(marker) {
+    let text = match read_marker(marker) {
         Ok(text) => text,
         Err(error) => {
             // Unread, the marker could ask for less than both contexts: remove nothing.
@@ -374,6 +398,22 @@ fn retire_or_count_with(
 
 fn attempts(marker_text: &str) -> u32 {
     marker_text.trim().parse().unwrap_or(0)
+}
+
+/// Reads the marker, retrying a moment: a scanner may hold it at start. Unread, the start would
+/// sign in, and the next one would remove that sign-in.
+fn read_marker(marker: &Path) -> std::io::Result<String> {
+    let deadline = Instant::now() + RETIRE_WAIT;
+    loop {
+        match std::fs::read_to_string(marker) {
+            Err(error)
+                if error.kind() != std::io::ErrorKind::NotFound && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            read => return read,
+        }
+    }
 }
 
 /// Removes the marker, retrying a moment as the account's own files are: a scanner may still
@@ -1202,20 +1242,53 @@ mod tests {
 
     #[test]
     fn a_start_with_a_sign_out_left_to_retry_does_not_sign_in() {
-        use super::retried;
-        for marker in [
+        use super::left_to_retry;
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("sign-out-pending");
+        let incomplete = Some("sign_out.incomplete");
+        for text in [
             "1",
             "2",
             "work 1",
             "work 2",
-            "work-email bob@contoso.example",
+            "work-email bob@contoso.example 1",
         ] {
-            assert!(retried(marker), "{marker}");
+            std::fs::write(&marker, text).unwrap();
+            assert!(left_to_retry(&marker, incomplete), "{text}");
+            // Given up, even with its marker kept by a lock: nothing removes a sign-in now.
+            assert!(!left_to_retry(&marker, Some("sign_out.given_up")), "{text}");
         }
-        // Given up: nothing removes a sign-in any more.
-        for marker in ["3", "work 3"] {
-            assert!(!retried(marker), "{marker}");
+        for text in ["3", "work 3"] {
+            std::fs::write(&marker, text).unwrap();
+            assert!(!left_to_retry(&marker, incomplete), "{text}");
         }
+        std::fs::remove_file(&marker).unwrap();
+        assert!(!left_to_retry(&marker, None), "finished");
+        // A marker that cannot be read would hold every start.
+        std::fs::create_dir(&marker).unwrap();
+        assert!(!left_to_retry(&marker, incomplete), "unreadable");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_marker_held_a_moment_is_still_read() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("sign-out-pending");
+        std::fs::write(&marker, "work 1").unwrap();
+        // Shared with nobody, as a scanner may open it.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&marker)
+            .unwrap();
+        assert!(std::fs::read_to_string(&marker).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        assert_eq!(super::read_marker(&marker).unwrap(), "work 1");
+        release.join().unwrap();
     }
 
     #[test]

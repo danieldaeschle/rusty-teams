@@ -26,7 +26,8 @@ const GAP: f32 = 12.;
 pub struct ColdStartEmailPrompt {
     app: Entity<AppState>,
     input: Entity<InputState>,
-    checking: bool,
+    /// The submitted email whose answer the form waits for.
+    checking: Option<u64>,
     _subscription: Subscription,
     _account_change: Subscription,
 }
@@ -41,7 +42,7 @@ impl ColdStartEmailPrompt {
         ColdStartEmailPrompt {
             app,
             input,
-            checking: false,
+            checking: None,
             _subscription: subscription,
             _account_change: account_change,
         }
@@ -56,12 +57,20 @@ impl ColdStartEmailPrompt {
         cx: &mut Context<Self>,
     ) {
         if app.read(cx).cold_start_account_change.is_none() {
+            // A later email, perhaps at the prompt of another org, took this one's place.
+            if self
+                .checking
+                .is_some_and(AppState::cold_start_email_answered)
+            {
+                self.checking = None;
+                cx.notify();
+            }
             return;
         }
         let Some(change) = app.update(cx, |state, _| state.cold_start_account_change.take()) else {
             return;
         };
-        self.checking = false;
+        self.checking = None;
         cx.notify();
         crate::sign_out::confirm_account_change(&app, change, window, cx);
     }
@@ -85,24 +94,25 @@ impl ColdStartEmailPrompt {
     }
 
     fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.checking {
+        if self.checking.is_some() {
             return;
         }
         let email = self.email(cx);
         if email.is_empty() {
             return;
         }
-        self.checking = true;
-        cx.notify();
-        self.app
+        let submission = self
+            .app
             .update(cx, |state, cx| state.submit_cold_start_email(email, cx));
+        self.checking = Some(submission);
+        cx.notify();
         // The app relaunches once the realm lookup finishes, or asks through `on_app_changed`.
     }
 }
 
 impl Render for ColdStartEmailPrompt {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let checking = self.checking;
+        let checking = self.checking.is_some();
         let app_icon = crate::active_appearance::current(cx).app_icon;
         v_flex()
             .id("cold-start-email-prompt")
@@ -187,7 +197,7 @@ mod tests {
 
         // As after a submitted work email of another account than the cached one.
         cx.update(|_, cx| {
-            prompt.update(cx, |prompt, _| prompt.checking = true);
+            prompt.update(cx, |prompt, _| prompt.checking = Some(1));
             app.update(cx, |state, cx| {
                 state.cold_start_account_change = Some(ColdStartAccountChange {
                     typed: "bob@contoso.example".to_owned(),
@@ -203,8 +213,21 @@ mod tests {
             "the sign-out question shows"
         );
         cx.update(|_, cx| {
-            assert!(!prompt.read(cx).checking, "the form takes another email");
+            assert_eq!(
+                prompt.read(cx).checking,
+                None,
+                "the form takes another email"
+            );
             assert_eq!(app.read(cx).cold_start_account_change, None);
         });
+
+        // An email typed later, at the prompt of another org, takes this one's place: the
+        // dropped answer frees the form.
+        cx.update(|_, cx| {
+            prompt.update(cx, |prompt, _| prompt.checking = Some(u64::MAX));
+            app.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(prompt.read(cx).checking, None));
     }
 }

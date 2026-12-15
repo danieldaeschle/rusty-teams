@@ -58,17 +58,16 @@ pub struct SessionEvents {
 
 impl AccountSession {
     /// Reads the account's context and orgs and opens its cache. Nothing connects yet.
-    pub fn open(account: Account, arguments: &Arguments) -> AccountSession {
+    /// `sign_out_held`: this start left a sign-out for a later one to retry
+    /// ([`crate::sign_out::Finished`]).
+    pub fn open(account: Account, arguments: &Arguments, sign_out_held: bool) -> AccountSession {
         // Cold start (ADR 0031): if there is neither a persisted account context nor an existing
         // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
         // for an email before opening any browser/backend.
         let mut needs_email_prompt = false;
         // A sign-out left to retry would remove a sign-in made now, a new work account's drafts
         // included (ADR 0029): ask for an email until it is done or given up, whatever the
-        // flags. A cache the flags name is not the account's, and no sign-out removes it.
-        let sign_out_held = !arguments.demo
-            && arguments.database.is_none()
-            && crate::sign_out::retry_pending(&account);
+        // flags. `--demo` and `--database` finish no sign-out, so nothing holds them.
         let account_context = if arguments.demo {
             AccountContext {
                 context: if arguments.demo_personal {
@@ -108,6 +107,7 @@ impl AccountSession {
             || !app_base::account_context::os_sso_refused(&account);
         #[cfg(windows)]
         if !arguments.demo
+            && !needs_email_prompt
             && arguments.database.is_none()
             && arguments.endpoint.is_none()
             && !os_sso
@@ -138,7 +138,8 @@ impl AccountSession {
                 .map(|path| Orgs::load(&path))
                 .unwrap_or_default()
         };
-        let start_org = orgs.active_guest().cloned();
+        // The email prompt and the notice of a sign-out left to retry show in the home org.
+        let start_org = orgs.active_guest().cloned().filter(|_| !needs_email_prompt);
         orgs.active = None;
         let store = if arguments.demo {
             let store = Store::open_in_memory().expect("in-memory store");
@@ -427,7 +428,7 @@ mod tests {
             ..Arguments::default()
         };
         let account = Account::named("session-test-demo").unwrap();
-        let mut session = AccountSession::open(account.clone(), &arguments);
+        let mut session = AccountSession::open(account.clone(), &arguments, false);
         #[cfg(windows)]
         session.start(&arguments, &user_activity::UserInput::new(), String::new());
         #[cfg(not(windows))]
@@ -464,13 +465,13 @@ mod tests {
             ),
         ];
         for (flag, arguments) in &flagged {
-            std::fs::create_dir_all(&root).unwrap();
-            std::fs::write(root.join("sign-out-pending"), "work 1").unwrap();
-            let session = AccountSession::open(account.clone(), arguments);
+            let session = AccountSession::open(account.clone(), arguments, true);
             let held = session.mode.needs_email_prompt;
             drop(session);
+            // Held, the start saves no context either: `--personal` would adopt one.
+            let context_saved = root.join("account-context.json").exists();
             let _ = std::fs::remove_dir_all(&root);
-            assert!(held, "{flag}");
+            assert!(held && !context_saved, "{flag}");
         }
         if let Some(parent) = root.parent() {
             let _ = std::fs::remove_dir(parent);
@@ -487,7 +488,7 @@ mod tests {
             ..Arguments::default()
         };
         let account = Account::named("session-test-database").unwrap();
-        let session = AccountSession::open(account.clone(), &arguments);
+        let session = AccountSession::open(account.clone(), &arguments, false);
         assert_eq!(session.mode.context, TeamsContext::Work);
         assert!(!session.mode.needs_email_prompt);
         assert!(database.is_file());
