@@ -273,7 +273,9 @@ mod tests {
         );
         assert!(opens(8), "wt.exe-shim is another program");
         if cfg!(windows) {
-            assert_eq!(loaded.agents, saved.agents);
+            let mut expected = saved.agents.clone();
+            expected[3] = AgentProfile::claude_wsl();
+            assert_eq!(loaded.agents, expected);
         } else {
             assert_eq!(loaded.agents[..2], AgentSettings::default().agents[..]);
         }

@@ -192,10 +192,16 @@ pub fn open_session(session_id: &str, cx: &mut App) {
 }
 
 fn open_run_session(run: &AgentRun, cx: &mut App) {
-    let Some(handle) = cx.try_global::<AppHandle>() else {
-        return;
+    // The settings in memory, as `can_open_session` reads them, so the button and the click agree.
+    let settings = match runs_handle(cx) {
+        Some(runs) => runs.read(cx).settings().clone(),
+        None => {
+            let Some(handle) = cx.try_global::<AppHandle>() else {
+                return;
+            };
+            store::load_settings(&handle.0.read(cx).store)
+        }
     };
-    let settings = store::load_settings(&handle.0.read(cx).store);
     let Some(profile) = settings
         .agents
         .iter()
