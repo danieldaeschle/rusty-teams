@@ -1,0 +1,32 @@
+---
+status: proposed
+date: 2026-12-15
+---
+
+# ADR 0039: macOS sign-in and session host in WKWebView
+
+## Context
+
+ADR 0003 keeps Windows on embedded WebView2 and puts Linux and macOS on a managed Chrome or Firefox with a debug port. On macOS that costs a full browser process (close to a gigabyte with the Teams web app loaded, see ADR 0022), needs Chrome or Firefox installed, and keeps sign-in cookies in an external profile the app does not own.
+
+WebView2 has two macOS equivalents in reach: an embedded WKWebView, controlled from Rust through objc2, and the system browser. WKWebView cannot speak CDP and cannot run off the main thread. The session layer already tolerates both constraints elsewhere: the Firefox transport (ADR 0003) answers the same small CDP subset over WebDriver BiDi, and supports_cdp() == false already gates the MSAL cookie work that needs raw CDP.
+
+The session surface a transport must answer is small: evaluate JavaScript, add a message binding, inject a script on new documents, navigate, reload, read and set cookies, and report frame navigations. Each maps to a WKWebView API: evaluateJavaScript, a WKScriptMessageHandler on the user content controller, WKUserScript at document start, loadRequest, and the default website data store cookie store.
+
+## Decision (proposed)
+
+On macOS, replace the managed browser with a hidden WKWebView host inside the app, behind the same session::Transport trait the WebView2 and BiDi hosts implement. The host owns two pages, Teams and Outlook, in the default website data store, which is the same sharing model the managed Chrome profile uses today. Sign-in shows the page in a visible window until the login completes, then hides it again.
+
+Windows keeps WebView2. Linux keeps managed Chrome and Firefox. Nothing above the transport changes.
+
+## Consequences
+
+- macOS no longer needs Chrome or Firefox installed to sign in, and drops the external browser process.
+- The Safari user agent is a risk: Microsoft may serve or gate the Teams web app differently. A probe must confirm the sign-in page loads and the MSAL cache works before this replaces the browser path.
+- WKWebView must be created and used on the main thread, which GPUI owns on macOS. The host thread dispatches to the main queue and forwards delegate callbacks back.
+- Hidden web views may throttle timers. The parking strategy from ADR 0022 (navigate the idle page to a local robots.txt) applies here too, and the probe must confirm timers run in a hidden window before parking is needed.
+- Page media permission prompts belong to the app bundle. The host denies page capture requests by default; Rust owns camera and microphone natively.
+- Sign-out (ADR 0029) must also clear the WKWebView data store alongside the browser profiles.
+- Visible embeds are a later step: channel website tabs, inline video, and task dialogs need the GPUI window NSView as a parent, which GPUI exposes through its window handle.
+
+Probe results (2026-12-15, crates/webview/examples/wk_probe.rs): a hidden WKWebView with a Safari user agent loaded teams.cloud.microsoft, redirected to the MSAL authorize endpoint, and reported title and readyState complete. A document-start user script marker was present on both documents. A 500 ms interval in the hidden web view ticked at full rate over the probe window. Sign-in completion still needs a visible-window test with a real account.
