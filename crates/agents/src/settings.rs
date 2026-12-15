@@ -68,6 +68,16 @@ fn host_preset_of(wsl: AgentProfile) -> AgentProfile {
     AgentProfile { id: wsl.id, ..host }
 }
 
+/// True when the command starts Windows Terminal, by any path or case.
+fn runs_windows_terminal(command: &str) -> bool {
+    let program = crate::template::split_command(command)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    program.rsplit(['/', '\\']).next() == Some("wt.exe")
+}
+
 fn check_placeholders(item_id: &str, texts: &[&str], problems: &mut Vec<SettingsProblem>) {
     for text in texts {
         for placeholder in placeholders_in(text) {
@@ -114,12 +124,7 @@ impl AgentSettings {
                 *agent = host_preset_of(agent.clone());
             }
             // Windows Terminal never starts off Windows; an empty command hides "Open session".
-            if !cfg!(windows)
-                && agent
-                    .open_session_command
-                    .trim_start()
-                    .starts_with("wt.exe")
-            {
+            if !cfg!(windows) && runs_windows_terminal(&agent.open_session_command) {
                 agent.open_session_command.clear();
             }
         }
@@ -229,7 +234,44 @@ mod tests {
         edited.id = "mine".to_string();
         edited.command.push_str(" --model opus");
         saved.agents.push(edited.clone());
+        let mut legacy = AgentProfile::claude_wsl();
+        legacy.open_session_command = crate::profile::LEGACY_CLAUDE_WSL_OPEN_SESSION.to_string();
+        saved.agents.push(legacy);
+        let mut kitty = AgentProfile::claude_host();
+        kitty.id = "kitty".to_string();
+        kitty.open_session_command = "kitty claude --resume {session_id}".to_string();
+        saved.agents.push(kitty);
+        for (index, command) in [
+            r#""wt.exe" -d {cwd} claude"#,
+            r"WT.EXE claude",
+            r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.exe claude",
+            "wt.exe-shim claude",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut agent = AgentProfile::claude_host();
+            agent.id = format!("wt{index}");
+            agent.open_session_command = command.to_string();
+            saved.agents.push(agent);
+        }
         let loaded = AgentSettings::from_json(&saved.to_json()).unwrap();
+        let opens = |index: usize| !loaded.agents[index].open_session_command.is_empty();
+        assert_eq!(
+            loaded.agents[3].environment,
+            if cfg!(windows) {
+                crate::profile::Environment::Wsl { distro: None }
+            } else {
+                crate::profile::Environment::Host
+            }
+        );
+        assert!(opens(4));
+        assert_eq!(
+            [opens(5), opens(6), opens(7)],
+            [cfg!(windows); 3],
+            "wt.exe by any path or case"
+        );
+        assert!(opens(8), "wt.exe-shim is another program");
         if cfg!(windows) {
             assert_eq!(loaded.agents, saved.agents);
         } else {
