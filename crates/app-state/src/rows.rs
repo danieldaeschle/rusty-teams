@@ -1117,9 +1117,7 @@ fn post_row(
     replies.sort_by_key(|reply| reply.created_at);
     let hidden = match layout {
         crate::chat_settings_actions::ChannelLayout::Posts => 0,
-        crate::chat_settings_actions::ChannelLayout::Threads => {
-            replies.len().saturating_sub(POST_VISIBLE_REPLIES)
-        }
+        crate::chat_settings_actions::ChannelLayout::Threads => replies.len(),
     };
     PostRow {
         root,

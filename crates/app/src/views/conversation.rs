@@ -268,6 +268,9 @@ pub struct ConversationView {
     feed_at_top: bool,
     last_channel_post_order: ChannelPostOrder,
     last_channel_layout: crate::chat_settings_actions::ChannelLayout,
+    side_thread_root: Option<String>,
+    side_thread_input: Option<Entity<InputState>>,
+    side_thread_subscription: Option<Subscription>,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
     draft_active: bool,
@@ -931,6 +934,9 @@ impl ConversationView {
             feed_at_top: true,
             last_channel_post_order,
             last_channel_layout,
+            side_thread_root: None,
+            side_thread_input: None,
+            side_thread_subscription: None,
             older_anchor: None,
             draft,
             draft_active: false,
@@ -1138,6 +1144,9 @@ impl ConversationView {
                 self.last_channel_layout = layout;
                 if order_changed {
                     self.feed_stash = None;
+                    if layout == crate::chat_settings_actions::ChannelLayout::Posts {
+                        self.side_thread_root = None;
+                    }
                 }
                 self.rebuild(order_changed && self.in_feed(), cx);
             }
@@ -1802,6 +1811,217 @@ impl ConversationView {
 const GROUP_KIND: &str = "group";
 const HEADER_DIVIDER_HEIGHT: f32 = 20.;
 
+impl ConversationView {
+    pub(super) fn open_side_thread(
+        &mut self,
+        root_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.side_thread_root = Some(root_id);
+        let input = self.ensure_side_thread_input(window, cx);
+        input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(super) fn close_side_thread(&mut self, cx: &mut Context<Self>) {
+        self.side_thread_root = None;
+        cx.notify();
+    }
+
+    fn ensure_side_thread_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some(input) = &self.side_thread_input {
+            return input.clone();
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Reply in thread..."));
+        let subscription = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
+            if matches!(
+                event,
+                gpui_kit::component::input::InputEvent::PressEnter { shift: false, .. }
+            ) {
+                let text = input.read(cx).value().to_string();
+                let trimmed = text.trim().to_owned();
+                if !trimmed.is_empty()
+                    && let Some(root_id) = this.side_thread_root.clone()
+                {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                    let outgoing = crate::views::composer::Outgoing {
+                        draft: teams_core::Draft::plain(&trimmed),
+                        subject: None,
+                        mentions: Vec::new(),
+                        reply: None,
+                        edit: None,
+                        images: Vec::new(),
+                        files: Vec::new(),
+                        link_preview: None,
+                        importance: store::MessageImportance::Normal,
+                        banner: None,
+                    };
+                    let id = format!(
+                        "side-thread-{}",
+                        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+                    );
+                    this.send_as(id, outgoing, Some(root_id), window, cx);
+                }
+            }
+        });
+        self.side_thread_subscription = Some(subscription);
+        self.side_thread_input = Some(input.clone());
+        input
+    }
+
+    fn render_side_thread_pane(
+        &mut self,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let input = self.ensure_side_thread_input(window, cx);
+        let Some(conversation_id) = self.current.as_ref().map(|c| match &c.selection {
+            Selection::Chat(id) | Selection::Channel(id) => id.clone(),
+        }) else {
+            return div().into_any_element();
+        };
+        let records = self
+            .app
+            .read(cx)
+            .store
+            .messages(&conversation_id, None, 500)
+            .unwrap_or_default();
+        let mut thread_messages: Vec<store::MessageRecord> = records
+            .into_iter()
+            .filter(|m| {
+                m.message_id == root_id || m.reply_to_id.as_deref() == Some(root_id)
+            })
+            .collect();
+        thread_messages.sort_by_key(|m| m.created_at);
+
+        let mut list = v_flex()
+            .id("side-thread-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(14.))
+            .py(px(10.))
+            .gap(px(10.));
+        for (i, msg) in thread_messages.iter().enumerate() {
+            let sender = msg
+                .sender_name
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "Unknown".to_owned());
+            let time = msg
+                .created_at
+                .with_timezone(&chrono::Local)
+                .format("%b %e, %H:%M")
+                .to_string();
+            let body = message_text(msg);
+            let is_root = i == 0 && msg.message_id == root_id;
+            list = list.child(
+                v_flex()
+                    .w_full()
+                    .gap(px(3.))
+                    .when(is_root, |card| {
+                        card.pb(px(10.))
+                            .border_b_1()
+                            .border_color(theme::border())
+                    })
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .items_baseline()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::text())
+                                    .child(sender),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme::text_muted())
+                                    .child(time),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(theme::text_soft())
+                            .child(body),
+                    ),
+            );
+        }
+
+        v_flex()
+            .w(px(380.))
+            .flex_none()
+            .h_full()
+            .bg(theme::surface())
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme::border())
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .h(px(48.))
+                    .flex_none()
+                    .px(px(14.))
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(theme::border())
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child("Thread"),
+                    )
+                    .child(
+                        div()
+                            .id("side-thread-close")
+                            .size(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|btn| btn.bg(theme::popup_hover()))
+                            .child(icon(IconName::X, 15., theme::text_muted()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_side_thread(cx);
+                            })),
+                    ),
+            )
+            .child(list)
+            .child(
+                div()
+                    .flex_none()
+                    .p(px(10.))
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .child(
+                        div()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .bg(theme::surface_raised())
+                            .child(
+                                gpui_kit::component::input::Input::new(&input)
+                                    .appearance(false)
+                                    .bordered(false),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let background = theme::surface();
@@ -1904,7 +2124,62 @@ impl Render for ConversationView {
                     Some(Row::Post(post)) => {
                         let actions = env.post_actions(post, window, cx);
                         let state = env.app.read(cx);
-                        render_post(post, index, actions, &state.directory, cx)
+                        if state.channel_layout
+                            == crate::chat_settings_actions::ChannelLayout::Threads
+                        {
+                            let root_id = post.root.key.clone();
+                            let reply_count = post.hidden_reply_count;
+                            let link_label = if reply_count == 1 {
+                                "1 reply".to_owned()
+                            } else if reply_count > 1 {
+                                format!("{reply_count} replies")
+                            } else {
+                                "Reply in thread".to_owned()
+                            };
+                            let view = env.view.clone();
+                            v_flex()
+                                .w_full()
+                                .child(render_message_row(
+                                    &post.root,
+                                    index,
+                                    actions.root,
+                                    &state.directory,
+                                    cx,
+                                ))
+                                .child(
+                                    h_flex()
+                                        .id(SharedString::from(format!(
+                                            "slack-thread-link-{root_id}-{index}"
+                                        )))
+                                        .pl(px(56.))
+                                        .pb(px(6.))
+                                        .gap(px(6.))
+                                        .items_center()
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .font_weight(if reply_count > 0 {
+                                            FontWeight::MEDIUM
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(if reply_count > 0 {
+                                            theme::accent_text()
+                                        } else {
+                                            theme::text_faint()
+                                        })
+                                        .hover(|row| row.text_color(theme::accent_text()))
+                                        .child(link_label)
+                                        .on_click(move |_, window, cx| {
+                                            let root_id = root_id.clone();
+                                            let _ = view.update(cx, |this, cx| {
+                                                this.open_side_thread(root_id, window, cx);
+                                            });
+                                        }),
+                                )
+                                .into_any_element()
+                        } else {
+                            render_post(post, index, actions, &state.directory, cx)
+                        }
                     }
                     Some(Row::Skeleton(skeleton)) => render_skeleton_row(skeleton, index),
                     Some(Row::LoadOlder) => {
@@ -2203,15 +2478,26 @@ impl Render for ConversationView {
                 }
             }));
         let root = root.child(crate::inline_video::sentinel());
-        let body = match copilot_island {
-            Some(island) => h_flex()
+        let side_thread = self
+            .side_thread_root
+            .clone()
+            .filter(|_| {
+                self.in_feed()
+                    && self.channel_layout(cx)
+                        == crate::chat_settings_actions::ChannelLayout::Threads
+            })
+            .map(|root_id| self.render_side_thread_pane(&root_id, window, cx));
+        let body = if copilot_island.is_some() || side_thread.is_some() {
+            h_flex()
                 .size_full()
                 .min_w_0()
                 .gap(px(ISLAND_GAP))
                 .child(root)
-                .child(island)
-                .into_any_element(),
-            None => root.into_any_element(),
+                .children(side_thread)
+                .children(copilot_island)
+                .into_any_element()
+        } else {
+            root.into_any_element()
         };
         // The slot canvas measures against this box, which fills the view. The
         // pulsing dots are painted by a sibling of the view, not inside it.
