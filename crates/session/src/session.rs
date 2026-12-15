@@ -10,6 +10,7 @@ use tokio::time::{Instant, sleep};
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::events::TabControl;
+use crate::extensions::Extensions;
 use crate::native::NativeHttp;
 use crate::personal_account::OS_SSO_TOOK_PERSONAL_ACCOUNT;
 use crate::request::{ApiResponse, Method, Outcome, Request, WireRequest, WireResult};
@@ -111,6 +112,7 @@ pub struct Session {
     token_waits: Arc<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     native: Option<Arc<NativeHttp>>,
     tenant: Option<Arc<str>>,
+    extensions: Arc<Extensions>,
 }
 
 impl Session {
@@ -136,6 +138,7 @@ impl Session {
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
+            extensions: Arc::default(),
         })
     }
 
@@ -169,6 +172,7 @@ impl Session {
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
             tenant: Some(tenant_id.to_ascii_lowercase().into()),
+            extensions: Arc::default(),
             ..self.clone()
         }
     }
@@ -176,6 +180,12 @@ impl Session {
     /// The tenant set with [`Session::in_tenant`]; `None` is the account's home tenant.
     pub fn tenant(&self) -> Option<&str> {
         self.tenant.as_deref()
+    }
+
+    /// State another crate keeps for this session, one value per type: clones share it, a session
+    /// in another tenant starts with its own.
+    pub fn extension<T: Default + Send + Sync + 'static>(&self) -> Arc<T> {
+        self.extensions.get_or_default()
     }
 
     pub async fn request(
@@ -1054,6 +1064,33 @@ mod tests {
         assert_eq!(tenant_of(&home), Value::Null);
         assert_eq!(tenant_of(&guest), json!("aaaa-guest"));
         assert_eq!(home.tenant(), None);
+    }
+
+    #[tokio::test]
+    async fn clones_share_extensions_and_another_tenant_has_its_own() {
+        let home =
+            Session::with_transport(Arc::new(HoldRecorder::default()), SessionConfig::default())
+                .await
+                .unwrap();
+        home.extension::<StdMutex<Vec<u8>>>()
+            .lock()
+            .unwrap()
+            .push(1);
+        let shared = [home.clone(), home.with_independent_page_queue()];
+        for session in &shared {
+            assert_eq!(
+                *session.extension::<StdMutex<Vec<u8>>>().lock().unwrap(),
+                [1]
+            );
+        }
+        let guest = home.in_tenant("AAAA-Guest");
+        assert!(
+            guest
+                .extension::<StdMutex<Vec<u8>>>()
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     fn forced_in(expression: &str) -> bool {

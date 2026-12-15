@@ -1,6 +1,7 @@
 mod app;
 mod error;
 mod events;
+mod extensions;
 mod http;
 pub mod msal_key;
 mod native;

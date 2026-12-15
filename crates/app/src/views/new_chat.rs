@@ -182,11 +182,9 @@ fn pick_detail(pick: &Pick) -> String {
     }
 }
 
-fn pick_from_user(user: graph::User) -> Option<Pick> {
+fn pick_from_user(user: graph::User, organization: Option<String>) -> Option<Pick> {
     let mail = user.mail.or(user.user_principal_name);
     let name = user.display_name.or_else(|| mail.clone())?;
-    let organization =
-        teams_core::native::known_profile(&user.id).and_then(|profile| profile.tenant_name);
     Some(Pick {
         user_id: user.id,
         name,
@@ -460,6 +458,15 @@ impl NewChatDraft {
                         let suggestions = suggestions
                             .map(|suggestions| suggestions.people)
                             .unwrap_or_default();
+                        let directory = directory.map(|users| {
+                            users
+                                .into_iter()
+                                .map(|user| {
+                                    let organization = engine.known_organization(&user.id);
+                                    (user, organization)
+                                })
+                                .collect::<Vec<_>>()
+                        });
                         (directory, suggestions)
                     });
                     let result = receiver.await;
@@ -490,7 +497,10 @@ impl NewChatDraft {
         &mut self,
         generation: u64,
         result: Result<
-            (teams_core::Result<Vec<graph::User>>, Vec<SearchPerson>),
+            (
+                teams_core::Result<Vec<(graph::User, Option<String>)>>,
+                Vec<SearchPerson>,
+            ),
             tokio::sync::oneshot::error::RecvError,
         >,
         cx: &mut Context<Self>,
@@ -512,7 +522,10 @@ impl NewChatDraft {
                         .iter()
                         .filter_map(pick_from_search_person)
                         .collect(),
-                    users.into_iter().filter_map(pick_from_user).collect(),
+                    users
+                        .into_iter()
+                        .filter_map(|(user, organization)| pick_from_user(user, organization))
+                        .collect(),
                 );
             }
             Ok((Err(_), suggestions)) if !suggestions.is_empty() => {
