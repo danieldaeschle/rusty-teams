@@ -21,6 +21,8 @@ mod linux_browser;
 mod linux_install;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod linux_park_personal;
 mod linux_update;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]

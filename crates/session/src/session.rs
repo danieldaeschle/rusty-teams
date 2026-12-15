@@ -655,6 +655,7 @@ impl Session {
         extra: Duration,
     ) -> Result<Option<Value>> {
         let mut slot = self.tabs[&app].lock().await;
+        let _lease = self.transport.lease_page(app).await;
         if slot.is_none() {
             let Some((control, _)) = self.transport.open(app, false).await? else {
                 return Ok(None);

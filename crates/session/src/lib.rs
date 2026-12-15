@@ -32,5 +32,5 @@ pub use scope::{GRAPH, IC3, NestedApp, PRESENCE, SPACES, Scope};
 pub use session::{DEFAULT_ENDPOINT, Session, SessionConfig, TabHold, UNSEAL_SCRIPT};
 pub use token_plane::{CONSUMER_TENANT_ID, CONSUMERS_AUTHORITY, TokenPlane, TokenTransport};
 pub use trace::{RequestTrace, TraceSink};
-pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, Transport};
+pub use transport::{BoxFuture, CdpTransport, Diagnosis, OpenedTab, PageLease, Transport};
 pub use user_realm::{RealmKind, classify_realm_json};
