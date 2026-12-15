@@ -23,7 +23,7 @@ use super::switcher_server::{
     PersonResult, merge_messages, people_results, server_message_results,
 };
 use super::widgets::icon;
-use crate::app_state::{AppState, Selection, chat_title};
+use crate::app_state::{AppState, MessageJump, Selection, chat_title};
 use crate::data::{Directory, is_one_on_one};
 use crate::format;
 use crate::fuzzy;
@@ -42,22 +42,17 @@ const MESSAGE_QUERY_DEBOUNCE: Duration = Duration::from_millis(450);
 const CARD_WIDTH: f32 = 520.;
 const CARD_TOP: f32 = 6.;
 
+#[derive(Clone)]
 pub enum SwitcherEvent {
     Pick(Selection),
-    PickMessage {
-        selection: Selection,
-        message_id: String,
-    },
-    PickPerson {
-        user_id: String,
-    },
+    PickMessage(MessageJump),
+    PickPerson { user_id: String },
     Close,
 }
 
 #[derive(Clone)]
 pub struct MessageResult {
-    pub selection: Selection,
-    pub message_id: String,
+    pub jump: MessageJump,
     pub author: String,
     pub conversation: String,
     pub date: String,
@@ -67,7 +62,7 @@ pub struct MessageResult {
 
 impl MessageResult {
     pub(super) fn key(&self) -> (&str, &str) {
-        (self.selection.conversation_id(), &self.message_id)
+        (self.jump.selection.conversation_id(), &self.jump.message_id)
     }
 }
 
@@ -101,8 +96,11 @@ pub fn message_results(
             let (conversation, selection) = conversations.get(&hit.conversation_id)?.clone();
             let (snippet, matches) = parse_snippet(&hit.snippet);
             Some(MessageResult {
-                selection,
-                message_id: hit.message_id,
+                jump: MessageJump {
+                    selection,
+                    message_id: hit.message_id,
+                    root_message_id: None,
+                },
                 author: hit
                     .sender_name
                     .unwrap_or_else(|| tr("switcher.unknown_sender")),
@@ -521,16 +519,23 @@ impl Switcher {
             .highlighted
             .checked_sub(self.results.len() + previous_people)
             .filter(|_| self.navigated)
-            .and_then(|index| self.messages.get(index))
-            .map(MessageResult::key);
-        let messages = merge_messages(
+            .and_then(|index| self.messages.get(index));
+        let mut messages = merge_messages(
             &self.local_messages,
             &self.suggested_messages,
             &self.queried_messages,
             MAX_MESSAGE_SUGGESTIONS,
         );
-        let held_position =
-            held_message.and_then(|key| messages.iter().position(|message| message.key() == key));
+        let held_position = held_message.map(|held| {
+            messages
+                .iter()
+                .position(|message| message.key() == held.key())
+                .unwrap_or_else(|| {
+                    // A full ranked page can displace the preview row under the keyboard cursor.
+                    messages.push(held.clone());
+                    messages.len() - 1
+                })
+        });
         self.messages = messages;
         self.highlighted = match held_position {
             Some(position) => self.results.len() + self.people.len() + position,
@@ -574,10 +579,7 @@ impl Switcher {
                 user_id: person.user_id.clone(),
             });
         } else if let Some(message) = message_index.and_then(|index| self.messages.get(index)) {
-            cx.emit(SwitcherEvent::PickMessage {
-                selection: message.selection.clone(),
-                message_id: message.message_id.clone(),
-            });
+            cx.emit(SwitcherEvent::PickMessage(message.jump.clone()));
         } else if self.message_search.is_none() {
             cx.emit(SwitcherEvent::Close);
         }
@@ -764,7 +766,7 @@ impl Render for Switcher {
         }
         for (offset, message) in self.messages.iter().enumerate() {
             let index = self.results.len() + self.people.len() + offset;
-            let (selection, message_id) = (message.selection.clone(), message.message_id.clone());
+            let jump = message.jump.clone();
             let marks = message
                 .matches
                 .iter()
@@ -839,10 +841,7 @@ impl Render for Switcher {
                             ),
                     )
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(SwitcherEvent::PickMessage {
-                            selection: selection.clone(),
-                            message_id: message_id.clone(),
-                        });
+                        cx.emit(SwitcherEvent::PickMessage(jump.clone()));
                     }))
                     .into_any_element(),
             );
@@ -912,8 +911,12 @@ impl Render for Switcher {
 
 #[cfg(test)]
 mod tests {
-    use super::{Candidate, CandidateAvatar, clamp_highlight, parse_snippet, row_position};
+    use super::{
+        Candidate, CandidateAvatar, Switcher, SwitcherEvent, clamp_highlight, parse_snippet,
+        row_position,
+    };
     use crate::app_state::Selection;
+    use teams_core::substrate_search::{SearchMessage, Suggestions};
     use teams_core::{HIGHLIGHT_END, HIGHLIGHT_START};
 
     #[test]
@@ -950,26 +953,22 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn global_search_keeps_a_post_missing_from_typeahead_and_beyond_the_preview(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use super::Switcher;
+    const CHANNEL: &str = "19:reviews@thread.tacv2";
+
+    fn search_switcher(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Entity<Switcher> {
         use crate::app_state::AppState;
         use gpui_kit::{AppContext as _, WindowOptions};
         use std::sync::Arc;
-        use teams_core::substrate_search::{SearchMessage, Suggestions};
 
         cx.update(gpui_kit::init);
-        let channel = "19:reviews@thread.tacv2";
-        let switcher = cx.update(|cx| {
+        cx.update(|cx| {
             let store = Arc::new(store::Store::open_in_memory().unwrap());
             let app = cx.new(|_| AppState::new(store, Default::default()));
             let candidates = vec![
                 ("Chat".into(), candidate(Selection::Chat("chat".into()))),
                 (
                     "Reviews".into(),
-                    candidate(Selection::Channel(channel.into())),
+                    candidate(Selection::Channel(CHANNEL.into())),
                 ),
             ];
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
@@ -977,7 +976,14 @@ mod tests {
             })
             .unwrap()
             .1
-        });
+        })
+    }
+
+    #[gpui_kit::test]
+    fn global_search_keeps_a_post_missing_from_typeahead_and_beyond_the_preview(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let switcher = search_switcher(cx);
         switcher.update(cx, |switcher, cx| {
             let generation = switcher.generation;
             let mut page: Vec<_> = (0..5)
@@ -988,7 +994,7 @@ mod tests {
                 })
                 .collect();
             page.push(SearchMessage {
-                conversation_id: channel.into(),
+                conversation_id: CHANNEL.into(),
                 message_id: "post".into(),
                 highlighted_summary: Some("Review PR <c0>48217</c0>".into()),
                 ..Default::default()
@@ -997,13 +1003,57 @@ mod tests {
             switcher.apply_server(generation, Suggestions::default(), cx);
             switcher.apply_local(generation, Vec::new(), cx);
             let post = &switcher.messages[5];
-            assert_eq!(post.key(), (channel, "post"));
+            assert_eq!(post.key(), (CHANNEL, "post"));
             assert_eq!(&post.snippet[post.matches[0].clone()], "48217");
 
             switcher.refresh("", cx);
             switcher.apply_message_query(generation, &page, cx);
             assert!(switcher.messages.is_empty());
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_full_ranked_page_keeps_the_keyboard_selected_channel_reply(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let switcher = search_switcher(cx);
+        let mut events = cx.events(&switcher);
+        switcher.update(cx, |switcher, cx| {
+            let generation = switcher.generation;
+            let page: Vec<_> = (0..5)
+                .map(|id| SearchMessage {
+                    conversation_id: "chat".into(),
+                    message_id: id.to_string(),
+                    ..Default::default()
+                })
+                .collect();
+            let reply = SearchMessage {
+                conversation_id: CHANNEL.into(),
+                message_id: "1".into(),
+                root_message_id: Some("root".into()),
+                ..Default::default()
+            };
+            switcher.apply_server(
+                generation,
+                Suggestions {
+                    messages: vec![page[0].clone(), reply],
+                    ..Default::default()
+                },
+                cx,
+            );
+            switcher.highlighted = 1;
+            switcher.navigated = true;
+            switcher.apply_message_query(generation, &page, cx);
+            switcher.apply_local(generation, Vec::new(), cx);
+            assert_eq!(switcher.messages.len(), page.len() + 1);
+            switcher.pick(cx);
+        });
+        let SwitcherEvent::PickMessage(jump) = events.try_recv().unwrap() else {
+            panic!("expected a jump to the selected reply");
+        };
+        assert_eq!(jump.selection, Selection::Channel(CHANNEL.into()));
+        assert_eq!(jump.message_id, "1");
+        assert_eq!(jump.root_message_id.as_deref(), Some("root"));
     }
 
     #[test]

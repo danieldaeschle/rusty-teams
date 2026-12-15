@@ -949,14 +949,9 @@ impl AppShell {
                         this.state
                             .update(cx, |state, cx| state.select(selection, cx));
                     }
-                    SwitcherEvent::PickMessage {
-                        selection,
-                        message_id,
-                    } => {
-                        let (selection, message_id) = (selection.clone(), message_id.clone());
-                        this.state.update(cx, |state, cx| {
-                            state.jump_to_message(selection, message_id, cx)
-                        });
+                    SwitcherEvent::PickMessage(jump) => {
+                        this.state
+                            .update(cx, |state, cx| state.jump_to(jump.clone(), cx));
                     }
                     SwitcherEvent::PickPerson { user_id } => {
                         let user_id = user_id.clone();

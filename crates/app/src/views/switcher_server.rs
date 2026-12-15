@@ -5,7 +5,7 @@ use chrono::NaiveDate;
 use teams_core::substrate_search::{SearchMessage, SearchPerson, split_highlights};
 
 use super::switcher::MessageResult;
-use crate::app_state::Selection;
+use crate::app_state::{MessageJump, Selection};
 use crate::format;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,8 +84,11 @@ pub fn server_message_results(
                     .unwrap_or(&message.preview),
             );
             Some(MessageResult {
-                selection,
-                message_id: message.message_id.clone(),
+                jump: MessageJump {
+                    selection,
+                    message_id: message.message_id.clone(),
+                    root_message_id: message.root_message_id.clone(),
+                },
                 author: message
                     .sender_name
                     .clone()
@@ -144,8 +147,11 @@ mod tests {
 
     fn message(id: &str, conversation_id: &str) -> MessageResult {
         MessageResult {
-            selection: Selection::Chat(conversation_id.to_owned()),
-            message_id: id.to_owned(),
+            jump: MessageJump {
+                selection: Selection::Chat(conversation_id.to_owned()),
+                message_id: id.to_owned(),
+                root_message_id: None,
+            },
             author: "Ada".to_owned(),
             conversation: "Chat".to_owned(),
             date: String::new(),
@@ -215,7 +221,7 @@ mod tests {
     #[test]
     fn a_full_cache_does_not_hide_a_channel_suggestion() {
         let mut post = message("1", "19:reviews");
-        post.selection = Selection::Channel("19:reviews".into());
+        post.jump.selection = Selection::Channel("19:reviews".into());
         let merged = merge_messages(
             &[message("1", "19:a"), message("2", "19:a")],
             &[post],
@@ -236,7 +242,7 @@ mod tests {
         );
         let ids: Vec<&str> = merged
             .iter()
-            .map(|message| message.message_id.as_str())
+            .map(|message| message.jump.message_id.as_str())
             .collect();
         assert_eq!(ids, ["2", "1", "3"]);
     }

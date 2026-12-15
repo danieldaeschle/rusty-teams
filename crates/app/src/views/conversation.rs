@@ -216,6 +216,7 @@ struct Current {
     selection: Selection,
     title: String,
     mode: ViewMode,
+    pending_reply_jump: Option<String>,
     loaded_limit: usize,
     loaded_count: usize,
     has_older: bool,
