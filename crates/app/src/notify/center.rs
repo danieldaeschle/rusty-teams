@@ -1072,18 +1072,24 @@ impl NotificationCenter {
                     AnyView::from(cx.new(|cx| MeetingToastView::new(center, toast_id, cx)))
                 }
             },
-            move |this, window| {
+            move |this, window, cx| {
                 this.call_opening.remove(&key);
                 if let Some(mut window) = window {
                     // A layer surface keeps the margins it opened with.
                     if layered && !window.fallback {
                         window.anchored = Some(slot);
                     }
-                    if window.fallback {
-                        LAYER_SHELL_REFUSED.store(true, Ordering::Relaxed);
-                    }
+                    let refused = window.fallback;
                     this.call_windows.insert(key, window);
+                    if refused && !LAYER_SHELL_REFUSED.swap(true, Ordering::Relaxed) {
+                        #[cfg(target_os = "linux")]
+                        if this.desktop.is_some() {
+                            this.sync_desktop(cx);
+                        }
+                    }
                 }
+                #[cfg(not(target_os = "linux"))]
+                let _ = cx;
             },
         );
     }
@@ -1567,7 +1573,9 @@ impl NotificationCenter {
         let mut visible_logical = HashSet::new();
         let mut used_avatars = HashSet::new();
         let message_toasts: Vec<_> = self.stack.visible().to_vec();
-        let (ring_payloads, meeting_payloads) = {
+        let (ring_payloads, meeting_payloads) = if cards_held_on_top(cx) {
+            (Vec::new(), Vec::new())
+        } else {
             let state = self.app.read(cx);
             let rings: Vec<_> = state
                 .rings
@@ -2251,7 +2259,9 @@ fn open_popup<V: Into<AnyView>>(
     build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
     opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>) + 'static,
 ) {
-    open_popup_or(options, None, cx, build, opened);
+    open_popup_or(options, None, cx, build, move |this, window, _| {
+        opened(this, window)
+    });
 }
 
 /// Like [`open_popup`]; when the platform refuses `options`, `fallback` is tried once.
@@ -2260,7 +2270,8 @@ fn open_popup_or<V: Into<AnyView>>(
     fallback: Option<WindowOptions>,
     cx: &mut Context<NotificationCenter>,
     build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
-    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>) + 'static,
+    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>, &mut Context<NotificationCenter>)
+    + 'static,
 ) {
     let center = cx.entity();
     cx.defer(move |cx| {
@@ -2286,7 +2297,7 @@ fn open_popup_or<V: Into<AnyView>>(
             }
         }
         let Some((handle, fallback)) = handle else {
-            center.update(cx, |this, _| opened(this, None));
+            center.update(cx, |this, cx| opened(this, None, cx));
             return;
         };
         let handle = AnyWindowHandle::from(handle);
@@ -2305,8 +2316,16 @@ fn open_popup_or<V: Into<AnyView>>(
             fallback,
             anchored: None,
         };
-        center.update(cx, |this, _| opened(this, Some(window)));
+        center.update(cx, |this, cx| opened(this, Some(window), cx));
     });
+}
+
+/// Where the compositor keeps the call and meeting cards on the layer shell (KDE, wlroots), the
+/// card is the one alert. GNOME and X11 may stack it below a focused or fullscreen window, so
+/// the shell banner stays there too.
+#[cfg(target_os = "linux")]
+fn cards_held_on_top(cx: &App) -> bool {
+    cx.compositor_name() == "Wayland" && !LAYER_SHELL_REFUSED.load(Ordering::Relaxed)
 }
 
 fn window_is_open(window_id: WindowId, cx: &App) -> bool {
