@@ -598,6 +598,8 @@ calendar:
     next_month_short: Volgende maand
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
+    outlook_groups: Groepen
+    outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen
     series: Reeks

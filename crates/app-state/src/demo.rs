@@ -1103,6 +1103,7 @@ pub fn seed(store: &Store) {
     );
     let _ = store.set_meta("me_user_id", DEMO_USER_ID);
     let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
+    crate::call::week::seed_demo_outlook_calendars(store);
     let _ = store.upsert_messages(&release_messages());
     let _ = store.upsert_messages(&unread_messages());
     let _ = store.upsert_messages(&allhands_messages());

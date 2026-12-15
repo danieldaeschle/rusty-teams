@@ -244,6 +244,32 @@ pub fn google_calendar_index(
         .map(|position| position + 1)
 }
 
+/// Colour position of another Outlook calendar: after every Google, CalDAV and ICS calendar,
+/// so adding these does not change the colours a user already knows.
+pub fn outlook_calendar_index(
+    accounts: &store::CalendarAccounts,
+    calendar_id: &str,
+    group: bool,
+) -> Option<usize> {
+    let offset = 1
+        + accounts
+            .google_accounts
+            .iter()
+            .map(|account| account.calendars.len())
+            .sum::<usize>()
+        + accounts
+            .caldav_accounts
+            .iter()
+            .map(|account| account.calendars.len())
+            .sum::<usize>()
+        + accounts.ics_subscriptions.len();
+    accounts
+        .outlook_calendars
+        .iter()
+        .position(|calendar| calendar.id == calendar_id && calendar.group == group)
+        .map(|position| position + offset)
+}
+
 /// Calendar list position that colours an event (merged events keep Outlook's colour).
 pub fn calendar_index(event: &CalendarEvent, accounts: &store::CalendarAccounts) -> usize {
     match event.source {
@@ -281,6 +307,14 @@ pub fn calendar_index(event: &CalendarEvent, accounts: &store::CalendarAccounts)
                 })
                 .unwrap_or(1 + google_len)
         }
+        chatsvc::CalendarSource::OutlookOther => event
+            .calendar_id
+            .as_deref()
+            .and_then(|calendar| {
+                let group = event.account_id.as_deref() == Some("group");
+                outlook_calendar_index(accounts, calendar, group)
+            })
+            .unwrap_or(0),
         chatsvc::CalendarSource::Ics => {
             let offset = 1
                 + accounts
@@ -846,6 +880,22 @@ mod tests {
         google.calendar_id = Some("family".into());
         assert_eq!(calendar_index(&google, &accounts), 2);
         assert_eq!(calendar_index(&event(9, 0, 30), &accounts), 0);
+
+        // Other Outlook calendars come after Google, CalDAV and ICS: those keep their colours.
+        let mut accounts = accounts;
+        accounts.outlook_calendars = vec![
+            store::OutlookCalendarInfo::new("holidays", "Holidays", false),
+            store::OutlookCalendarInfo::new("team", "Team", true),
+        ];
+        let mut group = event(9, 0, 30);
+        group.source = chatsvc::CalendarSource::OutlookOther;
+        group.account_id = Some("group".into());
+        group.calendar_id = Some("team".into());
+        assert_eq!(calendar_index(&group, &accounts), 5);
+        group.account_id = Some("mailbox".into());
+        group.calendar_id = Some("holidays".into());
+        assert_eq!(calendar_index(&group, &accounts), 4);
+        assert_eq!(calendar_index(&google, &accounts), 2);
     }
 
     #[test]

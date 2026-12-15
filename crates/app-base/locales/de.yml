@@ -740,6 +740,8 @@ calls:
     err_no_email: "Für %{name} wurde keine E-Mail-Adresse gefunden."
     err_ics_delete: "Schreibgeschützte ICS-Abonnements erlauben kein Löschen von Terminen"
     err_ics_rsvp: "Schreibgeschützte ICS-Abonnements erlauben keine Antworten auf Einladungen"
+    err_other_outlook_delete: "Schreibgeschützte Outlook-Kalender können keine Termine löschen"
+    err_other_outlook_rsvp: "Schreibgeschützte Outlook-Kalender können keine Antwort senden"
     err_cancelled: "Die Anfrage wurde abgebrochen."
     partial_create: "Besprechungslink bereit, aber das Schreiben in den Kalender ist fehlgeschlagen für %{calendars}: %{url}"
     repeat_never: "Wird nicht wiederholt"
@@ -1053,6 +1055,8 @@ calendar:
     next_month_short: Nächster Monat
     add_calendar: Kalender hinzufügen
     my_calendars: Meine Kalender
+    outlook_groups: Gruppen
+    outlook_no_access: Kein Zugriff
     show_all: Alle anzeigen
     show_fewer: Weniger anzeigen
     series: Serie

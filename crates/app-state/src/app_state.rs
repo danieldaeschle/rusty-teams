@@ -71,6 +71,13 @@ impl Selection {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageJump {
+    pub selection: Selection,
+    pub message_id: String,
+    pub root_message_id: Option<String>,
+}
+
 pub enum AppEvent {
     Sidebar,
     Activity,
@@ -198,7 +205,7 @@ pub struct AppState {
     pub org_opener: Option<crate::backend::OrgOpener>,
     /// Another loaded org holds the call: one call at a time across orgs, like Teams.
     pub call_elsewhere: bool,
-    pub pending_jump: Option<(String, String)>,
+    pub pending_jump: Option<MessageJump>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
@@ -1219,7 +1226,19 @@ impl AppState {
         message_id: String,
         cx: &mut Context<Self>,
     ) {
-        self.pending_jump = Some((selection.conversation_id().to_owned(), message_id));
+        self.jump_to(
+            MessageJump {
+                selection,
+                message_id,
+                root_message_id: None,
+            },
+            cx,
+        );
+    }
+
+    pub fn jump_to(&mut self, jump: MessageJump, cx: &mut Context<Self>) {
+        let selection = jump.selection.clone();
+        self.pending_jump = Some(jump);
         if self.selection.as_ref() == Some(&selection) {
             cx.emit(AppEvent::Jump);
         } else {
