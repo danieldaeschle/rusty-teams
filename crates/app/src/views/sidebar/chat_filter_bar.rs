@@ -134,11 +134,20 @@ impl SidebarView {
             .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_box(window, cx)))
     }
 
+    pub(super) fn ensure_filter_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.filter_input.is_none() {
+            let _ = self.filter_input(window, cx);
+        }
+    }
+
     pub(super) fn filter_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let input_row = self
             .filter_input
             .clone()
-            .filter(|_| self.filter_box_open)
             .map(|input| self.filter_input_row(&input, cx));
         v_flex()
             .debug_selector(|| FILTER_TAG.into())
@@ -146,8 +155,8 @@ impl SidebarView {
             .w_full()
             .pb(px(8.))
             .gap(px(8.))
-            .children(input_row)
             .child(self.filter_pills(cx))
+            .children(input_row)
     }
 
     fn filter_input_row(&self, input: &Entity<InputState>, cx: &mut Context<Self>) -> Div {

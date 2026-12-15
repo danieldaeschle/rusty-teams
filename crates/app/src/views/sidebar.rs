@@ -40,8 +40,8 @@ use crate::local_previews::LocalPreview;
 use crate::notice::truncated;
 use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
-    SectionInput, SectionKind, Step, apply_sidebar_sorting, build_sections, channel_badge,
-    channel_name_style,
+    DateGroupWindow, SectionInput, SectionKind, Step, apply_sidebar_sorting, build_sections,
+    channel_badge, channel_name_style, group_items_by_year_month,
     channel_shown, channel_shows_unread, chat_name_style, deleted_chat_preview, empty_folder_hint,
     older_chats_trigger_resets, step_id, team_badge, team_channel_rows, team_hoisted,
     team_name_style, visible_channel_ids, wants_older_chats,
@@ -399,6 +399,8 @@ pub struct SidebarView {
     chat_filter: ChatFilter,
     unread_first: bool,
     sort_favorites_by_recent: bool,
+    date_group_window: DateGroupWindow,
+    date_group_overrides: HashMap<String, bool>,
     filter_box_open: bool,
     channel_filter: crate::channel_filter::ChannelFilter,
     channel_filter_open: bool,
@@ -518,11 +520,12 @@ impl SidebarView {
                 cx.notify();
             }
         });
-        let (unread_first, sort_favorites_by_recent) = {
+        let (unread_first, sort_favorites_by_recent, date_group_window) = {
             let store = &state.read(cx).store;
             (
                 load_bool_meta(store, SIDEBAR_UNREAD_FIRST_META_KEY, true),
                 load_bool_meta(store, SIDEBAR_SORT_FAVORITES_RECENT_META_KEY, true),
+                load_date_group_window(store),
             )
         };
         SidebarView {
@@ -541,6 +544,8 @@ impl SidebarView {
             chat_filter,
             unread_first,
             sort_favorites_by_recent,
+            date_group_window,
+            date_group_overrides: HashMap::new(),
             filter_box_open: false,
             channel_filter,
             channel_filter_open: false,
@@ -776,6 +781,7 @@ impl SidebarView {
                 let view = cx.entity().downgrade();
                 let unread_first = self.unread_first;
                 let sort_favorites_by_recent = self.sort_favorites_by_recent;
+                let date_group_window = self.date_group_window;
                 move |menu, _, cx| {
                     let (read_state, collapse_state) = (state.clone(), state.clone());
                     let preview_state = state.clone();
@@ -787,6 +793,9 @@ impl SidebarView {
                     let section_ids = section_ids.clone();
                     let unread_view = view.clone();
                     let fav_view = view.clone();
+                    let month_view = view.clone();
+                    let days_view = view.clone();
+                    let off_view = view.clone();
                     menu.item(
                         PopupMenuItem::new(tr("sidebar.mark_all_read"))
                             .icon(menu_icon(IconName::CheckCheck))
@@ -843,6 +852,52 @@ impl SidebarView {
                                         &this.state.read(cx).store,
                                         SIDEBAR_SORT_FAVORITES_RECENT_META_KEY,
                                         this.sort_favorites_by_recent,
+                                    );
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Group by date: This month")
+                            .checked(date_group_window == DateGroupWindow::ThisMonth)
+                            .on_click(move |_, _, cx| {
+                                let _ = month_view.update(cx, |this, cx| {
+                                    this.date_group_window = DateGroupWindow::ThisMonth;
+                                    this.date_group_overrides.clear();
+                                    save_date_group_window(
+                                        &this.state.read(cx).store,
+                                        this.date_group_window,
+                                    );
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Group by date: Last 30 days")
+                            .checked(date_group_window == DateGroupWindow::Last30Days)
+                            .on_click(move |_, _, cx| {
+                                let _ = days_view.update(cx, |this, cx| {
+                                    this.date_group_window = DateGroupWindow::Last30Days;
+                                    this.date_group_overrides.clear();
+                                    save_date_group_window(
+                                        &this.state.read(cx).store,
+                                        this.date_group_window,
+                                    );
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Group by date: Off")
+                            .checked(date_group_window == DateGroupWindow::Off)
+                            .on_click(move |_, _, cx| {
+                                let _ = off_view.update(cx, |this, cx| {
+                                    this.date_group_window = DateGroupWindow::Off;
+                                    this.date_group_overrides.clear();
+                                    save_date_group_window(
+                                        &this.state.read(cx).store,
+                                        this.date_group_window,
                                     );
                                     cx.notify();
                                 });
@@ -936,6 +991,59 @@ impl SidebarView {
                             .child(tr("sidebar.draft")),
                     ),
             )
+    }
+
+    fn date_group_header(
+        &self,
+        key: String,
+        label: String,
+        expanded: bool,
+        unread_chats: u32,
+        indented: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let toggle_key = key.clone();
+        let chevron = if expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        h_flex()
+            .id(SharedString::from(format!("date-group-{key}")))
+            .h(px(SECTION_HEIGHT))
+            .pl(px(if indented { 24. } else { 14. }))
+            .pr(px(14.))
+            .gap(px(6.))
+            .items_center()
+            .cursor_pointer()
+            .rounded(px(6.))
+            .hover(|row| row.bg(theme::popup_hover()))
+            .child(icon(chevron, 12., theme::text_muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(if indented { 12. } else { 12.5 }))
+                    .font_weight(if indented {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::SEMIBOLD
+                    })
+                    .text_color(if indented {
+                        theme::text_soft()
+                    } else {
+                        theme::text()
+                    })
+                    .child(label),
+            )
+            .when(!expanded && unread_chats > 0, |row| {
+                row.child(count_badge(unread_chats, false))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.date_group_overrides.insert(toggle_key.clone(), !expanded);
+                cx.notify();
+            }))
     }
 
     fn section_header(
@@ -1464,30 +1572,114 @@ impl SidebarView {
             if section.collapsed {
                 continue;
             }
-            for item in &section.items {
-                let on_screen = y + row_height >= visible_from && y <= visible_to;
-                if on_screen {
-                    collect_faces(&item.avatar, &mut faces);
-                    presence_users.extend(item.presence_user.clone());
-                }
-                if on_screen {
+            if section.kind == SectionKind::Others
+                && self.date_group_window != DateGroupWindow::Off
+            {
+                let force_expand = !self.chat_filter.text.trim().is_empty()
+                    || self
+                        .chat_filter
+                        .has(crate::chat_filter::ChatFilterPill::Unread);
+                let year_groups = group_items_by_year_month(
+                    &section.items,
+                    &directory_state.read(cx).sidebar.chats,
+                    Utc::now(),
+                    self.date_group_window,
+                );
+                for year in year_groups {
+                    let year_expanded = force_expand
+                        || self
+                            .date_group_overrides
+                            .get(&year.key)
+                            .copied()
+                            .unwrap_or(year.default_expanded);
+                    let year_key = year.key.clone();
                     list = with_spacer(list, &mut skipped_height);
-                    let is_selected = selected == Some(Selection::Chat(item.id.clone()));
-                    let directory = &directory_state.read(cx).directory;
-                    let local_preview = local_previews.get(&item.id).filter(|_| !is_selected);
-                    list = list.child(self.chat_row(
-                        item,
-                        is_selected,
-                        compact,
-                        local_preview,
-                        proposal_agents.get(&item.id).copied(),
-                        directory,
-                        &menu,
+                    list = list.child(self.date_group_header(
+                        year_key,
+                        year.label,
+                        year_expanded,
+                        year.unread_chats,
+                        false,
+                        cx,
                     ));
-                } else {
-                    skipped_height += row_height;
+                    y += SECTION_HEIGHT;
+                    if !year_expanded {
+                        continue;
+                    }
+                    for month in year.months {
+                        let month_expanded = force_expand
+                            || self
+                                .date_group_overrides
+                                .get(&month.key)
+                                .copied()
+                                .unwrap_or(month.default_expanded);
+                        let month_key = month.key.clone();
+                        list = with_spacer(list, &mut skipped_height);
+                        list = list.child(self.date_group_header(
+                            month_key,
+                            month.label.to_owned(),
+                            month_expanded,
+                            month.unread_chats,
+                            true,
+                            cx,
+                        ));
+                        y += SECTION_HEIGHT;
+                        if !month_expanded {
+                            continue;
+                        }
+                        for item in &month.items {
+                            let on_screen = y + row_height >= visible_from && y <= visible_to;
+                            if on_screen {
+                                collect_faces(&item.avatar, &mut faces);
+                                presence_users.extend(item.presence_user.clone());
+                                list = with_spacer(list, &mut skipped_height);
+                                let is_selected =
+                                    selected == Some(Selection::Chat(item.id.clone()));
+                                let directory = &directory_state.read(cx).directory;
+                                let local_preview =
+                                    local_previews.get(&item.id).filter(|_| !is_selected);
+                                list = list.child(self.chat_row(
+                                    item,
+                                    is_selected,
+                                    compact,
+                                    local_preview,
+                                    proposal_agents.get(&item.id).copied(),
+                                    directory,
+                                    &menu,
+                                ));
+                            } else {
+                                skipped_height += row_height;
+                            }
+                            y += row_height;
+                        }
+                    }
                 }
-                y += row_height;
+            } else {
+                for item in &section.items {
+                    let on_screen = y + row_height >= visible_from && y <= visible_to;
+                    if on_screen {
+                        collect_faces(&item.avatar, &mut faces);
+                        presence_users.extend(item.presence_user.clone());
+                    }
+                    if on_screen {
+                        list = with_spacer(list, &mut skipped_height);
+                        let is_selected = selected == Some(Selection::Chat(item.id.clone()));
+                        let directory = &directory_state.read(cx).directory;
+                        let local_preview = local_previews.get(&item.id).filter(|_| !is_selected);
+                        list = list.child(self.chat_row(
+                            item,
+                            is_selected,
+                            compact,
+                            local_preview,
+                            proposal_agents.get(&item.id).copied(),
+                            directory,
+                            &menu,
+                        ));
+                    } else {
+                        skipped_height += row_height;
+                    }
+                    y += row_height;
+                }
             }
             if section.kind == SectionKind::Others {
                 others_end = Some(y);
@@ -2368,6 +2560,29 @@ fn parse_collapsed_teams(value: &str) -> HashSet<String> {
 
 const SIDEBAR_UNREAD_FIRST_META_KEY: &str = "sidebar_unread_first";
 const SIDEBAR_SORT_FAVORITES_RECENT_META_KEY: &str = "sidebar_sort_favorites_recent";
+const SIDEBAR_DATE_GROUP_WINDOW_META_KEY: &str = "sidebar_date_group_window";
+
+fn load_date_group_window(store: &Store) -> DateGroupWindow {
+    match store
+        .meta(SIDEBAR_DATE_GROUP_WINDOW_META_KEY)
+        .ok()
+        .flatten()
+        .as_deref()
+    {
+        Some("last_30_days") => DateGroupWindow::Last30Days,
+        Some("off") => DateGroupWindow::Off,
+        _ => DateGroupWindow::ThisMonth,
+    }
+}
+
+fn save_date_group_window(store: &Store, window: DateGroupWindow) {
+    let value = match window {
+        DateGroupWindow::ThisMonth => "this_month",
+        DateGroupWindow::Last30Days => "last_30_days",
+        DateGroupWindow::Off => "off",
+    };
+    let _ = store.set_meta(SIDEBAR_DATE_GROUP_WINDOW_META_KEY, value);
+}
 
 fn load_bool_meta(store: &Store, key: &str, default: bool) -> bool {
     match store.meta(key).ok().flatten().as_deref() {
@@ -2516,6 +2731,9 @@ impl ChannelWindow {
 
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.tab == SidebarTab::Chats {
+            self.ensure_filter_input(window, cx);
+        }
         let window_height = f32::from(window.viewport_size().height);
         let body = match self.tab {
             SidebarTab::Activity => self.activity_panel.clone().into_any_element(),

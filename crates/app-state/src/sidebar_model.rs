@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use app_base::format::Zone;
 use app_ui_kit::widgets::Unread;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, Utc};
 use store::{
     ChannelNotificationLevel, ChannelRecord, ChatRecord, MessageImportance, Sidebar, SidebarTeam,
     is_bot_id,
@@ -552,6 +552,128 @@ pub fn apply_sidebar_sorting(
                 .sort_by_key(|item| matches!(item.unread, Unread::None));
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateGroupWindow {
+    ThisMonth,
+    Last30Days,
+    Off,
+}
+
+#[derive(Debug, Clone)]
+pub struct MonthGroup {
+    pub key: String,
+    pub label: &'static str,
+    pub unread_chats: u32,
+    pub default_expanded: bool,
+    pub items: Vec<ChatItem>,
+}
+
+#[derive(Debug, Clone)]
+pub struct YearGroup {
+    pub key: String,
+    pub label: String,
+    pub unread_chats: u32,
+    pub default_expanded: bool,
+    pub months: Vec<MonthGroup>,
+}
+
+fn month_short_name(month: u32) -> &'static str {
+    match month {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        12 => "Dec",
+        _ => "Older",
+    }
+}
+
+pub fn group_items_by_year_month(
+    items: &[ChatItem],
+    chats: &[ChatRecord],
+    now: DateTime<Utc>,
+    window: DateGroupWindow,
+) -> Vec<YearGroup> {
+    let timestamps: HashMap<&str, DateTime<Utc>> = chats
+        .iter()
+        .filter_map(|chat| chat.last_message_at.map(|ts| (chat.id.as_str(), ts)))
+        .collect();
+    let now_local = now.with_timezone(&Local);
+    let cutoff = now - Duration::days(30);
+
+    // Bucket by (year, month); (0, 0) represents undated/older chats.
+    let mut buckets: std::collections::BTreeMap<(i32, u32), (bool, Vec<ChatItem>)> =
+        std::collections::BTreeMap::new();
+    for item in items {
+        let ts = timestamps.get(item.id.as_str()).copied();
+        let (ym, within_window) = match ts {
+            Some(dt) => {
+                let local = dt.with_timezone(&Local);
+                let ym = (local.year(), local.month());
+                let active = match window {
+                    DateGroupWindow::ThisMonth => {
+                        local.year() == now_local.year() && local.month() == now_local.month()
+                    }
+                    DateGroupWindow::Last30Days => dt >= cutoff,
+                    DateGroupWindow::Off => true,
+                };
+                (ym, active)
+            }
+            None => ((0, 0), false),
+        };
+        let entry = buckets.entry(ym).or_insert_with(|| (false, Vec::new()));
+        entry.0 |= within_window;
+        entry.1.push(item.clone());
+    }
+
+    // Group months into years in reverse chronological order.
+    let mut years: Vec<YearGroup> = Vec::new();
+    for ((year, month), (default_expanded, month_items)) in buckets.into_iter().rev() {
+        let unread_chats = month_items
+            .iter()
+            .filter(|item| !matches!(item.unread, Unread::None))
+            .count() as u32;
+        let year_key = if year == 0 {
+            "year:older".to_owned()
+        } else {
+            format!("year:{year}")
+        };
+        let year_label = if year == 0 {
+            "Older".to_owned()
+        } else {
+            year.to_string()
+        };
+        let month_group = MonthGroup {
+            key: format!("month:{year}-{month:02}"),
+            label: month_short_name(month),
+            unread_chats,
+            default_expanded,
+            items: month_items,
+        };
+        if let Some(last) = years.last_mut().filter(|yg| yg.key == year_key) {
+            last.unread_chats += unread_chats;
+            last.default_expanded |= default_expanded;
+            last.months.push(month_group);
+        } else {
+            years.push(YearGroup {
+                key: year_key,
+                label: year_label,
+                unread_chats,
+                default_expanded,
+                months: vec![month_group],
+            });
+        }
+    }
+    years
 }
 
 pub fn wants_older_chats(
