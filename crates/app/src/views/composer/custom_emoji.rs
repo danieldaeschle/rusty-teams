@@ -17,15 +17,21 @@ impl Composer {
         match event {
             AppEvent::CustomEmoji => {
                 // The first shortcut can be complete before the catalog arrives.
-                if let Some(cursor) = self.pending_shortcode.take()
-                    && self.input.read(cx).selected_range() == (cursor..cursor)
-                    && self.convert_custom_emoji(cursor, window, cx)
+                if let Some(pending) = self.pending_shortcode.take()
+                    && self.input.read(cx).selected_range() == (pending.end..pending.end)
+                    && self.input.read(cx).value().as_ref() == self.draft.text()
+                    && !self.draft.in_code(pending.start.saturating_sub(1))
+                    && self.convert_custom_emoji(pending, window, cx)
                 {
                     self.schedule_draft_save(cx);
                 }
-                self.emoji_popup = None;
-                self.update_emoji(cx);
+                self.update_emoji_matches(true, cx);
                 cx.notify();
+            }
+            // Engine startup emits Status. A restored token may already exist
+            // even though its image could not be requested at restore time.
+            AppEvent::Status if self.app.read(cx).engine.is_some() => {
+                self.request_emoji_images(self.draft.custom_emojis().map(|(_, key)| key), cx);
             }
             AppEvent::Images(_)
                 if self.emoji_popup.is_some() || self.draft.custom_emojis().next().is_some() =>
@@ -38,11 +44,11 @@ impl Composer {
 
     pub(super) fn convert_custom_emoji(
         &mut self,
-        cursor: usize,
+        trailing: Range<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((range, code)) = emoji::closing_code(self.draft.text(), cursor) else {
+        let Some((range, code)) = emoji::closing_code(self.draft.text(), trailing.start) else {
             return false;
         };
         let Some(key) = self
@@ -56,12 +62,16 @@ impl Composer {
             })
             .cloned()
         else {
-            self.pending_shortcode = self.app.read(cx).custom_emoji_loading().then_some(cursor);
+            self.pending_shortcode = self.app.read(cx).custom_emoji_loading().then_some(trailing);
             return false;
         };
         let before = self.draft.clone();
         let end = self.draft.replace_with_custom_emoji(range, &key);
-        self.finish_conversion(before, end, window, cx);
+        self.finish_conversion(before, end + trailing.len(), window, cx);
+        if !trailing.is_empty() {
+            // Backspace after a space should still delete the space.
+            self.conversion = None;
+        }
         self.remember_emoji(&key, cx);
         true
     }

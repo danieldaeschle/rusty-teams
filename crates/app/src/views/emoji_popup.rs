@@ -26,6 +26,7 @@ pub struct EmojiPopup {
     pub matches: Vec<Suggestion>,
     pub highlighted: usize,
     pub skin_tone: u8,
+    navigated: bool,
     scroll: ScrollHandle,
 }
 
@@ -33,22 +34,46 @@ impl EmojiPopup {
     pub fn new(
         range: Range<usize>,
         query: String,
-        matches: Vec<Suggestion>,
+        mut matches: Vec<Suggestion>,
         skin_tone: u8,
+        previous: Option<&Self>,
     ) -> Self {
+        let selection = previous
+            .filter(|popup| popup.navigated && popup.range == range && popup.query == query)
+            .and_then(Self::selected)
+            .and_then(|selected| {
+                matches.iter().position(|found| match (selected, found) {
+                    (Suggestion::BuiltIn(a), Suggestion::BuiltIn(b)) => a.glyph == b.glyph,
+                    (Suggestion::Custom { key: a, .. }, Suggestion::Custom { key: b, .. }) => {
+                        a == b
+                    }
+                    _ => false,
+                })
+            });
+        let scroll = ScrollHandle::new();
+        let highlighted = selection.map_or(0, |index| {
+            // A new page of custom matches can push the user's choice past the limit.
+            let target = index.min(LIMIT - 1);
+            matches.swap(index, target);
+            scroll.scroll_to_item(target);
+            target
+        });
+        matches.truncate(LIMIT);
         EmojiPopup {
             range,
             query,
             matches,
-            highlighted: 0,
+            highlighted,
             skin_tone,
-            scroll: ScrollHandle::new(),
+            navigated: selection.is_some(),
+            scroll,
         }
     }
 
     pub fn move_highlight(&mut self, delta: isize) {
         let count = self.matches.len() as isize;
         if count > 0 {
+            self.navigated = true;
             self.highlighted = (self.highlighted as isize + delta).rem_euclid(count) as usize;
             self.scroll.scroll_to_item(self.highlighted);
         }

@@ -607,6 +607,165 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn restored_custom_emoji_retries_its_cached_image_when_the_engine_starts(
+        cx: &mut TestAppContext,
+    ) {
+        struct Offline;
+        impl session::Transport for Offline {
+            fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn open(
+                &self,
+                _: session::App,
+                _: bool,
+            ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+                panic!("cached emoji must not open a tab")
+            }
+            fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+                panic!("cached emoji must not reload a tab")
+            }
+            fn diagnose(&self) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+                panic!("cached emoji must not need a browser")
+            }
+        }
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let app = typist.cx.update(|cx| composer.read(cx).app.clone());
+        let key = "cached-cat;demo-cat";
+        let image = crate::rows::custom_emoji_image(key).unwrap();
+        let mut outgoing = super::outgoing_with("", vec![]);
+        outgoing.draft.replace_with_custom_emoji(0..0, key);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+            assert_eq!(composer.read(cx).input.read(cx).tokens().len(), 1);
+            assert!(app.read(cx).directory.image(&image.url).is_none());
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let path = store::ImageFileCache::open(cache.path(), 4096)
+            .unwrap()
+            .put(image.key(), &png_bytes(2), "png")
+            .unwrap();
+        let session = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(session::Session::with_transport(
+                Arc::new(Offline),
+                Default::default(),
+            ))
+            .unwrap();
+        typist.act(|_, cx| {
+            app.update(cx, |state, cx| {
+                let engine =
+                    teams_core::SyncEngine::new(graph::Graph::new(session), state.store.clone())
+                        .with_image_dir(cache.path(), 4096)
+                        .unwrap();
+                state.engine = Some(Arc::new(engine));
+                cx.emit(crate::app_state::AppEvent::Status);
+            });
+        });
+        typist
+            .cx
+            .update(|cx| assert_eq!(app.read(cx).directory.image(&image.url).unwrap().path, path));
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_formats_text_around_custom_emoji(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let app = typist.cx.update(|cx| typist.composer.read(cx).app.clone());
+        typist.act(|_, cx| app.update(cx, |state, _| state.markdown_mode = true));
+        typist.type_text("**hi** :team-wave: *bye*");
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.text(), "hi :team-wave: bye");
+        let html = outgoing.html();
+        assert!(html.starts_with("<b>hi</b> <span"));
+        assert!(html.contains("itemid=\"team-wave;demo-wave\""));
+        assert!(html.ends_with("</span> <i>bye</i>"));
+    }
+
+    #[gpui_kit::test]
+    fn late_custom_catalog_respects_the_arrow_selection_even_past_the_limit(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text(":sm");
+        typist.press("down");
+        let glyph = typist.cx.update(|cx| {
+            let popup = composer.read(cx).emoji_popup.as_ref().unwrap();
+            assert_eq!(popup.highlighted, 1);
+            let Some(crate::emoji::Suggestion::BuiltIn(found)) = popup.selected() else {
+                panic!("expected a built-in match");
+            };
+            found.glyph
+        });
+        typist.act(|_, cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, cx| {
+                state.custom_emoji = (0..50).map(|i| format!("sm;demo-{i:02}")).collect();
+                cx.emit(crate::app_state::AppEvent::CustomEmoji);
+            });
+        });
+        typist.press("tab");
+        assert_eq!(typist.value(), glyph);
+    }
+
+    fn type_pending_custom_shortcode(typist: &mut Typist<'_>) {
+        typist.type_text("hi :delayed-cat:");
+        // Demo mode has no in-flight catalog request.
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                let end = composer.draft.text().len();
+                composer.pending_shortcode = Some(end..end);
+            });
+        });
+    }
+
+    fn deliver_custom_catalog(typist: &mut Typist<'_>) {
+        let app = typist.cx.update(|cx| typist.composer.read(cx).app.clone());
+        typist.act(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.custom_emoji = vec!["delayed-cat;demo-cat".into()];
+                cx.emit(crate::app_state::AppEvent::CustomEmoji);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn late_custom_shortcode_keeps_the_space_and_caret(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        type_pending_custom_shortcode(&mut typist);
+        typist.type_text(" ");
+        deliver_custom_catalog(&mut typist);
+        assert!(typist.outgoing().html().contains("delayed-cat;demo-cat"));
+        typist.type_text("there");
+        assert_eq!(typist.outgoing().text(), "hi :delayed-cat: there");
+    }
+
+    #[gpui_kit::test]
+    fn late_custom_shortcode_leaves_other_edits_alone(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        type_pending_custom_shortcode(&mut typist);
+        typist.type_text(" x");
+        typist.press("backspace");
+        deliver_custom_catalog(&mut typist);
+        assert_eq!(typist.value(), "hi :delayed-cat: ");
+    }
+
+    #[gpui_kit::test]
+    fn late_custom_shortcode_does_not_move_the_caret_back(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        type_pending_custom_shortcode(&mut typist);
+        typist.type_text(" ");
+        typist.press("left");
+        deliver_custom_catalog(&mut typist);
+        typist.type_text("!");
+        assert_eq!(typist.value(), "hi :delayed-cat:! ");
+    }
+
+    #[gpui_kit::test]
     fn custom_suggestion_accepts_tab_and_backspace_removes_one_emoji(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text(":team-wa");

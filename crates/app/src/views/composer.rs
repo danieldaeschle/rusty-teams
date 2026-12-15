@@ -211,7 +211,8 @@ pub struct Composer {
     lookup: Option<Task<()>>,
     emoji_popup: Option<EmojiPopup>,
     emoji_dismissed_at: Option<usize>,
-    pending_shortcode: Option<usize>,
+    /// From a completed shortcode's closing colon (exclusive) to the caret.
+    pending_shortcode: Option<Range<usize>>,
     slash_popup: Option<SlashPopup>,
     slash_dismissed: bool,
     recent_emoji: emoji::Recent,
@@ -483,7 +484,15 @@ impl Composer {
         self.report_typing(!value.trim().is_empty(), cx);
         let previous = std::mem::replace(&mut self.previous_value, value.clone());
         if previous != value {
-            self.pending_shortcode = None;
+            if let Some(pending) = &mut self.pending_shortcode {
+                if input_cursor == pending.end + 1
+                    && emoji::typed_char(&previous, &value, input_cursor) == Some(' ')
+                {
+                    pending.end = input_cursor;
+                } else {
+                    self.pending_shortcode = None;
+                }
+            }
             // The menu names its block by line, which an edit can move.
             self.code_language_menu = None;
             let (start, old_end, new_end) = changed_span(&previous, &value);
@@ -568,7 +577,7 @@ impl Composer {
         }
         if typed == Some(':') {
             self.app.update(cx, AppState::load_custom_emoji);
-            if self.convert_custom_emoji(cursor, window, cx) {
+            if self.convert_custom_emoji(cursor..cursor, window, cx) {
                 return;
             }
         }
@@ -917,6 +926,10 @@ impl Composer {
     }
 
     fn update_emoji(&mut self, cx: &mut Context<Self>) {
+        self.update_emoji_matches(false, cx);
+    }
+
+    fn update_emoji_matches(&mut self, catalog_changed: bool, cx: &mut Context<Self>) {
         let state = self.input.read(cx);
         let found = emoji::active_query(&state.value(), state.cursor())
             .filter(|_| !self.draft.in_code(state.cursor()));
@@ -932,29 +945,37 @@ impl Composer {
             .emoji_popup
             .as_ref()
             .is_some_and(|popup| popup.query == query && popup.range == range);
-        if unchanged {
+        if unchanged && !catalog_changed {
             return;
         }
         let app = self.app.read(cx);
         let custom = &app.custom_emoji;
-        let mut matches = emoji::suggestions(
+        let matches = emoji::suggestions(
             &query,
             &self.recent_emoji.reaction_glyphs(custom),
             custom,
             emoji_popup::LIMIT,
             3,
         );
-        matches.truncate(emoji_popup::LIMIT);
-        let skin_tone = teams_core::skin_tone(&app.store);
+        if matches.is_empty() {
+            self.emoji_popup = None;
+            return;
+        }
+        let popup = EmojiPopup::new(
+            range,
+            query,
+            matches,
+            teams_core::skin_tone(&app.store),
+            self.emoji_popup.as_ref(),
+        );
         self.request_emoji_images(
-            matches.iter().filter_map(|found| match found {
+            popup.matches.iter().filter_map(|found| match found {
                 emoji::Suggestion::Custom { key, .. } => Some(key.as_str()),
                 _ => None,
             }),
             cx,
         );
-        self.emoji_popup =
-            (!matches.is_empty()).then(|| EmojiPopup::new(range, query, matches, skin_tone));
+        self.emoji_popup = Some(popup);
     }
 
     fn accept_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1200,12 +1221,8 @@ impl Composer {
             .filter_map(|span| self.mention_inputs.get(span.token().id().as_ref()))
             .cloned()
             .collect();
-        if self.app.read(cx).markdown_mode
-            && mentions.is_empty()
-            && image_ids.is_empty()
-            && draft.custom_emojis().next().is_none()
-        {
-            draft = Draft::from_markdown(draft.text());
+        if self.app.read(cx).markdown_mode && mentions.is_empty() && image_ids.is_empty() {
+            draft = draft.into_markdown();
         }
         Outgoing {
             draft,
