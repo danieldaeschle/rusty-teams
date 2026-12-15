@@ -324,6 +324,32 @@ impl Session {
         Ok(results.into_iter().flatten().collect())
     }
 
+    /// An access token for `scope` from `app`'s tab. With native requests on, it is held in Rust
+    /// until shortly before it expires, and callers that miss together share one lookup.
+    pub async fn access_token(
+        &self,
+        app: App,
+        scope: &Scope,
+        force_refresh: bool,
+    ) -> Result<String> {
+        if let Some(native) = &self.native {
+            return native.token_in(self, app, scope, force_refresh).await;
+        }
+        match self
+            .run_with_token(
+                app,
+                scope,
+                crate::native::TOKEN_BODY,
+                &json!({}),
+                force_refresh,
+            )
+            .await?
+        {
+            Value::String(token) => Ok(token),
+            _ => Err(Error::Cdp("token lookup gave no text".into())),
+        }
+    }
+
     /// Keeps the app tab where it is until the guard drops, e.g. for the length of a call.
     pub fn hold_tab(&self, app: App) -> TabHold {
         self.transport.hold(app, true);
@@ -838,6 +864,116 @@ mod tests {
 
     fn forced_in(expression: &str) -> bool {
         expression.contains("\"forceRefresh\":true")
+    }
+
+    fn token_expiring_in(seconds: u64) -> String {
+        use base64::Engine as _;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let claims = format!("{{\"exp\":{}}}", now + seconds);
+        format!(
+            "e30.{}.sig",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims)
+        )
+    }
+
+    async fn native_session(tab: Arc<ScriptedTab>) -> Session {
+        let config = SessionConfig {
+            native_http: true,
+            ..SessionConfig::default()
+        };
+        Session::with_transport(tab, config).await.unwrap()
+    }
+
+    fn ic3() -> Scope {
+        Scope::new(crate::scope::IC3, "Teams.AccessAsUser.All")
+    }
+
+    /// Lets the spawned callers run until each waits on the tab or on the lookup ahead.
+    async fn settle() {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn token_lookups_for_one_scope_are_shared_and_held() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = native_session(tab.clone()).await;
+        let callers: Vec<_> = (0..3)
+            .map(|_| {
+                let session = session.clone();
+                tokio::spawn(async move { session.access_token(App::Teams, &ic3(), false).await })
+            })
+            .collect();
+        settle().await;
+        assert_eq!(
+            tab.expressions().len(),
+            1,
+            "the others wait for the first lookup"
+        );
+        let token = token_expiring_in(3600);
+        tab.push(json!(token));
+        for caller in callers {
+            assert_eq!(caller.await.unwrap().unwrap(), token);
+        }
+        assert_eq!(
+            session
+                .access_token(App::Teams, &ic3(), false)
+                .await
+                .unwrap(),
+            token
+        );
+        assert_eq!(tab.expressions().len(), 1, "one lookup for four callers");
+        tab.push(json!(token_expiring_in(3000)));
+        let refreshed = session
+            .access_token(App::Teams, &ic3(), true)
+            .await
+            .unwrap();
+        assert_ne!(
+            refreshed, token,
+            "a forced call does not take the held token"
+        );
+        assert_eq!(tab.expressions().len(), 2);
+        assert!(forced_in(&tab.expressions()[1]));
+    }
+
+    #[tokio::test]
+    async fn callers_queued_behind_a_failed_lookup_share_its_failure() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = native_session(tab.clone()).await;
+        let callers: Vec<_> = (0..3)
+            .map(|_| {
+                let session = session.clone();
+                tokio::spawn(async move { session.access_token(App::Teams, &ic3(), false).await })
+            })
+            .collect();
+        settle().await;
+        tab.push(json!({"noToken": true, "refreshError": "timeout"}));
+        for caller in callers {
+            assert!(matches!(
+                caller.await.unwrap(),
+                Err(Error::NoFreshToken { .. })
+            ));
+        }
+        assert_eq!(
+            tab.expressions().len(),
+            1,
+            "the failure is not looked up again in turn"
+        );
+        let token = token_expiring_in(3600);
+        tab.push(json!(token));
+        assert_eq!(
+            session
+                .access_token(App::Teams, &ic3(), false)
+                .await
+                .unwrap(),
+            token,
+            "a later caller tries again"
+        );
+        assert_eq!(tab.expressions().len(), 2);
     }
 
     #[test]
