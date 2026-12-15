@@ -367,11 +367,18 @@ pub fn is_effective_all_day(event: &CalendarEvent, offset: FixedOffset) -> bool 
 
 pub fn all_day_dates(event: &CalendarEvent, offset: FixedOffset) -> (NaiveDate, NaiveDate) {
     let (start, end) = if event.all_day {
-        (event.start.date_naive(), event.end.date_naive())
+        let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
+        (nearest_midnight(event.start), nearest_midnight(event.end))
     } else {
+        let end = event.end.with_timezone(&offset);
+        let end_day = end.date_naive();
         (
             event.start.with_timezone(&offset).date_naive(),
-            event.end.with_timezone(&offset).date_naive(),
+            if end.time() == NaiveTime::MIN {
+                end_day
+            } else {
+                end_day + Duration::days(1)
+            },
         )
     };
     (start, end.max(start + Duration::days(1)))
@@ -852,6 +859,22 @@ mod tests {
             let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
             assert_eq!(covered, [0, 1, 0], "UTC{hours:+}");
         }
+    }
+
+    #[test]
+    fn an_all_day_event_sent_at_local_midnight_keeps_its_day() {
+        let warsaw = FixedOffset::east_opt(2 * 3600).unwrap();
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.start -= Duration::hours(2);
+        holiday.end -= Duration::hours(2);
+        holiday.all_day = true;
+        assert_eq!(all_day_dates(&holiday, warsaw), (nov(9), nov(10)));
+    }
+
+    #[test]
+    fn a_block_ending_at_23_59_covers_its_last_day() {
+        let conference = event(0, 0, 3 * 24 * 60 - 1);
+        assert_eq!(all_day_dates(&conference, utc()), (nov(9), nov(12)));
     }
 
     #[test]
