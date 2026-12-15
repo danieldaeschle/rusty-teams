@@ -543,9 +543,12 @@ impl LocalVideo {
         self.blur.wait_for_background();
     }
 
+    pub(crate) fn begin_picture_load(&self) -> crate::blur::PictureLoad {
+        self.blur.begin_picture_load()
+    }
+
     pub fn set_background(&self, enabled: bool, picture: Option<Arc<BackgroundPicture>>) {
-        self.blur.set_picture(picture);
-        self.blur.set_enabled(enabled);
+        self.blur.set_background(enabled, picture);
     }
 
     pub fn set_effects(&self, effects: CameraEffects) {

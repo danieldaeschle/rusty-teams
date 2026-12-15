@@ -253,15 +253,10 @@ pub(super) async fn prepare(
     if inner.config.wait_for_background
         && (options.start_camera || accept_mode == AcceptMode::Video)
     {
-        let background = control.initial_background()?;
-        control
-            .until_hangup(apply_background(
-                background,
-                &local_video,
-                control.updates(),
-                timeline,
-            ))
-            .await?;
+        let background = control
+            .take_background()?
+            .unwrap_or(BackgroundChoice::Pending);
+        apply_background(background, &local_video, control, timeline);
     }
     let mut camera_choice = options.camera.clone();
     if options.start_camera {
@@ -525,6 +520,11 @@ pub(super) async fn prepare(
             match lines {
                 Some(Ok(lines)) => match local_video.set_lines(lines) {
                     Ok(()) if matches!(video_answer, AnswerVideo::Send(_)) => {
+                        // Acceptance can take seconds. Keep the preview choice unless
+                        // another one arrived while we were answering the offer.
+                        if let Some(background) = control.take_background()? {
+                            apply_background(background, &local_video, control, timeline);
+                        }
                         match local_video.start_camera(&camera_choice) {
                             Ok(()) => sending_camera = true,
                             Err(error) => control.send(CallUpdate::Notice(notice_with_detail(

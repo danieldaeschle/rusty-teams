@@ -1431,7 +1431,7 @@ pub(super) async fn on_command(
             });
         }
         Some(CallCommand::SetBackground(choice)) => {
-            apply_background(choice, &s.local_video, control.updates(), timeline).await
+            apply_background(choice, &s.local_video, control, timeline)
         }
         Some(CallCommand::SetIncomingVideo(enabled)) => {
             s.video.set_incoming_enabled(enabled);
