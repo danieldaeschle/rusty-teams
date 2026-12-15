@@ -139,6 +139,8 @@ pub enum MicStatus {
     Ready,
     Starting,
     Failed,
+    /// Computer sound is shared without a microphone. Another device helps, an unmute does not.
+    FailedWhileSharing,
 }
 
 #[derive(Debug, Clone, PartialEq)]

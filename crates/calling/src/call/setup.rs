@@ -118,6 +118,20 @@ pub(super) struct DriveState {
     pub(super) echo_add_pending: bool,
 }
 
+impl DriveState {
+    /// A hold is on its way to the other side.
+    pub(super) fn hold_asked(&self) -> bool {
+        let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
+        self.same_peer
+            .as_ref()
+            .is_some_and(|pending| is_hold(&pending.change))
+            || self
+                .glare_resend
+                .as_ref()
+                .is_some_and(|resend| is_hold(&resend.change))
+    }
+}
+
 #[allow(clippy::too_many_arguments, unused_mut)]
 pub(super) async fn prepare(
     inner: &Inner,
