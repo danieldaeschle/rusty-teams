@@ -615,6 +615,10 @@ impl ConversationView {
                 });
             }
             (created, error) => {
+                log::warn!(
+                    "chat: new chat not started: {}",
+                    error.as_deref().unwrap_or("no chat id")
+                );
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error.unwrap_or_default());
                 }
@@ -987,6 +991,8 @@ impl ConversationView {
             }
             Some(_) if send_left_queued(&result) => {}
             Some(error) => {
+                // was in no log at all, only on screen
+                log::warn!("chat: message not sent: {error}");
                 store.mark_outbox_failed(key, &error).ok();
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error.clone());

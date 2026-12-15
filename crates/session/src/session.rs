@@ -201,6 +201,12 @@ impl Session {
         self.tenant.as_deref()
     }
 
+    /// The same for every clone and tenant of one browser connection, a other sign in or
+    /// account has a new one. For caches that must not outlive the signed in user.
+    pub fn browser_id(&self) -> usize {
+        Arc::as_ptr(&self.transport) as *const () as usize
+    }
+
     pub async fn request(
         &self,
         method: Method,
@@ -422,7 +428,8 @@ impl Session {
         scope: &Scope,
     ) -> Result<(Vec<ApiResponse>, Path)> {
         if let Some(native) = &self.native
-            && let Some(results) = native
+            && !native.is_down()
+            && let Some(mut results) = native
                 .run(
                     self,
                     requests,
@@ -431,7 +438,24 @@ impl Session {
                 )
                 .await
         {
-            return Ok((results, Path::Native));
+            let failed: Vec<usize> = (0..results.len())
+                .filter(|&i| crate::native::page_may_retry(requests[i], &results[i]))
+                .collect();
+            if failed.is_empty() {
+                return Ok((results, Path::Native));
+            }
+            // direct did not get trough (the gateway page does, like outlook), so the page sends it again
+            let again: Vec<&Request> = failed.iter().map(|&i| requests[i]).collect();
+            let mut search = TokenSearch::default();
+            match self.run_in_any_tab(&again, scope, &mut search).await {
+                Ok(Some(answers)) => {
+                    for (index, answer) in failed.into_iter().zip(answers) {
+                        results[index] = answer;
+                    }
+                    return Ok((results, Path::Page));
+                }
+                Ok(None) | Err(_) => return Ok((results, Path::Native)),
+            }
         }
         if let Some(trace) = trace::current() {
             trace.set_phase(Phase::Page);

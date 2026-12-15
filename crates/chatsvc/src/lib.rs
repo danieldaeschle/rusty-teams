@@ -117,7 +117,7 @@ pub use links::{
 pub use mask::mask_conversation_id;
 pub use members::{
     HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
-    TopicProblem, topic_problem,
+    TopicProblem, topic_problem, user_mri,
 };
 pub use messages::{ConversationRef, Messages};
 pub use pins::{
