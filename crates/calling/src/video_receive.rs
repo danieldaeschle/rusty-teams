@@ -65,21 +65,27 @@ struct QueuedRequest {
     route_after: Option<VideoKey>,
 }
 
-/// Only the newest request of each slot is worth sending: an older one would be replaced at once.
-/// Each slot keeps the place of its first request, so a slot that gives up a source is still
-/// sent before a later slot that takes it.
-fn latest_per_slot(batch: Vec<QueuedRequest>) -> Vec<QueuedRequest> {
-    let mut latest: Vec<QueuedRequest> = Vec::with_capacity(batch.len());
+/// Drops requests that only differ in size from a newer one for the same source on the same slot.
+/// Every change of source is sent, in order: a slot gives up a source before another takes it,
+/// and a stopped share unroutes its line before the next one starts.
+fn merge_resizes(batch: Vec<QueuedRequest>) -> Vec<QueuedRequest> {
+    let mut merged: Vec<QueuedRequest> = Vec::with_capacity(batch.len());
     for queued in batch {
-        match latest
+        let last_of_slot = merged
             .iter_mut()
-            .find(|held| held.request.mid == queued.request.mid)
-        {
-            Some(held) => *held = queued,
-            None => latest.push(queued),
+            .rev()
+            .find(|held| held.request.mid == queued.request.mid);
+        match last_of_slot {
+            Some(held)
+                if held.request.source == queued.request.source
+                    && held.route_after == queued.route_after =>
+            {
+                *held = queued;
+            }
+            _ => merged.push(queued),
         }
     }
-    latest
+    merged
 }
 
 /// Sends source requests one at a time so their sequence numbers stay in order.
@@ -104,7 +110,7 @@ impl SourceRequester {
                 while let Ok(more) = requests.try_recv() {
                     batch.push(more);
                 }
-                for queued in latest_per_slot(batch) {
+                for queued in merge_resizes(batch) {
                     sequence_number += 1;
                     let body = queued.request.body(sequence_number);
                     match signaling.post_json(REQUEST_LABEL, &url, body).await {
@@ -353,51 +359,81 @@ mod tests {
     use crate::roster::Roster;
     use crate::video_layout::ReceiveSlot;
 
-    fn queued(mid: &str, source: u32) -> QueuedRequest {
+    fn queued(mid: &str, source: Option<u32>, detail: TileDetail) -> QueuedRequest {
         QueuedRequest {
             request: SourceRequest {
                 mid: mid.into(),
                 stream_id: 200,
-                source: Some(source),
+                source,
                 screen: false,
-                detail: TileDetail::Small,
+                detail,
                 quality: VideoQuality::Auto,
             },
-            route_after: None,
+            route_after: source.map(|source| VideoKey::Person(format!("8:orgid:p{source}"))),
         }
     }
 
+    fn sent(batch: Vec<QueuedRequest>) -> Vec<(String, Option<u32>, TileDetail)> {
+        merge_resizes(batch)
+            .into_iter()
+            .map(|queued| {
+                (
+                    queued.request.mid,
+                    queued.request.source,
+                    queued.request.detail,
+                )
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_burst_of_requests_sends_only_the_newest_per_slot() {
-        let sent: Vec<(String, Option<u32>)> = latest_per_slot(vec![
-            queued("2", 1),
-            queued("3", 2),
-            queued("2", 3),
-            queued("4", 4),
-            queued("2", 5),
-        ])
-        .into_iter()
-        .map(|queued| (queued.request.mid, queued.request.source))
-        .collect();
+    fn a_burst_of_resizes_sends_only_the_newest_size_per_slot() {
+        use TileDetail::{Medium, Small, Stage};
         assert_eq!(
-            sent,
+            sent(vec![
+                queued("2", Some(1), Small),
+                queued("3", Some(2), Small),
+                queued("2", Some(1), Medium),
+                queued("3", Some(2), Medium),
+                queued("2", Some(1), Stage),
+            ]),
+            vec![("2".into(), Some(1), Stage), ("3".into(), Some(2), Medium)]
+        );
+    }
+
+    #[test]
+    fn every_change_of_source_is_sent_in_order() {
+        use TileDetail::Small;
+        // Slot 2 holds 7 and gives it up for 8 before slot 3 takes it.
+        assert_eq!(
+            sent(vec![
+                queued("3", Some(5), Small),
+                queued("2", Some(8), Small),
+                queued("3", None, Small),
+                queued("3", Some(7), Small),
+            ]),
             vec![
-                ("2".into(), Some(5)),
-                ("3".into(), Some(2)),
-                ("4".into(), Some(4))
+                ("3".into(), Some(5), Small),
+                ("2".into(), Some(8), Small),
+                ("3".into(), None, Small),
+                ("3".into(), Some(7), Small),
             ]
         );
     }
 
     #[test]
-    fn a_slot_that_releases_a_source_is_sent_before_the_slot_that_takes_it() {
-        // Slot 2 gives up source 7 (to 8, then 9); slot 3 takes 7 in between.
-        let sent: Vec<(String, Option<u32>)> =
-            latest_per_slot(vec![queued("2", 8), queued("3", 7), queued("2", 9)])
-                .into_iter()
-                .map(|queued| (queued.request.mid, queued.request.source))
-                .collect();
-        assert_eq!(sent, vec![("2".into(), Some(9)), ("3".into(), Some(7))]);
+    fn a_stopped_share_is_sent_before_the_next_one() {
+        let share = |source: Option<u32>| {
+            let mut share = queued("11", source, TileDetail::Stage);
+            share.request.screen = true;
+            share.route_after = source.map(|_| VideoKey::Screen);
+            share
+        };
+        let sources: Vec<Option<u32>> = merge_resizes(vec![share(None), share(Some(22))])
+            .into_iter()
+            .map(|queued| queued.request.source)
+            .collect();
+        assert_eq!(sources, vec![None, Some(22)]);
     }
 
     #[test]

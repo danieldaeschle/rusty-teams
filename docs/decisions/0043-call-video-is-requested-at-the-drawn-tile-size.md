@@ -14,7 +14,7 @@ No source in this repo says how the Teams web client picks a size per tile. The 
 
 ## Decision
 
-Each remote tile asks for the smallest of the three sets that fills its drawn width in device pixels, allowing an upscale of at most 4/3: up to 853 px is 360p, up to 1706 px is 720p, wider is 1080p. A tile steps up as soon as it crosses a step and steps down only below 0.85 of that step, so resizing the window around a step sends one request, not one per frame. 1080p is asked for only with the 1080p quality setting; with Auto or 720p the largest request is 720p. Filmstrip and share-strip tiles always ask for 360p. A stage that is not on screen (minimized, mini window, another view) asks for 360p. The picture handed to the UI is no wider than the tile as drawn and no wider than the request. Shared screens keep their own request (8160 at 15 fps) and picture size.
+Each remote tile asks for the smallest of the three sets that fills its drawn width in device pixels, allowing an upscale of at most 4/3: widths are rounded up to a multiple of 16, so up to 848 px is 360p, up to 1696 px is 720p, wider is 1080p. A tile steps up as soon as it crosses a step and steps down only below 0.85 of that step, so resizing the window around a step sends one request, not one per frame. 1080p is asked for only with the 1080p quality setting; with Auto or 720p the largest request is 720p. Filmstrip and share-strip tiles always ask for 360p. A stage that is not on screen (minimized, mini window, another view) asks for 360p. The picture handed to the UI is no wider than the tile as drawn and no wider than the request. Shared screens keep their own request (8160 at 15 fps) and picture size.
 
 ## Consequences
 
