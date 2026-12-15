@@ -100,6 +100,8 @@ pub(super) struct DriveState {
     pub(super) room_watcher: RoomWatcher,
     pub(super) main_meeting_sent: bool,
     pub(super) local_hold: bool,
+    pub(super) meeting_hold: MeetingHold,
+    pub(super) resume_camera: bool,
     pub(super) remote_hold: bool,
     pub(super) same_peer: Option<SamePeerOffer>,
     pub(super) send_requests: RequestFilter,
@@ -122,7 +124,64 @@ pub(super) struct DriveState {
     pub(super) echo_add_pending: bool,
 }
 
+/// Local isolation takes effect before the mixer answers. Keep the latest
+/// request while a previous offer, ICE restart or glare retry owns the peer.
+#[derive(Default)]
+pub(super) struct MeetingHold {
+    mixer_held: bool,
+    pub(super) requested: Option<bool>,
+}
+
+impl MeetingHold {
+    pub(super) fn on_new_peer(&mut self) {
+        self.mixer_held = false;
+        self.requested.get_or_insert(true);
+    }
+
+    // A lost answer is not a rejection. The mixer may have applied Hold,
+    // so require a successful Resume before opening the local tracks again.
+    pub(super) fn answer_missing(&mut self, change: &Change) {
+        if matches!(change, Change::Hold { .. }) {
+            self.mixer_held = true;
+        }
+    }
+
+    pub(super) fn answered(&mut self, held: bool) -> bool {
+        self.mixer_held = held;
+        // An old Resume must never open this mic after a newer switch away.
+        !held && self.requested != Some(true)
+    }
+
+    pub(super) fn take_offer(&mut self) -> Option<bool> {
+        self.requested
+            .take()
+            .filter(|&hold| hold != self.mixer_held)
+    }
+}
+
 impl DriveState {
+    pub(super) fn signaling_hold(&self) -> bool {
+        if self.is_meeting {
+            self.meeting_hold.mixer_held
+        } else {
+            self.local_hold
+        }
+    }
+
+    pub(super) fn playout_enabled(&self) -> bool {
+        !self.audio_disabled && !(self.is_meeting && self.local_hold)
+    }
+
+    pub(super) fn audio_receivers(&self) -> impl Iterator<Item = &RtcAudioTrack> {
+        // The audio device is shared. Silence only this meeting's tracks,
+        // including the replacement peer while a reconnect is in flight.
+        let replacement = self
+            .next
+            .as_ref()
+            .and_then(|next| next.remote_audio.as_ref());
+        self.remote_audio.iter().chain(replacement)
+    }
+
     /// A hold is on its way to the other side.
     pub(super) fn hold_asked(&self) -> bool {
         let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
@@ -853,6 +912,8 @@ pub(super) async fn prepare(
         room_watcher,
         main_meeting_sent,
         local_hold,
+        meeting_hold: MeetingHold::default(),
+        resume_camera: false,
         remote_hold,
         same_peer,
         send_requests,
@@ -893,4 +954,39 @@ pub(super) async fn prepare(
         );
     }
     Ok(drive_state)
+}
+
+#[cfg(test)]
+mod meeting_hold_tests {
+    use super::{Change, MeetingHold};
+
+    #[test]
+    fn switching_away_again_before_resume_is_answered_keeps_the_microphone_closed() {
+        let mut hold = MeetingHold::default();
+        hold.requested = Some(true);
+        assert_eq!(hold.take_offer(), Some(true));
+        hold.requested = Some(false);
+        assert!(!hold.answered(true));
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.requested = Some(true);
+        assert!(!hold.answered(false));
+        assert_eq!(hold.take_offer(), Some(true));
+        assert!(!hold.answered(true));
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+        assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn a_lost_hold_answer_needs_a_resume_offer_but_a_rejected_hold_does_not() {
+        let mut hold = MeetingHold::default();
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), None);
+        hold.answer_missing(&Change::hold());
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.on_new_peer();
+        assert_eq!(hold.take_offer(), Some(true));
+    }
 }

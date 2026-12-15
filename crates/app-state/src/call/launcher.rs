@@ -196,8 +196,12 @@ impl CallLauncher {
     pub fn start_consult(&self, spec: CallSpec) -> CallHandle {
         match self.engine() {
             Some(engine) => engine.start_consult(spec),
-            None => self.start_when_ready(spec, OutgoingKind::Consult),
+            None => self.start_concurrent(spec, false),
         }
+    }
+
+    pub(super) fn start_concurrent(&self, spec: CallSpec, camera: bool) -> CallHandle {
+        self.start_when_ready(spec, OutgoingKind::Concurrent { camera })
     }
 
     pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
@@ -535,7 +539,7 @@ async fn start_engine(
 enum OutgoingKind {
     Audio,
     Video,
-    Consult,
+    Concurrent { camera: bool },
 }
 
 /// Asks for a new start right away and goes by that one: an earlier refusal may be out of date,
@@ -587,7 +591,7 @@ async fn queue_outgoing(
             let (concurrent, start_camera) = match kind {
                 OutgoingKind::Audio => (false, false),
                 OutgoingKind::Video => (false, true),
-                OutgoingKind::Consult => (true, false),
+                OutgoingKind::Concurrent { camera } => (true, camera),
             };
             engine.start_call_on(spec, concurrent, start_camera, control);
         }

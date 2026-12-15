@@ -558,7 +558,7 @@ pub(super) async fn on_glare(
         let (hold, camera) = match resend.change {
             Change::Hold { .. } => (true, false),
             Change::Resume => (false, s.local_video.camera_on()),
-            _ => (s.local_hold, s.local_video.camera_on()),
+            _ => (s.signaling_hold(), s.local_video.camera_on()),
         };
         match offer_same_peer(
             &s.current,
@@ -645,6 +645,9 @@ pub(super) async fn on_same_peer_grace(
     s.same_peer_grace_until = None;
     if let Some(pending) = s.same_peer.take() {
         timeline.record("same-peer offer", "no answer in time");
+        if s.is_meeting {
+            s.meeting_hold.answer_missing(&pending.change);
+        }
         s.negotiator.same_peer_offer_failed();
         rollback_offer(&s.current.peer).await;
         undo_change(pending.change, &mut s.local_video, control);
@@ -711,7 +714,7 @@ async fn send_restart_offer(
         &s.layout_plan,
         s.layout,
         s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
-        s.local_hold,
+        s.signaling_hold(),
         s.local_video.camera_on(),
         s.local_video.sharing(),
         &s.remote,

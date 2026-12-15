@@ -1406,9 +1406,16 @@ pub fn escalation_answer_body(
     answer_sdp: &str,
     media_leg_id: &str,
 ) -> Value {
+    // A mixer re-offer during hold must not advertise Audio alongside an
+    // answer with every media direction inactive.
+    let modalities: &[&str] = if crate::hold::is_hold(answer_sdp).unwrap_or(false) {
+        &[]
+    } else {
+        &AUDIO_MODALITIES
+    };
     json!({
         "mediaAnswer": {
-            "callModalities": AUDIO_MODALITIES,
+            "callModalities": modalities,
             "sender": from.wire(),
             "links": {"mediaAcknowledgement": callbacks.call("mediaAcknowledgement")},
             "clientContentForMediaController": media_controller_links(callbacks),
@@ -2335,7 +2342,12 @@ mod tests {
                 .unwrap()
                 .ends_with("/call/rejection/")
         );
-        let answer = escalation_answer_body(&from, &callbacks, "v=0\r\n", "AB");
+        let active = "v=0\r\nm=audio 9 RTP/SAVP 111\r\na=sendrecv\r\n";
+        let answer = escalation_answer_body(&from, &callbacks, active, "AB");
+        assert_eq!(answer["mediaAnswer"]["callModalities"], json!(["Audio"]));
+        let held =
+            escalation_answer_body(&from, &callbacks, &crate::hold::all_inactive(active), "AB");
+        assert_eq!(held["mediaAnswer"]["callModalities"], json!([]));
         assert!(
             answer["mediaAnswer"]["links"]["mediaAcknowledgement"]
                 .as_str()

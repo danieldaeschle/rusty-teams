@@ -271,6 +271,7 @@ pub struct AppState {
     pub profile_request: Option<ProfileRequest>,
     pub call: Option<ActiveCall>,
     pub held_call: Option<ActiveCall>,
+    pub(crate) meeting_switch: Option<crate::call::meeting_switch::MeetingSwitch>,
     pub call_end: Option<crate::call::end_screen::CallEndScreen>,
     pub call_media: Option<Entity<CallMedia>>,
     /// Told only when the lit segments of the mic level row change; only that
@@ -545,6 +546,7 @@ impl AppState {
             call: None,
             call_end: None,
             held_call: None,
+            meeting_switch: None,
             call_media: None,
             call_mic_level: None,
             call_launcher: None,

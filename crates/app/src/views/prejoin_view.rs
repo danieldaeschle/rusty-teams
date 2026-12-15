@@ -260,7 +260,7 @@ impl PrejoinView {
     fn pick_camera(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.camera = choice.clone();
         self.app
-            .update(cx, |state, cx| state.select_call_camera(choice, cx));
+            .update(cx, |state, _| state.save_call_camera(choice));
         self.restart_preview(cx);
         cx.notify();
     }
@@ -268,14 +268,14 @@ impl PrejoinView {
     fn pick_input(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.input = choice.clone();
         self.app
-            .update(cx, |state, cx| state.select_call_input(choice, cx));
+            .update(cx, |state, _| state.save_call_input(choice));
         cx.notify();
     }
 
     fn pick_output(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.output = choice.clone();
         self.app
-            .update(cx, |state, cx| state.select_call_output(choice, cx));
+            .update(cx, |state, _| state.save_call_output(choice));
         cx.notify();
     }
 
@@ -283,11 +283,11 @@ impl PrejoinView {
         self.preview.stop(cx);
         let options = self.options.clone();
         self.app
-            .update(cx, |state, cx| state.confirm_prejoin(options, cx));
+            .update(cx, |state, cx| state.confirm_prejoin(self.pending_id, options, cx));
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.app.update(cx, |state, cx| state.cancel_prejoin(cx));
+        self.app.update(cx, |state, cx| state.cancel_pending_join(self.pending_id, cx));
     }
 
     fn preview_status(&self) -> String {

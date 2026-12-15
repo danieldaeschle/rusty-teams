@@ -202,6 +202,7 @@ pub struct Tile {
     pub user_id: Option<String>,
     pub name: String,
     pub muted: bool,
+    pub on_hold: bool,
     pub state: TileState,
     pub invited: bool,
     pub has_video: bool,
@@ -218,6 +219,7 @@ impl Tile {
             user_id: mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
             name: name.to_owned(),
             muted: false,
+            on_hold: false,
             state: TileState::Invited,
             invited: true,
             has_video: false,
@@ -884,6 +886,7 @@ impl CallModel {
                 Some(tile) => {
                     tile.state = state;
                     tile.muted = entry.muted;
+                    tile.on_hold = entry.on_hold;
                     tile.has_video = entry.has_video;
                     tile.hand = entry.hand.as_ref().map(|hand| hand.rank);
                     tile.spotlight = entry.spotlight.as_ref().map(|spotlight| spotlight.rank);
@@ -899,6 +902,7 @@ impl CallModel {
                     user_id: entry.mri.strip_prefix(ORGID_PREFIX).map(str::to_owned),
                     name: entry.display_name.clone(),
                     muted: entry.muted,
+                    on_hold: entry.on_hold,
                     state,
                     invited: false,
                     has_video: entry.has_video,
@@ -1179,6 +1183,9 @@ impl CallModel {
     }
 
     pub fn tile_speaking(&self, tile: &Tile) -> bool {
+        if tile.on_hold {
+            return false;
+        }
         if self.speaking_mris.contains(&tile.mri) {
             return true;
         }
@@ -1194,6 +1201,7 @@ impl CallModel {
                 _ => tr_static("calls.model.calling"),
             }),
             TileState::Left => Some(tr_static("calls.model.left")),
+            TileState::Present if tile.on_hold => Some(tr_static("calls.chrome.on_hold")),
             TileState::Present | TileState::InLobby => None,
         }
     }
@@ -1440,6 +1448,7 @@ mod tests {
             mri: mri.into(),
             display_name: name.into(),
             muted,
+            on_hold: false,
             in_lobby,
             has_video: false,
             sharing: false,

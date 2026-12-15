@@ -132,6 +132,7 @@ impl AppState {
                 return;
             }
             CallUpdate::VideoReady
+            | CallUpdate::Caption(_)
             | CallUpdate::Levels { .. }
             | CallUpdate::Stats { .. }
             | CallUpdate::Sample(_)
@@ -158,6 +159,9 @@ impl AppState {
         let Some(mut ended) = self.held_call.take() else {
             return;
         };
+        if let Some(thread) = ended.chat_thread() {
+            crate::agent_api::clear_captions(thread, cx);
+        }
         ended.pictures.clear(cx);
         let consult = self.call.as_mut().and_then(|call| {
             let transferred = call

@@ -8,7 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::call_organizer::pill;
@@ -17,7 +17,7 @@ use super::call_view_menu::switch_item;
 use super::transfer_picker::{PickerMode, TransferPicker};
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::call::{BackgroundPick, CallModel, RecordAction, RecordingChip};
+use crate::call::{BackgroundPick, CallKind, CallModel, RecordAction, RecordingChip};
 use crate::theme::{self, ElevatedSurface as _};
 
 const STAGE_RADIUS: f32 = 12.;
@@ -169,6 +169,60 @@ pub fn whiteboard_stage(app: &Entity<AppState>, model: &CallModel) -> Option<Any
                     .child(label),
             )
             .children(open)
+            .into_any_element(),
+    )
+}
+
+pub fn held_meeting_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement> {
+    let held = state
+        .held_call
+        .as_ref()
+        .filter(|call| call.model.kind == CallKind::Meeting)?;
+    let id = held.id;
+    let resume = app.clone();
+    let leave = app.clone();
+    Some(
+        h_flex()
+            .id("held-meeting")
+            .debug_selector(|| "shell/islands/main/call-banners/held-meeting".into())
+            .w_full()
+            .h(px(BANNER_HEIGHT))
+            .flex_none()
+            .px(px(12.))
+            .gap(px(10.))
+            .items_center()
+            .bg(theme::surface_raised())
+            .text_color(theme::text())
+            .text_size(px(13.))
+            .child(icon(IconName::Clock, 16., theme::text_muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(held.model.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(theme::text_muted())
+                    .child(tr("calls.chrome.on_hold")),
+            )
+            .child(
+                Button::new("resume-meeting")
+                    .label(tr("common.resume"))
+                    .disabled(!state.can_resume_meeting(id))
+                    .on_click(move |_, _, cx| {
+                        resume.update(cx, |state, cx| state.resume_meeting(id, cx))
+                    }),
+            )
+            .child(
+                Button::new("leave-held-meeting")
+                    .label(tr("common.leave"))
+                    .on_click(move |_, _, cx| {
+                        leave.update(cx, |state, _| state.leave_held_meeting(id))
+                    }),
+            )
             .into_any_element(),
     )
 }

@@ -238,6 +238,9 @@ pub(super) fn open_peer(
     })));
     peer.on_track(Some(Box::new(move |event| match event.track {
         MediaStreamTrack::Audio(track) => {
+            // A re-offer can replace the receiver while this meeting is held.
+            // Wait for the media loop to apply this call's playout policy.
+            track.set_enabled(false);
             let _ = sender.send(PeerEvent::Track(track));
         }
         MediaStreamTrack::Video(track) => {
@@ -653,7 +656,11 @@ pub(super) async fn answer_offer_with(
     } else {
         answer_text
     };
-    let signaled = to_teams_answer(&signaled_text, &remote, &mut numbers)?;
+    let mut signaled = to_teams_answer(&signaled_text, &remote, &mut numbers)?;
+    if hold && mixer {
+        // Conversion adds a sendrecv x-data line of its own.
+        signaled.sdp = crate::hold::all_inactive(&signaled.sdp);
+    }
     Ok(AnsweredMedia {
         remote,
         offer_sdp: teams_offer.to_owned(),
@@ -719,10 +726,7 @@ pub(super) async fn offer_same_peer(
             return Err(error);
         }
     };
-    let modalities = offer_modalities(
-        layout == Layout::OneToOne && camera && !hold,
-        share && !hold,
-    );
+    let modalities = renegotiation_modalities(layout, hold, camera, share);
     let body = renegotiation_body(
         &remote.participant,
         links,
@@ -743,6 +747,17 @@ pub(super) async fn offer_same_peer(
         return Err(error);
     }
     Ok((text, signaled, reply_tags))
+}
+
+fn renegotiation_modalities(layout: Layout, hold: bool, camera: bool, share: bool) -> Vec<String> {
+    if layout == Layout::Conference && hold {
+        // Teams' getSignalingMediaTypes omits even Audio when all streams are inactive.
+        return Vec::new();
+    }
+    offer_modalities(
+        layout == Layout::OneToOne && camera && !hold,
+        share && !hold,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -805,6 +820,11 @@ pub(super) async fn build_same_peer_offer(
         &plan,
         &mut numbers,
     )?;
+    if hold && layout == Layout::Conference {
+        // Include x-data, which the Teams converter synthesizes after the
+        // browser directions were set. The roster checks every media stream.
+        signaled.sdp = crate::hold::all_inactive(&signaled.sdp);
+    }
     signaled.sdp = direct_sdp(&signaled.sdp, gathered, SdpKind::Offer).await?;
     if gathered.is_some()
         && let Some(role) = negotiated_setup(
@@ -1601,6 +1621,102 @@ mod re_offer_tests {
             .await
             .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn meeting_hold_and_resume_renegotiate_all_streams_on_the_same_peer() {
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let _data = peer
+            .create_data_channel(DATA_CHANNEL_LABEL, DataChannelInit::default())
+            .unwrap();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("microphone", source);
+        let initial = create_offer(&peer, &factory, &mic, Layout::Conference, None)
+            .await
+            .unwrap();
+        let mixer_answer = |sdp: &str| {
+            // The mixer supplies its own streams, not the sender's track IDs.
+            let mut answer = crate::sdp::parse(sdp).unwrap();
+            for (index, line) in answer.media.iter_mut().enumerate() {
+                let base = 60000 + index * 100;
+                line.attributes.retain(|attribute| {
+                    !matches!(attribute.name.as_str(), "msid" | "ssrc" | "ssrc-group")
+                });
+                for attribute in &mut line.attributes {
+                    match attribute.name.as_str() {
+                        "setup" => attribute.value = Some("passive".into()),
+                        "recvonly" => attribute.name = "sendonly".into(),
+                        "x-ssrc-range" => attribute.value = Some(format!("{base}-{base}")),
+                        _ => {}
+                    }
+                }
+            }
+            crate::sdp::write(&answer)
+        };
+        apply_answer(
+            &peer,
+            &mixer_answer(&initial.signaled.sdp),
+            &initial.signaled,
+            &initial.browser_offer,
+        )
+        .await
+        .unwrap();
+        for hold in [true, false, true, false] {
+            let (browser, signaled) = build_same_peer_offer(
+                &peer,
+                &initial.plan,
+                Layout::Conference,
+                hold,
+                false,
+                false,
+                CAMERA_MID,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            let modalities = renegotiation_modalities(Layout::Conference, hold, false, false);
+            let wire = crate::sdp::parse(&signaled.sdp).unwrap();
+            assert!(wire.media.iter().any(|line| line.kind == "x-data"));
+            assert!(
+                wire.media
+                    .iter()
+                    .any(|line| line.value("label") == Some("applicationsharing-video"))
+            );
+            if hold {
+                assert!(modalities.is_empty());
+                assert!(
+                    wire.media
+                        .iter()
+                        .all(|line| line.direction() == Some(INACTIVE))
+                );
+            } else {
+                assert_eq!(modalities, ["Audio"]);
+                assert_eq!(
+                    directions_labelled(&signaled.sdp, "main-audio"),
+                    ["sendrecv"]
+                );
+            }
+            assert!(!is_hold(&browser).unwrap());
+            let change = if hold { Change::hold() } else { Change::Resume };
+            apply_hold_answer(
+                &peer,
+                &mixer_answer(&signaled.sdp),
+                &signaled,
+                &browser,
+                &change,
+                None,
+                &mut None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(peer.signaling_state(), SignalingState::Stable);
+        }
+        peer.close();
     }
 
     #[tokio::test]

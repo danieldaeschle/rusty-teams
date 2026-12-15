@@ -103,6 +103,7 @@ pub struct MeetingJoin {
 pub struct PendingJoin {
     pub id: u64,
     pub join: MeetingJoin,
+    pub separate_window: bool,
 }
 
 impl AppState {
@@ -115,7 +116,7 @@ impl AppState {
             );
             return;
         }
-        if self.call.is_some() {
+        if self.call.is_some() && !self.can_join_target(&join.target) {
             self.show_call(true, cx);
             return;
         }
@@ -124,18 +125,27 @@ impl AppState {
         self.prejoin = Some(PendingJoin {
             id: self.prejoin_count,
             join,
+            separate_window: self.call.is_some(),
         });
         self.new_chat = false;
         cx.notify();
     }
 
-    pub fn confirm_prejoin(&mut self, options: JoinOptions, cx: &mut Context<Self>) {
-        let Some(pending) = self.prejoin.take() else {
+    pub fn confirm_prejoin(&mut self, id: u64, options: JoinOptions, cx: &mut Context<Self>) {
+        let Some(pending) = self.prejoin.take_if(|pending| pending.id == id) else {
             return;
         };
         let _ = self.store.set_meta(OPTIONS_META_KEY, &options.to_meta());
         self.join_options = options.clone();
         self.start_meeting(pending.join, Some(&options), cx);
+    }
+
+    pub fn cancel_pending_join(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
+        if self.prejoin.as_ref().is_some_and(|pending| pending.id == id) {
+            self.cancel_prejoin(cx);
+            return true;
+        }
+        false
     }
 
     pub fn cancel_prejoin(&mut self, cx: &mut Context<Self>) {
@@ -151,9 +161,22 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.call.is_some() {
-            self.show_call(true, cx);
+            if self.can_join_target(&join.target) {
+                self.hold_for_meeting(join, options.cloned(), cx);
+            } else {
+                self.show_call(true, cx);
+            }
             return;
         }
+        self.connect_meeting(join, options, cx);
+    }
+
+    pub(super) fn connect_meeting(
+        &mut self,
+        join: MeetingJoin,
+        options: Option<&JoinOptions>,
+        cx: &mut Context<Self>,
+    ) {
         let demo = DemoCall::Meeting {
             guests: demo_guests(join.demo.guests),
             lobby: join.demo.lobby,
@@ -168,6 +191,9 @@ impl AppState {
         let model = CallModel::meeting(&join.title, join.organizer);
         if let Some(tone) = join_tone(model.kind) {
             cx.emit(AppEvent::CallTone(tone));
+        }
+        if self.call.is_some() {
+            self.park_meeting();
         }
         self.begin_call(handle, model, join.conversation_id, cx);
         if let Some(call) = self.call.as_mut() {

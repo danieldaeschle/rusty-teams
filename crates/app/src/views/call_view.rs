@@ -21,8 +21,8 @@ use super::call_control_fold::{
     leave_width,
 };
 use super::call_extras::{
-    CameraMenu, consent_overlay, consult_banner, hold_panel, recording_chip, return_button,
-    room_chip, whiteboard_stage,
+    CameraMenu, consent_overlay, consult_banner, held_meeting_banner, hold_panel, recording_chip,
+    return_button, room_chip, whiteboard_stage,
 };
 use super::call_health::{health_banner, health_indicator};
 use super::call_layouts::stage_region;
@@ -1288,7 +1288,7 @@ fn person_tile_body(
     let video = state
         .call
         .as_ref()
-        .filter(|_| remote.has_video || model.is_one_to_one())
+        .filter(|_| !remote.on_hold && (remote.has_video || model.is_one_to_one()))
         .and_then(|call| {
             call.pictures
                 .live(&VideoKey::Person(remote.mri.clone()), now)
@@ -1645,6 +1645,7 @@ pub fn render_call_view(
             },
         )
         .children(sharing_banner(app, model, state.call_share_sound))
+        .children(held_meeting_banner(app, state))
         .children(consult_banner(app, state));
     let (stage_banners, chrome_banners) = if fullscreen {
         (None, Some(banners))

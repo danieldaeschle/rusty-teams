@@ -36,7 +36,7 @@ impl AppState {
         mode: JoinMode,
         cx: &mut Context<Self>,
     ) {
-        if self.call.is_some() {
+        if mode == JoinMode::Direct && self.call.is_some() {
             self.show_call(true, cx);
             return;
         }
@@ -69,7 +69,7 @@ impl AppState {
     }
 
     fn join_meeting_code(&mut self, code: MeetingCode, mode: JoinMode, cx: &mut Context<Self>) {
-        if self.call.is_some() {
+        if mode == JoinMode::Direct && self.call.is_some() {
             self.show_call(true, cx);
             return;
         }
@@ -111,7 +111,7 @@ impl AppState {
 
     /// Teams offers Join in every meeting chat; without a running call the meeting starts from its join link.
     pub fn join_chat_meeting(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        if self.call.is_some() || self.running_meeting(chat_id).is_some() || self.mode.demo {
+        if self.running_meeting(chat_id).is_some() || self.mode.demo {
             self.join_meeting_call(chat_id, cx);
             return;
         }
@@ -165,7 +165,7 @@ impl AppState {
     }
 
     pub fn start_meet_now(&mut self, cx: &mut Context<Self>) {
-        if self.call.is_some() {
+        if self.call.is_some() && !self.can_join_another_meeting() {
             self.show_call(true, cx);
             return;
         }
