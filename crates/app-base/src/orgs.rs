@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub const ORGS_FILE: &str = "orgs.json";
-/// Start flag that opens one chat once its org has loaded, used when a toast of another org is clicked.
+/// Start flag that opens one chat once the app has loaded it.
 pub const OPEN_CONVERSATION_FLAG: &str = "--open-conversation";
-/// Start flag that names the guest org whose sign-in Microsoft refused, so the home org can say so.
+/// Start flag older versions passed when they restarted after a refused guest org; it is dropped.
 pub const REFUSED_ORG_FLAG: &str = "--refused-org";
-const HOME_DATABASE: &str = "cache.sqlite3";
+pub const HOME_DATABASE: &str = "cache.sqlite3";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Org {
@@ -53,6 +53,12 @@ impl Orgs {
         self.list
             .iter()
             .find(|org| org.guest && org.id == active && is_tenant_id(&org.id))
+    }
+
+    /// The org this list marks active: the open guest org, else the home org.
+    pub fn current(&self) -> Option<&Org> {
+        self.active_guest()
+            .or_else(|| self.list.iter().find(|org| !org.guest))
     }
 
     pub fn is_active(&self, org: &Org) -> bool {
@@ -127,5 +133,17 @@ mod tests {
         orgs.active = Some("bbbb-02".into());
         orgs.replace_list(vec![org("aaaa-01", false)]);
         assert_eq!(orgs.active, None);
+    }
+
+    #[test]
+    fn the_current_org_is_the_open_guest_org_else_home() {
+        let mut orgs = Orgs {
+            active: None,
+            list: vec![org("bbbb-02", true), org("aaaa-01", false)],
+        };
+        assert_eq!(orgs.current(), Some(&org("aaaa-01", false)));
+        orgs.activate(&org("bbbb-02", true));
+        assert_eq!(orgs.current(), Some(&org("bbbb-02", true)));
+        assert_eq!(Orgs::default().current(), None);
     }
 }

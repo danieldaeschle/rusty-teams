@@ -40,6 +40,8 @@ pub struct Store {
     readers: Vec<Mutex<Connection>>,
     pub(crate) google_tokens: Mutex<HashMap<String, crate::calendar_accounts::CachedGoogleTokens>>,
     pub(crate) google_token_read_failures: Mutex<HashMap<String, Instant>>,
+    /// A guest org's cache keeps the app's settings in the home org's cache.
+    pub(crate) app_settings: std::sync::OnceLock<std::sync::Arc<Store>>,
 }
 
 impl Store {
@@ -127,6 +129,7 @@ impl Store {
             readers: Vec::new(),
             google_tokens: Mutex::new(HashMap::new()),
             google_token_read_failures: Mutex::new(HashMap::new()),
+            app_settings: std::sync::OnceLock::new(),
         })
     }
 

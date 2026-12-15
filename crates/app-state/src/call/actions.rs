@@ -363,6 +363,14 @@ impl AppState {
         with_video: bool,
         cx: &mut Context<Self>,
     ) -> Option<CallHandle> {
+        if self.call_elsewhere {
+            self.raise_notice(
+                app_base::ui_locale::tr("calls.notice.call_elsewhere"),
+                None,
+                cx,
+            );
+            return None;
+        }
         if self.mode.demo {
             return Some(start_demo_call(demo));
         }
@@ -1549,6 +1557,11 @@ impl AppState {
         let Some(entry) = self.rings.get(ring_id).cloned() else {
             return;
         };
+        if self.call_elsewhere {
+            cx.emit(crate::app_state::AppEvent::Org(
+                crate::org_actions::OrgRequest::HangUpElsewhere,
+            ));
+        }
         if self.call.is_some() {
             self.leave_call(cx);
         }

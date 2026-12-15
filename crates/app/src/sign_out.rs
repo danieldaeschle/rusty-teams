@@ -72,7 +72,7 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
         state.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
         return;
     }
-    let state = state.clone();
+    let state = crate::loaded_orgs::call_or_shown(cx).unwrap_or_else(|| state.clone());
     let app = [("app", app_base::APP_NAME)];
     let mut description = tr_with("sign_out.body", &app);
     if state.read(cx).in_call() {
@@ -138,7 +138,7 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
             std::fs::write(&marker, b"")?;
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
-                    .args(app_base::start_flags::current_restart_arguments(None))
+                    .args(app_base::start_flags::current_restart_arguments())
                     .env(
                         app_base::updater::RELAUNCH_ENV,
                         std::process::id().to_string(),

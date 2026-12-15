@@ -253,6 +253,11 @@ impl CallWindows {
         &self.app
     }
 
+    /// The call windows show the call of the org that holds it.
+    pub fn follow(&mut self, app: &Entity<AppState>) {
+        self.app = app.clone();
+    }
+
     pub fn pinned(&self) -> bool {
         self.pinned
     }
