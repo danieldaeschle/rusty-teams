@@ -102,6 +102,9 @@ pub struct Section {
     pub hidden_count: usize,
     pub list_expanded: bool,
     pub show_empty_hint: bool,
+    /// Conversation IDs from the folder that were not found as chats.
+    /// These are typically channel IDs — rendered as channel rows by the sidebar.
+    pub channel_conversation_ids: Vec<String>,
 }
 
 pub struct SectionInput<'a> {
@@ -470,7 +473,27 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
                 .filter(|chat| placed.insert(chat.id.as_str()))
                 .map(|chat| chat_item(chat, input, Some(&folder.id)))
                 .collect();
-            Some(section(folder.id.clone(), name, kind, items, input))
+            // IDs in this folder that are not chats are likely channel IDs.
+            let mut channel_ids: Vec<String> = folder
+                .conversation_ids
+                .iter()
+                .filter(|id| !by_id.contains_key(id.as_str()))
+                .cloned()
+                .collect();
+            // Pinned channels belong in Favorites alongside favourited chats.
+            if folder.kind == FolderKind::Favorites {
+                let already: std::collections::HashSet<&str> =
+                    channel_ids.iter().map(String::as_str).collect();
+                let extras: Vec<String> = input
+                    .directory
+                    .pinned_channels
+                    .iter()
+                    .filter(|ch| !already.contains(ch.as_str()))
+                    .cloned()
+                    .collect();
+                channel_ids.extend(extras);
+            }
+            Some(section(folder.id.clone(), name, kind, items, channel_ids, input))
         })
         .collect();
     let settings = &input.directory.section_settings;
@@ -501,6 +524,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
         tr("sidebar.other_chats"),
         SectionKind::Others,
         rest,
+        Vec::new(),
         input,
     ));
     let mut muted = (!muted.is_empty()).then(|| {
@@ -509,6 +533,7 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
             tr("sidebar.pill.muted"),
             SectionKind::Muted,
             muted,
+            Vec::new(),
             input,
         )
     });
@@ -723,6 +748,7 @@ fn section(
     name: String,
     kind: SectionKind,
     mut items: Vec<ChatItem>,
+    channel_conversation_ids: Vec<String>,
     input: &SectionInput<'_>,
 ) -> Section {
     let collapsed = input.collapsed.contains(&id);
@@ -752,11 +778,13 @@ fn section(
         list_expanded,
         show_empty_hint: items.is_empty()
             && !collapsed
-            && matches!(kind, SectionKind::Favorites | SectionKind::Folder),
+            && matches!(kind, SectionKind::Favorites | SectionKind::Folder)
+            && channel_conversation_ids.is_empty(),
         id,
         name,
         kind,
         items,
+        channel_conversation_ids,
     }
 }
 

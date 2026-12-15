@@ -1316,7 +1316,7 @@ impl SidebarView {
 
     fn chats_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let proposal_agents = crate::agent_api::pending_agents(cx);
-        let (sections, section_menus, menu, local_previews) = {
+        let (sections, section_menus, menu, local_previews, channel_lookup) = {
             let state = self.state.read(cx);
             let now = Utc::now();
             let offset = app_base::format::Zone::Local;
@@ -1346,7 +1346,24 @@ impl SidebarView {
                 section_menu_targets(&sections, &state.directory, state.mode.read_only);
             *self.section_ids.borrow_mut() =
                 sections.iter().map(|section| section.id.clone()).collect();
-            (sections, section_menus, menu, state.local_previews.clone())
+            // Build a lookup of channel_id -> (team_entry, channel, photo) so sections can
+            // render channels that are pinned to a folder alongside its chat items.
+            let channel_lookup: HashMap<String, (SidebarTeam, ChannelRecord, Option<AvatarState>)> =
+                state
+                    .sidebar
+                    .teams
+                    .iter()
+                    .flat_map(|entry| {
+                        entry.channels.iter().map(|channel| {
+                            let photo = state
+                                .directory
+                                .avatar(&team_avatar_key(&entry.team.id))
+                                .cloned();
+                            (channel.id.clone(), (entry.clone(), channel.clone(), photo))
+                        })
+                    })
+                    .collect();
+            (sections, section_menus, menu, state.local_previews.clone(), channel_lookup)
         };
 
         let top = -f32::from(scroll_offset(&self.chats_scroll).y);
@@ -1422,6 +1439,22 @@ impl SidebarView {
                     skipped_height += row_height;
                 }
                 y += row_height;
+            }
+            // Render channels pinned to this section (Favorites or a named folder).
+            for id in &section.channel_conversation_ids {
+                if let Some((entry, channel, photo)) = channel_lookup.get(id) {
+                    list = with_spacer(list, &mut skipped_height);
+                    let is_selected =
+                        selected == Some(Selection::Channel(channel.id.clone()));
+                    list = list.child(self.channel_row(
+                        &channel.id,
+                        entry,
+                        channel,
+                        is_selected,
+                        photo.as_ref(),
+                    ));
+                    y += ROW_HEIGHT;
+                }
             }
             if section.kind == SectionKind::Others {
                 others_end = Some(y);
