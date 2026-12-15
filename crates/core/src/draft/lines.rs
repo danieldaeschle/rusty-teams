@@ -1,6 +1,7 @@
 use super::*;
 
 use super::BULLETS;
+use super::FENCE;
 use super::shortcuts::fence_language;
 
 use std::ops::Range;
@@ -154,6 +155,16 @@ impl Draft {
                 self.lines[index] = LineKind::Quote;
                 self.lines[index + 1] = LineKind::Quote;
                 Some(cursor + 1)
+            }
+            LineKind::Code(_)
+                if !shift
+                    && self.text[content.clone()].trim() == FENCE
+                    && self.lines.get(index + 1) != Some(&kind) =>
+            {
+                // A closing fence on the block's last line ends the block and is not code.
+                self.splice(content.clone(), "", &[]);
+                let cursor = self.set_line_kind(index, LineKind::Text, None, content.start);
+                Some(self.repair(cursor))
             }
             LineKind::Code(_) => {
                 // The third Enter leaves: two empty lines end the block, one stays code.

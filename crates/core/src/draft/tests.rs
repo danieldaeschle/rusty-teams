@@ -453,6 +453,21 @@ fn fence_and_enter_open_a_code_block_that_enter_continues() {
 }
 
 #[test]
+fn a_closing_fence_on_the_last_line_leaves_the_code_block() {
+    let mut draft = Draft::plain("```");
+    draft.break_line(draft.text().len(), false).unwrap();
+    typed(&mut draft, "x");
+    draft.break_line(draft.text().len(), false).unwrap();
+    typed(&mut draft, "```");
+    let end = draft.break_line(draft.text().len(), false).unwrap();
+    assert_eq!(draft.lines(), [LineKind::Code(None), LineKind::Text]);
+    assert_eq!(draft.text(), "\u{FFF9}x\n");
+    assert_eq!(end, draft.line_ranges()[1].start);
+    assert!(draft.to_html().contains("<code>x</code>"), "{}", draft.to_html());
+    assert!(!draft.to_html().contains("```"));
+}
+
+#[test]
 fn a_fence_opens_a_code_block_only_alone_on_a_plain_line() {
     assert_eq!(typed_draft("a ```").lines(), [LineKind::Text]);
     assert_eq!(typed_draft("> ```").lines(), [LineKind::Quote]);

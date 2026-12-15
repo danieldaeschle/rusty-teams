@@ -1858,6 +1858,51 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn markdown_mode_sends_fenced_code_block_as_pre(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.cx.update(|cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| state.markdown_mode = true);
+        });
+        typist.type_text("```");
+        typist.press("shift-enter");
+        typist.type_text("Hi!");
+        typist.press("shift-enter");
+        typist.type_text("```");
+        assert!(
+            typist
+                .draft()
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Text)
+        );
+        let html = typist.outgoing().html();
+        assert!(
+            html.contains(teams_core::CODE_BLOCK_ITEMTYPE) && html.contains("<code>Hi!</code></pre>"),
+            "{html}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn markdown_mode_keeps_existing_rich_code_block_on_send(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("```");
+        typist.press("enter");
+        typist.type_text("Hi!");
+        typist.cx.update(|cx| {
+            let app = composer.read(cx).app.clone();
+            app.update(cx, |state, _| state.markdown_mode = true);
+        });
+        let html = typist.outgoing().html();
+        assert!(
+            html.contains(teams_core::CODE_BLOCK_ITEMTYPE) && html.contains("Hi!</code></pre>"),
+            "{html}"
+        );
+    }
+
+    #[gpui_kit::test]
     fn a_paste_still_reading_the_clipboard_stays_in_its_chat(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         let item = gpui_kit::ClipboardItem::new_string("for chat A".to_owned());

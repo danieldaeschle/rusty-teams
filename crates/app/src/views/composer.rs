@@ -738,6 +738,9 @@ impl Composer {
     }
 
     fn break_line(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.app.read(cx).markdown_mode {
+            return false;
+        }
         let selection = self.selection(cx);
         if !selection.is_empty() {
             return false;
@@ -1161,7 +1164,16 @@ impl Composer {
             .filter_map(|span| self.mention_inputs.get(span.token().id().as_ref()))
             .cloned()
             .collect();
-        if self.app.read(cx).markdown_mode && mentions.is_empty() && image_ids.is_empty() {
+        let is_plain = draft.marks().is_empty()
+            && draft
+                .lines()
+                .iter()
+                .all(|kind| *kind == teams_core::LineKind::Text);
+        if self.app.read(cx).markdown_mode
+            && is_plain
+            && mentions.is_empty()
+            && image_ids.is_empty()
+        {
             draft = Draft::from_markdown(draft.text());
         }
         Outgoing {
