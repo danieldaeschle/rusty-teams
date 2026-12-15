@@ -1497,9 +1497,10 @@ impl SidebarView {
                 now,
                 offset,
             };
+            let searching = !self.chat_filter.text.trim().is_empty();
             let mut sections = if self.chat_filter.is_active() {
                 let mentioned = self.mentioned_chats(cx);
-                let selected_id = self.selected_chat_id(cx);
+                let selected_id = (!searching).then(|| self.selected_chat_id(cx)).flatten();
                 filtered_sections(
                     &input,
                     &self.chat_filter,
@@ -1569,7 +1570,8 @@ impl SidebarView {
             list = with_spacer(list, &mut skipped_height);
             list = list.child(self.section_header(section, section_menu, cx));
             y += SECTION_GAP + SECTION_HEIGHT;
-            if section.collapsed {
+            let searching = !self.chat_filter.text.trim().is_empty();
+            if section.collapsed && !searching {
                 continue;
             }
             if section.kind == SectionKind::Others
@@ -1711,7 +1713,9 @@ impl SidebarView {
         if older_chats_trigger_resets(previous, (has_older, loading_older)) {
             self.older_chats_trigger_top.set(None);
         }
-        if has_older
+        let searching = !self.chat_filter.text.trim().is_empty();
+        if !searching
+            && has_older
             && wants_older_chats(
                 others_end,
                 top + height,
@@ -1724,7 +1728,7 @@ impl SidebarView {
             let state = self.state.clone();
             cx.defer(move |cx| state.read(cx).request_older_chats());
         }
-        if loading_older {
+        if loading_older && !searching {
             list = with_spacer(list, &mut skipped_height);
             list = list.child(
                 div()
