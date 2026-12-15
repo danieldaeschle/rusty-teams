@@ -37,23 +37,47 @@ pub const CODE_BODY_TAG: &str = "message/code-block-body";
 pub const CODE_LINES_TAG: &str = "message/code-block-lines";
 
 pub fn render_blocks(blocks: &[Block], id: &str, own: bool, cx: &App) -> AnyElement {
-    render_block_list(blocks, id, own, 0, cx)
+    render_blocks_with_images(blocks, id, own, cx, &|_, _| None)
 }
 
-fn render_block_list(blocks: &[Block], id: &str, own: bool, depth: usize, cx: &App) -> AnyElement {
+type ImageView<'a> = dyn Fn(&str, &str) -> Option<AnyElement> + 'a;
+
+pub fn render_blocks_with_images(
+    blocks: &[Block],
+    id: &str,
+    own: bool,
+    cx: &App,
+    image: &ImageView<'_>,
+) -> AnyElement {
+    render_block_list(blocks, id, own, 0, 6., cx, image)
+}
+
+fn render_block_list(
+    blocks: &[Block],
+    id: &str,
+    own: bool,
+    depth: usize,
+    gap: f32,
+    cx: &App,
+    image: &ImageView<'_>,
+) -> AnyElement {
     v_flex()
         .w_full()
-        .gap(px(6.))
-        .children(
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(index, block)| render_block(block, format!("{id}-{index}"), own, depth, cx)),
-        )
+        .gap(px(gap))
+        .children(blocks.iter().enumerate().map(|(index, block)| {
+            render_block(block, format!("{id}-{index}"), own, depth, cx, image)
+        }))
         .into_any_element()
 }
 
-fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) -> AnyElement {
+fn render_block(
+    block: &Block,
+    id: String,
+    own: bool,
+    depth: usize,
+    cx: &App,
+    image: &ImageView<'_>,
+) -> AnyElement {
     match block {
         Block::Paragraph(inline) => render_inline(inline, id, own, cx),
         Block::Heading { level, inline } => div()
@@ -88,7 +112,7 @@ fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) ->
             .bg(theme::quote_fill())
             .text_size(px(12.5))
             .text_color(theme::text_muted())
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, 6., cx, image))
             .into_any_element(),
         Block::Quote(children) => div()
             .w_full()
@@ -99,19 +123,29 @@ fn render_block(block: &Block, id: String, own: bool, depth: usize, cx: &App) ->
             .rounded_r(px(4.))
             .bg(theme::quote_fill())
             .text_color(theme::text_soft())
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, 6., cx, image))
             .into_any_element(),
         Block::Indent { level, children } => div()
             .w_full()
             .pl(px(f32::from(*level) * INDENT_STEP))
-            .child(render_block_list(children, &id, own, depth, cx))
+            .child(render_block_list(children, &id, own, depth, 6., cx, image))
             .into_any_element(),
         Block::List {
             ordered,
             start,
             items,
-        } => render_list(*ordered, *start, items, &id, own, depth, cx),
-        Block::Image { .. } => div().into_any_element(),
+        } => render_list(*ordered, *start, items, own, depth, |index, item| {
+            render_block_list(
+                item,
+                &format!("{id}-{index}"),
+                own,
+                depth + 1,
+                LIST_GAP,
+                cx,
+                image,
+            )
+        }),
+        Block::Image { url } => image(url, &id).unwrap_or_else(|| div().into_any_element()),
         Block::Table { header, rows } => render_table(*header, rows, &id, own, cx, &|_| None),
         Block::Rule => div()
             .w_full()
@@ -519,10 +553,9 @@ fn render_list(
     ordered: bool,
     start: u32,
     items: &[Vec<Block>],
-    id: &str,
     own: bool,
     depth: usize,
-    cx: &App,
+    render_item: impl Fn(usize, &[Block]) -> AnyElement,
 ) -> AnyElement {
     let last_number = start as usize + items.len().saturating_sub(1);
     let marker_width = if ordered && last_number >= 10 {
@@ -555,27 +588,8 @@ fn render_list(
                         .text_color(marker_color)
                         .child(marker),
                 )
-                .child(div().flex_1().min_w_0().child(render_list_item(
-                    item,
-                    &format!("{id}-{index}"),
-                    own,
-                    depth + 1,
-                    cx,
-                )))
+                .child(div().flex_1().min_w_0().child(render_item(index, item)))
         }))
-        .into_any_element()
-}
-
-fn render_list_item(blocks: &[Block], id: &str, own: bool, depth: usize, cx: &App) -> AnyElement {
-    v_flex()
-        .w_full()
-        .gap(px(LIST_GAP))
-        .children(
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(index, block)| render_block(block, format!("{id}-{index}"), own, depth, cx)),
-        )
         .into_any_element()
 }
 

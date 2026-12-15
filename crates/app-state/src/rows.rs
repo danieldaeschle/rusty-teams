@@ -25,7 +25,7 @@ use crate::chat_settings_actions::ChannelPostOrder;
 use crate::format;
 use crate::reaction_model::{Reactor, UNKNOWN_REACTOR};
 use crate::render::blocks::{Inline, strip_image_placeholders};
-use crate::render::{Block, layout_blocks};
+use crate::render::{Block, layout_blocks, layout_message_blocks};
 use crate::translation::{TranslationContext, TranslationLine};
 
 const POST_VISIBLE_REPLIES: usize = 3;
@@ -926,9 +926,9 @@ fn message_row_with(
             "sidebar.message_deleted",
         )))]
     } else if let Some(html) = &translation.translated_html {
-        layout_blocks(&translated_spans(record, html, &forward_header))
+        layout_message_blocks(&translated_spans(record, html, &forward_header))
     } else {
-        layout_blocks(&linked_message_spans_with(
+        layout_message_blocks(&linked_message_spans_with(
             record,
             &|id| quoted.get(id).cloned(),
             &forward_header,
