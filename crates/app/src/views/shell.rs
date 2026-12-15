@@ -504,6 +504,7 @@ impl AppShell {
             |this, _, event: &SidebarEvent, window, cx| match event {
                 SidebarEvent::RestoreFocus => this.restore_focus(window, cx),
                 SidebarEvent::TabChanged => {
+                    this.close_rail_flyout(cx);
                     this.save_view_soon(cx);
                     this.restored_tab_unseen = false;
                     if this.sidebar.read(cx).tab() == SidebarTab::Calendar {
@@ -590,6 +591,7 @@ impl AppShell {
         let escape_observation = cx.observe_keystrokes(|this, event, _, cx| {
             this.user_input.touch();
             if event.keystroke.key == "escape" && event.action.is_none() {
+                this.close_rail_flyout(cx);
                 this.state
                     .update(cx, |state, cx| state.escape_call_fullscreen(cx));
             }

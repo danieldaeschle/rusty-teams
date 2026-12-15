@@ -53,7 +53,8 @@ impl AppShell {
             .rounded(px(8.))
             .bg(theme::surface())
             .shadow(theme::toast_shadow())
-            // Kept from the backdrop, so a click on the panel's own padding does not close it.
+            // A press on the panel must not reach the backdrop, which closes on mouse down; the
+            // app under the pointer handles the click first and the release closes the flyout.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(
                 MouseButton::Left,
@@ -78,7 +79,8 @@ impl AppShell {
         )
     }
 
-    fn close_rail_flyout(&mut self, cx: &mut Context<Self>) {
+    /// Also called on Escape and whenever the app changes, so a keyboard switch closes it too.
+    pub(super) fn close_rail_flyout(&mut self, cx: &mut Context<Self>) {
         if self.rail_flyout {
             self.rail_flyout = false;
             cx.notify();

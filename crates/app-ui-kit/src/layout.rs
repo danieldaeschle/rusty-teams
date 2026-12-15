@@ -5,6 +5,8 @@ pub const SIDEBAR_WIDTH: f32 = 300.;
 /// Below this window width the rail folds into a menu button in the title bar, as Teams does,
 /// so the chat list and the conversation get its room.
 pub const RAIL_COLLAPSE_WIDTH: f32 = 800.;
+pub const ROW_PADDING: f32 = 20.;
+pub const COMFY_RUNWAY_WIDTH: f32 = 1060.;
 
 pub fn rail_collapsed(window_width: f32) -> bool {
     window_width < RAIL_COLLAPSE_WIDTH
@@ -18,5 +20,3 @@ pub fn rail_space(window_width: f32) -> f32 {
         RAIL_WIDTH
     }
 }
-pub const ROW_PADDING: f32 = 20.;
-pub const COMFY_RUNWAY_WIDTH: f32 = 1060.;
