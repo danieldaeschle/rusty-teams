@@ -32,22 +32,14 @@ impl Occurrence {
 }
 
 impl MentionInput {
-    pub(crate) fn at_offset(mut self, draft: &Draft, offset: usize) -> Option<Self> {
+    /// Recompute each edit token's position, including mentions added during the edit.
+    pub fn at_offset(mut self, draft: &Draft, offset: usize) -> Option<Self> {
         let mut spans = plain_mention_spans(draft, &self.text, false).into_iter();
         self.occurrence = Some(Occurrence {
             before: spans.position(|span| span.start == offset)?,
             after: spans.len(),
         });
         Some(self)
-    }
-
-    /// The user may have inserted or removed matching text before an edit token.
-    pub fn for_token(&self, draft: &Draft, offset: usize) -> Option<Self> {
-        if self.occurrence.is_some() {
-            self.clone().at_offset(draft, offset)
-        } else {
-            Some(self.clone())
-        }
     }
 
     pub fn draft_range(&self, draft: &Draft, cursor: usize) -> Option<Range<usize>> {
@@ -205,7 +197,7 @@ fn decode_entity(rest: &str) -> Option<(char, usize)> {
 }
 
 /// The characters of the text nodes with their HTML offsets; `plain` is false inside a, code and pre.
-fn text_characters(html: &str) -> Vec<TextChar> {
+fn text_characters(html: &str, skip_tables: bool) -> Vec<TextChar> {
     let mut characters = Vec::new();
     let mut depth = 0usize;
     let mut offset = 0;
@@ -222,7 +214,9 @@ fn text_characters(html: &str) -> Vec<TextChar> {
                 .take_while(|character| character.is_ascii_alphanumeric())
                 .collect::<String>()
                 .to_ascii_lowercase();
-            if matches!(name.as_str(), "a" | "code" | "pre") && !tag.ends_with('/') {
+            if (matches!(name.as_str(), "a" | "code" | "pre") || (skip_tables && name == "table"))
+                && !tag.ends_with('/')
+            {
                 depth = if closing {
                     depth.saturating_sub(1)
                 } else {
@@ -297,7 +291,9 @@ fn spelled_at(characters: &[TextChar], at: usize, name: &[char]) -> bool {
 /// Match in order in plain text runs. Edit tokens identify their own occurrence;
 /// other inputs take the first match after the previous one.
 pub fn apply_mentions(html: &str, inputs: &[MentionInput]) -> (String, Vec<OutgoingMention>) {
-    let characters = text_characters(html);
+    // Tables occupy one placeholder in the editor. Cell text is not a token candidate.
+    let positioned = inputs.iter().any(|input| input.occurrence.is_some());
+    let characters = text_characters(html, positioned);
     let mut output = String::with_capacity(html.len());
     let mut outgoing = Vec::new();
     let mut cursor = 0;
@@ -479,6 +475,21 @@ mod tests {
         );
         assert_eq!(html, "<at id=\"0\">Ada</at> then <at id=\"1\">Ada</at>");
         assert_eq!(mentions.len(), 2);
+    }
+
+    #[test]
+    fn an_edit_token_ignores_identical_text_in_table_cells() {
+        let draft = Draft::plain("@Ada asked @Ada");
+        let token = MentionInput::user("u1", "Ada")
+            .at_offset(&draft, 11)
+            .unwrap();
+        let table = "<table><tr><td>@Ada</td></tr></table>";
+        let (html, placed) = apply_mentions(&format!("{table}@Ada asked @Ada{table}"), &[token]);
+        assert_eq!(
+            html,
+            format!(r#"{table}@Ada asked <at id="0">Ada</at>{table}"#)
+        );
+        assert_eq!(placed.len(), 1);
     }
 
     #[test]

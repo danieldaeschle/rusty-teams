@@ -1139,9 +1139,12 @@ impl Composer {
             .tokens()
             .iter()
             .filter_map(|span| {
-                self.mention_inputs
-                    .get(span.token().id().as_ref())?
-                    .for_token(&draft, span.range().start)
+                let input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
+                if self.editing.is_some() {
+                    input.at_offset(&draft, span.range().start)
+                } else {
+                    Some(input)
+                }
             })
             .collect();
         let image_spans: Vec<(Range<usize>, u64)> = state
