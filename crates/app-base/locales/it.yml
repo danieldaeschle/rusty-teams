@@ -817,6 +817,8 @@ sidebar:
   message_deleted: Messaggio eliminato
   chat_message_deleted: Questo messaggio è stato eliminato
 shortcuts:
+  search: "Cerca per azione o tasti"
+  empty: "Nessuna scorciatoia trovata"
   title: Tasti di scelta rapida
   group:
     general: Generale

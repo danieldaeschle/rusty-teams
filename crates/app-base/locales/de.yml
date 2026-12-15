@@ -1347,6 +1347,8 @@ sidebar:
     user_added: "Benutzer hinzugefügt"
     user_joined: "Benutzer beigetreten"
 shortcuts:
+  search: "Aktion oder Tastenkombination suchen"
+  empty: "Keine passenden Tastenkombinationen"
   title: Tastenkürzel
   group:
     general: Allgemein

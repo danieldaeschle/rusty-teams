@@ -817,6 +817,8 @@ sidebar:
   message_deleted: Wiadomość usunięta
   chat_message_deleted: Ta wiadomość została usunięta
 shortcuts:
+  search: "Szukaj według akcji lub klawiszy"
+  empty: "Brak pasujących skrótów"
   title: Skróty klawiaturowe
   group:
     general: Ogólne
