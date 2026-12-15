@@ -479,6 +479,11 @@ fn bubble(
         with_meta_room(&row.blocks, meta_room(row, own, saved))
     };
     let meta_inline = has_text(row) && padded_blocks.is_some();
+    // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
+    // line, so the time goes to the bottom left there instead of over the first letters. A list keeps
+    // the right: its marker column sits at the left.
+    let meta_left = meta_inline
+        && matches!(row.blocks.last(), Some(Block::Paragraph(inline)) if inline.is_rtl());
     if let Some(jumbo) = jumbo {
         content = content.child(jumbo_row(&row.key, jumbo, own, cx));
     } else if has_text(row) {
@@ -547,13 +552,13 @@ fn bubble(
     }
     element = element.child(content);
     if meta_inline {
-        element = element.child(
-            div()
-                .absolute()
-                .right(px(META_RIGHT_INSET))
-                .bottom(px(META_BOTTOM_INSET))
-                .child(bubble_meta(row, index, own, saved)),
-        );
+        let placed = div().absolute().bottom(px(META_BOTTOM_INSET));
+        let placed = if meta_left {
+            placed.left(px(META_RIGHT_INSET))
+        } else {
+            placed.right(px(META_RIGHT_INSET))
+        };
+        element = element.child(placed.child(bubble_meta(row, index, own, saved)));
     }
     if let Some(menu) = extras.menu {
         element = element.child(placed_toolbar(
