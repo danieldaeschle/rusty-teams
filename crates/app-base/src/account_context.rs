@@ -520,6 +520,27 @@ mod tests {
     }
 
     #[test]
+    fn a_context_chosen_before_the_yes_gives_way_to_the_email() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+        // Chosen at a prompt held by a retry, then a yes for another work email.
+        let personal = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "carol@outlook.example".to_owned(),
+        };
+        personal.save(&context_path).unwrap();
+        clear_and_skip_profile_detection_in(&context_path);
+        assert!(adopt_work_unless_chosen_in(
+            &context_path,
+            "bob@contoso.example"
+        ));
+        assert_eq!(
+            AccountContext::load(&context_path).typed_email(),
+            Some("bob@contoso.example")
+        );
+    }
+
+    #[test]
     fn the_first_sign_in_for_another_work_account_runs_without_os_sso() {
         let temp = tempfile::tempdir().unwrap();
         // The data folder may be gone with the old account.

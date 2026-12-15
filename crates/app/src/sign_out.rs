@@ -213,6 +213,13 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
             };
             let pending = Pending::after(unfinished.as_deref(), next_email);
             write_marker(&marker, &pending)?;
+            // A context saved before this yes, as at a prompt held by a retry, is an older
+            // choice: the typed email must not give way to it once the removal is done.
+            if pending.next_email.is_some() {
+                app_base::account_context::clear_and_skip_profile_detection(
+                    &state.read(cx).account,
+                );
+            }
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
                     .args(app_base::start_flags::current_restart_arguments())
@@ -390,7 +397,8 @@ fn write_marker(marker: &Path, pending: &Pending) -> std::io::Result<()> {
 
 /// What the marker asks of the next start. An ordinary sign-out leaves it empty, and a start
 /// that could not finish writes the number of its attempt. The sign-out for another work email
-/// writes `work-email <email>`, and `work <attempt>` once a start could not finish.
+/// writes `work-email <email>`, and `work <attempt>` once a start could not finish. Asked again
+/// after such a start it writes `work-email <email> <attempt>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pending {
     /// The starts that already tried.
@@ -414,12 +422,19 @@ impl Pending {
     /// What a confirmed sign-out leaves for the next start, `unfinished` being the text of a
     /// marker that is still there. A sign-out of both contexts that has not finished stays
     /// one: the question for another work email must not narrow it to the work account.
+    /// The starts that tried count on, or a sign-out that keeps failing would never be given
+    /// up while each start asks again.
     fn after(unfinished: Option<&str>, next_email: Option<&str>) -> Pending {
         match unfinished.map(Pending::read) {
             // One past the limit is given up and asks for nothing any more.
-            Some(pending) if !pending.work_only && pending.attempts < MAX_ATTEMPTS => {
-                Pending::first(None)
-            }
+            Some(pending) if !pending.work_only && pending.attempts < MAX_ATTEMPTS => Pending {
+                attempts: pending.attempts,
+                ..Pending::first(None)
+            },
+            Some(pending) if pending.attempts < MAX_ATTEMPTS && next_email.is_some() => Pending {
+                attempts: pending.attempts,
+                ..Pending::first(next_email)
+            },
             _ => Pending::first(next_email),
         }
     }
@@ -440,11 +455,14 @@ impl Pending {
         let text = marker_text.trim();
         let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
         match word {
-            NEXT_EMAIL => Pending {
-                attempts: 0,
-                work_only: true,
-                next_email: Some(rest.trim().to_owned()).filter(|email| !email.is_empty()),
-            },
+            NEXT_EMAIL => {
+                let (email, tried) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+                Pending {
+                    attempts: attempts(tried),
+                    work_only: true,
+                    next_email: Some(email.to_owned()).filter(|email| !email.is_empty()),
+                }
+            }
             WORK_ONLY => Pending {
                 attempts: attempts(rest),
                 work_only: true,
@@ -461,7 +479,8 @@ impl Pending {
 
     fn text(&self) -> String {
         match (&self.next_email, self.work_only) {
-            (Some(email), _) => format!("{NEXT_EMAIL} {email}"),
+            (Some(email), _) if self.attempts == 0 => format!("{NEXT_EMAIL} {email}"),
+            (Some(email), _) => format!("{NEXT_EMAIL} {email} {}", self.attempts),
             (None, true) => format!("{WORK_ONLY} {}", self.attempts),
             (None, false) if self.attempts == 0 => String::new(),
             (None, false) => self.attempts.to_string(),
@@ -1034,26 +1053,32 @@ mod tests {
         // No marker, or one of an earlier question: the work account alone.
         // A full sign-out past the limit, its marker kept by a lock, was given up: it does not
         // widen the question to the personal context.
-        for unfinished in [
-            None,
-            Some("work 1"),
-            Some("work-email ada@contoso.example"),
-            Some("3"),
+        // The starts that already tried count on.
+        for (unfinished, asked) in [
+            (None, "work-email bob@contoso.example"),
+            (Some("work 1"), "work-email bob@contoso.example 1"),
+            (Some("work 2"), "work-email bob@contoso.example 2"),
+            (
+                Some("work-email ada@contoso.example 1"),
+                "work-email bob@contoso.example 1",
+            ),
+            (Some("3"), "work-email bob@contoso.example"),
+            (Some("work 3"), "work-email bob@contoso.example"),
         ] {
             assert_eq!(
                 Pending::after(unfinished, email).text(),
-                "work-email bob@contoso.example",
+                asked,
                 "{unfinished:?}"
             );
         }
         // The ordinary sign-out that could not finish still removes both contexts.
-        for unfinished in ["", "1", "2"] {
+        for (unfinished, asked) in [("", ""), ("1", "1"), ("2", "2")] {
             let pending = Pending::after(Some(unfinished), email);
             assert!(
                 !pending.work_only && pending.next_email.is_none(),
                 "{unfinished}"
             );
-            assert_eq!(pending.text(), "");
+            assert_eq!(pending.text(), asked);
         }
         assert_eq!(Pending::after(None, None).text(), "");
         assert_eq!(Pending::after(Some("work 1"), None).text(), "");
@@ -1109,6 +1134,29 @@ mod tests {
         );
         // The retry stays with the work account and asks for an email afterwards. It still
         // reports the work account gone, without an email to save.
+        // Asked again after two starts that could not finish: the third is the last.
+        assert_eq!(
+            finished("work-email bob@contoso.example 1", &["cache.sqlite3"]),
+            (
+                Some("sign_out.incomplete"),
+                Some("work 2".to_owned()),
+                Some(true),
+                None
+            )
+        );
+        assert_eq!(
+            finished("work-email bob@contoso.example 2", &["cache.sqlite3"]),
+            (Some("sign_out.given_up"), None, Some(true), None)
+        );
+        assert_eq!(
+            finished("work-email bob@contoso.example 2", &[]),
+            (
+                None,
+                None,
+                Some(true),
+                Some(Some("bob@contoso.example".to_owned()))
+            )
+        );
         assert_eq!(
             finished("work 1", &[]),
             (None, None, Some(true), Some(None))

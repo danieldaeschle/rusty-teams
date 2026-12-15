@@ -63,6 +63,12 @@ impl AccountSession {
         // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
         // for an email before opening any browser/backend.
         let mut needs_email_prompt = false;
+        // A sign-out left to retry would remove a sign-in made now, a new work account's drafts
+        // included (ADR 0029): ask for an email until it is done or given up, whatever the
+        // flags. A cache the flags name is not the account's, and no sign-out removes it.
+        let sign_out_held = !arguments.demo
+            && arguments.database.is_none()
+            && crate::sign_out::retry_pending(&account);
         let account_context = if arguments.demo {
             AccountContext {
                 context: if arguments.demo_personal {
@@ -72,6 +78,9 @@ impl AccountSession {
                 },
                 account_key: String::new(),
             }
+        } else if sign_out_held {
+            needs_email_prompt = true;
+            AccountContext::default()
         } else if arguments.personal {
             app_base::account_context::adopt_personal(&account, "")
         } else if arguments.endpoint.is_some() {
@@ -80,11 +89,7 @@ impl AccountSession {
             // answer (ADR 0031).
             app_base::account_context::load_or_assume_work_for_external_endpoint(&account)
         } else {
-            // A sign-out left to retry would remove a sign-in made now, a new work account's
-            // drafts included (ADR 0029): ask for an email until it is done or given up.
-            match app_base::account_context::load_or_detect_existing(&account)
-                .filter(|_| !crate::sign_out::retry_pending(&account))
-            {
+            match app_base::account_context::load_or_detect_existing(&account) {
                 Some(account_context) => account_context,
                 None => {
                     needs_email_prompt = true;
@@ -435,6 +440,41 @@ mod tests {
         assert!(session.connect(&mut state).is_none());
         assert_eq!(state.account, account);
         assert!(state.browser.is_none());
+    }
+
+    #[test]
+    fn a_sign_out_left_to_retry_asks_for_an_email_whatever_the_flags() {
+        let account = Account::named("session-test-sign-out-held").unwrap();
+        let root = account.data_local_dir().unwrap();
+        let flagged = [
+            ("no flag", Arguments::default()),
+            (
+                "--personal",
+                Arguments {
+                    personal: true,
+                    ..Arguments::default()
+                },
+            ),
+            (
+                "--endpoint",
+                Arguments {
+                    endpoint: Some("http://127.0.0.1:1".to_owned()),
+                    ..Arguments::default()
+                },
+            ),
+        ];
+        for (flag, arguments) in &flagged {
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("sign-out-pending"), "work 1").unwrap();
+            let session = AccountSession::open(account.clone(), arguments);
+            let held = session.mode.needs_email_prompt;
+            drop(session);
+            let _ = std::fs::remove_dir_all(&root);
+            assert!(held, "{flag}");
+        }
+        if let Some(parent) = root.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
     }
 
     #[test]
