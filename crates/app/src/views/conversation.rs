@@ -2945,6 +2945,73 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn channel_meeting_reply_keeps_user_mentions_on_edit_submit(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let mut reply = store
+            .messages_by_id(channel, &["meet-1-r1".into()])
+            .unwrap()
+            .remove("meet-1-r1")
+            .unwrap();
+        reply.message_id = "my-meeting-reply".into();
+        reply.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        reply.body_html = r#"<p>Thanks <at id="0">Ada</at></p>"#.into();
+        reply.mentions_json = r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1"}]"#.into();
+        store.upsert_messages(&[reply]).unwrap();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|cx| {
+            let app = cx.new(|_| {
+                AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            let chat = CallChat {
+                selection: Selection::Channel(channel.into()),
+                thread_root: Some("meet-1".into()),
+            };
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    assert_eq!(
+                        outgoing.edit.as_ref().unwrap().message_id,
+                        "my-meeting-reply"
+                    );
+                    assert_eq!(
+                        outgoing.mentions,
+                        [teams_core::MentionInput::user("U1", "Ada")]
+                    );
+                    let (_, placed) =
+                        teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+                    assert_eq!(placed.len(), 1);
+                    saved.set(true);
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.begin_edit("my-meeting-reply", window, cx)
+                });
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        assert!(submitted.get());
+    }
+
+    #[gpui_kit::test]
     fn channel_meeting_drafts_are_private_to_the_post_and_drop_foreign_quotes(
         cx: &mut TestAppContext,
     ) {
