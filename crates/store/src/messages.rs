@@ -304,6 +304,20 @@ impl Store {
         Ok(messages)
     }
 
+    pub fn message_in_thread(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        message_id: &str,
+    ) -> Result<bool> {
+        Ok(self.read()?.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE conversation_id = ?1
+             AND message_id = ?2 AND COALESCE(reply_to_id, message_id) = ?3)",
+            params![conversation_id, message_id, root_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Oldest-first root and replies of one channel thread.
     pub fn thread_messages(
         &self,

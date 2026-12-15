@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use calling::CallCommand;
 use gpui_kit::*;
 
+use super::actions::CallChatTarget;
 use super::bubbles::{BUBBLE_SHOWN, ChatBubble, push_bubble};
 use super::caption_style::{CaptionPosition, CaptionSize};
 use super::fullscreen::{FullscreenState, HINT_SHOWN};
@@ -254,13 +255,26 @@ impl AppState {
         text: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(call) = self.call.as_mut().filter(|call| {
-            !call.chat_open
-                && call.model.view.chat_bubbles
-                && call.chat_thread() == Some(conversation_id)
-        }) else {
+        let Some(call) = self
+            .call
+            .as_mut()
+            .filter(|call| !call.chat_open && call.model.view.chat_bubbles)
+        else {
             return;
         };
+        let Some(target) = CallChatTarget::resolve(call, &self.sidebar) else {
+            return;
+        };
+        if target.conversation_id != conversation_id
+            || target.thread_root.is_some_and(|root| {
+                !self
+                    .store
+                    .message_in_thread(conversation_id, root, message_id)
+                    .unwrap_or(false)
+            })
+        {
+            return;
+        }
         push_bubble(
             &mut call.bubbles,
             ChatBubble {

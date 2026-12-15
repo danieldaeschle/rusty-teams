@@ -1422,7 +1422,7 @@ fn folded_controls(
     if model.kind != CallKind::Test {
         present.push(Foldable::People);
     }
-    if call.chat_thread().is_some() {
+    if state.call_chat_target().is_some() {
         present.push(Foldable::Chat);
     }
     let leave_menu = has_leave_menu(model);
@@ -1519,7 +1519,7 @@ pub fn render_call_view(
     let region = stage_region(app, state, call, now, hold, share_stage);
 
     let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);
-    let shows_chat = call.chat_thread().is_some() && !folded.folds(Foldable::Chat);
+    let shows_chat = state.call_chat_target().is_some() && !folded.folds(Foldable::Chat);
     let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
