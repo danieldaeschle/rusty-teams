@@ -126,7 +126,10 @@ impl ConversationView {
         }
         self.hovered_message = None;
         self.pointer_on = PointerOn::default();
-        self.apply_pending_jump(cx);
+        // A meeting panel must not consume navigation meant for the main window.
+        if self.pinned_thread.is_none() {
+            self.apply_pending_jump(cx);
+        }
     }
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
@@ -301,9 +304,6 @@ impl ConversationView {
         cx.notify();
     }
     pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
-        if self.pinned_thread.is_some() {
-            return;
-        }
         let Some(conversation_id) = self
             .current
             .as_ref()
@@ -330,10 +330,6 @@ impl ConversationView {
         message_id: &str,
         cx: &mut Context<Self>,
     ) {
-        if self.pinned_thread.is_some() {
-            self.reveal_row(message_id.to_owned(), message_id.to_owned(), cx);
-            return;
-        }
         self.jump_to_post(conversation_id, message_id, true, cx);
     }
     pub(super) fn jump_to_post(
@@ -343,6 +339,10 @@ impl ConversationView {
         refresh_replies: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.pinned_thread.is_some() {
+            self.reveal_row(message_id.to_owned(), message_id.to_owned(), cx);
+            return;
+        }
         let store = self.app.read(cx).store.clone();
         let record = store
             .messages_by_id(conversation_id, &[message_id.to_owned()])

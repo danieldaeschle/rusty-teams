@@ -1097,6 +1097,7 @@ impl ConversationView {
             }
             AppEvent::Images(keys) => self.remeasure_images(keys, cx),
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
+            AppEvent::Jump if self.pinned_thread.is_some() => {}
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
                 self.load_after_connect(cx);
@@ -2907,7 +2908,11 @@ mod tests {
                 .unwrap()
                 .1
             };
+            app.update(cx, |state, cx| {
+                state.jump_to_message(Selection::Channel(channel.into()), "t1".into(), cx);
+            });
             let view = open(cx);
+            assert!(app.read(cx).pending_jump.is_some());
             assert_eq!(
                 view.read(cx).outbox_route(None),
                 (OutboxTarget::Thread, Some("meet-1".into()))
