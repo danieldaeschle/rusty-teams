@@ -201,10 +201,10 @@ fn name_of(user_id: &str, members: &[store::MemberRecord]) -> String {
 /// organization. They have to read too.
 fn with_unlisted_members(
     store: &store::Store,
-    conversation_id: &str,
+    service_roster: Vec<String>,
     mut members: Vec<store::MemberRecord>,
 ) -> Result<Vec<store::MemberRecord>> {
-    let unlisted = unlisted_ids(crate::native::roster_user_ids(conversation_id), &members);
+    let unlisted = unlisted_ids(service_roster, &members);
     let mut names = store.display_names(&unlisted)?;
     members.extend(unlisted.into_iter().map(|user_id| store::MemberRecord {
         display_name: names.remove(&user_id).unwrap_or_default(),
@@ -218,9 +218,10 @@ fn count_receipts(
     store: &store::Store,
     conversation_id: &str,
     my_user_id: &str,
+    service_roster: Vec<String>,
 ) -> Result<Option<ConversationReceipts>> {
     let chat = store.chat(conversation_id)?.unwrap_or_default();
-    let members = with_unlisted_members(store, conversation_id, chat.members)?;
+    let members = with_unlisted_members(store, service_roster, chat.members)?;
     let horizons = store.read_horizons(conversation_id)?;
     Ok(build(my_user_id, &horizons, &members)
         .or_else(|| (chat.kind == MEETING_CHAT_KIND).then(|| sent_only(my_user_id))))
@@ -381,7 +382,12 @@ impl<R: Remote> SyncEngine<R> {
         };
         // Locked before the store is read, so an older count never replaces a newer one.
         let mut conversations = locked(&self.receipts.conversations);
-        let fresh = count_receipts(&self.store, conversation_id, &my_user_id)?;
+        let fresh = count_receipts(
+            &self.store,
+            conversation_id,
+            &my_user_id,
+            self.service_roster(conversation_id),
+        )?;
         let previous = conversations.insert(conversation_id.to_owned(), fresh.clone());
         if let Some(Some(previous)) = &previous
             && let Some(fresh) = &fresh
@@ -521,8 +527,8 @@ mod tests {
             read_at: None,
         });
         store.set_read_horizons(CHAT, &marks).unwrap();
-        crate::native::set_test_roster(CHAT, service_roster);
-        let receipts = count_receipts(&store, CHAT, "me").unwrap();
+        let roster = service_roster.iter().map(|id| (*id).to_owned()).collect();
+        let receipts = count_receipts(&store, CHAT, "me", roster).unwrap();
         receipts.unwrap().others.len()
     }
 

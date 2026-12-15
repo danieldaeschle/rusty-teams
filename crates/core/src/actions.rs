@@ -1066,7 +1066,9 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.remote.remove_chat_member(chat_id, user_id).await?;
         self.receipts.member_changes.note(chat_id);
-        crate::native::forget_roster_member(&self.store, chat_id, user_id);
+        if let Some(native) = self.remote.native_cache() {
+            native.forget_roster_member(&self.store, chat_id, user_id);
+        }
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.members
                 .retain(|member| member.user_id.as_deref() != Some(user_id));
@@ -1084,7 +1086,9 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.remove_chat_agent(chat_id, bot_id).await?;
         self.receipts.member_changes.note(chat_id);
         self.forget_chat_app(chat_id, bot_id);
-        crate::native::forget_roster_member(&self.store, chat_id, bot_id);
+        if let Some(native) = self.remote.native_cache() {
+            native.forget_roster_member(&self.store, chat_id, bot_id);
+        }
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.bots
                 .retain(|bot| bot.user_id.as_deref() != Some(bot_id));
