@@ -837,7 +837,7 @@ mod tests {
             source: Some(302),
             screen: false,
             detail: TileDetail::Stage,
-            quality: VideoQuality::Auto,
+            quality: VideoQuality::P1080,
         };
         let body = request.body(7);
         let channel = &body["applyChannelParameters"]["multiChannelParameter"];
@@ -961,14 +961,14 @@ mod tests {
 
     #[test]
     fn stage_and_small_tiles_ask_for_different_resolutions() {
-        let fmt_for = |detail| {
+        let fmt_for = |detail, quality| {
             let request = SourceRequest {
                 mid: "2".into(),
                 stream_id: 203,
                 source: Some(1),
                 screen: false,
                 detail,
-                quality: VideoQuality::Auto,
+                quality,
             };
             let body = request.body(1);
             let parameter: Value = serde_json::from_str(
@@ -977,31 +977,23 @@ mod tests {
                     .unwrap(),
             )
             .unwrap();
-            parameter["controlVideoStreaming"]["controlInfo"]["fmtParams"][0].clone()
+            let fmt = &parameter["controlVideoStreaming"]["controlInfo"]["fmtParams"][0];
+            (fmt["max-fs"].clone(), fmt["max-mbps"].clone())
         };
-        assert_eq!(fmt_for(TileDetail::Stage)["max-fs"], 8160);
-        assert_eq!(fmt_for(TileDetail::Stage)["max-mbps"], 244_800);
-        assert_eq!(fmt_for(TileDetail::Small)["max-fs"], 920);
-        assert_eq!(fmt_for(TileDetail::Small)["max-mbps"], 27_600);
-        let locked = SourceRequest {
-            mid: "2".into(),
-            stream_id: 203,
-            source: Some(1),
-            screen: false,
-            detail: TileDetail::Stage,
-            quality: VideoQuality::P720,
-        }
-        .body(1);
-        let parameter: Value = serde_json::from_str(
-            locked["applyChannelParameters"]["multiChannelParameter"]["mediaParameter"]
-                .as_str()
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            parameter["controlVideoStreaming"]["controlInfo"]["fmtParams"][0]["max-fs"],
-            3600
+        let (p360, p720, p1080) = (
+            (json!(920), json!(27_600)),
+            (json!(3600), json!(108_000)),
+            (json!(8160), json!(244_800)),
         );
+        for (quality, stage) in [
+            (VideoQuality::Auto, &p720),
+            (VideoQuality::P720, &p720),
+            (VideoQuality::P1080, &p1080),
+        ] {
+            assert_eq!(&fmt_for(TileDetail::Stage, quality), stage, "{quality:?}");
+            assert_eq!(fmt_for(TileDetail::Medium, quality), p720, "{quality:?}");
+            assert_eq!(fmt_for(TileDetail::Small, quality), p360, "{quality:?}");
+        }
     }
 
     #[test]
