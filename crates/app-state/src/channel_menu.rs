@@ -446,7 +446,16 @@ impl AppState {
     ) {
         let receiver = crate::runtime::spawn(call);
         cx.spawn(async move |this, cx| {
-            let failed = !matches!(receiver.await, Ok(Ok(())));
+            let failed = match receiver.await {
+                Ok(Ok(())) => false,
+                Ok(Err(error)) => {
+                    // The notice says only what failed; the reason goes to the diagnostics log.
+                    log::warn!("{failure}: {error}");
+                    crate::diagnostics::record(format!("channel action: {failure}: {error}"));
+                    true
+                }
+                Err(_) => true,
+            };
             this.update(cx, |state, cx| {
                 if failed {
                     revert(state, cx);
