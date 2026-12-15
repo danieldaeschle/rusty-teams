@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -21,6 +22,16 @@ static LISTENS_ON_PORT: LazyLock<bool> =
 enum FormError {
     Path(BrowserPathError),
     Save,
+    Restart,
+}
+
+fn custom_program(saved: &SignInBrowser) -> Option<PathBuf> {
+    match saved {
+        SignInBrowser::Program(path) if !INSTALLED.iter().any(|browser| browser.path == *path) => {
+            Some(path.clone())
+        }
+        _ => None,
+    }
 }
 
 /// The Teams session browser picker. Changing the choice restarts the app, which stops the old
@@ -35,14 +46,11 @@ pub struct SignInBrowserForm {
 impl SignInBrowserForm {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = SignInBrowser::load();
-        let saved_custom = match &saved {
-            SignInBrowser::Program(path)
-                if !INSTALLED.iter().any(|browser| browser.path == *path) =>
-            {
-                Some(path.clone())
-            }
-            _ => None,
-        };
+        let saved_custom = custom_program(&saved);
+        let error = saved_custom
+            .as_ref()
+            .filter(|_| !saved.is_usable())
+            .map(|_| FormError::Path(BrowserPathError::NotFound));
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(tr("settings.general.sign_in_browser_path_placeholder"))
@@ -55,7 +63,7 @@ impl SignInBrowserForm {
         SignInBrowserForm {
             input,
             custom_open: saved_custom.is_some(),
-            error: None,
+            error,
             _subscription: subscription,
         }
     }
@@ -76,7 +84,13 @@ impl SignInBrowserForm {
         let raw = self.input.read(cx).value().to_string();
         match browser::resolve_browser_path(&raw) {
             Ok(found) => match SignInBrowser::Program(found.path).save() {
-                Ok(()) => restart_app(cx),
+                Ok(()) => {
+                    if let Err(error) = restart_app(cx) {
+                        record_restart_failure(&error);
+                        self.error = Some(FormError::Restart);
+                        cx.notify();
+                    }
+                }
                 Err(error) => {
                     app_base::diagnostics::record(format!("sign-in browser not saved: {error}"));
                     self.error = Some(FormError::Save);
@@ -94,6 +108,12 @@ impl SignInBrowserForm {
 impl Render for SignInBrowserForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let saved = SignInBrowser::load();
+        let saved_usable = saved.is_usable();
+        let active_saved = if saved_usable {
+            saved.clone()
+        } else {
+            SignInBrowser::Automatic
+        };
         let automatic_label = match AUTOMATIC.as_deref() {
             Some(name) => format!(
                 "{} ({name})",
@@ -101,18 +121,11 @@ impl Render for SignInBrowserForm {
             ),
             None => tr("settings.general.sign_in_browser_automatic"),
         };
-        let saved_custom = match &saved {
-            SignInBrowser::Program(path)
-                if !INSTALLED.iter().any(|browser| browser.path == *path) =>
-            {
-                Some(path.clone())
-            }
-            _ => None,
-        };
+        let saved_custom = custom_program(&saved).filter(|_| saved_usable);
         let mut current_label = None;
         let mut choices = Vec::new();
 
-        let automatic_selected = saved == SignInBrowser::Automatic;
+        let automatic_selected = active_saved == SignInBrowser::Automatic;
         if automatic_selected {
             current_label = Some(automatic_label.clone());
         }
@@ -129,7 +142,7 @@ impl Render for SignInBrowserForm {
 
         for browser in INSTALLED.iter() {
             let option = SignInBrowser::Program(browser.path.clone());
-            let selected = option == saved;
+            let selected = option == active_saved;
             if selected {
                 current_label = Some(browser.name.clone());
             }
@@ -143,7 +156,11 @@ impl Render for SignInBrowserForm {
         }
 
         if let Some(path) = &saved_custom {
-            let label = path.to_string_lossy().into_owned();
+            let label = format!(
+                "{} ({})",
+                browser::browser_display_name(path),
+                path.display()
+            );
             current_label = Some(label.clone());
             choices.push(Choice::new(label, true, |_| {}));
         }
@@ -210,7 +227,14 @@ fn error_line(error: FormError) -> Div {
         FormError::Path(BrowserPathError::NotFound) => {
             tr("settings.general.sign_in_browser_path_not_found")
         }
+        FormError::Path(BrowserPathError::NotExecutable) => {
+            tr("settings.general.sign_in_browser_path_not_executable")
+        }
+        FormError::Path(BrowserPathError::Unsupported) => {
+            tr("settings.general.sign_in_browser_path_unsupported")
+        }
         FormError::Save => tr("settings.general.sign_in_browser_path_save_failed"),
+        FormError::Restart => tr("settings.general.sign_in_browser_restart_failed"),
     };
     div()
         .px(px(ROW_INSET))
@@ -222,12 +246,20 @@ fn error_line(error: FormError) -> Div {
 
 fn save_and_restart(choice: SignInBrowser, cx: &mut App) {
     match choice.save() {
-        Ok(()) => restart_app(cx),
+        Ok(()) => {
+            if let Err(error) = restart_app(cx) {
+                record_restart_failure(&error);
+            }
+        }
         Err(error) => app_base::diagnostics::record(format!("sign-in browser not saved: {error}")),
     }
 }
 
-pub(super) fn restart_app(cx: &mut App) {
+fn record_restart_failure(error: &std::io::Error) {
+    app_base::diagnostics::record(format!("restart for the sign-in browser failed: {error}"));
+}
+
+pub(super) fn restart_app(cx: &mut App) -> Result<(), std::io::Error> {
     let spawned = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
             .args(app_base::start_flags::current_restart_arguments())
@@ -238,9 +270,10 @@ pub(super) fn restart_app(cx: &mut App) {
             .spawn()
     });
     match spawned {
-        Ok(_) => cx.quit(),
-        Err(error) => app_base::diagnostics::record(format!(
-            "restart for the sign-in browser failed: {error}"
-        )),
+        Ok(_) => {
+            cx.quit();
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
 }

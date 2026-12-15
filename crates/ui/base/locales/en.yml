@@ -256,7 +256,10 @@ settings:
     sign_in_browser_path_use: Use this browser
     sign_in_browser_path_empty: Enter a browser path.
     sign_in_browser_path_not_found: No browser found at this path.
+    sign_in_browser_path_not_executable: The file at this path cannot be run.
+    sign_in_browser_path_unsupported: This is not a supported Chromium- or Firefox-based browser.
     sign_in_browser_path_save_failed: Could not save the browser choice.
+    sign_in_browser_restart_failed: Could not restart the app to use the new browser.
     external_browser: Open links and Google sign-in with
     external_browser_detail: Does not change the Teams session browser.
     external_browser_system: System default
