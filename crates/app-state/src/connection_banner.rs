@@ -100,11 +100,14 @@ pub fn banner_text(kind: BannerKind, last_sync: Option<DateTime<Utc>>) -> Banner
                 BannerKind::SignIn => "auth.banner.sign_in",
                 _ => "auth.banner.personal_account_unsupported",
             };
-            #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(unused_mut))]
+            #[cfg_attr(
+                not(any(target_os = "linux", target_os = "macos", windows)),
+                allow(unused_mut)
+            )]
             let mut banner = text(key);
-            // Windows signs in through the embedded view. The managed window exists
-            // only on Linux and macOS, so other platforms get no button.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            // Linux and macOS sign in through the managed browser; Windows signs in through the
+            // WebView2 sign-in window. Clicking the action opens or focuses that window.
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             {
                 banner.action = Some(app_base::ui_locale::tr("auth.sign_in"));
             }
@@ -410,15 +413,15 @@ mod tests {
                 .is_some()
         );
         assert!(banner_text(BannerKind::Reconnecting, None).action.is_some());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         assert!(banner_text(BannerKind::SignIn, None).action.is_some());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         assert!(
             banner_text(BannerKind::UnsupportedAccount, None)
                 .action
                 .is_some()
         );
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         assert!(banner_text(BannerKind::SignIn, None).action.is_none());
         assert!(banner_text(BannerKind::Offline, None).action.is_none());
     }

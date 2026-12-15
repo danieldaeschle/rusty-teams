@@ -1550,22 +1550,24 @@ impl Render for AppShell {
                     banner,
                     cx.listener(|this, _, _, cx| {
                         this.state.update(cx, |state, _| {
-                            #[cfg(any(target_os = "linux", target_os = "macos"))]
-                            {
-                                let signing_in = matches!(
-                                    state.connection,
-                                    crate::backend::ConnectionState::LoginRequired
-                                        | crate::backend::ConnectionState::UnsupportedAccount
-                                ) || matches!(
-                                    state.browser_sign_in,
-                                    crate::browser_sign_in::BrowserSignInState::AwaitingSignIn
-                                );
-                                if signing_in {
-                                    if let Some(browser) = &state.browser {
-                                        browser.open_login_window(true);
-                                    }
-                                    return;
+                            let signing_in = matches!(
+                                state.connection,
+                                crate::backend::ConnectionState::LoginRequired
+                                    | crate::backend::ConnectionState::UnsupportedAccount
+                            ) || matches!(
+                                state.browser_sign_in,
+                                crate::browser_sign_in::BrowserSignInState::AwaitingSignIn
+                            );
+                            if signing_in {
+                                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                                if let Some(browser) = &state.browser {
+                                    browser.open_login_window(true);
                                 }
+                                #[cfg(windows)]
+                                if let Some(webview) = &state.task_dialog_host {
+                                    webview.open_login_window(true);
+                                }
+                                return;
                             }
                             state.retry_live();
                         })

@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::Value;
-use session::{App, Error, TabCommand, TabEvent, is_login_url};
+use session::{App, Error, TabCommand, TabEvent};
 use tokio::sync::watch;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -25,6 +25,7 @@ use crate::cdp_failure::{CallContext, failure_reason, tab_state};
 use crate::fanout::Subscribers;
 use crate::host_dialog::{self, Dialog};
 use crate::park::{ParkDecision, ParkGate};
+use crate::sign_in::{SignInGate, SourceAction, WakeAction, is_sign_in_url};
 use crate::sleep::{Activity, CallTally, Sleep, blocker, call_label};
 use crate::transport::{HostState, UiRequest, WebViewTransport};
 use crate::{BROWSER_ARGUMENTS, FORWARDED_EVENTS};
@@ -39,7 +40,6 @@ const PARK_DELAY_MS: u32 = 60_000;
 const SLEEP_TIMER: usize = 3;
 const SLEEP_CHECK_MS: u32 = 60_000;
 const BUSY_REPORT_EVERY: u32 = 10;
-const LOGIN_PROMPT_INTERVAL: Duration = Duration::from_secs(600);
 const WINDOW_WIDTH: i32 = 1100;
 const WINDOW_HEIGHT: i32 = 800;
 
@@ -71,7 +71,7 @@ pub(crate) struct Shared {
     state: watch::Sender<HostState>,
     requests: mpsc::Receiver<UiRequest>,
     restarting: Cell<bool>,
-    last_login_prompt: Cell<Option<Instant>>,
+    sign_in: RefCell<HashMap<App, SignInGate>>,
     sleep: RefCell<Sleep<TabCommand>>,
     sleep_blocker: Cell<Option<&'static str>>,
     calls: RefCell<CallTally>,
@@ -143,7 +143,7 @@ fn run(
         state,
         requests,
         restarting: Cell::new(false),
-        last_login_prompt: Cell::new(None),
+        sign_in: RefCell::new(HashMap::new()),
         sleep: RefCell::new(Sleep::default()),
         sleep_blocker: Cell::new(None),
         calls: RefCell::new(CallTally::default()),
@@ -296,6 +296,14 @@ fn create_view(
     watch_failures(&webview, app)?;
     forward_events(&webview, app)?;
     unsafe { webview.Navigate(&HSTRING::from(first_url)) }?;
+    if !app.is_park_url(first_url) {
+        shared
+            .sign_in
+            .borrow_mut()
+            .entry(app)
+            .or_default()
+            .note_navigation_started(Instant::now());
+    }
     Ok(View {
         controller,
         webview,
@@ -448,17 +456,29 @@ fn source_of(webview: &ICoreWebView2) -> String {
 
 fn on_source_changed(shared: &Shared, app: App, url: String) {
     let window = shared.windows[&app];
-    let login = is_login_url(&url);
-    let on_app = app.is_app_url(&url);
+    let visible = unsafe { IsWindowVisible(window) }.as_bool();
+    let action = shared
+        .sign_in
+        .borrow_mut()
+        .entry(app)
+        .or_default()
+        .on_source_changed(app, &url, visible, Instant::now());
     shared.state.send_modify(|state| {
         state.urls.insert(app, url);
     });
     unsafe {
-        if login {
-            SetTimer(Some(window), LOGIN_TIMER, LOGIN_SHOW_DELAY_MS, None);
-        } else if on_app {
-            let _ = KillTimer(Some(window), LOGIN_TIMER);
-            let _ = ShowWindow(window, SW_HIDE);
+        match action {
+            SourceAction::ArmTimer => {
+                SetTimer(Some(window), LOGIN_TIMER, LOGIN_SHOW_DELAY_MS, None);
+            }
+            SourceAction::DisarmTimer => {
+                let _ = KillTimer(Some(window), LOGIN_TIMER);
+            }
+            SourceAction::Hide => {
+                let _ = KillTimer(Some(window), LOGIN_TIMER);
+                let _ = ShowWindow(window, SW_HIDE);
+            }
+            SourceAction::Keep => {}
         }
     }
 }
@@ -493,6 +513,8 @@ fn drain(shared: &Rc<Shared>) {
                     restart(shared);
                 }
             }
+            UiRequest::OpenLoginWindow { force } => open_login_window(shared, force),
+            UiRequest::HideLoginWindow => hide_login_window(shared),
             UiRequest::OpenDialog { id, spec, events } => {
                 wake_views(shared, None);
                 host_dialog::open(shared, id, spec, events)
@@ -590,28 +612,91 @@ fn wake(shared: &Rc<Shared>, app: App) {
         return;
     };
     let url = current_url(shared, app);
-    if is_login_url(&url) {
-        prompt_login(shared, app);
-        return;
-    }
-    set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
-    unsafe {
-        let _ = if is_running_app(app, &url) {
-            webview.Reload()
-        } else {
-            webview.Navigate(&HSTRING::from(app.start_url(false)))
-        };
+    let action = shared
+        .sign_in
+        .borrow_mut()
+        .entry(app)
+        .or_default()
+        .wake_action(app, &url, is_running_app(app, &url), Instant::now());
+    match action {
+        WakeAction::PromptLogin => prompt_login(shared, app, false),
+        WakeAction::Reload => {
+            set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+            unsafe {
+                let _ = webview.Reload();
+            }
+        }
+        WakeAction::NavigateStart => {
+            set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+            unsafe {
+                let _ = webview.Navigate(&HSTRING::from(app.start_url(false)));
+            }
+        }
+        WakeAction::Wait => {}
     }
 }
 
-fn prompt_login(shared: &Shared, app: App) {
-    let recently = shared
-        .last_login_prompt
-        .get()
-        .is_some_and(|shown| shown.elapsed() < LOGIN_PROMPT_INTERVAL);
-    let visible = unsafe { IsWindowVisible(shared.windows[&app]) }.as_bool();
-    if !recently && !visible {
-        shared.last_login_prompt.set(Some(Instant::now()));
+fn open_login_window(shared: &Rc<Shared>, force: bool) {
+    let was_asleep = shared.sleep.borrow().asleep();
+    if was_asleep {
+        wake_views(shared, shared.config.apps.first().copied());
+    }
+    for &app in shared.config.apps {
+        if !was_asleep {
+            let url = current_url(shared, app);
+            let needs_start =
+                !url.is_empty() && !is_sign_in_url(app, &url) && !is_running_app(app, &url);
+            if needs_start && let Some(webview) = webview_of(shared, app) {
+                set_memory_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+                unsafe {
+                    let _ = webview.Navigate(&HSTRING::from(app.start_url(false)));
+                }
+                shared
+                    .sign_in
+                    .borrow_mut()
+                    .entry(app)
+                    .or_default()
+                    .note_navigation_started(Instant::now());
+            }
+        }
+        prompt_login(shared, app, force);
+    }
+}
+
+fn hide_login_window(shared: &Shared) {
+    for &app in shared.config.apps {
+        shared
+            .sign_in
+            .borrow_mut()
+            .entry(app)
+            .or_default()
+            .on_hide();
+        if let Some(&window) = shared.windows.get(&app) {
+            unsafe {
+                let _ = KillTimer(Some(window), LOGIN_TIMER);
+                if IsWindowVisible(window).as_bool() {
+                    let _ = ShowWindow(window, SW_HIDE);
+                }
+            }
+        }
+    }
+}
+
+fn prompt_login(shared: &Shared, app: App, force: bool) {
+    let Some(&window) = shared.windows.get(&app) else {
+        return;
+    };
+    let visible = unsafe { IsWindowVisible(window) }.as_bool();
+    let should_show = shared
+        .sign_in
+        .borrow_mut()
+        .entry(app)
+        .or_default()
+        .should_show_prompt(visible, force, Instant::now());
+    if should_show {
+        unsafe {
+            let _ = KillTimer(Some(window), LOGIN_TIMER);
+        }
         show(shared, app);
     }
 }
@@ -619,16 +704,34 @@ fn prompt_login(shared: &Shared, app: App) {
 fn show(shared: &Shared, app: App) {
     let window = shared.windows[&app];
     unsafe {
-        let _ = ShowWindow(window, SW_SHOW);
+        let command = if IsIconic(window).as_bool() {
+            SW_RESTORE
+        } else {
+            SW_SHOW
+        };
+        let _ = ShowWindow(window, command);
         let _ = SetForegroundWindow(window);
     }
     if let Some(view) = shared.views.borrow().get(&app) {
+        unsafe {
+            let _ = view.controller.SetIsVisible(true);
+        }
         fit(window, &view.controller);
     }
 }
 
 fn restart(shared: &Rc<Shared>) {
-    shared.state.send_modify(|state| state.ready = false);
+    shared.state.send_modify(|state| {
+        state.ready = false;
+        state.urls.clear();
+    });
+    for &window in shared.windows.values() {
+        unsafe {
+            let _ = KillTimer(Some(window), LOGIN_TIMER);
+            let _ = KillTimer(Some(window), PARK_TIMER);
+        }
+    }
+    shared.sign_in.borrow_mut().clear();
     let stranded = shared.sleep.borrow_mut().reset();
     for command in stranded {
         command.respond(Err(Error::Cdp("webview is restarting".into())));
@@ -661,7 +764,10 @@ fn maybe_sleep(shared: &Rc<Shared>) {
             .iter()
             .zip(&urls)
             .all(|(app, url)| app.is_park_url(url)),
-        login_pending: urls.iter().any(|url| is_login_url(url)),
+        login_pending: apps
+            .iter()
+            .zip(&urls)
+            .any(|(&app, url)| is_sign_in_url(app, url)),
         held: apps.iter().any(|&app| shared.park_gate.borrow().held(app)),
         in_flight: apps
             .iter()
@@ -692,6 +798,16 @@ fn maybe_sleep(shared: &Rc<Shared>) {
     }
     shared.sleep.borrow_mut().fall_asleep();
     (shared.config.log)("webview: asleep");
+    for &window in shared.windows.values() {
+        unsafe {
+            let _ = KillTimer(Some(window), LOGIN_TIMER);
+            let _ = KillTimer(Some(window), PARK_TIMER);
+        }
+    }
+    for gate in shared.sign_in.borrow_mut().values_mut() {
+        gate.reset_for_sleep();
+    }
+    shared.state.send_modify(|state| state.urls.clear());
     let views: Vec<View> = shared
         .views
         .borrow_mut()
@@ -773,11 +889,18 @@ extern "system" fn window_procedure(
             unsafe {
                 let _ = KillTimer(Some(window), LOGIN_TIMER);
             }
-            if let Some(app) = app_of(&shared, window)
-                && is_login_url(&current_url(&shared, app))
-            {
-                show(&shared, app);
-                shared.last_login_prompt.set(Some(Instant::now()));
+            if let Some(app) = app_of(&shared, window) {
+                let url = current_url(&shared, app);
+                let visible = unsafe { IsWindowVisible(window) }.as_bool();
+                let show_now = shared
+                    .sign_in
+                    .borrow_mut()
+                    .entry(app)
+                    .or_default()
+                    .on_login_timer(app, &url, visible, Instant::now());
+                if show_now {
+                    show(&shared, app);
+                }
             }
         }
         WM_TIMER if wparam.0 == SLEEP_TIMER => maybe_sleep(&shared),

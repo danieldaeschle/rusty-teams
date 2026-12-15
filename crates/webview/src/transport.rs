@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use session::{
     App, BoxFuture, Diagnosis, Error, OpenedTab, Result, TabChannel, TabCommand, TabEvent,
-    Transport, is_login_url,
+    Transport,
 };
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -34,6 +34,10 @@ pub(crate) enum UiRequest {
         held: bool,
     },
     Retry,
+    OpenLoginWindow {
+        force: bool,
+    },
+    HideLoginWindow,
     OpenDialog {
         id: u64,
         spec: DialogSpec,
@@ -85,6 +89,17 @@ impl WebViewTransport {
         };
         let _ = self.send(UiRequest::OpenDialog { id, spec, events });
         (handle, receiver)
+    }
+
+    /// Shows the WebView2 sign-in window if it is hidden; `force` reopens it even right after
+    /// an earlier automatic prompt.
+    pub fn open_login_window(&self, force: bool) {
+        let _ = self.send(UiRequest::OpenLoginWindow { force });
+    }
+
+    /// Hides the WebView2 sign-in window once the session is signed in or refused.
+    pub fn hide_login_window(&self) {
+        let _ = self.send(UiRequest::HideLoginWindow);
     }
 
     fn send(&self, request: UiRequest) -> Result<()> {
@@ -159,7 +174,10 @@ impl Transport for WebViewTransport {
         Box::pin(async move {
             let state = self.state.borrow();
             Ok(Diagnosis {
-                login_pending: state.urls.values().any(|url| is_login_url(url)),
+                login_pending: state
+                    .urls
+                    .iter()
+                    .any(|(&app, url)| crate::sign_in::is_sign_in_url(app, url)),
                 app_tab_open: state.ready,
             })
         })
@@ -282,5 +300,26 @@ mod tests {
         let diagnosis = ui.transport.diagnose().await.unwrap();
         assert!(diagnosis.login_pending);
         assert!(diagnosis.app_tab_open);
+    }
+
+    #[tokio::test]
+    async fn diagnose_sees_a_federated_idp_and_window_controls_reach_the_ui_thread() {
+        let ui = fake_ui();
+        ui.state
+            .send_replace(ready(&[(App::Teams, "https://idp.example.org/adfs/ls/")]));
+        let diagnosis = ui.transport.diagnose().await.unwrap();
+        assert!(diagnosis.login_pending);
+        assert!(diagnosis.app_tab_open);
+
+        ui.transport.open_login_window(true);
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::OpenLoginWindow { force: true })
+        ));
+        ui.transport.hide_login_window();
+        assert!(matches!(
+            ui.requests.try_recv(),
+            Ok(UiRequest::HideLoginWindow)
+        ));
     }
 }
