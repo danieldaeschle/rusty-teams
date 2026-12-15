@@ -165,12 +165,12 @@ pub fn one_per_replace_key(toasts: &[ToastModel]) -> Vec<&ToastModel> {
             None => chosen.push((key, toast)),
         }
     }
-    // A dismissed toast stays in the stack for its fade-out. Publishing it
-    // alongside its desktop close request would immediately reopen it.
+    // Desktop banners have their own timeout. Neither a dismissed toast nor
+    // its still-fading predecessor should reappear after a desktop close.
     chosen
         .into_iter()
         .map(|(_, toast)| toast)
-        .filter(|toast| !toast.dismissed)
+        .filter(|toast| !toast.dismissed && !toast.is_leaving())
         .collect()
 }
 
@@ -330,7 +330,12 @@ mod tests {
         other.conversation_id = "chat-b".into();
         let mut newer = toast(false, false, Preview::Text("A3".into()));
         newer.id = 9;
-        assert_eq!(published_ids(&[leaving, other, newer]), [9, 8]);
+        let mut stack = vec![leaving, other, newer];
+        assert_eq!(published_ids(&stack), [9, 8]);
+        stack[2].dismissed = true;
+        assert_eq!(published_ids(&stack), [8]);
+        stack.pop();
+        assert_eq!(published_ids(&stack), [8]);
     }
 
     #[test]

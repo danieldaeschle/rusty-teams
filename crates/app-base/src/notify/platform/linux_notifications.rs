@@ -29,6 +29,7 @@ pub struct NotificationImage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BusNotification {
     pub logical_key: String,
+    pub message_count: Option<u32>,
     pub replace_key: String,
     pub summary: String,
     pub body: String,
@@ -268,7 +269,10 @@ fn fingerprint(note: &BusNotification) -> u64 {
     note.category.hash(&mut hasher);
     // Some desktops show a replacement as a fresh banner. Include a cached
     // avatar on delivery, but don't resend a message just because it loaded.
-    if note.category != "im.received" {
+    if let Some(count) = note.message_count {
+        // Bundled messages can have identical text when previews are off.
+        count.hash(&mut hasher);
+    } else {
         note.image
             .as_ref()
             .map(|image| (image.width, image.height, image.rgba.len()))
@@ -677,6 +681,7 @@ mod tests {
     fn a_late_avatar_does_not_reannounce_a_message_but_new_content_does() {
         let mut note = BusNotification {
             logical_key: "message:1".into(),
+            message_count: Some(1),
             replace_key: "conversation:a".into(),
             summary: "Priya".into(),
             body: "one".into(),
@@ -696,6 +701,9 @@ mod tests {
         note.body = "two".into();
         assert_ne!(first, fingerprint(&note));
         note.body = "one".into();
+        note.message_count = Some(2);
+        assert_ne!(first, fingerprint(&note));
+        note.message_count = Some(1);
         note.logical_key = "message:2".into();
         assert_ne!(first, fingerprint(&note));
     }

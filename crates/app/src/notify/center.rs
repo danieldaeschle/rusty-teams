@@ -1392,9 +1392,14 @@ impl NotificationCenter {
     }
 
     #[cfg(target_os = "linux")]
-    fn to_bus(payload: DesktopPayload, image: Option<NotificationImage>) -> BusNotification {
+    fn to_bus(
+        payload: DesktopPayload,
+        image: Option<NotificationImage>,
+        message_count: Option<u32>,
+    ) -> BusNotification {
         BusNotification {
             logical_key: payload.key.replace_token(),
+            message_count,
             replace_key: payload.replace_key,
             summary: payload.summary,
             body: payload.body,
@@ -1535,7 +1540,7 @@ impl NotificationCenter {
                 self.avatar_notification_image(self.app.read(cx), toast.sender_id.as_deref());
             let payload = desktop_payload::message_payload(toast, preview_on, &message_labels);
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image));
+            visible.push(Self::to_bus(payload, image, Some(toast.count)));
         }
         for (payload, caller_id) in ring_payloads {
             if let Some(user_id) = caller_id.as_deref() {
@@ -1543,11 +1548,11 @@ impl NotificationCenter {
             }
             let image = self.avatar_notification_image(self.app.read(cx), caller_id.as_deref());
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image));
+            visible.push(Self::to_bus(payload, image, None));
         }
         for payload in meeting_payloads {
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, None));
+            visible.push(Self::to_bus(payload, None, None));
         }
         self.desktop_avatar_cache
             .retain(|user_id, _| used_avatars.contains(user_id));
