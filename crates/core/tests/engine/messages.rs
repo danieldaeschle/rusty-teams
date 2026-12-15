@@ -422,6 +422,42 @@ async fn local_search_finds_cached_messages_and_titles() {
     );
 }
 #[tokio::test]
+async fn editing_a_reply_keeps_its_reference_before_and_after_sync() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(2));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let sent = engine.reply_to(CHAT, "m0001", "answer").await.unwrap();
+    let mut synced = message(2, 2, r#"<attachment id="m0001"></attachment>answer"#);
+    synced.attachments = serde_json::from_value(json!([{
+        "id":"m0001", "contentType":"messageReference",
+        "content":json!({"messageId":"m0001","messagePreview":"n1","messageSender":{"user":{"id":"user-ada","displayName":"Ada Example"}}}).to_string()
+    }])).unwrap();
+    let mut fresh = message(3, 3, &sent.body_html);
+    fresh.id = sent.message_id.clone();
+    fake.set_chat_messages(vec![synced, fresh]);
+    engine.refresh_message(CHAT, "m0002").await.unwrap();
+    for id in [&sent.message_id[..], "m0002"] {
+        engine.edit_message(CHAT, id, "changed").await.unwrap();
+        let edits = fake.extras_sent.lock().unwrap();
+        let kept = &edits.last().unwrap().kept;
+        let calls = fake.calls();
+        let body = calls
+            .iter()
+            .find_map(|call| call.strip_prefix(&format!("edit {id} ")))
+            .unwrap();
+        let (html, quoted) = teams_core::chatsvc_kept_html(kept, body, "8:orgid:");
+        assert_eq!(html.matches("<blockquote").count(), 1);
+        assert!(html.contains(r#"itemprop="preview">n1</p>"#));
+        assert!(!html.contains("<attachment"));
+        assert!(html.ends_with("changed"));
+        let quoted: serde_json::Value = serde_json::from_str(&quoted.unwrap()).unwrap();
+        assert_eq!(quoted[0]["messageId"], "m0001");
+        assert_eq!(quoted[0]["sender"], "8:orgid:user-ada");
+    }
+}
+
+#[tokio::test]
 async fn chat_reply_quotes_and_channel_reply_uses_the_thread_root() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(2));

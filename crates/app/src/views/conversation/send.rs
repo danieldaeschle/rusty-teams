@@ -738,22 +738,8 @@ impl ConversationView {
             .post
             .then(|| outgoing.subject.clone().unwrap_or_default());
         let personal_session = state.personal_session.clone().filter(|_| !mode.read_only);
-        if mode.demo {
-            if let Some(mut record) = self.own_record(&edit.message_id, cx) {
-                let html = personal_edit_html(Some(&record), outgoing.html());
-                record.body_html = html;
-                record.edited_at = Some(Utc::now());
-                record.subject = edited_subject(record.subject, subject.as_deref());
-                let _ = store.upsert_messages(std::slice::from_ref(&record));
-                if record.subject.is_none() {
-                    let _ = store.clear_message_subject(&conversation_id, &record.message_id);
-                }
-                self.rebuild(false, cx);
-            }
-            return;
-        }
         let engine = engine.filter(|_| !mode.read_only);
-        if engine.is_none() && personal_session.is_none() {
+        if !mode.demo && engine.is_none() && personal_session.is_none() {
             self.notice = Some(crate::i18n::tr("conversation.notice.read_only_edit"));
             self.show_main_composer(cx);
             self.composer
@@ -762,9 +748,13 @@ impl ConversationView {
             return;
         }
         let original = self.own_record(&edit.message_id, cx);
-        let personal_html = personal_edit_html(original.as_ref(), outgoing.html());
+        let preserved = original
+            .as_ref()
+            .map(teams_core::edit_preserved)
+            .unwrap_or_default();
+        let text_html = outgoing.html();
         if let Some(mut record) = original.clone() {
-            record.body_html = personal_html.clone();
+            record.body_html = preserved.wrap_body_html(&text_html);
             record.edited_at = Some(Utc::now());
             record.subject = edited_subject(record.subject, subject.as_deref());
             let _ = store.upsert_messages(std::slice::from_ref(&record));
@@ -772,10 +762,14 @@ impl ConversationView {
                 let _ = store.clear_message_subject(&conversation_id, &record.message_id);
             }
         }
+        if mode.demo {
+            self.rebuild(false, cx);
+            return;
+        }
         let message_id = edit.message_id.clone();
         self.saving_edits.insert(message_id.clone());
         self.rebuild(false, cx);
-        let sent = outgoing.clone();
+        let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
@@ -783,8 +777,8 @@ impl ConversationView {
                     .edit_post_html(
                         &conversation_id,
                         &edit.message_id,
-                        &sent.html(),
-                        &sent.mentions,
+                        &text_html,
+                        &mentions,
                         subject.as_deref(),
                     )
                     .await
@@ -792,11 +786,13 @@ impl ConversationView {
             } else {
                 let session = personal_session.expect("personal session");
                 let messages = chatsvc::personal::messages(&session);
-                chatsvc::personal::edit_html(
+                let (personal_html, qtd_msgs) = personal_edit_html(&preserved, &text_html);
+                chatsvc::personal::edit_html_with_quotes(
                     &messages,
                     &conversation_id,
                     &edit.message_id,
                     &personal_html,
+                    qtd_msgs.as_deref(),
                 )
                 .await
                 .map_err(|error| error.to_string())
@@ -917,19 +913,15 @@ fn edited_subject(stored: Option<String>, edited: Option<&str>) -> Option<String
     }
 }
 
-/// The body of an edited message. The composer edits the text only, so the quote and
-/// pictures of the message are added to it again. The optimistic store record and the
-/// personal write use it, and the work engine reads the preserved quote and media from that
-/// store record.
-fn personal_edit_html(original: Option<&MessageRecord>, text_html: String) -> String {
-    let Some(record) = original else {
-        return text_html;
-    };
-    let quote = teams_core::message_quote(record)
-        .map(|quote| teams_core::quote_html(&quote))
-        .unwrap_or_default();
-    let preserved = teams_core::edit_preserved(record);
-    format!("{quote}{text_html}{}", preserved.images_html)
+fn personal_edit_html(
+    preserved: &teams_core::EditPreserved,
+    text_html: &str,
+) -> (String, Option<String>) {
+    let (mut html, quoted) =
+        teams_core::chatsvc_kept_html(&preserved.kept, &preserved.quote_html, "8:live:");
+    html.push_str(text_html);
+    html.push_str(&preserved.images_html);
+    (html, quoted)
 }
 
 /// Whether a right-click on `clicked` drops the composer's quote instead of quoting it: only when that very
@@ -998,6 +990,39 @@ mod tests {
     use crate::app_state::{AppState, Mode};
 
     #[test]
+    fn personal_reply_edits_keep_one_quote_locally_and_on_the_wire() {
+        let inline = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"><strong itemprop="mri" itemid="8:live:ada">Ada</strong><p itemprop="preview">hi</p></blockquote>"#;
+        let reference = r#"[{"content_type":"messageReference","id":"42","content":"{\"messageId\":\"42\",\"messagePreview\":\"hi\",\"messageSender\":{\"user\":{\"id\":\"ada\",\"displayName\":\"Ada\"}}}","quote":{"message_id":"42","preview":"hi","sender_name":"Ada"}}]"#;
+        for (body, attachments) in [
+            (inline, "[]"),
+            (r#"<attachment id="42"></attachment>"#, reference),
+        ] {
+            let mut record = store::MessageRecord {
+                body_html: format!("{body}old"),
+                attachments_json: attachments.into(),
+                ..Default::default()
+            };
+            let preserved = teams_core::edit_preserved(&record);
+            record.body_html = preserved.wrap_body_html("changed");
+            assert_eq!(
+                teams_core::message_spans(&record)
+                    .iter()
+                    .filter(|span| matches!(span, teams_core::Span::Quote { .. }))
+                    .count(),
+                1
+            );
+            let (html, quoted) = personal_edit_html(&preserved, "changed");
+            assert!(html.ends_with("</blockquote>changed"));
+            assert!(html.contains("itemid=\"8:live:ada\""));
+            assert!(!html.contains("<attachment"));
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&quoted.unwrap()).unwrap(),
+                serde_json::json!([{"messageId":"42","sender":"8:live:ada","time":42}])
+            );
+        }
+    }
+
+    #[test]
     fn an_edited_personal_message_keeps_its_pictures_once() {
         let picture = r#"<img src="https://us-api.asm.skype.com/v1/objects/0-a/views/imgo">"#;
         let emoji = r#"<img itemtype="http://schema.skype.com/Emoji" src="https://x/smile.png">"#;
@@ -1006,12 +1031,17 @@ mod tests {
             ..Default::default()
         };
         for text in ["<p>after</p>", "<p>again</p>"] {
-            record.body_html = personal_edit_html(Some(&record), text.to_owned());
+            let (html, quoted) = personal_edit_html(&teams_core::edit_preserved(&record), text);
+            assert_eq!(quoted, None);
+            record.body_html = html;
             assert!(record.body_html.starts_with(text));
             assert_eq!(record.body_html.matches("/views/imgo").count(), 1);
             assert!(!record.body_html.contains("smile.png"));
         }
-        assert_eq!(personal_edit_html(None, "<p>x</p>".into()), "<p>x</p>");
+        assert_eq!(
+            personal_edit_html(&Default::default(), "<p>x</p>").0,
+            "<p>x</p>"
+        );
     }
 
     #[test]
@@ -1024,7 +1054,9 @@ mod tests {
             ..Default::default()
         };
         for text in ["<p>after</p>", "<p>again</p>"] {
-            record.body_html = personal_edit_html(Some(&record), text.to_owned());
+            let (html, quoted) = personal_edit_html(&teams_core::edit_preserved(&record), text);
+            assert!(quoted.is_some());
+            record.body_html = html;
             assert!(record.body_html.starts_with("<blockquote"));
             assert!(record.body_html.contains(r#"itemid="170""#));
             assert!(record.body_html.contains("original"));
@@ -1042,7 +1074,9 @@ mod tests {
             attachments_json: r#"[{"content_type":"messageReference","id":"170","content":"{\"messageId\":\"170\",\"messagePreview\":\"original\"}","quote":{"message_id":"170","preview":"original","sender_name":"Bob Sample"}}]"#.into(),
             ..Default::default()
         };
-        let html = personal_edit_html(Some(&record), "<p>after</p>".into());
+        let (html, quoted) =
+            personal_edit_html(&teams_core::edit_preserved(&record), "<p>after</p>");
+        assert!(quoted.is_some());
         assert!(html.starts_with("<blockquote"));
         assert!(html.contains(r#"itemid="170""#));
         assert!(html.contains("Bob Sample"));
