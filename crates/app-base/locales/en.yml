@@ -1803,6 +1803,7 @@ composer:
 fun_picker:
   popular: Popular
   recent: Recently used
+  custom: Custom
   all_emojis: All emojis
   search_emoji: Search emoji
   search_gifs: Search GIFs

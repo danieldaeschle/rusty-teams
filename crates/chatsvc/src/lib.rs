@@ -14,6 +14,7 @@ pub mod chat_settings;
 pub mod compose_copilot;
 pub mod conversations;
 pub mod copilot;
+pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
 mod error;
