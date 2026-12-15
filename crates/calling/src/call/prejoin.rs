@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, watch};
 use super::teardown::poll_broker;
 use crate::CallEngine;
 use crate::roster::Roster;
-use crate::signaling::{LeaveReason, MeetingTarget};
+use crate::signaling::{LeaveReason, MeetingTarget, Signaling};
 use crate::timeline::Timeline;
 use crate::trouter_events::{CallEvent, classify, decode_body};
 
@@ -37,32 +37,34 @@ impl PreviewRoster {
     fn update(&mut self, body: &Value, snapshot: bool, own_mri: &str) -> Option<Attendance> {
         let sequence = body["sequenceNumber"].as_u64();
         let snapshot = snapshot || body["type"] == "MultiPartyEndpoint";
-        let stale_count = sequence
-            .zip(self.count_sequence)
-            .is_some_and(|(next, last)| next <= last);
         // A snapshot covers everyone. A newer delta, however, may concern
         // someone else: let Roster check member versions and departures.
         // An empty snapshot clears the list; an empty delta names no changes.
         let has_list = body["participants"]
             .as_object()
             .is_some_and(|people| snapshot || !people.is_empty());
-        if (snapshot && !has_list && stale_count)
+        let full_snapshot = snapshot && has_list;
+        // A full list can complete a count received at the same sequence.
+        let stale_count = sequence
+            .zip(self.count_sequence)
+            .is_some_and(|(next, last)| next < last || (next == last && !full_snapshot));
+        if (!has_list && stale_count)
             || sequence
                 .zip(self.snapshot_sequence)
                 .is_some_and(|(next, floor)| next <= floor)
         {
             return None;
         }
-        if snapshot {
+        if full_snapshot {
             // A sequenced snapshot can retain newer members from queued deltas.
-            if sequence.is_none() || !has_list {
+            if sequence.is_none() {
                 self.roster = Roster::default();
             }
             self.roster.apply_preview_snapshot(body);
             self.snapshot_sequence = sequence.or(self.snapshot_sequence);
             // A delayed full list can fill gaps between member deltas, but
             // cannot replace a newer headcount that had no complete list.
-            self.complete = has_list && (!stale_count || self.complete);
+            self.complete = !stale_count || self.complete;
         } else if !self.roster.apply(body) && stale_count {
             return None;
         }
@@ -173,7 +175,14 @@ impl CallEngine {
             _ = updates.closed() => return,
             _ = inner.confirm_callback_socket() => {}
         }
-        let signaling = Arc::new(inner.signaling(Timeline::new(false)));
+        // A preview POST may finish after Join now. Keep it and the broker
+        // long poll off the live call's page-fetch queues, including on leave.
+        let signaling = Arc::new(Signaling::new(
+            inner.session.with_independent_page_queue(),
+            inner.poll_session.with_independent_page_queue(),
+            inner.config.routing.clone(),
+            Timeline::new(false),
+        ));
         let from = inner.participant(&uuid::Uuid::new_v4().to_string());
         let links = inner.callback_links();
         let callbacks = inner.register_route(&links);
@@ -364,6 +373,40 @@ mod tests {
         assert_eq!(roster.update(&latest, false, ME).unwrap().count, 2);
         assert_eq!(roster.update(&delayed, true, ME).unwrap().count, 3);
         assert!(roster.update(&first, true, ME).is_none());
+    }
+
+    #[test]
+    fn a_count_only_answer_allows_names_at_the_same_sequence() {
+        let mut roster = PreviewRoster::default();
+        let answer = json!({"sequenceNumber":5, "participantCounts":{"totalParticipants":1}});
+        assert_eq!(roster.update(&answer, true, ME).unwrap().count, 1);
+        let list = json!({"type":"MultiPartyEndpoint", "sequenceNumber":5, "participants":{
+            "a":{"state":"active", "details":{"displayName":"Ana"}}
+        }});
+        let attendance = roster.update(&list, false, ME).unwrap();
+        assert_eq!(attendance.count, 1);
+        assert_eq!(attendance.people[0].name, "Ana");
+        assert!(roster.update(&list, false, ME).is_none());
+    }
+
+    #[test]
+    fn a_full_list_matching_a_count_update_restores_delta_counting() {
+        let mut roster = PreviewRoster::default();
+        let first = json!({"sequenceNumber":5, "participants":{"a":{"state":"active"}}});
+        roster.update(&first, true, ME).unwrap();
+        let count = json!({"sequenceNumber":6, "participantCounts":{"totalParticipants":2}});
+        assert_eq!(roster.update(&count, false, ME).unwrap().count, 2);
+        let list = json!({"type":"MultiPartyEndpoint", "sequenceNumber":6, "participants":{
+            "a":{"state":"active", "details":{"displayName":"Ana"}},
+            "b":{"state":"active", "details":{"displayName":"Bo"}}
+        }});
+        roster.update(&list, false, ME).unwrap();
+        let joined = json!({"sequenceNumber":7, "participants":{
+            "c":{"state":"active", "details":{"displayName":"Cam"}}
+        }});
+        let attendance = roster.update(&joined, false, ME).unwrap();
+        assert_eq!(attendance.count, 3);
+        assert_eq!(attendance.people.len(), 3);
     }
 
     #[test]
