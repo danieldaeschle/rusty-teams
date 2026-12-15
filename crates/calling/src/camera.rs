@@ -1,7 +1,7 @@
 #[cfg(target_os = "linux")]
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use libwebrtc::native::yuv_helper::{abgr_to_i420, nv12_to_i420, yuy2_to_i420};
@@ -25,6 +25,9 @@ use crate::error::{Error, Result};
 use crate::video_quality::VideoQuality;
 
 const RETRY_PAUSE: Duration = Duration::from_millis(20);
+/// The most one failed read adds to the time without frames, so a laptop that slept during a read
+/// does not look like a stalled camera.
+const FAILED_READ_LIMIT: Duration = Duration::from_secs(1);
 const BYTES_PER_PIXEL: u32 = 4;
 const CAPTURE_FPS: u32 = 30;
 const ASPECT_WIDTH: u32 = 16;
@@ -44,7 +47,43 @@ pub struct CameraCaptureStats {
     format: std::sync::Mutex<String>,
     started: std::sync::Mutex<Option<Instant>>,
     frames: AtomicU64,
+    wait_ns: AtomicU64,
     decode_ns: AtomicU64,
+    fit_ns: AtomicU64,
+    failed_reads: AtomicU64,
+    flat_frames: AtomicU64,
+    flat_luma: AtomicU64,
+    delivered: AtomicU64,
+}
+
+/// Where the capture thread spent one frame.
+#[derive(Debug, Default, Clone, Copy)]
+struct FrameTimes {
+    /// Waiting for the camera and copying its frame.
+    wait: Duration,
+    decode: Duration,
+    /// Cropping and scaling to the capture size.
+    fit: Duration,
+}
+
+/// Luma range up to which a sampled picture counts as one flat colour.
+const FLAT_LUMA_RANGE: u8 = 6;
+const FLAT_SAMPLE_STEP: usize = 16;
+
+/// The luma of a picture that is one flat colour, as a camera behind a closed privacy shutter
+/// can send; `None` for any other picture.
+fn flat_luma(buffer: &I420Buffer) -> Option<u8> {
+    let (width, stride) = (buffer.width() as usize, buffer.strides().0 as usize);
+    let samples = buffer
+        .data()
+        .0
+        .chunks(stride.max(1))
+        .step_by(FLAT_SAMPLE_STEP)
+        .flat_map(|row| row.iter().take(width).step_by(FLAT_SAMPLE_STEP));
+    let (low, high) = samples.fold((u8::MAX, u8::MIN), |(low, high), &value| {
+        (low.min(value), high.max(value))
+    });
+    (low <= high && high - low <= FLAT_LUMA_RANGE).then_some(low)
 }
 
 impl CameraCaptureStats {
@@ -59,8 +98,21 @@ impl CameraCaptureStats {
         if let Ok(mut started) = self.started.lock() {
             *started = Some(Instant::now());
         }
-        self.frames.store(0, Ordering::Relaxed);
-        self.decode_ns.store(0, Ordering::Relaxed);
+        self.clear_counters();
+    }
+
+    fn clear_counters(&self) {
+        for counter in [
+            &self.frames,
+            &self.wait_ns,
+            &self.decode_ns,
+            &self.fit_ns,
+            &self.failed_reads,
+            &self.flat_frames,
+            &self.delivered,
+        ] {
+            counter.store(0, Ordering::Relaxed);
+        }
     }
 
     /// A failed open must not leave the previous camera's format in the report.
@@ -71,14 +123,31 @@ impl CameraCaptureStats {
         if let Ok(mut started) = self.started.lock() {
             *started = None;
         }
-        self.frames.store(0, Ordering::Relaxed);
-        self.decode_ns.store(0, Ordering::Relaxed);
+        self.clear_counters();
     }
 
-    fn note_frame(&self, decode: Duration) {
+    fn note_frame(&self, times: FrameTimes, flat_luma: Option<u8>) {
         self.frames.fetch_add(1, Ordering::Relaxed);
-        self.decode_ns
-            .fetch_add(decode.as_nanos() as u64, Ordering::Relaxed);
+        for (total, time) in [
+            (&self.wait_ns, times.wait),
+            (&self.decode_ns, times.decode),
+            (&self.fit_ns, times.fit),
+        ] {
+            total.fetch_add(time.as_nanos() as u64, Ordering::Relaxed);
+        }
+        if let Some(luma) = flat_luma {
+            self.flat_frames.fetch_add(1, Ordering::Relaxed);
+            self.flat_luma.store(u64::from(luma), Ordering::Relaxed);
+        }
+    }
+
+    fn note_failed_read(&self) {
+        self.failed_reads.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// A frame left the effects for the self view and the encoder.
+    fn note_delivered(&self) {
+        self.delivered.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn format_label(&self) -> String {
@@ -94,25 +163,42 @@ impl CameraCaptureStats {
             return None;
         }
         let frames = self.frames.swap(0, Ordering::Relaxed);
-        let decode_ns = self.decode_ns.swap(0, Ordering::Relaxed);
-        let decode_ms = if frames == 0 {
-            0.0
-        } else {
-            (decode_ns as f64 / frames as f64) / 1_000_000.0
+        let per_frame_ms = |total: &AtomicU64| {
+            let total = total.swap(0, Ordering::Relaxed);
+            if frames == 0 {
+                0.0
+            } else {
+                (total as f64 / frames as f64) / 1_000_000.0
+            }
         };
-        let fps = self
+        let wait_ms = per_frame_ms(&self.wait_ns);
+        let decode_ms = per_frame_ms(&self.decode_ns);
+        let fit_ms = per_frame_ms(&self.fit_ns);
+        let delivered = self.delivered.swap(0, Ordering::Relaxed);
+        let failed_reads = self.failed_reads.swap(0, Ordering::Relaxed);
+        let flat_frames = self.flat_frames.swap(0, Ordering::Relaxed);
+        let seconds = self
             .started
             .lock()
             .ok()
             .and_then(|mut started| started.replace(Instant::now()))
-            .map(|started| {
-                let seconds = started.elapsed().as_secs_f64().max(0.001);
-                frames as f64 / seconds
-            })
-            .unwrap_or(0.0);
-        Some(format!(
-            " camera={label} capture={fps:.1}fps decode={decode_ms:.1}ms"
-        ))
+            .map(|started| started.elapsed().as_secs_f64().max(0.001));
+        let rate = |count: u64| seconds.map_or(0.0, |seconds| count as f64 / seconds);
+        let mut line = format!(
+            " camera={label} capture={:.1}fps decode={decode_ms:.1}ms wait={wait_ms:.1}ms fit={fit_ms:.1}ms delivered={:.1}fps",
+            rate(frames),
+            rate(delivered),
+        );
+        if failed_reads > 0 {
+            line.push_str(&format!(" failed_reads={failed_reads}"));
+        }
+        if flat_frames > 0 {
+            line.push_str(&format!(
+                " flat={flat_frames}/{frames} luma={}",
+                self.flat_luma.load(Ordering::Relaxed)
+            ));
+        }
+        Some(line)
     }
 }
 
@@ -320,6 +406,68 @@ fn capture_stalled(since_last_frame: Duration, had_frame: bool) -> bool {
         FIRST_FRAME_LIMIT
     };
     since_last_frame >= limit
+}
+
+const HANG_POLL: Duration = Duration::from_millis(250);
+
+/// What the capture thread tells its watcher.
+#[derive(Default)]
+struct CaptureProgress {
+    /// Reads that returned, with or without a frame.
+    reads: AtomicU64,
+    had_frame: AtomicBool,
+}
+
+/// Finds a read that does not return. It counts polls, not time, so a laptop that slept does not
+/// look like a hanging camera.
+#[derive(Default)]
+struct HangWatch {
+    reads: u64,
+    idle_polls: u32,
+}
+
+impl HangWatch {
+    /// How long the read hangs once that is too long.
+    fn observe(&mut self, reads: u64, had_frame: bool) -> Option<Duration> {
+        if reads != self.reads {
+            self.reads = reads;
+            self.idle_polls = 0;
+            return None;
+        }
+        self.idle_polls += 1;
+        let waited = HANG_POLL * self.idle_polls;
+        capture_stalled(waited, had_frame).then_some(waited)
+    }
+}
+
+/// Reports a camera whose driver call does not return. The capture thread checks for a stall only
+/// between reads, and Media Foundation waits for the next frame without a limit. Ends with the
+/// capture.
+fn watch_for_hang(
+    stop: Arc<AtomicBool>,
+    progress: Weak<CaptureProgress>,
+    hangs: impl FnOnce(String) + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("camera watch".to_owned())
+        .spawn(move || {
+            let mut watch = HangWatch::default();
+            loop {
+                std::thread::sleep(HANG_POLL);
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let Some(progress) = progress.upgrade() else {
+                    return;
+                };
+                let reads = progress.reads.load(Ordering::Relaxed);
+                let had_frame = progress.had_frame.load(Ordering::Relaxed);
+                if let Some(waited) = watch.observe(reads, had_frame) {
+                    return hangs(format!("no frames for {} s", waited.as_secs()));
+                }
+            }
+        })
+        .map(|_| ())
 }
 
 fn query_camera_infos() -> Vec<nokhwa::utils::CameraInfo> {
@@ -638,6 +786,42 @@ fn format_label(format: &CameraFormat) -> String {
         format.height(),
         format.frame_rate()
     )
+}
+
+/// The formats a camera lists, each size once with its highest rate, for the call report.
+#[cfg(any(windows, test))]
+fn offered_label(formats: &[CameraFormat]) -> String {
+    let mut sizes = std::collections::BTreeMap::new();
+    for format in formats {
+        let rate = sizes
+            .entry((
+                format_short_name(format.format()),
+                std::cmp::Reverse((format.height(), format.width())),
+            ))
+            .or_insert(0);
+        *rate = format.frame_rate().max(*rate);
+    }
+    sizes
+        .iter()
+        .map(|((name, std::cmp::Reverse((height, width))), rate)| {
+            format!("{name} {width}x{height} @{rate}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Windows lists the formats without touching the running stream.
+fn offered_formats(camera: &mut Camera) -> Option<String> {
+    #[cfg(windows)]
+    {
+        let formats = camera.compatible_camera_formats().ok()?;
+        Some(offered_label(&formats))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = camera;
+        None
+    }
 }
 
 fn is_widescreen(width: u32, height: u32) -> bool {
@@ -1130,6 +1314,7 @@ fn start_camera_with(
     let failed = StopSlot::new(failed);
     let checked = StopSlot::new(Some(checked));
     let (thread_deliver, thread_failed) = (deliver.clone(), failed.clone());
+    let hang_failed = failed.clone();
     let thread_checked = checked.clone();
     let fail = move |reason: String| {
         if let Some(failed) = thread_failed.take() {
@@ -1155,11 +1340,19 @@ fn start_camera_with(
         };
         let tuning = tune_uvc_controls(&index, &windows_target);
         stats.set_format(&label);
-        on_opened(match tuning {
-            Some(tuning) => format!("{label}; tuning: {tuning}"),
-            None => label,
-        });
+        // Steps of an earlier capture.
+        let _ = blur.take_steps_summary();
+        let mut opened = label;
+        if let Some(tuning) = tuning {
+            opened.push_str(&format!("; tuning: {tuning}"));
+        }
+        if let Some(offered) = offered_formats(&mut camera) {
+            opened.push_str(&format!("; offers: {offered}"));
+        }
+        on_opened(opened);
+        let delivered_stats = stats.clone();
         let effects = match EffectsThread::spawn(blur, move |buffer| {
+            delivered_stats.note_delivered();
             let _ = thread_deliver.with(|deliver| deliver(buffer));
         }) {
             Ok(effects) => effects,
@@ -1167,22 +1360,47 @@ fn start_camera_with(
         };
         let mut warned_undecodable = false;
         let mut rgba_scratch = Vec::new();
-        let mut last_frame = Instant::now();
+        let mut waited = Duration::ZERO;
         let mut had_frame = false;
+        let progress = Arc::new(CaptureProgress::default());
+        let hang_stop = stop.clone();
+        let watching = watch_for_hang(stop.clone(), Arc::downgrade(&progress), move |reason| {
+            // A read that returns after all closes the camera instead of going on.
+            hang_stop.store(true, Ordering::SeqCst);
+            if let Some(failed) = hang_failed.take() {
+                failed(reason);
+            }
+        });
+        if let Err(error) = watching {
+            eprintln!("calls: camera watch thread: {error}");
+        }
         while !stop.load(Ordering::SeqCst) {
             // `Some(reason)` ends the capture with a failure.
             let stalled = in_autorelease_pool(|| {
-                let Ok(frame) = camera.frame() else {
-                    let waited = last_frame.elapsed();
-                    if capture_stalled(waited, had_frame) {
-                        let _ = camera.stop_stream();
-                        return Some(format!("no frames for {} s", waited.as_secs()));
+                let asked = Instant::now();
+                let read = camera.frame();
+                progress.reads.fetch_add(1, Ordering::Relaxed);
+                let frame = match read {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        stats.note_failed_read();
+                        waited += asked.elapsed().min(FAILED_READ_LIMIT) + RETRY_PAUSE;
+                        if capture_stalled(waited, had_frame) {
+                            let _ = camera.stop_stream();
+                            let reason = format!("no frames for {} s: {error}", waited.as_secs());
+                            return Some(failure_detail(&reason, &masked));
+                        }
+                        std::thread::sleep(RETRY_PAUSE);
+                        return None;
                     }
-                    std::thread::sleep(RETRY_PAUSE);
-                    return None;
                 };
-                last_frame = Instant::now();
+                if stop.load(Ordering::SeqCst) {
+                    return None;
+                }
+                let wait = asked.elapsed();
+                waited = Duration::ZERO;
                 had_frame = true;
+                progress.had_frame.store(true, Ordering::Relaxed);
                 let resolution = frame.resolution();
                 let (width, height) = (resolution.width(), resolution.height());
                 if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
@@ -1210,8 +1428,16 @@ fn start_camera_with(
                         i420_from_rgba(&decoded.into_raw(), width, height)
                     }
                 };
-                stats.note_frame(started.elapsed());
-                effects.submit(fit_widescreen(buffer, quality));
+                let decode = started.elapsed();
+                let started = Instant::now();
+                let buffer = fit_widescreen(buffer, quality);
+                let times = FrameTimes {
+                    wait,
+                    decode,
+                    fit: started.elapsed(),
+                };
+                stats.note_frame(times, flat_luma(&buffer));
+                effects.submit(buffer);
                 None
             });
             if let Some(reason) = stalled {
@@ -1705,6 +1931,83 @@ mod tests {
         stats.reset();
         assert_eq!(stats.summary(), None);
         assert_eq!(stats.format_label(), "");
+    }
+
+    #[test]
+    fn a_flat_picture_is_told_from_a_real_one() {
+        let mut buffer = I420Buffer::new(1280, 720);
+        buffer.data_mut().0.fill(16);
+        assert_eq!(flat_luma(&buffer), Some(16));
+        buffer
+            .data_mut()
+            .0
+            .iter_mut()
+            .enumerate()
+            .for_each(|(index, value)| *value = (index / 1280 % 200) as u8);
+        assert_eq!(flat_luma(&buffer), None);
+    }
+
+    #[test]
+    fn the_stats_line_tells_where_the_frames_went() {
+        let stats = CameraCaptureStats::new();
+        stats.set_format("NV12 1280x720 @30");
+        let times = FrameTimes {
+            wait: Duration::from_millis(30),
+            decode: Duration::from_millis(2),
+            fit: Duration::from_millis(4),
+        };
+        stats.note_frame(times, None);
+        stats.note_frame(times, None);
+        stats.note_delivered();
+        let line = stats.summary().unwrap();
+        assert!(
+            line.starts_with(" camera=NV12 1280x720 @30 capture="),
+            "{line}"
+        );
+        assert!(
+            line.contains("fps decode=2.0ms wait=30.0ms fit=4.0ms delivered="),
+            "{line}"
+        );
+        assert!(!line.contains("flat=") && !line.contains("failed_reads="));
+        stats.note_frame(times, Some(16));
+        stats.note_failed_read();
+        let line = stats.summary().unwrap();
+        assert!(line.ends_with(" failed_reads=1 flat=1/1 luma=16"), "{line}");
+    }
+
+    #[test]
+    fn a_read_that_does_not_return_counts_as_a_hang_after_the_stall_limit() {
+        let polls = |limit: Duration| (limit.as_millis() / HANG_POLL.as_millis()) as u32;
+        let mut watch = HangWatch::default();
+        for _ in 1..polls(FIRST_FRAME_LIMIT) {
+            assert_eq!(watch.observe(0, false), None);
+        }
+        assert_eq!(watch.observe(0, false), Some(FIRST_FRAME_LIMIT));
+
+        let mut watch = HangWatch::default();
+        for reads in 1..100 {
+            assert_eq!(watch.observe(reads, true), None);
+        }
+        for _ in 1..polls(STALL_LIMIT) {
+            assert_eq!(watch.observe(99, true), None);
+        }
+        assert_eq!(watch.observe(99, true), Some(STALL_LIMIT));
+    }
+
+    #[test]
+    fn the_offered_formats_list_each_size_once_with_its_highest_rate() {
+        let format = |frame_format, width, height, rate| {
+            CameraFormat::new(Resolution::new(width, height), frame_format, rate)
+        };
+        assert_eq!(
+            offered_label(&[
+                format(FrameFormat::NV12, 1280, 720, 15),
+                format(FrameFormat::NV12, 2560, 1440, 30),
+                format(FrameFormat::NV12, 1280, 720, 30),
+                format(FrameFormat::MJPEG, 640, 480, 30),
+            ]),
+            "MJPG 640x480 @30, NV12 2560x1440 @30, NV12 1280x720 @30"
+        );
     }
 
     #[test]

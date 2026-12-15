@@ -68,12 +68,42 @@ pub fn compose_image(
     });
 }
 
+/// Time the background spent per step, summed over `frames`.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct EffectSteps {
+    pub frames: u32,
+    /// Taking the newest mask and moving it to the current frame.
+    pub mask: Duration,
+    /// Snapping the mask to the edges of the picture.
+    pub matte: Duration,
+    /// Blurring or replacing the background.
+    pub background: Duration,
+}
+
+impl EffectSteps {
+    fn summary(&self, inference: Duration) -> Option<String> {
+        if self.frames == 0 {
+            return None;
+        }
+        let each = |total: Duration| total.as_secs_f64() * 1000. / f64::from(self.frames);
+        Some(format!(
+            " effects mask={:.1}ms matte={:.1}ms background={:.1}ms inference={:.1}ms",
+            each(self.mask),
+            each(self.matte),
+            each(self.background),
+            inference.as_secs_f64() * 1000.
+        ))
+    }
+}
+
 /// Shared between the UI command and the camera thread.
 #[derive(Default)]
 pub struct BlurSettings {
     enabled: AtomicBool,
     standout: AtomicBool,
     average_micros: AtomicU32,
+    steps: Mutex<EffectSteps>,
+    inference_micros: AtomicU64,
     picture: Mutex<Option<Arc<BackgroundPicture>>>,
     effects: Mutex<CameraEffects>,
     cutout: Mutex<Option<Arc<Cutout>>>,
@@ -159,6 +189,26 @@ impl BlurSettings {
         self.composed_on_gpu.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn note_steps(&self, mask: Duration, matte: Duration, background: Duration) {
+        let mut steps = self.steps.lock().expect("steps lock");
+        steps.frames += 1;
+        steps.mask += mask;
+        steps.matte += matte;
+        steps.background += background;
+    }
+
+    pub(crate) fn set_inference(&self, inference: Duration) {
+        self.inference_micros
+            .store(inference.as_micros() as u64, Ordering::Relaxed);
+    }
+
+    /// The steps since the last call, for the stats line of the call report.
+    pub(crate) fn take_steps_summary(&self) -> Option<String> {
+        let steps = std::mem::take(&mut *self.steps.lock().expect("steps lock"));
+        let inference = Duration::from_micros(self.inference_micros.load(Ordering::Relaxed));
+        steps.summary(inference)
+    }
+
     pub fn set_average_ms(&self, average_ms: f64) {
         self.average_micros
             .store((average_ms * 1000.) as u32, Ordering::Relaxed);
@@ -239,6 +289,7 @@ struct WorkerShared {
     inbox: Latest<(u64, Frame)>,
     outbox: Mutex<Outbox>,
     stride: AtomicU64,
+    inference_micros: AtomicU64,
     model: Mutex<&'static str>,
     failed: AtomicBool,
 }
@@ -316,10 +367,14 @@ fn run_worker(shared: &WorkerShared, inference: &mut dyn MaskInference) {
         let Ok(fresh) = inference.infer(frame) else {
             continue;
         };
+        let inferred = started.elapsed();
+        shared
+            .inference_micros
+            .store(inferred.as_micros() as u64, Ordering::Relaxed);
         let stride = if inference.accelerated() {
             1
         } else {
-            stride_for(started.elapsed())
+            stride_for(inferred)
         };
         shared.stride.store(stride, Ordering::Relaxed);
         *shared.model.lock().expect("model lock") = inference.model();
@@ -364,6 +419,7 @@ impl MaskSource {
             inbox: Latest::default(),
             outbox: Mutex::default(),
             stride: AtomicU64::new(1),
+            inference_micros: AtomicU64::new(0),
             model: Mutex::new(""),
             failed: AtomicBool::new(false),
         });
@@ -403,6 +459,11 @@ impl MaskSource {
     /// The model that made the newest mask, empty until the first one.
     pub fn model(&self) -> &'static str {
         *self.shared.model.lock().expect("model lock")
+    }
+
+    /// How long the model took for the newest mask.
+    pub(crate) fn inference(&self) -> Duration {
+        Duration::from_micros(self.shared.inference_micros.load(Ordering::Relaxed))
     }
 
     /// The luma grid of the frame the mask was made from.
