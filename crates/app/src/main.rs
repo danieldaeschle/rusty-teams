@@ -242,6 +242,8 @@ fn main() {
     store::report_slow_locks_to(|message| diagnostics::record(message));
     #[cfg(target_os = "linux")]
     app_base::linux_fonts::hide_system_color_emoji();
+    #[cfg(target_os = "linux")]
+    app_base::linux_gpu::leave_sleeping_chips_alone();
     let account = store::account::process().clone();
     let mut sign_out_notice = None;
     if !arguments.demo && arguments.database.is_none() {

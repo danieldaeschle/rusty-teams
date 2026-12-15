@@ -291,6 +291,15 @@ impl GraphicalEnvironment {
                 None => command.env_remove(name),
             };
         }
+        // Which graphics drivers the app itself leaves out (`app_base::linux_gpu`) is not for others.
+        const DRIVERS_LEFT_OUT: &str = "VK_LOADER_DRIVERS_DISABLE";
+        if std::env::var_os(DRIVERS_LEFT_OUT).is_some_and(|value| {
+            value
+                .to_string_lossy()
+                .ends_with("rusty-teams-sleeping-gpu")
+        }) {
+            command.env_remove(DRIVERS_LEFT_OUT);
+        }
     }
 
     /// Returns the compositor this environment selects: Wayland, then X11, then headless.
