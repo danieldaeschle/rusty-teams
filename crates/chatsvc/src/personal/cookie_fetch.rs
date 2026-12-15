@@ -15,6 +15,9 @@ use crate::pins::transport::{skype_fetch_answer, skype_fetch_args};
 const PERSONAL_FETCH_HOSTS: &[HostRule] = &[
     HostRule::Exact("teams.live.com"),
     HostRule::Exact("presence.teams.live.com"),
+    HostRule::Exact("noam.presence.teams.live.com"),
+    HostRule::Exact("emea.presence.teams.live.com"),
+    HostRule::Exact("apac.presence.teams.live.com"),
 ];
 
 pub(super) const PERSONAL_COOKIE_FETCH: &str =

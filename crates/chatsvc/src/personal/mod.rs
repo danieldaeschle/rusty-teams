@@ -32,7 +32,7 @@ pub use media::{download_avatar, download_image, personal_avatar_url, personal_i
 pub use people::{PersonalPerson, search_people};
 pub use presence::{
     CONSUMER_CLIENT_TYPE, CONSUMER_CLIENT_TYPE_HEADER, PERSONAL_PRESENCE_URL, mri_for_user_id,
-    presences,
+    presences, remember_mri,
 };
 pub use protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
 pub use read_horizon::set_read_horizon;
