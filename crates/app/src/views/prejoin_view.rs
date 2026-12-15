@@ -16,6 +16,7 @@ use super::avatar::person_avatar;
 use super::call_extras::{CameraMenu, background_items, quality_items};
 use super::call_view::{device_items, round_control};
 use crate::app_state::AppState;
+use crate::call::prejoin::PrejoinMic;
 use crate::call::{AudioChoice, CameraPreview, JoinOptions, PendingJoin};
 use crate::i18n::{tr, tr_args, tr_with};
 use crate::theme;
@@ -39,6 +40,7 @@ pub struct PrejoinView {
     demo: bool,
     preview: CameraPreview,
     options: JoinOptions,
+    mic: PrejoinMic,
     cameras: Vec<DeviceEntry>,
     devices: DeviceLists,
     camera: DeviceChoice,
@@ -114,6 +116,7 @@ impl PrejoinView {
             demo,
             preview,
             options,
+            mic: PrejoinMic::default(),
             cameras: camera_entries(&[]),
             devices: if demo {
                 demo_devices()
@@ -249,7 +252,7 @@ impl PrejoinView {
     }
 
     fn toggle_mic(&mut self, cx: &mut Context<Self>) {
-        self.options.mic_on = !self.options.mic_on;
+        self.mic = PrejoinMic::Manual(!self.mic.is_on(self.options.mic_on));
         cx.notify();
     }
 
@@ -284,7 +287,7 @@ impl PrejoinView {
         self.preview.stop(cx);
         let options = self.options.clone();
         self.app
-            .update(cx, |state, cx| state.confirm_prejoin(options, cx));
+            .update(cx, |state, cx| state.confirm_prejoin(options, self.mic, cx));
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -362,7 +365,7 @@ impl PrejoinView {
         } else {
             (IconName::VideoOff, theme::surface_raised(), theme::text())
         };
-        let (mic_glyph, mic_bg, mic_fg) = if self.options.mic_on {
+        let (mic_glyph, mic_bg, mic_fg) = if self.mic.is_on(self.options.mic_on) {
             (IconName::Mic, theme::surface_raised(), theme::text())
         } else {
             (IconName::MicOff, theme::red(), theme::white())
@@ -488,8 +491,9 @@ fn centered_note(text: &str) -> AnyElement {
 }
 
 impl PrejoinView {
-    fn attendance(&self, pending: &PendingJoin) -> Option<AnyElement> {
+    fn attendance(&mut self, pending: &PendingJoin) -> Option<AnyElement> {
         let attendance = pending.attendance();
+        self.mic.observe_attendance(attendance.count);
         let label = match attendance.count {
             0 => return None,
             1 => tr("calls.prejoin.joined_one"),
