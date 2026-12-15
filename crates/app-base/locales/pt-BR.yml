@@ -325,7 +325,7 @@ sign_out:
   body: "%{app} será reiniciado e removerá esta conta deste dispositivo: o login, chats em cache, rascunhos e configurações do app. Seus chats permanecem no Teams."
   in_call: "Você ainda está em uma chamada. Sair encerrará a chamada."
   demo: "Sair não está disponível no modo de demonstração."
-  custom_session: "Sair não está disponível quando o app é executado com --database ou --endpoint."
+  custom_session: "Sair não está disponível quando o app é executado com --database, --endpoint ou --chrome-approval."
   incomplete: "A saída não foi concluída. Reinicie o app para tentar novamente."
   given_up: "A saída não foi concluída. Saia novamente para remover o que restou."
 quit:

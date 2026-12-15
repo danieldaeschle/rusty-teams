@@ -325,7 +325,7 @@ sign_out:
   body: "%{app} uruchomi się ponownie i usunie to konto z tego urządzenia: logowanie, zapisane czaty, wersje robocze i ustawienia aplikacji. Twoje czaty zostają w Teams."
   in_call: "Nadal trwa połączenie. Wylogowanie je zakończy."
   demo: "Wylogowanie nie jest dostępne w trybie demonstracyjnym."
-  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database lub --endpoint."
+  custom_session: "Wylogowanie nie jest dostępne, gdy aplikacja działa z --database, --endpoint lub --chrome-approval."
   incomplete: "Wylogowanie nie zostało dokończone. Uruchom aplikację ponownie, aby spróbować jeszcze raz."
   given_up: "Wylogowanie nie zostało dokończone. Wyloguj się ponownie, aby usunąć to, co zostało."
 quit:

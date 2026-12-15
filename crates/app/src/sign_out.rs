@@ -38,8 +38,9 @@ const WEBVIEW_FOLDERS: [&str; 2] = ["WebView2", "WebView2-personal"];
 const CACHE_PREFIX: &str = "cache";
 const CACHE_EXTENSION: &str = ".sqlite3";
 /// Start flags that point the app at a session or cache other than the default ones, which a
-/// sign-out does not know how to remove.
-const CUSTOM_SESSION_FLAGS: [&str; 2] = ["--database", "--endpoint"];
+/// sign-out does not know how to remove. `--chrome-approval` signs in through the user's own
+/// Chrome, which keeps the session, so the restart after a sign-out would sign straight back in.
+const CUSTOM_SESSION_FLAGS: [&str; 3] = ["--database", "--endpoint", "--chrome-approval"];
 /// How long a sign-out waits for the call to end before it restarts anyway.
 const HANG_UP_WAIT: Duration = Duration::from_secs(3);
 const HANG_UP_POLL: Duration = Duration::from_millis(100);
@@ -477,6 +478,7 @@ mod tests {
             "/tmp/x"
         ])));
         assert!(custom_session(arguments(&["teams", "--endpoint", "x"])));
+        assert!(custom_session(arguments(&["teams", "--chrome-approval"])));
         assert!(!custom_session(arguments(&["teams", "--channels-tab"])));
     }
 
