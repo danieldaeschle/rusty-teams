@@ -2477,6 +2477,7 @@ mod tests {
             hidden_count: 0,
             list_expanded: false,
             show_empty_hint: false,
+            channel_conversation_ids: Vec::new(),
         }
     }
 
