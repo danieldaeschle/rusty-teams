@@ -211,6 +211,9 @@ mod frames {
         FEED_EDGE_TAG, FORWARD_FOOTER_BAR_TAG, FORWARD_FOOTER_COUNT_TAG, FORWARD_FOOTER_NEXT_TAG,
         FORWARD_FOOTER_TAG, HEADER_DIVIDER, MEMBERS_BUTTON, TIMELINE_TAG, TYPING_TAG,
     };
+    use crate::views::downloads_dialog::{
+        DOWNLOADS_DIALOG_TAG, DOWNLOADS_EMPTY_TAG, row_selector as downloads_row_selector,
+    };
     use crate::views::find_panel::{
         FIND_DIVIDER_TAG, FIND_INPUT_TAG, FIND_PANEL_TAG, FIND_RESULTS_TAG,
     };
@@ -3586,6 +3589,53 @@ mod frames {
                     "{section:?}@{width}x{height}: dialog edges {edges:?}, expected {inset}"
                 );
             }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn downloads_dialog_shows_progress_saved_and_failed_rows(cx: &mut TestAppContext) {
+        use crate::downloads::DownloadKey;
+
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.update(|_, cx| state.update(cx, |state, cx| state.open_downloads(cx)));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_some());
+        let empty = visual
+            .debug_bounds(DOWNLOADS_EMPTY_TAG)
+            .expect("empty downloads hint");
+        assert!(f32::from(empty.bottom() - empty.top()) > 0.);
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                let saving = DownloadKey::new("chat-1", "m1", "https://example.invalid/a.pdf");
+                state.begin_download(saving.clone(), "a.pdf", "Design", cx);
+                state.set_download_progress(&saving, 42, cx);
+                let saved = DownloadKey::new("chat-2", "m2", "https://example.invalid/b.pdf");
+                state.begin_download(saved.clone(), "b.pdf", "Weekly sync", cx);
+                state.finish_download(&saved, Ok(std::path::PathBuf::from("/tmp/b.pdf")), cx);
+                let failed = DownloadKey::new("chat-3", "m3", "https://example.invalid/c.pdf");
+                state.begin_download(failed.clone(), "c.pdf", "Design", cx);
+                state.finish_download(&failed, Err("HTTP 500".to_owned()), cx);
+            });
+        });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        let dialog = visual
+            .debug_bounds(DOWNLOADS_DIALOG_TAG)
+            .expect("downloads dialog");
+        assert!(f32::from(dialog.right() - dialog.left()) > 0.);
+        assert!(visual.debug_bounds(DOWNLOADS_EMPTY_TAG).is_none());
+        for index in 0..3 {
+            let row = downloads_row_selector(index);
+            let bounds = visual
+                .debug_bounds(Box::leak(row.into_boxed_str()))
+                .unwrap_or_else(|| panic!("download row {index} did not render"));
+            assert!(
+                f32::from(bounds.bottom() - bounds.top()) > 0.,
+                "download row {index} has no height"
+            );
         }
     }
 

@@ -96,6 +96,9 @@ pub enum AppEvent {
     Scheduled,
     Pins(String),
     Saved,
+    /// Download entries or their progress changed.
+    Downloads,
+    DownloadsDialog,
     CallHistory,
     Translation,
     Spellcheck,
@@ -243,6 +246,9 @@ pub struct AppState {
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub saved: SavedSet,
+    pub downloads: app_base::downloads::Downloads,
+    pub(crate) download_requests:
+        HashMap<crate::downloads::DownloadKey, crate::download_actions::DownloadRequest>,
     pub call_history: Vec<teams_core::CallLogEntry>,
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
     pub calendar_event_peek_request: Option<chatsvc::CalendarEvent>,
@@ -517,6 +523,8 @@ impl AppState {
             scheduled: Vec::new(),
             scheduled_polling: false,
             saved: SavedSet::default(),
+            downloads: Default::default(),
+            download_requests: HashMap::new(),
             call_history: Vec::new(),
             calendar_events: Vec::new(),
             calendar_event_peek_request: None,

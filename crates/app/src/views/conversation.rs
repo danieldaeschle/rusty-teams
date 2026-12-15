@@ -77,12 +77,13 @@ use super::text_viewer::open_text_viewer;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
-use crate::app_state::{AppEvent, AppState, Selection, selection_title};
+use crate::app_state::{AppEvent, AppState, Selection, selection_for, selection_title};
 use crate::backend::Engine;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
 use crate::demo_library::DemoLibrary;
+use crate::download_actions::DownloadRequest;
 use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
 use crate::emoji;
 use crate::i18n::{tr, tr_with};
@@ -310,7 +311,6 @@ pub struct ConversationView {
     pending_outgoing: HashMap<String, Outgoing>,
     sent_previews: VecDeque<(String, Vec<LocalImage>)>,
     pending_reactions: PendingReactions,
-    downloads: Downloads,
     hovered_message: Option<String>,
     hover_leave_serial: u64,
     pointer_on: PointerOn,
@@ -556,6 +556,7 @@ async fn save_file(
 impl ConversationView {
     fn file_actions(
         &self,
+        downloads: &Downloads,
         message_key: &str,
         files: &[FileCard],
         view: WeakEntity<Self>,
@@ -565,9 +566,7 @@ impl ConversationView {
         let (preview_cards, preview_view, preview_key) = (cards.clone(), view.clone(), key.clone());
         let open_urls: Vec<&str> = files.iter().map(|card| card.open_url.as_str()).collect();
         FileActions {
-            states: self
-                .downloads
-                .states_for(&conversation_id, message_key, &open_urls),
+            states: downloads.states_for(&conversation_id, message_key, &open_urls),
             activate: Rc::new(move |index, cx| {
                 let Some(card) = cards.get(index).cloned() else {
                     return;
@@ -818,7 +817,15 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
-        match downloads::click_action(self.downloads.state(&key)) {
+        let request = DownloadRequest {
+            card: card.clone(),
+            source: source.clone(),
+        };
+        self.app.update(cx, |state, _| {
+            state.remember_download_request(key.clone(), request);
+        });
+        let current = self.app.read(cx).downloads.state(&key).cloned();
+        match downloads::click_action(current.as_ref()) {
             ClickAction::Ignore => {}
             ClickAction::Reveal(path) => {
                 let folder = path
@@ -867,12 +874,20 @@ impl ConversationView {
         target: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        if !self.downloads.begin(&key) {
+        let (demo, engine, source_title) = {
+            let state = self.app.read(cx);
+            let source_title = selection_for(&state.sidebar, &key.conversation_id)
+                .map(|selection| selection_title(&state.sidebar, &selection))
+                .unwrap_or_else(|| tr("common.chat"));
+            (state.mode.demo, state.engine.clone(), source_title)
+        };
+        let began = self.app.update(cx, |state, cx| {
+            state.begin_download(key.clone(), &card.name, &source_title, cx)
+        });
+        if !began {
             return;
         }
         cx.notify();
-        let state = self.app.read(cx);
-        let (demo, engine) = (state.mode.demo, state.engine.clone());
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
         if demo {
             cx.spawn(async move |this, cx| {
@@ -880,7 +895,9 @@ impl ConversationView {
                     cx.background_executor().timer(DEMO_DOWNLOAD_STEP).await;
                     let percent = (u32::from(step) * 100 / u32::from(DEMO_DOWNLOAD_STEPS)) as u8;
                     let progressed = this.update(cx, |this, cx| {
-                        this.downloads.set_progress(&key, percent);
+                        this.app.update(cx, |state, cx| {
+                            state.set_download_progress(&key, percent, cx)
+                        });
                         cx.notify();
                     });
                     if progressed.is_err() {
@@ -890,7 +907,8 @@ impl ConversationView {
                 let outcome =
                     downloads::write_demo_file(&target).map_err(|error| short_error(&error));
                 this.update(cx, |this, cx| {
-                    this.downloads.finish(&key, outcome);
+                    this.app
+                        .update(cx, |state, cx| state.finish_download(&key, outcome, cx));
                     cx.notify();
                 })
                 .ok();
@@ -899,8 +917,9 @@ impl ConversationView {
             return;
         }
         let Some(engine) = engine else {
-            self.downloads
-                .finish(&key, Err(tr("conversation.notice.not_connected")));
+            self.app.update(cx, |state, cx| {
+                state.finish_download(&key, Err(tr("conversation.notice.not_connected")), cx)
+            });
             return;
         };
         drop(runtime::spawn(async move {
@@ -912,9 +931,14 @@ impl ConversationView {
                 let updated = this.update(cx, |this, cx| {
                     match event {
                         DownloadEvent::Progress(percent) => {
-                            this.downloads.set_progress(&key, percent)
+                            this.app.update(cx, |state, cx| {
+                                state.set_download_progress(&key, percent, cx)
+                            });
                         }
-                        DownloadEvent::Finished(outcome) => this.downloads.finish(&key, outcome),
+                        DownloadEvent::Finished(outcome) => {
+                            this.app
+                                .update(cx, |state, cx| state.finish_download(&key, outcome, cx));
+                        }
                     }
                     cx.notify();
                 });
@@ -924,6 +948,19 @@ impl ConversationView {
             }
         })
         .detach();
+    }
+
+    pub fn retry_download(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
+        let Some(request) = self.app.read(cx).download_request(&key) else {
+            return;
+        };
+        self.activate_file(
+            &key.conversation_id,
+            &key.message_key,
+            request.card,
+            request.source,
+            cx,
+        );
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -1036,7 +1073,6 @@ impl ConversationView {
             pending_outgoing: HashMap::new(),
             sent_previews: VecDeque::new(),
             pending_reactions: HashMap::new(),
-            downloads: Downloads::default(),
             hovered_message: None,
             hover_leave_serial: 0,
             pointer_on: PointerOn::default(),
@@ -1223,6 +1259,7 @@ impl ConversationView {
             | AppEvent::StatusMessage
             | AppEvent::CalendarEventPeek
             | AppEvent::Settings(_)
+            | AppEvent::DownloadsDialog
             | AppEvent::Profile
             | AppEvent::CallHistory
             | AppEvent::CustomEmoji
@@ -1240,6 +1277,7 @@ impl ConversationView {
             | AppEvent::Call => {}
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),
+            AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.rebuild(false, cx),
             AppEvent::ChatSettings => {
                 let order = self.channel_post_order(cx);

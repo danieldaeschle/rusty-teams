@@ -341,9 +341,13 @@ impl RenderEnv {
             .then(|| view.upgrade())
             .flatten()
             .map(|entity| {
-                entity
-                    .read(cx)
-                    .file_actions(&message.key, &message.files, view.clone())
+                let state = self.app.read(cx);
+                entity.read(cx).file_actions(
+                    &state.downloads,
+                    &message.key,
+                    &message.files,
+                    view.clone(),
+                )
             });
         let open_image = (is_real
             && !message.deleted

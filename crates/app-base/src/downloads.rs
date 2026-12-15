@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -104,14 +103,31 @@ impl DownloadKey {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadEntry {
+    pub key: DownloadKey,
+    pub name: String,
+    pub source: String,
+    pub state: DownloadState,
+}
+
+/// Downloads in the order they were started, one entry per file. Kept in memory for the run.
 #[derive(Default)]
 pub struct Downloads {
-    states: HashMap<DownloadKey, DownloadState>,
+    entries: Vec<DownloadEntry>,
 }
 
 impl Downloads {
     pub fn state(&self, key: &DownloadKey) -> Option<&DownloadState> {
-        self.states.get(key)
+        self.entry(key).map(|entry| &entry.state)
+    }
+
+    pub fn entry(&self, key: &DownloadKey) -> Option<&DownloadEntry> {
+        self.entries.iter().find(|entry| &entry.key == key)
+    }
+
+    pub fn entries(&self) -> &[DownloadEntry] {
+        &self.entries
     }
 
     pub fn states_for(
@@ -129,29 +145,39 @@ impl Downloads {
             .collect()
     }
 
-    pub fn begin(&mut self, key: &DownloadKey) -> bool {
+    pub fn begin(&mut self, key: &DownloadKey, name: &str, source: &str) -> bool {
         if matches!(self.state(key), Some(DownloadState::Saving(_))) {
             return false;
         }
-        self.states.insert(key.clone(), DownloadState::Saving(0));
+        self.entries.retain(|entry| &entry.key != key);
+        self.entries.push(DownloadEntry {
+            key: key.clone(),
+            name: name.to_owned(),
+            source: source.to_owned(),
+            state: DownloadState::Saving(0),
+        });
         true
     }
 
     pub fn set_progress(&mut self, key: &DownloadKey, percent: u8) {
-        if let Some(state @ DownloadState::Saving(_)) = self.states.get_mut(key) {
-            *state = DownloadState::Saving(percent.min(100));
+        if let Some(entry) = self.entries.iter_mut().find(|entry| &entry.key == key)
+            && matches!(entry.state, DownloadState::Saving(_))
+        {
+            entry.state = DownloadState::Saving(percent.min(100));
         }
     }
 
     pub fn finish(&mut self, key: &DownloadKey, outcome: Result<PathBuf, String>) {
-        if !matches!(self.state(key), Some(DownloadState::Saving(_))) {
+        let Some(entry) = self.entries.iter_mut().find(|entry| &entry.key == key) else {
+            return;
+        };
+        if !matches!(entry.state, DownloadState::Saving(_)) {
             return;
         }
-        let state = match outcome {
+        entry.state = match outcome {
             Ok(path) => DownloadState::Saved(path),
             Err(reason) => DownloadState::Failed(reason),
         };
-        self.states.insert(key.clone(), state);
     }
 }
 
@@ -563,8 +589,8 @@ mod tests {
     fn states_move_from_saving_to_saved_or_failed() {
         let mut downloads = Downloads::default();
         let key = key("m1", "u");
-        assert!(downloads.begin(&key));
-        assert!(!downloads.begin(&key));
+        assert!(downloads.begin(&key, "a.pdf", "Chat"));
+        assert!(!downloads.begin(&key, "a.pdf", "Chat"));
         downloads.set_progress(&key, 42);
         assert_eq!(downloads.state(&key), Some(&DownloadState::Saving(42)));
         downloads.finish(&key, Err("offline".into()));
@@ -572,7 +598,7 @@ mod tests {
             downloads.state(&key),
             Some(&DownloadState::Failed("offline".into()))
         );
-        assert!(downloads.begin(&key));
+        assert!(downloads.begin(&key, "a.pdf", "Chat"));
         assert_eq!(downloads.state(&key), Some(&DownloadState::Saving(0)));
         downloads.finish(&key, Ok(PathBuf::from("/d/a.pdf")));
         assert_eq!(
@@ -588,7 +614,7 @@ mod tests {
         downloads.set_progress(&key, 10);
         downloads.finish(&key, Ok(PathBuf::from("/x")));
         assert_eq!(downloads.state(&key), None);
-        downloads.begin(&key);
+        downloads.begin(&key, "a.pdf", "Chat");
         downloads.finish(&key, Ok(PathBuf::from("/d/a.pdf")));
         downloads.set_progress(&key, 50);
         assert!(matches!(
@@ -596,7 +622,7 @@ mod tests {
             Some(DownloadState::Saved(_))
         ));
         let failed = self::key("m2", "u");
-        downloads.begin(&failed);
+        downloads.begin(&failed, "b.pdf", "Chat");
         downloads.finish(&failed, Err("offline".into()));
         downloads.set_progress(&failed, 50);
         downloads.finish(&failed, Ok(PathBuf::from("/d/b.pdf")));
@@ -609,11 +635,53 @@ mod tests {
     #[test]
     fn states_are_kept_per_conversation_message_and_url() {
         let mut downloads = Downloads::default();
-        downloads.begin(&DownloadKey::new("chat", "m1", "u2"));
-        downloads.begin(&DownloadKey::new("chat", "m2", "u1"));
-        downloads.begin(&DownloadKey::new("other", "m1", "u1"));
+        downloads.begin(&DownloadKey::new("chat", "m1", "u2"), "a.pdf", "Chat");
+        downloads.begin(&DownloadKey::new("chat", "m2", "u1"), "b.pdf", "Chat");
+        downloads.begin(&DownloadKey::new("other", "m1", "u1"), "c.pdf", "Other");
         let states = downloads.states_for("chat", "m1", &["u1", "u2"]);
         assert_eq!(states, vec![None, Some(DownloadState::Saving(0))]);
+    }
+
+    #[test]
+    fn entries_keep_the_name_and_source_in_start_order() {
+        let mut downloads = Downloads::default();
+        let first = DownloadKey::new("chat", "m1", "u1");
+        let second = DownloadKey::new("chat", "m2", "u2");
+        downloads.begin(&first, "report.pdf", "Design");
+        downloads.begin(&second, "notes.txt", "Weekly sync");
+        let entries = downloads.entries();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            (entries[0].name.as_str(), entries[0].source.as_str()),
+            ("report.pdf", "Design")
+        );
+        assert_eq!(
+            (entries[1].name.as_str(), entries[1].source.as_str()),
+            ("notes.txt", "Weekly sync")
+        );
+        downloads.finish(&first, Ok(PathBuf::from("/d/report.pdf")));
+        assert_eq!(
+            downloads.entry(&first).map(|entry| &entry.state),
+            Some(&DownloadState::Saved(PathBuf::from("/d/report.pdf")))
+        );
+    }
+
+    #[test]
+    fn retrying_moves_the_entry_to_the_end() {
+        let mut downloads = Downloads::default();
+        let first = DownloadKey::new("chat", "m1", "u1");
+        let second = DownloadKey::new("chat", "m2", "u2");
+        downloads.begin(&first, "report.pdf", "Design");
+        downloads.begin(&second, "notes.txt", "Weekly sync");
+        downloads.finish(&first, Err("offline".into()));
+        assert!(downloads.begin(&first, "report.pdf", "Design"));
+        let names: Vec<&str> = downloads
+            .entries()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, ["notes.txt", "report.pdf"]);
+        assert_eq!(downloads.state(&first), Some(&DownloadState::Saving(0)));
     }
 
     #[test]

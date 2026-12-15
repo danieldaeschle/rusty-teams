@@ -19,6 +19,7 @@ use super::cold_start_email::ColdStartEmailPrompt;
 use super::connection_banner::render_connection_banner;
 use super::conversation::{ConversationView, hosted_conversation};
 use super::dialog_overlay::render_task_dialog;
+use super::downloads_dialog::{DownloadsDialog, DownloadsDialogEvent};
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
 use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
@@ -288,6 +289,7 @@ pub struct AppShell {
     shortcuts_dialog: Option<Entity<ShortcutsDialog>>,
     agent_dialog: Option<Entity<StartDialog>>,
     settings_dialog: Option<Entity<SettingsDialog>>,
+    downloads_dialog: Option<Entity<DownloadsDialog>>,
     profile_card: Option<Entity<ProfileCard>>,
     focus_handle: FocusHandle,
     open_target: Option<OpenTarget>,
@@ -564,6 +566,9 @@ impl AppShell {
                 if let AppEvent::Settings(section) = event {
                     this.open_settings(*section, window, cx);
                 }
+                if matches!(event, AppEvent::DownloadsDialog) {
+                    this.open_downloads_dialog(window, cx);
+                }
                 if matches!(event, AppEvent::Profile) {
                     this.open_profile_card(window, cx);
                 }
@@ -656,6 +661,7 @@ impl AppShell {
             shortcuts_dialog: None,
             agent_dialog: None,
             settings_dialog: None,
+            downloads_dialog: None,
             profile_card: None,
             focus_handle,
             open_target,
@@ -1179,6 +1185,35 @@ impl AppShell {
         cx.notify();
     }
 
+    fn open_downloads_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.downloads_dialog.is_some() {
+            return;
+        }
+        self.close_lightbox(window, cx);
+        self.switcher = None;
+        let app = self.state.clone();
+        let dialog = cx.new(|cx| DownloadsDialog::new(app, window, cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            |this, _, event: &DownloadsDialogEvent, window, cx| match event {
+                DownloadsDialogEvent::Close => {
+                    this.downloads_dialog = None;
+                    this.restore_focus(window, cx);
+                    cx.notify();
+                }
+                DownloadsDialogEvent::Retry(key) => {
+                    let key = key.clone();
+                    this.conversation
+                        .update(cx, |conversation, cx| conversation.retry_download(key, cx));
+                }
+            },
+        )
+        .detach();
+        self.downloads_dialog = Some(dialog);
+        cx.notify();
+    }
+
     fn open_settings(
         &mut self,
         section: SettingsSection,
@@ -1542,6 +1577,7 @@ impl Render for AppShell {
             self.shortcuts_dialog.is_some(),
             self.agent_dialog.is_some(),
             self.settings_dialog.is_some(),
+            self.downloads_dialog.is_some(),
         ]
         .into_iter()
         .filter(|open| *open)
@@ -1903,6 +1939,7 @@ impl Render for AppShell {
             .children(self.shortcuts_dialog.clone())
             .children(self.agent_dialog.clone())
             .children(self.settings_dialog.clone())
+            .children(self.downloads_dialog.clone())
             .children(self.profile_card.clone())
             .child(crate::frame_log::probe("last"))
     }
