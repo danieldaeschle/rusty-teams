@@ -193,7 +193,6 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
     let calls = fake.calls();
     for expected in [
         "chatsvc post 48:notes",
-        "edit 1727203440000 edited",
         "set_reaction 1727203440000 \u{1f44d}",
         "unset_reaction 1727203440000 \u{1f44d}",
         "upload chat-files plan.txt 4",
@@ -204,6 +203,12 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
             "{expected} in {calls:?}"
         );
     }
+    let edit = calls
+        .iter()
+        .find(|call| call.starts_with("edit 1727203440000 "))
+        .unwrap_or_else(|| panic!("edit call in {calls:?}"));
+    assert!(edit.contains("<blockquote"), "{edit}");
+    assert!(edit.ends_with("edited"), "{edit}");
     assert!(
         calls
             .iter()

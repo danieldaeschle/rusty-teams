@@ -316,6 +316,14 @@ pub fn message_quote(record: &MessageRecord) -> Option<QuoteInfo> {
         .or_else(|| inline_reply_quote(record))
 }
 
+fn is_reply_itemtype(itemtype: &str) -> bool {
+    itemtype.split_whitespace().any(|token| {
+        token == REPLY_ITEMTYPE
+            || token == "http://schema.skype.com/Reply"
+            || token == "https://schema.skype.com/Reply"
+    })
+}
+
 fn inline_reply_quote(record: &MessageRecord) -> Option<QuoteInfo> {
     let fragment = Html::parse_fragment(&record.body_html);
     let blockquote = fragment
@@ -327,7 +335,7 @@ fn inline_reply_quote(record: &MessageRecord) -> Option<QuoteInfo> {
                 && element
                     .value()
                     .attr("itemtype")
-                    .is_some_and(|itemtype| itemtype.contains(REPLY_ITEMTYPE))
+                    .is_some_and(is_reply_itemtype)
                 && !element
                     .ancestors()
                     .filter_map(ElementRef::wrap)
@@ -397,11 +405,12 @@ pub fn images(record: &MessageRecord) -> Vec<ImageRef> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EditPreserved {
     pub images_html: String,
+    pub quote_html: String,
     pub files: Vec<graph::FileReference>,
     pub kept: Vec<graph::KeptAttachment>,
 }
 
-/// What an edit must carry over: the `<img>` elements, the file attachments and the quote or card attachments, each matched to its `<attachment id>` tag.
+/// What an edit must carry over: the `<img>` elements, an inline reply quote, the file attachments and the quote or card attachments, each matched to its `<attachment id>` tag.
 pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
     let fragment = Html::parse_fragment(&record.body_html);
     let mut preserved = EditPreserved::default();
@@ -411,6 +420,19 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
         .descendants()
         .filter_map(ElementRef::wrap)
     {
+        if element
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|ancestor| {
+                ancestor.value().name() == "blockquote"
+                    && ancestor
+                        .value()
+                        .attr("itemtype")
+                        .is_some_and(is_reply_itemtype)
+            })
+        {
+            continue;
+        }
         let value = element.value();
         let is_emoji = value
             .attr("itemtype")
@@ -424,6 +446,9 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
             "attachment" => tag_ids.extend(value.attr("id")),
             _ => {}
         }
+    }
+    if let Some(quote) = inline_reply_quote(record) {
+        preserved.quote_html = quote_html(&quote);
     }
     let stored = attachments(record);
     let attachment_id = |attachment: &AttachmentInfo| {
@@ -1287,6 +1312,29 @@ mod tests {
         assert_eq!(preserved.files[0].content_url, "https://x/a.pdf");
         assert_eq!(preserved.files[0].name, "a.pdf");
         assert!(preserved.kept.is_empty());
+    }
+
+    #[test]
+    fn edits_keep_an_inline_reply_quote_and_ignore_a_plain_blockquote() {
+        let quote = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="170" onclick="evil()"><strong itemprop="mri">Bob Sample</strong><span itemprop="time">12:01</span><p itemprop="preview">original</p><script>alert(1)</script><img src="https://eu-api.asm.skype.com/v1/objects/0-p/views/imgo"></blockquote>"#;
+        let preserved = edit_preserved(&record(&format!("{quote}<p>answer</p>"), "[]"));
+        assert!(preserved.quote_html.starts_with("<blockquote"));
+        assert!(preserved.quote_html.contains(r#"itemid="170""#));
+        assert!(preserved.quote_html.contains("Bob Sample"));
+        assert!(preserved.quote_html.contains("original"));
+        assert!(!preserved.quote_html.contains("answer"));
+        assert!(!preserved.quote_html.contains("onclick"));
+        assert!(!preserved.quote_html.contains("script"));
+        assert!(!preserved.quote_html.contains("<img"));
+        assert!(preserved.images_html.is_empty());
+
+        let plain = edit_preserved(&record("<blockquote>markdown quote</blockquote>", "[]"));
+        assert!(plain.quote_html.is_empty());
+        let lookalike = edit_preserved(&record(
+            r#"<blockquote itemtype="http://evil.test/schema.skype.com/Reply" itemid="1"><p itemprop="preview">x</p></blockquote>"#,
+            "[]",
+        ));
+        assert!(lookalike.quote_html.is_empty());
     }
 
     const QUOTED_HTML: &str =
