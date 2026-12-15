@@ -1591,6 +1591,25 @@ pub fn render_call_view(
         .children(lobby_banner(app, model, call.lobby_list_open))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
+        .when(
+            model.camera_on && state.call_backgrounds.selection_missing(),
+            |banners| {
+                banners.child(
+                    h_flex()
+                        .id("call-background-banner")
+                        .w_full()
+                        .h(px(BANNER_HEIGHT))
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme::surface_raised())
+                        .text_color(theme::text())
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tr(calling::notices::BACKGROUND_IMAGE_FAILED_NOTICE)),
+                )
+            },
+        )
         .children(sharing_banner(app, model, state.call_share_sound))
         .children(consult_banner(app, state));
     let (stage_banners, chrome_banners) = if fullscreen {

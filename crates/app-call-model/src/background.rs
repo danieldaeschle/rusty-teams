@@ -104,6 +104,7 @@ pub struct BackgroundLibrary {
     pub selection_revision: u64,
     refreshing: Option<u64>,
     missing_notice_revision: Option<u64>,
+    retained_selection: Option<DefaultBackground>,
     downloading: HashSet<String>,
 }
 
@@ -118,6 +119,7 @@ impl BackgroundLibrary {
             selection_revision: 0,
             refreshing: None,
             missing_notice_revision: None,
+            retained_selection: None,
             downloading: HashSet::new(),
         }
     }
@@ -131,12 +133,15 @@ impl BackgroundLibrary {
     }
 
     pub fn cached_image(&self, id: &str) -> Option<PathBuf> {
-        let image = self.images.iter().find(|image| image.id == id)?;
+        let image = self.find(id)?;
         Some(self.cache.image_path(image)).filter(|path| path.exists())
     }
 
     pub fn find(&self, id: &str) -> Option<&DefaultBackground> {
-        self.images.iter().find(|image| image.id == id)
+        self.images
+            .iter()
+            .chain(&self.retained_selection)
+            .find(|image| image.id == id)
     }
 
     /// Both previews and a call joining mid-download share the same cache file.
@@ -175,6 +180,10 @@ impl BackgroundLibrary {
             if self.find(id).is_none() && !self.downloading.contains(id))
     }
 
+    pub fn selection_missing(&self) -> bool {
+        self.missing_notice_revision == Some(self.selection_revision)
+    }
+
     pub fn begin_refresh(&mut self, pick: &BackgroundPick) -> bool {
         if self.refreshing.is_some() || (!self.missing_default(pick) && !self.needs_refresh()) {
             return false;
@@ -189,9 +198,16 @@ impl BackgroundLibrary {
         catalog: Option<Vec<DefaultBackground>>,
     ) -> SelectionAfterRefresh {
         let revision = self.refreshing.take();
-        // An existing entry has its own download/decode result, even if the new catalog drops it.
         let waiting = self.missing_default(pick);
         if let Some(catalog) = catalog {
+            // Previews still need the selected image's cache path after a download finishes.
+            // Keep it out of the picker if the new catalog no longer lists it.
+            self.retained_selection = match pick {
+                BackgroundPick::Default(id) if !catalog.iter().any(|image| &image.id == id) => {
+                    self.find(id).cloned()
+                }
+                _ => None,
+            };
             self.images = catalog;
         }
         if !waiting {
@@ -423,13 +439,18 @@ mod tests {
 
         let path = library.cache.image_path(&image);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, b"cached").unwrap();
+        std::fs::write(&path, b"cached").unwrap();
         library.finish_download(&image.id);
         assert!(library.choice_for(&pick).is_some());
         assert!(library.begin_refresh(&pick));
         assert_eq!(
             library.finish_refresh(&pick, Some(vec![])),
             SelectionAfterRefresh::Unchanged
+        );
+        assert!(library.shown().is_empty());
+        assert_eq!(
+            library.choice_for(&pick),
+            Some(BackgroundChoice::Image(path))
         );
     }
 
