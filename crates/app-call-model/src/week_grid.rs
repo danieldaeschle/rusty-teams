@@ -365,6 +365,18 @@ pub fn is_effective_all_day(event: &CalendarEvent, offset: FixedOffset) -> bool 
         && end.time() >= NaiveTime::from_hms_opt(23, 59, 0).unwrap()
 }
 
+pub fn all_day_dates(event: &CalendarEvent, offset: FixedOffset) -> (NaiveDate, NaiveDate) {
+    let (start, end) = if event.all_day {
+        (event.start.date_naive(), event.end.date_naive())
+    } else {
+        (
+            event.start.with_timezone(&offset).date_naive(),
+            event.end.with_timezone(&offset).date_naive(),
+        )
+    };
+    (start, end.max(start + Duration::days(1)))
+}
+
 pub fn week_days(
     events: &[CalendarEvent],
     dates: &[NaiveDate],
@@ -377,7 +389,17 @@ pub fn week_days(
             let mut all_day = Vec::new();
             let mut spans = Vec::new();
             for (index, event) in events.iter().enumerate() {
-                if !shown_in_calendar(event) || event.end <= day_start || event.start >= day_end {
+                if !shown_in_calendar(event) {
+                    continue;
+                }
+                if event.all_day {
+                    let (first, end) = all_day_dates(event, offset);
+                    if first <= date && date < end {
+                        all_day.push(index);
+                    }
+                    continue;
+                }
+                if event.end <= day_start || event.start >= day_end {
                     continue;
                 }
                 if is_effective_all_day(event, offset) {
@@ -817,6 +839,19 @@ mod tests {
         assert!(days.iter().all(|day| day.blocks.is_empty()));
         assert_eq!(days[0].all_day, [0]);
         assert_eq!(days[3].all_day, [0]);
+    }
+
+    #[test]
+    fn a_one_day_all_day_event_covers_one_day_in_any_time_zone() {
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.all_day = true;
+        let sunday = NaiveDate::from_ymd_opt(2026, 11, 8).unwrap();
+        for hours in [-5, 0, 1, 14] {
+            let offset = FixedOffset::east_opt(hours * 3600).unwrap();
+            let days = week_days(std::slice::from_ref(&holiday), &run(sunday, 3), offset);
+            let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+            assert_eq!(covered, [0, 1, 0], "UTC{hours:+}");
+        }
     }
 
     #[test]
