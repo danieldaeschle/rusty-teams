@@ -26,8 +26,22 @@ Run on a real Mac (`.app` from `scripts/build-macos.sh` or a release zip). Unit 
 
 ## Packaging
 
+### Standard .app bundle
+
 1. Ad hoc signed local build (no `MACOS_CODESIGN_IDENTITY`): TCC prompts for mic / camera / screen when first used. Each rebuild changes the code hash, so macOS may ask again; `tccutil reset ScreenCapture app.rusty-teams.teams` (or `Camera` / `Microphone`) clears a stale entry.
 2. Signed + notarized build (when `MACOS_CODESIGN_IDENTITY` / `MACOS_NOTARY_PROFILE` are set): Gatekeeper opens without a right-click override.
+
+### Nix
+
+1. The Nix app uses `rcodesign` with a compiled designated requirement for the app's `CFBundleIdentifier`. TCC prompts for mic / camera / screen when first used. Rebuilds should keep permissions instead of having macOS ask again; `tccutil reset ScreenCapture org.rusty-teams.teams` (or `Camera` / `Microphone`) clears a stale entry.
+
+The compiled requirement is generated on macOS with Xcode Command Line Tools:
+
+```sh
+csreq -r '=identifier "org.rusty-teams.teams"' -b scripts/macos/rusty-teams-identifier.csreq
+```
+
+Regenerate it if the app's `CFBundleIdentifier` changes. To check a built app, run `codesign -d -r- "result/Applications/Rusty Teams.app/Contents/MacOS/teams"` and confirm the designated requirement uses that identifier.
 
 ## Report
 

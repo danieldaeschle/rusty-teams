@@ -13,35 +13,46 @@
       url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-arm64-release.zip";
       flake = false;
     };
+    libwebrtc-aarch64-darwin = {
+      url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-mac-arm64-release.zip";
+      flake = false;
+    };
   };
 
   outputs =
     { self, nixpkgs, ... }@inputs:
     let
+      lib = nixpkgs.lib;
       systems = [
         "x86_64-linux"
         "aarch64-linux"
+        "aarch64-darwin"
       ];
-      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
       package =
         pkgs:
         let
-          inherit (pkgs) lib rustPlatform;
-          llvm = pkgs.llvmPackages_21;
+          inherit (pkgs) rustPlatform;
+          isLinux = pkgs.stdenv.hostPlatform.isLinux;
+          isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
           # The libwebrtc artifact's hermetic libc++ needs clang 21 (check_clang_version in
           # vendor/webrtc-sys/build.rs). cargoBuildHook takes CC, CXX, HOST_CC and the linker
           # from the default stdenv, so it is rebuilt on the clang 21 one.
+          llvm = pkgs.llvmPackages_21;
           cargoBuildHook =
-            (pkgs.callPackages "${pkgs.path}/pkgs/build-support/rust/hooks" {
-              inherit (llvm) stdenv;
-              rust = pkgs.callPackage "${pkgs.path}/pkgs/build-support/rust/lib" {
+            if isDarwin then
+              rustPlatform.cargoBuildHook
+            else
+              (pkgs.callPackages "${pkgs.path}/pkgs/build-support/rust/hooks" {
                 inherit (llvm) stdenv;
-                pkgsBuildHost = pkgs.pkgsBuildHost // {
+                rust = pkgs.callPackage "${pkgs.path}/pkgs/build-support/rust/lib" {
                   inherit (llvm) stdenv;
+                  pkgsBuildHost = pkgs.pkgsBuildHost // {
+                    inherit (llvm) stdenv;
+                  };
                 };
-              };
-            }).cargoBuildHook;
+              }).cargoBuildHook;
           lastModified = self.lastModifiedDate or "19700101000000";
           buildDate = "${builtins.substring 0 4 lastModified}-${builtins.substring 4 2 lastModified}-${
             builtins.substring 6 2 lastModified
@@ -50,7 +61,7 @@
           # window (Wayland, X11, Vulkan or EGL), the call stack (PipeWire, VA-API, DRM/GBM,
           # the X11 capture extensions) and libmpv (`mpv-unwrapped`) for in-app chat video
           # playback. packaging/linux/nfpm.yaml lists the same set.
-          runtimeLibraries = with pkgs; [
+          runtimeLibraries = lib.optionals isLinux (with pkgs; [
             vulkan-loader
             libGL
             mesa
@@ -72,60 +83,91 @@
             fontconfig
             glib
             mpv-unwrapped
-          ];
+          ]);
+          buildRustPackage =
+            if isLinux then
+              rustPlatform.buildRustPackage.override {
+                inherit (llvm) stdenv;
+                inherit cargoBuildHook;
+              }
+            else
+              rustPlatform.buildRustPackage;
         in
-        (rustPlatform.buildRustPackage.override {
-          inherit (llvm) stdenv;
-          inherit cargoBuildHook;
-        })
-          {
-            pname = "rusty-teams";
-            inherit ((builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package) version;
-            src = self;
+        buildRustPackage {
+          pname = "rusty-teams";
+          inherit ((builtins.fromTOML (builtins.readFile ./Cargo.toml)).workspace.package) version;
+          src = self;
 
-            cargoDeps = rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
-            cargoBuildFlags = [
-              "-p"
-              "app"
-            ];
-            doCheck = false;
+          cargoDeps = rustPlatform.importCargoLock { lockFile = ./Cargo.lock; };
+          cargoBuildFlags = [
+            "-p"
+            "app"
+          ];
+          doCheck = false;
+          dontStrip = false;
 
-            nativeBuildInputs = [
+          nativeBuildInputs =
+            [
               pkgs.pkg-config
-              pkgs.mold
               rustPlatform.bindgenHook
+            ]
+            ++ lib.optionals isLinux [
+              pkgs.mold
+            ]
+            ++ lib.optionals isDarwin [
+              pkgs.rcodesign
             ];
-            buildInputs =
-              runtimeLibraries
-              ++ (with pkgs; [
-                aws-lc
-                freetype
-                sqlite
-              ]);
+          buildInputs =
+            runtimeLibraries
+            ++ (with pkgs; [
+              aws-lc
+              freetype
+              sqlite
+            ]);
 
-            LK_CUSTOM_WEBRTC = inputs."libwebrtc-${pkgs.stdenv.hostPlatform.system}";
+          # See: https://github.com/NixOS/nixpkgs/issues/395191
+          NIX_CC_WRAPPER_SUPPRESS_TARGET_WARNING = "1";
+          LK_CUSTOM_WEBRTC = inputs."libwebrtc-${pkgs.stdenv.hostPlatform.system}";
+          MACOSX_DEPLOYMENT_TARGET = lib.optionalString isDarwin "14.0";
 
-            postInstall = ''
+          postInstall =
+            lib.optionalString isLinux ''
               install -Dm644 packaging/linux/rusty-teams.desktop $out/share/applications/rusty-teams.desktop
               mkdir -p $out/share/icons $out/share/metainfo
               cp -R packaging/linux/hicolor $out/share/icons/
               sed -e "s/@VERSION@/$version/g" -e "s/@DATE@/${buildDate}/g" \
                 packaging/linux/rusty-teams.metainfo.xml.in \
                 > $out/share/metainfo/io.github.danieldaeschle.RustyTeams.metainfo.xml
+            ''
+            + lib.optionalString isDarwin ''
+              app="$out/Applications/Rusty Teams.app"
+              mkdir -p "$app/Contents/MacOS"
+
+              mv "$out/bin/teams" "$app/Contents/MacOS/teams"
+              ln -s "../Applications/Rusty Teams.app/Contents/MacOS/teams" \
+                "$out/bin/teams"
+
+              bash scripts/macos/generate-app-assets.sh \
+                "$app" teams "$version" "$MACOSX_DEPLOYMENT_TARGET"
             '';
 
-            postFixup = ''
-              patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/teams
+          postFixup = lib.optionalString isLinux ''
+            patchelf --add-rpath ${lib.makeLibraryPath runtimeLibraries} $out/bin/teams
+          ''
+            + lib.optionalString isDarwin ''
+              rcodesign sign \
+                --code-requirements-file scripts/macos/rusty-teams-identifier.csreq \
+                "$out/Applications/Rusty Teams.app"
             '';
 
-            meta = {
-              description = "A fast, native Microsoft Teams chat client";
-              homepage = "https://github.com/danieldaeschle/rusty-teams";
-              license = lib.licenses.mit;
-              mainProgram = "teams";
-              platforms = systems;
-            };
+          meta = {
+            description = "A fast, native Microsoft Teams chat client";
+            homepage = "https://github.com/danieldaeschle/rusty-teams";
+            license = lib.licenses.mit;
+            mainProgram = "teams";
+            platforms = systems;
           };
+        };
     in
     {
       packages = forAllSystems (pkgs: {
