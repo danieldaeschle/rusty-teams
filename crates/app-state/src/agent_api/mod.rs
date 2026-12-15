@@ -189,6 +189,9 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
     bridge::drain_ui_events(receiver, api.downgrade(), cx);
     api.update(cx, |api, cx| {
         let _ = api.hub.restore_pending();
+        for (conversation_id, grant) in api.hub.free_writing_grants() {
+            api.end_free_writing_at(conversation_id, grant.until, cx);
+        }
         if demo && api.hub.pending_meetings().is_empty() {
             let _ = api.hub.propose_meeting(
                 crate::demo::agent_meeting_draft(),
@@ -253,7 +256,8 @@ pub fn chat_allowed(conversation_id: &str, cx: &App) -> bool {
     };
     let api = api.read(cx);
     let policy = api.hub.policy();
-    policy.write && policy.can_read_any_kind(conversation_id)
+    policy.can_read_any_kind(conversation_id)
+        && (policy.write || policy.granted.contains(conversation_id))
 }
 
 pub fn allow_chat(conversation_id: &str, cx: &mut App) {
@@ -310,26 +314,33 @@ pub fn allow_free_writing(
     agent: Option<String>,
     cx: &mut App,
 ) {
+    let until = chrono::Utc::now() + chrono::Duration::minutes(i64::from(minutes));
+    grant_free_writing_until(conversation_id, until, agent, false, cx);
+}
+
+/// A write window the user opens from the chat menu: any agent, also in a chat not allowed in Settings > MCP.
+pub fn let_agents_write(conversation_id: &str, until: DateTime<chrono::Utc>, cx: &mut App) {
+    if !policy(cx).enabled {
+        update_policy(cx, |policy| policy.enabled = true);
+    }
+    grant_free_writing_until(conversation_id, until, None, true, cx);
+}
+
+fn grant_free_writing_until(
+    conversation_id: &str,
+    until: DateTime<chrono::Utc>,
+    agent: Option<String>,
+    from_user: bool,
+    cx: &mut App,
+) {
     let Some(api) = handle(cx) else {
         return;
     };
-    let lasting = std::time::Duration::from_secs(u64::from(minutes) * 60);
-    let until = chrono::Utc::now() + chrono::Duration::minutes(i64::from(minutes));
     api.update(cx, |api, cx| {
-        api.hub.grant_free_writing(conversation_id, until, agent);
+        api.hub
+            .grant_free_writing(conversation_id, until, agent, from_user);
+        api.end_free_writing_at(conversation_id.to_owned(), until, cx);
         cx.notify();
-        let conversation_id = conversation_id.to_owned();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(lasting).await;
-            this.update(cx, |api, cx| {
-                if api.hub.free_writing(&conversation_id).is_none() {
-                    api.hub.stop_free_writing(&conversation_id);
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     });
 }
 
@@ -480,6 +491,41 @@ pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {
     }
 }
 
+pub fn request_revision(conversation_id: &str, feedback: &str, cx: &mut App) {
+    let Some(api) = handle(cx) else {
+        return;
+    };
+    api.update(cx, |api, cx| {
+        let Some(entry) = api.proposals.get(conversation_id) else {
+            return;
+        };
+        if matches!(entry.status, ProposalStatus::Stale { .. }) {
+            return;
+        }
+        if api
+            .hub
+            .request_revision(&entry.proposal.id, feedback)
+            .is_some()
+        {
+            api.proposals.remove(conversation_id);
+            cx.notify();
+        }
+    });
+}
+
+pub fn revision(conversation_id: &str, cx: &App) -> Option<mcp::Revision> {
+    handle(cx)?.read(cx).hub.revision(conversation_id)
+}
+
+pub fn dismiss_revision(conversation_id: &str, cx: &mut App) {
+    if let Some(api) = handle(cx) {
+        api.update(cx, |api, cx| {
+            api.hub.dismiss_revision(conversation_id);
+            cx.notify();
+        });
+    }
+}
+
 pub fn fail_proposal(conversation_id: &str, reason: String, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
@@ -520,7 +566,48 @@ pub fn clear_captions(meeting_chat_id: &str, cx: &App) {
     }
 }
 
+fn forward_revision(revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
+    let (Some(session_id), Some(runs)) =
+        (revision.session_id.clone(), crate::agents::runs_handle(cx))
+    else {
+        return;
+    };
+    let prompt = format!(
+        "The user asked for changes to your draft in conversation {} (proposal {}): {}\nWrite the message again with write_message.",
+        revision.conversation_id, revision.proposal_id, revision.feedback
+    );
+    let step = tr_with(
+        "agent_run.revision_requested",
+        &[("feedback", revision.feedback.as_str())],
+    );
+    cx.defer(move |cx| {
+        runs.update(cx, |runs, cx| {
+            runs.resume_when_idle(&session_id, prompt, step, cx);
+        })
+    });
+}
+
 impl AgentApi {
+    fn end_free_writing_at(
+        &self,
+        conversation_id: String,
+        until: DateTime<chrono::Utc>,
+        cx: &mut Context<Self>,
+    ) {
+        let lasting = (until - chrono::Utc::now()).to_std().unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(lasting).await;
+            this.update(cx, |api, cx| {
+                if api.hub.free_writing(&conversation_id).is_none() {
+                    api.hub.stop_free_writing(&conversation_id);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn status(&self) -> &ServerStatus {
         &self.status
     }
@@ -618,6 +705,9 @@ impl AgentApi {
         pictures: Vec<ProposalPicture>,
         cx: &mut Context<Self>,
     ) {
+        if let mcp::UiEvent::RevisionRequested(revision) = &event {
+            forward_revision(revision, cx);
+        }
         if let mcp::UiEvent::WakeupScheduled(wakeup) = event {
             if let Some(runs) = crate::agents::runs_handle(cx) {
                 cx.defer(move |cx| runs.update(cx, |runs, cx| runs.schedule_wakeup(wakeup, cx)));

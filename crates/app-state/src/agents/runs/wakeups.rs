@@ -125,8 +125,41 @@ impl AgentRuns {
             return;
         }
         self.cancel_wakeup(&wakeup.session_id, cx);
+        let step = tr_with("agent_run.woke_up", &[("reason", wakeup.reason.as_str())]);
+        self.resume_session(&wakeup.session_id, wakeup.prompt_text(), step, cx);
+    }
+
+    /// Continues a session rusty-teams started now, or once its running turn ends.
+    pub fn resume_when_idle(
+        &mut self,
+        session_id: &str,
+        prompt: String,
+        step: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(run) = self
+            .latest_run_of(session_id)
+            .and_then(|run_id| self.get(run_id))
+        else {
+            return;
+        };
+        if run.is_running() || run.is_queued() {
+            self.held_revisions
+                .insert(session_id.to_owned(), (prompt, step));
+            return;
+        }
+        self.resume_session(session_id, prompt, step, cx);
+    }
+
+    pub(super) fn resume_session(
+        &mut self,
+        session_id: &str,
+        prompt: String,
+        step: String,
+        cx: &mut Context<Self>,
+    ) {
         let Some(origin) = self
-            .latest_run_of(&wakeup.session_id)
+            .latest_run_of(session_id)
             .and_then(|run_id| self.get(run_id).cloned())
         else {
             return;
@@ -144,7 +177,7 @@ impl AgentRuns {
             expanded: false,
             dismissed: false,
             process_id: None,
-            pending_prompt: Some(wakeup.prompt_text()),
+            pending_prompt: Some(prompt),
             sent_to: Some(SessionTarget {
                 session_id: origin.session_id.clone(),
                 working_dir: origin.working_dir.clone(),
@@ -154,10 +187,7 @@ impl AgentRuns {
             launched: false,
             ..origin
         };
-        run.push_step(tr_with(
-            "agent_run.woke_up",
-            &[("reason", wakeup.reason.as_str())],
-        ));
+        run.push_step(step);
         self.runs.push(run);
         self.dispatch(run_id, cx);
         self.persist(cx);

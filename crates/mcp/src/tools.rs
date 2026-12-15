@@ -331,7 +331,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "List the Teams chats (1:1, group and meeting chats) the user allowed for agents, newest activity first. Returns id, title, kind, last_message_at, unread. Use the id with read_messages and write_message."
+        description = "List the Teams chats (1:1, group and meeting chats) the user allowed for agents, newest activity first. Returns id, title, kind, last_message_at, unread, free_until (until when you may write there without review, else null). Use the id with read_messages and write_message."
     )]
     async fn list_chats(
         &self,
@@ -353,6 +353,7 @@ impl TeamsTools {
                     "kind": chat.kind,
                     "last_message_at": chat.last_message_at.map(timestamp),
                     "unread": chat.unread,
+                    "free_until": self.hub.free_writing(&chat.id).map(|grant| timestamp(grant.until)),
                 })
             })
             .collect();
@@ -361,7 +362,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "List the Teams channels the user allowed for agents. Returns id, team, channel name, last_message_at, unread. Use the id with read_messages and write_message."
+        description = "List the Teams channels the user allowed for agents. Returns id, team, channel name, last_message_at, unread, free_until (until when you may write there without review, else null). Use the id with read_messages and write_message."
     )]
     async fn list_channels(&self) -> Result<String, String> {
         let policy = self.hub.policy();
@@ -376,6 +377,7 @@ impl TeamsTools {
                         "channel": channel.name,
                         "last_message_at": channel.last_message_at.map(timestamp),
                         "unread": channel.unread,
+                        "free_until": self.hub.free_writing(&channel.id).map(|grant| timestamp(grant.until)),
                     }));
                 }
             }
@@ -706,7 +708,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = false, destructive_hint = false),
-        description = "Write a message in a conversation. When the user wants to review (rusty-teams Settings > MCP > Review before sending, on by default) it becomes a draft card: the user can send, edit or discard it, and the result has state \"pending\". Otherwise rusty-teams sends it right away and the result has state \"sending\". To mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id and mentions), with each name written as @Name in text and in text order; a full @Display Name that matches exactly one conversation member is mentioned automatically, anything else stays plain text and is listed in not_mentioned. Optional images (up to 4, png, jpeg, gif or webp, 4 MB each). A new post in a channel (no reply_to_message_id) takes an optional subject, its title. Only one message per conversation is pending, a new one replaces the old one. To keep following the conversation and answer on your own, pass ask_free_writing {minutes, reason}: the user can allow a time window, and until then write_message and add_reaction in this conversation go out without review (result free_until). Returns proposal_id and state. Use wait_for_event (proposal_resolved) to learn what happened; outcome sent means it is queued for delivery, edited also means images too large to send inline were moved into the composer to upload as files."
+        description = "Write a message in a conversation. When the user wants to review (rusty-teams Settings > MCP > Review before sending, on by default) it becomes a draft card: the user can send, edit or discard it, and the result has state \"pending\". Otherwise rusty-teams sends it right away and the result has state \"sending\". To mention someone pass mentions:[{user_id,name}] (user ids are in read_messages sender_id and mentions), with each name written as @Name in text and in text order; a full @Display Name that matches exactly one conversation member is mentioned automatically, anything else stays plain text and is listed in not_mentioned. Optional images (up to 4, png, jpeg, gif or webp, 4 MB each). A new post in a channel (no reply_to_message_id) takes an optional subject, its title. Only one message per conversation is pending, a new one replaces the old one. To keep following the conversation and answer on your own, pass ask_free_writing {minutes, reason}: the user can allow a time window, and until then write_message and add_reaction in this conversation go out without review (result free_until). Returns proposal_id and state. Use wait_for_event (proposal_resolved) to learn what happened; outcome sent means it is queued for delivery, edited also means images too large to send inline were moved into the composer to upload as files, revision_requested means the user wants changes: feedback says what, write the message again with them."
     )]
     async fn write_message(
         &self,
@@ -726,7 +728,7 @@ impl TeamsTools {
         ])?;
         let store = self.store()?;
         let kind = self.readable_kind(&store, &params.conversation_id)?;
-        if !self.hub.policy().write {
+        if !self.hub.policy().can_write(kind, &params.conversation_id) {
             return Err(WRITE_DISABLED.to_owned());
         }
         let subject = post_subject(
@@ -847,8 +849,8 @@ impl TeamsTools {
             ("agent", params.agent.as_deref().unwrap_or_default()),
         ])?;
         let store = self.store()?;
-        self.readable_kind(&store, &params.conversation_id)?;
-        if !self.hub.policy().write {
+        let kind = self.readable_kind(&store, &params.conversation_id)?;
+        if !self.hub.policy().can_write(kind, &params.conversation_id) {
             return Err(WRITE_DISABLED.to_owned());
         }
         let found = store
@@ -914,7 +916,7 @@ impl TeamsTools {
 
     #[tool(
         annotations(read_only_hint = true),
-        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale or superseded), reaction_resolved (outcome accepted, discarded or stale), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned."
+        description = "Wait up to timeout_seconds (default 25, max 50) for events in allowed conversations: new_message, user_typing, user_sent, proposal_resolved (outcome sent = sent unchanged and queued for delivery, edited (also: large images moved into the composer to upload as files), discarded, stale, superseded, or revision_requested with feedback: the user's instructions for a new version of the message), reaction_resolved (outcome accepted, discarded or stale), reaction_changed (someone changed the reactions on one of the user's own recent messages: conversation_id, message_id and reactions as in read_messages), free_writing_changed (the user allowed writing without review in a conversation until the given time, or stopped it: until null). Returns {events, next}. Call again with since set to next to continue without missing events. Without since, only events from now on are returned."
     )]
     async fn wait_for_event(
         &self,

@@ -270,6 +270,7 @@ pub struct ConversationView {
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
     draft_active: bool,
+    feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
     draft_error: Option<String>,
     rows: Rc<RefCell<Vec<Row>>>,
@@ -905,6 +906,7 @@ impl ConversationView {
             older_anchor: None,
             draft,
             draft_active: false,
+            feedback: None,
             draft_created: None,
             draft_error: None,
             rows: Rc::new(RefCell::new(Vec::new())),
@@ -1096,7 +1098,6 @@ impl ConversationView {
             | AppEvent::SoundSettings
             | AppEvent::FollowedStatus { .. }
             | AppEvent::OrgMessage(_)
-            | AppEvent::Org(_)
             | AppEvent::Call => {}
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),

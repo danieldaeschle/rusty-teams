@@ -537,7 +537,6 @@ install:
 calls:
   notice:
     not_connected: Pas encore connecté à Teams
-    call_elsewhere: "Vous êtes déjà en appel dans une autre organisation"
     read_only: Les appels sont désactivés en mode lecture seule
     not_callable: "Impossible d'appeler cette conversation"
     meeting_unavailable: Impossible de rejoindre cette réunion
@@ -1606,6 +1605,10 @@ proposal:
   mentions: "Mentions : %{names}"
   edit: Modifier
   discard: Abandonner
+  request_changes: Demander des modifications
+  request_changes_placeholder: "Que doit modifier %{agent} ?"
+  send_feedback: "Envoyer à %{agent}"
+  revision_waiting: "En attente d'une nouvelle version de %{agent} : %{feedback}"
 composer:
   emoji_gifs_stickers: "Emoji, GIF et autocollants"
   placeholder: Écrivez un message
@@ -2260,6 +2263,10 @@ chat_menu:
   leave_n: "Les %{count} autres membres voient que vous avez quitté la conversation. Vous ne pouvez revenir que si quelqu'un vous ajoute."
   leave_one: "L'autre membre voit que vous avez quitté la conversation. Vous ne pouvez revenir que si quelqu'un vous ajoute."
   leave_title: "Quitter « %{title} » ?"
+  let_agents_write: Laisser un agent écrire ici
+  let_agents_write_hint: Sans relecture, pendant
+  until_end_of_day: Jusqu'à la fin de la journée
+  stop_agents_writing: "Arrêter (jusqu'à %{time})"
   manage_notifications: "Gérer les notifications"
   mark_read: "Marquer comme lu"
   mark_unread: "Marquer comme non lu"
@@ -2504,6 +2511,7 @@ agent_run:
   not_from_app: "Cette session n'a pas été démarrée depuis cette application, ouvrez-la dans votre terminal"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Se réveille à %{time} - %{reason}"
+  revision_requested: "Modifications demandées - %{feedback}"
   woke_up: "Réveillé - %{reason}"
   age_now: "à l'instant"
   age_minutes: "%{n} min"

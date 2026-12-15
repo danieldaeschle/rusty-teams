@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use chrono::Utc;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use mcp::{Outcome, ReactionOutcome};
 
@@ -11,10 +12,16 @@ use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
 use crate::views::composer::ComposerEvent;
 use crate::views::proposal_card::{
-    self, CardAction, CardActions, needs_upload, outgoing_for, picture_files,
+    self, CardAction, CardActions, FeedbackField, needs_upload, outgoing_for, picture_files,
 };
 
 const QUOTE_CHARS: usize = 80;
+
+pub(super) struct Feedback {
+    proposal_id: String,
+    input: Entity<InputState>,
+    _subscription: Subscription,
+}
 
 impl ConversationView {
     pub(super) fn render_proposal_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -23,7 +30,14 @@ impl ConversationView {
         }
         let conversation_id = self.conversation_id()?;
         let Some(entry) = agent_api::proposal(&conversation_id, cx) else {
-            return self.render_free_writing_bar(&conversation_id, cx);
+            let bars: Vec<AnyElement> = [
+                self.render_revision_bar(&conversation_id, cx),
+                self.render_free_writing_bar(&conversation_id, cx),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            return (!bars.is_empty()).then(|| div().flex_none().children(bars).into_any_element());
         };
         let quote = entry
             .proposal
@@ -47,8 +61,83 @@ impl ConversationView {
             allow: Rc::new(move |minutes, window, cx| {
                 allow_view.update(cx, |this, cx| this.send_and_allow(minutes, window, cx))
             }),
+            request_changes: action(Self::open_feedback),
         };
-        Some(proposal_card::render(&entry, quote, actions, Utc::now(), cx).into_any_element())
+        let field = self
+            .feedback
+            .as_ref()
+            .filter(|feedback| feedback.proposal_id == entry.proposal.id)
+            .map(|feedback| FeedbackField {
+                input: feedback.input.clone(),
+                submit: action(Self::submit_feedback),
+                cancel: action(Self::close_feedback),
+            });
+        Some(
+            proposal_card::render(&entry, quote, actions, field.as_ref(), Utc::now(), cx)
+                .into_any_element(),
+        )
+    }
+
+    fn render_revision_bar(
+        &self,
+        conversation_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let revision = agent_api::revision(conversation_id, cx)?;
+        let agent = agent_api::agent_label(revision.agent.as_deref());
+        let conversation_id = conversation_id.to_owned();
+        let dismiss: CardAction =
+            Rc::new(move |_, cx| agent_api::dismiss_revision(&conversation_id, cx));
+        Some(proposal_card::revision_bar(agent, &revision.feedback, dismiss).into_any_element())
+    }
+
+    fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, entry)) = self.pending_proposal(cx) else {
+            return;
+        };
+        let agent = agent_api::agent_label(entry.proposal.agent.as_deref());
+        let placeholder =
+            crate::i18n::tr_with("proposal.request_changes_placeholder", &[("agent", agent)]);
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        input.update(cx, |state, cx| state.focus(window, cx));
+        let subscription = cx.subscribe_in(&input, window, Self::on_feedback_event);
+        self.feedback = Some(Feedback {
+            proposal_id: entry.proposal.id.clone(),
+            input,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    fn on_feedback_event(
+        &mut self,
+        _: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let InputEvent::PressEnter { .. } = event {
+            self.submit_feedback(window, cx);
+        }
+    }
+
+    fn submit_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(conversation_id), Some(feedback)) =
+            (self.conversation_id(), self.feedback.as_ref())
+        else {
+            return;
+        };
+        let text = feedback.input.read(cx).value().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        agent_api::request_revision(&conversation_id, &text, cx);
+        self.close_feedback(window, cx);
+    }
+
+    fn close_feedback(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.feedback = None;
+        cx.notify();
     }
 
     fn render_free_writing_bar(

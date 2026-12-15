@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -47,10 +48,19 @@ pub struct CardActions {
     pub edit: CardAction,
     pub discard: CardAction,
     pub allow: AllowAction,
+    pub request_changes: CardAction,
+}
+
+/// The open "Request changes" field under a draft.
+pub struct FeedbackField {
+    pub input: Entity<InputState>,
+    pub submit: CardAction,
+    pub cancel: CardAction,
 }
 
 pub const FREE_WRITING_CHOICES: [u32; 3] = [15, 60, 240];
 pub const FREE_WRITING_BAR: &str = "shell/islands/main/free-writing-bar";
+pub const REVISION_BAR: &str = "shell/islands/main/revision-bar";
 
 pub fn free_writing_choices(asked: u32) -> Vec<u32> {
     let mut choices: Vec<u32> = FREE_WRITING_CHOICES.to_vec();
@@ -123,10 +133,7 @@ fn free_writing_row(entry: &ProposalEntry, allow: AllowAction) -> Option<Div> {
     )
 }
 
-pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> Div {
-    let until = until
-        .with_timezone(&chrono::Local)
-        .format(crate::format::clock_format());
+fn slim_bar(selector: &'static str, text: String) -> Div {
     h_flex()
         .flex_none()
         .mx(px(CARD_MARGIN_X))
@@ -137,7 +144,7 @@ pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> 
         .items_center()
         .rounded(px(CARD_RADIUS))
         .bg(theme::row_hover())
-        .debug_selector(|| FREE_WRITING_BAR.into())
+        .debug_selector(move || selector.into())
         .child(
             div()
                 .flex_1()
@@ -145,17 +152,74 @@ pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> 
                 .truncate()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child(tr_with(
-                    "proposal.free_writing",
-                    &[("agent", agent), ("time", &until.to_string())],
-                )),
+                .child(text),
         )
+}
+
+pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> Div {
+    let until = until
+        .with_timezone(&chrono::Local)
+        .format(crate::format::clock_format());
+    slim_bar(
+        FREE_WRITING_BAR,
+        tr_with(
+            "proposal.free_writing",
+            &[("agent", agent), ("time", &until.to_string())],
+        ),
+    )
+    .child(card_button(
+        "free-writing-stop",
+        tr("common.stop"),
+        theme::surface_raised(),
+        theme::text(),
+        stop,
+    ))
+}
+
+pub fn revision_bar(agent: &str, feedback: &str, dismiss: CardAction) -> Div {
+    slim_bar(
+        REVISION_BAR,
+        tr_with(
+            "proposal.revision_waiting",
+            &[("agent", agent), ("feedback", feedback)],
+        ),
+    )
+    .child(
+        div()
+            .id("revision-dismiss")
+            .size(px(BUTTON_HEIGHT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(BUTTON_RADIUS))
+            .cursor_pointer()
+            .hover(|button| button.bg(theme::surface_raised()))
+            .child(icon(IconName::Close, 14., theme::text_muted()))
+            .on_click(move |_, window, cx| dismiss(window, cx)),
+    )
+}
+
+fn feedback_row(field: &FeedbackField, agent: &str) -> Div {
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(8.))
+        .debug_selector(|| PROPOSAL_BUTTONS.into())
+        .child(div().flex_1().min_w_0().child(Input::new(&field.input)))
         .child(card_button(
-            "free-writing-stop",
-            tr("common.stop"),
+            "proposal-feedback-send",
+            tr_with("proposal.send_feedback", &[("agent", agent)]),
+            theme::accent(),
+            theme::on_accent(),
+            field.submit.clone(),
+        ))
+        .child(card_button(
+            "proposal-feedback-cancel",
+            tr("common.cancel"),
             theme::surface_raised(),
             theme::text(),
-            stop,
+            field.cancel.clone(),
         ))
 }
 
@@ -356,6 +420,7 @@ pub fn render(
     entry: &ProposalEntry,
     quote: Option<String>,
     actions: CardActions,
+    feedback: Option<&FeedbackField>,
     now: DateTime<Utc>,
     cx: &App,
 ) -> Div {
@@ -479,6 +544,15 @@ pub fn render(
             theme::text(),
             actions.discard.clone(),
         ))
+        .when(!stale && !failed, |row| {
+            row.child(card_button(
+                "proposal-request-changes",
+                tr("proposal.request_changes"),
+                theme::surface_raised(),
+                theme::text(),
+                actions.request_changes.clone(),
+            ))
+        })
         .children(session.map(|session_id| {
             div()
                 .id("proposal-open-session")
@@ -503,8 +577,13 @@ pub fn render(
         .children(subject)
         .child(body)
         .children(images)
-        .child(buttons)
-        .children(free_writing)
+        .map(|card| match feedback {
+            Some(field) => card.child(feedback_row(
+                field,
+                agent_label(entry.proposal.agent.as_deref()),
+            )),
+            None => card.child(buttons).children(free_writing),
+        })
 }
 
 #[cfg(test)]

@@ -314,6 +314,7 @@ pub struct AgentRuns {
     progress_saved_at: Option<Instant>,
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
+    held_revisions: HashMap<String, (String, String)>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -377,6 +378,7 @@ impl AgentRuns {
             progress_saved_at: None,
             progress_unsaved: false,
             wakeups,
+            held_revisions: HashMap::new(),
         };
         mcp_bridge::set_app_sessions(agent_runs.app_session_ids(), cx);
         agent_runs.ensure_ticking(cx);
@@ -1153,6 +1155,11 @@ impl AgentRuns {
         }
         if was_active {
             self.release(&session_id, cx);
+        }
+        if let Some((prompt, step)) = self.held_revisions.remove(&session_id)
+            && !stopped
+        {
+            self.resume_session(&session_id, prompt, step, cx);
         }
         cx.notify();
     }
@@ -2135,6 +2142,37 @@ pub(super) mod tests {
                 );
                 assert_eq!(woken.steps[0].1, "Woke up - PR 31");
                 assert!(reloaded.read(cx).wakeup_of(&session_id).is_none());
+            });
+        }
+
+        #[gpui_kit::test]
+        fn requested_changes_wait_for_the_running_turn(cx: &mut TestAppContext) {
+            let (_app, runs) = setup(cx, "sh -c 'true' --session-id {session_id}");
+            let first = cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    runs.start_with("ask", "19:chat", "m1", "", StartOptions::default(), cx)
+                })
+                .unwrap()
+            });
+            cx.update(|cx| {
+                runs.update(cx, |runs, cx| {
+                    let session_id = runs.get(first).unwrap().session_id.clone();
+                    runs.resume_when_idle(
+                        &session_id,
+                        "shorter".to_owned(),
+                        "Changes requested - shorter".to_owned(),
+                        cx,
+                    );
+                    assert!(runs.get(first + 1).is_none());
+                })
+            });
+            wait_until_finished(cx, &runs, first);
+            wait_until_finished(cx, &runs, first + 1);
+            cx.update(|cx| {
+                let first_run = runs.read(cx).get(first).unwrap().clone();
+                let resumed = runs.read(cx).get(first + 1).unwrap().clone();
+                assert_eq!(resumed.session_id, first_run.session_id);
+                assert_eq!(resumed.steps[0].1, "Changes requested - shorter");
             });
         }
 

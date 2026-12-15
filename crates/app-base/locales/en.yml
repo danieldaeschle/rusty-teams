@@ -537,7 +537,6 @@ install:
 calls:
   notice:
     not_connected: Not connected to Teams yet
-    call_elsewhere: "You're already in a call in another org"
     read_only: Calls are off in read-only mode
     not_callable: This chat cannot be called
     meeting_unavailable: This meeting cannot be joined
@@ -1608,6 +1607,10 @@ proposal:
   mentions: "Mentions: %{names}"
   edit: Edit
   discard: Discard
+  request_changes: Request changes
+  request_changes_placeholder: "What should %{agent} change?"
+  send_feedback: "Send to %{agent}"
+  revision_waiting: "Waiting for %{agent} to rewrite it: %{feedback}"
 composer:
   emoji_gifs_stickers: "Emoji, GIFs and Stickers"
   placeholder: Type a message
@@ -2262,6 +2265,10 @@ chat_menu:
   leave_n: "The %{count} other members see that you left. You can only come back if someone adds you."
   leave_one: "The other member sees that you left. You can only come back if someone adds you."
   leave_title: "Leave \"%{title}\"?"
+  let_agents_write: Let an agent write here
+  let_agents_write_hint: Without review, for
+  until_end_of_day: Until the end of the day
+  stop_agents_writing: "Stop (until %{time})"
   manage_notifications: "Manage notifications"
   mark_read: "Mark as read"
   mark_unread: "Mark as unread"
@@ -2506,6 +2513,7 @@ agent_run:
   not_from_app: "This session was not started from this app, open it in your terminal"
   wsl_distro: "WSL - %{distro}"
   wakes_up: "Wakes up at %{time} - %{reason}"
+  revision_requested: "Changes requested - %{feedback}"
   woke_up: "Woke up - %{reason}"
   age_now: "now"
   age_minutes: "%{n}m"

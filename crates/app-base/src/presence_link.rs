@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chatsvc::cards::CardTransport;
@@ -47,39 +47,29 @@ pub fn start(
 ) -> mpsc::UnboundedSender<LinkSignal> {
     let (signals, receiver) = mpsc::unbounded_channel();
     let (sender, unregisters) = mpsc::unbounded_channel();
-    if let Ok(mut senders) = unregister.0.lock() {
-        senders.push(sender);
-    }
+    let _ = unregister.0.set(sender);
     let link = Link::new(PresenceService::new(session), activity, resend);
     tokio::spawn(link.run(receiver, unregisters));
     signals
 }
 
-/// Unregisters the presence endpoints of a session's orgs when the app quits. Empty until an
-/// org's presence link starts.
+/// Unregisters a session's presence endpoint when the app quits. Empty until the session's
+/// presence link starts.
 #[derive(Clone, Default)]
-pub struct Unregister(Arc<Mutex<Vec<mpsc::UnboundedSender<oneshot::Sender<()>>>>>);
+pub struct Unregister(Arc<OnceLock<mpsc::UnboundedSender<oneshot::Sender<()>>>>);
 
 impl Unregister {
     /// Gives up after `timeout` so quitting is never held back.
     pub fn on_exit(&self, timeout: Duration) {
-        let senders = match self.0.lock() {
-            Ok(senders) => senders.clone(),
-            Err(_) => return,
+        let Some(unregister) = self.0.get() else {
+            return;
         };
-        let finished: Vec<_> = senders
-            .iter()
-            .filter_map(|unregister| {
-                let (done, finished) = oneshot::channel();
-                unregister.send(done).ok().map(|()| finished)
-            })
-            .collect();
-        if finished.is_empty() {
+        let (done, finished) = oneshot::channel();
+        if unregister.send(done).is_err() {
             return;
         }
-        let _ = crate::runtime::handle().block_on(async move {
-            tokio::time::timeout(timeout, futures_util::future::join_all(finished)).await
-        });
+        let _ = crate::runtime::handle()
+            .block_on(async move { tokio::time::timeout(timeout, finished).await });
     }
 }
 

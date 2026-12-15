@@ -663,6 +663,7 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
         ALLOWED_CHAT,
         chrono::Utc::now() + chrono::Duration::minutes(30),
         None,
+        false,
     );
     let (_, body) = call(
         &client,
