@@ -2,6 +2,7 @@
 #define VAAPI_VIDEO_DECODER_FACTORY_H_
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -25,11 +26,13 @@ class VAAPIVideoDecoderFactory : public VideoDecoderFactory {
                                        const SdpVideoFormat& format) override;
 
  private:
+  void EnsureInitialized() const;
   bool MatchesSupportedFormat(const SdpVideoFormat& format) const;
 
   const bool allow_h264_sw_fallback_;
-  std::string drm_device_path_;
-  std::vector<SdpVideoFormat> supported_formats_;
+  mutable std::once_flag init_once_;
+  mutable std::string drm_device_path_;
+  mutable std::vector<SdpVideoFormat> supported_formats_;
 };
 
 }  // namespace webrtc

@@ -91,10 +91,10 @@ VideoDecoderFactory::VideoDecoderFactory()
 #endif
 
 #if defined(USE_VAAPI_VIDEO_CODEC) && defined(__linux__) && defined(__x86_64__)
-  if (webrtc::VAAPIVideoDecoderFactory::IsSupported()) {
-    vaapi_factory_ = std::make_unique<webrtc::VAAPIVideoDecoderFactory>(
-        internal_h264_decoder_works_);
-  }
+  // Probe VA-API lazily on first format query or decoder creation so app
+  // startup does not open DRM render nodes or load VA/FFmpeg drivers.
+  vaapi_factory_ = std::make_unique<webrtc::VAAPIVideoDecoderFactory>(
+      internal_h264_decoder_works_);
 #endif
 
   if (!internal_h264_decoder_works_) {

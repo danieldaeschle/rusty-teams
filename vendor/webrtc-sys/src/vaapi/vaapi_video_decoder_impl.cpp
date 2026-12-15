@@ -115,6 +115,20 @@ int64_t NowMicros() {
       .count();
 }
 
+// Process-wide ref-counted VA-API AVBufferRef* device context so multiple
+// concurrent gallery-tile decoders share one DRM fd and VA driver instance.
+struct SharedHwDeviceState {
+  std::mutex mutex;
+  std::string device_path;
+  void* hw_device_ctx = nullptr;
+  size_t active_count = 0;
+};
+
+SharedHwDeviceState& GetSharedHwDeviceState() {
+  static auto* state = new SharedHwDeviceState();
+  return *state;
+}
+
 }  // namespace
 
 struct VaapiFfmpegApi {
@@ -476,8 +490,154 @@ VideoDecoder::DecoderInfo VaapiVideoDecoderImpl::GetDecoderInfo() const {
       info.implementation_name = "VAAPI Video Decoder";
       break;
   }
-  info.is_hardware_accelerated = true;
+  info.is_hardware_accelerated = !sw_fallback_active_;
   return info;
+}
+
+namespace {
+
+void* AcquireSharedHwDeviceCtx(const VaapiFfmpegApi* api,
+                               const std::string& drm_device_path,
+                               bool* owns_shared_ref) {
+  *owns_shared_ref = false;
+  auto& state = GetSharedHwDeviceState();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.hw_device_ctx && state.device_path == drm_device_path) {
+    void* ref = api->av_buffer_ref(state.hw_device_ctx);
+    if (ref) {
+      ++state.active_count;
+      *owns_shared_ref = true;
+      return ref;
+    }
+  }
+
+  void* fresh = nullptr;
+  const int ret = api->av_hwdevice_ctx_create(
+      &fresh, api->hw_type_vaapi, drm_device_path.c_str(), nullptr, 0);
+  if (ret < 0 || !fresh) {
+    RTC_LOG(LS_ERROR) << "VA-API decoder: av_hwdevice_ctx_create failed on "
+                      << drm_device_path << " (ret=" << ret << ")";
+    return nullptr;
+  }
+
+  if (!state.hw_device_ctx) {
+    void* ref = api->av_buffer_ref(fresh);
+    if (!ref) {
+      api->av_buffer_unref(&fresh);
+      return nullptr;
+    }
+    state.hw_device_ctx = fresh;
+    state.device_path = drm_device_path;
+    state.active_count = 1;
+    *owns_shared_ref = true;
+    return ref;
+  }
+
+  // Another render node is currently active; return a standalone reference.
+  return fresh;
+}
+
+void ReleaseSharedHwDeviceCtx(const VaapiFfmpegApi* api,
+                              void** hw_device_ctx,
+                              bool* owns_shared_ref) {
+  if (!hw_device_ctx || !*hw_device_ctx) {
+    if (owns_shared_ref) {
+      *owns_shared_ref = false;
+    }
+    return;
+  }
+  void* caller_ref = *hw_device_ctx;
+  *hw_device_ctx = nullptr;
+  void* master_ref = nullptr;
+  if (owns_shared_ref && *owns_shared_ref) {
+    *owns_shared_ref = false;
+    auto& state = GetSharedHwDeviceState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    if (state.active_count > 0) {
+      --state.active_count;
+      if (state.active_count == 0 && state.hw_device_ctx) {
+        master_ref = state.hw_device_ctx;
+        state.hw_device_ctx = nullptr;
+        state.device_path.clear();
+      }
+    }
+  }
+  api->av_buffer_unref(&caller_ref);
+  if (master_ref) {
+    api->av_buffer_unref(&master_ref);
+  }
+}
+
+}  // namespace
+
+bool VaapiVideoDecoderImpl::OpenCodec(bool use_hardware) {
+  const char* codec_name = FfmpegCodecName();
+  if (!codec_name) {
+    return false;
+  }
+  const void* codec = api_->avcodec_find_decoder_by_name(codec_name);
+  if (!codec) {
+    RTC_LOG(LS_ERROR) << "VA-API decoder: FFmpeg decoder '" << codec_name
+                      << "' not found";
+    return false;
+  }
+
+  if (use_hardware) {
+    hw_device_ctx_ = AcquireSharedHwDeviceCtx(api_, drm_device_path_,
+                                              &owns_shared_device_ref_);
+    if (!hw_device_ctx_) {
+      return false;
+    }
+  }
+
+  codec_ctx_ = api_->avcodec_alloc_context3(codec);
+  if (!codec_ctx_) {
+    return false;
+  }
+
+  // Single-threaded submission + low_delay avoids multi-frame pipeline latency
+  // in real-time WebRTC calls while VA-API decodes on the GPU.
+  api_->av_opt_set_int(codec_ctx_, "threads", use_hardware ? 1 : 2, 0);
+  api_->av_opt_set(codec_ctx_, "flags", "+low_delay", 0);
+
+  if (use_hardware) {
+    api_->av_opt_set_int(codec_ctx_, "extra_hw_frames", 2, 0);
+    void* ctx_hw_ref = api_->av_buffer_ref(hw_device_ctx_);
+    if (!ctx_hw_ref) {
+      return false;
+    }
+    std::memcpy(static_cast<uint8_t*>(codec_ctx_) + api_->hw_device_ctx_offset,
+                &ctx_hw_ref, sizeof(void*));
+  }
+
+  const int open_ret = api_->avcodec_open2(codec_ctx_, codec, nullptr);
+  if (open_ret < 0) {
+    RTC_LOG(LS_ERROR) << "VA-API decoder: avcodec_open2('" << codec_name
+                      << "', hw=" << use_hardware << ") failed (ret="
+                      << open_ret << ")";
+    return false;
+  }
+  return true;
+}
+
+bool VaapiVideoDecoderImpl::FallbackToInternalSoftware() {
+  if (!api_ || sw_fallback_active_) {
+    return false;
+  }
+  RTC_LOG(LS_WARNING)
+      << "VA-API decoder: switching to internal FFmpeg software decode for "
+      << FfmpegCodecName();
+  if (codec_ctx_) {
+    api_->avcodec_free_context(&codec_ctx_);
+  }
+  ReleaseSharedHwDeviceCtx(api_, &hw_device_ctx_, &owns_shared_device_ref_);
+  if (!OpenCodec(/*use_hardware=*/false)) {
+    Release();
+    return false;
+  }
+  sw_fallback_active_ = true;
+  consecutive_errors_ = 0;
+  return true;
 }
 
 bool VaapiVideoDecoderImpl::Configure(const Settings& settings) {
@@ -496,6 +656,7 @@ bool VaapiVideoDecoderImpl::Configure(const Settings& settings) {
   Release();
   consecutive_errors_ = 0;
   can_map_hwframe_ = true;
+  sw_fallback_active_ = false;
 
   if (std::optional<int> pool_size = settings.buffer_pool_size()) {
     if (*pool_size < 0 ||
@@ -504,47 +665,7 @@ bool VaapiVideoDecoderImpl::Configure(const Settings& settings) {
     }
   }
 
-  const void* codec = api_->avcodec_find_decoder_by_name(codec_name);
-  if (!codec) {
-    RTC_LOG(LS_ERROR) << "VA-API decoder: FFmpeg decoder '" << codec_name
-                      << "' not found";
-    return false;
-  }
-
-  const int hw_ret = api_->av_hwdevice_ctx_create(
-      &hw_device_ctx_, api_->hw_type_vaapi, drm_device_path_.c_str(), nullptr,
-      0);
-  if (hw_ret < 0 || !hw_device_ctx_) {
-    RTC_LOG(LS_ERROR) << "VA-API decoder: av_hwdevice_ctx_create failed on "
-                      << drm_device_path_ << " (ret=" << hw_ret << ")";
-    Release();
-    return false;
-  }
-
-  codec_ctx_ = api_->avcodec_alloc_context3(codec);
-  if (!codec_ctx_) {
-    Release();
-    return false;
-  }
-
-  // Single-threaded submission + low_delay avoids multi-frame pipeline latency
-  // in real-time WebRTC calls while VA-API decodes on the GPU.
-  api_->av_opt_set_int(codec_ctx_, "threads", 1, 0);
-  api_->av_opt_set(codec_ctx_, "flags", "+low_delay", 0);
-  api_->av_opt_set_int(codec_ctx_, "extra_hw_frames", 2, 0);
-
-  void* ctx_hw_ref = api_->av_buffer_ref(hw_device_ctx_);
-  if (!ctx_hw_ref) {
-    Release();
-    return false;
-  }
-  std::memcpy(static_cast<uint8_t*>(codec_ctx_) + api_->hw_device_ctx_offset,
-              &ctx_hw_ref, sizeof(void*));
-
-  const int open_ret = api_->avcodec_open2(codec_ctx_, codec, nullptr);
-  if (open_ret < 0) {
-    RTC_LOG(LS_ERROR) << "VA-API decoder: avcodec_open2('" << codec_name
-                      << "') failed (ret=" << open_ret << ")";
+  if (!OpenCodec(/*use_hardware=*/true)) {
     Release();
     return false;
   }
@@ -582,27 +703,33 @@ int32_t VaapiVideoDecoderImpl::Release() {
     if (codec_ctx_) {
       api_->avcodec_free_context(&codec_ctx_);
     }
-    if (hw_device_ctx_) {
-      api_->av_buffer_unref(&hw_device_ctx_);
-    }
+    ReleaseSharedHwDeviceCtx(api_, &hw_device_ctx_, &owns_shared_device_ref_);
   }
   buffer_pool_.Release();
   consecutive_errors_ = 0;
+  sw_fallback_active_ = false;
   return WEBRTC_VIDEO_CODEC_OK;
 }
 
 int32_t VaapiVideoDecoderImpl::RecordDecodeError(int32_t error_code) {
-  if (error_code == WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE) {
-    return allow_sw_fallback_ ? WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE
-                              : WEBRTC_VIDEO_CODEC_ERROR;
-  }
   if (error_code == WEBRTC_VIDEO_CODEC_MEMORY) {
     // Downstream buffer pool exhaustion is not a hardware decoder failure.
     return WEBRTC_VIDEO_CODEC_MEMORY;
   }
-  ++consecutive_errors_;
-  if (allow_sw_fallback_ && consecutive_errors_ >= kMaxConsecutiveErrors) {
-    return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+  const bool hit_hw_fallback =
+      (error_code == WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE) ||
+      (++consecutive_errors_ >= kMaxConsecutiveErrors);
+  if (hit_hw_fallback) {
+    if (allow_sw_fallback_) {
+      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+    }
+    // No WebRTC internal SW decoder is available (e.g. H.264 without built-in
+    // FFmpeg H.264): reopen system libavcodec in software mode and return
+    // ERROR once so WebRTC requests a fresh keyframe instead of staying black.
+    if (!sw_fallback_active_) {
+      FallbackToInternalSoftware();
+    }
+    return WEBRTC_VIDEO_CODEC_ERROR;
   }
   return error_code;
 }

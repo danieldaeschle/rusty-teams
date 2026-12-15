@@ -51,6 +51,8 @@ class VaapiVideoDecoderImpl : public VideoDecoder {
 
  private:
   const char* FfmpegCodecName() const;
+  bool OpenCodec(bool use_hardware);
+  bool FallbackToInternalSoftware();
   int32_t RecordDecodeError(int32_t error_code);
   int32_t DrainFrames(const EncodedImage& input_image,
                       int64_t decode_start_us,
@@ -63,6 +65,7 @@ class VaapiVideoDecoderImpl : public VideoDecoder {
   const VaapiFfmpegApi* api_ = nullptr;
 
   void* hw_device_ctx_ = nullptr;
+  bool owns_shared_device_ref_ = false;
   void* codec_ctx_ = nullptr;
   void* hw_frame_ = nullptr;
   void* sw_frame_ = nullptr;
@@ -73,6 +76,7 @@ class VaapiVideoDecoderImpl : public VideoDecoder {
   H264BitstreamParser h264_bitstream_parser_;
   int consecutive_errors_ = 0;
   bool can_map_hwframe_ = true;
+  bool sw_fallback_active_ = false;
 };
 
 }  // namespace webrtc

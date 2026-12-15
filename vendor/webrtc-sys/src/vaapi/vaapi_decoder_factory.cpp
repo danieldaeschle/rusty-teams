@@ -29,6 +29,7 @@ namespace webrtc {
 namespace {
 
 constexpr char kDisableVaapiDecEnvVar[] = "LK_DISABLE_VAAPI_DEC";
+constexpr char kEnableVaapiH264DecEnvVar[] = "LK_ENABLE_VAAPI_H264_DEC";
 
 constexpr const char* kDrmRenderNodes[] = {
     "/dev/dri/renderD128",
@@ -57,6 +58,11 @@ bool IsVaapiDecodeDisabledByEnv() {
                      << kDisableVaapiDecEnvVar << " is set.";
   });
   return true;
+}
+
+bool IsVaapiH264EnabledByEnv() {
+  const char* value = std::getenv(kEnableVaapiH264DecEnvVar);
+  return value && value[0] != '\0' && std::string_view(value) != "0";
 }
 
 bool HasLibvaRuntime() {
@@ -107,12 +113,18 @@ VaapiDecodeProbeResult ProbeVaapiDecode() {
     return result;
   }
 
-  const bool ffmpeg_h264 = VaapiFfmpegSupportsCodec(ffmpeg, "h264");
+  // H.264 VA-API copy-back currently costs more CPU than software decoding on
+  // fast CPUs until zero-copy DMA-BUF rendering lands, so keep H.264 opt-in
+  // via LK_ENABLE_VAAPI_H264_DEC=1 while enabling AV1 and VP9 by default.
+  const bool h264_opt_in = IsVaapiH264EnabledByEnv();
+  const bool ffmpeg_h264 =
+      h264_opt_in && VaapiFfmpegSupportsCodec(ffmpeg, "h264");
   const bool ffmpeg_av1 = VaapiFfmpegSupportsCodec(ffmpeg, "av1");
   const bool ffmpeg_vp9 = VaapiFfmpegSupportsCodec(ffmpeg, "vp9");
   if (!ffmpeg_h264 && !ffmpeg_av1 && !ffmpeg_vp9) {
     RTC_LOG(LS_INFO) << "VA-API decode unavailable: loaded libavcodec exposes "
-                        "no VA-API decoder for H264/AV1/VP9";
+                        "no enabled VA-API decoder (av1/vp9"
+                     << (h264_opt_in ? "/h264)" : ")");
     return result;
   }
 
@@ -200,49 +212,53 @@ const VaapiDecodeProbeResult& CachedProbe() {
 }  // namespace
 
 VAAPIVideoDecoderFactory::VAAPIVideoDecoderFactory(bool allow_h264_sw_fallback)
-    : allow_h264_sw_fallback_(allow_h264_sw_fallback) {
-  if (IsVaapiDecodeDisabledByEnv()) {
-    return;
-  }
-  const VaapiDecodeProbeResult& probe = CachedProbe();
-  if (!probe.supported) {
-    return;
-  }
-
-  drm_device_path_ = probe.drm_device_path;
-
-  if (probe.h264_constrained_baseline) {
-    supported_formats_.push_back(CreateH264Format(
-        H264Profile::kProfileBaseline, H264Level::kLevel3_1, "1"));
-    supported_formats_.push_back(CreateH264Format(
-        H264Profile::kProfileBaseline, H264Level::kLevel3_1, "0"));
-    supported_formats_.push_back(CreateH264Format(
-        H264Profile::kProfileConstrainedBaseline, H264Level::kLevel3_1, "1"));
-    supported_formats_.push_back(CreateH264Format(
-        H264Profile::kProfileConstrainedBaseline, H264Level::kLevel3_1, "0"));
-  }
-  if (probe.h264_main) {
-    supported_formats_.push_back(CreateH264Format(
-        H264Profile::kProfileMain, H264Level::kLevel3_1, "1"));
-    supported_formats_.push_back(CreateH264Format(
-        H264Profile::kProfileMain, H264Level::kLevel3_1, "0"));
-  }
-  if (probe.av1_profile0) {
-    supported_formats_.push_back(
-        SdpVideoFormat(SdpVideoFormat::AV1Profile0(),
-                       LibaomAv1EncoderSupportedScalabilityModes()));
-  }
-  if (probe.vp9_profile0) {
-    for (const SdpVideoFormat& vp9_fmt : SupportedVP9DecoderCodecs()) {
-      auto it = vp9_fmt.parameters.find("profile-id");
-      if (it == vp9_fmt.parameters.end() || it->second == "0") {
-        supported_formats_.push_back(vp9_fmt);
-      }
-    }
-  }
-}
+    : allow_h264_sw_fallback_(allow_h264_sw_fallback) {}
 
 VAAPIVideoDecoderFactory::~VAAPIVideoDecoderFactory() = default;
+
+void VAAPIVideoDecoderFactory::EnsureInitialized() const {
+  std::call_once(init_once_, [this] {
+    if (IsVaapiDecodeDisabledByEnv()) {
+      return;
+    }
+    const VaapiDecodeProbeResult& probe = CachedProbe();
+    if (!probe.supported) {
+      return;
+    }
+
+    drm_device_path_ = probe.drm_device_path;
+
+    if (probe.h264_constrained_baseline) {
+      supported_formats_.push_back(CreateH264Format(
+          H264Profile::kProfileBaseline, H264Level::kLevel3_1, "1"));
+      supported_formats_.push_back(CreateH264Format(
+          H264Profile::kProfileBaseline, H264Level::kLevel3_1, "0"));
+      supported_formats_.push_back(CreateH264Format(
+          H264Profile::kProfileConstrainedBaseline, H264Level::kLevel3_1, "1"));
+      supported_formats_.push_back(CreateH264Format(
+          H264Profile::kProfileConstrainedBaseline, H264Level::kLevel3_1, "0"));
+    }
+    if (probe.h264_main) {
+      supported_formats_.push_back(CreateH264Format(
+          H264Profile::kProfileMain, H264Level::kLevel3_1, "1"));
+      supported_formats_.push_back(CreateH264Format(
+          H264Profile::kProfileMain, H264Level::kLevel3_1, "0"));
+    }
+    if (probe.av1_profile0) {
+      supported_formats_.push_back(
+          SdpVideoFormat(SdpVideoFormat::AV1Profile0(),
+                         LibaomAv1EncoderSupportedScalabilityModes()));
+    }
+    if (probe.vp9_profile0) {
+      for (const SdpVideoFormat& vp9_fmt : SupportedVP9DecoderCodecs()) {
+        auto it = vp9_fmt.parameters.find("profile-id");
+        if (it == vp9_fmt.parameters.end() || it->second == "0") {
+          supported_formats_.push_back(vp9_fmt);
+        }
+      }
+    }
+  });
+}
 
 bool VAAPIVideoDecoderFactory::IsSupported() {
   if (IsVaapiDecodeDisabledByEnv()) {
@@ -253,6 +269,7 @@ bool VAAPIVideoDecoderFactory::IsSupported() {
 
 std::vector<SdpVideoFormat> VAAPIVideoDecoderFactory::GetSupportedFormats()
     const {
+  EnsureInitialized();
   return supported_formats_;
 }
 
@@ -269,6 +286,7 @@ bool VAAPIVideoDecoderFactory::MatchesSupportedFormat(
 VideoDecoderFactory::CodecSupport VAAPIVideoDecoderFactory::QueryCodecSupport(
     const SdpVideoFormat& format,
     bool reference_scaling) const {
+  EnsureInitialized();
   if (drm_device_path_.empty() || !MatchesSupportedFormat(format)) {
     return {/*is_supported=*/false, /*is_power_efficient=*/false};
   }
@@ -285,6 +303,7 @@ VideoDecoderFactory::CodecSupport VAAPIVideoDecoderFactory::QueryCodecSupport(
 std::unique_ptr<VideoDecoder> VAAPIVideoDecoderFactory::Create(
     const Environment& /*env*/,
     const SdpVideoFormat& format) {
+  EnsureInitialized();
   if (drm_device_path_.empty() || !MatchesSupportedFormat(format)) {
     return nullptr;
   }
