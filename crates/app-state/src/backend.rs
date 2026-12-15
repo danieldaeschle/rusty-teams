@@ -744,7 +744,12 @@ async fn realtime_loop(
             retry: Some(live_retry.clone()),
             ..RealtimeConfig::default()
         };
-        match Realtime::start_with(&session, config).await {
+        let (start, woke) =
+            crate::live_backoff::noticing_resume(Realtime::start_with(&session, config)).await;
+        if woke {
+            failed_starts = 0;
+        }
+        match start {
             Ok(mut realtime) => {
                 let started = tokio::time::Instant::now();
                 let mut proven = false;
@@ -857,7 +862,8 @@ async fn realtime_loop(
             Err(error) => {
                 live.store(false, Ordering::SeqCst);
                 gap.lost();
-                failed_starts = failed_starts.saturating_add(1);
+                let refused = session.tenant().is_none() && live_start_refused(&error);
+                failed_starts = failures_after_error(failed_starts, awaits_sign_in(&error));
                 crate::diagnostics::record(format!(
                     "live: start failed (try {failed_starts}, next in {} s): {error}",
                     realtime_retry(failed_starts).as_secs()
@@ -865,7 +871,6 @@ async fn realtime_loop(
                 // Microsoft refused the session's renewal: retrying every few seconds cannot heal
                 // it, a sign-in can, so the app asks for one (#297). A guest org's refusal has its
                 // own path in the sync loop. Any other failure clears the mark.
-                let refused = session.tenant().is_none() && live_start_refused(&error);
                 live_refused.store(refused, Ordering::SeqCst);
                 if refused {
                     let _ = events.send(BackendEvent::Connection(ConnectionState::LoginRequired));
@@ -956,6 +961,25 @@ fn proves_live(event: &RealtimeEvent) -> bool {
 
 fn start_worked(proven: bool, up_for: Duration) -> bool {
     proven || up_for >= REALTIME_PROVEN_AFTER
+}
+
+/// The session was refused, or its tab shows the sign-in page after that.
+fn awaits_sign_in(error: &chatsvc::Error) -> bool {
+    live_start_refused(error)
+        || matches!(
+            error,
+            chatsvc::Error::Session(session::Error::LoginRequired(_))
+        )
+}
+
+/// Nothing signals a finished sign-in here on Windows, so a start that awaits one keeps the base
+/// wait and live updates come back soon after it.
+fn failures_after_error(failed_starts: u32, awaits_sign_in: bool) -> u32 {
+    if awaits_sign_in {
+        1
+    } else {
+        failed_starts.saturating_add(1)
+    }
 }
 
 /// The wait before the next start; after a start that worked and then ended, the base wait.
@@ -1247,6 +1271,24 @@ mod tests {
             }
         }
         assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY * 4);
+    }
+
+    #[test]
+    fn a_start_that_awaits_a_sign_in_keeps_the_base_wait() {
+        let failed = |error| awaits_sign_in(&chatsvc::Error::Session(error));
+        assert!(failed(session::Error::LoginRequired("x".into())));
+        assert!(failed(session::Error::NoFreshToken {
+            scope: "s".into(),
+            detail: "invalid_grant".into(),
+        }));
+        assert!(!failed(session::Error::NoAppTab));
+        let mut failed_starts = 0;
+        for _ in 0..4 {
+            failed_starts = failures_after_error(failed_starts, true);
+        }
+        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY);
+        failed_starts = failures_after_error(failed_starts, false);
+        assert_eq!(realtime_retry(failed_starts), REALTIME_RETRY * 2);
     }
 
     #[test]

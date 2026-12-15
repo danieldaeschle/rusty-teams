@@ -55,7 +55,12 @@ pub(crate) async fn watch(
     // must not leave the sign on.
     let mut told_sign_in = false;
     loop {
-        match Realtime::start_with(&session, RealtimeConfig::default()).await {
+        let (start, woke) = crate::live_backoff::noticing_resume(Realtime::start_with(
+            &session,
+            RealtimeConfig::default(),
+        ))
+        .await;
+        match start {
             Ok(mut realtime) => {
                 if std::mem::take(&mut told_sign_in)
                     && events
@@ -112,6 +117,9 @@ pub(crate) async fn watch(
                 }
             }
             Err(error) => {
+                if woke {
+                    failures = Failures::default();
+                }
                 let refused = crate::backend::live_start_refused(&error);
                 if refused
                     && !std::mem::replace(&mut told_sign_in, true)
@@ -164,8 +172,8 @@ impl Failures {
         }
     }
 
-    /// After a resume from system sleep: the next failure waits the base wait again, and the
-    /// try count for the log starts over from one.
+    /// After a resume from system sleep the wait starts over. One failure stays counted, so a start
+    /// that works now is still logged as a recovery; another failure waits twice the base.
     fn resumed(&mut self) {
         self.other = self.other.min(1);
         self.refused = self.refused.min(1);
