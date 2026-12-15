@@ -1010,7 +1010,7 @@ impl session::Transport for LinuxTransport {
     fn hold(&self, app: session::App, held: bool) {
         self.park.hold(held);
         if !held && app == session::App::Personal {
-            // The end of a call still runs in the page.
+            // What ends a call would still run in the page.
             self.park.touch();
         }
         self.inner.hold(app, held)

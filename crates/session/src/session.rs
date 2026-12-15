@@ -838,6 +838,58 @@ mod tests {
         );
     }
 
+    /// A page that the host can claim for a navigation, and that opens when the test says so.
+    #[derive(Default)]
+    struct LeasedPage {
+        page: Arc<tokio::sync::RwLock<()>>,
+        opening: tokio::sync::Notify,
+        may_open: tokio::sync::Notify,
+    }
+
+    impl Transport for LeasedPage {
+        fn check(&self) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(&self, _app: App, _with_events: bool) -> BoxFuture<'_, Result<Option<OpenedTab>>> {
+            Box::pin(async {
+                self.opening.notify_one();
+                self.may_open.notified().await;
+                Ok(None)
+            })
+        }
+
+        fn wake(&self, _app: App) -> BoxFuture<'_, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(&self) -> BoxFuture<'_, Result<Diagnosis>> {
+            Box::pin(async { Ok(Diagnosis::default()) })
+        }
+
+        fn lease_page(&self, _app: App) -> BoxFuture<'_, Option<crate::PageLease>> {
+            Box::pin(async { Some(self.page.clone().read_owned().await) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_script_waits_for_a_navigation_and_keeps_the_next_one_away_until_it_ends() {
+        let host = Arc::new(LeasedPage::default());
+        let session = Session::with_transport(host.clone(), SessionConfig::default())
+            .await
+            .unwrap();
+        let navigation = host.page.clone().try_write_owned().unwrap();
+        let script = tokio::spawn(async move { session.evaluate_in(App::Teams, "1").await });
+        let early = tokio::time::timeout(Duration::from_millis(20), host.opening.notified()).await;
+        assert!(early.is_err(), "the script ran during the navigation");
+        drop(navigation);
+        host.opening.notified().await;
+        assert!(host.page.try_write().is_err(), "the page is in use");
+        host.may_open.notify_one();
+        script.await.unwrap().unwrap();
+        assert!(host.page.try_write().is_ok());
+    }
+
     #[tokio::test]
     async fn a_tenant_session_asks_the_page_for_that_tenant_only() {
         let home =

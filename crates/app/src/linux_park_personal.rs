@@ -143,8 +143,9 @@ fn step(parked: bool, tokens: &Tokens, with_people: bool, quiet: bool, in_call: 
 /// What the loop remembers between two polls.
 #[derive(Debug, Default)]
 struct Watch {
-    /// The full page had a token for names and pictures, so the light one needs it too.
-    with_people: bool,
+    /// Whether the full page had a token for names and pictures, so the light one needs it too.
+    /// `None` until a full page was seen: the app can start on a tab that is already light.
+    with_people: Option<bool>,
     /// The light page was checked since it loaded.
     checked: bool,
     unreadable: Unreadable,
@@ -156,6 +157,17 @@ struct Watch {
 struct Unreadable {
     polls: u32,
     reloads: u32,
+}
+
+impl Watch {
+    fn needs_people(&mut self, parked: bool, tokens: &Tokens) -> bool {
+        if tokens.people.is_some() {
+            self.with_people = Some(true);
+        } else if !parked {
+            self.with_people.get_or_insert(false);
+        }
+        self.with_people.unwrap_or(true)
+    }
 }
 
 impl Unreadable {
@@ -173,9 +185,7 @@ impl Unreadable {
 }
 
 pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
-    if std::env::var_os(FULL_PAGE_VARIABLE).is_some() {
-        return;
-    }
+    let keep_full = std::env::var_os(FULL_PAGE_VARIABLE).is_some();
     let page = Page {
         transport: session::CdpTransport::new(endpoint),
         browser,
@@ -185,7 +195,11 @@ pub fn spawn(clock: Arc<ParkClock>, browser: browser::Browser, endpoint: &str) {
         let mut watch = Watch::default();
         loop {
             tokio::time::sleep(POLL).await;
-            page.poll(&mut watch).await;
+            if !keep_full {
+                page.poll(&mut watch).await;
+            } else if page.leave_light().await {
+                return;
+            }
         }
     });
 }
@@ -201,8 +215,28 @@ struct Page {
 }
 
 impl Page {
+    /// A sign-in window is open, or the browser starts or stops.
+    fn browser_in_use(&self) -> bool {
+        self.browser.is_busy() || self.browser.is_visible_managed()
+    }
+
+    /// For a tab that an earlier run of the app left light. True once the tab is on the full page.
+    async fn leave_light(&self) -> bool {
+        if self.browser_in_use() {
+            return false;
+        }
+        match self.is_parked().await {
+            Some(true) if self.online().await => {
+                self.full_page("the light page is turned off").await;
+                false
+            }
+            Some(parked) => !parked,
+            None => false,
+        }
+    }
+
     async fn poll(&self, watch: &mut Watch) {
-        if self.browser.is_busy() || self.browser.is_visible_managed() {
+        if self.browser_in_use() {
             return;
         }
         let Some(parked) = self.is_parked().await else {
@@ -215,18 +249,17 @@ impl Page {
             return;
         };
         watch.unreadable = Unreadable::default();
-        watch.with_people |= tokens.people.is_some();
+        let with_people = watch.needs_people(parked, &tokens);
         let quiet = self.clock.due(Instant::now()) && !self.clock.given_up();
         let in_call = self.clock.held();
-        match step(parked, &tokens, watch.with_people, quiet, in_call) {
+        match step(parked, &tokens, with_people, quiet, in_call) {
             Step::Stay if parked && !watch.checked && !in_call => {
                 watch.checked = self.check().await;
             }
             Step::Stay => {}
             // Without a network the working page would be lost for an error page.
             Step::Renew => {
-                // With the sign-in gone there is nothing left to lose.
-                if tokens.sign_in.is_none() || self.online().await {
+                if self.online().await {
                     self.full_page("the sign-in ends soon").await;
                 }
             }
@@ -276,8 +309,9 @@ impl Page {
         let deadline = Instant::now() + CLAIM_WAIT;
         loop {
             if let Some(claim) = self.clock.try_claim_page() {
-                // A call that came in meanwhile keeps its page.
-                return (!self.clock.held()).then_some(claim);
+                // A call or a sign-in window that came in meanwhile keeps its page.
+                let free = !self.clock.held() && !self.browser_in_use();
+                return free.then_some(claim);
             }
             if self.clock.held() || Instant::now() >= deadline {
                 return None;
@@ -327,7 +361,7 @@ impl Page {
         let mut sockets = Sockets::default();
         while Instant::now() < deadline {
             tokio::time::sleep(CHECK_STEP).await;
-            if self.clock.held() {
+            if self.clock.held() || self.browser_in_use() {
                 return false;
             }
             if let Some(read) = self.read(SOCKETS_EXPRESSION).await {
@@ -436,6 +470,18 @@ mod tests {
             step(true, &tokens(8 * HOUR, 0), false, true, false),
             Step::Stay
         );
+    }
+
+    #[test]
+    fn a_tab_found_light_gets_its_token_for_people_back() {
+        let without = tokens(8 * HOUR, 0);
+        let mut watch = Watch::default();
+        assert!(watch.needs_people(true, &without));
+        // The full page has none either, so this account does without it.
+        assert!(!watch.needs_people(false, &without));
+        assert!(!watch.needs_people(true, &without));
+        assert!(watch.needs_people(false, &tokens(8 * HOUR, 8 * HOUR)));
+        assert!(watch.needs_people(true, &without));
     }
 
     #[test]
