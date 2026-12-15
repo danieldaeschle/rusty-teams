@@ -1828,7 +1828,9 @@ impl AppState {
     }
 
     pub fn open_quick_view(&mut self, view: QuickView, cx: &mut Context<Self>) {
-        self.cancel_prejoin(cx);
+        if let Some(pending) = &self.prejoin {
+            self.cancel_prejoin(pending.id, cx);
+        }
         self.new_chat = false;
         self.quick_view = Some(view);
         if view == QuickView::Saved {
@@ -1862,7 +1864,9 @@ impl AppState {
     }
 
     pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        self.cancel_prejoin(cx);
+        if let Some(pending) = &self.prejoin {
+            self.cancel_prejoin(pending.id, cx);
+        }
         self.call_end = None;
         let was_drafting = std::mem::take(&mut self.new_chat);
         let left_page = self.close_pages();

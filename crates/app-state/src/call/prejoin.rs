@@ -193,11 +193,12 @@ impl AppState {
 
     pub fn confirm_prejoin(
         &mut self,
+        pending_id: u64,
         mut options: JoinOptions,
         mut mic: PrejoinMic,
         cx: &mut Context<Self>,
     ) {
-        let Some(pending) = self.prejoin.take() else {
+        let Some(pending) = self.prejoin.take_if(|pending| pending.id == pending_id) else {
             return;
         };
         // The roster can arrive between the last preview frame and Join now.
@@ -212,10 +213,16 @@ impl AppState {
         self.start_meeting(pending.join, Some(&options), cx);
     }
 
-    pub fn cancel_prejoin(&mut self, cx: &mut Context<Self>) {
-        if self.prejoin.take().is_some() {
-            cx.notify();
+    pub fn cancel_prejoin(&mut self, pending_id: u64, cx: &mut Context<Self>) -> bool {
+        if self
+            .prejoin
+            .take_if(|pending| pending.id == pending_id)
+            .is_none()
+        {
+            return false;
         }
+        cx.notify();
+        true
     }
 
     pub(super) fn start_meeting(
@@ -265,7 +272,20 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::AppContext as _;
+
     use super::*;
+    use crate::app_state::Mode;
+
+    fn demo_app(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Entity<AppState> {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        cx.update(|cx| cx.new(|_| AppState::new(store, mode)))
+    }
 
     #[test]
     fn a_third_attendee_mutes_the_preview_but_only_the_user_can_unmute() {
@@ -283,25 +303,45 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_stale_preview_cannot_join_or_cancel_its_replacement(cx: &mut gpui_kit::TestAppContext) {
+        let app = demo_app(cx);
+        app.update(cx, |state, cx| {
+            state.start_meet_now(cx);
+            let first = state.prejoin.as_ref().unwrap();
+            let stale_id = first.id;
+            let mut replacement = first.join.clone();
+            replacement.target.thread_id = "demo-replacement".into();
+            state.stage_meeting_join(replacement, cx);
+            let current_id = state.prejoin.as_ref().unwrap().id;
+            assert_ne!(stale_id, current_id);
+
+            let options = JoinOptions {
+                camera_on: true,
+                ..JoinOptions::default()
+            };
+            state.confirm_prejoin(stale_id, options, PrejoinMic::Manual(true), cx);
+            assert!(state.call.is_none());
+            assert_eq!(state.join_options, JoinOptions::default());
+            assert_eq!(state.store.meta(OPTIONS_META_KEY).unwrap(), None);
+            assert!(!state.cancel_prejoin(stale_id, cx));
+            assert_eq!(state.prejoin.as_ref().unwrap().id, current_id);
+            assert!(state.cancel_prejoin(current_id, cx));
+            assert!(state.prejoin.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
     fn join_checks_the_latest_count_without_saving_an_automatic_mute(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use crate::app_state::Mode;
-        use gpui_kit::AppContext as _;
-
-        cx.update(gpui_kit::init);
-        let store = Arc::new(store::Store::open_in_memory().unwrap());
-        let mode = Mode {
-            demo: true,
-            ..Mode::default()
-        };
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        let app = demo_app(cx);
         let (handle, mut control) = calling::call_channel();
         app.update(cx, |state, cx| {
             state.next_demo_call = Some(handle);
             state.start_meet_now(cx);
-            assert!(state.prejoin.as_ref().unwrap().attendance().count >= 3);
-            state.confirm_prejoin(JoinOptions::default(), PrejoinMic::Saved, cx);
+            let pending = state.prejoin.as_ref().unwrap();
+            assert!(pending.attendance().count >= 3);
+            state.confirm_prejoin(pending.id, JoinOptions::default(), PrejoinMic::Saved, cx);
             assert!(state.call.as_ref().unwrap().model.muted);
             assert!(state.join_options.mic_on);
             assert!(load_join_options(&state.store).mic_on);

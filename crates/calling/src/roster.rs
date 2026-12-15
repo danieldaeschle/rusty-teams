@@ -159,9 +159,6 @@ impl Roster {
         let Some(participants) = body["participants"].as_object() else {
             return self.lobby_count != old_lobby_count;
         };
-        // MultiPartyEndpoint is a full membership list, not a delta. Presence
-        // in the list can be the only indication that a participant is active.
-        let full = body["type"] == "MultiPartyEndpoint";
         for (mri, participant) in participants {
             let state = participant["state"].as_str().or_else(|| {
                 let endpoints = participant["endpoints"].as_object()?;
@@ -248,6 +245,14 @@ impl Roster {
 
     /// A conversation answer lists everyone present; deltas only ever name who changed.
     pub fn apply_snapshot(&mut self, snapshot: &Value) -> bool {
+        self.apply_full(snapshot)
+    }
+
+    pub(crate) fn apply_preview_snapshot(&mut self, snapshot: &Value) {
+        self.apply_full(snapshot);
+    }
+
+    fn apply_full(&mut self, snapshot: &Value) -> bool {
         if self.stale_snapshot(snapshot) {
             return false;
         }
@@ -839,6 +844,20 @@ mod tests {
             json!({"ana":participant("Ana", 8, ACTIVE, false, 201)}),
         ));
         assert!(!roster.entries()[0].muted);
+    }
+
+    #[test]
+    fn live_rosters_do_not_infer_membership_from_preview_endpoints() {
+        let body = json!({"type":"MultiPartyEndpoint", "sequenceNumber":5, "participants":{
+            "subscriber":{"endpoints":{"ep":{}}},
+            "preheated":{"endpoints":{"ep":{"call":{}, "endpointState":{"endpointProperties":{"preheatProperties":1}}}}},
+            "waiting":{"state":"active", "endpoints":{"ep":{"lobby":{}}}}
+        }});
+        let mut roster = Roster::default();
+        roster.apply_snapshot(&body);
+        roster.apply(&body);
+        assert_eq!(roster.entries().len(), 1);
+        assert_eq!(roster.lobby_mris(), ["waiting"]);
     }
 
     #[test]

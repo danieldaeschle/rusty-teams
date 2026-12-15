@@ -28,30 +28,44 @@ pub struct Attendee {
 struct PreviewRoster {
     roster: Roster,
     complete: bool,
-    sequence: Option<u64>,
+    snapshot_sequence: Option<u64>,
+    count_sequence: Option<u64>,
+    last_count: usize,
 }
 
 impl PreviewRoster {
     fn update(&mut self, body: &Value, snapshot: bool, own_mri: &str) -> Option<Attendance> {
         let sequence = body["sequenceNumber"].as_u64();
-        if let (Some(next), Some(last)) = (sequence, self.sequence)
-            && next <= last
+        let snapshot = snapshot || body["type"] == "MultiPartyEndpoint";
+        let stale_count = sequence
+            .zip(self.count_sequence)
+            .is_some_and(|(next, last)| next <= last);
+        // A snapshot covers everyone. A newer delta, however, may concern
+        // someone else: let Roster check member versions and departures.
+        if (snapshot && stale_count)
+            || sequence
+                .zip(self.snapshot_sequence)
+                .is_some_and(|(next, floor)| next <= floor)
         {
             return None;
         }
-        self.sequence = sequence.or(self.sequence);
         let has_list = body["participants"].is_object();
-        if snapshot || body["type"] == "MultiPartyEndpoint" {
-            self.roster = Roster::default();
-            self.roster.apply_snapshot(body);
+        if snapshot {
+            // A sequenced snapshot can retain newer members from queued deltas.
+            if sequence.is_none() || !has_list {
+                self.roster = Roster::default();
+            }
+            self.roster.apply_preview_snapshot(body);
+            self.snapshot_sequence = sequence.or(self.snapshot_sequence);
             self.complete = has_list;
-        } else {
-            self.roster.apply(body);
+        } else if !self.roster.apply(body) && stale_count {
+            return None;
         }
 
         let counts = &body["participantCounts"];
         let total = counts["totalParticipants"]
             .as_u64()
+            .filter(|_| !stale_count)
             .and_then(|n| usize::try_from(n).ok());
         // One delta only describes the people who changed. Never present its
         // length as the meeting size if we missed the initial roster.
@@ -92,11 +106,16 @@ impl PreviewRoster {
             } else {
                 in_meeting
             };
-            if attendance.people.len() > attendance.count {
-                attendance.people.clear();
-            }
-        } else if !self.complete {
-            return has_list.then(Attendance::default);
+        }
+        if self.complete || total.is_some() {
+            self.last_count = attendance.count;
+            self.count_sequence = self.count_sequence.max(sequence);
+        } else {
+            // A partial list can supply names, but cannot supersede a headcount.
+            attendance.count = self.last_count;
+        }
+        if attendance.people.len() > attendance.count {
+            attendance.people.clear();
         }
         Some(attendance)
     }
@@ -296,6 +315,52 @@ mod tests {
         assert_eq!(attendance.count, 2);
         assert_eq!(attendance.people[0].name, "Bo");
         assert!(roster.update(&snapshot, true, ME).is_none());
+    }
+
+    #[test]
+    fn reordered_deltas_update_other_members_without_reviving_departures() {
+        let mut roster = PreviewRoster::default();
+        let list = json!({"sequenceNumber":5, "participants":{
+            "8:orgid:a":{"version":2, "state":"active", "details":{"displayName":"Ana"}}
+        }});
+        roster.update(&list, true, ME).unwrap();
+        let leave = json!({"sequenceNumber":8, "participants":{"8:orgid:a":null}});
+        assert_eq!(roster.update(&leave, false, ME).unwrap().count, 0);
+        let delayed = json!({"sequenceNumber":7, "participantCounts":{"totalParticipants":2}, "participants":{
+            "8:orgid:a":{"state":"active"},
+            "8:orgid:b":{"state":"active", "details":{"displayName":"Bo"}}
+        }});
+        let attendance = roster.update(&delayed, false, ME).unwrap();
+        assert_eq!(attendance.count, 1);
+        assert_eq!(attendance.people[0].name, "Bo");
+        let older = json!({"sequenceNumber":6, "participants":{"8:orgid:b":null}});
+        assert!(roster.update(&older, false, ME).is_none());
+        let before_snapshot =
+            json!({"sequenceNumber":4, "participants":{"8:orgid:c":{"state":"active"}}});
+        assert!(roster.update(&before_snapshot, false, ME).is_none());
+    }
+
+    #[test]
+    fn partial_deltas_keep_the_last_count_until_new_totals_or_a_full_list() {
+        let mut roster = PreviewRoster::default();
+        let snapshot = json!({"sequenceNumber":1, "participantCounts":{"totalParticipants":5, "lobbyParticipants":2}});
+        assert_eq!(roster.update(&snapshot, true, ME).unwrap().count, 3);
+        let delta = json!({"sequenceNumber":3, "participants":{
+            "8:orgid:a":{"state":"active", "details":{"displayName":"Ana"}}
+        }});
+        let attendance = roster.update(&delta, false, ME).unwrap();
+        assert_eq!(attendance.count, 3);
+        assert_eq!(attendance.people[0].name, "Ana");
+        let count = json!({"sequenceNumber":2, "participantCounts":{"totalParticipants":4}});
+        assert_eq!(roster.update(&count, false, ME).unwrap().count, 4);
+        let newer = json!({"sequenceNumber":5, "participantCounts":{"totalParticipants":6}});
+        assert_eq!(roster.update(&newer, false, ME).unwrap().count, 6);
+        let late = json!({"sequenceNumber":4, "participantCounts":{"totalParticipants":1}, "participants":{"8:orgid:a":null}});
+        let attendance = roster.update(&late, false, ME).unwrap();
+        assert_eq!(attendance.count, 6);
+        assert!(attendance.people.is_empty());
+        let empty = json!({"type":"MultiPartyEndpoint", "sequenceNumber":6, "participants":{}});
+        assert_eq!(roster.update(&empty, false, ME).unwrap().count, 0);
     }
 
     #[test]

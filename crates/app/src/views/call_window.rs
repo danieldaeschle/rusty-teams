@@ -75,9 +75,12 @@ impl CallWindowView {
             }
         });
         let closing_app = app.clone();
+        let closing_view = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            leave_or_dismiss(&closing_app, cx);
-            true
+            let Ok(pending_id) = closing_view.read_with(cx, Self::pending_id) else {
+                return true;
+            };
+            leave_or_dismiss(&closing_app, pending_id, cx)
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -114,10 +117,13 @@ impl CallWindowView {
         }
     }
 
+    fn pending_id(&self, cx: &App) -> Option<u64> {
+        self.prejoin.as_ref().map(|view| view.read(cx).pending_id())
+    }
+
     fn sync_prejoin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.app.read(cx).prejoin.clone();
-        let open = self.prejoin.as_ref().map(|view| view.read(cx).pending_id());
-        match (wanted, open) {
+        match (wanted, self.pending_id(cx)) {
             (Some(pending), Some(id)) if pending.id == id => {}
             (Some(pending), _) => {
                 let app = self.app.clone();
@@ -181,13 +187,15 @@ impl CallWindowView {
     fn title_bar(&self, title: String, cx: &App) -> impl IntoElement {
         let app_icon = crate::active_appearance::current(cx).app_icon;
         let app = self.app.clone();
+        let pending_id = self.pending_id(cx);
         TitleBar::new()
             .h(px(TITLE_BAR_HEIGHT))
             .border_b_0()
             .bg(theme::background())
             .on_close_window(move |_, window, cx| {
-                leave_or_dismiss(&app, cx);
-                window.remove_window();
+                if leave_or_dismiss(&app, pending_id, cx) {
+                    window.remove_window();
+                }
             })
             .child(
                 h_flex()
@@ -223,16 +231,21 @@ fn call_action<A: Action>(
     move |_, _, cx| app.update(cx, |state, cx| action(state, cx))
 }
 
-fn leave_or_dismiss(app: &Entity<AppState>, cx: &mut App) {
+fn leave_or_dismiss(app: &Entity<AppState>, pending_id: Option<u64>, cx: &mut App) -> bool {
     app.update(cx, |state, cx| {
+        if let Some(id) = pending_id {
+            return state.cancel_prejoin(id, cx);
+        }
+        if state.prejoin.is_some() {
+            return false;
+        }
         if state.call.is_some() {
             state.leave_call(cx);
-        } else if state.prejoin.is_some() {
-            state.cancel_prejoin(cx);
         } else {
             state.dismiss_call_end(cx);
         }
-    });
+        true
+    })
 }
 
 impl Focusable for CallWindowView {
