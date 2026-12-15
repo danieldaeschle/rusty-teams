@@ -17,7 +17,7 @@ pub use desktop_payload::{
 pub use app_base::notify::{badge, platform, sound_cache, sounds};
 pub use chatsvc::sound_settings;
 pub use incoming::{IncomingTracker, LateArrivals, preview_of};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub use platform::native_handle;
 pub use rules::{ChatKind, Incoming, Preview, alerts};
 pub use taskbar::taskbar_badge_count;

@@ -8,9 +8,13 @@ use session::trusted_url::{HostRule, trusted_https_url};
 mod native_windows;
 #[cfg(windows)]
 use native_windows as native;
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod native_macos;
+#[cfg(target_os = "macos")]
+use native_macos as native;
+#[cfg(not(any(windows, target_os = "macos")))]
 mod native_stub;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use native_stub as native;
 
 use native::Native;

@@ -227,6 +227,7 @@ fn transport(
                 app_base::account_context::TeamsContext::Personal => &session::App::PERSONAL,
             },
         });
+        task_dialog::install_host(transport.clone());
         return transport;
     }
     #[cfg(not(windows))]

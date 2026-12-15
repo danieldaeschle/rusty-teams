@@ -2,8 +2,10 @@
 mod cdp_failure;
 #[cfg(any(windows, target_os = "macos"))]
 mod dialog;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod embed;
+#[cfg(target_os = "macos")]
+mod embed_macos;
 #[cfg(windows)]
 mod fanout;
 mod geometry;
@@ -24,8 +26,10 @@ mod transport;
 
 #[cfg(any(windows, target_os = "macos"))]
 pub use dialog::{DialogEvent, DialogHandle, DialogMode, DialogSpec, NEW_WINDOW_KIND};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub use embed::{EmbedEvent, EmbedSpec};
+#[cfg(target_os = "macos")]
+pub use embed_macos::{EmbedHost, MainEmbed};
 pub use geometry::{EmbedBounds, local_cutouts};
 #[cfg(windows)]
 pub use host::{HostConfig, start};

@@ -16,10 +16,13 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSScreen, NSView, NSWindow, NSWindowStyleMask,
+    NSWindowWillCloseNotification,
+};
 use objc2_foundation::{
-    NSArray, NSDate, NSHTTPCookie, NSMutableDictionary, NSNumber, NSObjectProtocol, NSPoint,
-    NSRect, NSRunLoop, NSSize, NSString, NSURL, NSURLRequest,
+    NSArray, NSDate, NSHTTPCookie, NSMutableDictionary, NSNotification, NSNotificationCenter,
+    NSNumber, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSSize, NSString, NSURL, NSURLRequest,
 };
 use objc2_web_kit::{
     WKNavigation, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
@@ -30,12 +33,13 @@ use serde_json::{Map, Value, json};
 use session::{App, Error, TabCommand, TabEvent, is_login_url};
 use tokio::sync::{mpsc::UnboundedSender, watch};
 
-use crate::dialog::DialogEvent;
+use crate::dialog::{DialogCommand, DialogEvent, DialogMode, DialogSpec};
+use crate::embed_macos::background_color;
 use crate::transport::{HostState, UiRequest, WebViewTransport};
 
 /// Script message handler that carries evaluateJavaScript answers back.
 const EVAL_HANDLER: &str = "rustyEval";
-const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+pub(crate) const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 const PARK_AFTER: Duration = Duration::from_secs(60);
 const LOGIN_PROMPT_INTERVAL: Duration = Duration::from_secs(600);
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -81,6 +85,13 @@ enum MainEvent {
     Failed {
         id: u64,
         error: String,
+    },
+    DialogMessage {
+        id: u64,
+        payload: String,
+    },
+    DialogClosed {
+        id: u64,
     },
 }
 
@@ -603,6 +614,7 @@ struct Host {
     next_id: u64,
     subscribers: HashMap<App, Vec<UnboundedSender<TabEvent>>>,
     held: HashSet<App>,
+    dialog_sinks: HashMap<u64, UnboundedSender<DialogEvent>>,
     last_activity: HashMap<App, Instant>,
     finished: HashSet<App>,
     created: bool,
@@ -796,6 +808,18 @@ impl Host {
             MainEvent::Failed { id, error } => {
                 self.resolve(id, Err(Error::Cdp(error)));
             }
+            MainEvent::DialogMessage { id, payload } => {
+                if let Some(sink) = self.dialog_sinks.get(&id)
+                    && sink.send(DialogEvent::Message(payload)).is_err()
+                {
+                    self.dialog_sinks.remove(&id);
+                }
+            }
+            MainEvent::DialogClosed { id } => {
+                if let Some(sink) = self.dialog_sinks.remove(&id) {
+                    let _ = sink.send(DialogEvent::Closed);
+                }
+            }
         }
     }
 
@@ -828,11 +852,15 @@ impl Host {
                     on_main(move || create_pages(apps, title, events));
                 }
             }
-            UiRequest::OpenDialog { events, .. } => {
-                // Task dialogs land with the visible embeds (ADR 0039 P4).
-                let _ = events.send(DialogEvent::Closed);
+            UiRequest::OpenDialog { id, spec, events } => {
+                self.dialog_sinks.insert(id, events);
+                let sender = self.events.clone();
+                on_main(move || open_dialog(id, spec, sender));
             }
-            UiRequest::Dialog { .. } => {}
+            UiRequest::Dialog { id, command } => {
+                let sender = self.events.clone();
+                on_main(move || dialog_command(id, command, sender));
+            }
         }
     }
 
@@ -875,6 +903,290 @@ impl Host {
     }
 }
 
+/// Script message handler name the dialog page shim posts through.
+const DIALOG_HANDLER: &str = "rustyDialog";
+const CALL_SHADOW_SCRIPT: &str = include_str!("call_shadow.js");
+const DIALOG_MEDIA_ORIGINS: [&str; 3] = [
+    "https://teams.microsoft.com/",
+    "https://teams.cloud.microsoft/",
+    "https://teams.live.com/",
+];
+/// The chrome.webview bridge the hosted task page expects, forwarded to
+/// the script message handler above (the WebView2 host provides it
+/// natively). Host-to-page messages are dispatched back into the page by
+/// evaluating `__rustyDialogDispatch` with the JSON directive.
+const DIALOG_SHIM_SCRIPT: &str = "window.__rustyDialogListeners=window.__rustyDialogListeners||[];\
+window.__rustyDialogDispatch=function(data){window.__rustyDialogListeners.slice().forEach(function(cb){try{cb({data:data});}catch(e){}});};\
+if(!window.chrome)window.chrome={};\
+if(!window.chrome.webview){window.chrome.webview={postMessage:function(m){window.webkit.messageHandlers.rustyDialog.postMessage(String(m));},addEventListener:function(t,cb){if(t==='message'&&cb)window.__rustyDialogListeners.push(cb);},removeEventListener:function(t,cb){var i=window.__rustyDialogListeners.indexOf(cb);if(i>=0)window.__rustyDialogListeners.splice(i,1);}};}\
+";
+
+struct DialogDelegateIvars {
+    id: u64,
+    mode: DialogMode,
+    events: mpsc::Sender<MainEvent>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = DialogDelegateIvars]
+    struct DialogDelegate;
+
+    unsafe impl NSObjectProtocol for DialogDelegate {}
+
+    unsafe impl WKScriptMessageHandler for DialogDelegate {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn user_content_controller_did_receive_script_message(
+            &self,
+            _controller: &WKUserContentController,
+            message: &WKScriptMessage,
+        ) {
+            let ivars = self.ivars();
+            let frame = unsafe { message.frameInfo() };
+            let accepted = match ivars.mode {
+                // The hosted page relays its iframe's messages; only the
+                // top frame may speak, like the WebView2 source filter.
+                DialogMode::Hosted => unsafe { frame.isMainFrame() },
+                DialogMode::Call => {
+                    let request = unsafe { frame.request() };
+                    let url = request
+                        .URL()
+                        .map(|url| {
+                            url.absoluteString()
+                                .map(|text| text.to_string())
+                                .unwrap_or_default()
+                        })
+                        .unwrap_or_default();
+                    DIALOG_MEDIA_ORIGINS
+                        .iter()
+                        .any(|origin| url.starts_with(origin))
+                }
+            };
+            if !accepted {
+                return;
+            }
+            let (body,) = unsafe { (message.body(),) };
+            let text = body
+                .downcast::<NSString>()
+                .map(|text| text.to_string())
+                .unwrap_or_default();
+            let _ = ivars.events.send(MainEvent::DialogMessage {
+                id: ivars.id,
+                payload: text,
+            });
+        }
+    }
+);
+
+impl DialogDelegate {
+    fn new(
+        mtm: MainThreadMarker,
+        id: u64,
+        mode: DialogMode,
+        events: mpsc::Sender<MainEvent>,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(DialogDelegateIvars { id, mode, events });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// One task dialog's main-thread objects. Only main-thread blocks touch
+/// these, like the session pages.
+struct DialogPage {
+    window: Retained<NSWindow>,
+    webview: Retained<WKWebView>,
+    #[allow(dead_code)]
+    delegate: Retained<DialogDelegate>,
+    /// Keeps the will-close observation registered while the dialog lives.
+    #[allow(dead_code)]
+    observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+}
+
+thread_local! {
+    static DIALOGS: RefCell<HashMap<u64, DialogPage>> = RefCell::new(HashMap::new());
+}
+
+fn with_dialog<R>(id: u64, work: impl FnOnce(&mut DialogPage) -> R) -> Option<R> {
+    DIALOGS.with(|dialogs| dialogs.borrow_mut().get_mut(&id).map(work))
+}
+
+fn centered_origin(anchor: NSRect, visible: NSRect, width: f64, height: f64) -> NSPoint {
+    let center_x = anchor.origin.x + anchor.size.width / 2.0;
+    let center_y = anchor.origin.y + anchor.size.height / 2.0;
+    let max_x = (visible.origin.x + visible.size.width - width).max(visible.origin.x);
+    let max_y = (visible.origin.y + visible.size.height - height).max(visible.origin.y);
+    NSPoint::new(
+        (center_x - width / 2.0).clamp(visible.origin.x, max_x),
+        (center_y - height / 2.0).clamp(visible.origin.y, max_y),
+    )
+}
+
+fn open_dialog(id: u64, spec: DialogSpec, events: mpsc::Sender<MainEvent>) {
+    let mtm = MainThreadMarker::new().expect("open_dialog runs on the main thread");
+    unsafe {
+        let config = WKWebViewConfiguration::new(mtm);
+        let delegate = DialogDelegate::new(mtm, id, spec.mode, events.clone());
+        let content = config.userContentController();
+        content.addScriptMessageHandler_name(
+            ProtocolObject::from_ref(&*delegate),
+            &NSString::from_str(DIALOG_HANDLER),
+        );
+        let shim = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+            mtm.alloc::<WKUserScript>(),
+            &NSString::from_str(DIALOG_SHIM_SCRIPT),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            false,
+        );
+        content.addUserScript(&shim);
+        if spec.mode == DialogMode::Call {
+            let shadow = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                mtm.alloc::<WKUserScript>(),
+                &NSString::from_str(CALL_SHADOW_SCRIPT),
+                WKUserScriptInjectionTime::AtDocumentStart,
+                false,
+            );
+            content.addUserScript(&shadow);
+        }
+        let webview = WKWebView::initWithFrame_configuration(
+            mtm.alloc::<WKWebView>(),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
+            &config,
+        );
+        webview.setCustomUserAgent(Some(&NSString::from_str(SAFARI_UA)));
+        webview.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        let background = background_color(spec.background);
+        webview.setUnderPageBackgroundColor(Some(&background));
+
+        let width = spec.width.max(200) as f64;
+        let height = spec.height.max(120) as f64;
+        let visible = NSScreen::mainScreen(mtm)
+            .map(|screen| screen.visibleFrame())
+            .unwrap_or_else(|| NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height)));
+        let anchor = spec
+            .owner
+            .filter(|owner| *owner != 0)
+            .and_then(|owner| {
+                // SAFETY: the owner is the GPUI window's live native view
+                // when set, and open_dialog runs on the main thread.
+                let view = &*(owner as *const NSView);
+                view.window().map(|window| window.frame())
+            })
+            .unwrap_or(visible);
+        let style = match spec.mode {
+            DialogMode::Hosted => NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
+            DialogMode::Call => {
+                NSWindowStyleMask::Titled
+                    | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::Resizable
+            }
+        };
+        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc::<NSWindow>(),
+            NSRect::new(
+                centered_origin(anchor, visible, width, height),
+                NSSize::new(width, height),
+            ),
+            style,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        window.setTitle(&NSString::from_str(&spec.title));
+        window.setReleasedWhenClosed(false);
+        window.setBackgroundColor(Some(&background));
+        if let Some(content_view) = window.contentView() {
+            content_view.addSubview(&webview);
+        }
+
+        let center = NSNotificationCenter::defaultCenter();
+        let close_events = events.clone();
+        let handler = RcBlock::new(move |_notification: std::ptr::NonNull<NSNotification>| {
+            DIALOGS.with(|dialogs| {
+                dialogs.borrow_mut().remove(&id);
+            });
+            let _ = close_events.send(MainEvent::DialogClosed { id });
+        });
+        let observer = center.addObserverForName_object_queue_usingBlock(
+            Some(NSWindowWillCloseNotification),
+            Some(&*window),
+            None,
+            &handler,
+        );
+
+        match spec.mode {
+            DialogMode::Hosted => {
+                let base = NSURL::URLWithString(&NSString::from_str(&spec.page_url));
+                webview
+                    .loadHTMLString_baseURL(&NSString::from_str(&spec.page_html), base.as_deref());
+            }
+            DialogMode::Call => {
+                if let Some(request) = url_request(&spec.page_url) {
+                    webview.loadRequest(&request);
+                }
+            }
+        }
+
+        DIALOGS.with(|dialogs| {
+            dialogs.borrow_mut().insert(
+                id,
+                DialogPage {
+                    window,
+                    webview,
+                    delegate,
+                    observer,
+                },
+            );
+        });
+        let _ = with_dialog(id, |page| page.window.makeKeyAndOrderFront(None));
+    }
+}
+
+fn dialog_command(id: u64, command: DialogCommand, events: mpsc::Sender<MainEvent>) {
+    match command {
+        DialogCommand::Post(json) => {
+            let script =
+                format!("window.__rustyDialogDispatch&&window.__rustyDialogDispatch({json});");
+            // Take the handle out first: AppKit calls must not run while
+            // DIALOGS is borrowed (close fires the will-close observer,
+            // which borrows it too).
+            let webview = with_dialog(id, |page| page.webview.clone());
+            if let Some(webview) = webview {
+                let js = NSString::from_str(&script);
+                unsafe {
+                    webview.evaluateJavaScript_completionHandler(&js, None);
+                }
+            }
+        }
+        DialogCommand::Resize { width, height } => {
+            let window = with_dialog(id, |page| page.window.clone());
+            if let Some(window) = window {
+                let current = window
+                    .contentView()
+                    .map(|view| view.bounds().size)
+                    .unwrap_or(NSSize::new(0.0, 0.0));
+                let size = NSSize::new(
+                    width.map(f64::from).unwrap_or(current.width).max(1.0),
+                    height.map(f64::from).unwrap_or(current.height).max(1.0),
+                );
+                window.setContentSize(size);
+            }
+        }
+        DialogCommand::Close => {
+            // Close outside the borrow: will-close fires synchronously
+            // and its observer removes the page from DIALOGS.
+            let window = with_dialog(id, |page| page.window.clone());
+            match window {
+                Some(window) => window.close(),
+                None => {
+                    let _ = events.send(MainEvent::DialogClosed { id });
+                }
+            }
+        }
+    }
+}
 /// Removes every kind of website data from the default data store and waits
 /// for the removal to finish. Runs on the calling (main) thread and spins
 /// the run loop until WebKit answers, so sign-out can call it before GPUI
@@ -937,6 +1249,7 @@ fn run(
         next_id: 0,
         subscribers: HashMap::new(),
         held: HashSet::new(),
+        dialog_sinks: HashMap::new(),
         last_activity: HashMap::new(),
         finished: HashSet::new(),
         created: false,
@@ -1025,6 +1338,27 @@ mod tests {
     fn cookieless_params_do_not_build() {
         assert!(wk_cookie(&json!({"value": "x"})).is_none());
         assert!(wk_cookie(&json!({"name": "", "domain": "a.b"})).is_none());
+    }
+
+    #[test]
+    fn dialogs_center_on_the_anchor_clamped_to_the_screen() {
+        let visible = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1000.0, 800.0));
+        let owner = NSRect::new(NSPoint::new(200.0, 100.0), NSSize::new(600.0, 400.0));
+        assert_eq!(
+            centered_origin(owner, visible, 200.0, 100.0),
+            NSPoint::new(400.0, 250.0)
+        );
+        // An anchor in the corner clamps the dialog on screen.
+        let corner = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(40.0, 40.0));
+        assert_eq!(
+            centered_origin(corner, visible, 200.0, 100.0),
+            NSPoint::new(0.0, 0.0)
+        );
+        // A dialog larger than the screen pins to its top-left.
+        assert_eq!(
+            centered_origin(owner, visible, 1200.0, 900.0),
+            NSPoint::new(0.0, 0.0)
+        );
     }
 
     #[test]

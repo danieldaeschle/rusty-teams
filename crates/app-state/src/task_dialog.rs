@@ -5,15 +5,15 @@ use gpui_kit::*;
 use crate::backend::Engine;
 use crate::card_state::CardScope;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod hosted;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use app_base::task_dialog::sdk;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub use hosted::install_host;
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq)]
 pub struct UrlDialog {
     pub title: String,
@@ -28,7 +28,7 @@ pub struct UrlDialog {
     pub valid_domains: Vec<String>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UrlDialogNext {
     Close,
@@ -39,12 +39,12 @@ pub enum UrlDialogNext {
     },
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn open_url_dialog(dialog: UrlDialog, engine: Option<Arc<Engine>>, cx: &mut App) {
     hosted::open(dialog, engine, cx);
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn open_url_dialog(dialog: UrlDialog, _engine: Option<Arc<Engine>>, cx: &mut App) {
     app_base::open_link::open_url(cx, &dialog.fallback_url);
 }
