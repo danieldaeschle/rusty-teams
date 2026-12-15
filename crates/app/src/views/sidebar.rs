@@ -401,6 +401,7 @@ pub struct SidebarView {
     sort_favorites_by_recent: bool,
     date_group_window: DateGroupWindow,
     date_group_overrides: HashMap<String, bool>,
+    team_date_overrides: HashMap<String, bool>,
     filter_box_open: bool,
     channel_filter: crate::channel_filter::ChannelFilter,
     channel_filter_open: bool,
@@ -546,6 +547,7 @@ impl SidebarView {
             sort_favorites_by_recent,
             date_group_window,
             date_group_overrides: HashMap::new(),
+            team_date_overrides: HashMap::new(),
             filter_box_open: false,
             channel_filter,
             channel_filter_open: false,
@@ -1898,8 +1900,19 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) {
         let team_id = entry.team.id.clone();
-        let expanded =
-            self.channel_filter.is_active() || team_expanded(&team_id, &self.collapsed_teams);
+        let expanded = if self.channel_filter.is_active() {
+            true
+        } else if self.date_group_window != DateGroupWindow::Off {
+            self.team_date_overrides
+                .get(&team_id)
+                .copied()
+                .unwrap_or_else(|| {
+                    team_expanded(&team_id, &self.collapsed_teams)
+                        && team_is_recent(entry, Utc::now(), self.date_group_window)
+                })
+        } else {
+            team_expanded(&team_id, &self.collapsed_teams)
+        };
         let name_style = team_name_style(entry, expanded);
         let badge = team_badge(entry, expanded);
         let toggle_id = team_id.clone();
@@ -1953,10 +1966,15 @@ impl SidebarView {
                 )
                 .children(badge.map(mention_badge))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.collapsed_teams.remove(&toggle_id) {
-                        this.collapsed_teams.insert(toggle_id.clone());
+                    if this.date_group_window != DateGroupWindow::Off {
+                        this.team_date_overrides
+                            .insert(toggle_id.clone(), !expanded);
+                    } else {
+                        if !this.collapsed_teams.remove(&toggle_id) {
+                            this.collapsed_teams.insert(toggle_id.clone());
+                        }
+                        save_collapsed_teams(&this.state.read(cx).store, &this.collapsed_teams);
                     }
-                    save_collapsed_teams(&this.state.read(cx).store, &this.collapsed_teams);
                     cx.notify();
                 }))
                 .context_menu(move |popup, _, _| {
@@ -2201,6 +2219,7 @@ impl SidebarView {
         } else {
             pinned_ids
         };
+        sort_teams_and_channels(&mut sidebar.teams, self.unread_first);
         let team_keys = sidebar
             .teams
             .iter()
@@ -2586,6 +2605,56 @@ fn save_date_group_window(store: &Store, window: DateGroupWindow) {
         DateGroupWindow::Off => "off",
     };
     let _ = store.set_meta(SIDEBAR_DATE_GROUP_WINDOW_META_KEY, value);
+}
+
+fn team_latest_activity(entry: &SidebarTeam) -> Option<chrono::DateTime<Utc>> {
+    entry
+        .channels
+        .iter()
+        .filter_map(|channel| channel.last_message_at)
+        .max()
+}
+
+fn team_is_recent(entry: &SidebarTeam, now: chrono::DateTime<Utc>, window: DateGroupWindow) -> bool {
+    if entry.channels.iter().any(|channel| channel.unread) {
+        return true;
+    }
+    let Some(latest) = team_latest_activity(entry) else {
+        return false;
+    };
+    match window {
+        DateGroupWindow::ThisMonth => {
+            use chrono::{Datelike, Local};
+            let local = latest.with_timezone(&Local);
+            let now_local = now.with_timezone(&Local);
+            local.year() == now_local.year() && local.month() == now_local.month()
+        }
+        DateGroupWindow::Last30Days => latest >= now - chrono::Duration::days(30),
+        DateGroupWindow::Off => true,
+    }
+}
+
+fn sort_teams_and_channels(teams: &mut [SidebarTeam], unread_first: bool) {
+    for entry in teams.iter_mut() {
+        entry.channels.sort_by(|a, b| {
+            let unread_ord = if unread_first {
+                b.unread.cmp(&a.unread)
+            } else {
+                std::cmp::Ordering::Equal
+            };
+            unread_ord.then_with(|| b.last_message_at.cmp(&a.last_message_at))
+        });
+    }
+    teams.sort_by(|a, b| {
+        let unread_ord = if unread_first {
+            let a_unread = a.channels.iter().any(|c| c.unread);
+            let b_unread = b.channels.iter().any(|c| c.unread);
+            b_unread.cmp(&a_unread)
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        unread_ord.then_with(|| team_latest_activity(b).cmp(&team_latest_activity(a)))
+    });
 }
 
 fn load_bool_meta(store: &Store, key: &str, default: bool) -> bool {
