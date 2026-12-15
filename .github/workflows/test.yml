@@ -1,6 +1,6 @@
 # Tests per README "Quick start": `cargo test`. Linux and Windows are the supported
-# targets (README "Status"); macOS runs no tests here (its Ctrl/Cmd bindings fail the
-# key tests), it only type-checks, so a break shows before a release tag.
+# targets (README "Status"); macOS type-checks and runs only the loaded org tests, which
+# cover code every launch runs. The rest stay off there: the Ctrl/Cmd bindings fail the key tests.
 name: Test
 
 # Tests gate pushes to main and pull requests; releases build from tags in build.yml.
@@ -93,7 +93,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: test
+          key: test-run
 
       - name: Check
         run: cargo check -p app --all-targets
+
+      - name: Loaded org tests
+        run: cargo test -p app loaded_orgs

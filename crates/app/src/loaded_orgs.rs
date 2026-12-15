@@ -284,8 +284,9 @@ impl LoadedOrgs {
         if let Some(windows) = crate::views::shell::call_windows(cx) {
             windows.update(cx, |windows, _| windows.follow(&target));
         }
+        // Deferred: it reads the loaded orgs, which are being updated here.
         #[cfg(target_os = "macos")]
-        crate::mac_terminate::note_calls(&target, cx);
+        cx.defer(move |cx| crate::mac_terminate::note_calls(&target, cx));
     }
 
     /// Microsoft refused the guest org's sign-in: back to the home org, and the guest org stops.
