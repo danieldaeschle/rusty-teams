@@ -214,6 +214,9 @@ impl AudioSetup {
     }
 
     pub async fn stop(self) {
+        // Another call may keep the shared device recording, and this call's connection stays open
+        // until the leave is through. Nothing more may go out on it.
+        self.set_device_tracks_enabled(false);
         if let Some((task, running)) = self.feeder {
             running.store(false, Ordering::SeqCst);
             let _ = task.await;

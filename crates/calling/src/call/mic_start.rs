@@ -322,12 +322,12 @@ pub(super) fn settle_microphone(
     s: &mut DriveState,
     options: &CallOptions,
     live: &Live,
-    control: &CallControl,
+    control: &mut CallControl,
     state: &CallState,
     timeline: &Timeline,
 ) {
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
-    let silent = s.muted || s.local_hold;
+    let silent = silence_sent_audio(s, live, control);
     let own_capture = own_capture_state(s);
     if s.mic.recheck(silent, own_capture)
         && !s.mic.pending()
@@ -379,7 +379,15 @@ pub(super) fn settle_microphone(
         Step::GoLive => {
             let music = music_wanted(s, live);
             let started = Instant::now();
+            // The open can take a while. A mute from that time is applied before anybody hears.
+            silence_for_hold(
+                true,
+                s.muted,
+                live.audio.as_ref(),
+                s.software_audio.as_ref(),
+            );
             let records = go_live(s, options, live, control, timeline);
+            silence_sent_audio(s, live, control);
             let took = started.elapsed().as_millis();
             let opener = match (music, s.software_audio.is_some()) {
                 (false, _) => "go-live on WebRTC's thread",
@@ -414,6 +422,19 @@ pub(super) fn settle_microphone(
     }
     let own_capture = own_capture_state(s);
     s.mic.report(silent, own_capture, connected, control);
+}
+
+/// Brings the sent audio in line with mute and hold, commands that still wait included, and says
+/// whether it is silent.
+fn silence_sent_audio(s: &DriveState, live: &Live, control: &mut CallControl) -> bool {
+    let silent = s.muted || s.local_hold || control.silence_waits(s.muted);
+    silence_for_hold(
+        silent,
+        s.muted,
+        live.audio.as_ref(),
+        s.software_audio.as_ref(),
+    );
+    silent
 }
 
 /// Whether our own capture runs, and then whether it has a microphone.
@@ -456,7 +477,7 @@ fn go_live(
         &s.factory,
         options,
         &s.input,
-        false,
+        true,
         s.remote_audio.clone(),
         &s.current.peer,
         &s.track,

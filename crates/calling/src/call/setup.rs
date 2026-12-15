@@ -566,12 +566,13 @@ pub(super) async fn prepare(
         devices::select_input(&factory, &input);
     }
     let initial = MuteEffect::initial(is_meeting);
+    let silence_waits = control.silence_waits(initial.muted);
     let mut muted = initial.muted;
     let mut server_mute_cleared = false;
     live.audio
         .as_ref()
         .expect("audio set above")
-        .set_device_tracks_enabled(initial.track_enabled);
+        .set_device_tracks_enabled(initial.track_enabled && !silence_waits);
     if muted {
         control.send(CallUpdate::Muted(true));
     }
