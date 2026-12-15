@@ -54,6 +54,7 @@ gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
 nokhwa = { path = "vendor/nokhwa" }
+nokhwa-bindings-linux = { path = "vendor/nokhwa-bindings-linux" }
 nokhwa-bindings-macos = { path = "vendor/nokhwa-bindings-macos" }
 xim-ctext = { path = "vendor/xim-ctext" }
 
