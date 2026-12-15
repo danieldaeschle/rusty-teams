@@ -309,6 +309,8 @@ settings:
   chats:
     channel_newest_first: "Neueste Aktivität zuerst"
     channel_oldest_first: "Älteste zuerst"
+    sort_recent: "Neueste zuerst"
+    sort_name: "Alphabetisch (A–Z)"
     channel_posts: "Kanalbeiträge"
     channel_posts_detail: "Reihenfolge der Beiträge im Beitragsfeed eines Kanals"
     density: Nachrichtendichte

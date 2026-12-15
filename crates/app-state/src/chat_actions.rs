@@ -547,6 +547,7 @@ impl AppState {
             typing: &self.typing,
             now: Utc::now(),
             offset: app_base::format::Zone::Local,
+            sort: self.chat_sort_order,
         };
         build_sections(&input)
     }

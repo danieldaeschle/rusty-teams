@@ -1328,6 +1328,7 @@ impl SidebarView {
                 typing: &state.typing,
                 now,
                 offset,
+                sort: state.chat_sort_order,
             };
             let sections = if self.chat_filter.is_active() {
                 let mentioned = self.mentioned_chats(cx);

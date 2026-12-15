@@ -12,6 +12,7 @@ use crate::runtime;
 const META_MARKDOWN_MODE: &str = "compose.markdown_mode";
 const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
 const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
+const META_CHAT_SORT_ORDER: &str = "sidebar.chat_sort_order";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelPostOrder {
@@ -54,6 +55,39 @@ pub fn stored_channel_post_order(store: &Store) -> ChannelPostOrder {
     ChannelPostOrder::from_meta(stored.as_deref())
 }
 
+pub fn stored_chat_sort_order(store: &Store) -> crate::sidebar_model::SortOrder {
+    match store
+        .meta(META_CHAT_SORT_ORDER)
+        .ok()
+        .flatten()
+        .as_deref()
+    {
+        Some("name") => crate::sidebar_model::SortOrder::Name,
+        _ => crate::sidebar_model::SortOrder::Recent,
+    }
+}
+
+impl AppState {
+    pub fn set_chat_sort_order(
+        &mut self,
+        order: crate::sidebar_model::SortOrder,
+        cx: &mut Context<Self>,
+    ) {
+        if self.chat_sort_order == order {
+            return;
+        }
+        self.chat_sort_order = order;
+        let _ = self.store.set_meta(
+            META_CHAT_SORT_ORDER,
+            match order {
+                crate::sidebar_model::SortOrder::Name => "name",
+                crate::sidebar_model::SortOrder::Recent => "recent",
+            },
+        );
+        cx.emit(AppEvent::ChatSettings);
+        cx.notify();
+    }
+}
 /// Teams shows no read state at all while the own read receipts setting is off.
 pub fn shown_receipt(settings: &ChatAccountSettings, receipt: Receipt) -> Receipt {
     if settings.read_receipts {

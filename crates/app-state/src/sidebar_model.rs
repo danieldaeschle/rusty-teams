@@ -22,6 +22,13 @@ pub const OTHERS_ID: &str = "others";
 pub const MUTED_ID: &str = "muted_chats";
 pub const SECTION_PAGE_SIZE: usize = 5;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SortOrder {
+    #[default]
+    Recent,
+    Name,
+}
+
 pub fn favorites_fallback_name() -> String {
     tr("sidebar.favorites")
 }
@@ -112,6 +119,7 @@ pub struct SectionInput<'a> {
     pub typing: &'a TypingState,
     pub now: DateTime<Utc>,
     pub offset: Zone,
+    pub sort: SortOrder,
 }
 
 /// The stored chat-list line is English for the bodies without text ("Sent a file"); shown in the UI language.
@@ -486,6 +494,16 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
             muted.push(item);
         } else {
             rest.push(item);
+        }
+    }
+    if input.sort == SortOrder::Name {
+        let sort_key = |a: &ChatItem, b: &ChatItem| {
+            a.title.to_lowercase().cmp(&b.title.to_lowercase())
+        };
+        rest.sort_unstable_by(sort_key);
+        muted.sort_unstable_by(sort_key);
+        for s in built.iter_mut().flatten() {
+            s.items.sort_unstable_by(sort_key);
         }
     }
     let folder_id = |kind: FolderKind, fallback: &str| {
@@ -866,6 +884,7 @@ mod tests {
             typing,
             now: Utc.with_ymd_and_hms(2026, 10, 7, 12, 0, 0).unwrap(),
             offset: chrono::FixedOffset::east_opt(0).unwrap().into(),
+            sort: SortOrder::Recent,
         }
     }
 

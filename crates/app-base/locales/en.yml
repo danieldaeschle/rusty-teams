@@ -310,6 +310,8 @@ settings:
     channel_newest_first: "Newest activity first"
     channel_oldest_first: "Oldest first"
     channel_posts: "Channel posts"
+    sort_recent: "Most recent first"
+    sort_name: "Alphabetical (A–Z)"
     channel_posts_detail: "Order of posts in a channel's Posts feed"
     density: Message density
     read_receipts: Read receipts
