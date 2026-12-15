@@ -33,6 +33,14 @@ const CLAIM_WAIT: Duration = Duration::from_secs(10);
 const CLAIM_STEP: Duration = Duration::from_millis(100);
 const NAVIGATE_WAIT: Duration = Duration::from_secs(15);
 const CONTROL_WAIT: Duration = Duration::from_secs(5);
+/// How long scripts wait at most for the full page to stop redirecting itself.
+const SETTLE_WAIT: Duration = Duration::from_secs(10);
+const SETTLE_STEP: Duration = Duration::from_millis(500);
+/// The same loaded document in so many reads in a row counts as settled.
+const SETTLED_READS: u32 = 4;
+/// `timeOrigin` differs for each document, while the web app changes its URL without a new one.
+const DOCUMENT_EXPRESSION: &str =
+    "({ started: performance.timeOrigin, loaded: document.readyState === 'complete' })";
 /// How long the sockets may take to come back on the light page.
 const CONNECT_WAIT: Duration = Duration::from_secs(40);
 const CHECK_STEP: Duration = Duration::from_secs(1);
@@ -137,6 +145,33 @@ fn step(parked: bool, tokens: &Tokens, with_people: bool, quiet: bool, in_call: 
     match quiet && lasts {
         true => Step::Lighten,
         false => Step::Stay,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+struct Document {
+    started: f64,
+    loaded: bool,
+}
+
+/// Tells when a page that may redirect itself has stopped doing so.
+#[derive(Debug, Default)]
+struct Settling {
+    last: Option<Document>,
+    same: u32,
+}
+
+impl Settling {
+    /// Takes one read, `None` when the page could not be read. True once the page has settled.
+    fn settled(&mut self, read: Option<Document>) -> bool {
+        let loaded = read.filter(|document| document.loaded);
+        self.same = match loaded {
+            Some(_) if loaded == self.last => self.same + 1,
+            Some(_) => 1,
+            None => 0,
+        };
+        self.last = loaded;
+        self.same >= SETTLED_READS
     }
 }
 
@@ -413,9 +448,25 @@ impl Page {
         }
         record(&format!("full page: {reason}"));
         self.clock.touch();
-        self.navigate(&control, App::Personal.start_url(false))
-            .await;
+        let start_url = App::Personal.start_url(false);
+        if self.navigate(&control, start_url).await {
+            self.settle().await;
+        }
         true
+    }
+
+    /// A navigation answers before the web app has run, which can then redirect once more and cut
+    /// a script that started meanwhile. Call this with the page still claimed.
+    async fn settle(&self) {
+        let settling = async {
+            let mut settling = Settling::default();
+            while !settling.settled(self.read(DOCUMENT_EXPRESSION).await) {
+                tokio::time::sleep(SETTLE_STEP).await;
+            }
+        };
+        if tokio::time::timeout(SETTLE_WAIT, settling).await.is_err() {
+            record("the full page did not settle in time");
+        }
     }
 }
 
@@ -470,6 +521,22 @@ mod tests {
             step(true, &tokens(8 * HOUR, 0), false, true, false),
             Step::Stay
         );
+    }
+
+    #[test]
+    fn a_page_that_redirects_itself_settles_only_on_its_last_document() {
+        let page = |started: f64, loaded: bool| Some(Document { started, loaded });
+        let mut settling = Settling::default();
+        let early = [page(1.0, false), page(1.0, true), page(1.0, true), None];
+        assert!(!early.into_iter().any(|read| settling.settled(read)));
+        for _ in 1..SETTLED_READS {
+            assert!(!settling.settled(page(1.0, true)));
+        }
+        assert!(!settling.settled(page(2.0, true)), "a new document");
+        for _ in 2..SETTLED_READS {
+            assert!(!settling.settled(page(2.0, true)));
+        }
+        assert!(settling.settled(page(2.0, true)));
     }
 
     #[test]

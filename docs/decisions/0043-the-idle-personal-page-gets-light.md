@@ -14,7 +14,7 @@ ADR 0022 and 0042 park the idle Teams tab of a work account and leave personal a
 
 With a Chromium browser on Linux and macOS, the tab of a personal account moves to the park page a minute after it was opened or last held, under these rules. The sync keeps using the page all along.
 
-- A script in the page and a navigation exclude each other, and a tab held for a call does not move. Personal accounts have no calls yet; the rule is there for when they do.
+- A request in the page and a navigation exclude each other. Requests also wait until the returning web app has stopped redirecting itself, for 10 seconds at most. A tab held for a call does not move. Personal accounts have no calls yet; the rule is there for when they do.
 - It parks only with its sockets connected (messages, and calls once there are any), a network, a refresh token and at least 20 minutes left on the tokens. On the park page they must be back within 40 seconds, or the web app is loaded again. After three failures in a row it stays loaded until the next start.
 - Only the web app renews the sign-in. It is loaded again four minutes before a token ends, since it does not renew one that is still good, and the tab parks once there is a new one.
 - `RUSTY_TEAMS_FULL_PAGE=1` keeps the web app loaded, and loads it again in a tab found on the park page.
