@@ -1,11 +1,12 @@
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::rows::{Choice, ROW_INSET, caption, control_row, radio, select_with_width, titled};
 use crate::active_appearance;
 use crate::active_locale;
 use crate::app_state::AppState;
-use crate::appearance::ThemeChoice;
+use crate::appearance::{FontChoice, ThemeChoice};
 use crate::i18n::tr;
 use crate::theme::{self, Palette};
 use app_base::ui_locale::LocalePreference;
@@ -69,6 +70,27 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             })
         })
         .collect();
+    let font_choices = FontChoice::ALL
+        .into_iter()
+        .map(|choice| {
+            let app = app.clone();
+            Choice::new(choice.label(), choice == current.font, move |cx| {
+                let store = app.read(cx).store.clone();
+                active_appearance::set_font(choice, &store, cx);
+            })
+        })
+        .collect();
+    let font_row = control_row(
+        tr("settings.appearance.font"),
+        tr("settings.appearance.font_detail"),
+        select_with_width(
+            "settings-font",
+            current.font.label(),
+            THEME_SELECT_WIDTH,
+            false,
+            font_choices,
+        ),
+    );
     v_flex()
         .w_full()
         .child(caption(&tr("settings.caption.language")))
@@ -97,6 +119,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 theme_choices,
             ),
         ))
+        .when(cfg!(target_os = "linux"), |page| page.child(font_row))
         .child(choice_group(
             tr("settings.appearance.color_scheme"),
             tr("settings.appearance.color_scheme_detail"),

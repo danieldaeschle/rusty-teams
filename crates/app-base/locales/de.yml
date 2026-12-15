@@ -305,6 +305,10 @@ settings:
     theme_light: Hell
     theme_dark: Dunkel
     theme_high_contrast: Hoher Kontrast
+    font: Schriftart
+    font_detail: Schriftart für Rusty Teams
+    font_teams: Teams-Schrift
+    font_system: Systemschrift
     language:
       title: Sprache
       detail: Sprache für Rusty Teams und Steuerelemente
