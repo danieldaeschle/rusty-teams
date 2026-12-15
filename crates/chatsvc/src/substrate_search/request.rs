@@ -80,9 +80,12 @@ impl QueryRequest {
     }
 
     fn is_contextual(&self) -> bool {
-        self.filters
-            .iter()
-            .any(|filter| matches!(filter, MessageFilter::InChat { .. }))
+        self.filters.iter().any(|filter| {
+            matches!(
+                filter,
+                MessageFilter::InChat { .. } | MessageFilter::InChannel { .. }
+            )
+        })
     }
 
     fn query_type(&self) -> &'static str {
@@ -386,6 +389,24 @@ mod tests {
         assert_eq!(
             body["scenario"]["Dimensions"][0]["DimensionValue"],
             "ContextualTypeahead"
+        );
+    }
+
+    #[test]
+    fn find_in_channel_scopes_the_number_without_excluding_channel_posts() {
+        let request = QueryRequest::new("48217", QueryScope::Messages).with_filters(vec![
+            MessageFilter::InChannel {
+                thread_id: "19:reviews@thread.tacv2".to_owned(),
+            },
+        ]);
+        let body = query_body(&request, "user", "session", "request");
+        assert_eq!(
+            body["scenario"]["Dimensions"][0]["DimensionValue"],
+            "ContextualTypeahead"
+        );
+        assert_eq!(
+            body["EntityRequests"][0]["query"]["queryString"],
+            "NOT (isClientSoftDeleted:TRUE) AND clientthreadid:19:reviews@thread.tacv2 AND 48217"
         );
     }
 }
