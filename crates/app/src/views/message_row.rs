@@ -677,13 +677,13 @@ fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
         .when(own && row.delivery == Delivery::Delivered, |meta| {
             let check = match row.receipt {
                 Receipt::Hidden => return meta,
-                Receipt::Sent => symbol("done", META_CHECK_SIZE, tint).into_any_element(),
+                Receipt::Sent => symbol("check_circle", META_CHECK_SIZE, tint).into_any_element(),
                 Receipt::Read => {
-                    symbol("done_all", META_CHECK_SIZE, theme::own_read()).into_any_element()
+                    symbol("visibility", META_CHECK_SIZE, theme::own_read()).into_any_element()
                 }
                 Receipt::ReadLive => receipt_fade_in(
                     &row.key,
-                    div().child(symbol("done_all", META_CHECK_SIZE, theme::own_read())),
+                    div().child(symbol("visibility", META_CHECK_SIZE, theme::own_read())),
                 )
                 .into_any_element(),
             };
