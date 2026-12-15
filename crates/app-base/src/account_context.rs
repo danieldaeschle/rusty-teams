@@ -190,24 +190,12 @@ pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountC
 }
 
 /// The work account was removed from this device for another work account (ADR 0031), and
-/// `email` is the one typed at the cold-start prompt when the marker still knew it. On Windows
-/// the empty work profile would sign the Windows account in through OS single sign-on whatever
-/// is typed, so the next work sign-in runs without it and Microsoft's page asks for the account
-/// (ADR 0034). That holds for a start that retried the removal too, which no longer knows the
-/// email. Reaching `Online` turns OS single sign-on on again.
+/// `email` is the one typed at the cold-start prompt when the marker still knew it.
 ///
 /// "Switch account" removed the context before the question, so a context that is there now
 /// was chosen at a prompt since, perhaps a personal one after a start that could not read the
 /// marker. That choice stays, and the email of the older question is dropped.
 pub fn after_work_account_removed(account: &Account, email: Option<&str>) {
-    #[cfg(windows)]
-    if let Some(root) = account.data_local_dir()
-        && let Err(error) = first_sign_in_without_os_sso_in(&root)
-    {
-        crate::diagnostics::record(format!(
-            "switch account: OS single sign-on stays on, the Windows account may sign in: {error}"
-        ));
-    }
     if let (Some(email), Some(path)) = (email, AccountContext::path(account))
         && !adopt_work_unless_chosen_in(&path, email)
     {
@@ -230,10 +218,21 @@ fn adopt_work_unless_chosen_in(context_path: &Path, email: &str) -> bool {
     true
 }
 
-/// Turns OS single sign-on off, in one write, for the start that removed the work account and
-/// every later one until `Online`. The work profile went with the old account, so these starts
-/// must not drop the new sign-in's profile once more. This start holds it in memory first: an
-/// unwritten marker must not let the Windows account sign in now.
+/// Part of removing the work account for another work account (ADR 0031). The empty work
+/// profile would sign the Windows account in through OS single sign-on whatever is typed, so
+/// the work sign-ins run without it until `Online` and Microsoft's page asks for the account
+/// (ADR 0034). The work profile went with the old account, so these starts must not drop the
+/// new sign-in's profile once more. An error fails the removal, so the next start tries again.
+#[cfg(windows)]
+pub fn first_sign_in_without_os_sso(account: &Account) -> std::io::Result<()> {
+    let root = account
+        .data_local_dir()
+        .ok_or_else(|| std::io::Error::other("no data folder"))?;
+    first_sign_in_without_os_sso_in(&root)
+}
+
+/// [`first_sign_in_without_os_sso`] in one write. This start holds it in memory first: an
+/// unwritten marker must not let the Windows account sign in before the next start retries.
 #[cfg(any(windows, test))]
 fn first_sign_in_without_os_sso_in(root: &Path) -> std::io::Result<()> {
     *os_sso_off_this_start() = Some(root.to_path_buf());

@@ -288,7 +288,7 @@ fn finish_pending_with(
     if pending.attempts >= MAX_ATTEMPTS {
         // Only a marker that outlived a finished removal counts this far: removing again would
         // take the sign-in made since.
-        let _ = std::fs::remove_file(marker);
+        let _ = retire(marker);
         app_base::diagnostics::record("sign-out: given up, the marker outlived the removal");
         return Some("sign_out.given_up");
     }
@@ -300,18 +300,7 @@ fn finish_pending_with(
         // A marker that stays removes the next sign-in at the start after it. It counts this
         // start then, so [`MAX_ATTEMPTS`] ends that, and loses the email: kept, the next start
         // would sign in with it.
-        let retired = retire(marker);
-        if let Err(error) = &retired {
-            app_base::diagnostics::record(format!("sign-out: marker not removed: {error}"));
-            let kept = Pending {
-                attempts: attempt,
-                work_only: pending.work_only,
-                next_email: None,
-            };
-            if let Err(error) = write_marker(marker, &kept) {
-                app_base::diagnostics::record(format!("sign-out: marker not counted: {error}"));
-            }
-        }
+        let retired = retire_or_count(marker, pending.work_only, attempt);
         if !pending.work_only {
             return retired.err().map(|_| "sign_out.incomplete");
         }
@@ -331,9 +320,27 @@ fn finish_pending_with(
         app_base::diagnostics::record(format!("sign-out: tries again on the next start: {failed}"));
         return Some("sign_out.incomplete");
     }
-    let _ = std::fs::remove_file(marker);
+    let _ = retire_or_count(marker, pending.work_only, MAX_ATTEMPTS);
     app_base::diagnostics::record(format!("sign-out: given up: {failed}"));
     Some("sign_out.given_up")
+}
+
+/// Removes the marker. One that stays is written again with `attempts` starts counted and
+/// without the email, so [`MAX_ATTEMPTS`] still ends it.
+fn retire_or_count(marker: &Path, work_only: bool, attempts: u32) -> std::io::Result<()> {
+    let retired = retire(marker);
+    if let Err(error) = &retired {
+        app_base::diagnostics::record(format!("sign-out: marker not removed: {error}"));
+        let counted = Pending {
+            attempts,
+            work_only,
+            next_email: None,
+        };
+        if let Err(error) = write_marker(marker, &counted) {
+            app_base::diagnostics::record(format!("sign-out: marker not counted: {error}"));
+        }
+    }
+    retired
 }
 
 fn attempts(marker_text: &str) -> u32 {
@@ -387,7 +394,10 @@ impl Pending {
     /// one: the question for another work email must not narrow it to the work account.
     fn after(unfinished: Option<&str>, next_email: Option<&str>) -> Pending {
         match unfinished.map(Pending::read) {
-            Some(pending) if !pending.work_only => Pending::first(None),
+            // One past the limit is given up and asks for nothing any more.
+            Some(pending) if !pending.work_only && pending.attempts < MAX_ATTEMPTS => {
+                Pending::first(None)
+            }
             _ => Pending::first(next_email),
         }
     }
@@ -440,8 +450,6 @@ impl Pending {
 /// Removes the session and the account's files: of both contexts, or with `work_only` those of
 /// the work context alone. Returns what could not be removed.
 fn remove_account(account: &Account, data_dir: &Path, work_only: bool) -> Vec<String> {
-    #[cfg(windows)]
-    let _ = account;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let contexts: &[app_base::account_context::TeamsContext] = if work_only {
         &[app_base::account_context::TeamsContext::Work]
@@ -477,10 +485,20 @@ fn remove_account(account: &Account, data_dir: &Path, work_only: bool) -> Vec<St
     targets.extend(browser_profiles(account, contexts));
     #[cfg(windows)]
     targets.extend(webview_paths(data_dir, work_only));
-    remove_all(&targets, Instant::now() + REMOVE_WAIT)
+    #[allow(unused_mut)]
+    let mut failed: Vec<String> = remove_all(&targets, Instant::now() + REMOVE_WAIT)
         .into_iter()
         .map(|(path, error)| format!("{}: {error}", path.display()))
-        .collect()
+        .collect();
+    // Part of the removal: unwritten, OS single sign-on would sign the Windows account in after
+    // the start that asks for the email relaunches. The next start tries again.
+    #[cfg(windows)]
+    if work_only
+        && let Err(error) = app_base::account_context::first_sign_in_without_os_sso(account)
+    {
+        failed.push(format!("OS single sign-on not turned off: {error}"));
+    }
+    failed
 }
 
 /// The WebView2 profiles a sign-out removes: both, or with `work_only` the work one.
@@ -992,7 +1010,14 @@ mod tests {
         use super::Pending;
         let email = Some("bob@contoso.example");
         // No marker, or one of an earlier question: the work account alone.
-        for unfinished in [None, Some("work 1"), Some("work-email ada@contoso.example")] {
+        // A full sign-out past the limit, its marker kept by a lock, was given up: it does not
+        // widen the question to the personal context.
+        for unfinished in [
+            None,
+            Some("work 1"),
+            Some("work-email ada@contoso.example"),
+            Some("3"),
+        ] {
             assert_eq!(
                 Pending::after(unfinished, email).text(),
                 "work-email bob@contoso.example",
