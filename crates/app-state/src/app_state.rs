@@ -2432,10 +2432,7 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn sidebar_reload_that_picks_up_presence_repaints_the_chat(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
+    fn offline_engine(store: Arc<Store>) -> Arc<super::Engine> {
         let session = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
@@ -2444,10 +2441,36 @@ mod tests {
                 session::SessionConfig::default(),
             ))
             .unwrap();
-        let engine = Arc::new(teams_core::SyncEngine::new(
+        Arc::new(teams_core::SyncEngine::new(
             graph::Graph::new(session),
-            store.clone(),
-        ));
+            store,
+        ))
+    }
+
+    #[gpui_kit::test]
+    fn custom_emoji_request_resumes_when_the_engine_arrives(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = offline_engine(store.clone());
+        cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            app.update(cx, |state, cx| {
+                assert!(!state.custom_emoji_loading());
+                state.load_custom_emoji(cx);
+                assert!(state.custom_emoji_loading());
+                assert!(state.custom_emoji_task.is_none());
+                state.apply(BackendEvent::Engine(engine), cx);
+                assert!(state.custom_emoji_task.is_some());
+                assert!(!state.custom_emoji_deferred);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn sidebar_reload_that_picks_up_presence_repaints_the_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = offline_engine(store.clone());
         engine.apply_presence(&[chatsvc::PresenceUpdate {
             user_id: "alice".into(),
             availability: "Available".into(),
