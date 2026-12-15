@@ -190,7 +190,7 @@ impl Session {
     pub async fn send(&self, request: Request, scope: &Scope) -> Result<ApiResponse> {
         let url = request.url.clone();
         let response = self.batch(&[request], scope).await?.remove(0);
-        if response.status >= 400 || response.status == 0 {
+        if !response.is_success() {
             return Err(Error::api(response.status, &url, response.body));
         }
         Ok(response)
