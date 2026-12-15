@@ -584,9 +584,19 @@ mod tests {
     fn a_device_that_keeps_failing_is_not_opened_forever() {
         let fail = |mic: &mut MicStart| {
             mic.note_opened(&Err(Error::Audio("busy".into())), &Timeline::new(false));
+            // The open has ended, whether or not its thread is gone yet.
+            mic.last_open = Weak::new();
         };
         let mut mic = opening();
         fail(&mut mic);
+        let still_open = std::sync::Arc::new(());
+        mic.last_open = std::sync::Arc::downgrade(&still_open);
+        mic.retry_failed(&DeviceChoice::SystemDefault);
+        assert!(
+            matches!(mic.phase, Phase::Failed),
+            "not while the last open still runs"
+        );
+        drop(still_open);
         mic.retry_failed(&DeviceChoice::SystemDefault);
         assert!(matches!(mic.phase, Phase::Opening(_)));
         assert_eq!(mic.status(), MicStatus::Failed, "no second notice");
