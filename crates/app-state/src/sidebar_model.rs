@@ -296,7 +296,9 @@ pub fn channel_item(team: &SidebarTeam, channel: &ChannelRecord, folder_id: &str
             Unread::None
         },
         importance: MessageImportance::Normal,
-        muted: team.channel_notifications(&channel.id).level == ChannelNotificationLevel::Off,
+        // A personal mention still counts in a channel with notifications off, as in the Teams list.
+        muted: team.channel_notifications(&channel.id).level == ChannelNotificationLevel::Off
+            && team.channel_mentions(&channel.id).personal == 0,
         is_group: false,
         member_count: 0,
         avatar: AvatarSpec::Meeting,
@@ -1093,6 +1095,41 @@ mod tests {
                     || !item_ids(section).contains(&"wordle")),
             "the channel is not repeated under other chats"
         );
+    }
+
+    /// A favorite channel with notifications off stays quiet, unless it holds a personal mention.
+    #[test]
+    fn a_muted_favorite_channel_counts_only_with_a_personal_mention() {
+        let muted = |personal: u32| {
+            let mut entry = with_mentions(
+                with_unread(team("it", false, &["wordle"], &[]), &["wordle"]),
+                &[("wordle", personal, 0, 0)],
+            );
+            entry.notifications.insert(
+                "wordle".to_owned(),
+                store::ChannelNotifications {
+                    level: ChannelNotificationLevel::Off,
+                    include_replies: false,
+                },
+            );
+            vec![entry]
+        };
+        let directory = sectioned_directory(
+            false,
+            vec![folder("fav", FolderKind::Favorites, &["wordle"])],
+        );
+        let collapsed = HashSet::new();
+        for (personal, counted) in [(0, 0), (1, 1)] {
+            let teams = muted(personal);
+            let sections = build_sections(&SectionInput {
+                teams: &teams,
+                ..input(&[], &directory, &collapsed)
+            });
+            assert_eq!(
+                sections[0].unread_chats, counted,
+                "{personal} personal mentions"
+            );
+        }
     }
 
     fn with_unread(mut entry: SidebarTeam, unread_ids: &[&str]) -> SidebarTeam {

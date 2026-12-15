@@ -261,7 +261,7 @@ mod frames {
     };
     use gpui_kit::{MouseButton, MouseDownEvent, MouseUpEvent};
     use std::rc::Rc;
-    use teams_core::{FileCard, FileKind};
+    use teams_core::{ChatSection, FileCard, FileKind};
 
     fn runway_margin(width: f32) -> f32 {
         ((width - COMFY_RUNWAY_WIDTH) / 2.).max(0.)
@@ -4132,6 +4132,37 @@ mod frames {
                 "popup-menu:check-inset",
             ]
         );
+    }
+
+    /// The demo keeps a favorite channel in Favorites between two chats. Its row takes the chat
+    /// row's slot, with message previews and without, and never runs into the row below it.
+    #[gpui_kit::test]
+    fn a_favorite_channel_fills_a_chat_row_slot(cx: &mut TestAppContext) {
+        use crate::views::sidebar::channel_row_selector;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        let channel: &'static str =
+            Box::leak(channel_row_selector("demo-channel-1-2").into_boxed_str());
+        let below: &'static str =
+            Box::leak(chat_row_selector("demo-chat-release").into_boxed_str());
+        for (previews, height) in [(true, 54.), (false, 32.)] {
+            visual.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.set_chat_section(ChatSection::MessagePreviews, previews, cx)
+                })
+            });
+            collect(&mut visual, Some(channel));
+            let row = visual
+                .debug_bounds(channel)
+                .expect("favorite channel listed");
+            let next = visual.debug_bounds(below).expect("next favorite listed");
+            assert_eq!(f32::from(row.size.height), height, "previews {previews}");
+            assert!(
+                row.bottom() <= next.top(),
+                "previews {previews}: row runs into the next one"
+            );
+        }
     }
 
     #[gpui_kit::test]

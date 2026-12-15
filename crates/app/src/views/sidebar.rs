@@ -160,6 +160,10 @@ pub fn chat_row_selector(chat_id: &str) -> String {
     format!("chat-row/{chat_id}")
 }
 
+pub fn channel_row_selector(channel_id: &str) -> String {
+    format!("channel-row/{channel_id}")
+}
+
 #[derive(Clone)]
 struct DraggedChat {
     id: String,
@@ -650,11 +654,7 @@ impl SidebarView {
 
     pub fn select_adjacent(&mut self, step: Step, cx: &mut Context<Self>) {
         let selection = match self.tab {
-            SidebarTab::Chats => self
-                .state
-                .read(cx)
-                .adjacent_chat_id(step)
-                .map(Selection::Chat),
+            SidebarTab::Chats => self.state.read(cx).adjacent_chat_selection(step),
             SidebarTab::Channels => self.adjacent_channel_id(step, cx).map(Selection::Channel),
             SidebarTab::Activity
             | SidebarTab::Calendar
@@ -1405,37 +1405,30 @@ impl SidebarView {
                     collect_faces(&item.avatar, &mut faces);
                     presence_users.extend(item.presence_user.clone());
                 }
-                let favorite_channel = item.team_id.as_deref().and_then(|team_id| {
-                    let entry = directory_state
-                        .read(cx)
+                if on_screen && let Some(team_id) = item.team_id.as_deref() {
+                    list = with_spacer(list, &mut skipped_height);
+                    let is_selected = selected == Some(Selection::Channel(item.id.clone()));
+                    let state = directory_state.read(cx);
+                    let row = state
                         .sidebar
                         .teams
                         .iter()
-                        .find(|entry| entry.team.id == team_id)?
-                        .clone();
-                    let channel = entry
-                        .channels
-                        .iter()
-                        .find(|channel| channel.id == item.id)?
-                        .clone();
-                    Some((entry, channel))
-                });
-                if on_screen && let Some((entry, channel)) = favorite_channel {
-                    list = with_spacer(list, &mut skipped_height);
-                    let is_selected = selected == Some(Selection::Channel(item.id.clone()));
-                    let photo = directory_state
-                        .read(cx)
-                        .directory
-                        .avatar(&team_avatar_key(&entry.team.id))
-                        .cloned();
-                    list = list.child(self.channel_row(
-                        &item.id,
-                        &entry,
-                        &channel,
-                        is_selected,
-                        photo.as_ref(),
-                        row_height,
-                    ));
+                        .find(|entry| entry.team.id == team_id)
+                        .and_then(|entry| {
+                            let channel = entry.channels.iter().find(|c| c.id == item.id)?;
+                            let photo = state.directory.avatar(&team_avatar_key(team_id));
+                            Some(self.channel_row(
+                                &item.id,
+                                entry,
+                                channel,
+                                is_selected,
+                                photo,
+                                row_height,
+                                compact,
+                            ))
+                        });
+                    list = list
+                        .child(row.unwrap_or_else(|| div().h(px(row_height)).into_any_element()));
                 } else if on_screen {
                     list = with_spacer(list, &mut skipped_height);
                     let is_selected = selected == Some(Selection::Chat(item.id.clone()));
@@ -1554,6 +1547,7 @@ impl SidebarView {
         selected: bool,
         team_photo: Option<&AvatarState>,
         height: f32,
+        compact: bool,
     ) -> AnyElement {
         let team = &entry.team;
         let unread = channel_shows_unread(entry, channel);
@@ -1567,6 +1561,7 @@ impl SidebarView {
         let time = channel_activity(channel);
         h_flex()
             .id(SharedString::from(format!("pinned-{channel_id}")))
+            .debug_selector(|| channel_row_selector(channel_id))
             .mx(px(6.))
             .h(px(height))
             .px(px(10.))
@@ -1576,7 +1571,11 @@ impl SidebarView {
             .cursor_pointer()
             .when(selected, |row| row.bg(theme::surface_raised()))
             .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
-            .child(team_avatar(team_photo, &team.name, &team.id, 28., 7.))
+            .child(if compact {
+                team_avatar(team_photo, &team.name, &team.id, 20., 5.)
+            } else {
+                team_avatar(team_photo, &team.name, &team.id, 28., 7.)
+            })
             .child(
                 v_flex()
                     .flex_1()
@@ -1611,23 +1610,27 @@ impl SidebarView {
                                         theme::text_muted()
                                     })
                                     .child(time),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(12.))
-                                    .text_color(theme::text_muted())
-                                    .child(team.name.clone()),
                             )
-                            .children(badge.map(mention_badge)),
-                    ),
+                            // A compact row has one line, like a compact chat row.
+                            .when(compact, |line| line.children(badge.map(mention_badge))),
+                    )
+                    .when(!compact, |lines| {
+                        lines.child(
+                            h_flex()
+                                .gap(px(8.))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(theme::text_muted())
+                                        .child(team.name.clone()),
+                                )
+                                .children(badge.map(mention_badge)),
+                        )
+                    }),
             )
             .on_click(move |_, _, cx| {
                 let selection = selection.clone();
@@ -2019,6 +2022,7 @@ impl SidebarView {
                         is_selected,
                         team_photos.get(&entry.team.id),
                         PINNED_CHANNEL_HEIGHT,
+                        false,
                     ),
                 );
             }

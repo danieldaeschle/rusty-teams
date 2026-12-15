@@ -230,7 +230,12 @@ impl AppState {
     pub fn channel_menu_state(&self, channel_id: &str) -> ChannelMenuState {
         ChannelMenuState {
             pinned: self.channel_pinned(channel_id),
-            in_folder: self.directory.folder_of(channel_id).is_some(),
+            in_folder: self.directory.folder_of(channel_id).is_some_and(|folder| {
+                matches!(
+                    folder.kind,
+                    crate::data::FolderKind::Favorites | crate::data::FolderKind::UserCreated
+                )
+            }),
             shown: self
                 .sidebar
                 .teams
