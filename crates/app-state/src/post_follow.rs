@@ -6,8 +6,12 @@ use teams_core::PostFollowState;
 use crate::app_state::AppState;
 use crate::runtime;
 
-pub const TURN_OFF_NOTIFICATIONS: &str = "Turn off notifications";
-pub const TURN_ON_NOTIFICATIONS: &str = "Turn on notifications";
+pub fn turn_off_notifications() -> String {
+    app_base::ui_locale::tr("state.notifications.turn_off")
+}
+pub fn turn_on_notifications() -> String {
+    app_base::ui_locale::tr("state.notifications.turn_on")
+}
 
 type PostKey = (String, String);
 
@@ -29,27 +33,27 @@ pub fn post_followed(state: Option<PostFollowState>, participated: bool) -> bool
     }
 }
 
-pub fn follow_label(followed: bool) -> &'static str {
+pub fn follow_label(followed: bool) -> String {
     if followed {
-        TURN_OFF_NOTIFICATIONS
+        app_base::ui_locale::tr("state.notifications.turn_off")
     } else {
-        TURN_ON_NOTIFICATIONS
+        app_base::ui_locale::tr("state.notifications.turn_on")
     }
 }
 
-pub fn follow_notice(followed: bool) -> &'static str {
+pub fn follow_notice(followed: bool) -> String {
     if followed {
-        "Notifications turned on"
+        app_base::ui_locale::tr("state.post_follow.turned_on")
     } else {
-        "Notifications turned off"
+        app_base::ui_locale::tr("state.post_follow.turned_off")
     }
 }
 
-pub fn follow_failure(followed: bool) -> &'static str {
+pub fn follow_failure(followed: bool) -> String {
     if followed {
-        "Couldn't turn on notifications"
+        app_base::ui_locale::tr("state.post_follow.turn_on_failed")
     } else {
-        "Couldn't turn off notifications"
+        app_base::ui_locale::tr("state.post_follow.turn_off_failed")
     }
 }
 
@@ -128,7 +132,7 @@ impl AppState {
         cx.emit(crate::app_state::AppEvent::Directory);
         cx.notify();
         let Some(engine) = engine_or_demo else {
-            self.raise_notice(follow_notice(followed).to_owned(), None, cx);
+            self.raise_notice(follow_notice(followed), None, cx);
             return;
         };
         let (channel, root) = (channel_id.to_owned(), root_id.to_owned());

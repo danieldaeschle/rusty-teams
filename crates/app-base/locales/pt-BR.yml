@@ -101,7 +101,6 @@ settings:
     language: IDIOMA
     regional_format: FORMATO REGIONAL
     theme: TEMA
-    app_icon: ÍCONE DO APP
     appearance_and_sound: APARÊNCIA E SOM
     sound: SOM
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Claro
     theme_dark: Escuro
     theme_high_contrast: Alto contraste
-    app_icon: Ícone do app
-    app_icon_detail_windows: "Mostrado na barra de título, barra de tarefas e bandeja. Atalhos fixados mantêm o ícone do .exe"
-    app_icon_detail: "Mostrado na barra de título, barra de tarefas e bandeja"
     language:
       title: Idioma
       detail: Idioma do Rusty Teams e dos controles
@@ -718,6 +714,7 @@ auth:
     personal_account_unsupported: Contas pessoais da Microsoft ainda não são compatíveis. Entre com uma conta corporativa ou de estudante. O app verifica novamente a cada minuto.
     live_unavailable: Atualizações em tempo real indisponíveis
     last_synced: "Última sincronização %{time}"
+    sign_in_page: "Página de login: %{host}"
   email_prompt:
     title: Entrar no Teams
     hint: Digite seu e-mail para que o app diferencie uma conta corporativa ou de estudante de uma conta pessoal.

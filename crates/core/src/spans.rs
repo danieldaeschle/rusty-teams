@@ -279,6 +279,8 @@ fn convert_children(element: ElementRef<'_>) -> Vec<Span> {
 /// How deep elements nest before the rest becomes plain text. Conversion and everything that
 /// walks the spans afterwards recurse per level, so a message or file of a few thousand nested
 /// tags would overflow a thread's stack and abort the app. Real messages nest a few levels.
+/// It caps elements, not spans: one styled element can wrap its text in up to six spans
+/// (`apply_styles`), so a span tree can still be a few hundred levels deep.
 const MAX_NESTING: usize = 64;
 
 thread_local! {
@@ -414,10 +416,15 @@ fn list(element: ElementRef<'_>) -> Span {
     for child in element.children().filter_map(ElementRef::wrap) {
         match child.value().name() {
             "li" => items.push(convert_children(child)),
-            "ul" | "ol" => match items.last_mut() {
-                Some(previous) => previous.push(list(child)),
-                None => items.push(vec![list(child)]),
-            },
+            "ul" | "ol" => {
+                let nested = nested_list(child);
+                match items.last_mut() {
+                    Some(previous) => previous.extend(nested),
+                    // A capped list without text adds no empty bullet.
+                    None if nested.is_empty() => {}
+                    None => items.push(nested),
+                }
+            }
             _ => {}
         }
     }
@@ -430,6 +437,17 @@ fn list(element: ElementRef<'_>) -> Span {
             .unwrap_or(1),
         items,
     }
+}
+
+/// A list directly inside a list recurses here, not through `convert_element`, so it takes a
+/// nesting level itself; past the cap it keeps only its text.
+fn nested_list(element: ElementRef<'_>) -> Vec<Span> {
+    let mut spans = Vec::new();
+    match NestingLevel::enter() {
+        Some(_level) => spans.push(list(element)),
+        None => push_text(&mut spans, &raw_text(element)),
+    }
+    spans
 }
 
 fn table(element: ElementRef<'_>) -> Span {
@@ -932,7 +950,7 @@ fn squeeze_spaces(text: &str) -> String {
     let mut squeezed = String::with_capacity(text.len());
     let mut previous_space = false;
     for character in text.chars() {
-        let is_space = character.is_whitespace() && character != '\u{a0}';
+        let is_space = character.is_whitespace() && !matches!(character, '\u{a0}' | '\u{202f}');
         if is_space {
             if !previous_space {
                 squeezed.push(' ');
@@ -987,6 +1005,16 @@ mod tests {
         );
     }
 
+    /// French sets a no-break space or a narrow one before `?`; neither becomes a plain
+    /// space, where the line could break.
+    #[test]
+    fn no_break_spaces_stay_no_break_spaces() {
+        assert_eq!(
+            html_to_spans("vendredi\u{a0}? samedi\u{202f}?"),
+            vec![Span::Text("vendredi\u{a0}? samedi\u{202f}?".into())]
+        );
+    }
+
     #[test]
     fn spaces_at_the_edge_of_inline_formatting_survive() {
         assert_eq!(
@@ -1022,6 +1050,9 @@ mod nesting_tests {
                 | Span::Italic(children)
                 | Span::BlockQuote(children)
                 | Span::Indent { children, .. } => 1 + depth(children),
+                Span::List { items, .. } => {
+                    1 + items.iter().map(|item| depth(item)).max().unwrap_or(0)
+                }
                 _ => 1,
             })
             .max()
@@ -1030,8 +1061,15 @@ mod nesting_tests {
 
     #[test]
     fn deeply_nested_html_keeps_its_text_without_overflowing_the_stack() {
-        for tag in ["div", "blockquote", "b"] {
-            let html = format!("<{tag}>").repeat(5_000) + "deep text";
+        for (open, tag) in [
+            ("<div>", "div"),
+            ("<blockquote>", "blockquote"),
+            ("<b>", "b"),
+            // A list directly inside a list takes another path than other elements.
+            ("<ul>", "ul"),
+            ("<ol><li>x</li>", "ol"),
+        ] {
+            let html = open.repeat(5_000) + "deep text";
             // A small stack, like a background thread's: before the cap, 1,000 levels aborted.
             let spans = std::thread::Builder::new()
                 .stack_size(512 * 1024)

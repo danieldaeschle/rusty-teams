@@ -14,7 +14,7 @@ use crate::notify::NotificationCenter;
 use crate::notify::rules::{Corner, Settings};
 use crate::notify::sounds::AlertSound;
 use crate::presence_follow::{
-    MANAGE_STATUS_NOTIFICATIONS, STATUS_NOTIFICATIONS_DESCRIPTION, TURN_OFF,
+    manage_status_notifications, status_notifications_description, turn_off,
 };
 use crate::theme;
 
@@ -140,7 +140,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             |settings| &mut settings.sounds.urgent_sound_type,
         ))
         .children(call_sounds)
-        .child(caption("TEAMS AND CHANNELS"))
+        .child(caption(tr("settings.caption.teams_and_channels")))
         .child(account_select(
             app,
             (
@@ -154,19 +154,27 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         ))
         .child(account_select(
             app,
-            ("settings-team-mentions", "Team @mentions", ""),
+            (
+                "settings-team-mentions",
+                tr("settings.notifications.team_mentions"),
+                "",
+            ),
             &ACTIVITY_OR_OFF,
             account.team_mentions,
             ChatSettingChange::TeamMentions,
         ))
         .child(account_select(
             app,
-            ("settings-channel-mentions", "Channel @mentions", ""),
+            (
+                "settings-channel-mentions",
+                tr("settings.notifications.channel_mentions"),
+                "",
+            ),
             &ACTIVITY_OR_OFF,
             account.channel_mentions,
             ChatSettingChange::ChannelMentions,
         ))
-        .child(caption("CHAT"))
+        .child(caption(tr("settings.caption.chat")))
         .child(account_select(
             app,
             (
@@ -180,7 +188,11 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         ))
         .child(account_select(
             app,
-            ("settings-personal-mentions", "Personal @mentions", ""),
+            (
+                "settings-personal-mentions",
+                tr("settings.notifications.personal_mentions"),
+                "",
+            ),
             &MENTIONS,
             account.personal_mentions,
             ChatSettingChange::PersonalMentions,
@@ -189,7 +201,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             app,
             (
                 "settings-everyone-mentions",
-                "Everyone in chat @mentions",
+                tr("settings.notifications.everyone_mentions"),
                 "",
             ),
             &ACTIVITY_OR_OFF,
@@ -207,7 +219,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             account.likes,
             ChatSettingChange::Likes,
         ))
-        .child(caption("MEETINGS AND CALLS"))
+        .child(caption(tr("settings.caption.meetings_and_calls")))
         .child(account_select(
             app,
             (
@@ -220,10 +232,10 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             ChatSettingChange::MeetingChats,
         ))
         .child(hide_in_calls)
-        .child(caption("PEOPLE"))
+        .child(caption(tr("settings.caption.people")))
         .child(control_row(
-            MANAGE_STATUS_NOTIFICATIONS,
-            STATUS_NOTIFICATIONS_DESCRIPTION,
+            manage_status_notifications(),
+            status_notifications_description(),
             div(),
         ))
         .children(followed_rows(app, cx))
@@ -239,7 +251,7 @@ fn followed_rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
             control_row(
                 person.name.clone(),
                 "",
-                text_button(("settings-unfollow-presence", index), TURN_OFF).on_click(
+                text_button(("settings-unfollow-presence", index), turn_off()).on_click(
                     move |_, _, cx| {
                         app.update(cx, |state, cx| {
                             state.set_presence_followed(&user_id, &name, false, cx)
@@ -256,7 +268,7 @@ fn preview_toggle(app: &Entity<AppState>, on: bool) -> Stateful<Div> {
     toggle_row(
         "settings-preview",
         tr("settings.notifications.show_preview"),
-        "Off: only \"New message\"",
+        tr("settings.notifications.show_preview_detail"),
         theme::text_muted(),
         on,
     )
@@ -315,7 +327,7 @@ fn sound_row(
         .iter()
         .map(|sound| {
             let (center, sound) = (center.clone(), *sound);
-            Choice::new(sound.label(), sound == current, move |cx| {
+            Choice::new(alert_sound_label(sound), sound == current, move |cx| {
                 center.update(cx, |center, cx| {
                     center.update_settings(cx, |settings| *field(settings) = sound);
                     center.preview_sound(sound.file_name(), cx);
@@ -332,11 +344,18 @@ fn sound_row(
             .items_center()
             .child(select(id, current.label(), !enabled, choices))
             .child(
-                text_button(preview_id, "Preview").on_click(move |_, _, cx| {
+                text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {
                     preview_center.update(cx, |center, cx| {
                         center.preview_sound(current.file_name(), cx)
                     })
                 }),
             ),
     )
+}
+
+fn alert_sound_label(sound: AlertSound) -> String {
+    match sound {
+        AlertSound::Default | AlertSound::DefaultUrgent => tr("settings.sound_choice.default"),
+        other => other.label().to_owned(),
+    }
 }

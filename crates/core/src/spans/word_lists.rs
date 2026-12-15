@@ -35,7 +35,7 @@ fn word_item(paragraph: ElementRef<'_>) -> Option<(WordItem, Option<ElementRef<'
     if paragraph
         .ancestors()
         .filter_map(ElementRef::wrap)
-        .any(|ancestor| matches!(ancestor.value().name(), "td" | "th" | "li"))
+        .any(|ancestor| matches!(ancestor.value().name(), "td" | "th"))
     {
         return None;
     }
@@ -74,35 +74,43 @@ fn tag(html: &str) -> Node {
 // Word stores list items as sibling paragraphs. Rebuild the list before paragraph
 // spacing runs so Word's margins don't split a list or add a second indent.
 pub(super) fn normalize(fragment: &mut Html) {
-    let items: Vec<_> = fragment
+    let mut items = Vec::new();
+    let mut markers = Vec::new();
+    for paragraph in fragment
         .root_element()
         .descendants()
         .filter_map(ElementRef::wrap)
-        .filter_map(|paragraph| {
-            let (item, marker) = word_item(paragraph)?;
-            let previous = paragraph.prev_siblings().find(|node| match node.value() {
-                Node::Text(text) => !text.trim().is_empty(),
-                Node::Element(_) => true,
-                _ => false,
-            });
-            Some((
-                paragraph.id(),
-                previous.map(|node| node.id()),
-                item,
-                marker.map(|node| node.id()),
-            ))
-        })
-        .collect();
+    {
+        let Some((item, marker)) = word_item(paragraph) else {
+            continue;
+        };
+        if let Some(marker) = marker {
+            markers.push(marker.id());
+        }
+        if paragraph
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|ancestor| ancestor.value().name() == "li")
+        {
+            continue;
+        }
+        let previous = paragraph.prev_siblings().find(|node| match node.value() {
+            Node::Text(text) => !text.trim().is_empty(),
+            Node::Element(_) => true,
+            _ => false,
+        });
+        items.push((paragraph.id(), previous.map(|node| node.id()), item));
+    }
+    for marker in markers {
+        fragment.tree.get_mut(marker).unwrap().detach();
+    }
     if items.is_empty() {
         return;
     }
     let li = tag("<li>");
     let mut open: Vec<(WordItem, _)> = Vec::new();
     let mut last = None;
-    for (id, previous, item, marker) in items {
-        if let Some(marker) = marker {
-            fragment.tree.get_mut(marker).unwrap().detach();
-        }
+    for (id, previous, item) in items {
         if previous != last {
             open.clear();
         }

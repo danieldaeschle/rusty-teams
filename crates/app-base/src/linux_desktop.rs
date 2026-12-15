@@ -63,6 +63,14 @@ impl Layout {
         self.data_dir.join("icons").join("hicolor")
     }
 
+    /// Where the tray's one-colour glyphs go, see `notify::platform::linux_tray`.
+    pub fn tray_glyph_file(&self, name: &str) -> PathBuf {
+        self.icons_dir()
+            .join("symbolic")
+            .join("apps")
+            .join(format!("{name}.svg"))
+    }
+
     pub fn icon_file(&self, size: u32) -> PathBuf {
         self.icons_dir()
             .join(format!("{size}x{size}"))
@@ -118,6 +126,12 @@ pub fn ask_again(store: &store::Store) {
     let _ = store.set_meta(DONT_ASK_META_KEY, "0");
 }
 
+/// The tray's one-colour glyphs in the user's `hicolor`: plain, and with the unread dot.
+pub const TRAY_GLYPH_NAMES: [&str; 2] = [
+    "rusty-teams-tray-symbolic",
+    "rusty-teams-tray-unread-symbolic",
+];
+
 /// Removes the menu entry and the installed binary (with a staged update). Sign-in
 /// and cache stay. A running installed copy keeps running.
 pub fn uninstall(layout: &Layout) -> io::Result<()> {
@@ -131,6 +145,9 @@ pub fn uninstall(layout: &Layout) -> io::Result<()> {
     }
     for size in ICON_SIZES {
         remove(layout.icon_file(size))?;
+    }
+    for name in TRAY_GLYPH_NAMES {
+        remove(layout.tray_glyph_file(name))?;
     }
     // Only when empty: anything else in there belongs to the user.
     let _ = fs::remove_dir(&install_dir);
@@ -261,12 +278,7 @@ pub fn refresh_desktop_caches(layout: &Layout) {
 /// GNOME and KDE draw the dock and app grid from the `.desktop` entry's icon, which a
 /// Wayland window cannot replace, so the chosen app icon goes into the user's `hicolor`.
 /// Writes run one at a time and only the latest choice is applied.
-/// `alternatives` are the icons other than the default.
-pub fn show_app_icon(
-    bytes: &'static [u8],
-    is_default: bool,
-    alternatives: &'static [&'static [u8]],
-) {
+pub fn show_app_icon(bytes: &'static [u8], is_default: bool) {
     static LATEST: AtomicU64 = AtomicU64::new(0);
     static WRITING: Mutex<()> = Mutex::new(());
     // A Flatpak's data folder and icon name are its own; nothing reads a copy written there.
@@ -284,16 +296,20 @@ pub fn show_app_icon(
         if LATEST.load(Ordering::SeqCst) != request {
             return;
         }
-        let changed = match icon_plan(&layout, bytes, is_default, alternatives) {
-            IconPlan::Keep => false,
+        let plan = icon_plan(&layout, bytes, is_default);
+        let applied = match plan {
+            IconPlan::Keep => true,
             IconPlan::Write => install_icon(&layout, bytes).is_ok(),
             IconPlan::Remove => ICON_SIZES
                 .iter()
                 .all(|size| remove(layout.icon_file(*size)).is_ok()),
         };
+        let changed = applied && plan != IconPlan::Keep;
         let marker = layout.chosen_icon_marker();
         if is_default {
-            let _ = remove(marker);
+            if applied {
+                let _ = remove(marker);
+            }
         } else if fs::create_dir_all(layout.install_dir()).is_ok() {
             let _ = fs::write(marker, b"");
         }
@@ -314,20 +330,16 @@ enum IconPlan {
 /// this app wrote (one of the `alternatives`) is replaced: the installers (AppRun, self-install) put
 /// their own default there, and a package (deb, rpm) ships it system-wide, where a user
 /// copy would hide its updates, so then the copy is removed instead.
-fn icon_plan(layout: &Layout, bytes: &[u8], is_default: bool, alternatives: &[&[u8]]) -> IconPlan {
-    let current = fs::read(layout.largest_icon()).ok();
-    let rendered = |icon: &[u8]| resized_png(icon, ICON_SIZES[0]);
+fn icon_plan(layout: &Layout, bytes: &[u8], is_default: bool) -> IconPlan {
     if !is_default {
-        return match (current, rendered(bytes)) {
+        let current = fs::read(layout.largest_icon()).ok();
+        return match (current, resized_png(bytes, ICON_SIZES[0])) {
             (Some(current), Some(wanted)) if current == wanted => IconPlan::Keep,
             _ => IconPlan::Write,
         };
     }
-    let ours = current.is_some_and(|current| {
-        alternatives
-            .iter()
-            .any(|other| rendered(other).is_some_and(|other| other == current))
-    });
+    // The marker outlives icons that no longer exist (the removed Microsoft Teams one).
+    let ours = layout.chosen_icon_marker().exists();
     match ours {
         false => IconPlan::Keep,
         true if layout.desktop_file().exists() => IconPlan::Write,
@@ -508,9 +520,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let layout = Layout::new(folder.path());
         let red = colored_png([200, 60, 40, 255]);
-        assert_eq!(icon_plan(&layout, &red, false, &[&red]), IconPlan::Write);
+        assert_eq!(icon_plan(&layout, &red, false), IconPlan::Write);
         install_icon(&layout, &red).unwrap();
-        assert_eq!(icon_plan(&layout, &red, false, &[&red]), IconPlan::Keep);
+        assert_eq!(icon_plan(&layout, &red, false), IconPlan::Keep);
     }
 
     #[test]
@@ -519,15 +531,17 @@ mod tests {
         let layout = Layout::new(folder.path());
         let (blue, red) = (png(300), colored_png([200, 60, 40, 255]));
         // Nothing there, or the installer's own default: left alone.
-        assert_eq!(icon_plan(&layout, &blue, true, &[&red]), IconPlan::Keep);
+        assert_eq!(icon_plan(&layout, &blue, true), IconPlan::Keep);
         install_icon(&layout, &colored_png([10, 200, 10, 255])).unwrap();
-        assert_eq!(icon_plan(&layout, &blue, true, &[&red]), IconPlan::Keep);
+        assert_eq!(icon_plan(&layout, &blue, true), IconPlan::Keep);
         // A chosen icon from before: removed for a package, restored for a self-install.
         install_icon(&layout, &red).unwrap();
-        assert_eq!(icon_plan(&layout, &blue, true, &[&red]), IconPlan::Remove);
+        fs::create_dir_all(layout.install_dir()).unwrap();
+        fs::write(layout.chosen_icon_marker(), b"").unwrap();
+        assert_eq!(icon_plan(&layout, &blue, true), IconPlan::Remove);
         fs::create_dir_all(layout.applications_dir()).unwrap();
         fs::write(layout.desktop_file(), "[Desktop Entry]\n").unwrap();
-        assert_eq!(icon_plan(&layout, &blue, true, &[&red]), IconPlan::Write);
+        assert_eq!(icon_plan(&layout, &blue, true), IconPlan::Write);
     }
 
     fn colored_png(rgba: [u8; 4]) -> Vec<u8> {

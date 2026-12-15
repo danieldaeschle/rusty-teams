@@ -44,6 +44,7 @@ mod italic;
 mod jumbo;
 mod legacy_card;
 mod library;
+mod line_fill;
 mod link_sync;
 mod links;
 mod mapping;
@@ -170,7 +171,7 @@ pub use graph::{
     CloudFile, DriveEntry, DriveFolder, FileReference, HostedImage, KeptAttachment, MentionTarget,
     MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
 };
-pub use images::{StoredImage, data_url_image};
+pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use links::{LinkPreview, first_public_link, is_public_link, link_preview, public_links};
 pub use mapping::{chat_record, message_record};
@@ -189,7 +190,12 @@ pub use message_window::{JumpPlan, WINDOW_PAGE_SIZE, WindowPage, jump_plan, with
 pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
 pub use presence::{Activity, Availability, Presence};
-pub use preview::{is_event_preview, preview_text};
+pub use preview::{
+    AUDIO_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW, IMAGE_PREVIEW,
+    LOOP_PREVIEW, RECORDING_READY_PREVIEW, RECORDING_STARTED_PREVIEW, RECORDING_STOPPED_PREVIEW,
+    TRANSCRIPT_PREVIEW, USER_ADDED_PREVIEW, USER_JOINED_PREVIEW, VIDEO_PREVIEW, is_event_preview,
+    preview_text,
+};
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};

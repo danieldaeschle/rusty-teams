@@ -6,7 +6,6 @@ use session::{Scope, Session};
 use crate::chat_listing::ChatListing;
 use crate::error::Error;
 use crate::graph_events::graph_event_page;
-use crate::json_id::id_text;
 use crate::messages::encode;
 
 const RECORDING_EVENT: &str = "#microsoft.graph.callRecordingEventMessageDetail";
@@ -110,19 +109,21 @@ impl<'a> Transcripts<'a> {
         recording.ok_or(TranscriptError::NoRecording)
     }
 
-    /// Chat service message pages, newest arrival first, until `visit` returns true.
+    /// Chat service message pages, newest change first, along the older-page links until `visit`
+    /// returns true; at most `MAX_MESSAGE_PAGES`.
     pub(crate) async fn visit_message_pages(
         &self,
         thread_id: &str,
         mut visit: impl FnMut(&Value) -> bool,
     ) -> Result<(), TranscriptError> {
         let listing = ChatListing::new(self.session);
-        let mut before_ms = None;
+        let mut older_link: Option<String> = None;
         for page_index in 0..MAX_MESSAGE_PAGES {
-            let page = match listing
-                .messages(thread_id, before_ms, MESSAGE_PAGE_SIZE)
-                .await
-            {
+            let page = match older_link.as_deref() {
+                None => listing.messages(thread_id, MESSAGE_PAGE_SIZE).await,
+                Some(link) => listing.messages_at(thread_id, link).await,
+            };
+            let page = match page {
                 Ok(page) => page,
                 Err(error) if page_index == 0 => return Err(chatsvc_failure(error)),
                 Err(_) => break,
@@ -130,12 +131,8 @@ impl<'a> Transcripts<'a> {
             if visit(&json!({"messages": page.messages})) {
                 break;
             }
-            before_ms = page
-                .messages
-                .iter()
-                .filter_map(|message| id_text(&message["id"])?.parse::<i64>().ok())
-                .min();
-            if !page.has_older || before_ms.is_none() {
+            older_link = page.older_link;
+            if older_link.is_none() {
                 break;
             }
         }

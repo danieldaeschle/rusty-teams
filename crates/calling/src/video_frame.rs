@@ -90,13 +90,28 @@ impl VideoHub {
     }
 
     pub fn publish(&self, key: VideoKey, picture: VideoPicture) {
-        self.frames
-            .lock()
-            .expect("video frames lock")
-            .insert(key, Arc::new(picture));
+        self.publish_if(key, picture, || true);
+    }
+
+    /// Publishes only if `current` holds while the frames are locked, so a frame checked
+    /// before a `forget` cannot land after it.
+    pub fn publish_if(
+        &self,
+        key: VideoKey,
+        picture: VideoPicture,
+        current: impl FnOnce() -> bool,
+    ) -> bool {
+        {
+            let mut frames = self.frames.lock().expect("video frames lock");
+            if !current() {
+                return false;
+            }
+            frames.insert(key, Arc::new(picture));
+        }
         if !self.pending.swap(true, Ordering::SeqCst) {
             let _ = self.notify.send(CallUpdate::VideoReady);
         }
+        true
     }
 
     pub fn drain(&self) -> Vec<(VideoKey, Arc<VideoPicture>)> {

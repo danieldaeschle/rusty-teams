@@ -29,32 +29,30 @@ impl RecordBlock {
     pub fn reason(self, feature: RecordFeature) -> &'static str {
         match (self, feature) {
             (RecordBlock::Role, RecordFeature::Recording) => {
-                "Only meeting organisers and presenters can control recording"
+                crate::i18n::tr_static("calls.model.rr_role_recording")
             }
             (RecordBlock::Role, RecordFeature::Transcription) => {
-                "Only meeting organisers and presenters can control transcription"
+                crate::i18n::tr_static("calls.model.rr_role_transcription")
             }
             (RecordBlock::OrganizerOff, _) => {
-                "Unavailable because the meeting organiser has disabled recording for this meeting"
+                crate::i18n::tr_static("calls.model.rr_organizer_off")
             }
             (RecordBlock::OrganizerOnly, _) => {
-                "Only meeting organiser and co-organiser can control recording for this meeting"
+                crate::i18n::tr_static("calls.model.rr_organizer_only")
             }
-            (RecordBlock::Busy, _) => "Starting...",
-            (RecordBlock::External, _) => {
-                "Unavailable to people in a different org from the organiser"
-            }
+            (RecordBlock::Busy, _) => crate::i18n::tr_static("calls.model.rr_starting"),
+            (RecordBlock::External, _) => crate::i18n::tr_static("calls.model.rr_external"),
             (RecordBlock::CallPolicy, RecordFeature::Recording) => {
-                "Unavailable for this call due to organisation policy. Reach out to your IT admin to get access."
+                crate::i18n::tr_static("calls.model.rr_call_policy")
             }
             (RecordBlock::MeetingPolicy, RecordFeature::Recording) => {
-                "Unavailable for this meeting due to organisation policy. Reach out to your IT admin to get access."
+                crate::i18n::tr_static("calls.model.rr_meeting_policy")
             }
             (
                 RecordBlock::CallPolicy | RecordBlock::MeetingPolicy,
                 RecordFeature::Transcription,
-            ) => "Unavailable due to org policy. Reach out to your IT admin to get access.",
-            (RecordBlock::Capability, _) => "Unavailable in this meeting",
+            ) => crate::i18n::tr_static("calls.model.rr_org_policy"),
+            (RecordBlock::Capability, _) => crate::i18n::tr_static("calls.model.rr_capability"),
         }
     }
 }

@@ -107,10 +107,7 @@ impl ConversationView {
             return;
         }
         if needs_upload(&entry, destination) {
-            self.show_notice(
-                "Large images upload as files - check the draft and press Send",
-                cx,
-            );
+            self.show_notice(&crate::i18n::tr("conversation.notice.large_images"), cx);
             self.edit_proposal(window, cx);
             return;
         }

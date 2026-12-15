@@ -246,7 +246,7 @@ fn render_svg_in_child(source: &str, dark: bool) -> Result<String, DiagramError>
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dirs) = store::account::project_dirs() {
+    if let Some(dirs) = store::account::process().dirs() {
         command.env("XDG_CACHE_HOME", dirs.cache_dir().join("mermaid"));
     }
     #[cfg(windows)]

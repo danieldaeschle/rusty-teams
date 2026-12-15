@@ -19,7 +19,6 @@ use crate::error::{Error, Result};
 use crate::remote::{ChatsPage, RemotePage};
 
 const THREADS_IN_FLIGHT: usize = 6;
-const OLDER_PAGE_MARKER: &str = "chatsvc:older";
 
 /// Profiles looked up so far; `None` when the directory does not know the id, such as a bot.
 static PROFILES: LazyLock<Mutex<HashMap<String, Option<UserProfile>>>> =
@@ -164,28 +163,28 @@ impl<'a> NativeChats<'a> {
             .collect())
     }
 
+    /// The newest page, or with `older_link` the page behind a [`RemotePage::next_link`] of this chat.
     pub async fn messages(
         &self,
         chat_id: &str,
-        before: Option<DateTime<Utc>>,
+        older_link: Option<&str>,
         page_size: usize,
     ) -> Result<RemotePage> {
-        let page = ChatListing::new(self.session)
-            .messages(
-                chat_id,
-                before.map(|time| time.timestamp_millis()),
-                page_size,
-            )
-            .await?;
+        let listing = ChatListing::new(self.session);
+        let page = match older_link {
+            None => listing.messages(chat_id, page_size).await?,
+            Some(link) => listing.messages_at(chat_id, link).await?,
+        };
         Ok(RemotePage {
             items: page
                 .messages
                 .iter()
                 .filter_map(|message| graph_message(chat_id, message))
                 .collect(),
-            next_link: page.has_older.then(|| OLDER_PAGE_MARKER.to_owned()),
+            next_link: page.older_link,
+            older_unfollowed: page.older_unfollowed,
             oldest_at: page
-                .oldest_arrival_ms
+                .covered_from_ms
                 .and_then(DateTime::from_timestamp_millis),
         })
     }

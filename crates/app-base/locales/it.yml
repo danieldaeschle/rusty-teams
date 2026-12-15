@@ -101,7 +101,6 @@ settings:
     language: LINGUA
     regional_format: FORMATO INTERNAZIONALE
     theme: TEMA
-    app_icon: ICONA DELL'APP
     appearance_and_sound: ASPETTO E SUONI
     sound: SUONI
   calendar:
@@ -252,9 +251,6 @@ settings:
     theme_light: Chiaro
     theme_dark: Scuro
     theme_high_contrast: Contrasto elevato
-    app_icon: Icona dell'app
-    app_icon_detail_windows: "Mostrata nella barra del titolo, nella barra delle applicazioni e nell'area di notifica. I collegamenti aggiunti mantengono l'icona del file .exe"
-    app_icon_detail: "Mostrata nella barra del titolo, nella barra delle applicazioni e nell'area di notifica"
     language:
       title: Lingua
       detail: Lingua di Rusty Teams e dei controlli
@@ -724,6 +720,7 @@ auth:
     personal_account_unsupported: Gli account Microsoft personali non sono ancora supportati. Accedi con un account aziendale o dell'istituto di istruzione. L'app ricontrolla una volta al minuto.
     live_unavailable: Aggiornamenti in tempo reale non disponibili
     last_synced: "Ultima sincronizzazione %{time}"
+    sign_in_page: "Pagina di accesso: %{host}"
   email_prompt:
     title: Accedi a Teams
     hint: Immetti il tuo indirizzo di posta elettronica in modo che l'app possa distinguere un account aziendale o dell'istituto di istruzione da uno personale.

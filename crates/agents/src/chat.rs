@@ -117,15 +117,6 @@ pub async fn list_models(profile: &AgentProfile) -> Result<Vec<String>, String> 
     Ok(names)
 }
 
-pub async fn probe_backend(profile: &AgentProfile) -> Result<String, String> {
-    let names = list_models(profile).await?;
-    Ok(match names.len() {
-        1 => names[0].clone(),
-        2..=4 => names.join(", "),
-        count => format!("{count} models"),
-    })
-}
-
 fn models_endpoint(profile: &AgentProfile) -> Result<(String, String, bool), String> {
     match &profile.backend {
         AgentBackend::OpenAi {

@@ -22,3 +22,7 @@ MACOSX_DEPLOYMENT_TARGET = "14.0"
 # link flags never reach the final binary.
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "link-arg=-ObjC"]
+
+# Intel Macs: the x86_64 libwebrtc (webrtc-mac-x64-release) has the same unlinked ObjC categories.
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-ObjC"]

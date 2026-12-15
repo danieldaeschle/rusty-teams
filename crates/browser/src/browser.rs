@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -12,14 +13,19 @@ use crate::bidi::Bidi;
 use crate::config::{Config, Engine};
 use crate::error::BrowserError;
 use crate::http;
-use crate::launch::{LaunchRequest, Launcher, SystemLauncher};
-use crate::targets::{self, APPS, App, LoginState, Mode, PERSONAL_APPS, Tab, VersionInfo};
+use crate::launch::{LaunchRequest, Launcher, Owner, SystemLauncher};
+use crate::targets::{self, APPS, App, LoginState, Mode, Tab, VersionInfo};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TAB_TIMEOUT: Duration = Duration::from_secs(10);
 const CDP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a fresh browser may take to show its first tab.
 const START_TAB_WAIT: Duration = Duration::from_secs(3);
+/// How long Firefox gets to answer `browser.close`.
+const QUIT_ANSWER: Duration = Duration::from_secs(2);
+/// How long Firefox gets to quit by itself after `browser.close` before SIGTERM. Firefox 162 on
+/// Linux quit in about 2 s and had written its cookies after 5 s.
+const QUIT_GRACE: Duration = Duration::from_secs(5);
 /// Personal ready check (ADR 0031): a still-valid auth.fl.teams access token in the page
 /// MSAL cache (needed for consumer authz → SkypeToken). Cookie-only probes against /me
 /// return 401 even when the SPA shell is painted.
@@ -31,6 +37,8 @@ pub struct Status {
     pub mode: Mode,
     pub tabs: Vec<Tab>,
     pub login_state: LoginState,
+    /// The host of the page a pending sign-in shows.
+    pub sign_in_host: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,11 +98,12 @@ struct Inner {
     bidi: Option<Bidi>,
     /// How long the Teams page has fresh tokens but none for IC3, for the sign-in fallback.
     other_wait: std::sync::Mutex<Option<crate::sign_in_ready::OtherWait>>,
-    /// Whether the browser on the port runs this profile, kept while the port keeps answering.
-    owner: std::sync::Mutex<Option<bool>>,
+    /// The port's owner, kept while the port answers; this profile's browser only while its
+    /// process runs, so a listener that replaced it is checked again.
+    owner: std::sync::Mutex<Option<Owner>>,
     /// Counts the app's launches of the browser, so watchers reconnect at once.
     launches: tokio::sync::watch::Sender<u64>,
-    /// The user name of the account the app is signed in as, once it knows it.
+    /// The user name of the account that signs in, when the app knows one.
     login_hint: std::sync::OnceLock<Box<dyn Fn() -> Option<String> + Send + Sync>>,
     /// Work or personal surface(s) this browser session opens and parks.
     apps: &'static [App],
@@ -211,17 +220,6 @@ impl Browser {
         )?))
     }
 
-    /// Like [`detect_with_profile_names`], launching `teams.live.com` for personal context.
-    pub fn detect_personal(
-        chrome_profile: &str,
-        firefox_profile: &str,
-    ) -> Result<Browser, BrowserError> {
-        Ok(Browser::with_apps(
-            Config::detect_with_profile_names(chrome_profile, firefox_profile)?,
-            &PERSONAL_APPS,
-        ))
-    }
-
     pub fn new(config: Config) -> Browser {
         Browser::with_apps(config, &APPS)
     }
@@ -269,16 +267,17 @@ impl Browser {
         &self.inner.config
     }
 
-    /// Where to read the user name of the account the app is signed in as. Teams passes a
-    /// `login_hint` of its start URL on to its sign-in, so a sign-in in a fresh profile already
-    /// names the account. Set once; later calls are ignored.
+    /// Where to read the user name of the account that signs in: the one the app is signed in as,
+    /// or before that the one its user named. Teams passes a `login_hint` of its start URL on to
+    /// its sign-in, so a sign-in in a fresh profile already names the account. Set once; later
+    /// calls are ignored.
     pub fn set_login_hint(&self, hint: impl Fn() -> Option<String> + Send + Sync + 'static) {
         let _ = self.inner.login_hint.set(Box::new(hint));
     }
 
-    /// The app this profile is managing: `Personal` for a `detect_personal` browser, `Teams`
-    /// otherwise. `probe_renderer`/`teams_sign_in_ready` use this instead of hardcoding Teams,
-    /// so one browser can serve either surface (ADR 0031).
+    /// The app this profile is managing: `Personal` for a browser built with `PERSONAL_APPS`,
+    /// `Teams` otherwise. `probe_renderer`/`teams_sign_in_ready` use this instead of hardcoding
+    /// Teams, so one browser can serve either surface (ADR 0031).
     fn primary_app(&self) -> App {
         self.inner.apps.first().copied().unwrap_or(App::Teams)
     }
@@ -295,15 +294,40 @@ impl Browser {
                 mode: Mode::Visible,
                 tabs: Vec::new(),
                 login_state: LoginState::Unknown,
+                sign_in_host: None,
             });
         }
         let tabs = self.tabs().await?;
+        let from_teams = self.from_teams(&tabs).await;
         Ok(Status {
             running: true,
             mode: self.mode(),
-            login_state: targets::login_state(&tabs),
+            login_state: targets::login_state(&tabs, self.inner.apps, &from_teams),
+            sign_in_host: targets::sign_in_page(&tabs, self.inner.apps, &from_teams)
+                .and_then(|tab| tab.host.clone()),
             tabs,
         })
+    }
+
+    /// The [`targets::provider_candidates`] whose tab started on Teams: Chromium answers from the
+    /// tab's history, Firefox from the first page its session saw in the tab.
+    async fn from_teams(&self, tabs: &[Tab]) -> HashSet<String> {
+        let candidates = targets::provider_candidates(tabs, self.inner.apps);
+        if let Some(bidi) = &self.inner.bidi {
+            return bidi.started_on_teams(candidates.iter().map(|tab| tab.id.as_str()));
+        }
+        let port = self.inner.config.port;
+        let answers =
+            futures_util::future::join_all(candidates.into_iter().map(|tab| async move {
+                let url = format!("ws://127.0.0.1:{port}/devtools/page/{}", tab.id);
+                let history =
+                    cdp_call(&url, "Page.getNavigationHistory", json!({}), CDP_TIMEOUT).await;
+                history
+                    .is_ok_and(|history| targets::started_on_teams(&history))
+                    .then(|| tab.id.clone())
+            }))
+            .await;
+        answers.into_iter().flatten().collect()
     }
 
     pub async fn is_running(&self) -> bool {
@@ -354,14 +378,14 @@ impl Browser {
     }
 
     pub async fn tabs(&self) -> Result<Vec<Tab>, BrowserError> {
+        if self.port_taken().await {
+            return Err(BrowserError::PortTaken(self.inner.config.port));
+        }
         let tabs = if let Some(bidi) = &self.inner.bidi {
             bidi.tabs().await?
         } else {
             let response =
                 http::request(self.inner.config.port, "GET", "/json/list", HTTP_TIMEOUT).await?;
-            if self.port_taken().await {
-                return Err(BrowserError::PortTaken(self.inner.config.port));
-            }
             targets::parse_tabs(&response.body)?
         };
         self.note_mcas(&tabs);
@@ -798,9 +822,10 @@ impl Browser {
 
     async fn ensure_tabs_locked(&self) -> Result<(), BrowserError> {
         let tabs = self.tabs().await?;
-        let login_open = tabs.iter().any(|tab| tab.login);
+        let from_teams = self.from_teams(&tabs).await;
+        let sign_in_pending = targets::sign_in_pending(&tabs, self.inner.apps, &from_teams);
         for app in self.inner.apps.iter().copied() {
-            if targets::app_tab(&tabs, app).is_none() && !login_open {
+            if targets::app_tab(&tabs, app).is_none() && !sign_in_pending {
                 self.open_tab(app).await?;
             }
         }
@@ -901,6 +926,15 @@ impl Browser {
         }
         std::fs::write(&config.mode_file, mode.file_content())?;
         self.wait_until_running().await?;
+        if let Some(bidi) = &self.inner.bidi
+            && request
+                .start_urls
+                .iter()
+                .all(|url| targets::is_app_url(url))
+            && let Err(error) = bidi.note_launched().await
+        {
+            log::warn!("could not note the launched tabs: {error}");
+        }
         self.open_ignored_start_urls(&request.start_urls).await
     }
 
@@ -954,7 +988,12 @@ impl Browser {
         let timeouts = &self.inner.timeouts;
         let deadline = tokio::time::Instant::now() + timeouts.start;
         while tokio::time::Instant::now() < deadline {
+            // The owner is told only once the port answers; checked before, a listener that
+            // binds in between would pass.
             if self.is_running().await {
+                if self.port_taken().await {
+                    return Err(BrowserError::PortTaken(self.inner.config.port));
+                }
                 return Ok(());
             }
             tokio::time::sleep(timeouts.poll).await;
@@ -980,11 +1019,11 @@ impl Browser {
         }
     }
 
-    /// Asks the browser to quit: Chromium over CDP, Firefox with SIGTERM, which also works while
-    /// another process holds its BiDi session.
+    /// Asks the browser to quit: Chromium over CDP, Firefox through its BiDi session and then
+    /// SIGTERM, which also stops a Firefox whose session another process holds.
     async fn close_gracefully(&self) {
         if let Some(bidi) = &self.inner.bidi {
-            // The window that just signed in is killed to go headless: keep its MSAL key first.
+            // The window that just signed in is stopped to go headless: keep its MSAL key first.
             let budget = self.inner.timeouts.msal_key;
             match tokio::time::timeout(budget, crate::bidi_transport::keep_msal_cache_key(bidi))
                 .await
@@ -997,7 +1036,45 @@ impl Browser {
             }
             let launcher = self.inner.launcher.clone();
             let port = self.inner.config.port;
-            let _ = tokio::task::spawn_blocking(move || launcher.terminate_listener(port)).await;
+            let pid = {
+                let launcher = launcher.clone();
+                tokio::task::spawn_blocking(move || launcher.browser_pid(port))
+                    .await
+                    .ok()
+                    .flatten()
+            };
+            let asked_at = std::time::Instant::now();
+            // NOTE: https://w3c.github.io/webdriver-bidi/#command-browser-close closes the
+            // connections in parallel with the answer, so a dropped connection still means a quit.
+            let asked =
+                match tokio::time::timeout(QUIT_ANSWER, crate::bidi_transport::quit(bidi)).await {
+                    Ok(Ok(())) => true,
+                    Ok(Err(BrowserError::SessionTaken(_) | BrowserError::NoBrowser(_))) => false,
+                    Ok(Err(error)) => {
+                        log::info!("browser.close: {error}");
+                        true
+                    }
+                    Err(_) => {
+                        log::warn!("browser.close got no answer within {QUIT_ANSWER:?}");
+                        true
+                    }
+                };
+            let term_at = if asked {
+                asked_at + QUIT_GRACE
+            } else {
+                asked_at
+            };
+            let give_up = asked_at + crate::process::EXIT_WAIT;
+            let _ = tokio::task::spawn_blocking(move || match pid {
+                Some(pid) => launcher.stop_pid(&pid, term_at, give_up),
+                None => {
+                    std::thread::sleep(
+                        term_at.saturating_duration_since(std::time::Instant::now()),
+                    );
+                    launcher.terminate_listener(port)
+                }
+            })
+            .await;
         } else if let Some(info) = self.version().await {
             let budget = self.inner.timeouts.msal_key;
             if let Err(error) =
@@ -1010,26 +1087,29 @@ impl Browser {
     }
 
     /// True when another program answers on the port: it is never driven, adopted, closed or
-    /// killed. The answer is kept until the port stops answering or the app starts or stops its
-    /// browser.
+    /// killed. A listener whose owner cannot be told is taken as this profile's browser.
     pub async fn port_taken(&self) -> bool {
-        if let Ok(owner) = self.inner.owner.lock()
-            && let Some(own) = *owner
-        {
-            return !own;
+        let port = self.inner.config.port;
+        if !crate::launch::answers(port).await {
+            self.forget_owner();
+            return false;
+        }
+        let cached = self.inner.owner.lock().ok().and_then(|owner| *owner);
+        match cached {
+            Some(Owner::Other) => return true,
+            // While this browser runs it holds the port, so no other program can listen on it.
+            Some(Owner::This { pid }) if self.inner.launcher.alive(pid) => return false,
+            _ => {}
         }
         let launcher = self.inner.launcher.clone();
-        let port = self.inner.config.port;
-        let own = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
+        let owner = tokio::task::spawn_blocking(move || launcher.runs_own_profile(port))
             .await
             .ok()
             .flatten();
-        if own.is_some()
-            && let Ok(mut owner) = self.inner.owner.lock()
-        {
-            *owner = own;
+        if let Ok(mut cached) = self.inner.owner.lock() {
+            *cached = owner;
         }
-        own == Some(false)
+        owner == Some(Owner::Other)
     }
 
     fn forget_owner(&self) {
@@ -1039,17 +1119,25 @@ impl Browser {
     }
 
     async fn stop_locked(&self, kill_fallback: bool) -> Result<(), BrowserError> {
+        self.forget_owner();
         if !self.is_running().await || self.port_taken().await {
             return Ok(());
         }
+        self.forget_owner();
         self.close_gracefully().await;
         let timeouts = &self.inner.timeouts;
-        if !self.wait_until_stopped().await && kill_fallback {
-            let launcher = self.inner.launcher.clone();
-            let port = self.inner.config.port;
-            let _ = tokio::task::spawn_blocking(move || launcher.kill_listener(port)).await;
-            self.wait_until_stopped().await;
+        if !self.wait_until_stopped().await {
+            if self.port_taken().await {
+                return Err(BrowserError::PortTaken(self.inner.config.port));
+            }
+            if kill_fallback {
+                let launcher = self.inner.launcher.clone();
+                let port = self.inner.config.port;
+                let _ = tokio::task::spawn_blocking(move || launcher.kill_listener(port)).await;
+                self.wait_until_stopped().await;
+            }
         }
+        self.forget_owner();
         if self.is_running().await {
             return Err(BrowserError::StopTimeout {
                 port: self.inner.config.port,

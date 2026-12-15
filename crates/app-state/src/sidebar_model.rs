@@ -114,6 +114,29 @@ pub struct SectionInput<'a> {
     pub offset: Zone,
 }
 
+/// The stored chat-list line is English for the bodies without text ("Sent a file"); shown in the UI language.
+fn localized_preview(text: &str) -> String {
+    use teams_core as core;
+    let key = match text {
+        core::IMAGE_PREVIEW => "sidebar.preview.image",
+        core::GIF_PREVIEW => "sidebar.preview.gif",
+        core::VIDEO_PREVIEW => "sidebar.preview.video",
+        core::FILE_PREVIEW => "sidebar.preview.file",
+        core::CARD_PREVIEW => "sidebar.preview.card",
+        core::FORWARD_PREVIEW => "sidebar.preview.forward",
+        core::AUDIO_PREVIEW => "sidebar.preview.audio",
+        core::LOOP_PREVIEW => "sidebar.preview.loop",
+        core::RECORDING_STARTED_PREVIEW => "sidebar.preview.recording_started",
+        core::RECORDING_STOPPED_PREVIEW => "sidebar.preview.recording_stopped",
+        core::RECORDING_READY_PREVIEW => "sidebar.preview.recording_ready",
+        core::TRANSCRIPT_PREVIEW => "sidebar.preview.transcript",
+        core::USER_ADDED_PREVIEW => "sidebar.preview.user_added",
+        core::USER_JOINED_PREVIEW => "sidebar.preview.user_joined",
+        _ => return text.to_owned(),
+    };
+    tr(key)
+}
+
 pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
     if chat.last_message_deleted {
         return Preview::Deleted;
@@ -131,7 +154,7 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
         .as_deref()
         .filter(|sender_id| !sender_id.is_empty());
     if sender_id.is_none() && is_event_preview(text) {
-        return Preview::Event(text.to_owned());
+        return Preview::Event(localized_preview(text));
     }
     let from_me = match (sender_id, me) {
         (Some(sender), Some(me)) => sender == me.user_id,
@@ -149,7 +172,7 @@ pub fn preview_for(chat: &ChatRecord, me: Option<&Person>) -> Preview {
     };
     Preview::Text {
         prefix,
-        text: text.to_owned(),
+        text: localized_preview(text),
     }
 }
 
@@ -289,6 +312,20 @@ pub fn channel_name_style(unread: bool, shown: bool, selected: bool) -> NameStyl
             NameWeight::Bold
         },
         highlighted: true,
+    }
+}
+
+/// Teams web chat list: an unread chat is bold in the main text color, a read one
+/// regular and muted (#377). The open chat keeps the main color. Unlike a
+/// channel, an unread chat stays bold while open; opening it marks it read.
+pub fn chat_name_style(unread: bool, selected: bool) -> NameStyle {
+    NameStyle {
+        weight: if unread {
+            NameWeight::Bold
+        } else {
+            NameWeight::Regular
+        },
+        highlighted: unread || selected,
     }
 }
 
@@ -988,6 +1025,24 @@ mod tests {
                 highlighted: true,
             }
         );
+    }
+
+    #[test]
+    fn read_chats_are_muted_and_unread_ones_bold() {
+        let style = |weight, highlighted| NameStyle {
+            weight,
+            highlighted,
+        };
+        assert_eq!(chat_name_style(true, false), style(NameWeight::Bold, true));
+        assert_eq!(
+            chat_name_style(false, false),
+            style(NameWeight::Regular, false)
+        );
+        assert_eq!(
+            chat_name_style(false, true),
+            style(NameWeight::Regular, true)
+        );
+        assert_eq!(chat_name_style(true, true), style(NameWeight::Bold, true));
     }
 
     #[test]

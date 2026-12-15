@@ -92,7 +92,6 @@ settings:
     language: TAAL
     regional_format: REGIONALE NOTATIE
     theme: THEMA
-    app_icon: APP-PICTOGRAM
     appearance_and_sound: UITERLIJK EN GELUID
     sound: GELUID
   calendar:
@@ -239,9 +238,6 @@ settings:
     theme_light: Licht
     theme_dark: Donker
     theme_high_contrast: Hoog contrast
-    app_icon: App-pictogram
-    app_icon_detail_windows: Zichtbaar in de titelbalk, de taakbalk en het systeemvak. Vastgemaakte snelkoppelingen houden het pictogram van het .exe-bestand
-    app_icon_detail: Zichtbaar in de titelbalk, de taakbalk en het systeemvak
     language:
       title: Taal
       detail: Taal voor Rusty Teams en de besturingselementen
@@ -699,6 +695,7 @@ auth:
     personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
     live_unavailable: Live-updates niet beschikbaar
     last_synced: "Laatst gesynchroniseerd %{time}"
+    sign_in_page: "Aanmeldpagina: %{host}"
 shell:
   settings_and_more: Instellingen en meer
 status_menu:

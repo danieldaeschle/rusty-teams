@@ -5,6 +5,38 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+fn report_stopped_share(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+    notice: String,
+) {
+    sync_software_audio(
+        &s.factory,
+        options,
+        &s.input,
+        s.muted || s.local_hold,
+        s.remote_audio.clone(),
+        &s.current.peer,
+        &s.track,
+        software_wanted(
+            s.mic_settings,
+            s.share_sound_wanted,
+            &s.local_video,
+            live.audio.as_ref(),
+        ),
+        false,
+        &mut s.software_audio,
+        s.mic_settings,
+        control,
+        timeline,
+    );
+    clear_share(control);
+    control.send(CallUpdate::Notice(notice));
+}
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn promote_escalation(
     s: &mut DriveState,
@@ -460,7 +492,7 @@ pub(super) async fn on_callback(
             {
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
-                let applied = if matches!(pending.change, Change::Hold(_))
+                let applied = if matches!(pending.change, Change::Hold { .. } | Change::Resume)
                     || (pending.change == Change::IceRestart && s.local_hold)
                 {
                     apply_hold_answer(
@@ -468,7 +500,7 @@ pub(super) async fn on_callback(
                         &answer.sdp,
                         &pending.signaled,
                         &pending.browser_offer,
-                        pending.change,
+                        &pending.change,
                         (s.layout == Layout::OneToOne)
                             .then_some(s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID)),
                         &mut s.current.held_camera_mid,
@@ -485,8 +517,15 @@ pub(super) async fn on_callback(
                 };
                 match applied {
                     Ok(()) => {
-                        if let Err(error) = s.local_video.apply_pending_share_parameters() {
-                            timeline.record("share parameters failed", error.to_string());
+                        let share_error = finish_share_answer(
+                            &mut s.local_video,
+                            &pending.change,
+                            answer.from_mixer,
+                            timeline,
+                        );
+                        let share_stopped = share_error.is_some();
+                        if let Some(notice) = share_error {
+                            report_stopped_share(s, options, live, control, timeline, notice);
                         }
                         if let Some(url) = answer.links.get("mediaAcknowledgement") {
                             let _ = s
@@ -496,8 +535,8 @@ pub(super) async fn on_callback(
                                 .await;
                         }
                         match pending.change {
-                            Change::Hold(hold) => {
-                                s.local_hold = hold;
+                            Change::Hold { .. } | Change::Resume => {
+                                s.local_hold = matches!(pending.change, Change::Hold { .. });
                                 silence_for_hold(
                                     s.local_hold,
                                     s.muted,
@@ -510,37 +549,16 @@ pub(super) async fn on_callback(
                                 )));
                             }
                             Change::Camera(on) => control.send(CallUpdate::Camera(on)),
-                            Change::Share(true)
-                                if !answer.from_mixer && !s.local_video.share_sending() =>
-                            {
-                                stop_unanswered_share(&mut s.local_video);
-                                sync_software_audio(
-                                    &s.factory,
-                                    options,
-                                    &s.input,
-                                    s.muted || s.local_hold,
-                                    s.remote_audio.clone(),
-                                    &s.current.peer,
-                                    &s.track,
-                                    software_wanted(
-                                        s.mic_settings,
-                                        s.share_sound_wanted,
-                                        &s.local_video,
-                                        live.audio.as_ref(),
-                                    ),
-                                    false,
-                                    &mut s.software_audio,
-                                    s.mic_settings,
-                                    control,
-                                    timeline,
-                                );
-                                clear_share(control);
-                                control.send(CallUpdate::Notice(SHARE_REFUSED_NOTICE.into()));
-                            }
                             Change::Share(_) | Change::IceRestart => {}
+                        }
+                        if share_stopped && !answer.from_mixer && s.local_video.share_sending() {
+                            commands::offer_share_stop(s, timeline).await;
                         }
                         if answer.from_mixer {
                             s.media_links.extend(answer.links.clone());
+                            if share_stopped {
+                                commands::tell_mixer_share(s, timeline);
+                            }
                             if pending.change == Change::IceRestart {
                                 return Ok(DriveStep::Stay);
                             }
@@ -656,17 +674,19 @@ pub(super) async fn on_callback(
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
                 s.negotiator.same_peer_offer_failed();
-                rollback_offer(&s.current.peer).await;
+                s.glare_resend = Some(
+                    pending
+                        .rollback_for_glare(
+                            &s.current.peer,
+                            s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+                        )
+                        .await,
+                );
                 s.local_video.share_offer_rolled_back();
                 timeline.record(
                     "glare",
                     "the remote offer is answered first, ours goes out again after",
                 );
-                s.glare_resend = Some(GlareResend {
-                    change: pending.change,
-                    reply_tags: pending.reply_tags,
-                    at: Instant::now() + GLARE_RESEND_LIMIT,
-                });
             }
             let action = s
                 .negotiator
@@ -840,11 +860,7 @@ pub(super) async fn on_callback(
                                     );
                                 }
                             }
-                            for mid in answered.remote.plan().screen_share_mids {
-                                if !s.layout_plan.screen_share_mids.contains(&mid) {
-                                    s.layout_plan.screen_share_mids.push(mid);
-                                }
-                            }
+                            remember_share_mids(&mut s.layout_plan, &answered.remote);
                             if on_pending {
                                 if let Some(pending) = s.next.as_mut() {
                                     pending.answered = Some(answered);
@@ -862,6 +878,30 @@ pub(super) async fn on_callback(
                                     &s.roster,
                                 );
                             } else if s.layout == Layout::OneToOne {
+                                let mut stopped = stop_removed_share(&mut s.local_video);
+                                if let Err(error) = adopt_negotiated_share(
+                                    &s.current.peer,
+                                    &answered.remote,
+                                    &mut s.local_video,
+                                ) {
+                                    timeline.record("sharing line not attached", error.to_string());
+                                    if s.local_video.share_live() {
+                                        stop_unanswered_share(&mut s.local_video);
+                                        stopped =
+                                            Some(notice_with_detail(SHARING_START_NOTICE, error));
+                                    }
+                                }
+                                if let Some(notice) = stopped {
+                                    if s.glare_resend
+                                        .as_ref()
+                                        .is_some_and(|retry| retry.change == Change::Share(true))
+                                    {
+                                        s.glare_resend = None;
+                                    }
+                                    report_stopped_share(
+                                        s, options, live, control, timeline, notice,
+                                    );
+                                }
                                 if let Some((mid, camera)) = moved_camera_line(
                                     &s.current.peer,
                                     s.direct_video_mid.as_deref(),
@@ -880,6 +920,12 @@ pub(super) async fn on_callback(
                                         timeline
                                             .record("video lines not attached", error.to_string());
                                     }
+                                }
+                                if let Some(resend) = &mut s.glare_resend {
+                                    resend.change.remember_hold_camera(
+                                        &s.current.peer,
+                                        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+                                    );
                                 }
                                 if answered.receiving_share_mid != s.remote_direct_share {
                                     if let Some(mid) = &s.remote_direct_share {
@@ -1259,16 +1305,19 @@ pub(super) async fn on_callback(
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
                 if let Some(pending) = s.same_peer.take() {
-                    rollback_offer(&s.current.peer).await;
                     if is_glare_rejection(&body) {
+                        let mut resend = pending
+                            .rollback_for_glare(
+                                &s.current.peer,
+                                s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+                            )
+                            .await;
+                        resend.reply_tags.clear();
+                        s.glare_resend = Some(resend);
                         s.local_video.share_offer_rolled_back();
                         timeline.record("glare", "our offer met theirs, it goes out again");
-                        s.glare_resend = Some(GlareResend {
-                            change: pending.change,
-                            reply_tags: Vec::new(),
-                            at: Instant::now() + GLARE_RESEND_LIMIT,
-                        });
                     } else {
+                        rollback_offer(&s.current.peer).await;
                         undo_change(pending.change, &mut s.local_video, control);
                     }
                 }

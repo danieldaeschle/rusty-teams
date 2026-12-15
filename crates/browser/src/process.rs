@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{Engine, Platform};
 use crate::error::BrowserError;
+use crate::launch::Owner;
 
 pub(crate) fn parse_ss_pid(output: &str) -> Option<u32> {
     let after = output.split("pid=").nth(1)?;
@@ -79,10 +80,18 @@ fn parse_ss_listener(output: &str, port: u16) -> Listener {
         })
 }
 
-/// `lsof` lists only the sockets it may see, so on macOS another user's listener reads as
-/// nobody.
-fn parse_lsof_listener(output: &str) -> Listener {
-    parse_lsof_pid(output).map_or(Listener::Nobody, Listener::Pid)
+/// `lsof` hides other users' sockets: an answering port with no listed PID is not ours.
+fn parse_lsof_listener(output: &str, port: u16) -> Listener {
+    parse_lsof_pid(output).map_or_else(
+        || {
+            if crate::launch::listening(port) {
+                Listener::Hidden
+            } else {
+                Listener::Nobody
+            }
+        },
+        Listener::Pid,
+    )
 }
 
 /// Like [`run`], but a failed command is an error: inside the Flatpak `flatpak-spawn` starts
@@ -110,7 +119,7 @@ fn localhost_listener(platform: Platform, port: u16) -> Result<Listener, Browser
         Platform::Macos => {
             let address = format!("-iTCP@127.0.0.1:{port}");
             let output = run_listing("lsof", &["-nP", &address, "-sTCP:LISTEN"], Some(1))?;
-            Ok(parse_lsof_listener(&output))
+            Ok(parse_lsof_listener(&output, port))
         }
         Platform::Windows | Platform::Wsl => Err(BrowserError::Cdp(
             "the owner of a port is not read here".into(),
@@ -125,22 +134,47 @@ fn profile_lock_pid(profile: &str) -> Option<u32> {
 }
 
 /// Whether the browser listening on `port` runs `profile`. `None` when nothing listens or that
-/// cannot be told: Windows, WSL, `ss`/`lsof` failed, or a Firefox whose command line cannot be
-/// read. Chromium is told by the pid in its profile lock, Firefox by its `--profile` argument.
+/// cannot be told: Windows, WSL, `ss`/`lsof` failed or saw no socket (another network
+/// namespace), or a Firefox whose command line cannot be read. Chromium is told by the pid in
+/// its profile lock or its `--user-data-dir` argument, Firefox by its `--profile` argument.
 pub(crate) fn listener_runs_profile(
     platform: Platform,
     port: u16,
     engine: Engine,
     profile: &str,
-) -> Option<bool> {
+) -> Option<Owner> {
     let pid = match localhost_listener(platform, port).ok()? {
         Listener::Nobody => return None,
-        Listener::Hidden => return Some(false),
+        Listener::Hidden => return Some(Owner::Other),
         Listener::Pid(pid) => pid,
     };
-    match engine {
-        Engine::Chromium => Some(profile_lock_pid(profile) == Some(pid)),
-        Engine::Firefox => firefox_runs_profile(platform, pid, profile),
+    let own = match engine {
+        Engine::Chromium => {
+            profile_lock_pid(profile) == Some(pid) || chromium_runs_profile(platform, pid, profile)
+        }
+        Engine::Firefox => firefox_runs_profile(platform, pid, profile)?,
+    };
+    Some(if own {
+        Owner::This { pid }
+    } else {
+        Owner::Other
+    })
+}
+
+/// Whether `pid` runs as this user. `kill(pid, 0)` fails for another user's process, so a PID
+/// taken over by another user never passes. Inside the Flatpak the PID is the host's and
+/// cannot be signalled from the sandbox, and Windows is not told here.
+pub(crate) fn alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        !crate::host::in_flatpak()
+            // SAFETY: signal 0 sends nothing; it only checks that the process may be signalled.
+            && i32::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
     }
 }
 
@@ -167,6 +201,25 @@ fn process_command_line(platform: Platform, pid: &str) -> Option<String> {
 fn command_runs_firefox_profile(command: &str, profile: &str) -> bool {
     let flag = format!("--profile {profile}");
     command.ends_with(&flag) || command.contains(&format!("{flag} "))
+}
+
+/// Whether `pid` was started with `--user-data-dir=<profile>`. A Flatpak browser writes the PID
+/// of its own namespace into `SingletonLock`, the same small number in every sandbox, so only
+/// its command line tells it apart from another sandboxed browser.
+fn chromium_runs_profile(platform: Platform, pid: u32, profile: &str) -> bool {
+    process_command_line(platform, &pid.to_string())
+        .is_some_and(|command| command_runs_chromium_profile(&command, profile))
+}
+
+/// `ps` joins the arguments with spaces, so the argument must end at a space or the end.
+fn command_runs_chromium_profile(command: &str, profile: &str) -> bool {
+    let wanted = format!("--user-data-dir={profile}");
+    command.match_indices(&wanted).any(|(start, _)| {
+        let before = command[..start].chars().next_back();
+        let after = command[start + wanted.len()..].chars().next();
+        before.is_none_or(|separator| separator == ' ')
+            && after.is_none_or(|separator| separator == ' ')
+    })
 }
 
 /// Lowercased basename: macOS `ps -o comm=` may return a full path.
@@ -211,34 +264,60 @@ fn process_image_name(platform: Platform, pid: &str) -> Result<String, BrowserEr
     Ok(output.split(',').next().unwrap_or_default().to_owned())
 }
 
-const EXIT_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const EXIT_WAIT: Duration = Duration::from_secs(10);
 const EXIT_POLL: Duration = Duration::from_millis(100);
 
 /// Asks the browser holding `port` to quit with SIGTERM and waits until the process is gone, so
-/// its profile is free again. Firefox on macOS keeps running after WebDriver BiDi `browser.close`.
+/// its profile is free again.
 pub(crate) fn terminate_listener(platform: Platform, port: u16) -> Result<(), BrowserError> {
     let pid = browser_listener_pid(platform, port)?;
+    let now = Instant::now();
+    stop_pid(platform, &pid, now, now + EXIT_WAIT)
+}
+
+/// The PID of the browser listening on `port`; `None` when nothing listens or it is no browser.
+pub(crate) fn browser_pid(platform: Platform, port: u16) -> Option<String> {
+    browser_listener_pid(platform, port).ok()
+}
+
+/// Gives `pid` until `term_at` to exit by itself, then sends SIGTERM and waits until `give_up`.
+/// Firefox on macOS keeps running after WebDriver BiDi `browser.close`, so the signal still follows.
+pub(crate) fn stop_pid(
+    platform: Platform,
+    pid: &str,
+    term_at: Instant,
+    give_up: Instant,
+) -> Result<(), BrowserError> {
     if !platform.uses_unix_paths() {
-        return kill_pid(platform, &pid);
+        return kill_pid(platform, pid);
     }
-    crate::host::command("kill")
-        .args(["-TERM", &pid])
-        .output()?;
-    let deadline = Instant::now() + EXIT_WAIT;
-    while Instant::now() < deadline {
-        let alive = crate::host::command("kill")
-            .args(["-0", &pid])
-            .output()?
-            .status
-            .success();
-        if !alive {
-            return Ok(());
-        }
-        std::thread::sleep(EXIT_POLL);
+    if exited_by(pid, term_at)? {
+        return Ok(());
+    }
+    crate::host::command("kill").args(["-TERM", pid]).output()?;
+    if exited_by(pid, give_up)? {
+        return Ok(());
     }
     Err(BrowserError::Cdp(format!(
         "pid {pid} did not exit after SIGTERM"
     )))
+}
+
+fn exited_by(pid: &str, deadline: Instant) -> Result<bool, BrowserError> {
+    loop {
+        let alive = crate::host::command("kill")
+            .args(["-0", pid])
+            .output()?
+            .status
+            .success();
+        if !alive {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(EXIT_POLL);
+    }
 }
 
 pub(crate) fn kill_listener(platform: Platform, port: u16) -> Result<(), BrowserError> {
@@ -352,6 +431,71 @@ mod tests {
         ));
     }
 
+    /// A process that init adopts at once, so it is reaped when it exits.
+    #[cfg(unix)]
+    fn orphan(script: &str) -> String {
+        let output = std::process::Command::new("sh")
+            .args(["-c", &format!("({script}) >/dev/null 2>&1 & echo $!")])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_quits_by_itself_gets_no_signal() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("signalled");
+        let pid = orphan(&format!(
+            "trap 'touch {}; exit 3' TERM; sleep 0.3 & wait",
+            marker.display()
+        ));
+        let start = Instant::now();
+        stop_pid(
+            Platform::Linux,
+            &pid,
+            start + Duration::from_secs(5),
+            start + Duration::from_secs(6),
+        )
+        .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(!marker.exists(), "the process got SIGTERM");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_still_running_at_the_grace_end_gets_sigterm() {
+        let pid = orphan("exec sleep 30");
+        let start = Instant::now();
+        stop_pid(
+            Platform::Linux,
+            &pid,
+            start + Duration::from_millis(300),
+            start + Duration::from_secs(5),
+        )
+        .unwrap();
+        let elapsed = start.elapsed();
+        assert!(elapsed >= Duration::from_millis(300) && elapsed < Duration::from_secs(3));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_ignores_sigterm_is_an_error_at_the_deadline() {
+        let pid = orphan("trap '' TERM; exec sleep 30");
+        std::thread::sleep(Duration::from_millis(100));
+        let start = Instant::now();
+        let outcome = stop_pid(
+            Platform::Linux,
+            &pid,
+            start,
+            start + Duration::from_millis(500),
+        );
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &pid])
+            .status();
+        assert!(outcome.is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn reads_the_pid_from_a_profile_lock() {
@@ -364,6 +508,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(profile_lock_pid(profile), Some(363277));
+    }
+
+    #[test]
+    fn a_chromium_runs_the_profile_its_command_line_names() {
+        let profile = "/home/joe/.var/app/org.chromium.Chromium/data/rusty-teams-chrome";
+        let own = format!(
+            "/app/chromium/chrome --remote-debugging-port=9222 --user-data-dir={profile} --headless=new"
+        );
+        assert!(command_runs_chromium_profile(&own, profile));
+        assert!(command_runs_chromium_profile(
+            &format!("chrome --user-data-dir={profile}"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            &own.replace("rusty-teams-chrome", "rusty-teams-chrome-personal"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            &format!("chrome --user-data-dir={profile}-2 --headless=new"),
+            profile
+        ));
+        assert!(!command_runs_chromium_profile(
+            "/app/chromium/chrome --remote-debugging-port=9222",
+            profile
+        ));
     }
 
     #[test]
@@ -383,8 +552,11 @@ mod tests {
     #[test]
     fn reads_the_listener_from_lsof() {
         let table = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nHelium 4242 joe 45u IPv4 0xabc 0t0 TCP 127.0.0.1:9222 (LISTEN)\n";
-        assert_eq!(parse_lsof_listener(table), Listener::Pid(4242));
-        assert_eq!(parse_lsof_listener(""), Listener::Nobody);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(parse_lsof_listener(table, port), Listener::Pid(4242));
+        assert_eq!(parse_lsof_listener("", port), Listener::Hidden);
+        assert_eq!(parse_lsof_listener("", 0), Listener::Nobody);
     }
 
     #[test]

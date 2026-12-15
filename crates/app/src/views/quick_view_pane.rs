@@ -13,6 +13,7 @@ use super::avatar::person_avatar;
 use super::scroll_edge::with_top_edge;
 use super::widgets::icon;
 use crate::activity::{ActivityCenter, Entry, Kind};
+use crate::i18n::tr;
 use store::Sidebar;
 
 use crate::app_state::{AppEvent, AppState, QuickView, selection_for, selection_title};
@@ -27,7 +28,6 @@ const AVATAR_SIZE: f32 = 32.;
 const BUTTON_SIZE: f32 = 24.;
 const PREVIEW_LINES: usize = 2;
 const LIST_MAX_WIDTH: f32 = 860.;
-const UNKNOWN_AUTHOR: &str = "Unknown";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickRow {
@@ -70,7 +70,7 @@ pub fn mention_rows(
                 author_id: actor.and_then(|actor| actor.user_id.clone()),
                 author: actor
                     .map(|actor| actor.name.clone())
-                    .unwrap_or_else(|| UNKNOWN_AUTHOR.to_owned()),
+                    .unwrap_or_else(|| tr("quick_view.unknown_author")),
                 place: place_of(sidebar, &entry.conversation_id)
                     .or_else(|| entry.source_label.clone())
                     .unwrap_or_default(),
@@ -121,7 +121,7 @@ pub fn saved_rows(
             author: item
                 .author_name
                 .clone()
-                .unwrap_or_else(|| UNKNOWN_AUTHOR.to_owned()),
+                .unwrap_or_else(|| tr("quick_view.unknown_author")),
             place: place_of(sidebar, &item.conversation_id)
                 .or_else(|| item.topic.clone())
                 .unwrap_or_default(),
@@ -244,7 +244,7 @@ impl QuickViewPane {
                 .group_hover(group.clone(), |button| button.visible())
                 .hover(|button| button.bg(theme::popup_hover()))
                 .child(icon(IconName::BookmarkOff, 14., theme::text_muted()))
-                .tooltip(|window, cx| Tooltip::new("Unsave").build(window, cx))
+                .tooltip(|window, cx| Tooltip::new(tr("quick_view.unsave")).build(window, cx))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let entry = item.clone();

@@ -49,18 +49,31 @@ pub fn save(store: &Store, browser: &ExternalBrowser) {
 }
 
 pub fn open_url(cx: &mut App, store: &Store, url: &str) {
+    open_url_for_browser(cx, &load(store), url);
+}
+
+/// Open `url` using a pre-loaded browser choice — useful when the store is not
+/// available at the call site (e.g. from a global link handler).
+pub fn open_url_for_browser(cx: &mut App, browser: &ExternalBrowser, url: &str) {
     let Some(url) = app_base::open_link::openable_url(url) else {
         app_base::open_link::open_url(cx, url);
         return;
     };
     let url = url.as_str();
-    match load(store) {
+    // Only web URLs go to the chosen browser; other schemes (mailto:, tel:,
+    // msteams:, ms-word:, etc.) must stay with the system so they open the
+    // right native handler.
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        app_base::open_link::open_url(cx, url);
+        return;
+    }
+    match browser {
         ExternalBrowser::System => app_base::open_link::open_url(cx, url),
         ExternalBrowser::Program(program) => {
             let known = available_choices()
                 .iter()
-                .any(|choice| choice.id == program);
-            if !known || launch_program(&program, url).is_err() {
+                .any(|choice| choice.id == *program);
+            if !known || launch_program(program, url).is_err() {
                 app_base::open_link::open_url(cx, url);
             }
         }
@@ -128,11 +141,16 @@ fn discover_browsers() -> Vec<(String, String)> {
     #[cfg(target_os = "macos")]
     {
         let mut found = Vec::new();
-        const APPS: [(&str, &str); 4] = [
+        const APPS: [(&str, &str); 9] = [
             ("Google Chrome", "Google Chrome"),
             ("Chromium", "Chromium"),
             ("Firefox", "Firefox"),
             ("Safari", "Safari"),
+            ("Arc", "Arc"),
+            ("Brave Browser", "Brave"),
+            ("Microsoft Edge", "Microsoft Edge"),
+            ("Orion", "Orion"),
+            ("Vivaldi", "Vivaldi"),
         ];
         let mut roots = vec![PathBuf::from("/Applications")];
         if let Some(home) = dirs_home() {

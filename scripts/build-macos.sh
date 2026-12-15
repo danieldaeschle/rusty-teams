@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build an Apple Silicon (arm64) macOS binary from a crate. Needs Xcode CLT only.
+# Build a macOS binary from a crate, Apple Silicon (arm64) by default. Needs Xcode CLT only.
+# MACOS_TARGET=x86_64-apple-darwin builds for Intel Macs instead.
 # Wraps it in a .app bundle (icon, Info.plist) and zips that for distribution.
 # The published artifact is the `.app` zip. There is no in-app Mach-O swap.
 #
@@ -30,7 +31,12 @@ fi
 export MACOSX_DEPLOYMENT_TARGET="$deploymentTarget"
 export PATH="$HOME/.cargo/bin:$PATH"
 entitlements="$repoRoot/scripts/macos/RustyTeams.entitlements"
-target="aarch64-apple-darwin"
+target="${MACOS_TARGET:-aarch64-apple-darwin}"
+case "$target" in
+  aarch64-apple-darwin) machoArch="arm64" ;;
+  x86_64-apple-darwin) machoArch="x86_64" ;;
+  *) echo "error: MACOS_TARGET=$target, expected aarch64-apple-darwin or x86_64-apple-darwin" >&2; exit 1 ;;
+esac
 
 rustup target add "$target" >/dev/null
 
@@ -55,9 +61,9 @@ else
   output="${candidates[0]}"
 fi
 
-minos="$(vtool -arch arm64 -show-build "$output" | awk '$1 == "minos" { print $2 }')"
+minos="$(vtool -arch "$machoArch" -show-build "$output" | awk '$1 == "minos" { print $2 }')"
 if [ "$minos" != "$MACOSX_DEPLOYMENT_TARGET" ]; then
-  echo "error: arm64 binary targets macOS ${minos:-unknown}, expected $MACOSX_DEPLOYMENT_TARGET" >&2
+  echo "error: $machoArch binary targets macOS ${minos:-unknown}, expected $MACOSX_DEPLOYMENT_TARGET" >&2
   exit 1
 fi
 
@@ -109,16 +115,19 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 # The same icon the Windows exe embeds (assets/icon/app.rc); iconutil compiles
-# whatever sizes the set has, all downscaled from the 256px original.
+# whatever sizes the set has, all downscaled from the 1024px original with the
+# margin Apple's icon grid expects (the other platforms get it edge to edge).
 iconset="$(mktemp -d)/teams.iconset"
 mkdir -p "$iconset"
-png="$repoRoot/crates/app/assets/icon/teams-fast-256.png"
-for size in 16 32 64 128 256; do
+png="$repoRoot/crates/app/assets/icon/teams-rust-macos-1024.png"
+for size in 16 32 64 128 256 512 1024; do
   sips -z "$size" "$size" "$png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
 done
 cp "$iconset/icon_32x32.png" "$iconset/icon_16x16@2x.png"
 cp "$iconset/icon_64x64.png" "$iconset/icon_32x32@2x.png"
 cp "$iconset/icon_256x256.png" "$iconset/icon_128x128@2x.png"
+cp "$iconset/icon_512x512.png" "$iconset/icon_256x256@2x.png"
+mv "$iconset/icon_1024x1024.png" "$iconset/icon_512x512@2x.png"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/icon.icns"
 
 # Developer ID signing when a certificate is configured in the build environment;

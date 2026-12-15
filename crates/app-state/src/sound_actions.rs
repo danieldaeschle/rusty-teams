@@ -56,7 +56,7 @@ impl AppState {
         self.account_sounds = Some(updated.clone());
         let restore = previous.clone();
         self.run_chat_action(
-            "Sound setting",
+            app_base::ui_locale::tr("state.label.sound_setting"),
             async move {
                 engine
                     .save_sound_settings(&user_mri, &previous, &updated)

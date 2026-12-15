@@ -113,10 +113,8 @@ impl Feeder {
     }
 }
 
-const DEFAULT_MICROPHONE_NOTICE: &str =
-    "The picked microphone could not be captured while sharing sound, using the default one";
-const NO_MICROPHONE_NOTICE: &str =
-    "The microphone could not be captured while sharing sound, others cannot hear you";
+const DEFAULT_MICROPHONE_NOTICE: &str = crate::notices::MIC_DEFAULT_FALLBACK_NOTICE;
+const NO_MICROPHONE_NOTICE: &str = crate::notices::MIC_UNAVAILABLE_SHARING_NOTICE;
 
 /// Mic through our own processing, plus computer sound when planned, as one track that replaces the device track.
 pub struct SoftwareAudio {

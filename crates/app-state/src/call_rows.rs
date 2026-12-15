@@ -3,18 +3,14 @@ use std::collections::{HashMap, HashSet};
 use app_base::format::Zone;
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use store::MessageRecord;
-use teams_core::roster_event::RosterEvent;
-use teams_core::{CallEvent, CallPhase, CallType, ImageRef, format_duration};
+use teams_core::roster_event::{RosterChange, RosterEvent, SharedHistory};
+use teams_core::{CallEvent, CallPhase, CallType, ImageRef};
 
 use crate::format;
 
 const MAX_AVATARS: usize = 4;
-const RECAP_FALLBACK_TITLE: &str = "Meeting";
 const AUTO_STOP_SECONDS: i64 = 5;
 const WEEKDAY_STAMP_DAYS: i64 = 6;
-const OWN_NAME: &str = "You";
-const UNKNOWN_USER: &str = "Unknown User";
-const MISSED_CALL_NOTICE: &str = "Call missed";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallIcon {
@@ -102,10 +98,10 @@ impl CallNames<'_> {
 
     fn roster_name(&self, user_id: Option<&str>, given: Option<&str>) -> String {
         if user_id.is_some() && user_id == self.my_user_id {
-            return OWN_NAME.to_owned();
+            return app_base::ui_locale::tr("common.you");
         }
         self.name(user_id, given)
-            .unwrap_or_else(|| UNKNOWN_USER.to_owned())
+            .unwrap_or_else(|| app_base::ui_locale::tr("state.unknown_user"))
     }
 }
 
@@ -126,7 +122,7 @@ pub fn roster_card(
         extra_participants: 0,
         notice: CallNotice {
             stamp: notice_stamp(created_at, clock),
-            text: event.text(|user_id, given| names.roster_name(user_id, given)),
+            text: roster_text(event, |user_id, given| names.roster_name(user_id, given)),
             emphasis: None,
         },
         recap: None,
@@ -293,7 +289,7 @@ impl CallTimeline {
             .clone()
             .filter(|title| !title.trim().is_empty())
             .or_else(|| saved.event.recording.as_ref()?.title())
-            .unwrap_or_else(|| RECAP_FALLBACK_TITLE.to_owned());
+            .unwrap_or_else(|| app_base::ui_locale::tr("state.call.meeting"));
         Some(RecapCard {
             title,
             date_line: recap_date_line(started_at, ended_at, clock),
@@ -382,7 +378,7 @@ fn recording_card(
         duration: event
             .duration_seconds
             .filter(|seconds| *seconds > 0)
-            .map(format_duration),
+            .map(duration_text),
         url: recording.url.clone(),
         thumbnail: recording.thumbnail_url().map(|url| ImageRef {
             id: format!("recording-{message_id}"),
@@ -398,9 +394,9 @@ fn recording_card(
 
 fn day_count(days: i64) -> String {
     if days == 1 {
-        "1 day".to_owned()
+        app_base::ui_locale::tr("state.call.day_one")
     } else {
-        format!("{days} days")
+        app_base::ui_locale::tr_with("state.call.day_other", &[("count", &days.to_string())])
     }
 }
 
@@ -409,6 +405,137 @@ struct NoticeSource<'a> {
     message_id: &'a str,
     missed: bool,
     stopped_by_meeting_end: bool,
+}
+
+/// Same wording as `RosterEvent::text` (Teams wording), in the UI language.
+fn roster_text(
+    event: &RosterEvent,
+    name_of: impl Fn(Option<&str>, Option<&str>) -> String,
+) -> String {
+    use app_base::ui_locale::{tr, tr_with};
+    let initiator = name_of(
+        event.initiator_id.as_deref(),
+        event.initiator_name.as_deref(),
+    );
+    let initiator_among_others = event.change == RosterChange::Added
+        && event.member_ids.len() > 1
+        && event.initiator_id.is_some();
+    let targets: Vec<String> = event
+        .member_ids
+        .iter()
+        .zip(&event.member_names)
+        .filter(|(user_id, _)| {
+            !initiator_among_others || event.initiator_id.as_deref() != Some(user_id.as_str())
+        })
+        .map(|(user_id, name)| name_of(Some(user_id), name.as_deref()))
+        .collect();
+    let targets = match targets.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => tr_with(
+            "state.roster.join_two",
+            &[("first", first), ("second", second)],
+        ),
+        [first, rest @ ..] => tr_with(
+            "state.roster.join_others",
+            &[("first", first), ("count", &rest.len().to_string())],
+        ),
+    };
+    let topic = event.topic.as_deref().unwrap_or_default();
+    match event.change {
+        RosterChange::Left => tr_with("state.roster.left", &[("initiator", &initiator)]),
+        RosterChange::Renamed => match &event.topic {
+            Some(topic) => tr_with(
+                "state.roster.renamed",
+                &[("initiator", &initiator), ("topic", topic)],
+            ),
+            None => tr_with("state.roster.renamed_none", &[("initiator", &initiator)]),
+        },
+        RosterChange::Removed => tr_with(
+            "state.roster.removed",
+            &[("initiator", &initiator), ("targets", &targets)],
+        ),
+        RosterChange::Invited if event.member_ids.len() == 1 => {
+            tr_with("state.roster.invited_one", &[("targets", &targets)])
+        }
+        RosterChange::Invited => tr_with("state.roster.invited_many", &[("targets", &targets)]),
+        RosterChange::MeetingNamed => tr_with(
+            "state.roster.meeting_named",
+            &[("initiator", &initiator), ("topic", topic)],
+        ),
+        RosterChange::AppAdded => {
+            let app = event
+                .app_name
+                .clone()
+                .unwrap_or_else(|| tr("state.roster.unnamed_app"));
+            tr_with(
+                "state.roster.app_added",
+                &[("initiator", &initiator), ("app", &app)],
+            )
+        }
+        RosterChange::Added => {
+            let args = [
+                ("initiator", initiator.as_str()),
+                ("targets", targets.as_str()),
+            ];
+            match event.history {
+                SharedHistory::None => tr_with("state.roster.added", &args),
+                SharedHistory::All => tr_with("state.roster.added_all_history", &args),
+                SharedHistory::Days(1) => tr_with("state.roster.added_history_day", &args),
+                SharedHistory::Days(days) => tr_with(
+                    "state.roster.added_history_days",
+                    &[
+                        ("initiator", initiator.as_str()),
+                        ("targets", targets.as_str()),
+                        ("days", &days.to_string()),
+                    ],
+                ),
+            }
+        }
+    }
+}
+
+/// Same wording as `CallEvent::title`, in the UI language.
+fn event_title(event: &CallEvent, missed: bool) -> String {
+    app_base::ui_locale::tr(match (event.phase, event.call_type) {
+        _ if missed => "state.call.title_missed",
+        (CallPhase::Started, CallType::Call) => "state.call.title_call_started",
+        (CallPhase::Ended, CallType::Call) => "state.call.title_call_ended",
+        (CallPhase::Started, CallType::Meeting) => "state.call.title_meeting_started",
+        (CallPhase::Ended, CallType::Meeting) => "state.call.title_meeting_ended",
+        (CallPhase::RecordingStarted, _) => "state.call.title_recording_started",
+        (CallPhase::RecordingStopped, _) => "state.call.title_recording_stopped",
+        (CallPhase::RecordingSaved, _) => "state.call.title_recording_ready",
+        (CallPhase::TranscriptStarted, _) => "state.call.title_transcript_started",
+    })
+}
+
+/// Same shape as `teams_core::format_duration` ("1h 2m 3s"), with the unit words of the UI language.
+fn duration_text(seconds: u64) -> String {
+    use app_base::ui_locale::tr_with;
+    let hours = seconds / 3600;
+    let minutes = seconds % 3600 / 60;
+    let remainder = seconds % 60;
+    let mut parts = Vec::new();
+    if hours > 0 {
+        parts.push(tr_with(
+            "state.call.duration_hours",
+            &[("n", &hours.to_string())],
+        ));
+    }
+    if minutes > 0 || (hours > 0 && remainder > 0) {
+        parts.push(tr_with(
+            "state.call.duration_minutes",
+            &[("n", &minutes.to_string())],
+        ));
+    }
+    if remainder > 0 || (hours == 0 && minutes == 0) {
+        parts.push(tr_with(
+            "state.call.duration_seconds",
+            &[("n", &remainder.to_string())],
+        ));
+    }
+    parts.join(" ")
 }
 
 fn notice_text(source: NoticeSource, names: &CallNames, meeting: &MeetingInfo) -> String {
@@ -425,25 +552,40 @@ fn notice_text(source: NoticeSource, names: &CallNames, meeting: &MeetingInfo) -
         )
     };
     match (event.phase, event.call_type) {
-        _ if missed => MISSED_CALL_NOTICE.to_owned(),
-        (CallPhase::Ended, CallType::Meeting) => format!("{}:", event.title(false)),
-        (CallPhase::Ended, CallType::Call) => event.title(false).to_owned(),
+        _ if missed => app_base::ui_locale::tr("state.call.missed"),
+        (CallPhase::Ended, CallType::Meeting) => app_base::ui_locale::tr_with(
+            "state.call.title_colon",
+            &[("title", &event_title(event, false))],
+        ),
+        (CallPhase::Ended, CallType::Call) => event_title(event, false),
         (CallPhase::RecordingStarted, _) => match initiator() {
-            Some(name) => format!("{name} started recording."),
-            None => event.title(false).to_owned(),
+            Some(name) => app_base::ui_locale::tr_with(
+                "state.call.started_recording_period",
+                &[("name", &name)],
+            ),
+            None => event_title(event, false),
         },
         (CallPhase::RecordingStopped, _) => match initiator().filter(|_| !stopped_by_meeting_end) {
-            Some(name) => format!("{name} stopped recording."),
-            None => format!("{}.", event.title(false)),
+            Some(name) => app_base::ui_locale::tr_with(
+                "state.call.stopped_recording_period",
+                &[("name", &name)],
+            ),
+            None => app_base::ui_locale::tr_with(
+                "state.call.title_period",
+                &[("title", &event_title(event, false))],
+            ),
         },
         (CallPhase::RecordingSaved, _) => {
             let saved = saved_to(event, names);
             match meeting.expiry_days.get(message_id) {
-                Some(days) => format!("{saved} and will expire in {}.", day_count(*days)),
+                Some(days) => app_base::ui_locale::tr_with(
+                    "state.call.saved_and_expires",
+                    &[("saved", &saved), ("days", &day_count(*days))],
+                ),
                 None => format!("{saved}."),
             }
         }
-        _ => event.title(false).to_owned(),
+        _ => event_title(event, false),
     }
 }
 
@@ -453,11 +595,13 @@ fn saved_to(event: &CallEvent, names: &CallNames) -> String {
         .as_ref()
         .and_then(|recording| recording.organizer_id.as_deref());
     if organizer_id.is_some() && organizer_id == names.my_user_id {
-        return "Recording has been saved to your OneDrive".to_owned();
+        return app_base::ui_locale::tr("state.call.recording_saved_yours");
     }
     match names.name(organizer_id, None) {
-        Some(owner) => format!("Recording has been saved to {owner}'s OneDrive"),
-        None => "Recording has been saved to OneDrive".to_owned(),
+        Some(owner) => {
+            app_base::ui_locale::tr_with("state.call.recording_saved_owner", &[("owner", &owner)])
+        }
+        None => app_base::ui_locale::tr("state.call.recording_saved"),
     }
 }
 
@@ -468,12 +612,14 @@ fn title(event: &CallEvent, missed: bool, names: &CallNames) -> String {
                 event.initiator_id.as_deref(),
                 event.initiator_name.as_deref(),
             ) {
-                Some(name) => format!("{name} started recording"),
-                None => event.title(false).to_owned(),
+                Some(name) => {
+                    app_base::ui_locale::tr_with("state.call.started_recording", &[("name", &name)])
+                }
+                None => event_title(event, false),
             }
         }
         CallPhase::RecordingSaved => saved_to(event, names),
-        _ => event.title(missed).to_owned(),
+        _ => event_title(event, missed),
     }
 }
 
@@ -499,7 +645,7 @@ pub fn call_card(
     let missed = event.missed(names.my_user_id);
     let detail = match (event.phase, event.duration_seconds) {
         (CallPhase::Ended, Some(seconds)) if !missed => {
-            format!("{} \u{b7} {time}", format_duration(seconds))
+            format!("{} \u{b7} {time}", duration_text(seconds))
         }
         _ => time.to_owned(),
     };
@@ -525,7 +671,7 @@ pub fn call_card(
         emphasis: event
             .duration_seconds
             .filter(|_| event.phase == CallPhase::Ended && !missed)
-            .map(format_duration),
+            .map(duration_text),
     };
     CallCard {
         title: title(event, missed, names),

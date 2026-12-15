@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use chatsvc::{Attendee, Calendar, NewEvent, Repeat, Transcripts};
+use chatsvc::{Attendee, Calendar, NewEvent, Repeat, ShowAs, Transcripts};
 use chrono::{DateTime, Utc};
 use mcp::{
     BusySlot, CreatedMeeting, EncodedImage, Meeting, MeetingDraft, MessageExtras,
@@ -362,5 +362,6 @@ fn new_event(draft: MeetingDraft, names: Vec<Option<String>>) -> NewEvent {
             .collect(),
         repeat: Repeat::Never,
         details: draft.description,
+        show_as: ShowAs::Busy,
     }
 }

@@ -4,6 +4,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
 use app_base::theme;
+use app_base::ui_locale::tr;
 
 const PILL_HEIGHT: f32 = 26.;
 const PILL_PADDING: f32 = 10.;
@@ -21,7 +22,7 @@ pub struct ReactionPill {
     pub discard: PillAction,
 }
 
-fn pill_link(id: String, label: &'static str, color: Hsla, action: PillAction) -> Stateful<Div> {
+fn pill_link(id: String, label: String, color: Hsla, action: PillAction) -> Stateful<Div> {
     div()
         .id(ElementId::Name(id.into()))
         .flex_none()
@@ -52,13 +53,13 @@ pub fn reaction_pill(pill: ReactionPill, key: &str) -> Div {
         )
         .child(pill_link(
             format!("reaction-accept-{key}"),
-            "Accept",
+            tr("notify.accept"),
             theme::accent_text(),
             pill.accept,
         ))
         .child(pill_link(
             format!("reaction-discard-{key}"),
-            "Discard",
+            tr("proposal.discard"),
             theme::text_muted(),
             pill.discard,
         ))

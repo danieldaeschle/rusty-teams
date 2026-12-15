@@ -385,16 +385,18 @@ pub(super) fn tell_bound_share(
     if !local_video.share_live() {
         return;
     }
-    let mid = local_video
-        .share_mid()
-        .unwrap_or_else(|| SHARE_MID.to_owned());
     tell_media_descriptions(
         remote,
         links,
-        MediaDescription::share_line(mid, true),
+        mixer_share_description(local_video),
         request_id,
         timeline,
     );
+}
+
+pub(super) fn mixer_share_description(video: &LocalVideo) -> MediaDescription {
+    let mid = video.share_mid().unwrap_or_else(|| SHARE_MID.to_owned());
+    MediaDescription::share_line(mid, video.share_live())
 }
 
 pub(super) async fn camera_devices(mode: VideoMode) -> Vec<CameraDevice> {
@@ -580,11 +582,21 @@ fn reusable_presentation_line(
     direct_camera_mid: Option<&str>,
     local_camera_mid: Option<&str>,
 ) -> Option<RtpTransceiver> {
-    let [mid] = plan.screen_share_mids.as_slice() else {
-        return None;
-    };
-    if direct_camera_mid == Some(mid.as_str())
-        || local_camera_mid == Some(mid.as_str())
+    let remote_description = peer.current_remote_description()?;
+    let remote = crate::sdp::parse(&remote_description.to_string()).ok()?;
+    // The plan also remembers earlier mids that Teams has since retired.
+    let mut shares = remote.media.iter().filter(|media| {
+        media.kind == "video"
+            && media.port != "0"
+            && media
+                .mid()
+                .is_some_and(|mid| plan.screen_share_mids.iter().any(|known| known == mid))
+    });
+    let media = shares.next()?;
+    let mid = media.mid()?;
+    if shares.next().is_some()
+        || direct_camera_mid == Some(mid)
+        || local_camera_mid == Some(mid)
         || plan
             .fold_groups
             .iter()
@@ -592,21 +604,17 @@ fn reusable_presentation_line(
     {
         return None;
     }
-    let remote_description = peer.current_remote_description()?;
-    let remote = crate::sdp::parse(&remote_description.to_string()).ok()?;
-    if !remote.media.iter().any(|media| {
-        media.kind == "video"
-            && media.mid() == Some(mid.as_str())
-            && media.port != "0"
-            && media.direction() == Some("inactive")
-    }) {
-        return None;
-    }
     let transceiver = peer_transceiver(peer, mid)?;
-    (matches!(
-        transceiver.direction(),
-        RtpTransceiverDirection::Inactive | RtpTransceiverDirection::RecvOnly
-    ) && transceiver.current_direction() == Some(RtpTransceiverDirection::Inactive))
+    use RtpTransceiverDirection::{Inactive, RecvOnly};
+    matches!(
+        (
+            media.direction(),
+            transceiver.direction(),
+            transceiver.current_direction()
+        ),
+        (Some("inactive"), Inactive | RecvOnly, Some(Inactive))
+            | (Some("sendonly"), RecvOnly, Some(RecvOnly))
+    )
     .then_some(transceiver)
 }
 
@@ -787,6 +795,39 @@ pub(super) fn stop_unanswered_share(local_video: &mut LocalVideo) {
     local_video.forget_stopped_share_line();
 }
 
+pub(super) fn stop_removed_share(video: &mut LocalVideo) -> Option<String> {
+    if video.share_live() && !video.has_share_line() {
+        stop_unanswered_share(video);
+        return Some(SHARE_REFUSED_NOTICE.into());
+    }
+    None
+}
+
+pub(super) fn finish_share_answer(
+    video: &mut LocalVideo,
+    change: &Change,
+    from_mixer: bool,
+    timeline: &Timeline,
+) -> Option<String> {
+    if !from_mixer && let Some(notice) = stop_removed_share(video) {
+        return Some(notice);
+    }
+    let notice = if *change == Change::Share(true) && !from_mixer && !video.share_sending() {
+        SHARE_REFUSED_NOTICE.into()
+    } else if let Err(error) = video.apply_pending_share_parameters() {
+        timeline.record("share parameters failed", error.to_string());
+        if !video.share_live() {
+            return None;
+        }
+        // The answer was the retry. Meeting shares need not negotiate another offer.
+        notice_with_detail(SHARING_START_NOTICE, error)
+    } else {
+        return None;
+    };
+    stop_unanswered_share(video);
+    Some(notice)
+}
+
 pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control: &CallControl) {
     match change {
         Change::Camera(true) => {
@@ -803,7 +844,9 @@ pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control:
             )));
         }
         Change::Share(false) | Change::IceRestart => {}
-        Change::Hold(_) => control.send(CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into())),
+        Change::Hold { .. } | Change::Resume => {
+            control.send(CallUpdate::Notice(HOLD_CHANGE_FAILED_NOTICE.into()))
+        }
     }
 }
 

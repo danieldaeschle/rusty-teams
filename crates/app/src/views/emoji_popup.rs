@@ -1,5 +1,6 @@
 use std::ops::Range;
 
+use crate::i18n::tr;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -162,12 +163,12 @@ fn hint() -> Div {
         .text_size(px(11.))
         .text_color(theme::text_muted())
         .child(key("↑↓"))
-        .child("select")
+        .child(tr("emoji_popup.select"))
         .child(key("Tab"))
         .child(key("Enter"))
-        .child("insert")
+        .child(tr("emoji_popup.insert"))
         .child(key("Esc"))
-        .child("close")
+        .child(tr("emoji_popup.close"))
 }
 
 /// Bottom-left corner sits above `anchor`, the colon's top-left in window coordinates.

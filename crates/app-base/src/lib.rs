@@ -65,7 +65,7 @@ pub const APP_NAME: &str = "Rusty Teams";
 
 /// The name the desktop shows for this instance: windows, tray, toasts, autostart.
 pub fn app_name() -> std::borrow::Cow<'static, str> {
-    match store::account::current() {
+    match store::account::process().name() {
         Some(account) => format!("{APP_NAME} ({account})").into(),
         None => APP_NAME.into(),
     }

@@ -3,11 +3,28 @@ use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 
 use crate::format;
 
-pub const EMPTY_RECAP: &str = "No recording or transcript for this meeting.";
-pub const NO_TRANSCRIPT: &str = "No transcript for this recording.";
-pub const ATTENDANCE_OFF: &str = "Attendance reports are turned off for your organization.";
-pub const ATTENDANCE_FAILED: &str = "Attendance could not be loaded.";
-pub const DELETE_QUESTION: &str = "Delete this recording for everyone?";
+use crate::ui_locale::{tr, tr_with};
+
+pub fn empty_recap() -> String {
+    tr("base.recap.empty")
+}
+
+pub fn no_transcript() -> String {
+    tr("base.recap.no_transcript")
+}
+
+pub fn attendance_off() -> String {
+    tr("base.recap.attendance_off")
+}
+
+pub fn attendance_failed() -> String {
+    tr("base.recap.attendance_failed")
+}
+
+pub fn delete_question() -> String {
+    tr("base.recap.delete_question")
+}
+
 const URGENT_EXPIRY_DAYS: i64 = 7;
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 3600;
@@ -36,9 +53,9 @@ pub fn shows_recording(details: &Load<RecordingDetails>) -> bool {
 
 pub fn expiry_label(days: i64) -> String {
     match days {
-        0 => "Expires today".to_owned(),
-        1 => "Expires in 1 day".to_owned(),
-        days => format!("Expires in {days} days"),
+        0 => tr("base.recap.expires_today"),
+        1 => tr("base.recap.expires_in_one_day"),
+        days => tr_with("base.recap.expires_in_days", &[("days", &days.to_string())]),
     }
 }
 
@@ -61,10 +78,19 @@ pub fn span_label(seconds: u64) -> String {
     let hours = seconds / SECONDS_PER_HOUR;
     let minutes = seconds % SECONDS_PER_HOUR / SECONDS_PER_MINUTE;
     match (hours, minutes) {
-        (0, 0) => "< 1 min".to_owned(),
-        (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
+        (0, 0) => tr("base.recap.span_under_minute"),
+        (0, minutes) => tr_with(
+            "base.recap.span_minutes",
+            &[("minutes", &minutes.to_string())],
+        ),
+        (hours, 0) => tr_with("base.recap.span_hours", &[("hours", &hours.to_string())]),
+        (hours, minutes) => tr_with(
+            "base.recap.span_hours_minutes",
+            &[
+                ("hours", &hours.to_string()),
+                ("minutes", &minutes.to_string()),
+            ],
+        ),
     }
 }
 
@@ -156,11 +182,12 @@ fn matched_len(text: &str, lowered_needle: &str) -> Option<usize> {
 }
 
 pub fn save_name(occurrence: &Occurrence, extension: &str) -> String {
+    let fallback = tr("base.recap.default_file_name");
     let stem = occurrence
         .recording_name
         .as_deref()
         .map(|name| name.rsplit_once('.').map_or(name, |(stem, _)| stem))
-        .unwrap_or("Meeting recording");
+        .unwrap_or(fallback.as_str());
     format!("{stem}.{extension}")
 }
 

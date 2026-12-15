@@ -75,8 +75,8 @@ impl LibraryPath {
 
 pub fn count_label(child_count: u64) -> String {
     match child_count {
-        1 => "1 item".to_owned(),
-        count => format!("{count} items"),
+        1 => crate::ui_locale::tr("base.drive.one_item"),
+        count => crate::ui_locale::tr_with("base.drive.items", &[("count", &count.to_string())]),
     }
 }
 
@@ -149,10 +149,10 @@ pub enum SharedGroup {
 }
 
 impl SharedGroup {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SharedGroup::ThisWeek => "This week",
-            SharedGroup::Earlier => "Earlier",
+            SharedGroup::ThisWeek => crate::ui_locale::tr("status.duration_this_week"),
+            SharedGroup::Earlier => crate::ui_locale::tr("base.drive.earlier"),
         }
     }
 }
