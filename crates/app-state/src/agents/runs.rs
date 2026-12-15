@@ -847,7 +847,7 @@ impl AgentRuns {
     }
 
     fn open_and_cancel(&mut self, run: &AgentRun, cx: &mut Context<Self>) {
-        open_run_session(run, cx);
+        open_run_session(run, &self.settings, cx);
         let waiting = self.lanes.drain_waiting(&run.session_id);
         for run_id in &waiting {
             if let Some(waiting_run) = self.run_mut(*run_id) {
@@ -1596,6 +1596,8 @@ pub(super) mod tests {
         #[gpui_kit::test]
         fn stop_and_open_cancels_every_waiting_send_of_the_lane(cx: &mut TestAppContext) {
             let (app, runs) = setup(cx, SESSION_COMMAND);
+            // As in the app: opening a session while AgentRuns is updating must not read it again.
+            cx.update(|cx| cx.set_global(crate::agents::runs::AgentRunsHandle(runs.clone())));
             let (first, second, third, session_id) = send_chain(cx, &runs);
             cx.update(|cx| runs.update(cx, |runs, cx| runs.stop_and_open_session(first, cx)));
             wait_until_finished(cx, &runs, first);
