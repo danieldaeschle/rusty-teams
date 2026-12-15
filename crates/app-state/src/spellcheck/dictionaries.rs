@@ -139,11 +139,28 @@ pub async fn download(language: &'static Language) -> Result<DictionaryFiles, St
     };
     let aff = fetch("aff").await?;
     let dic = fetch("dic").await?;
+    verify(&aff, language.sha256[0])?;
+    verify(&dic, language.sha256[1])?;
     std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
     let files = own_files(&directory, language);
     write_atomically(&files.aff, &aff)?;
     write_atomically(&files.dic, &dic)?;
     Ok(files)
+}
+
+fn verify(bytes: &[u8], expected: &str) -> Result<(), String> {
+    use sha2::Digest as _;
+    let actual: String = sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "checksum mismatch: expected {expected}, got {actual}"
+        ))
+    }
 }
 
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -160,7 +177,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, locate_in, own_files};
+    use super::{decode, locate_in, own_files, verify};
     use crate::spellcheck::catalog::find;
 
     #[test]
@@ -172,6 +189,13 @@ mod tests {
         assert_eq!(dic, "1\nzając\n");
         let dictionary = spellbook::Dictionary::new(&aff, &dic).expect("dictionary");
         assert!(dictionary.check("zając"));
+    }
+
+    #[test]
+    fn a_download_must_match_its_checksum() {
+        let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        assert!(verify(b"", empty).is_ok());
+        assert!(verify(b"tampered", empty).is_err());
     }
 
     #[test]

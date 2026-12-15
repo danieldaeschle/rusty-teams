@@ -427,7 +427,7 @@ impl Render for Composer {
             .appearance(false)
             .bordered(false)
             .context_menu(move |menu, _, cx| match menu_composer.upgrade() {
-                Some(composer) => composer.read(cx).spelling_menu(menu, cx),
+                Some(composer) => composer.read(cx).spelling_menu(menu),
                 None => menu,
             })
             .on_paste(move |item, window, cx| {

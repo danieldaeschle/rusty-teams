@@ -1616,6 +1616,7 @@ composer:
   message_to: "Nachricht an %{name}"
   reply_in_thread: Im Thread antworten
   spelling:
+    finding_suggestions: Vorschläge werden gesucht...
     no_suggestions: Keine Vorschläge
     add_to_dictionary: Zum Wörterbuch hinzufügen
   menu:

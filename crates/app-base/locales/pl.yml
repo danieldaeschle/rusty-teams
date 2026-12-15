@@ -103,6 +103,7 @@ settings:
     theme: MOTYW
     appearance_and_sound: WYGLĄD I DŹWIĘK
     sound: DŹWIĘK
+    spellcheck: SPRAWDZANIE PISOWNI
   calendar:
     section_google: GOOGLE
     section_caldav: CALDAV
@@ -192,6 +193,12 @@ settings:
     connected: "Połączono Kalendarz Google (%{email})."
     picker_connect_hint: Połącz z Google w Ustawienia › Kalendarz
   general:
+    spellcheck: Sprawdzanie pisowni
+    spellcheck_detail: Podkreślaj błędnie napisane słowa w polu tworzenia wiadomości
+    spellcheck_languages: Języki
+    spellcheck_languages_detail: Słowniki, których brakuje w systemie, są pobierane z GitHuba (wooorm/dictionaries)
+    spellcheck_download_failed: "Nie udało się pobrać: %{languages}"
+    spellcheck_downloading: "%{language} (pobieranie...)"
     auto_start: Automatycznie uruchamiaj Teams
     open_in_background: Otwieraj aplikację w tle
     reopen_last_view: "Wracaj do ostatniego miejsca"
@@ -922,6 +929,15 @@ composer:
   placeholder: Wpisz wiadomość
   message_to: "Wiadomość do: %{name}"
   reply_in_thread: Odpowiedz w wątku
+  spelling:
+    finding_suggestions: Szukanie podpowiedzi...
+    no_suggestions: Brak podpowiedzi
+    add_to_dictionary: Dodaj do słownika
+  menu:
+    cut: Wytnij
+    copy: Kopiuj
+    paste: Wklej
+    select_all: Zaznacz wszystko
 typing:
   one_on_one: pisze...
   named: "%{name} pisze..."
