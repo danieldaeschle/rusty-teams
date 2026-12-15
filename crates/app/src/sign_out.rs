@@ -56,7 +56,7 @@ const ACCOUNT_ENTRIES: [&str; 7] = [
 ];
 /// The WebView2 profiles of both contexts, in the data folder (Windows has no managed
 /// Chromium profile). Must match `WEBVIEW_FOLDER` in `crates/app/src/main.rs`.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const WEBVIEW_FOLDERS: [&str; 2] = ["WebView2", "WebView2-personal"];
 /// Every org's cache: `cache.sqlite3`, `cache-<tenant id>.sqlite3` and their `-wal`/`-shm`.
 const CACHE_PREFIX: &str = "cache";
@@ -204,12 +204,7 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
             // now, it would meet the old session if this restart or the removal failed.
             let unfinished = std::fs::read_to_string(&marker).ok();
             let pending = Pending::after(unfinished.as_deref(), next_email);
-            if let Err(error) = std::fs::write(&marker, pending.text()) {
-                // A full disk can leave the marker without its text, and an empty marker
-                // signs out both contexts at the next start.
-                let _ = std::fs::remove_file(&marker);
-                return Err(error);
-            }
+            write_marker(&marker, &pending)?;
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
                     .args(app_base::start_flags::current_restart_arguments())
@@ -255,37 +250,55 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
     finish_pending_with(
         &marker,
         |work_only| remove_account(account, data_dir, work_only),
-        |email| {
-            app_base::account_context::adopt_work_for_another_account(account, email);
-        },
+        |email| app_base::account_context::after_work_account_removed(account, email),
     )
 }
 
 /// The marker's part of [`finish_pending`]. `remove` removes the account, or its work context
-/// alone, and returns what it could not remove. `sign_in_as` saves the work email the start
-/// signs in with.
+/// alone, and returns what it could not remove. `work_removed` runs once the work context alone
+/// is gone, with the work email the start signs in with when the marker still knew it.
 fn finish_pending_with(
     marker: &Path,
     remove: impl FnOnce(bool) -> Vec<String>,
-    sign_in_as: impl FnOnce(&str),
+    work_removed: impl FnOnce(Option<&str>),
 ) -> Option<&'static str> {
-    let pending = Pending::read(&std::fs::read_to_string(marker).unwrap_or_default());
+    let text = match std::fs::read_to_string(marker) {
+        Ok(text) => text,
+        Err(error) => {
+            // Unread, the marker could ask for less than both contexts: remove nothing.
+            app_base::diagnostics::record(format!(
+                "sign-out: marker unreadable, nothing removed: {error}"
+            ));
+            return Some("sign_out.incomplete");
+        }
+    };
+    let pending = Pending::read(&text);
     let attempt = pending.attempts + 1;
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
     let failed = remove(pending.work_only);
     if failed.is_empty() {
         let retired = std::fs::remove_file(marker);
         app_base::diagnostics::record("sign-out: account removed from this device");
+        if !pending.work_only {
+            return None;
+        }
         // The email is saved only here and only once the marker is gone. Earlier it could meet
         // the old account's session or cache, and a marker that stays would remove the sign-in
         // it starts at the following start.
-        match (&pending.next_email, retired) {
-            (Some(email), Ok(())) => sign_in_as(email),
-            (Some(_), Err(error)) => app_base::diagnostics::record(format!(
-                "sign-out: marker not removed, the start asks for an email: {error}"
-            )),
-            (None, _) => {}
-        }
+        let email = match (&pending.next_email, retired) {
+            (Some(email), Ok(())) => Some(email.as_str()),
+            (Some(_), Err(error)) => {
+                app_base::diagnostics::record(format!(
+                    "sign-out: marker not removed, the start asks for an email: {error}"
+                ));
+                // Kept with its email, the marker would save it over the context chosen at
+                // the prompt, a personal one included, at the next start.
+                let _ = write_marker(marker, &Pending::first(None).work_only());
+                None
+            }
+            (None, _) => None,
+        };
+        work_removed(email);
         return None;
     }
     let failed = failed.join("; ");
@@ -294,7 +307,7 @@ fn finish_pending_with(
         work_only: pending.work_only,
         next_email: None,
     };
-    if attempt < MAX_ATTEMPTS && std::fs::write(marker, retry.text()).is_ok() {
+    if attempt < MAX_ATTEMPTS && write_marker(marker, &retry).is_ok() {
         app_base::diagnostics::record(format!("sign-out: tries again on the next start: {failed}"));
         return Some("sign_out.incomplete");
     }
@@ -305,6 +318,16 @@ fn finish_pending_with(
 
 fn attempts(marker_text: &str) -> u32 {
     marker_text.trim().parse().unwrap_or(0)
+}
+
+/// Writes the marker whole or not at all: a marker cut short would ask the next start for
+/// another removal than the one confirmed.
+fn write_marker(marker: &Path, pending: &Pending) -> std::io::Result<()> {
+    let staged = marker.with_extension("new");
+    std::fs::write(&staged, pending.text())?;
+    std::fs::rename(&staged, marker).inspect_err(|_| {
+        let _ = std::fs::remove_file(&staged);
+    })
 }
 
 /// What the marker asks of the next start. An ordinary sign-out leaves it empty, and a start
@@ -340,6 +363,18 @@ impl Pending {
         }
     }
 
+    /// The same sign-out without the email it signs in with.
+    fn work_only(self) -> Pending {
+        Pending {
+            work_only: true,
+            next_email: None,
+            ..self
+        }
+    }
+
+    /// Only an empty marker or a bare attempt number signs out both contexts. Text that is
+    /// neither, as from a write cut short, removes the work context alone: the narrower
+    /// removal loses nothing that was not confirmed.
     fn read(marker_text: &str) -> Pending {
         let text = marker_text.trim();
         let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
@@ -354,11 +389,12 @@ impl Pending {
                 work_only: true,
                 next_email: None,
             },
-            _ => Pending {
+            _ if text.is_empty() || text.parse::<u32>().is_ok() => Pending {
                 attempts: attempts(text),
                 work_only: false,
                 next_email: None,
             },
+            _ => Pending::first(None).work_only(),
         }
     }
 
@@ -400,17 +436,22 @@ fn remove_account(account: &Account, data_dir: &Path, work_only: bool) -> Vec<St
     let mut targets = removed_paths(data_dir, work_only);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     targets.extend(browser_profiles(account, contexts));
-    // The work folder is the first of the two.
     #[cfg(windows)]
-    targets.extend(
-        WEBVIEW_FOLDERS
-            .iter()
-            .take(if work_only { 1 } else { WEBVIEW_FOLDERS.len() })
-            .map(|name| data_dir.join(name)),
-    );
+    targets.extend(webview_paths(data_dir, work_only));
     remove_all(&targets, Instant::now() + REMOVE_WAIT)
         .into_iter()
         .map(|(path, error)| format!("{}: {error}", path.display()))
+        .collect()
+}
+
+/// The WebView2 profiles a sign-out removes: both, or with `work_only` the work one.
+#[cfg(any(windows, test))]
+fn webview_paths(data_dir: &Path, work_only: bool) -> Vec<PathBuf> {
+    // The work folder is the first of the two.
+    WEBVIEW_FOLDERS
+        .iter()
+        .take(if work_only { 1 } else { WEBVIEW_FOLDERS.len() })
+        .map(|name| data_dir.join(name))
         .collect()
 }
 
@@ -767,6 +808,7 @@ mod tests {
             "cache-aaaa-01.sqlite3",
             "cache-aaaa-01.sqlite3-shm",
             "orgs.json",
+            "os-sso-refused",
             "images",
             "banners",
         ] {
@@ -806,6 +848,20 @@ mod tests {
                 "cache.sqlite3",
                 "orgs.json"
             ]
+        );
+    }
+
+    #[test]
+    fn another_work_email_takes_only_the_work_webview_profile() {
+        let data = std::path::Path::new("data");
+        assert_eq!(
+            super::webview_paths(data, true),
+            [data.join("WebView2")],
+            "the personal session stays"
+        );
+        assert_eq!(
+            super::webview_paths(data, false),
+            [data.join("WebView2"), data.join("WebView2-personal")]
         );
     }
 
@@ -850,11 +906,39 @@ mod tests {
             (1, true, None)
         );
         assert_eq!(again.text(), "work 1");
-        // A marker cut after its first word stays with the work context.
-        for cut in ["work-email", "work-email ", "work"] {
+        // A marker cut short, or text no version wrote, stays with the work context: only an
+        // empty marker or a bare attempt number removes both.
+        for cut in [
+            "work-email",
+            "work-email ",
+            "work",
+            "work-e",
+            "w",
+            "2 x",
+            "junk",
+        ] {
             let pending = Pending::read(cut);
             assert!(pending.work_only && pending.next_email.is_none(), "{cut}");
         }
+    }
+
+    #[test]
+    fn the_marker_is_written_whole() {
+        use super::Pending;
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("sign-out-pending");
+        std::fs::write(&marker, "1").unwrap();
+        let pending = Pending::first(Some("bob@contoso.example"));
+        super::write_marker(&marker, &pending).unwrap();
+        assert_eq!(
+            Pending::read(&std::fs::read_to_string(&marker).unwrap()),
+            pending
+        );
+        let names: Vec<_> = std::fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["sign-out-pending"], "no staged copy is left");
     }
 
     #[test]
@@ -889,32 +973,33 @@ mod tests {
         Option<&'static str>,
         Option<String>,
         Option<bool>,
-        Option<String>,
+        Option<Option<String>>,
     ) {
         let root = tempfile::tempdir().unwrap();
         let marker = root.path().join("sign-out-pending");
         std::fs::write(&marker, marker_text).unwrap();
         let removed = std::cell::Cell::new(None);
-        let signed_in_as = std::cell::RefCell::new(None);
+        // Outer `Some`: the work context alone went. Inner: the email the start signs in with.
+        let work_removed = std::cell::RefCell::new(None);
         let notice = super::finish_pending_with(
             &marker,
             |work_only| {
                 removed.set(Some(work_only));
                 left.iter().map(|path| (*path).to_owned()).collect()
             },
-            |email| *signed_in_as.borrow_mut() = Some(email.to_owned()),
+            |email| *work_removed.borrow_mut() = Some(email.map(str::to_owned)),
         );
         (
             notice,
             std::fs::read_to_string(&marker).ok(),
             removed.get(),
-            signed_in_as.into_inner(),
+            work_removed.into_inner(),
         )
     }
 
     #[test]
     fn only_a_finished_removal_signs_in_with_the_typed_email() {
-        let email = Some("bob@contoso.example".to_owned());
+        let email = Some(Some("bob@contoso.example".to_owned()));
         assert_eq!(
             finished("work-email bob@contoso.example", &[]),
             (None, None, Some(true), email)
@@ -929,12 +1014,32 @@ mod tests {
                 None
             )
         );
-        // The retry stays with the work account and asks for an email afterwards.
-        assert_eq!(finished("work 1", &[]), (None, None, Some(true), None));
+        // The retry stays with the work account and asks for an email afterwards. It still
+        // reports the work account gone: on Windows the next sign-in runs without OS single
+        // sign-on, or the empty profile would sign the Windows account in again.
+        assert_eq!(
+            finished("work 1", &[]),
+            (None, None, Some(true), Some(None))
+        );
         assert_eq!(
             finished("work 2", &["cache.sqlite3"]),
             (Some("sign_out.given_up"), None, Some(true), None)
         );
+    }
+
+    #[test]
+    fn an_unreadable_marker_removes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        // A folder in its place cannot be read as text.
+        let marker = root.path().join("sign-out-pending");
+        std::fs::create_dir(&marker).unwrap();
+        let notice = super::finish_pending_with(
+            &marker,
+            |_| panic!("nothing is removed"),
+            |_| panic!("no work removal is reported"),
+        );
+        assert_eq!(notice, Some("sign_out.incomplete"));
+        assert!(marker.exists(), "the next start tries again");
     }
 
     #[test]

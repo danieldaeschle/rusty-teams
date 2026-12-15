@@ -176,6 +176,8 @@ pub struct AppState {
     /// Set while the cold-start prompt has to ask: the typed work email names another account
     /// than the one signed in on this device. The prompt takes it and asks.
     pub cold_start_account_change: Option<ColdStartAccountChange>,
+    /// Counts the cold-start emails submitted, so an answer for an earlier one is dropped.
+    cold_start_submission: u64,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
@@ -456,6 +458,7 @@ impl AppState {
             task_dialog_host: None,
             relaunching: false,
             cold_start_account_change: None,
+            cold_start_submission: 0,
             store,
             engine: None,
             custom_emoji: if mode.demo {
@@ -2240,8 +2243,11 @@ impl AppState {
         if email.is_empty() {
             return;
         }
-        // An answer still out from a prompt that is gone must not open for this email.
+        // An answer still out from a prompt that is gone must not open for this email, and
+        // must not finish once it comes: only the latest submission relaunches or asks.
         self.cold_start_account_change = None;
+        self.cold_start_submission += 1;
+        let submission = self.cold_start_submission;
         let account = self.account.clone();
         cx.spawn(async move |this, cx| {
             // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
@@ -2265,7 +2271,9 @@ impl AppState {
                 .flatten()
             };
             this.update(cx, |state, cx| {
-                state.finish_cold_start_email(&email, realm, signed_in, cx)
+                if state.cold_start_submission == submission {
+                    state.finish_cold_start_email(&email, realm, signed_in, cx);
+                }
             })
             .ok();
         })
