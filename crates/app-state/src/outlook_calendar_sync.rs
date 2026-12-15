@@ -136,7 +136,8 @@ pub async fn fetch_other_outlook_events(
 ) -> (Vec<CalendarEvent>, Option<String>) {
     let account = account_key(store);
     let mut accounts = store::load_calendar_accounts(store);
-    if list_due(&account) {
+    let relisting = list_due(&account);
+    if relisting {
         let (mailbox, groups) =
             tokio::join!(calendar.mailbox_calendars(), calendar.group_calendars());
         let (mailbox, mailbox_read) =
@@ -168,7 +169,8 @@ pub async fn fetch_other_outlook_events(
     for info in accounts
         .outlook_calendars
         .iter()
-        .filter(|info| info.selected)
+        // A refused calendar is asked again only with a new list, not on every load.
+        .filter(|info| info.selected && (!info.no_access || relisting))
     {
         match cached_view(&key(info)) {
             Some(cached) => events.extend(cached),

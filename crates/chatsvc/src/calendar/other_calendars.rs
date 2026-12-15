@@ -36,6 +36,9 @@ pub fn missing_permission(error: &Error) -> bool {
         Error::Session(session::Error::NoFreshToken { detail, .. }) => {
             let detail = detail.to_ascii_lowercase();
             // "not granted" comes here too when the tab was reloading while the token was asked.
+            // The session asks every app in `App::ALL`, which holds only Teams today, so this
+            // is the one app refusing. If a second app joins, it should count only when all
+            // apps refused.
             [
                 "consent",
                 "invalid_scope",
