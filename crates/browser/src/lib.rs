@@ -37,8 +37,8 @@ pub use launch::{
 pub use pipe::PipeConnection;
 pub use pipe_transport::PipeTransport;
 pub use sign_in_choice::{
-    BrowserPathError, InstalledBrowser, SignInBrowser, automatic_browser, installed_browsers,
-    resolve_browser_path,
+    BrowserPathError, InstalledBrowser, SignInBrowser, automatic_browser, browser_display_name,
+    installed_browsers, resolve_browser_path,
 };
 pub use targets::{APPS, App, LoginState, Mode, PERSONAL_APPS, Tab};
 pub use watchdog::{BrowserEvent, Watchdog, WatchdogConfig};
