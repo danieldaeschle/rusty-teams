@@ -84,3 +84,19 @@ fn card_markdown_keeps_snake_case_and_urls() {
         "my_var_name https://a.example/_x_/ <a href=\"https://a.example/_y_\">l</a>"
     );
 }
+
+#[test]
+fn markdown_links_keep_balanced_parentheses_in_the_destination() {
+    let url = "https://example.com/Product_Support_(2nd_level)/Ticket/912";
+    let markdown = format!("See [{url}]({url}).");
+    let expected = format!(r#"See <a href="{url}">{url}</a>."#);
+    assert_eq!(markdown_to_html(&markdown), expected);
+    assert_eq!(card_markdown_to_html(&markdown), expected);
+
+    assert_eq!(
+        card_markdown_to_html("[docs](https://example.com/a_(b(c))/_path_/?x=1&y=2) and _more_"),
+        r#"<a href="https://example.com/a_(b(c))/_path_/?x=1&amp;y=2">docs</a> and <i>more</i>"#
+    );
+    let incomplete = "[docs](https://example.com/a_(b)/next";
+    assert_eq!(markdown_to_html(incomplete), incomplete);
+}

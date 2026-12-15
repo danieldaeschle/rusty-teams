@@ -11,6 +11,8 @@ use super::TYPED_LINK;
 
 use std::ops::Range;
 
+use crate::markdown::link_destination_end;
+
 pub(super) fn line_shortcut(before: &str) -> Option<(LineKind, u32)> {
     match before {
         "- " | "* " => Some((LineKind::Bullet(0), 1)),
@@ -113,14 +115,18 @@ pub(super) fn bare_url_len(rest: &str) -> Option<usize> {
 pub(super) fn typed_inline(before: &str) -> Option<(Range<usize>, Range<usize>, MarkKind)> {
     let end = before.len();
     if before.ends_with(')') {
-        let captures = TYPED_LINK.captures(before)?;
-        let whole = captures.get(0)?;
-        let label = captures.get(1)?;
-        return Some((
-            whole.start()..whole.start() + 1,
-            label.end()..end,
-            MarkKind::Link(link_url(&captures[2])?),
-        ));
+        return TYPED_LINK.captures_iter(before).find_map(|captures| {
+            let whole = captures.get(0)?;
+            let label = captures.get(1)?;
+            let destination = &before[whole.end()..];
+            let close = link_destination_end(destination.char_indices())?;
+            (close + 1 == destination.len()).then_some(())?;
+            Some((
+                whole.start()..whole.start() + 1,
+                label.end()..end,
+                MarkKind::Link(link_url(&destination[..close])?),
+            ))
+        });
     }
     for (marker, kind) in [("**", MarkKind::Bold), ("~~", MarkKind::Strike)] {
         if let Some(body) = before.strip_suffix(marker) {
