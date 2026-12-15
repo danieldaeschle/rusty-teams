@@ -231,8 +231,7 @@ jobs:
         with:
           path: dist
 
-      # Highlights from the body of the chore(release) commit, then git-cliff's list
-      # of every feat and fix since the previous release (cliff.toml).
+      # Format and rules in .github/scripts/release_notes.sh.
       - name: Release notes
         env:
           TAG: ${{ github.ref_name }}
@@ -246,22 +245,8 @@ jobs:
             "https://github.com/orhun/git-cliff/releases/download/v$GIT_CLIFF_VERSION/$archive" &&
             echo "$GIT_CLIFF_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c - &&
             tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" || true
-          cliff="$RUNNER_TEMP/git-cliff-$GIT_CLIFF_VERSION/git-cliff"
-          highlights="$(git log -1 --format=%b "$TAG" | grep -v -e '^Co-Authored-By:' -e 'Workspace version' | sed '/./,$!d' || true)"
           # Notes must never block publishing the assets.
-          if ! {
-            # cliff.toml's tag_pattern skips nightly tags: a nightly lists everything since the last release.
-            if [[ "$TAG" == *-nightly.* ]]; then
-              printf 'Nightly build of main at %s. Not a release.\n\n' "$(git rev-parse --short "$TAG")"
-              "$cliff" --config cliff.toml --unreleased --strip all
-            elif [[ -n "${highlights//[[:space:]]/}" ]]; then
-              printf '## Highlights\n\n%s\n\n<details>\n<summary>All changes</summary>\n\n' "$highlights"
-              "$cliff" --config cliff.toml --current --strip all
-              printf '\n</details>\n'
-            else
-              "$cliff" --config cliff.toml --current --strip all
-            fi
-          } > "$RUNNER_TEMP/notes.md"; then
+          if ! .github/scripts/release_notes.sh "$TAG" "$RUNNER_TEMP/git-cliff-$GIT_CLIFF_VERSION/git-cliff" > "$RUNNER_TEMP/notes.md"; then
             echo "Release notes could not be generated, see the commits since the previous tag." > "$RUNNER_TEMP/notes.md"
           fi
           cat "$RUNNER_TEMP/notes.md"
