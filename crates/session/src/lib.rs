@@ -19,7 +19,7 @@ pub mod trusted_url;
 pub mod user_realm;
 
 pub use app::{App, MCAS_SUFFIX, Target, find_app_tab, has_login_tab, is_login_url, is_mcas_url};
-pub use error::{Error, Result};
+pub use error::{Error, Result, is_refusal as is_refresh_refusal};
 pub use events::{TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use native::ensure_crypto_provider;
 pub use page_script::token_acquirer_script;

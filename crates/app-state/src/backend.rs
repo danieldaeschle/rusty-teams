@@ -259,6 +259,11 @@ pub(crate) fn live_start_refused(error: &chatsvc::Error) -> bool {
     matches!(error, chatsvc::Error::Session(inner) if inner.refresh_refused())
 }
 
+fn live_status_refused(kind: StatusKind, detail: &str) -> bool {
+    matches!(kind, StatusKind::Disconnected | StatusKind::Error)
+        && session::is_refresh_refusal(detail)
+}
+
 /// What a sync that worked says about the connection: online, unless live updates are refused.
 fn connection_after_sync(live_refused: bool) -> ConnectionState {
     if live_refused {
@@ -785,6 +790,15 @@ async fn realtime_loop(
                                     status.kind, status.detail
                                 ));
                             }
+                            if status.kind == StatusKind::Connected {
+                                live_refused.store(false, Ordering::SeqCst);
+                            } else if session.tenant().is_none()
+                                && live_status_refused(status.kind, &status.detail)
+                            {
+                                live_refused.store(true, Ordering::SeqCst);
+                                let _ = events
+                                    .send(BackendEvent::Connection(ConnectionState::LoginRequired));
+                            }
                             live.store(
                                 live_after(status.kind, live.load(Ordering::SeqCst)),
                                 Ordering::SeqCst,
@@ -1291,6 +1305,22 @@ mod tests {
         )));
         assert_eq!(connection_after_sync(true), ConnectionState::LoginRequired);
         assert_eq!(connection_after_sync(false), ConnectionState::Online);
+        assert!(live_status_refused(
+            StatusKind::Disconnected,
+            "token_failed: no fresh token (token refresh failed in teams: interaction_required)"
+        ));
+        assert!(live_status_refused(
+            StatusKind::Error,
+            "invalid_grant: AADSTS50158"
+        ));
+        assert!(!live_status_refused(
+            StatusKind::Disconnected,
+            "network timeout"
+        ));
+        assert!(!live_status_refused(
+            StatusKind::Connected,
+            "interaction_required"
+        ));
     }
 
     #[test]

@@ -442,6 +442,7 @@ impl BrowserHost {
                     if let Some(realm) = guest {
                         self.set_guest_session_tenant(Some(realm));
                     }
+                    self.publish_sign_in(BrowserSignInState::Idle);
                     headless_notify.notify_waiters();
                     self.trigger_live_retry();
                 }
