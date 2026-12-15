@@ -935,7 +935,7 @@ impl AppState {
                             let _ = store.upsert_avatar(&store::AvatarRecord {
                                 user_id: key.clone(),
                                 bytes: None,
-                                content_type: "not-found".to_owned(),
+                                content_type: NO_PERSONAL_PICTURE.to_owned(),
                                 fetched_at: chrono::Utc::now(),
                             });
                         }
@@ -1271,7 +1271,11 @@ impl AppState {
                         bytes,
                         store::is_bot_id(user_id),
                     )),
-                    None if record.content_type == "not-found" => Some(data::AvatarState::Missing),
+                    None if record.content_type == NO_PERSONAL_PICTURE
+                        && chrono::Utc::now() - record.fetched_at < NO_PICTURE_LIFETIME =>
+                    {
+                        Some(data::AvatarState::Missing)
+                    }
                     _ => None,
                 })
         } else {
@@ -2185,6 +2189,10 @@ impl AppState {
     }
 }
 
+/// Marks a person without a picture. Rows saved as `not-found` came from a lookup without the
+/// profile's picture address, so they are asked again.
+const NO_PERSONAL_PICTURE: &str = "no-picture";
+const NO_PICTURE_LIFETIME: chrono::TimeDelta = chrono::TimeDelta::days(3);
 const MAX_PERSONAL_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 fn personal_public_http_client() -> Result<&'static reqwest::Client, String> {
@@ -2295,6 +2303,34 @@ mod tests {
     use crate::backend::BackendEvent;
     use crate::data::Person;
     use store::Sidebar;
+
+    /// Rows saved by a lookup that could not find pictures must not hide them for good.
+    #[gpui_kit::test]
+    fn only_a_recent_answer_says_a_person_has_no_picture(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let save = |user_id: &str, marker: &str, days: i64| {
+            let row = store::AvatarRecord {
+                user_id: user_id.into(),
+                bytes: None,
+                content_type: marker.into(),
+                fetched_at: Utc::now() - Duration::days(days),
+            };
+            store.upsert_avatar(&row).unwrap();
+        };
+        save("old-lookup", "not-found", 0);
+        save("recent", super::NO_PERSONAL_PICTURE, 1);
+        save("expired", super::NO_PERSONAL_PICTURE, 4);
+        let mode = Mode {
+            context: app_base::account_context::TeamsContext::Personal,
+            ..Mode::default()
+        };
+        let app = cx.new(|_| AppState::new(store.clone(), mode));
+        app.read_with(cx, |state, _| {
+            assert!(state.cached_avatar_for_mode("old-lookup").is_none());
+            assert!(state.cached_avatar_for_mode("recent").is_some());
+            assert!(state.cached_avatar_for_mode("expired").is_none());
+        });
+    }
 
     fn chat(id: &str, title: &str, unread: bool) -> ChatRecord {
         ChatRecord {

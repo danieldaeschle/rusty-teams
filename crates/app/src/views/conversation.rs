@@ -250,9 +250,34 @@ enum ReactionAttempt {
     Blocked,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct CallChat {
+    selection: Selection,
+    thread_root: Option<String>,
+}
+
+impl CallChat {
+    pub(super) fn from_state(state: &AppState) -> Option<Self> {
+        state.call.as_ref().filter(|call| call.chat_open)?;
+        let target = state.call_chat_target()?;
+        let id = target.conversation_id.to_owned();
+        let thread_root = target.thread_root.map(str::to_owned);
+        let selection = if thread_root.is_some() {
+            Selection::Channel(id)
+        } else {
+            Selection::Chat(id)
+        };
+        Some(Self {
+            selection,
+            thread_root,
+        })
+    }
+}
+
 pub struct ConversationView {
     app: Entity<AppState>,
     pinned: bool,
+    pinned_thread: Option<String>,
     popped_out: bool,
     // call window and pop-out each show the image viewer in there own window
     window_id: WindowId,
@@ -817,16 +842,22 @@ impl ConversationView {
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::build(app, None, window, cx)
+        Self::build(app, None, None, window, cx)
     }
 
-    pub fn pinned_to(
+    pub(super) fn for_call(
         app: Entity<AppState>,
-        selection: Selection,
+        chat: &CallChat,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(app, Some(selection), window, cx)
+        Self::build(
+            app,
+            Some(chat.selection.clone()),
+            chat.thread_root.clone(),
+            window,
+            cx,
+        )
     }
 
     pub fn popped_out(
@@ -835,7 +866,7 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(app, Some(selection), window, cx);
+        let mut view = Self::build(app, Some(selection), None, window, cx);
         view.popped_out = true;
         view
     }
@@ -843,11 +874,14 @@ impl ConversationView {
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,
+        pinned_thread: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        let composer = cx.new(|cx| Composer::new(app.clone(), window, cx));
+        let composer = cx.new(|cx| {
+            Composer::new(app.clone(), window, cx).with_draft_thread(pinned_thread.clone())
+        });
         let subject = subject_input(window, cx);
         let recap_search = recap::search_input(window, cx);
         let recent = cx.new(|cx| emoji::Recent::load(&app.read(cx).store));
@@ -889,6 +923,7 @@ impl ConversationView {
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
+            pinned_thread,
             popped_out: false,
             window_id: window.window_handle().window_id(),
             scroller,
@@ -1063,6 +1098,7 @@ impl ConversationView {
             }
             AppEvent::Images(keys) => self.remeasure_images(keys, cx),
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
+            AppEvent::Jump if self.pinned_thread.is_some() => {}
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
                 self.load_after_connect(cx);
@@ -1990,6 +2026,8 @@ impl Render for ConversationView {
         .with_top_inset(timeline_top_inset);
 
         root = match self.current.as_ref().filter(|_| !drafting) {
+            // The meeting panel has its own header and stays on the meeting's post.
+            Some(_) if self.pinned_thread.is_some() => root,
             Some(current) => {
                 let tab_bar = self
                     .render_tab_bar(window, cx)
@@ -2454,7 +2492,7 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
     use store::Store;
 
-    use super::ConversationView;
+    use super::{CallChat, ConversationView};
     use crate::app_state::{AppState, Mode, Selection};
     use crate::image_view_gallery::MediaViewerRequest;
     use crate::rows::Row;
@@ -2837,6 +2875,201 @@ mod tests {
         assert!(!ConversationView::denies_access(
             &teams_core::Error::Unsupported("refresh")
         ));
+    }
+
+    #[gpui_kit::test]
+    fn channel_meeting_chat_reads_and_sends_in_the_anchored_thread(cx: &mut TestAppContext) {
+        use crate::call::{ActiveCall, CallModel};
+        use store::OutboxTarget;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let (handle, _control) = calling::call_channel();
+        let mut call = ActiveCall::new(
+            1,
+            CallModel::meeting("Design review", false),
+            handle.commands,
+            Some(channel.into()),
+            handle.video,
+        );
+        call.chat_open = true;
+        call.meeting_target = Some(calling::MeetingTarget {
+            thread_id: channel.into(),
+            message_id: Some("meet-1".into()),
+            tenant_id: "tenant".into(),
+            organizer_id: "organizer".into(),
+            meeting_data: None,
+        });
+        cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.call = Some(call);
+                state
+            });
+            let open = |cx: &mut gpui_kit::App| {
+                let chat = CallChat::from_state(app.read(cx)).unwrap();
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_call(app.clone(), &chat, window, cx))
+                })
+                .unwrap()
+                .1
+            };
+            app.update(cx, |state, cx| {
+                state.jump_to_message(Selection::Channel(channel.into()), "t1".into(), cx);
+            });
+            let view = open(cx);
+            assert!(app.read(cx).pending_jump.is_some());
+            assert_eq!(
+                view.read(cx).outbox_route(None),
+                (OutboxTarget::Thread, Some("meet-1".into()))
+            );
+            assert!(
+                view.read(cx)
+                    .rows
+                    .borrow()
+                    .iter()
+                    .any(|row| row.key() == "meet-1-r1")
+            );
+            view.update(cx, |view, cx| view.jump_to_message(channel, "t1", cx));
+            assert_eq!(view.read(cx).open_thread_root().as_deref(), Some("meet-1"));
+
+            app.update(cx, |state, _| {
+                let call = state.call.as_mut().unwrap();
+                call.meeting_target.as_mut().unwrap().message_id = None;
+            });
+            assert!(CallChat::from_state(app.read(cx)).is_none());
+            app.update(cx, |state, _| {
+                state.call.as_mut().unwrap().model.meeting_chat =
+                    Some("19:meeting_other@thread.v2".into());
+            });
+            let separate = open(cx);
+            assert_eq!(
+                separate.read(cx).outbox_route(None),
+                (OutboxTarget::Flat, None)
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn channel_meeting_reply_keeps_user_mentions_on_edit_submit(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let mut reply = store
+            .messages_by_id(channel, &["meet-1-r1".into()])
+            .unwrap()
+            .remove("meet-1-r1")
+            .unwrap();
+        reply.message_id = "my-meeting-reply".into();
+        reply.sender_id = Some(crate::demo::DEMO_USER_ID.into());
+        reply.body_html = r#"<p>Thanks <at id="0">Ada</at></p>"#.into();
+        reply.mentions_json = r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1"}]"#.into();
+        store.upsert_messages(&[reply]).unwrap();
+
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|cx| {
+            let app = cx.new(|_| {
+                AppState::new(
+                    store,
+                    Mode {
+                        demo: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            let chat = CallChat {
+                selection: Selection::Channel(channel.into()),
+                thread_root: Some("meet-1".into()),
+            };
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+                })
+                .unwrap();
+            let composer = view.read(cx).composer.clone();
+            let saved = submitted.clone();
+            let subscription = cx.subscribe(&composer, move |_, event, _| {
+                if let super::ComposerEvent::Submit(outgoing) = event {
+                    assert_eq!(
+                        outgoing.edit.as_ref().unwrap().message_id,
+                        "my-meeting-reply"
+                    );
+                    assert_eq!(
+                        outgoing.mentions,
+                        [teams_core::MentionInput::user("U1", "Ada")]
+                    );
+                    let (_, placed) =
+                        teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+                    assert_eq!(placed.len(), 1);
+                    saved.set(true);
+                }
+            });
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.begin_edit("my-meeting-reply", window, cx)
+                });
+                composer.update(cx, |composer, cx| composer.submit_current(window, cx));
+            })
+            .unwrap();
+            subscription
+        });
+        assert!(submitted.get());
+    }
+
+    #[gpui_kit::test]
+    fn channel_meeting_drafts_are_private_to_the_post_and_drop_foreign_quotes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            let open = |root: &str, cx: &mut gpui_kit::App| {
+                let chat = CallChat {
+                    selection: Selection::Channel(channel.into()),
+                    thread_root: Some(root.into()),
+                };
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_call(app.clone(), &chat, window, cx))
+                })
+                .unwrap()
+            };
+            let (handle, view) = open("meet-1", cx);
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.begin_reply("meet-1-r1", window, cx);
+                    view.set_composer_text("Meeting draft", window, cx);
+                    view.composer
+                        .update(cx, |composer, cx| composer.save_draft_now(cx));
+                });
+            })
+            .unwrap();
+
+            assert!(store.draft(channel).unwrap().is_none());
+            let (_, other) = open("t1", cx);
+            assert!(other.read(cx).composer_is_empty(cx));
+            let (_, reopened) = open("meet-1", cx);
+            let composer = reopened.read(cx).composer.read(cx);
+            assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
+            assert_eq!(composer.reply_target_id(), Some("meet-1-r1"));
+
+            // Simulate a stored quote whose message belongs to a different post.
+            let mut draft = store
+                .draft(&format!("{channel};messageid=meet-1"))
+                .unwrap()
+                .unwrap();
+            draft.conversation_id = format!("{channel};messageid=t1");
+            store.save_draft(&draft).unwrap();
+            let (_, restored) = open("t1", cx);
+            let composer = restored.read(cx).composer.read(cx);
+            assert_eq!(composer.unsent(cx).unwrap().text(), "Meeting draft");
+            assert_eq!(composer.reply_target_id(), None);
+        });
     }
 
     #[gpui_kit::test]

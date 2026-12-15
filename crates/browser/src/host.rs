@@ -27,6 +27,21 @@ pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     }
 }
 
+/// The host's `$XDG_DATA_HOME`. Inside a Flatpak that variable names the app's own
+/// `~/.var/app/<app ID>/data`; Flatpak passes the host's value as `HOST_XDG_DATA_HOME` when it
+/// is set, else the host uses the default `~/.local/share`.
+pub(crate) fn data_dir() -> Option<PathBuf> {
+    let base = directories::BaseDirs::new()?;
+    if !in_flatpak() {
+        return Some(base.data_dir().to_path_buf());
+    }
+    Some(
+        std::env::var_os("HOST_XDG_DATA_HOME")
+            .filter(|value| Path::new(value).is_absolute())
+            .map_or_else(|| base.home_dir().join(".local/share"), PathBuf::from),
+    )
+}
+
 /// The host's `PATH`, read once inside a Flatpak.
 pub(crate) fn path_variable() -> OsString {
     if !in_flatpak() {

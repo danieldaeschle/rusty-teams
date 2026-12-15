@@ -280,6 +280,18 @@ impl<R: Remote> SyncEngine<R> {
             .contains_key(message_id))
     }
 
+    /// A meeting can open a post older than the channel's cached pages.
+    pub async fn open_channel_thread(&self, conversation_id: &str, root_id: &str) -> Result<()> {
+        if !self.is_cached(conversation_id, root_id)?
+            && let Some(post) = self.open_post(conversation_id, root_id).await?
+            && post.replies_loaded
+        {
+            return Ok(());
+        }
+        self.refresh_thread(conversation_id, root_id).await?;
+        Ok(())
+    }
+
     pub async fn refresh_thread(&self, conversation_id: &str, root_id: &str) -> Result<Delta> {
         let Conversation::Channel { team_id } = self.resolve(conversation_id).await? else {
             return Err(Error::Unsupported("refreshing a thread of a chat"));
