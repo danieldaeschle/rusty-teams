@@ -82,6 +82,7 @@ pub struct Member {
     pub on_hold: bool,
     pub server_muted: bool,
     pub in_lobby: bool,
+    pub(crate) joined: bool,
     pub audio_sources: Vec<u32>,
     pub video_source: Option<u32>,
     pub screen_source: Option<u32>,
@@ -161,6 +162,9 @@ impl Roster {
         let Some(participants) = body["participants"].as_object() else {
             return self.lobby_count != old_lobby_count;
         };
+        // MultiPartyEndpoint is a full membership list, not a delta. Presence
+        // in the list can be the only indication that a participant is active.
+        let full = body["type"] == "MultiPartyEndpoint";
         for (mri, participant) in participants {
             let state = participant["state"].as_str().or_else(|| {
                 let endpoints = participant["endpoints"].as_object()?;
@@ -540,6 +544,7 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
         on_hold,
         server_muted,
         in_lobby,
+        joined,
         audio_sources,
         video_source: (!on_hold)
             .then(|| sending_source(&in_call, VIDEO))
