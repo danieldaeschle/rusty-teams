@@ -238,14 +238,23 @@ fn on_battery() -> bool {
 
 #[cfg(not(windows))]
 fn on_battery() -> bool {
-    std::fs::read_dir("/sys/class/power_supply")
+    on_battery_in(std::path::Path::new("/sys/class/power_supply"))
+}
+
+#[cfg(not(windows))]
+fn on_battery_in(supplies: &std::path::Path) -> bool {
+    std::fs::read_dir(supplies)
         .into_iter()
         .flatten()
         .flatten()
         .any(|supply| {
             let read =
                 |name: &str| std::fs::read_to_string(supply.path().join(name)).unwrap_or_default();
-            read("type").trim() == "Battery" && read("status").trim() == "Discharging"
+            // Wireless peripherals also report discharging batteries. Some laptop
+            // batteries have no scope attribute, so only exclude explicit devices.
+            read("type").trim() == "Battery"
+                && read("scope").trim() != "Device"
+                && read("status").trim() == "Discharging"
         })
 }
 
@@ -343,6 +352,28 @@ mod tests {
             assert_eq!(ladder.active() == MODNET_SMALL, climbs);
             assert_eq!(ladder.accelerated(), climbs);
         }
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn a_wireless_peripheral_does_not_put_the_camera_in_battery_mode() {
+        let supplies = tempfile::tempdir().unwrap();
+        let battery = |name: &str| {
+            let path = supplies.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("type"), "Battery\n").unwrap();
+            std::fs::write(path.join("status"), "Discharging\n").unwrap();
+            path
+        };
+        std::fs::write(battery("mouse").join("scope"), "Device\n").unwrap();
+        assert!(!on_battery_in(supplies.path()));
+
+        let laptop = battery("BAT0");
+        assert!(on_battery_in(supplies.path()));
+        std::fs::write(laptop.join("scope"), "System\n").unwrap();
+        assert!(on_battery_in(supplies.path()));
+        std::fs::write(laptop.join("status"), "Charging\n").unwrap();
+        assert!(!on_battery_in(supplies.path()));
     }
 
     #[test]
