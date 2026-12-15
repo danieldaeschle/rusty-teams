@@ -23,7 +23,7 @@ use crate::app_state::AppState;
 const MARKER_FILE: &str = "sign-out-pending";
 /// Account files and folders in the data folder, besides the cache databases. Both contexts are
 /// covered: a personal sign-in keeps its images and its `account-context.json` too.
-const ACCOUNT_ENTRIES: [&str; 7] = [
+const ACCOUNT_ENTRIES: [&str; 13] = [
     app_base::orgs::ORGS_FILE,
     app_base::account_context::CONTEXT_FILE,
     app_base::account_context::OS_SSO_REFUSED_FILE,
@@ -31,6 +31,12 @@ const ACCOUNT_ENTRIES: [&str; 7] = [
     "images-personal",
     "banners",
     crate::views::image_viewer::PICTURE_FOLDER,
+    app_base::diagnostics::DIAGNOSTICS_FILE,
+    "diagnostics.log.1",
+    "diagnostics.log.2",
+    app_base::support::CALL_REPORTS_DIR,
+    app_base::support::CALL_DUMPS_DIR,
+    app_base::support::SUPPORT_BUNDLES_DIR,
 ];
 /// The WebView2 profiles of both contexts, in the data folder (Windows has no managed
 /// Chromium profile). Must match `WEBVIEW_FOLDER` in `crates/app/src/main.rs`.
@@ -180,7 +186,7 @@ fn marker_path(account: &Account) -> Option<PathBuf> {
 pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let marker = marker_path(account).filter(|marker| marker.exists())?;
     let data_dir = marker.parent()?;
-    let log = SessionDiagnostics::in_folder(data_dir.to_owned());
+    let log = SessionDiagnostics::default();
     let attempt = attempts(&std::fs::read_to_string(&marker).unwrap_or_default()) + 1;
     log.record(format!("sign-out: finishing, attempt {attempt}"));
     let failed = remove_account(&log, account, data_dir);
@@ -446,10 +452,9 @@ mod tests {
     #[test]
     fn logs_and_shared_caches_stay() {
         for name in [
-            "diagnostics.log",
+            "app.log",
             "crash.log",
             "native-dumps",
-            "call-reports",
             "backgrounds",
             "agent-mcp",
             "cachex.sqlite3",
@@ -458,6 +463,19 @@ mod tests {
             "cache.opened-pictures",
         ] {
             assert!(!is_account_entry(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_account_logs_call_reports_and_support_bundles_go() {
+        for name in [
+            "diagnostics.log",
+            "diagnostics.log.2",
+            "call-reports",
+            "call-dumps",
+            "support-bundles",
+        ] {
+            assert!(is_account_entry(name), "{name}");
         }
     }
 
@@ -472,7 +490,15 @@ mod tests {
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, ["cache.sqlite3", "cache.sqlite3-wal", "images"]);
+        assert_eq!(
+            names,
+            [
+                "cache.sqlite3",
+                "cache.sqlite3-wal",
+                "diagnostics.log",
+                "images"
+            ]
+        );
     }
 
     #[test]
