@@ -591,11 +591,11 @@ impl BrowserHost {
             }
         });
         let park = ParkClock::new();
-        // Parking checks the MSAL cache over CDP, so it runs with a Chromium Work browser only.
-        // macOS keeps the clock but never parks: nobody has run it there yet. Personal has no MSAL
-        // cache to check (ADR 0031), so it never parks either.
-        if cfg!(target_os = "linux") && browser.bidi().is_none() && !personal {
-            linux_park::spawn(park.clone(), browser.clone(), endpoint);
+        // Parking navigates over a raw CDP transport, so Chromium Work browsers only.
+        if browser.bidi().is_none() && !personal {
+            let host = self.clone();
+            let on_guest_tenant = move || host.guest_session_tenant().is_some();
+            linux_park::spawn(park.clone(), browser.clone(), endpoint, on_guest_tenant);
         }
         Arc::new(LinuxTransport::new(
             endpoint,
