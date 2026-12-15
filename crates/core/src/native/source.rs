@@ -18,7 +18,7 @@ use super::message::graph_message;
 use crate::error::{Error, Result};
 use crate::remote::{ChatsPage, RemotePage};
 
-const THREADS_IN_FLIGHT: usize = 6;
+const THREADS_IN_FLIGHT: usize = 12;
 
 /// Profiles looked up so far; `None` when the directory does not know the id, such as a bot.
 static PROFILES: LazyLock<Mutex<HashMap<String, Option<UserProfile>>>> =

@@ -17,7 +17,7 @@ const PREVIEWS_FIELD: &str = "hasUserEnabledMessagePreviews";
 const MUTED_FIELD: &str = "hasUserEnabledMutedChatSection";
 const MEETING_FIELD: &str = "hasUserEnabledMeetingChatSection";
 const ADAPTIVE_RAIL_FIELD: &str = "hasUserEnabledAdaptiveRailForDesktop";
-const MUTED_DEFAULT: bool = false;
+const MUTED_DEFAULT: bool = true;
 const MEETING_DEFAULT: bool = false;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,7 +372,7 @@ mod tests {
     fn unset_fields_use_the_teams_defaults() {
         let parsed = parse_chat_sections(&json!({}));
         assert_eq!(parsed, ChatSectionSettings::default());
-        assert!(!parsed.enabled(ChatSection::Muted));
+        assert!(parsed.enabled(ChatSection::Muted));
         assert!(!parsed.enabled(ChatSection::Meeting));
         assert!(!parsed.adaptive_rail());
     }

@@ -1625,28 +1625,29 @@ mod tests {
     }
 
     #[test]
-    fn muted_chats_stay_in_others_until_the_user_turns_the_section_on() {
+    fn muted_chats_go_to_muted_section_by_default() {
         let chats = vec![muted_chat("quiet"), meeting_chat("sync")];
         let directory = Directory::default();
         let sections = build_sections(&input(&chats, &directory, &HashSet::new()));
-        assert_eq!(section_ids(&sections), vec![OTHERS_ID]);
-        assert_eq!(item_ids(&sections[0]), vec!["quiet", "sync"]);
-        assert!(sections[0].items[0].muted);
-        assert_eq!(sections[0].items[0].avatar, AvatarSpec::Muted);
-        assert_eq!(sections[0].items[1].avatar, AvatarSpec::Meeting);
+        assert_eq!(section_ids(&sections), vec![OTHERS_ID, MUTED_ID]);
+        assert_eq!(item_ids(&sections[0]), vec!["sync"]);
+        assert_eq!(item_ids(&sections[1]), vec!["quiet"]);
+        assert!(sections[1].items[0].muted);
+        assert_eq!(sections[1].items[0].avatar, AvatarSpec::Muted);
+        assert_eq!(sections[0].items[0].avatar, AvatarSpec::Meeting);
     }
 
     #[test]
-    fn a_muted_chat_in_others_stays_bold_without_a_count() {
+    fn a_muted_chat_in_muted_section_stays_bold_without_a_count() {
         let mut quiet = muted_chat("quiet");
         quiet.unread = true;
         let chats = vec![quiet];
         let mut directory = Directory::default();
         directory.unread_counts.insert("quiet".into(), 4);
         let sections = build_sections(&input(&chats, &directory, &HashSet::new()));
-        assert_eq!(sections[0].kind, SectionKind::Others);
-        assert_eq!(sections[0].items[0].unread, Unread::Silent);
-        assert_eq!(sections[0].unread_chats, 0);
+        let muted = sections.iter().find(|s| s.kind == SectionKind::Muted).unwrap();
+        assert_eq!(muted.items[0].unread, Unread::Silent);
+        assert_eq!(muted.unread_chats, 0);
     }
 
     #[test]
