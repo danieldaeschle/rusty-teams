@@ -19,6 +19,7 @@ tokio = { workspace = true, features = ["test-util"] }
 [dependencies]
 agents.workspace = true
 app-base.workspace = true
+futures-util.workspace = true
 app-call-model.workspace = true
 app-ui-kit.workspace = true
 calling.workspace = true
