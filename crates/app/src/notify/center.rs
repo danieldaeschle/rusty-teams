@@ -919,6 +919,17 @@ fn call_cards_while_desktop_connected(toasts: &[(CallToast, f32)]) -> Vec<(CallT
 impl NotificationCenter {
     /// Ring and meeting cards stay on screen when a notification service is connected.
     /// Chat toasts stay desktop notifications.
+    /// A card the compositor holds on the layer shell (KDE, wlroots) is the one alert. GNOME and
+    /// X11 may stack a card window below a focused or fullscreen window, so the banner stays.
+    #[cfg(target_os = "linux")]
+    fn card_is_the_alert(&self, key: CallToast) -> bool {
+        self.call_opening.contains(&key)
+            || self
+                .call_windows
+                .get(&key)
+                .is_some_and(|window| window.anchored.is_some())
+    }
+
     fn sync_ring_cards(&mut self, cx: &mut Context<Self>) {
         let rings = call_cards_while_desktop_connected(&self.call_toasts(cx));
         let stale: Vec<CallToast> = self
@@ -957,8 +968,9 @@ impl NotificationCenter {
     fn sync_windows(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "linux")]
         if self.desktop.is_some() {
-            self.sync_desktop(cx);
+            // Cards first: a card still opening holds back its banner.
             self.sync_ring_cards(cx);
+            self.sync_desktop(cx);
             return;
         }
         let visible = self.visible_ids();
@@ -1072,7 +1084,7 @@ impl NotificationCenter {
                     AnyView::from(cx.new(|cx| MeetingToastView::new(center, toast_id, cx)))
                 }
             },
-            move |this, window| {
+            move |this, window, cx| {
                 this.call_opening.remove(&key);
                 if let Some(mut window) = window {
                     // A layer surface keeps the margins it opened with.
@@ -1084,6 +1096,13 @@ impl NotificationCenter {
                     }
                     this.call_windows.insert(key, window);
                 }
+                // Only an anchored card replaces the banner: publish it for a window or no card.
+                #[cfg(target_os = "linux")]
+                if this.desktop.is_some() {
+                    this.sync_desktop(cx);
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = cx;
             },
         );
     }
@@ -1572,6 +1591,7 @@ impl NotificationCenter {
             let rings: Vec<_> = state
                 .rings
                 .ringing()
+                .filter(|entry| !self.card_is_the_alert(CallToast::Ring(entry.ring.ring_id)))
                 .map(|entry| {
                     (
                         desktop_payload::ring_payload(
@@ -1591,6 +1611,7 @@ impl NotificationCenter {
                 .meeting_toasts
                 .entries()
                 .iter()
+                .filter(|toast| !self.card_is_the_alert(CallToast::Meeting(toast.id)))
                 .map(|toast| {
                     let body = crate::call::meeting_subtitle(toast, now, offset);
                     desktop_payload::meeting_payload(toast, &body, &meeting_labels)
@@ -2251,7 +2272,9 @@ fn open_popup<V: Into<AnyView>>(
     build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
     opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>) + 'static,
 ) {
-    open_popup_or(options, None, cx, build, opened);
+    open_popup_or(options, None, cx, build, move |this, window, _| {
+        opened(this, window)
+    });
 }
 
 /// Like [`open_popup`]; when the platform refuses `options`, `fallback` is tried once.
@@ -2260,7 +2283,8 @@ fn open_popup_or<V: Into<AnyView>>(
     fallback: Option<WindowOptions>,
     cx: &mut Context<NotificationCenter>,
     build: impl FnOnce(Entity<NotificationCenter>, &mut Window, &mut App) -> V + 'static,
-    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>) + 'static,
+    opened: impl FnOnce(&mut NotificationCenter, Option<OpenWindow>, &mut Context<NotificationCenter>)
+    + 'static,
 ) {
     let center = cx.entity();
     cx.defer(move |cx| {
@@ -2286,7 +2310,7 @@ fn open_popup_or<V: Into<AnyView>>(
             }
         }
         let Some((handle, fallback)) = handle else {
-            center.update(cx, |this, _| opened(this, None));
+            center.update(cx, |this, cx| opened(this, None, cx));
             return;
         };
         let handle = AnyWindowHandle::from(handle);
@@ -2305,7 +2329,7 @@ fn open_popup_or<V: Into<AnyView>>(
             fallback,
             anchored: None,
         };
-        center.update(cx, |this, _| opened(this, Some(window)));
+        center.update(cx, |this, cx| opened(this, Some(window), cx));
     });
 }
 
