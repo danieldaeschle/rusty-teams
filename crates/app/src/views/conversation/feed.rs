@@ -79,6 +79,12 @@ impl ConversationView {
     }
 
     fn mark_new_post_open(&mut self, cx: &mut Context<Self>) {
+        if self.channel_layout(cx) == crate::chat_settings_actions::ChannelLayout::Threads {
+            self.composer
+                .update(cx, |composer, cx| composer.set_post_layout(None, cx));
+            cx.notify();
+            return;
+        }
         self.new_post_open = true;
         let subject = self.subject.clone();
         self.composer.update(cx, |composer, cx| {
@@ -324,6 +330,16 @@ impl ConversationView {
         let proposal_card = self
             .render_proposal_card(cx)
             .map(|card| div().w_full().pt(px(FEED_CARD_TOP)).child(card));
+        if self.channel_layout(cx) == crate::chat_settings_actions::ChannelLayout::Threads {
+            return Some(
+                v_flex()
+                    .w_full()
+                    .flex_none()
+                    .children(proposal_card)
+                    .child(self.composer.clone())
+                    .into_any_element(),
+            );
+        }
         if !self.new_post_open {
             let view = cx.entity().downgrade();
             let announce_view = view.clone();

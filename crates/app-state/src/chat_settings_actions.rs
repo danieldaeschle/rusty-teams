@@ -12,12 +12,12 @@ use crate::runtime;
 const META_MARKDOWN_MODE: &str = "compose.markdown_mode";
 const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
 const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
-const META_CHANNEL_LAYOUT: &str = "chat.channel_layout";
+const META_CHANNEL_LAYOUT: &str = "chat.channel_layout_v2";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelLayout {
-    #[default]
     Posts,
+    #[default]
     Threads,
 }
 
@@ -31,8 +31,8 @@ impl ChannelLayout {
 
     fn from_meta(value: Option<&str>) -> Self {
         match value {
-            Some("threads") => Self::Threads,
-            _ => Self::Posts,
+            Some("posts") => Self::Posts,
+            _ => Self::Threads,
         }
     }
 }

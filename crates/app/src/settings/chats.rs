@@ -40,8 +40,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         })
         .collect();
     let channel_layout_choices = [
-        ("Posts", ChannelLayout::Posts),
-        ("Threads", ChannelLayout::Threads),
+        ("Threads (Slack-style)", ChannelLayout::Threads),
+        ("Posts (Teams-style)", ChannelLayout::Posts),
     ]
     .into_iter()
     .map(|(label, value)| {
@@ -52,8 +52,8 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     })
     .collect();
     let channel_layout_label = match channel_layout {
-        ChannelLayout::Posts => "Posts",
-        ChannelLayout::Threads => "Threads",
+        ChannelLayout::Threads => "Threads (Slack-style)",
+        ChannelLayout::Posts => "Posts (Teams-style)",
     };
     v_flex()
         .w_full()
@@ -103,7 +103,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
         ))
         .child(control_row(
             "Channel layout",
-            "Posts shows all replies inline; Threads collapses long reply chains",
+            "Threads (Slack-style) shows flat messages with a right-hand Thread pane; Posts (Teams-style) shows framed post cards",
             select(
                 "settings-channel-layout",
                 channel_layout_label,

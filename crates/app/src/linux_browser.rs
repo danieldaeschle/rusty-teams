@@ -296,6 +296,9 @@ impl BrowserHost {
         }
         let tried = tries.load(Ordering::SeqCst);
         if tried >= GUEST_SIGN_IN_MAX_TRIES {
+            app_base::diagnostics::record(format!(
+                "orgs: skipped guest sign-in window for {tenant_id} (attempt limit {GUEST_SIGN_IN_MAX_TRIES} reached)"
+            ));
             return false;
         }
         tries.store(tried + 1, Ordering::SeqCst);
@@ -624,6 +627,11 @@ impl crate::browser_control::BrowserControl for BrowserHost {
 
     fn open_login_window(&self, force: bool) {
         self.request_login_window(force);
+    }
+
+    fn open_guest_login_window(&self, tenant_id: &str) -> bool {
+        self.0.guest_sign_in_tries.store(0, Ordering::SeqCst);
+        self.request_guest_sign_in(tenant_id)
     }
 }
 

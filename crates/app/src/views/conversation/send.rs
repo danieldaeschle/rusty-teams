@@ -113,6 +113,10 @@ impl ConversationView {
                 .reply_to_id
                 .clone()
                 .unwrap_or_else(|| record.message_id.clone());
+            if self.channel_layout(cx) == crate::chat_settings_actions::ChannelLayout::Threads {
+                self.open_side_thread(root_id, window, cx);
+                return;
+            }
             self.open_reply_editor(root_id, Some(preview), window, cx);
             return;
         }

@@ -249,6 +249,8 @@ enum ReactionAttempt {
     Blocked,
 }
 
+struct SideThreadResize;
+
 pub struct ConversationView {
     app: Entity<AppState>,
     pinned: bool,
@@ -269,6 +271,7 @@ pub struct ConversationView {
     last_channel_post_order: ChannelPostOrder,
     last_channel_layout: crate::chat_settings_actions::ChannelLayout,
     side_thread_root: Option<String>,
+    side_thread_width: f32,
     side_thread_input: Option<Entity<InputState>>,
     side_thread_subscription: Option<Subscription>,
     older_anchor: Option<String>,
@@ -916,6 +919,15 @@ impl ConversationView {
         });
         let last_channel_post_order = app.read(cx).channel_post_order;
         let last_channel_layout = app.read(cx).channel_layout;
+        let side_thread_width = app
+            .read(cx)
+            .store
+            .meta("chat.side_thread_width")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|w| w.is_finite() && (260.0..=1600.0).contains(w))
+            .unwrap_or(380.);
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
@@ -935,6 +947,7 @@ impl ConversationView {
             last_channel_post_order,
             last_channel_layout,
             side_thread_root: None,
+            side_thread_width,
             side_thread_input: None,
             side_thread_subscription: None,
             older_anchor: None,
@@ -1146,6 +1159,8 @@ impl ConversationView {
                     self.feed_stash = None;
                     if layout == crate::chat_settings_actions::ChannelLayout::Posts {
                         self.side_thread_root = None;
+                    } else {
+                        self.close_new_post(cx);
                     }
                 }
                 self.rebuild(order_changed && self.in_feed(), cx);
@@ -1892,73 +1907,66 @@ impl ConversationView {
             .store
             .messages(&conversation_id, None, 500)
             .unwrap_or_default();
-        let mut thread_messages: Vec<store::MessageRecord> = records
-            .into_iter()
-            .filter(|m| {
-                m.message_id == root_id || m.reply_to_id.as_deref() == Some(root_id)
-            })
-            .collect();
-        thread_messages.sort_by_key(|m| m.created_at);
+        let context = self.complete_context(&records, cx);
+        let thread_rows = crate::rows::thread_rows(&records, root_id, &context);
+        let compact = false;
 
         let mut list = v_flex()
             .id("side-thread-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(14.))
-            .py(px(10.))
-            .gap(px(10.));
-        for (i, msg) in thread_messages.iter().enumerate() {
-            let sender = msg
-                .sender_name
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "Unknown".to_owned());
-            let time = msg
-                .created_at
-                .with_timezone(&chrono::Local)
-                .format("%b %e, %H:%M")
-                .to_string();
-            let body = message_text(msg);
-            let is_root = i == 0 && msg.message_id == root_id;
-            list = list.child(
-                v_flex()
-                    .w_full()
-                    .gap(px(3.))
-                    .when(is_root, |card| {
-                        card.pb(px(10.))
-                            .border_b_1()
-                            .border_color(theme::border())
-                    })
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_baseline()
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::text())
-                                    .child(sender),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(theme::text_muted())
-                                    .child(time),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme::text_soft())
-                            .child(body),
-                    ),
-            );
+            .py(px(8.));
+        for (i, row) in thread_rows.iter().enumerate() {
+            match row {
+                Row::Message(msg) => {
+                    let actions = super::message_row::RowActions {
+                        select: None,
+                        bot: None,
+                        delivery: super::message_row::DeliveryActions {
+                            retry: None,
+                            delete: None,
+                            send_now: None,
+                        },
+                        reply: None,
+                        open_context: None,
+                        right_press: self.right_press.clone(),
+                        context_menu: None,
+                        hovered: None,
+                        menu: None,
+                        scheduled_menu: None,
+                        react: None,
+                        reaction_controls: None,
+                        add_reaction: None,
+                        files: None,
+                        open_image: None,
+                        highlighted: false,
+                        saved: false,
+                        pinned: false,
+                        translation: None,
+                        timeline: self.timeline_bounds.clone(),
+                        agent_run: None,
+                        call: super::call_card::CallActions::none(),
+                        reaction_proposal: None,
+                        undo_delete: None,
+                        compact,
+                        appear: None,
+                    };
+                    let directory = &self.app.read(cx).directory;
+                    list = list.child(render_message_row(
+                        msg,
+                        10_000 + i,
+                        actions,
+                        directory,
+                        cx,
+                    ));
+                }
+                _ => {}
+            }
         }
 
         v_flex()
-            .w(px(380.))
+            .w(px(self.side_thread_width))
             .flex_none()
             .h_full()
             .bg(theme::surface())
@@ -2129,53 +2137,65 @@ impl Render for ConversationView {
                         {
                             let root_id = post.root.key.clone();
                             let reply_count = post.hidden_reply_count;
-                            let link_label = if reply_count == 1 {
-                                "1 reply".to_owned()
-                            } else if reply_count > 1 {
-                                format!("{reply_count} replies")
-                            } else {
-                                "Reply in thread".to_owned()
-                            };
+                            let mut root_actions = actions.root;
+                            let reply_view = env.view.clone();
+                            let reply_root_id = root_id.clone();
+                            root_actions.reply = Some(Box::new(move |cx| {
+                                let root_id = reply_root_id.clone();
+                                let _ = reply_view.update(cx, |this, cx| {
+                                    this.side_thread_root = Some(root_id);
+                                    cx.notify();
+                                });
+                            }));
+                            if let Some(menu) = root_actions.menu.as_mut() {
+                                let menu_view = env.view.clone();
+                                let menu_root_id = root_id.clone();
+                                menu.reply = Some(Rc::new(move |window, cx| {
+                                    let root_id = menu_root_id.clone();
+                                    let _ = menu_view.update(cx, |this, cx| {
+                                        this.open_side_thread(root_id, window, cx);
+                                    });
+                                }));
+                            }
                             let view = env.view.clone();
                             v_flex()
                                 .w_full()
                                 .child(render_message_row(
                                     &post.root,
                                     index,
-                                    actions.root,
+                                    root_actions,
                                     &state.directory,
                                     cx,
                                 ))
-                                .child(
-                                    h_flex()
-                                        .id(SharedString::from(format!(
-                                            "slack-thread-link-{root_id}-{index}"
-                                        )))
-                                        .pl(px(56.))
-                                        .pb(px(6.))
-                                        .gap(px(6.))
-                                        .items_center()
-                                        .cursor_pointer()
-                                        .text_size(px(12.))
-                                        .font_weight(if reply_count > 0 {
-                                            FontWeight::MEDIUM
-                                        } else {
-                                            FontWeight::NORMAL
-                                        })
-                                        .text_color(if reply_count > 0 {
-                                            theme::accent_text()
-                                        } else {
-                                            theme::text_faint()
-                                        })
-                                        .hover(|row| row.text_color(theme::accent_text()))
-                                        .child(link_label)
-                                        .on_click(move |_, window, cx| {
-                                            let root_id = root_id.clone();
-                                            let _ = view.update(cx, |this, cx| {
-                                                this.open_side_thread(root_id, window, cx);
-                                            });
-                                        }),
-                                )
+                                .when(reply_count > 0, |col| {
+                                    let link_label = if reply_count == 1 {
+                                        "1 reply".to_owned()
+                                    } else {
+                                        format!("{reply_count} replies")
+                                    };
+                                    col.child(
+                                        h_flex()
+                                            .id(SharedString::from(format!(
+                                                "slack-thread-link-{root_id}-{index}"
+                                            )))
+                                            .pl(px(56.))
+                                            .pb(px(6.))
+                                            .gap(px(6.))
+                                            .items_center()
+                                            .cursor_pointer()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme::accent_text())
+                                            .hover(|row| row.underline())
+                                            .child(link_label)
+                                            .on_click(move |_, window, cx| {
+                                                let root_id = root_id.clone();
+                                                let _ = view.update(cx, |this, cx| {
+                                                    this.open_side_thread(root_id, window, cx);
+                                                });
+                                            }),
+                                    )
+                                })
                                 .into_any_element()
                         } else {
                             render_post(post, index, actions, &state.directory, cx)
@@ -2488,13 +2508,65 @@ impl Render for ConversationView {
             })
             .map(|root_id| self.render_side_thread_pane(&root_id, window, cx));
         let body = if copilot_island.is_some() || side_thread.is_some() {
+            let resize_handle = side_thread.is_some().then(|| {
+                div()
+                    .id("side-thread-resize-handle")
+                    .group("side-thread-resize-handle")
+                    .w(px(ISLAND_GAP.max(6.)))
+                    .h_full()
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .child(
+                        div()
+                            .w(px(2.))
+                            .h_full()
+                            .rounded_full()
+                            .group_hover("side-thread-resize-handle", |line| {
+                                line.bg(theme::accent())
+                            }),
+                    )
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.side_thread_width = 380.;
+                            let _ = this
+                                .app
+                                .read(cx)
+                                .store
+                                .set_meta("chat.side_thread_width", "380");
+                            cx.notify();
+                        }
+                    }))
+                    .on_drag(SideThreadResize, |_, _, _, cx| cx.new(|_| EmptyView))
+            });
             h_flex()
                 .size_full()
                 .min_w_0()
-                .gap(px(ISLAND_GAP))
+                .on_drag_move(cx.listener(
+                    |this, event: &DragMoveEvent<SideThreadResize>, window, cx| {
+                        if event.event.pressed_button != Some(MouseButton::Left) {
+                            cx.stop_active_drag(window);
+                            return;
+                        }
+                        let right_edge = f32::from(event.bounds.right());
+                        let pointer_x = f32::from(event.event.position.x);
+                        let max_w = (f32::from(event.bounds.size.width) * 0.65).max(320.);
+                        let width = (right_edge - pointer_x).clamp(260., max_w);
+                        if (this.side_thread_width - width).abs() > 0.5 {
+                            this.side_thread_width = width;
+                            let _ = this.app.read(cx).store.set_meta(
+                                "chat.side_thread_width",
+                                &format!("{:.0}", width),
+                            );
+                            cx.notify();
+                        }
+                    },
+                ))
                 .child(root)
+                .children(resize_handle)
                 .children(side_thread)
-                .children(copilot_island)
+                .children(copilot_island.map(|island| div().pl(px(ISLAND_GAP)).h_full().child(island)))
                 .into_any_element()
         } else {
             root.into_any_element()

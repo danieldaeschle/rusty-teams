@@ -1166,7 +1166,7 @@ pub fn thread_list_rows(
         context,
         has_older,
         order,
-        crate::chat_settings_actions::ChannelLayout::Threads,
+        crate::chat_settings_actions::ChannelLayout::Posts,
     )
 }
 
@@ -1200,12 +1200,19 @@ pub fn thread_list_rows_with_layout(
         .map(|(id, (record, _))| (*id, *record))
         .collect();
     let mut threads = group_threads(records);
+    let sort_key = |thread: &Thread| match layout {
+        crate::chat_settings_actions::ChannelLayout::Threads => records_by_id
+            .get(thread.root_id.as_str())
+            .map(|r| r.created_at)
+            .unwrap_or_else(|| last_activity(thread, &records_by_id)),
+        crate::chat_settings_actions::ChannelLayout::Posts => last_activity(thread, &records_by_id),
+    };
     match order {
         ChannelPostOrder::NewestFirst => {
-            threads.sort_by_key(|thread| std::cmp::Reverse(last_activity(thread, &records_by_id)));
+            threads.sort_by_key(|thread| std::cmp::Reverse(sort_key(thread)));
         }
         ChannelPostOrder::OldestFirst => {
-            threads.sort_by_key(|thread| last_activity(thread, &records_by_id));
+            threads.sort_by_key(sort_key);
         }
     }
     let mut rows: Vec<Row> = threads

@@ -320,15 +320,34 @@ fn org_items(popup: PopupMenu, app: &Entity<AppState>, cx: &mut Context<PopupMen
     rows.into_iter()
         .fold(popup, |popup, (org, label, active, unread, sign_in)| {
             let app = app.clone();
+            let sign_in_app = app.clone();
+            let sign_in_org_id = org.id.clone();
             popup.item(
                 PopupMenuItem::element(move |_, _| {
+                    let sign_in_app = sign_in_app.clone();
+                    let sign_in_org_id = sign_in_org_id.clone();
                     h_flex()
                         .w_full()
                         .gap(px(8.))
                         .items_center()
                         .child(div().min_w_0().truncate().child(label.clone()))
                         // Teams puts the sign right after the name.
-                        .when(sign_in, |row| row.child(sign_in_sign("org-sign-in")))
+                        .when(sign_in, |row| {
+                            row.child(
+                                sign_in_sign("org-sign-in")
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation();
+                                    })
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        let browser = sign_in_app.read(cx).browser.clone();
+                                        if let Some(browser) = browser {
+                                            browser.open_guest_login_window(&sign_in_org_id);
+                                        }
+                                    }),
+                            )
+                        })
                         .child(div().flex_1())
                         .when(unread > 0, |row| {
                             row.child(count_badge(unread.min(u32::MAX as usize) as u32, false))
