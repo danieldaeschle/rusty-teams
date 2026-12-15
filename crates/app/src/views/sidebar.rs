@@ -1441,7 +1441,11 @@ impl SidebarView {
                 y += row_height;
             }
             // Render channels pinned to this section (Favorites or a named folder).
-            for id in &section.channel_conversation_ids {
+            // Skip during filter mode — the filter applies to chats only.
+            for id in (!self.chat_filter.is_active())
+                .then_some(section.channel_conversation_ids.as_slice())
+                .unwrap_or(&[])
+            {
                 if let Some((entry, channel, photo)) = channel_lookup.get(id) {
                     list = with_spacer(list, &mut skipped_height);
                     let is_selected =
