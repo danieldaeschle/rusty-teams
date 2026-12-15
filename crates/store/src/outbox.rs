@@ -1,4 +1,4 @@
-use rusqlite::{Connection, Row, params, types::Type};
+use rusqlite::{Connection, OptionalExtension as _, Row, params, types::Type};
 
 use crate::attachment_images::{OUTBOX_OWNER, delete_images, load_images, replace_images};
 use crate::error::Result;
@@ -35,6 +35,17 @@ impl Store {
         )?;
         replace_images(&transaction, OUTBOX_OWNER, &record.id, &record.images)?;
         Ok(transaction.commit()?)
+    }
+
+    pub fn outbox_conversation(&self, id: &str) -> Result<Option<String>> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT conversation_id FROM outbox WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub fn outbox_for_conversation(&self, conversation_id: &str) -> Result<Vec<OutboxRecord>> {
