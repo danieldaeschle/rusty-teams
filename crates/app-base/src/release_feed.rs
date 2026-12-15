@@ -426,6 +426,7 @@ mod tests {
             tag_name: tag.to_owned(),
             draft: false,
             prerelease,
+            body: None,
             assets: vec![ReleaseAsset {
                 name: asset_name(tag),
                 browser_download_url: format!("https://example.test/{tag}.exe"),
