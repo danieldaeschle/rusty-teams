@@ -930,8 +930,8 @@ composer:
   message_to: "Wiadomość do: %{name}"
   reply_in_thread: Odpowiedz w wątku
   spelling:
-    finding_suggestions: Szukanie podpowiedzi...
-    no_suggestions: Brak podpowiedzi
+    finding_suggestions: Szukanie sugestii...
+    no_suggestions: Brak sugestii
     add_to_dictionary: Dodaj do słownika
   menu:
     cut: Wytnij

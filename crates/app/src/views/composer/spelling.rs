@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::input::{
@@ -13,10 +14,12 @@ use teams_core::{LineKind, MarkKind};
 use super::Composer;
 use crate::app_state::AppEvent;
 use crate::i18n::tr;
+use crate::spellcheck::Speller;
 use crate::theme;
 
 const CHECK_DELAY: Duration = Duration::from_millis(250);
 const SUGGESTED_WORDS: usize = 5;
+const SUGGESTION_BATCHES: usize = 4;
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = composer, no_json)]
@@ -36,6 +39,8 @@ pub(super) struct Spelling {
     decorations: TextDecorationCollection<TextareaMode>,
     misspelled: Vec<(Range<usize>, String)>,
     suggestions: HashMap<String, Vec<String>>,
+    speller: Option<Arc<Speller>>,
+    checked: (String, usize),
     cursor: usize,
     selection: Range<usize>,
     copyable: bool,
@@ -52,14 +57,15 @@ impl Spelling {
     ) -> Self {
         let events = cx.subscribe(app, |this, _, event: &AppEvent, cx| {
             if matches!(event, AppEvent::Spellcheck) {
-                this.spelling.suggestions.clear();
-                this.schedule_spellcheck(cx);
+                this.schedule_spellcheck(false, cx);
             }
         });
         Spelling {
             decorations,
             misspelled: Vec::new(),
             suggestions: HashMap::new(),
+            speller: None,
+            checked: (String::new(), 0),
             cursor: 0,
             selection: 0..0,
             copyable: false,
@@ -97,8 +103,9 @@ impl Composer {
         self.spelling.editable = capabilities.is_editable();
         if cursor != self.spelling.cursor {
             self.spelling.cursor = cursor;
-            if self.previous_value == self.input.read(cx).value().as_str() {
-                self.schedule_spellcheck(cx);
+            let (text, at) = &self.spelling.checked;
+            if cursor != *at && text == self.input.read(cx).value().as_str() {
+                self.schedule_spellcheck(false, cx);
             }
         }
     }
@@ -131,7 +138,7 @@ impl Composer {
         }
     }
 
-    pub(super) fn schedule_spellcheck(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_spellcheck(&mut self, typing: bool, cx: &mut Context<Self>) {
         let (enabled, speller, own_words) = {
             let spellcheck = &self.app.read(cx).spellcheck;
             (
@@ -148,9 +155,19 @@ impl Composer {
             self.app.update(cx, |state, cx| state.ensure_speller(cx));
             return;
         };
+        if !self
+            .spelling
+            .speller
+            .as_ref()
+            .is_some_and(|known| Arc::ptr_eq(known, &speller))
+        {
+            self.spelling.suggestions.clear();
+            self.spelling.speller = Some(speller.clone());
+        }
         let state = self.input.read(cx);
         let text = state.value().to_string();
         let cursor = state.cursor();
+        self.spelling.checked = (text.clone(), cursor);
         let unchecked = self.unchecked_ranges(cx);
         self.spelling.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(CHECK_DELAY).await;
@@ -161,7 +178,9 @@ impl Composer {
                     checking
                         .misspelled(&text, &own_words)
                         .into_iter()
-                        .filter(|range| range.end != cursor && !overlaps(range, &unchecked))
+                        .filter(|range| {
+                            !(typing && range.end == cursor) && !overlaps(range, &unchecked)
+                        })
                         .map(|range| (range.clone(), text[range].to_owned()))
                         .collect::<Vec<(Range<usize>, String)>>()
                 })
@@ -184,7 +203,7 @@ impl Composer {
             if !matches!(applied, Ok(true)) {
                 return;
             }
-            loop {
+            for _ in 0..SUGGESTION_BATCHES {
                 let Ok(batch) = this.update(cx, |this, _| this.words_without_suggestions()) else {
                     return;
                 };

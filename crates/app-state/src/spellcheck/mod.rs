@@ -59,7 +59,10 @@ pub fn load_languages(store: &store::Store, fallback: &[&str]) -> Vec<String> {
             .filter(|code| find(code).is_some())
             .map(str::to_owned)
             .collect(),
-        None => default_languages(fallback),
+        None => default_languages(fallback)
+            .into_iter()
+            .filter(|code| find(code).and_then(locate).is_some())
+            .collect(),
     }
 }
 

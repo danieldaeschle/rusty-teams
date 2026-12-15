@@ -446,7 +446,11 @@ mod tests {
         for language in super::LANGUAGES {
             for checksum in language.sha256 {
                 assert_eq!(checksum.len(), 64, "{}", language.code);
-                assert!(checksum.chars().all(|c| c.is_ascii_hexdigit()));
+                assert!(
+                    checksum
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+                );
             }
         }
     }
