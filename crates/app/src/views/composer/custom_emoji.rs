@@ -6,6 +6,11 @@ pub(super) fn key(token: &InlineToken) -> Option<&str> {
     token.id().strip_prefix(PREFIX)
 }
 
+pub(super) fn token(id: &str) -> InlineToken {
+    InlineToken::new(format!("{PREFIX}{id}"), CUSTOM_EMOJI_MARK.to_string())
+        .with_label(crate::rows::reaction_text(id))
+}
+
 impl Composer {
     pub(super) fn on_emoji_event(
         &mut self,
@@ -103,11 +108,7 @@ impl Composer {
             {
                 continue;
             }
-            let token = InlineToken::new(
-                format!("{PREFIX}{id}"),
-                self.draft.text()[range.clone()].to_owned(),
-            )
-            .with_label(crate::rows::reaction_text(id));
+            let token = token(id);
             self.input.update(cx, |state, cx| {
                 let selection = state.selected_range();
                 if state

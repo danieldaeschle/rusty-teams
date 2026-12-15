@@ -68,6 +68,26 @@ pub(super) fn looks_like_url(text: &str) -> bool {
 }
 
 impl Composer {
+    fn copy_or_cut(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side_input_focused(window, cx) || self.link_editor.is_some() {
+            return;
+        }
+        let input = if let Some((id, cell)) = self.focused_cell(window, cx) {
+            let Some(input) = self.copy_cell_emoji(&id, cell, cx) else {
+                return;
+            };
+            input
+        } else if self.copy_selection(cx) {
+            self.input.clone()
+        } else {
+            return;
+        };
+        if cut {
+            input.update(cx, |state, cx| state.replace("", window, cx));
+        }
+        cx.stop_propagation();
+    }
+
     pub(super) fn update_link_preview(&mut self, cx: &mut Context<Self>) {
         if self.editing.is_some() {
             self.link.reset();
@@ -663,28 +683,10 @@ impl Render for Composer {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Copy, window, cx| {
-                if this.side_input_focused(window, cx) {
-                    return;
-                }
-                if this.link_editor.is_none()
-                    && !this.cell_has_focus(window, cx)
-                    && this.copy_selection(cx)
-                {
-                    cx.stop_propagation();
-                }
+                this.copy_or_cut(false, window, cx);
             }))
             .capture_action(cx.listener(|this, _: &Cut, window, cx| {
-                if this.side_input_focused(window, cx) {
-                    return;
-                }
-                if this.link_editor.is_none()
-                    && !this.cell_has_focus(window, cx)
-                    && this.copy_selection(cx)
-                {
-                    this.input
-                        .update(cx, |state, cx| state.replace("", window, cx));
-                    cx.stop_propagation();
-                }
+                this.copy_or_cut(true, window, cx);
             }))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if this.side_input_focused(window, cx) {
