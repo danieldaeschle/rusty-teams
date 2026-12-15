@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "api/video/i420_buffer.h"
+#include "api/video/nv12_buffer.h"
 #include "api/video/video_frame.h"
 #include "modules/video_coding/include/video_error_codes.h"
 #include "rtc_base/logging.h"
@@ -702,28 +703,36 @@ int32_t VaapiVideoDecoderImpl::DrainFrames(const EncodedImage& input_image,
       return WEBRTC_VIDEO_CODEC_ERROR;
     }
 
-    scoped_refptr<I420Buffer> i420 =
-        buffer_pool_.CreateI420Buffer(width, height);
-    if (!i420) {
-      api_->av_frame_unref(sw_frame_);
-      api_->av_frame_unref(hw_frame_);
-      return WEBRTC_VIDEO_CODEC_MEMORY;
-    }
-
+    scoped_refptr<VideoFrameBuffer> out_buffer;
     int conv_ret = -1;
     if (src_hdr->format == api_->pix_fmt_nv12) {
-      conv_ret = libyuv::NV12ToI420(
+      scoped_refptr<NV12Buffer> nv12 =
+          buffer_pool_.CreateNV12Buffer(width, height);
+      if (!nv12) {
+        api_->av_frame_unref(sw_frame_);
+        api_->av_frame_unref(hw_frame_);
+        return WEBRTC_VIDEO_CODEC_MEMORY;
+      }
+      conv_ret = libyuv::NV12Copy(
           src_hdr->data[0], src_hdr->linesize[0], src_hdr->data[1],
-          src_hdr->linesize[1], i420->MutableDataY(), i420->StrideY(),
-          i420->MutableDataU(), i420->StrideU(), i420->MutableDataV(),
-          i420->StrideV(), width, height);
+          src_hdr->linesize[1], nv12->MutableDataY(), nv12->StrideY(),
+          nv12->MutableDataUV(), nv12->StrideUV(), width, height);
+      out_buffer = std::move(nv12);
     } else {
+      scoped_refptr<I420Buffer> i420 =
+          buffer_pool_.CreateI420Buffer(width, height);
+      if (!i420) {
+        api_->av_frame_unref(sw_frame_);
+        api_->av_frame_unref(hw_frame_);
+        return WEBRTC_VIDEO_CODEC_MEMORY;
+      }
       conv_ret = libyuv::I420Copy(
           src_hdr->data[0], src_hdr->linesize[0], src_hdr->data[1],
           src_hdr->linesize[1], src_hdr->data[2], src_hdr->linesize[2],
           i420->MutableDataY(), i420->StrideY(), i420->MutableDataU(),
           i420->StrideU(), i420->MutableDataV(), i420->StrideV(), width,
           height);
+      out_buffer = std::move(i420);
     }
 
     int64_t frame_pts = kAvNoptsValue;
@@ -734,7 +743,7 @@ int32_t VaapiVideoDecoderImpl::DrainFrames(const EncodedImage& input_image,
     api_->av_frame_unref(hw_frame_);
 
     if (conv_ret != 0) {
-      RTC_LOG(LS_WARNING) << "VA-API decoder: libyuv conversion failed ("
+      RTC_LOG(LS_WARNING) << "VA-API decoder: libyuv copy failed ("
                           << conv_ret << ")";
       return WEBRTC_VIDEO_CODEC_ERROR;
     }
@@ -744,7 +753,7 @@ int32_t VaapiVideoDecoderImpl::DrainFrames(const EncodedImage& input_image,
                                 : input_image.RtpTimestamp();
 
     VideoFrame::Builder builder = VideoFrame::Builder()
-                                      .set_video_frame_buffer(i420)
+                                      .set_video_frame_buffer(std::move(out_buffer))
                                       .set_timestamp_rtp(rtp_ts);
     if (input_image.ColorSpace()) {
       builder.set_color_space(*input_image.ColorSpace());
