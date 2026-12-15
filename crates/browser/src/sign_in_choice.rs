@@ -2,7 +2,7 @@
 //! system's default browser when it is Chromium- or Firefox-based, else the first one installed.
 //! The choice lives in a file beside the browser profiles, since every org shares them.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -32,6 +32,8 @@ pub struct InstalledBrowser {
 pub enum BrowserPathError {
     Empty,
     NotFound,
+    NotExecutable,
+    Unsupported,
 }
 
 fn choice_path() -> Option<PathBuf> {
@@ -68,6 +70,14 @@ impl SignInBrowser {
             path => SignInBrowser::Program(PathBuf::from(path)),
         }
     }
+
+    /// Whether the chosen browser is still where the last run saw it.
+    pub fn is_usable(&self) -> bool {
+        match self {
+            SignInBrowser::Automatic => true,
+            SignInBrowser::Program(program) => crate::host::is_file(program),
+        }
+    }
 }
 
 /// Chromium and Firefox browsers on this machine, Chromium first.
@@ -100,6 +110,7 @@ pub fn resolve_browser_path(input: &str) -> Result<InstalledBrowser, BrowserPath
         input,
         home.as_deref(),
         &crate::host::is_file,
+        &crate::host::is_executable,
         &app_bundle_executable,
     )
 }
@@ -108,6 +119,7 @@ pub(crate) fn resolve_browser_path_in(
     input: &str,
     home: Option<&Path>,
     is_file: &dyn Fn(&Path) -> bool,
+    is_executable: &dyn Fn(&Path) -> bool,
     app_executable: &dyn Fn(&Path) -> Option<PathBuf>,
 ) -> Result<InstalledBrowser, BrowserPathError> {
     let trimmed = input.trim();
@@ -129,6 +141,9 @@ pub(crate) fn resolve_browser_path_in(
         .filter(|without| !without.is_empty())
         .unwrap_or(stripped);
     let path = expand_home(without_trailing_slash, home);
+    if !path.is_absolute() {
+        return Err(BrowserPathError::NotFound);
+    }
     let path = if is_app_bundle(&path) {
         app_executable(&path).ok_or(BrowserPathError::NotFound)?
     } else {
@@ -137,9 +152,13 @@ pub(crate) fn resolve_browser_path_in(
     if !is_file(&path) {
         return Err(BrowserPathError::NotFound);
     }
+    if !is_executable(&path) {
+        return Err(BrowserPathError::NotExecutable);
+    }
+    let engine = Engine::classify(&path).ok_or(BrowserPathError::Unsupported)?;
     Ok(InstalledBrowser {
         name: browser_display_name(&path),
-        engine: Engine::of_executable(&path),
+        engine,
         path,
     })
 }
@@ -165,14 +184,24 @@ fn is_app_bundle(path: &Path) -> bool {
 
 /// The executable of a macOS app bundle, from `CFBundleExecutable` in its Info.plist.
 fn app_bundle_executable(bundle: &Path) -> Option<PathBuf> {
-    let executable = plist_json(&bundle.join("Contents/Info.plist"))?["CFBundleExecutable"]
-        .as_str()?
-        .trim()
-        .to_owned();
-    (!executable.is_empty()).then(|| bundle.join("Contents/MacOS").join(executable))
+    let plist = plist_json(&bundle.join("Contents/Info.plist"))?;
+    let executable = bundle_executable_name(plist["CFBundleExecutable"].as_str()?)?;
+    Some(bundle.join("Contents/MacOS").join(executable))
 }
 
-fn browser_display_name(path: &Path) -> String {
+fn bundle_executable_name(executable: &str) -> Option<&str> {
+    let executable = executable.trim();
+    if executable.is_empty() {
+        return None;
+    }
+    let mut components = Path::new(executable).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Some(executable),
+        _ => None,
+    }
+}
+
+pub fn browser_display_name(path: &Path) -> String {
     let components: Vec<_> = path.components().collect();
     if let Some(index) = components.iter().rposition(|component| {
         Path::new(component.as_os_str())
@@ -191,17 +220,30 @@ fn browser_display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-/// Whether the app bundle holding `executable` belongs to the Firefox family, for binaries whose
-/// own name does not reveal it.
-pub(crate) fn is_firefox_bundle(executable: &Path) -> bool {
-    bundle_id(executable).is_some_and(|id| firefox_bundle_id(&id))
+/// The engine of the app bundle holding `executable`, for binaries whose own name does not
+/// reveal it.
+pub(crate) fn bundle_engine(executable: &Path) -> Option<Engine> {
+    bundle_id(executable).and_then(|id| engine_of_bundle_id(&id))
 }
 
-fn firefox_bundle_id(id: &str) -> bool {
+fn engine_of_bundle_id(id: &str) -> Option<Engine> {
     let id = id.to_ascii_lowercase();
-    ["firefox", "zen-browser", "librewolf", "floorp"]
-        .iter()
-        .any(|marker| id.contains(marker))
+    let has = |markers: &[&str]| markers.iter().any(|marker| id.contains(marker));
+    if has(&["firefox", "zen-browser", "librewolf", "floorp"]) {
+        Some(Engine::Firefox)
+    } else if has(&[
+        "google.chrome",
+        "chromium",
+        "brave",
+        "microsoft.edge",
+        "msedge",
+        "vivaldi",
+        "helium",
+    ]) {
+        Some(Engine::Chromium)
+    } else {
+        None
+    }
 }
 
 /// The executable to sign in with: the saved choice while it is installed, else Automatic.
@@ -337,7 +379,8 @@ fn handler_bundle_id(handlers: &Value) -> Option<String> {
 
 /// `CFBundleIdentifier` of the app bundle holding `executable` (`X.app/Contents/MacOS/x`).
 fn bundle_id(executable: &Path) -> Option<String> {
-    let info = executable.parent()?.parent()?.join("Info.plist");
+    let resolved = std::fs::canonicalize(executable).unwrap_or_else(|_| executable.to_path_buf());
+    let info = resolved.parent()?.parent()?.join("Info.plist");
     if !info.is_file() {
         return None;
     }
@@ -605,6 +648,7 @@ mod tests {
             &format!("  \"{chrome}\"  "),
             None,
             &|path| path == Path::new(chrome),
+            &|_| true,
             &|_| None,
         )
         .unwrap();
@@ -621,6 +665,7 @@ mod tests {
             "/Volumes/External/Applications/Zen Browser.app/",
             None,
             &|path| path == executable,
+            &|_| true,
             &|path| (path == bundle).then(|| executable.clone()),
         )
         .unwrap();
@@ -636,6 +681,7 @@ mod tests {
             "~/Applications/Zen.app/Contents/MacOS/zen",
             Some(Path::new("/Users/joe")),
             &|path| path == executable,
+            &|_| true,
             &|_| None,
         )
         .unwrap();
@@ -645,35 +691,91 @@ mod tests {
 
     #[test]
     fn rejects_an_empty_or_missing_browser_path() {
-        let missing = resolve_browser_path_in(" /no/such/browser ", None, &|_| false, &|_| None);
+        let missing =
+            resolve_browser_path_in(" /no/such/browser ", None, &|_| false, &|_| true, &|_| None);
         assert_eq!(missing.unwrap_err(), BrowserPathError::NotFound);
         assert_eq!(
-            resolve_browser_path_in("   ", None, &|_| true, &|_| None).unwrap_err(),
+            resolve_browser_path_in("   ", None, &|_| true, &|_| true, &|_| None).unwrap_err(),
             BrowserPathError::Empty
         );
         assert_eq!(
-            resolve_browser_path_in("\"\"", None, &|_| true, &|_| None).unwrap_err(),
+            resolve_browser_path_in("\"\"", None, &|_| true, &|_| true, &|_| None).unwrap_err(),
             BrowserPathError::Empty
         );
         assert_eq!(
-            resolve_browser_path_in("/no/such/Browser.app", None, &|_| true, &|_| None)
-                .unwrap_err(),
+            resolve_browser_path_in("/no/such/Browser.app", None, &|_| true, &|_| true, &|_| {
+                None
+            },)
+            .unwrap_err(),
             BrowserPathError::NotFound
         );
     }
 
     #[test]
-    fn recognises_firefox_bundles_by_identifier() {
+    fn rejects_relative_non_executable_and_unsupported_browser_paths() {
+        assert_eq!(
+            resolve_browser_path_in(
+                "Applications/Zen.app/Contents/MacOS/zen",
+                None,
+                &|_| true,
+                &|_| true,
+                &|_| None,
+            )
+            .unwrap_err(),
+            BrowserPathError::NotFound
+        );
+        assert_eq!(
+            resolve_browser_path_in(
+                "/usr/bin/google-chrome",
+                None,
+                &|_| true,
+                &|_| false,
+                &|_| None,
+            )
+            .unwrap_err(),
+            BrowserPathError::NotExecutable
+        );
+        assert_eq!(
+            resolve_browser_path_in("/usr/bin/safari", None, &|_| true, &|_| true, &|_| None,)
+                .unwrap_err(),
+            BrowserPathError::Unsupported
+        );
+    }
+
+    #[test]
+    fn recognises_browser_bundles_by_identifier() {
         for id in [
             "org.mozilla.firefox",
             "app.zen-browser.zen",
             "io.gitlab.librewolf-community",
             "one.ablaze.floorp",
         ] {
-            assert!(firefox_bundle_id(id), "{id}");
+            assert_eq!(engine_of_bundle_id(id), Some(Engine::Firefox), "{id}");
         }
-        assert!(!firefox_bundle_id("com.google.Chrome"));
-        assert!(!firefox_bundle_id("company.thebrowser.Browser"));
+        for id in [
+            "com.google.Chrome",
+            "org.chromium.Chromium",
+            "com.brave.Browser",
+            "com.microsoft.edgemac",
+            "com.vivaldi.Vivaldi",
+        ] {
+            assert_eq!(engine_of_bundle_id(id), Some(Engine::Chromium), "{id}");
+        }
+        assert_eq!(engine_of_bundle_id("company.thebrowser.Browser"), None);
+        assert_eq!(engine_of_bundle_id("com.apple.Safari"), None);
+    }
+
+    #[test]
+    fn bundle_executable_must_be_a_plain_file_name() {
+        assert_eq!(bundle_executable_name("zen"), Some("zen"));
+        assert_eq!(
+            bundle_executable_name(" Google Chrome "),
+            Some("Google Chrome")
+        );
+        assert_eq!(bundle_executable_name(""), None);
+        assert_eq!(bundle_executable_name("../curl"), None);
+        assert_eq!(bundle_executable_name("/usr/bin/curl"), None);
+        assert_eq!(bundle_executable_name("bin/zen"), None);
     }
 
     #[cfg(target_os = "macos")]
@@ -692,13 +794,13 @@ mod tests {
 </dict></plist>"#,
         )
         .unwrap();
-        assert_eq!(
-            app_bundle_executable(&bundle),
-            Some(bundle.join("Contents/MacOS/renamed-binary"))
-        );
-        assert!(is_firefox_bundle(
-            &bundle.join("Contents/MacOS/renamed-binary")
-        ));
+        let executable = bundle.join("Contents/MacOS/renamed-binary");
+        std::fs::write(&executable, b"").unwrap();
+        assert_eq!(app_bundle_executable(&bundle), Some(executable.clone()));
+        assert_eq!(bundle_engine(&executable), Some(Engine::Firefox));
+        let link = directory.path().join("my-browser");
+        std::os::unix::fs::symlink(&executable, &link).unwrap();
+        assert_eq!(bundle_engine(&link), Some(Engine::Firefox));
     }
 
     #[test]

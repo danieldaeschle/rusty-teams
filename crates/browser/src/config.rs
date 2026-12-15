@@ -305,20 +305,31 @@ pub enum Engine {
 }
 
 impl Engine {
-    pub fn of_executable(path: &Path) -> Engine {
+    /// The engine of `path` when it is one of the supported browsers, else `None`.
+    pub fn classify(path: &Path) -> Option<Engine> {
         if let Some((_, engine)) = flatpak_browser(path) {
-            engine
-        } else {
-            let image = path.to_string_lossy();
-            let firefox = crate::process::is_firefox_image(&image)
-                || (!crate::process::is_chrome_image(&image)
-                    && crate::sign_in_choice::is_firefox_bundle(path));
-            if firefox {
-                Engine::Firefox
-            } else {
-                Engine::Chromium
+            return Some(engine);
+        }
+        let image = path.to_string_lossy();
+        if crate::process::is_firefox_image(&image) {
+            return Some(Engine::Firefox);
+        }
+        if crate::process::is_chrome_image(&image) {
+            return Some(Engine::Chromium);
+        }
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            if LINUX_FIREFOX_NAMES.contains(&name) {
+                return Some(Engine::Firefox);
+            }
+            if LINUX_CHROME_NAMES.contains(&name) {
+                return Some(Engine::Chromium);
             }
         }
+        crate::sign_in_choice::bundle_engine(path)
+    }
+
+    pub fn of_executable(path: &Path) -> Engine {
+        Engine::classify(path).unwrap_or(Engine::Chromium)
     }
 }
 

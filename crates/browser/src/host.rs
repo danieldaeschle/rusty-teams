@@ -163,6 +163,27 @@ pub(crate) fn file_len(path: &Path) -> Option<u64> {
     String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
+/// Whether `path` is an executable file on the host.
+pub(crate) fn is_executable(path: &Path) -> bool {
+    if in_flatpak() {
+        return command("test")
+            .arg("-x")
+            .arg(path)
+            .status()
+            .is_ok_and(|status| status.success());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
 fn host_path_files() -> &'static (HashSet<PathBuf>, HashSet<PathBuf>) {
     static LISTING: OnceLock<(HashSet<PathBuf>, HashSet<PathBuf>)> = OnceLock::new();
     LISTING.get_or_init(|| {
