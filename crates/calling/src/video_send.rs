@@ -976,7 +976,11 @@ impl LocalVideo {
     }
 
     pub fn camera_capture_summary(&self) -> Option<String> {
-        self.camera_stats.summary()
+        let mut line = self.camera_stats.summary()?;
+        if let Some(steps) = self.blur.take_steps_summary() {
+            line.push_str(&steps);
+        }
+        Some(line)
     }
 
     /// The camera the running capture resolved to, once it listed the

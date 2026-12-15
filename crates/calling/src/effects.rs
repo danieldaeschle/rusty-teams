@@ -155,7 +155,9 @@ impl EffectsStage {
             self.adjust_brightness(&mut buffer, width, height, elapsed);
         }
         if (blur || standout || effects.needs_mask()) && self.load_masks() {
+            let mask_started = Instant::now();
             let fresh = self.refresh_mask(&buffer, effects.auto_framing);
+            let mask_time = mask_started.elapsed();
             if effects.soft_focus {
                 self.soften(&mut buffer, width, height, effects.soft_focus_strength);
             }
@@ -163,7 +165,7 @@ impl EffectsStage {
                 self.publish_cutout(&mut buffer);
             }
             if blur {
-                buffer = self.compose_background(buffer);
+                buffer = self.compose_background(buffer, mask_time);
             }
         }
         buffer = self.frame(buffer, effects.auto_framing, elapsed);
@@ -239,7 +241,7 @@ impl EffectsStage {
         );
     }
 
-    fn compose_background(&mut self, mut buffer: I420Buffer) -> I420Buffer {
+    fn compose_background(&mut self, mut buffer: I420Buffer, mask_time: Duration) -> I420Buffer {
         if self.shown.is_empty() {
             self.settings.set_composed_on_gpu(false);
             return buffer;
@@ -248,8 +250,13 @@ impl EffectsStage {
         if self.compose_on_gpu(&mut buffer) {
             return buffer;
         }
+        let started = Instant::now();
         let matte = refine(&self.shown, Planes::of(&buffer));
+        let matte_time = started.elapsed();
         self.blur.compose(&mut buffer, &matte);
+        let background_time = started.elapsed() - matte_time;
+        self.settings
+            .note_steps(mask_time, matte_time, background_time);
         buffer
     }
 
@@ -336,6 +343,7 @@ impl EffectsStage {
         self.settings.set_average_ms(self.average_ms);
         if let Some(masks) = &self.masks {
             self.settings.set_model(masks.model());
+            self.settings.set_inference(masks.inference());
         }
     }
 }

@@ -57,6 +57,7 @@ libwebrtc = { path = "vendor/libwebrtc" }
 nokhwa = { path = "vendor/nokhwa" }
 nokhwa-bindings-linux = { path = "vendor/nokhwa-bindings-linux" }
 nokhwa-bindings-macos = { path = "vendor/nokhwa-bindings-macos" }
+nokhwa-bindings-windows = { path = "vendor/nokhwa-bindings-windows" }
 xim-ctext = { path = "vendor/xim-ctext" }
 
 [profile.dev]
