@@ -39,7 +39,7 @@ fn lanes_height(lanes: usize) -> f32 {
     lanes as f32 * (CHIP_HEIGHT + CHIP_GAP) - if lanes > 0 { CHIP_GAP } else { 0. }
 }
 
-fn more_label(hidden: usize) -> String {
+pub(crate) fn more_label(hidden: usize) -> String {
     let mut args = std::collections::HashMap::new();
     args.insert("count".to_owned(), hidden.to_string());
     app_base::ui_locale::tr_args("calendar.view.more", &args)
