@@ -223,6 +223,37 @@ mod tests {
     }
 
     #[test]
+    fn utc_notifications_follow_the_local_clock_across_dst() {
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, crate::app_state::Mode::default());
+        state.weekly_pause = WeeklyPause {
+            enabled: true,
+            days: 1 << 5,
+            end: NaiveTime::from_hms_opt(3, 0, 0).unwrap(),
+            ..Default::default()
+        };
+        for (time, paused) in [
+            ("2026-03-08 01:59", true),
+            ("2026-03-08 03:00", false),
+            ("2026-11-01 01:30", true),
+            ("2026-11-01 03:00", false),
+        ] {
+            // With TZ=America/Los_Angeles the repeated hour has two UTC instants.
+            let instants = Local.from_local_datetime(&local(time));
+            for instant in [instants.earliest(), instants.latest()]
+                .into_iter()
+                .flatten()
+            {
+                assert_eq!(
+                    state.notifications_paused(instant.to_utc()),
+                    paused,
+                    "{instant}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn invalid_saved_schedules_leave_notifications_on() {
         let store = Store::open_in_memory().unwrap();
         assert!(!WeeklyPause::load(&store).enabled);

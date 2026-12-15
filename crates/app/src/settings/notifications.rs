@@ -91,7 +91,6 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
     let test_center = center.clone();
     v_flex()
         .w_full()
-        .child(weekly_pause(app, cx))
         .child(caption(tr("settings.caption.appearance_and_sound")))
         .child(preview_toggle(app, account.show_preview))
         .child(flash)
@@ -243,6 +242,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
             div(),
         ))
         .children(followed_rows(app, cx))
+        .child(weekly_pause(app, cx))
 }
 
 fn weekly_pause(app: &Entity<AppState>, cx: &App) -> Div {
