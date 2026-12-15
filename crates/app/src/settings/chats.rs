@@ -5,7 +5,7 @@ use teams_core::{ChatSection, ChatSettingChange};
 use super::account::{DENSITY, ENTER_KEY, Labeled, account_select, label_of};
 use super::rows::{Choice, caption, control_row, select, toggle_row};
 use crate::app_state::AppState;
-use crate::chat_settings_actions::ChannelPostOrder;
+use crate::chat_settings_actions::{ChannelLayout, ChannelPostOrder};
 use crate::i18n::tr;
 use crate::theme;
 
@@ -27,6 +27,7 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let markdown_mode = state.markdown_mode;
     let actions_on_right_click = state.actions_on_right_click;
     let channel_post_order = state.channel_post_order;
+    let channel_layout = state.channel_layout;
     let (section_app, markdown_app, receipts_app, actions_app) =
         (app.clone(), app.clone(), app.clone(), app.clone());
     let channel_order_choices = CHANNEL_POST_ORDER
@@ -38,6 +39,22 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             })
         })
         .collect();
+    let channel_layout_choices = [
+        ("Posts", ChannelLayout::Posts),
+        ("Threads", ChannelLayout::Threads),
+    ]
+    .into_iter()
+    .map(|(label, value)| {
+        let app = app.clone();
+        Choice::new(label, value == channel_layout, move |cx| {
+            app.update(cx, |state, cx| state.set_channel_layout(value, cx))
+        })
+    })
+    .collect();
+    let channel_layout_label = match channel_layout {
+        ChannelLayout::Posts => "Posts",
+        ChannelLayout::Threads => "Threads",
+    };
     v_flex()
         .w_full()
         .child(caption(tr("settings.caption.chat_list")))
@@ -82,6 +99,16 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 label_of(&CHANNEL_POST_ORDER, channel_post_order),
                 false,
                 channel_order_choices,
+            ),
+        ))
+        .child(control_row(
+            "Channel layout",
+            "Posts shows all replies inline; Threads collapses long reply chains",
+            select(
+                "settings-channel-layout",
+                channel_layout_label,
+                false,
+                channel_layout_choices,
             ),
         ))
         .child(account_select(

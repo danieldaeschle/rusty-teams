@@ -12,6 +12,35 @@ use crate::runtime;
 const META_MARKDOWN_MODE: &str = "compose.markdown_mode";
 const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
 const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
+const META_CHANNEL_LAYOUT: &str = "chat.channel_layout";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChannelLayout {
+    #[default]
+    Posts,
+    Threads,
+}
+
+impl ChannelLayout {
+    fn as_meta(self) -> &'static str {
+        match self {
+            Self::Posts => "posts",
+            Self::Threads => "threads",
+        }
+    }
+
+    fn from_meta(value: Option<&str>) -> Self {
+        match value {
+            Some("threads") => Self::Threads,
+            _ => Self::Posts,
+        }
+    }
+}
+
+pub fn stored_channel_layout(store: &Store) -> ChannelLayout {
+    let stored = store.meta(META_CHANNEL_LAYOUT).ok().flatten();
+    ChannelLayout::from_meta(stored.as_deref())
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelPostOrder {
@@ -145,6 +174,16 @@ impl AppState {
         let _ = self
             .store
             .set_meta(META_CHANNEL_POST_ORDER, order.as_meta());
+        cx.emit(AppEvent::ChatSettings);
+        cx.notify();
+    }
+
+    pub fn set_channel_layout(&mut self, layout: ChannelLayout, cx: &mut Context<Self>) {
+        if self.channel_layout == layout {
+            return;
+        }
+        self.channel_layout = layout;
+        let _ = self.store.set_meta(META_CHANNEL_LAYOUT, layout.as_meta());
         cx.emit(AppEvent::ChatSettings);
         cx.notify();
     }

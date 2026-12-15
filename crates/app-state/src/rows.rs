@@ -1112,9 +1112,15 @@ fn post_row(
     mut replies: Vec<&MessageRecord>,
     context: &RowContext,
     timeline: &CallTimeline,
+    layout: crate::chat_settings_actions::ChannelLayout,
 ) -> PostRow {
     replies.sort_by_key(|reply| reply.created_at);
-    let hidden = replies.len().saturating_sub(POST_VISIBLE_REPLIES);
+    let hidden = match layout {
+        crate::chat_settings_actions::ChannelLayout::Posts => 0,
+        crate::chat_settings_actions::ChannelLayout::Threads => {
+            replies.len().saturating_sub(POST_VISIBLE_REPLIES)
+        }
+    };
     PostRow {
         root,
         hidden_reply_count: hidden,
@@ -1156,6 +1162,22 @@ pub fn thread_list_rows(
     context: &RowContext,
     has_older: bool,
     order: ChannelPostOrder,
+) -> Vec<Row> {
+    thread_list_rows_with_layout(
+        records,
+        context,
+        has_older,
+        order,
+        crate::chat_settings_actions::ChannelLayout::Threads,
+    )
+}
+
+pub fn thread_list_rows_with_layout(
+    records: &[MessageRecord],
+    context: &RowContext,
+    has_older: bool,
+    order: ChannelPostOrder,
+    layout: crate::chat_settings_actions::ChannelLayout,
 ) -> Vec<Row> {
     let events: Vec<Option<CallEvent>> = records.iter().map(call_event).collect();
     let timeline = CallTimeline::new(&events);
@@ -1210,7 +1232,7 @@ pub fn thread_list_rows(
                 .filter_map(|id| records_by_id.get(id.as_str()).copied())
                 .collect();
             Some(Row::Post(Box::new(post_row(
-                root_row, replies, context, &timeline,
+                root_row, replies, context, &timeline, layout,
             ))))
         })
         .collect();

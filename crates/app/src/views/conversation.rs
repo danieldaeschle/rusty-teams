@@ -89,7 +89,7 @@ use crate::notice::short_error;
 use crate::read_state::ReadTrigger;
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, flat_rows,
-    message_text, placeholder_rows, thread_list_rows, thread_rows,
+    message_text, placeholder_rows, thread_list_rows_with_layout, thread_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -267,6 +267,7 @@ pub struct ConversationView {
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
     last_channel_post_order: ChannelPostOrder,
+    last_channel_layout: crate::chat_settings_actions::ChannelLayout,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
     draft_active: bool,
@@ -355,6 +356,7 @@ struct RebuildPlan {
     can_load_older: bool,
     start: Option<StartInfo>,
     channel_post_order: ChannelPostOrder,
+    channel_layout: crate::chat_settings_actions::ChannelLayout,
 }
 
 struct LoadedRecords {
@@ -428,7 +430,13 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
             }
         },
         ViewMode::ThreadList => (
-            thread_list_rows(records, context, has_older, plan.channel_post_order),
+            thread_list_rows_with_layout(
+                records,
+                context,
+                has_older,
+                plan.channel_post_order,
+                plan.channel_layout,
+            ),
             has_older,
         ),
         ViewMode::Thread(root_id) => (thread_rows(records, root_id, context), false),
@@ -904,6 +912,7 @@ impl ConversationView {
             }
         });
         let last_channel_post_order = app.read(cx).channel_post_order;
+        let last_channel_layout = app.read(cx).channel_layout;
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
@@ -921,6 +930,7 @@ impl ConversationView {
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
             last_channel_post_order,
+            last_channel_layout,
             older_anchor: None,
             draft,
             draft_active: false,
@@ -1121,8 +1131,11 @@ impl ConversationView {
             AppEvent::Translation => self.rebuild(false, cx),
             AppEvent::ChatSettings => {
                 let order = self.channel_post_order(cx);
-                let order_changed = order != self.last_channel_post_order;
+                let layout = self.channel_layout(cx);
+                let order_changed =
+                    order != self.last_channel_post_order || layout != self.last_channel_layout;
                 self.last_channel_post_order = order;
+                self.last_channel_layout = layout;
                 if order_changed {
                     self.feed_stash = None;
                 }

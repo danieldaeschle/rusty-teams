@@ -754,6 +754,7 @@ impl ConversationView {
             can_load_older: self.app.read(cx).engine.is_some(),
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
+            channel_layout: self.channel_layout(cx),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {

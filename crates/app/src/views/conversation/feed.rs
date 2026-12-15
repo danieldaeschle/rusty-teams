@@ -52,6 +52,10 @@ impl ConversationView {
         self.app.read(cx).channel_post_order
     }
 
+    pub(super) fn channel_layout(&self, cx: &App) -> crate::chat_settings_actions::ChannelLayout {
+        self.app.read(cx).channel_layout
+    }
+
     pub(super) fn feed_newest_first(&self, cx: &App) -> bool {
         self.in_feed() && self.channel_post_order(cx) == ChannelPostOrder::NewestFirst
     }
