@@ -681,14 +681,22 @@ impl ConversationView {
             scheduled: None,
             post,
         };
-        let mentions = if in_chat || record.reply_to_id.is_some() || self.pinned_thread.is_some() {
-            teams_core::user_mention_inputs(&record)
+        let (draft, mentions) = if !in_chat && record.reply_to_id.is_some() {
+            teams_core::Draft::from_spans_with_user_mentions(
+                &teams_core::message_spans(&record),
+                &teams_core::mentions(&record),
+            )
+        } else if in_chat || self.pinned_thread.is_some() {
+            (
+                message_draft(&record),
+                teams_core::user_mention_inputs(&record),
+            )
         } else {
-            Vec::new()
+            (message_draft(&record), Vec::new())
         };
         let draft = Outgoing {
             banner: None,
-            draft: message_draft(&record),
+            draft,
             subject: record.subject.clone().filter(|_| post),
             mentions,
             reply: None,

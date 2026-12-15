@@ -2963,6 +2963,48 @@ mod tests {
     }
 
     fn assert_channel_reply_edit_mentions(cx: &mut TestAppContext, in_meeting: bool) {
+        let outgoing = edit_channel_reply(cx, in_meeting, |window, cx| {
+            window.press("home", cx);
+            window.input("@Ada ", cx);
+        });
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"@Ada @Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at>"#
+        );
+        assert_eq!(placed.len(), 2);
+        for (id, user) in ["U1", "U2"].into_iter().enumerate() {
+            assert_eq!(placed[id].id, id as u32);
+            assert_eq!(
+                placed[id].target,
+                graph::MentionTarget::User {
+                    user_id: user.into()
+                }
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn deleting_a_channel_reply_mention_leaves_the_literal_name_alone(cx: &mut TestAppContext) {
+        let outgoing = edit_channel_reply(cx, false, |window, cx| {
+            window.press("end", cx);
+            window.press("backspace", cx);
+        });
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(html, r#"@Ada asked <at id="0">Ada</at> and @Bo asked"#);
+        assert_eq!(outgoing.mentions.len(), 1);
+        assert_eq!(placed.len(), 1);
+        assert_eq!(
+            placed[0].target,
+            teams_core::MentionInput::user("U1", "Ada").target
+        );
+    }
+
+    fn edit_channel_reply(
+        cx: &mut TestAppContext,
+        in_meeting: bool,
+        edit: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App),
+    ) -> Box<super::Outgoing> {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
@@ -2974,7 +3016,8 @@ mod tests {
             .unwrap();
         reply.message_id = "my-meeting-reply".into();
         reply.sender_id = Some(crate::demo::DEMO_USER_ID.into());
-        reply.body_html = r#"<p>Thanks <at id="0">Ada</at> and <at id="1">Bo</at></p>"#.into();
+        reply.body_html =
+            r#"<p>@Ada asked <at id="0">Ada</at> and @Bo asked <at id="1">Bo</at></p>"#.into();
         reply.mentions_json = r#"[
             {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
             {"user_id":"U2","name":"Bo","id":1,"target_id":"U2"}
@@ -2982,7 +3025,7 @@ mod tests {
         .into();
         store.upsert_messages(&[reply]).unwrap();
 
-        let submitted = std::rc::Rc::new(std::cell::Cell::new(false));
+        let submitted = std::rc::Rc::new(std::cell::Cell::new(None));
         let _subscription = cx.update(|cx| {
             let chat = CallChat {
                 selection: Selection::Channel(channel.into()),
@@ -3018,25 +3061,7 @@ mod tests {
                         outgoing.edit.as_ref().unwrap().message_id,
                         "my-meeting-reply"
                     );
-                    assert_eq!(
-                        outgoing.mentions,
-                        [
-                            teams_core::MentionInput::user("U1", "Ada"),
-                            teams_core::MentionInput::user("U2", "Bo"),
-                        ]
-                    );
-                    let (html, placed) =
-                        teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-                    assert!(
-                        html.contains(r#"Thanks <at id="0">Ada</at> and <at id="1">Bo</at>!"#),
-                        "{html}"
-                    );
-                    assert_eq!(placed.len(), 2);
-                    for (id, mention) in placed.iter().enumerate() {
-                        assert_eq!(mention.id, id as u32);
-                        assert_eq!(mention.target, outgoing.mentions[id].target);
-                    }
-                    saved.set(true);
+                    saved.set(Some(outgoing.clone()));
                 }
             });
             cx.update_window(handle, |_, window, cx| {
@@ -3047,14 +3072,13 @@ mod tests {
                     view.begin_edit("my-meeting-reply", window, cx)
                 });
                 window.render_frame(cx);
-                window.press("end", cx);
-                window.input("!", cx);
+                edit(window, cx);
                 composer.update(cx, |composer, cx| composer.submit_current(window, cx));
             })
             .unwrap();
             subscription
         });
-        assert!(submitted.get());
+        submitted.take().expect("channel reply edit submitted")
     }
 
     #[gpui_kit::test]
