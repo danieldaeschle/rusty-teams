@@ -4,7 +4,7 @@
 
 # Rusty Teams
 
-**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS without admin approval.**
+**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS. Just sign in.**
 
 [![Rust](https://img.shields.io/badge/Rust-2024-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
@@ -14,7 +14,7 @@
 
 [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
 
-<img src=".github/app-demo.png" alt="Rusty Teams" width="900">
+https://github.com/user-attachments/assets/64a73c8e-b39c-4b4b-9c9c-74acef432cda
 
 </div>
 
@@ -25,7 +25,7 @@
 
 Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
 
-- Works in company tenants: no app registration, no admin consent. It uses the Teams web app your account may already use.
+- Works in company tenants: just sign in with your work account. Nothing to register, it uses the Teams web app your account may already use.
 - Starts from a local cache, then syncs live over the Teams realtime socket.
 - Never sees your password. The Microsoft session stays in the sign-in browser profile; Google Calendar refresh tokens go to the OS keyring.
 
@@ -217,7 +217,8 @@ sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfo
 |---|---|
 | Tests | `cargo test` |
 | Windows `.exe` from WSL or Linux | `scripts/build-windows.sh crates/app teams` |
-| macOS `.app` (Xcode CLT only) | `scripts/build-macos.sh crates/app teams` |
+| macOS `.app` for Apple Silicon (Xcode CLT only) | `scripts/build-macos.sh crates/app teams` |
+| macOS `.app` for Intel Macs (Xcode CLT only) | `MACOS_TARGET=x86_64-apple-darwin scripts/build-macos.sh crates/app teams` |
 | Linux packages in `dist/release` (deb and rpm need [nfpm](https://nfpm.goreleaser.com)) | `packaging/linux/package.sh` |
 | Against Chrome on a debug port | `cargo run -p app -- --endpoint http://127.0.0.1:9222` |
 

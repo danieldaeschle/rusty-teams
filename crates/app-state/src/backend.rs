@@ -432,11 +432,19 @@ async fn supervise(
     let resend = Arc::new(Notify::new());
     let link = presence_link::start(&session, activity.clone(), resend.clone(), &presence);
     let live_retry = Arc::new(Notify::new());
-    let _ = events.send(BackendEvent::LiveRetry(live_retry.clone()));
     let live_refused = Arc::new(AtomicBool::new(false));
     let live = Arc::new(AtomicBool::new(false));
     let first_read_started = Arc::new(AtomicBool::new(false));
     let network_back = Arc::new(Notify::new());
+    // The banner's retry and a finished sign-in reconnect everything at once, not only live updates.
+    let reconnect = Arc::new(Notify::new());
+    let _ = events.send(BackendEvent::LiveRetry(reconnect.clone()));
+    tokio::spawn(reconnect_loop(
+        reconnect,
+        [home.clone(), session.clone()],
+        nudge.clone(),
+        live_retry.clone(),
+    ));
     tokio::spawn(realtime_loop(
         session.clone(),
         refusal.clone(),
@@ -468,6 +476,27 @@ async fn supervise(
         network_back,
     )
     .await;
+}
+
+/// Runs a reconnect asked for by the UI: token waits may start again at once, the chat list
+/// refreshes now and live updates connect again.
+async fn reconnect_loop(
+    reconnect: Arc<Notify>,
+    sessions: [Session; 2],
+    nudge: mpsc::UnboundedSender<Resync>,
+    live_retry: Arc<Notify>,
+) {
+    loop {
+        reconnect.notified().await;
+        for session in &sessions {
+            session.end_token_cooldowns();
+        }
+        // After a sign-in pushes may have been missed: chat list and folders, as on the interval.
+        if nudge.send(Resync::Full).is_err() {
+            return;
+        }
+        live_retry.notify_one();
+    }
 }
 
 /// Gives the MSAL cache key an expiry once the page is signed in, so the next start can read the

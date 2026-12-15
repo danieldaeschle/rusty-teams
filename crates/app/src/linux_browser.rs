@@ -250,15 +250,20 @@ impl BrowserHost {
         self.publish_sign_in(BrowserSignInState::Opening);
         let host = self.clone();
         app_base::runtime::handle().spawn(async move {
-            match browser.login_window().await {
+            match open_login_window(&browser).await {
                 Ok(()) => {
                     host.set_login_launch(LoginLaunch::Shown);
                     host.publish_sign_in(BrowserSignInState::AwaitingSignIn);
                 }
                 Err(error) => {
                     log::warn!("browser login window failed: {error}");
-                    host.set_login_launch(LoginLaunch::Idle);
-                    host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
+                    // Counts as shown: each LoginRequired would otherwise stop the hidden browser
+                    // that was just brought back and fail again. The banner's sign-in action still
+                    // retries.
+                    host.set_login_launch(LoginLaunch::Shown);
+                    host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(
+                        &error,
+                    )));
                 }
             }
         });
@@ -321,7 +326,9 @@ impl BrowserHost {
                     host.set_guest_sign_in_tenant(None);
                     host.set_guest_sign_in_since(None);
                     host.set_login_launch(LoginLaunch::Idle);
-                    host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
+                    host.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(
+                        &error,
+                    )));
                 }
             }
         });
@@ -437,7 +444,9 @@ impl BrowserHost {
                 };
                 if let Err(error) = hidden {
                     log::error!("Failed to switch Chrome to headless: {error}");
-                    self.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
+                    self.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(
+                        &error,
+                    )));
                 } else {
                     if let Some(realm) = guest {
                         self.set_guest_session_tenant(Some(realm));
@@ -591,11 +600,11 @@ impl BrowserHost {
             }
         });
         let park = ParkClock::new();
-        // Parking checks the MSAL cache over CDP, so it runs with a Chromium Work browser only.
-        // macOS keeps the clock but never parks: nobody has run it there yet. Personal has no MSAL
-        // cache to check (ADR 0031), so it never parks either.
-        if cfg!(target_os = "linux") && browser.bidi().is_none() && !personal {
-            linux_park::spawn(park.clone(), browser.clone(), endpoint);
+        // Parking navigates over a raw CDP transport, so Chromium Work browsers only.
+        if browser.bidi().is_none() && !personal {
+            let host = self.clone();
+            let on_guest_tenant = move || host.guest_session_tenant().is_some();
+            linux_park::spawn(park.clone(), browser.clone(), endpoint, on_guest_tenant);
         }
         Arc::new(LinuxTransport::new(
             endpoint,
@@ -717,6 +726,33 @@ fn unix_millis() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Opens the visible sign-in window. A browser that did not come up gets one more start after
+/// the old one is killed. When that fails too, the hidden browser starts again: without it the
+/// app has no Teams tab at all and waits minutes for the next sign-in prompt, while the
+/// banner's sign-in action can still open the window.
+async fn open_login_window(browser: &browser::Browser) -> Result<(), browser::BrowserError> {
+    let Err(first) = browser.login_window().await else {
+        return Ok(());
+    };
+    app_base::diagnostics::record(format!(
+        "browser_sign_in: window did not open ({first}), trying again"
+    ));
+    let _ = browser.stop_or_kill().await;
+    let Err(second) = browser.login_window().await else {
+        return Ok(());
+    };
+    app_base::diagnostics::record(format!(
+        "browser_sign_in: window did not open again ({second}), back to the hidden browser"
+    ));
+    let _ = browser.stop_or_kill().await;
+    if let Err(error) = browser.headless().await {
+        app_base::diagnostics::record(format!(
+            "browser_sign_in: hidden browser did not start: {error}"
+        ));
+    }
+    Err(second)
 }
 
 /// `Some(Opening)` means start the visible window. `None` means leave it alone.
