@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use calling::{
     AttendeeLimits, CallCommand, CallState, CallUpdate, CameraDevice, CaptionEntry, CaptionState,
     ContentShare, DeviceChoice, DeviceLists, EndKind, EndReason, HoldState, MeetingCapability,
-    MeetingRole, MeetingTarget, Progress, Reaction, Replacement, RosterEntry, ShareKind,
+    MeetingRole, MeetingTarget, MicStatus, Progress, Reaction, Replacement, RosterEntry, ShareKind,
     SharePicker, ShareSource, SpeakingDetector, StatsSample, VideoHub, VideoWant,
 };
 use teams_core::RecordingPolicy;
@@ -287,6 +287,7 @@ pub struct CallModel {
     pub progress: Option<Progress>,
     pub muted: bool,
     pub listen_only: bool,
+    pub mic_status: MicStatus,
     pub audio_off: bool,
     pub lobby: bool,
     pub can_end_meeting: bool,
@@ -360,6 +361,7 @@ impl CallModel {
             progress: None,
             muted: false,
             listen_only: false,
+            mic_status: MicStatus::Ready,
             audio_off: false,
             lobby: false,
             can_end_meeting: false,
@@ -508,6 +510,7 @@ impl CallModel {
                 self.output = output;
             }
             CallUpdate::ListenOnly(listen_only) => self.listen_only = listen_only,
+            CallUpdate::Microphone(status) => self.mic_status = status,
             CallUpdate::Stats { .. } => {}
             CallUpdate::Progress(progress) => self.progress = Some(progress),
             CallUpdate::Roster(entries) => {
@@ -1303,6 +1306,16 @@ impl CallModel {
             .collect()
     }
 
+    /// The user is not muted, but the others cannot hear them: the microphone still starts or
+    /// did not start.
+    pub fn unheard(&self) -> Option<MicStatus> {
+        (!self.muted
+            && self.hold == HoldState::Active
+            && self.can_unmute()
+            && self.mic_status != MicStatus::Ready)
+            .then_some(self.mic_status)
+    }
+
     pub fn can_unmute(&self) -> bool {
         !self.listen_only && !self.audio_off
     }
@@ -1635,6 +1648,23 @@ mod tests {
             "Connecting..."
         );
         assert_eq!(CallModel::test().connecting_text(), "Calling...");
+    }
+
+    #[test]
+    fn an_unmuted_user_is_unheard_until_the_microphone_records() {
+        let mut model = CallModel::incoming("Ada", "8:ada", "Ada");
+        assert_eq!(model.unheard(), None);
+        model.apply(CallUpdate::Microphone(MicStatus::Starting));
+        assert_eq!(model.unheard(), Some(MicStatus::Starting));
+        assert!(
+            model.can_unmute(),
+            "the user can still mute while it starts"
+        );
+        model.apply(CallUpdate::Muted(true));
+        assert_eq!(model.unheard(), None);
+        model.apply(CallUpdate::Muted(false));
+        model.apply(CallUpdate::Microphone(MicStatus::Ready));
+        assert_eq!(model.unheard(), None);
     }
 
     #[test]

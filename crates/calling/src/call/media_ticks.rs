@@ -52,6 +52,14 @@ pub(super) async fn on_stats(
     }
     let snapshot = collect_stats(&s.current.peer, &s.layout_plan.screen_share_mids).await;
     s.ticks += 1;
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    if !s.remote_audio_played && snapshot.played_samples > 0 && s.factory.adm_playout_enabled() {
+        s.remote_audio_played = true;
+        timeline.record(
+            "first remote audio",
+            format!("playing, {} packet(s) in", snapshot.inbound_packets),
+        );
+    }
     if s.caption_deadline
         .is_some_and(|deadline| Instant::now() >= deadline)
     {
@@ -308,13 +316,19 @@ pub(super) async fn on_device_settle(
         let previous = std::mem::replace(&mut s.device_lists, devices::list_devices(&s.factory));
         control.send(CallUpdate::Devices(s.device_lists.clone()));
         if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
+            let input_before = s.applied_input.clone();
+            let input_started = std::cell::Cell::new(true);
             let input_changed = follow_device_change(
                 Flow::Capture,
                 (&previous.inputs, &s.device_lists.inputs),
                 &s.input,
                 &mut s.applied_input,
                 &touched_ids,
-                |index| devices::select_input_index(&s.factory, index),
+                |index| {
+                    let started = devices::select_input_index(&s.factory, index);
+                    input_started.set(started);
+                    started
+                },
                 timeline,
                 control,
             );
@@ -328,6 +342,14 @@ pub(super) async fn on_device_settle(
                 timeline,
                 control,
             );
+            super::mic_start::note_input_switch(s, input_started.get());
+            // Opening a Bluetooth microphone can itself touch the endpoint. While it opens, only
+            // another device starts a new open, or the open would never finish.
+            if s.applied_input != input_before {
+                s.mic.reopen(&s.input);
+            } else if input_changed {
+                s.mic.retry_failed(&s.input);
+            }
             if input_changed || output_changed {
                 record_audio_devices(
                     timeline,

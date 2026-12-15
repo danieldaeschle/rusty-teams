@@ -618,6 +618,8 @@ calls:
     mic_unavailable_sharing: "The microphone could not be captured while sharing sound, others cannot hear you"
     computer_sound_failed: "Computer sound could not start, sharing without it"
     mic_processing_failed: "Microphone processing could not start, using the standard microphone"
+    mic_starting: "Your microphone is still starting, others cannot hear you yet"
+    mic_start_failed: "Your microphone could not start, others cannot hear you"
     device_disconnected: "%{detail} disconnected."
     device_disconnected_using: "%{detail} disconnected. Using %{detail2}."
     stop_reason_macos: "macOS stopped the capture"

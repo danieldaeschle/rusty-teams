@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, ShareSource, VideoKey};
+use calling::{DeviceEntry, MicSettings, MicStatus, Reaction, ShareKind, ShareSource, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -439,6 +439,15 @@ fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) 
             .cursor_default()
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
     }
+    let hint = model.unheard().map(|status| match status {
+        MicStatus::Failed => tr("calls.notice.mic_start_failed"),
+        _ => tr("calls.notice.mic_starting"),
+    });
+    let button = button.when_some(hint, |button, hint| {
+        button
+            .opacity(DISABLED_OPACITY)
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+    });
     let app = app.clone();
     button.on_click(move |_, _, cx| {
         cx.stop_propagation();

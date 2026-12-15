@@ -618,6 +618,8 @@ calls:
     mic_unavailable_sharing: "Le micro n'a pas pu être capturé pendant le partage du son, les autres participants ne vous entendent pas"
     computer_sound_failed: "Le son de l'ordinateur n'a pas pu démarrer, le partage se poursuit sans lui"
     mic_processing_failed: "Le traitement du micro n'a pas pu démarrer, le micro standard est utilisé"
+    mic_starting: "Votre micro démarre encore, les autres participants ne vous entendent pas encore"
+    mic_start_failed: "Votre micro n'a pas pu démarrer, les autres participants ne vous entendent pas"
     device_disconnected: "%{detail} a été déconnecté."
     device_disconnected_using: "%{detail} a été déconnecté. %{detail2} est utilisé."
     stop_reason_macos: "macOS a arrêté la capture"

@@ -1,0 +1,519 @@
+use super::setup::DriveState;
+use super::*;
+use crate::control::MicStatus;
+use crate::mic_warm::WarmMicrophone;
+use crate::notices::{MIC_START_FAILED_NOTICE, MIC_STARTING_NOTICE};
+
+enum Phase {
+    /// Records, or there is nothing to start (no microphone, synthetic audio, audio off).
+    Settled,
+    Opening(WarmMicrophone),
+    /// Only held: dropping it lets the device go.
+    Opened(#[allow(dead_code)] WarmMicrophone),
+    /// No device is open. It is opened when the user wants to be heard.
+    Released,
+    Failed,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Wait,
+    GoLive,
+    Release,
+    Reopen,
+    /// Our own capture already records the microphone.
+    TakenOver,
+}
+
+/// How long an unmuted user of a connected call waits before a notice says so. The dimmed
+/// microphone button says it at once.
+const STARTING_NOTICE_AFTER: Duration = Duration::from_secs(1);
+
+const RECHECK_EVERY: Duration = Duration::from_secs(1);
+
+/// The microphone's way into a call that does not wait for it. The audio track is negotiated
+/// from the start and stays silent; WebRTC's recording is switched on when the device is open.
+pub(super) struct MicStart {
+    phase: Phase,
+    since: Instant,
+    reported: MicStatus,
+    told_starting: bool,
+    seen: Option<(bool, Option<bool>)>,
+    checked: Instant,
+    retried: bool,
+}
+
+impl MicStart {
+    pub(super) fn settled() -> Self {
+        Self::new(Phase::Settled)
+    }
+
+    pub(super) fn released() -> Self {
+        Self::new(Phase::Released)
+    }
+
+    pub(super) fn opening(warm: WarmMicrophone) -> Self {
+        Self::new(Phase::Opening(warm))
+    }
+
+    fn new(phase: Phase) -> Self {
+        MicStart {
+            phase,
+            since: Instant::now(),
+            reported: MicStatus::Ready,
+            told_starting: false,
+            seen: None,
+            checked: Instant::now(),
+            retried: false,
+        }
+    }
+
+    /// WebRTC does not record yet, and nothing else may open the device on its worker thread.
+    pub(super) fn pending(&self) -> bool {
+        !matches!(self.phase, Phase::Settled)
+    }
+
+    /// The same device came back. Tried once per failure: a failed open can itself touch the
+    /// device and would go on forever.
+    pub(super) fn retry_failed(&mut self, choice: &DeviceChoice) {
+        if matches!(self.phase, Phase::Failed) && !self.retried {
+            self.open(choice);
+            self.retried = true;
+        }
+    }
+
+    /// Whether to look at WebRTC's recording, which a held call and a consult call share: at
+    /// once when the user wants to be heard again or our own capture came or went, and now and
+    /// then because the other call can switch it off at any time.
+    fn recheck(&mut self, silent: bool, own_capture: Option<bool>) -> bool {
+        let seen = Some((silent, own_capture));
+        let changed = std::mem::replace(&mut self.seen, seen) != seen;
+        let due = !silent && (changed || self.checked.elapsed() >= RECHECK_EVERY);
+        if due {
+            self.checked = Instant::now();
+        }
+        due
+    }
+
+    /// A device switch of a running microphone did not start the new one.
+    fn note_switch(&mut self, started: bool) {
+        if !started && matches!(self.phase, Phase::Settled) {
+            self.phase = Phase::Failed;
+        }
+    }
+
+    /// Another device was picked or the device changed while the old one still opened.
+    pub(super) fn reopen(&mut self, choice: &DeviceChoice) {
+        if matches!(
+            self.phase,
+            Phase::Opening(_) | Phase::Opened(_) | Phase::Failed
+        ) {
+            self.open(choice);
+        }
+    }
+
+    fn open(&mut self, choice: &DeviceChoice) {
+        self.phase = Phase::Opening(WarmMicrophone::start(choice));
+        self.since = Instant::now();
+    }
+
+    /// Nothing to start any more: the user switched the call's audio off.
+    pub(super) fn cancel(&mut self) {
+        self.phase = Phase::Settled;
+    }
+
+    /// Resolves once when the endpoint answered; never while nothing opens.
+    pub(super) async fn opened(&mut self) -> Result<()> {
+        match &mut self.phase {
+            Phase::Opening(warm) => warm.opened().await,
+            _ => std::future::pending().await,
+        }
+    }
+
+    pub(super) fn note_opened(&mut self, opened: &Result<()>, timeline: &Timeline) {
+        let took = self.since.elapsed().as_millis();
+        timeline.record(
+            "microphone device",
+            match opened {
+                Ok(()) => format!("open after {took} ms"),
+                Err(error) => format!("failed after {took} ms: {error}"),
+            },
+        );
+        // WebRTC would fail the same way, but on its worker thread and in the way of the voice.
+        self.phase = match std::mem::replace(&mut self.phase, Phase::Settled) {
+            Phase::Opening(warm) if opened.is_ok() => Phase::Opened(warm),
+            Phase::Opening(_) => Phase::Failed,
+            other => other,
+        };
+    }
+
+    /// `own_capture` says whether our own capture runs, and then whether it has a microphone.
+    fn step(&self, silent: bool, own_capture: Option<bool>) -> Step {
+        match (&self.phase, own_capture) {
+            (Phase::Settled, _) | (_, Some(false)) => Step::Wait,
+            (_, Some(true)) => Step::TakenOver,
+            (Phase::Opened(_), None) if !silent => Step::GoLive,
+            // So the next unmute tries again.
+            (Phase::Failed, None) if silent => Step::Release,
+            (Phase::Released, None) if !silent => Step::Reopen,
+            _ => Step::Wait,
+        }
+    }
+
+    fn status(&self) -> MicStatus {
+        match self.phase {
+            Phase::Settled => MicStatus::Ready,
+            Phase::Opening(_) | Phase::Opened(_) | Phase::Released => MicStatus::Starting,
+            Phase::Failed => MicStatus::Failed,
+        }
+    }
+
+    fn report(
+        &mut self,
+        silent: bool,
+        own_capture: Option<bool>,
+        connected: bool,
+        control: &CallControl,
+    ) {
+        // Sharing sound without a microphone has its own notice.
+        let shares_without_microphone = own_capture == Some(false);
+        let status = if shares_without_microphone {
+            MicStatus::Failed
+        } else {
+            self.status()
+        };
+        if status != self.reported {
+            self.reported = status;
+            control.send(CallUpdate::Microphone(status));
+            if status == MicStatus::Failed && !silent && !shares_without_microphone {
+                control.send(CallUpdate::Notice(MIC_START_FAILED_NOTICE.into()));
+            }
+        }
+        if status == MicStatus::Starting
+            && connected
+            && !silent
+            && !self.told_starting
+            && self.since.elapsed() >= STARTING_NOTICE_AFTER
+        {
+            self.told_starting = true;
+            control.send(CallUpdate::Notice(MIC_STARTING_NOTICE.into()));
+        }
+    }
+}
+
+/// Call it with the result of every switch of WebRTC's microphone during the call.
+pub(super) fn note_input_switch(s: &mut DriveState, started: bool) {
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    if !started {
+        // Initialised but not started would look like recording later.
+        s.factory.stop_recording();
+        s.factory.set_adm_recording_enabled(false);
+    }
+    s.mic.note_switch(started);
+}
+
+/// Runs before every wait of the call loop, so a mute, an unmute, a hold or the opened device
+/// takes effect whichever came first.
+pub(super) fn settle_microphone(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &CallControl,
+    state: &CallState,
+    timeline: &Timeline,
+) {
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    let silent = s.muted || s.local_hold;
+    let own_capture = own_capture_state(s);
+    if s.mic.recheck(silent, own_capture)
+        && !s.mic.pending()
+        && !s.audio_disabled
+        && live.audio.as_ref().is_some_and(AudioSetup::uses_devices)
+    {
+        match own_capture {
+            // Another call switched WebRTC's recording on; ours would be heard twice.
+            Some(true) => s.factory.set_adm_recording_enabled(false),
+            // Another call switched it off, or it did not start after our own capture ended.
+            None if !s.factory.adm_recording_enabled() => {
+                s.mic.phase = Phase::Released;
+                timeline.record("microphone lost", "opening it again");
+            }
+            _ => {}
+        }
+    }
+    if matches!(s.mic.phase, Phase::Released | Phase::Failed)
+        && own_capture.is_none()
+        && s.factory.adm_recording_enabled()
+        && s.factory.recording_is_initialized()
+    {
+        // Another call, or the end of shared computer sound, started the recording.
+        s.mic.phase = Phase::Settled;
+        timeline.record("microphone ready", "already recording");
+    }
+    let connected = matches!(state, CallState::Connected { .. });
+    match s.mic.step(silent, own_capture) {
+        Step::Wait => {}
+        Step::Release => {
+            s.mic.phase = Phase::Released;
+        }
+        Step::Reopen => {
+            s.mic.retried = false;
+            s.mic.open(&s.input);
+        }
+        Step::TakenOver => {
+            s.mic.phase = Phase::Settled;
+            timeline.record("microphone ready", "recorded by our own capture");
+        }
+        // Our own capture starts over when the remote voice arrives, so it waits for it.
+        Step::GoLive if !connected && s.remote_audio.is_none() && music_wanted(s, live) => {}
+        Step::GoLive => {
+            let started = Instant::now();
+            let records = go_live(s, options, live, control, timeline);
+            let took = started.elapsed().as_millis();
+            // Replacing the phase lets the held endpoint go, after WebRTC has its own stream.
+            if records {
+                s.mic.phase = Phase::Settled;
+                s.mic.retried = false;
+                timeline.record("microphone ready", format!("recording after {took} ms"));
+            } else {
+                s.factory.stop_recording();
+                s.factory.set_adm_recording_enabled(false);
+                s.mic.phase = Phase::Failed;
+                timeline.record("microphone failed", format!("not recording, {took} ms"));
+            }
+        }
+    }
+    let own_capture = own_capture_state(s);
+    s.mic.report(silent, own_capture, connected, control);
+}
+
+/// Whether our own capture runs, and then whether it has a microphone.
+fn own_capture_state(s: &DriveState) -> Option<bool> {
+    s.software_audio
+        .as_ref()
+        .map(|audio| audio.microphone_source.is_some())
+}
+
+fn music_wanted(s: &DriveState, live: &Live) -> bool {
+    software_wanted(
+        s.mic_settings,
+        s.share_sound_wanted,
+        &s.local_video,
+        live.audio.as_ref(),
+    )
+    .is_some()
+}
+
+fn go_live(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+) -> bool {
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    let software = software_wanted(
+        s.mic_settings,
+        s.share_sound_wanted,
+        &s.local_video,
+        live.audio.as_ref(),
+    );
+    if software.is_none() {
+        s.factory.set_adm_recording_enabled(true);
+        return devices::select_input(&s.factory, &s.input) && s.factory.recording_is_initialized();
+    }
+    // Music mode. When our capture fails, this falls back to the device track by itself.
+    sync_software_audio(
+        &s.factory,
+        options,
+        &s.input,
+        false,
+        s.remote_audio.clone(),
+        &s.current.peer,
+        &s.track,
+        software,
+        false,
+        &mut s.software_audio,
+        s.mic_settings,
+        control,
+        timeline,
+    );
+    match &s.software_audio {
+        Some(audio) => audio.microphone_source.is_some(),
+        None => s.factory.adm_recording_enabled() && s.factory.recording_is_initialized(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::call_channel;
+
+    fn opened() -> MicStart {
+        let mut mic = MicStart::opening(WarmMicrophone::start(&DeviceChoice::SystemDefault));
+        mic.note_opened(&Ok(()), &Timeline::new(false));
+        mic
+    }
+
+    fn opening() -> MicStart {
+        MicStart::opening(WarmMicrophone::start(&DeviceChoice::SystemDefault))
+    }
+
+    #[test]
+    fn the_microphone_goes_live_only_when_open_and_not_muted() {
+        assert_eq!(opening().step(false, None), Step::Wait);
+        assert_eq!(opening().step(true, None), Step::Wait);
+        assert_eq!(opened().step(false, None), Step::GoLive);
+    }
+
+    #[test]
+    fn a_call_that_starts_muted_opens_nothing_until_the_first_unmute() {
+        let mut mic = MicStart::released();
+        assert_eq!(mic.step(true, None), Step::Wait);
+        mic.reopen(&DeviceChoice::SystemDefault);
+        assert!(
+            matches!(mic.phase, Phase::Released),
+            "picking a device while muted opens nothing"
+        );
+        assert_eq!(mic.step(false, None), Step::Reopen);
+        mic.open(&DeviceChoice::SystemDefault);
+        assert_eq!(mic.step(false, None), Step::Wait);
+    }
+
+    #[test]
+    fn a_short_unmute_does_not_lose_the_opened_device() {
+        assert_eq!(opened().step(true, None), Step::Wait);
+        assert_eq!(opened().step(false, None), Step::GoLive);
+    }
+
+    #[test]
+    fn a_failed_microphone_is_tried_again_on_the_next_unmute() {
+        let mut mic = opening();
+        mic.note_opened(
+            &Err(Error::Audio("access denied".into())),
+            &Timeline::new(false),
+        );
+        assert_eq!(mic.step(false, None), Step::Wait);
+        assert_eq!(mic.step(true, None), Step::Release);
+        mic.phase = Phase::Released;
+        assert_eq!(mic.step(false, None), Step::Reopen);
+    }
+
+    #[test]
+    fn shared_recording_is_checked_when_the_call_is_heard_again() {
+        let mut mic = MicStart::settled();
+        assert!(mic.recheck(false, None));
+        assert!(!mic.recheck(false, None), "nothing changed");
+        assert!(!mic.recheck(true, None), "held for a consult call");
+        assert!(mic.recheck(false, None), "resumed");
+        assert!(mic.recheck(false, Some(true)));
+        assert!(mic.recheck(false, None), "our own capture ended");
+        mic.checked -= RECHECK_EVERY;
+        assert!(mic.recheck(false, None), "another call can switch it off");
+        mic.checked -= RECHECK_EVERY;
+        assert!(!mic.recheck(true, None));
+    }
+
+    #[test]
+    fn a_device_that_keeps_failing_is_not_opened_forever() {
+        let fail = |mic: &mut MicStart| {
+            mic.note_opened(&Err(Error::Audio("busy".into())), &Timeline::new(false));
+        };
+        let mut mic = opening();
+        fail(&mut mic);
+        mic.retry_failed(&DeviceChoice::SystemDefault);
+        assert!(matches!(mic.phase, Phase::Opening(_)));
+        fail(&mut mic);
+        mic.retry_failed(&DeviceChoice::SystemDefault);
+        assert!(matches!(mic.phase, Phase::Failed));
+    }
+
+    #[test]
+    fn a_failed_device_switch_is_not_shown_as_ready() {
+        let mut mic = MicStart::settled();
+        mic.note_switch(true);
+        assert_eq!(mic.status(), MicStatus::Ready);
+        mic.note_switch(false);
+        assert_eq!(mic.status(), MicStatus::Failed);
+    }
+
+    #[test]
+    fn our_own_capture_replaces_the_pending_start_only_with_a_microphone() {
+        assert_eq!(opening().step(false, Some(true)), Step::TakenOver);
+        assert_eq!(opened().step(true, Some(true)), Step::TakenOver);
+        assert_eq!(opened().step(false, Some(false)), Step::Wait);
+        assert_eq!(MicStart::settled().step(false, Some(true)), Step::Wait);
+    }
+
+    #[test]
+    fn audio_switched_off_while_opening_never_goes_live() {
+        let mut mic = opening();
+        mic.cancel();
+        mic.note_opened(&Ok(()), &Timeline::new(false));
+        assert_eq!(mic.step(false, None), Step::Wait);
+        assert!(!mic.pending());
+    }
+
+    #[test]
+    fn a_device_change_while_opening_waits_for_the_new_device() {
+        let mut mic = opened();
+        mic.reopen(&DeviceChoice::SystemDefault);
+        assert_eq!(mic.step(false, None), Step::Wait);
+        let mut live = MicStart::settled();
+        live.reopen(&DeviceChoice::SystemDefault);
+        assert!(!live.pending(), "a running microphone is not reopened here");
+    }
+
+    #[tokio::test]
+    async fn nothing_resolves_while_no_device_opens() {
+        let mut mic = MicStart::settled();
+        assert!(
+            timeout(Duration::from_millis(20), mic.opened())
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_user_is_told_until_the_microphone_records() {
+        let (mut handle, control) = call_channel();
+        let mut sent = || {
+            let mut updates = Vec::new();
+            while let Ok(update) = handle.updates.try_recv() {
+                updates.push(update);
+            }
+            updates
+        };
+        let starting = CallUpdate::Microphone(MicStatus::Starting);
+        let mut mic = opening();
+        mic.report(false, None, false, &control);
+        assert_eq!(sent(), [starting]);
+        mic.report(true, None, true, &control);
+        mic.report(false, None, true, &control);
+        assert_eq!(
+            sent(),
+            [],
+            "neither a muted user nor a short start gets a notice"
+        );
+        mic.since -= STARTING_NOTICE_AFTER;
+        mic.report(true, None, true, &control);
+        assert_eq!(sent(), []);
+        mic.report(false, None, true, &control);
+        mic.report(false, None, true, &control);
+        assert_eq!(sent(), [CallUpdate::Notice(MIC_STARTING_NOTICE.into())]);
+        mic.phase = Phase::Failed;
+        mic.report(false, None, true, &control);
+        assert_eq!(
+            sent(),
+            [
+                CallUpdate::Microphone(MicStatus::Failed),
+                CallUpdate::Notice(MIC_START_FAILED_NOTICE.into())
+            ]
+        );
+        mic.phase = Phase::Settled;
+        mic.report(false, None, true, &control);
+        assert_eq!(sent(), [CallUpdate::Microphone(MicStatus::Ready)]);
+        mic.report(false, Some(false), true, &control);
+        assert_eq!(sent(), [CallUpdate::Microphone(MicStatus::Failed)]);
+    }
+}

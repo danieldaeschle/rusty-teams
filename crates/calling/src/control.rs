@@ -132,6 +132,15 @@ pub enum Progress {
     Ringing,
 }
 
+/// Whether the others can hear the microphone of a user who is not muted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MicStatus {
+    #[default]
+    Ready,
+    Starting,
+    Failed,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CallUpdate {
     State(CallState),
@@ -146,6 +155,7 @@ pub enum CallUpdate {
         output: DeviceChoice,
     },
     ListenOnly(bool),
+    Microphone(MicStatus),
     Stats {
         inbound_packets: u64,
         outbound_packets: u64,
@@ -261,6 +271,19 @@ impl CallControl {
         self.deferred.push(command);
     }
 
+    /// Whether the commands that wait for the call loop unmute a call that starts muted.
+    pub fn unmute_waits(&self) -> bool {
+        let mut muted = true;
+        for command in &self.deferred {
+            match command {
+                CallCommand::Mute(mute) => muted = mute.target(muted),
+                CallCommand::DisableAudio => return false,
+                _ => {}
+            }
+        }
+        !muted
+    }
+
     pub fn try_recv_command(&mut self) -> Option<CallCommand> {
         if !self.deferred.is_empty() {
             return Some(self.deferred.remove(0));
@@ -298,6 +321,16 @@ impl CallControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unmute_before_the_call_loop_is_seen_but_not_after_audio_was_switched_off() {
+        let (_handle, mut control) = call_channel();
+        assert!(!control.unmute_waits());
+        control.defer(CallCommand::Mute(crate::mute::MuteCommand::Unmute));
+        assert!(control.unmute_waits());
+        control.defer(CallCommand::DisableAudio);
+        assert!(!control.unmute_waits());
+    }
 
     #[tokio::test]
     async fn hangup_cancels_a_pending_step_and_keeps_other_commands() {

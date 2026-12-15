@@ -4,6 +4,8 @@ use super::*;
 pub(super) struct StatsSnapshot {
     pub(super) inbound_packets: u64,
     pub(super) inbound_bytes: u64,
+    /// Samples the speaker took from received audio, without the ones made up for missing packets.
+    pub(super) played_samples: u64,
     pub(super) outbound_packets: u64,
     pub(super) outbound_bytes: u64,
     pub(super) source_levels: Vec<String>,
@@ -169,6 +171,10 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
                     .inbound_audio_streams
                     .push(inbound.received.packets_received);
                 snapshot.inbound_bytes += inbound.inbound.bytes_received;
+                snapshot.played_samples += inbound
+                    .inbound
+                    .total_samples_received
+                    .saturating_sub(inbound.inbound.concealed_samples);
                 snapshot.audio_level = snapshot.audio_level.max(inbound.inbound.audio_level);
                 snapshot.inbound_energy.push((
                     inbound.rtc.id.clone(),

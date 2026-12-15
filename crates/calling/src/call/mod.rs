@@ -3,6 +3,7 @@ mod bots;
 mod commands;
 mod escalation;
 mod media_ticks;
+mod mic_start;
 mod peer_sdp;
 mod setup;
 mod signaling_loop;
@@ -566,6 +567,7 @@ async fn drive(
     let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
     let options = &resolved;
     loop {
+        mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
         match signaling_loop::promote_escalation(
             &mut session,
             inner,
@@ -605,6 +607,7 @@ async fn drive(
             Some(event) = session.current.events.recv() => DriveWake::Peer(event),
             Some(event) = next_peer_event(&mut session.next) => DriveWake::NextPeer(event),
             command = control.recv() => DriveWake::Command(command),
+            opened = session.mic.opened() => DriveWake::MicrophoneOpened(opened),
             _ = session.stats_tick.tick(), if remote_set => DriveWake::Stats,
             Some(device_id) = session.device_changes.recv() => DriveWake::Device(device_id),
             _ = sleep_until(device_deadline.unwrap_or_else(far_future)), if device_deadline.is_some() => {
@@ -707,6 +710,10 @@ async fn drive(
                     command,
                 )
                 .await?
+            }
+            DriveWake::MicrophoneOpened(opened) => {
+                session.mic.note_opened(&opened, timeline);
+                setup::DriveStep::Stay
             }
             DriveWake::Stats => {
                 media_ticks::on_stats(
@@ -887,6 +894,7 @@ enum DriveWake {
     Peer(PeerEvent),
     NextPeer(PeerEvent),
     Command(Option<CallCommand>),
+    MicrophoneOpened(Result<()>),
     Stats,
     Device(Option<String>),
     DeviceSettle,

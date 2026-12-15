@@ -101,6 +101,7 @@ pub(super) async fn on_command(
                 control,
             );
             s.audio_disabled = true;
+            s.mic.cancel();
             sync_software_audio(
                 &s.factory,
                 options,
@@ -133,13 +134,9 @@ pub(super) async fn on_command(
                 if let Some(target) =
                     devices::input_switch(&s.device_lists.inputs, &s.input, &choice)
                 {
-                    timeline.record(
-                        "input device",
-                        format!(
-                            "{choice:?} applied={}",
-                            devices::select_input(&s.factory, &target)
-                        ),
-                    );
+                    let applied = devices::select_input(&s.factory, &target);
+                    timeline.record("input device", format!("{choice:?} applied={applied}"));
+                    super::mic_start::note_input_switch(s, applied);
                     s.applied_input = devices::applied_device(
                         &s.device_lists.inputs,
                         &target,
@@ -154,6 +151,7 @@ pub(super) async fn on_command(
                 }
             }
             s.input = choice;
+            s.mic.reopen(&s.input);
             control.send(CallUpdate::Selected {
                 input: s.input.clone(),
                 output: s.output.clone(),
@@ -188,6 +186,15 @@ pub(super) async fn on_command(
             s.mic_settings = settings;
             if let Some(audio) = live.audio.as_ref() {
                 s.track = audio.device_track(s.mic_settings).clone();
+            }
+            if s.mic.pending() && s.software_audio.is_none() {
+                // The call below would open the microphone now; `settle_microphone` does it later
+                // with these settings.
+                if let Err(error) = swap_audio_track(&s.current.peer, &s.track) {
+                    timeline.record("microphone track not swapped", error.to_string());
+                }
+                crate::noise_stage::apply_for_outgoing(s.mic_settings, true);
+                return Ok(DriveStep::Stay);
             }
             sync_software_audio(
                 &s.factory,

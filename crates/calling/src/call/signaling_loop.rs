@@ -131,7 +131,11 @@ pub(super) async fn promote_escalation(
         {
             timeline.record("computer sound not carried over", error.to_string());
         }
-        if s.remote_audio.is_some() {
+        // A microphone that is not live yet starts in `settle_microphone`, with this new peer.
+        if s.remote_audio.is_some()
+            && !s.audio_disabled
+            && (s.software_audio.is_some() || !s.mic.pending())
+        {
             sync_software_audio(
                 &s.factory,
                 options,
@@ -152,6 +156,10 @@ pub(super) async fn promote_escalation(
                 control,
                 timeline,
             );
+        } else if s.software_audio.is_none()
+            && let Err(error) = swap_audio_track(&s.current.peer, &s.track)
+        {
+            timeline.record("microphone track not carried over", error.to_string());
         }
         s.offered = pending.offered;
         let answered = pending.answered;
