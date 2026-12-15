@@ -104,9 +104,11 @@ impl AgentSettings {
 
     /// True when the agent exists and has a command to open its sessions.
     pub fn can_open_session(&self, agent_id: &str) -> bool {
+        // `find`, like the click, so a duplicate id cannot show a button the click cannot use.
         self.agents
             .iter()
-            .any(|agent| agent.id == agent_id && !agent.open_session_command.trim().is_empty())
+            .find(|agent| agent.id == agent_id)
+            .is_some_and(|agent| !agent.open_session_command.trim().is_empty())
     }
 
     pub fn to_json(&self) -> String {
