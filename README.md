@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-3b3b3b)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)](LICENSE)
 
-[Features](#features) · [Fork features](#features-in-this-fork) · [Bug fixes](#bug-fixes-in-this-fork) · [Install](#install) · [How it works](#how-it-works) · [Upstream roadmap](ROADMAP.md)
+[Features](#features) · [Changelog](CHANGELOG.md) · [Known bugs](#known-bugs) · [Install](#install) · [How it works](#how-it-works) · [Upstream roadmap](ROADMAP.md)
 
 <img src=".github/app-demo.png" alt="Rusty Teams" width="900">
 
@@ -26,28 +26,12 @@ This repository is a personal-use fork of [danieldaeschle/rusty-teams](https://g
 
 Releases for this fork are built on GitHub when a `v*` tag is pushed. A tag that contains `-` is published as a pre-release. Download them from [Releases](https://github.com/notjames/rusty-teams/releases).
 
-## Features in this fork
+For the full list of fork-specific features and bug fixes, see [CHANGELOG.md](CHANGELOG.md).
 
-Features that exist only in this fork for now. Settings paths are shown for each item.
+## Known bugs
 
-- **Shorter @mentions.** Settings → General → "Truncate last name in @mentions" shows only the first name.
-- **Cache refresh.** Settings → General → "Cache refresh interval" (15 minutes to 24 hours; default 6 hours) and "Update cache on start" (default off).
-- **Quit with `Ctrl+Q`.** Quits the whole app, including from inside text fields.
-- **Read channel posts fold.** Settings → Appearance → "Auto-fold read channel posts" collapses read posts in Posts-style channels. Each post can still be folded or unfolded by hand.
-- **One highlight color.** Settings → Appearance → "Input & unread highlight" sets the color used for the reply and channel input outline, the composer focus border, and unread post markers. Default is cobalt blue.
-- **Theme file.** An optional `~/.config/rustyteams/theme.toml` overrides palette colors per shade. Run `--gen-theme-config` to write a commented sample, then use **Reload** under Settings → Appearance → "Custom theme file".
-
-## Bug fixes in this fork
-
-These are the call and navigation fixes that prompted the fork. They are in this tree and proposed upstream.
-
-- **Screen share after the other side stops.** Teams re-offers the share line as rejected, sometimes with no `a=mid`. That used to make libwebrtc reject the whole renegotiation, so the next share failed. The rejected line now keeps a real mid, port 0, and `inactive`.
-- **Incoming share that goes soft and stays soft.** A decoded share that drops to about half its size (for example 1152×744 to 576×372) is logged, and the client asks Teams for the higher layer again.
-- **Channel links.** A `teams.microsoft.com` channel link opens that channel in the app.
-- **Join on a running group-chat meeting.** The header Join button shows while a meeting is already going.
-- **Late joiners and invites.** A participant whose roster version is behind the join answer still appears. An invite into a call that is already running stops ringing.
-
-Fork-only features are listed under [Features in this fork](#features-in-this-fork).
+- **Intermittent meeting screenshare failure.** Occasionally, an incoming screenshare in a meeting does not appear (or freezes mid-share) until leaving and rejoining the meeting. Under investigation.
+- **Meeting leave / `/part` state.** Occasionally, leaving a meeting or roster updates around `/part` can leave stale call/share state. Under investigation.
 
 ## Install
 
