@@ -38,6 +38,12 @@ const OPEN_LIMIT: Duration = Duration::from_secs(10);
 const RETRY_EVERY: Duration = Duration::from_secs(5);
 const RETRIES: u8 = 5;
 
+/// A headset that comes and goes starts a new round of retries each time, and opening a Bluetooth
+/// microphone can itself make it do so. After this many opens nobody asked for the user has to
+/// unmute again or pick a device, or the device has to stay quiet for a while.
+const OPENS_BY_ITSELF: u8 = 10;
+const QUIET_AFTER: Duration = Duration::from_secs(60);
+
 const RECHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// The microphone's way into a call that does not wait for it. The audio track is negotiated
@@ -52,6 +58,8 @@ pub(super) struct MicStart {
     retried: bool,
     failed_at: Instant,
     retries_left: u8,
+    opens_by_itself: u8,
+    last_by_itself: Instant,
     /// This open is an automatic retry: the user still sees the failure until it records.
     quiet: bool,
     /// The thread of the open that failed. While a hung one lives, a retry would only add another.
@@ -83,6 +91,8 @@ impl MicStart {
             retried: false,
             failed_at: Instant::now(),
             retries_left: RETRIES,
+            opens_by_itself: 0,
+            last_by_itself: Instant::now(),
             quiet: false,
             last_open: Weak::new(),
             warm_up: Duration::ZERO,
@@ -97,7 +107,7 @@ impl MicStart {
     /// The same device came back. Tried once per failure: a failed open can itself touch the
     /// device and would go on forever.
     pub(super) fn retry_failed(&mut self, choice: &DeviceChoice) {
-        if matches!(self.phase, Phase::Failed) && !self.retried {
+        if matches!(self.phase, Phase::Failed) && !self.retried && self.may_open_by_itself() {
             self.open_quietly(choice, self.retries_left);
             self.retried = true;
         }
@@ -123,6 +133,20 @@ impl MicStart {
         }
     }
 
+    /// Counts an open the user did not ask for. After too many the microphone counts as failed.
+    fn may_open_by_itself(&mut self) -> bool {
+        if self.last_by_itself.elapsed() >= QUIET_AFTER {
+            self.opens_by_itself = 0;
+        }
+        self.last_by_itself = Instant::now();
+        if self.opens_by_itself >= OPENS_BY_ITSELF {
+            self.fail(0);
+            return false;
+        }
+        self.opens_by_itself += 1;
+        true
+    }
+
     fn fail(&mut self, retries_left: u8) {
         self.phase = Phase::Failed;
         self.failed_at = Instant::now();
@@ -140,7 +164,9 @@ impl MicStart {
     }
 
     fn retry(&mut self, choice: &DeviceChoice) {
-        self.open_quietly(choice, self.retries_left.saturating_sub(1));
+        if self.may_open_by_itself() {
+            self.open_quietly(choice, self.retries_left.saturating_sub(1));
+        }
     }
 
     fn open_quietly(&mut self, choice: &DeviceChoice, retries_left: u8) {
@@ -149,14 +175,26 @@ impl MicStart {
         self.quiet = true;
     }
 
-    /// Another device was picked or the device changed while the old one still opened.
+    /// The user picked another device.
     pub(super) fn reopen(&mut self, choice: &DeviceChoice) {
-        if matches!(
-            self.phase,
-            Phase::Opening(_) | Phase::Opened(_) | Phase::Failed
-        ) {
+        self.opens_by_itself = 0;
+        if self.not_live_yet() {
             self.open(choice);
         }
+    }
+
+    /// The device changed while the old one still opened or after it failed.
+    pub(super) fn reopen_changed(&mut self, choice: &DeviceChoice) {
+        if self.not_live_yet() && self.may_open_by_itself() {
+            self.open(choice);
+        }
+    }
+
+    fn not_live_yet(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Opening(_) | Phase::Opened(_) | Phase::Failed
+        )
     }
 
     fn open(&mut self, choice: &DeviceChoice) {
@@ -301,7 +339,9 @@ pub(super) fn settle_microphone(
             Some(true) => s.factory.set_adm_recording_enabled(false),
             // Another call switched it off, or it did not start after our own capture ended.
             None if !s.factory.adm_recording_enabled() => {
-                s.mic.phase = Phase::Released;
+                if s.mic.may_open_by_itself() {
+                    s.mic.phase = Phase::Released;
+                }
                 timeline.record("microphone lost", "opening it again");
             }
             _ => {}
@@ -324,6 +364,7 @@ pub(super) fn settle_microphone(
         Step::Wait => {}
         Step::Release => {
             s.mic.phase = Phase::Released;
+            s.mic.opens_by_itself = 0;
         }
         Step::Reopen => {
             s.mic.retried = false;
@@ -541,6 +582,30 @@ mod tests {
             ready_to_retry(&mut mic);
         }
         assert!(!mic.retry_due(false, None, true));
+    }
+
+    #[test]
+    fn a_headset_that_comes_and_goes_is_not_opened_forever() {
+        let mut mic = failed(Error::Audio("gone".into()));
+        let mut opens = 0;
+        for _ in 0..50 {
+            mic.reopen_changed(&DeviceChoice::SystemDefault);
+            if !matches!(mic.phase, Phase::Opening(_)) {
+                break;
+            }
+            opens += 1;
+            mic.note_opened(&Err(Error::Audio("gone".into())), &Timeline::new(false));
+            ready_to_retry(&mut mic);
+        }
+        assert_eq!(opens, OPENS_BY_ITSELF);
+        assert!(!mic.retry_due(false, None, true));
+        assert_eq!(mic.status(), MicStatus::Failed);
+        mic.last_by_itself -= QUIET_AFTER;
+        mic.reopen_changed(&DeviceChoice::SystemDefault);
+        assert!(matches!(mic.phase, Phase::Opening(_)), "quiet for a while");
+        mic.opens_by_itself = OPENS_BY_ITSELF;
+        mic.reopen(&DeviceChoice::SystemDefault);
+        assert!(matches!(mic.phase, Phase::Opening(_)), "the user picked it");
     }
 
     #[test]

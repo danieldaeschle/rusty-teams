@@ -346,7 +346,7 @@ pub(super) async fn on_device_settle(
             // Opening a Bluetooth microphone can itself touch the endpoint. While it opens, only
             // another device starts a new open, or the open would never finish.
             if s.applied_input != input_before {
-                s.mic.reopen(&s.input);
+                s.mic.reopen_changed(&s.input);
             } else if input_changed {
                 s.mic.retry_failed(&s.input);
             }
