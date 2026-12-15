@@ -872,6 +872,16 @@ mod tests {
     }
 
     #[test]
+    fn a_multi_day_all_day_event_covers_each_of_its_days_once() {
+        let mut trip = event(0, 0, 3 * 24 * 60);
+        trip.all_day = true;
+        let warsaw = FixedOffset::east_opt(3600).unwrap();
+        let days = week_days(&[trip], &run(nov(8), 5), warsaw);
+        let covered: Vec<_> = days.iter().map(|day| day.all_day.len()).collect();
+        assert_eq!(covered, [0, 1, 1, 1, 0]);
+    }
+
+    #[test]
     fn a_block_ending_at_23_59_covers_its_last_day() {
         let conference = event(0, 0, 3 * 24 * 60 - 1);
         assert_eq!(all_day_dates(&conference, utc()), (nov(9), nov(12)));
