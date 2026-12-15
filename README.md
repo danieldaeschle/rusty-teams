@@ -93,6 +93,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 - Settings > General > Teams session browser picks another one.
 - The browser runs headless with its own profile and only shows a window when Teams asks you to sign in.
 - `--endpoint` connects to a Chrome you started yourself.
+- `--chrome-approval` attaches to a Chrome you already have running. Turn on remote debugging in Chrome first: `chrome://inspect/#remote-debugging`. Keep a Teams tab open, start the app with `--chrome-approval`, then click Allow in Chrome's dialog. The app connects over 127.0.0.1 and does not close your browser. `--chrome-user-data <dir>` picks another profile. Experimental.
 
 </details>
 
@@ -221,6 +222,7 @@ sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfo
 | macOS `.app` for Intel Macs (Xcode CLT only) | `MACOS_TARGET=x86_64-apple-darwin scripts/build-macos.sh crates/app teams` |
 | Linux packages in `dist/release` (deb and rpm need [nfpm](https://nfpm.goreleaser.com)) | `packaging/linux/package.sh` |
 | Against Chrome on a debug port | `cargo run -p app -- --endpoint http://127.0.0.1:9222` |
+| Attach to a running Chrome 144+ session (enable `chrome://inspect/#remote-debugging` first, click Allow once) | `cargo run -p app -- --chrome-approval` |
 
 </details>
 

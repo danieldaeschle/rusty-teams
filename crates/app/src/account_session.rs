@@ -67,10 +67,10 @@ impl AccountSession {
             }
         } else if arguments.personal {
             app_base::account_context::adopt_personal(&account, "")
-        } else if arguments.endpoint.is_some() {
-            // `--endpoint` drives a browser the app does not manage, so there is no profile of
-            // ours to migrate from: assume work rather than ask for an email an upgrade cannot
-            // answer (ADR 0031).
+        } else if arguments.external_browser() {
+            // `--endpoint` and `--chrome-approval` drive a browser the app does not manage, so
+            // there is no profile of ours to migrate from: assume work rather than ask for an
+            // email an upgrade cannot answer (ADR 0031).
             app_base::account_context::load_or_assume_work_for_external_endpoint(&account)
         } else {
             match app_base::account_context::load_or_detect_existing(&account) {
@@ -93,7 +93,7 @@ impl AccountSession {
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
-            && arguments.endpoint.is_none()
+            && !arguments.external_browser()
             && !os_sso
             && context == TeamsContext::Work
             && !app_base::account_context::os_sso_profile_dropped(&account)
@@ -171,7 +171,7 @@ impl AccountSession {
         }
         let (ui_events, receiver) = mpsc::unbounded_channel();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if arguments.endpoint.is_none() {
+        if !arguments.external_browser() {
             let stale_guest_logins = match self.orgs.active_guest() {
                 Some(_) => Vec::new(),
                 None => self
@@ -221,6 +221,9 @@ impl AccountSession {
         arguments: &Arguments,
         sign_in_title: String,
     ) -> Arc<dyn session::Transport> {
+        if arguments.chrome_approval {
+            return approval_transport(arguments);
+        }
         let Some(endpoint) = arguments.endpoint.as_deref() else {
             let webview_folder = match self.context {
                 TeamsContext::Work => WEBVIEW_FOLDER,
@@ -249,6 +252,9 @@ impl AccountSession {
 
     #[cfg(not(windows))]
     fn transport(&self, arguments: &Arguments) -> Arc<dyn session::Transport> {
+        if arguments.chrome_approval {
+            return approval_transport(arguments);
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(browser) = &self.browser {
             return browser.start(self.store.clone());
@@ -360,6 +366,12 @@ fn drop_work_profile(account: &Account) {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
         app_base::account_context::mark_os_sso_profile_dropped(account);
     }
+}
+
+fn approval_transport(arguments: &Arguments) -> Arc<dyn session::Transport> {
+    Arc::new(session::ApprovalTransport::new(
+        arguments.chrome_user_data.clone(),
+    ))
 }
 
 #[cfg(test)]
