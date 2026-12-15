@@ -211,6 +211,12 @@ fn remove_account(data_dir: &Path) -> Vec<String> {
                 .collect();
         }
     }
+    #[cfg(target_os = "macos")]
+    if !webview::clear_default_website_data() {
+        // The WKWebView store keeps the Microsoft session the same way the browser profiles
+        // did: while it stays, removing the caches would only lose them again (ADR 0029).
+        return vec!["WKWebView data store was not cleared".to_owned()];
+    }
     remove_caldav_passwords(&account_paths(data_dir));
     // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);

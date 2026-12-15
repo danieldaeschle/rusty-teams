@@ -58,4 +58,5 @@ browser.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 browser.workspace = true
+webview.workspace = true
 objc2 = "0.6"

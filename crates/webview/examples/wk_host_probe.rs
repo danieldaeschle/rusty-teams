@@ -7,7 +7,7 @@
 #![cfg(target_os = "macos")]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use objc2::MainThreadMarker;
@@ -18,6 +18,8 @@ use session::{App, Transport};
 fn main() {
     let done = Arc::new(AtomicBool::new(false));
     let worker_done = done.clone();
+    let stage = Arc::new(AtomicU8::new(0));
+    let worker_stage = stage.clone();
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -71,7 +73,22 @@ fn main() {
             tokio::time::sleep(Duration::from_secs(3)).await;
             let after = control.evaluate("document.title").await;
             println!("[probe] after navigate title: {after:?}");
+            // Hand over to the main thread, which clears the whole default store.
             println!("[probe] events channel present: {}", events.is_some());
+            worker_stage.store(1, Ordering::SeqCst);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                if worker_stage.load(Ordering::SeqCst) >= 2 {
+                    break;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    println!("[probe] clear stage timed out");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let after_clear = control.call("Storage.getCookies", json!({})).await;
+            println!("[probe] cookies after clear: {after_clear:?}");
             worker_done.store(true, Ordering::SeqCst);
         });
     });
@@ -79,6 +96,11 @@ fn main() {
     let run_loop = NSRunLoop::mainRunLoop();
     let deadline = Instant::now() + Duration::from_secs(75);
     while !done.load(Ordering::SeqCst) {
+        if stage.load(Ordering::SeqCst) == 1 {
+            let cleared = webview::clear_default_website_data();
+            println!("[probe] clear_default_website_data: {cleared}");
+            stage.store(2, Ordering::SeqCst);
+        }
         run_loop.runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.05));
         if Instant::now() >= deadline {
             println!("[probe] deadline hit");

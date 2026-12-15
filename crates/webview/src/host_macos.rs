@@ -8,6 +8,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -18,12 +19,12 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{
     NSArray, NSDate, NSHTTPCookie, NSMutableDictionary, NSNumber, NSObjectProtocol, NSPoint,
-    NSRect, NSSize, NSString, NSURL, NSURLRequest,
+    NSRect, NSRunLoop, NSSize, NSString, NSURL, NSURLRequest,
 };
 use objc2_web_kit::{
     WKNavigation, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
     WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration,
+    WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use serde_json::{Map, Value, json};
 use session::{App, Error, TabCommand, TabEvent, is_login_url};
@@ -580,13 +581,6 @@ struct Host {
     log: fn(&str),
 }
 
-fn no_browser(reason: String) -> Error {
-    Error::NoBrowser {
-        endpoint: "WKWebView".to_owned(),
-        reason,
-    }
-}
-
 impl Host {
     fn next_call_id(&mut self) -> u64 {
         self.next_id += 1;
@@ -851,6 +845,30 @@ impl Host {
     }
 }
 
+/// Removes every kind of website data from the default data store and waits
+/// for the removal to finish. Runs on the calling (main) thread and spins
+/// the run loop until WebKit answers, so sign-out can call it before GPUI
+/// starts (ADR 0029). Returns false on timeout.
+pub fn clear_default_website_data() -> bool {
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let handler = {
+        let done = done.clone();
+        RcBlock::new(move || done.store(true, Ordering::SeqCst))
+    };
+    let mtm = MainThreadMarker::new().expect("clear runs on the main thread");
+    let store = unsafe { WKWebsiteDataStore::defaultDataStore(mtm) };
+    let types = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
+    let epoch = NSDate::dateWithTimeIntervalSince1970(0.0);
+    unsafe {
+        store.removeDataOfTypes_modifiedSince_completionHandler(&types, &epoch, &handler);
+    }
+    let run_loop = NSRunLoop::mainRunLoop();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done.load(Ordering::SeqCst) && Instant::now() < deadline {
+        run_loop.runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.05));
+    }
+    done.load(Ordering::SeqCst)
+}
 /// Starts the WKWebView host thread; the transport answers once every
 /// configured app finished its first navigation. The work itself runs on
 /// the main queue, so the caller (GPUI) must pump its run loop.

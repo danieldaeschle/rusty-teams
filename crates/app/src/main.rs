@@ -188,7 +188,7 @@ fn transport(
     endpoint: Option<&str>,
     database: Option<&std::path::Path>,
     account: &app_base::account_context::AccountContext,
-    #[cfg(windows)] sign_in_title: String,
+    #[cfg(any(windows, target_os = "macos"))] sign_in_title: String,
     #[cfg(windows)] os_sso: bool,
     #[cfg(not(windows))] store: &Arc<Store>,
 ) -> Arc<dyn session::Transport> {
@@ -214,6 +214,19 @@ fn transport(
             },
         });
         task_dialog::install_host(transport.clone());
+        return transport;
+    }
+    #[cfg(target_os = "macos")]
+    if endpoint.is_none() {
+        let _ = store;
+        let transport = webview::start(webview::HostConfig {
+            window_title: sign_in_title,
+            log: |line| app_base::diagnostics::record(line),
+            apps: match account.context {
+                app_base::account_context::TeamsContext::Work => &session::App::ALL,
+                app_base::account_context::TeamsContext::Personal => &session::App::PERSONAL,
+            },
+        });
         return transport;
     }
     #[cfg(not(windows))]
@@ -441,7 +454,7 @@ fn main() {
         crate::data::me(&store).is_some(),
         call_reports,
     );
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let sign_in_title = format!(
         "{} - {}",
         app_base::app_name(),
@@ -477,7 +490,15 @@ fn main() {
             sign_in_title.clone(),
             os_sso,
         );
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        let transport = transport(
+            arguments.endpoint.as_deref(),
+            arguments.database.as_deref(),
+            &account,
+            sign_in_title.clone(),
+            &store,
+        );
+        #[cfg(all(not(windows), not(target_os = "macos")))]
         let transport = transport(
             arguments.endpoint.as_deref(),
             arguments.database.as_deref(),
