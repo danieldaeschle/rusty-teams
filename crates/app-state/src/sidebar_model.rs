@@ -526,6 +526,34 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
     sections
 }
 
+pub fn apply_sidebar_sorting(
+    sections: &mut [Section],
+    chats: &[ChatRecord],
+    unread_first: bool,
+    sort_favorites_by_recent: bool,
+) {
+    if !unread_first && !sort_favorites_by_recent {
+        return;
+    }
+    let recency: HashMap<&str, usize> = chats
+        .iter()
+        .enumerate()
+        .map(|(index, chat)| (chat.id.as_str(), index))
+        .collect();
+    for section in sections {
+        if sort_favorites_by_recent && section.kind == SectionKind::Favorites {
+            section
+                .items
+                .sort_by_key(|item| recency.get(item.id.as_str()).copied().unwrap_or(usize::MAX));
+        }
+        if unread_first {
+            section
+                .items
+                .sort_by_key(|item| matches!(item.unread, Unread::None));
+        }
+    }
+}
+
 pub fn wants_older_chats(
     others_end: Option<f32>,
     viewport_bottom: f32,

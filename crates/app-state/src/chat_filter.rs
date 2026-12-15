@@ -43,30 +43,45 @@ pub enum ChatFilterPill {
     Unread,
     Mentions,
     Chats,
+    Direct,
+    Groups,
     Meetings,
     Muted,
 }
 
 impl ChatFilterPill {
-    pub const PRIMARY: [ChatFilterPill; 3] = [
+    pub const PRIMARY: [ChatFilterPill; 4] = [
         ChatFilterPill::Unread,
-        ChatFilterPill::Chats,
+        ChatFilterPill::Direct,
+        ChatFilterPill::Groups,
         ChatFilterPill::Meetings,
     ];
-    pub const OVERFLOW: [ChatFilterPill; 2] = [ChatFilterPill::Mentions, ChatFilterPill::Muted];
+    pub const OVERFLOW: [ChatFilterPill; 3] = [
+        ChatFilterPill::Chats,
+        ChatFilterPill::Mentions,
+        ChatFilterPill::Muted,
+    ];
 
     pub fn label(self) -> String {
         match self {
             ChatFilterPill::Unread => app_base::ui_locale::tr("sidebar.pill.unread"),
             ChatFilterPill::Mentions => app_base::ui_locale::tr("sidebar.pill.mentions"),
             ChatFilterPill::Chats => app_base::ui_locale::tr("sidebar.pill.chats"),
+            ChatFilterPill::Direct => "DMs".to_owned(),
+            ChatFilterPill::Groups => "Groups".to_owned(),
             ChatFilterPill::Meetings => app_base::ui_locale::tr("sidebar.pill.meetings"),
             ChatFilterPill::Muted => app_base::ui_locale::tr("sidebar.pill.muted"),
         }
     }
 
     fn is_category(self) -> bool {
-        matches!(self, ChatFilterPill::Chats | ChatFilterPill::Meetings)
+        matches!(
+            self,
+            ChatFilterPill::Chats
+                | ChatFilterPill::Direct
+                | ChatFilterPill::Groups
+                | ChatFilterPill::Meetings
+        )
     }
 
     fn excludes(self) -> Option<ChatFilterPill> {
@@ -75,7 +90,7 @@ impl ChatFilterPill {
             ChatFilterPill::Muted => Some(ChatFilterPill::Mentions),
             ChatFilterPill::Chats => Some(ChatFilterPill::Meetings),
             ChatFilterPill::Meetings => Some(ChatFilterPill::Chats),
-            ChatFilterPill::Unread => None,
+            ChatFilterPill::Unread | ChatFilterPill::Direct | ChatFilterPill::Groups => None,
         }
     }
 
@@ -85,6 +100,8 @@ impl ChatFilterPill {
             ChatFilterPill::Unread => chat.unread,
             ChatFilterPill::Mentions => mentioned.contains(&chat.id),
             ChatFilterPill::Chats => !meeting,
+            ChatFilterPill::Direct => !meeting && crate::data::is_one_on_one(chat),
+            ChatFilterPill::Groups => !meeting && !crate::data::is_one_on_one(chat),
             ChatFilterPill::Meetings => meeting,
             ChatFilterPill::Muted => chat.muted,
         }

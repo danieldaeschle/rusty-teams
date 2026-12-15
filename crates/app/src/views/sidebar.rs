@@ -40,7 +40,8 @@ use crate::local_previews::LocalPreview;
 use crate::notice::truncated;
 use crate::sidebar_model::{
     AvatarSpec, ChannelOrderInput, ChatItem, MentionBadge, NameStyle, NameWeight, Preview, Section,
-    SectionInput, SectionKind, Step, build_sections, channel_badge, channel_name_style,
+    SectionInput, SectionKind, Step, apply_sidebar_sorting, build_sections, channel_badge,
+    channel_name_style,
     channel_shown, channel_shows_unread, chat_name_style, deleted_chat_preview, empty_folder_hint,
     older_chats_trigger_resets, step_id, team_badge, team_channel_rows, team_hoisted,
     team_name_style, visible_channel_ids, wants_older_chats,
@@ -396,6 +397,8 @@ pub struct SidebarView {
     section_ids: RefCell<Vec<String>>,
     channels_scroll: ScrollHandle,
     chat_filter: ChatFilter,
+    unread_first: bool,
+    sort_favorites_by_recent: bool,
     filter_box_open: bool,
     channel_filter: crate::channel_filter::ChannelFilter,
     channel_filter_open: bool,
@@ -515,6 +518,13 @@ impl SidebarView {
                 cx.notify();
             }
         });
+        let (unread_first, sort_favorites_by_recent) = {
+            let store = &state.read(cx).store;
+            (
+                load_bool_meta(store, SIDEBAR_UNREAD_FIRST_META_KEY, true),
+                load_bool_meta(store, SIDEBAR_SORT_FAVORITES_RECENT_META_KEY, true),
+            )
+        };
         SidebarView {
             state,
             tab,
@@ -529,6 +539,8 @@ impl SidebarView {
             section_ids: RefCell::new(Vec::new()),
             channels_scroll: ScrollHandle::new(),
             chat_filter,
+            unread_first,
+            sort_favorites_by_recent,
             filter_box_open: false,
             channel_filter,
             channel_filter_open: false,
@@ -760,44 +772,85 @@ impl SidebarView {
             .size(px(NEW_CHAT_BUTTON_SIZE))
             .rounded(px(8.))
             .tooltip(tr("sidebar.more_options"))
-            .dropdown_menu(move |menu, _, cx| {
-                let (read_state, collapse_state) = (state.clone(), state.clone());
-                let preview_state = state.clone();
-                let previews = state
-                    .read(cx)
-                    .directory
-                    .section_settings
-                    .enabled(ChatSection::MessagePreviews);
-                let section_ids = section_ids.clone();
-                menu.item(
-                    PopupMenuItem::new(tr("sidebar.mark_all_read"))
-                        .icon(menu_icon(IconName::CheckCheck))
-                        .disabled(read_only)
-                        .on_click(move |_, _, cx| {
-                            read_state.update(cx, |state, cx| state.mark_all_chats_read(cx));
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(tr("sidebar.collapse_all"))
-                        .icon(menu_icon(IconName::ChevronsDownUp))
-                        .on_click(move |_, _, cx| {
-                            let ids = section_ids.clone();
-                            collapse_state
-                                .update(cx, |state, cx| state.collapse_sections(&ids, cx));
-                        }),
-                )
-                .item(
-                    PopupMenuItem::new(tr("sidebar.show_message_previews"))
-                        .checked(previews)
-                        .disabled(read_only)
-                        .on_click(move |_, _, cx| {
-                            preview_state.update(cx, |state, cx| {
-                                state.set_chat_section(ChatSection::MessagePreviews, !previews, cx)
-                            });
-                        }),
-                )
-                .separator()
-                .item(new_section_item(&state, read_only))
+            .dropdown_menu({
+                let view = cx.entity().downgrade();
+                let unread_first = self.unread_first;
+                let sort_favorites_by_recent = self.sort_favorites_by_recent;
+                move |menu, _, cx| {
+                    let (read_state, collapse_state) = (state.clone(), state.clone());
+                    let preview_state = state.clone();
+                    let previews = state
+                        .read(cx)
+                        .directory
+                        .section_settings
+                        .enabled(ChatSection::MessagePreviews);
+                    let section_ids = section_ids.clone();
+                    let unread_view = view.clone();
+                    let fav_view = view.clone();
+                    menu.item(
+                        PopupMenuItem::new(tr("sidebar.mark_all_read"))
+                            .icon(menu_icon(IconName::CheckCheck))
+                            .disabled(read_only)
+                            .on_click(move |_, _, cx| {
+                                read_state.update(cx, |state, cx| state.mark_all_chats_read(cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr("sidebar.collapse_all"))
+                            .icon(menu_icon(IconName::ChevronsDownUp))
+                            .on_click(move |_, _, cx| {
+                                let ids = section_ids.clone();
+                                collapse_state
+                                    .update(cx, |state, cx| state.collapse_sections(&ids, cx));
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr("sidebar.show_message_previews"))
+                            .checked(previews)
+                            .disabled(read_only)
+                            .on_click(move |_, _, cx| {
+                                preview_state.update(cx, |state, cx| {
+                                    state.set_chat_section(
+                                        ChatSection::MessagePreviews,
+                                        !previews,
+                                        cx,
+                                    )
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Unread first")
+                            .checked(unread_first)
+                            .on_click(move |_, _, cx| {
+                                let _ = unread_view.update(cx, |this, cx| {
+                                    this.unread_first = !this.unread_first;
+                                    save_bool_meta(
+                                        &this.state.read(cx).store,
+                                        SIDEBAR_UNREAD_FIRST_META_KEY,
+                                        this.unread_first,
+                                    );
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Sort favorites by recent")
+                            .checked(sort_favorites_by_recent)
+                            .on_click(move |_, _, cx| {
+                                let _ = fav_view.update(cx, |this, cx| {
+                                    this.sort_favorites_by_recent = !this.sort_favorites_by_recent;
+                                    save_bool_meta(
+                                        &this.state.read(cx).store,
+                                        SIDEBAR_SORT_FAVORITES_RECENT_META_KEY,
+                                        this.sort_favorites_by_recent,
+                                    );
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .separator()
+                    .item(new_section_item(&state, read_only))
+                }
             })
     }
 
@@ -1336,7 +1389,7 @@ impl SidebarView {
                 now,
                 offset,
             };
-            let sections = if self.chat_filter.is_active() {
+            let mut sections = if self.chat_filter.is_active() {
                 let mentioned = self.mentioned_chats(cx);
                 let selected_id = self.selected_chat_id(cx);
                 filtered_sections(
@@ -1348,6 +1401,12 @@ impl SidebarView {
             } else {
                 build_sections(&input)
             };
+            apply_sidebar_sorting(
+                &mut sections,
+                &state.sidebar.chats,
+                self.unread_first,
+                self.sort_favorites_by_recent,
+            );
             let menu = MenuContext::new(&self.state, cx);
             let section_menus =
                 section_menu_targets(&sections, &state.directory, state.mode.read_only);
@@ -2307,12 +2366,29 @@ fn parse_collapsed_teams(value: &str) -> HashSet<String> {
     serde_json::from_str(value).unwrap_or_default()
 }
 
+const SIDEBAR_UNREAD_FIRST_META_KEY: &str = "sidebar_unread_first";
+const SIDEBAR_SORT_FAVORITES_RECENT_META_KEY: &str = "sidebar_sort_favorites_recent";
+
+fn load_bool_meta(store: &Store, key: &str, default: bool) -> bool {
+    match store.meta(key).ok().flatten().as_deref() {
+        Some("1") => true,
+        Some("0") => false,
+        _ => default,
+    }
+}
+
+fn save_bool_meta(store: &Store, key: &str, value: bool) {
+    let _ = store.set_meta(key, if value { "1" } else { "0" });
+}
+
 fn pill_key(pill: crate::chat_filter::ChatFilterPill) -> &'static str {
     use crate::chat_filter::ChatFilterPill;
     match pill {
         ChatFilterPill::Unread => "unread",
         ChatFilterPill::Mentions => "mentions",
         ChatFilterPill::Chats => "chats",
+        ChatFilterPill::Direct => "direct",
+        ChatFilterPill::Groups => "groups",
         ChatFilterPill::Meetings => "meetings",
         ChatFilterPill::Muted => "muted",
     }
@@ -2324,6 +2400,8 @@ fn pill_from_key(key: &str) -> Option<crate::chat_filter::ChatFilterPill> {
         "unread" => Some(ChatFilterPill::Unread),
         "mentions" => Some(ChatFilterPill::Mentions),
         "chats" => Some(ChatFilterPill::Chats),
+        "direct" => Some(ChatFilterPill::Direct),
+        "groups" => Some(ChatFilterPill::Groups),
         "meetings" => Some(ChatFilterPill::Meetings),
         "muted" => Some(ChatFilterPill::Muted),
         _ => None,
