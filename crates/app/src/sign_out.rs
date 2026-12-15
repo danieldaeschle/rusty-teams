@@ -285,36 +285,39 @@ fn finish_pending_with(
         }
     };
     let pending = Pending::read(&text);
+    if pending.attempts >= MAX_ATTEMPTS {
+        // Only a marker that outlived a finished removal counts this far: removing again would
+        // take the sign-in made since.
+        let _ = std::fs::remove_file(marker);
+        app_base::diagnostics::record("sign-out: given up, the marker outlived the removal");
+        return Some("sign_out.given_up");
+    }
     let attempt = pending.attempts.saturating_add(1);
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
     let failed = remove(pending.work_only);
     if failed.is_empty() {
         app_base::diagnostics::record("sign-out: account removed from this device");
-        // A marker that stays removes the next sign-in at the start after it.
+        // A marker that stays removes the next sign-in at the start after it. It counts this
+        // start then, so [`MAX_ATTEMPTS`] ends that, and loses the email: kept, the next start
+        // would sign in with it.
         let retired = retire(marker);
         if let Err(error) = &retired {
             app_base::diagnostics::record(format!("sign-out: marker not removed: {error}"));
+            let kept = Pending {
+                attempts: attempt,
+                work_only: pending.work_only,
+                next_email: None,
+            };
+            if let Err(error) = write_marker(marker, &kept) {
+                app_base::diagnostics::record(format!("sign-out: marker not counted: {error}"));
+            }
         }
         if !pending.work_only {
             return retired.err().map(|_| "sign_out.incomplete");
         }
         // The email is saved only here and only once the marker is gone. Earlier it could meet
-        // the old account's session or cache, and a marker that stays would remove the sign-in
-        // it starts at the following start.
-        let email = match (&pending.next_email, &retired) {
-            (Some(email), Ok(())) => Some(email.as_str()),
-            // Kept with its email, the marker would sign in with it at the next start: the
-            // start asks for an email instead.
-            (Some(_), Err(_)) => {
-                if let Err(error) = write_marker(marker, &Pending::first(None).work_only()) {
-                    app_base::diagnostics::record(format!(
-                        "sign-out: marker keeps the email: {error}"
-                    ));
-                }
-                None
-            }
-            (None, _) => None,
-        };
+        // the old account's session or cache.
+        let email = pending.next_email.as_deref().filter(|_| retired.is_ok());
         work_removed(email);
         return retired.err().map(|_| "sign_out.incomplete");
     }
@@ -1101,6 +1104,19 @@ mod tests {
             finished("2", &["cache.sqlite3"]),
             (Some("sign_out.given_up"), None, Some(false), None)
         );
+    }
+
+    #[test]
+    fn a_marker_that_outlived_the_removal_stops_at_the_limit() {
+        // Only a finished removal whose marker could not be removed counts to the limit. The
+        // next start removes nothing more: that would be the sign-in made since.
+        for marker in ["work 3", "3"] {
+            assert_eq!(
+                finished(marker, &[]),
+                (Some("sign_out.given_up"), None, None, None),
+                "{marker}"
+            );
+        }
     }
 
     #[test]

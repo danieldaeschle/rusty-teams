@@ -232,9 +232,11 @@ fn adopt_work_unless_chosen_in(context_path: &Path, email: &str) -> bool {
 
 /// Turns OS single sign-on off, in one write, for the start that removed the work account and
 /// every later one until `Online`. The work profile went with the old account, so these starts
-/// must not drop the new sign-in's profile once more.
+/// must not drop the new sign-in's profile once more. This start holds it in memory first: an
+/// unwritten marker must not let the Windows account sign in now.
 #[cfg(any(windows, test))]
 fn first_sign_in_without_os_sso_in(root: &Path) -> std::io::Result<()> {
+    *os_sso_off_this_start() = Some(root.to_path_buf());
     std::fs::create_dir_all(root)?;
     std::fs::write(root.join(OS_SSO_REFUSED_FILE), OS_SSO_PROFILE_DROPPED)
 }
@@ -256,14 +258,27 @@ pub const OS_SSO_REFUSED_FILE: &str = "os-sso-refused";
 /// profile is not removed again on the next start.
 const OS_SSO_PROFILE_DROPPED: &str = "profile dropped";
 
+/// The data folder whose work account this start removed for another work email: its sign-in
+/// runs without OS single sign-on, with the profile already gone, whatever the marker says.
+fn os_sso_off_this_start() -> std::sync::MutexGuard<'static, Option<PathBuf>> {
+    static ROOT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+    ROOT.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn off_this_start(root: &Path) -> bool {
+    os_sso_off_this_start().as_deref() == Some(root)
+}
+
 fn os_sso_refused_in(root: &Path) -> bool {
-    root.join(OS_SSO_REFUSED_FILE).exists()
+    off_this_start(root) || root.join(OS_SSO_REFUSED_FILE).exists()
 }
 
 fn os_sso_profile_dropped_in(root: &Path) -> bool {
-    std::fs::read_to_string(root.join(OS_SSO_REFUSED_FILE))
-        .map(|text| text.trim() == OS_SSO_PROFILE_DROPPED)
-        .unwrap_or(false)
+    off_this_start(root)
+        || std::fs::read_to_string(root.join(OS_SSO_REFUSED_FILE))
+            .map(|text| text.trim() == OS_SSO_PROFILE_DROPPED)
+            .unwrap_or(false)
 }
 
 fn mark_os_sso_refused_in(root: &Path) -> bool {
@@ -276,6 +291,11 @@ fn mark_os_sso_profile_dropped_in(root: &Path) {
 }
 
 fn clear_os_sso_refused_in(root: &Path) {
+    let mut off = os_sso_off_this_start();
+    if off.as_deref() == Some(root) {
+        *off = None;
+    }
+    drop(off);
     let _ = std::fs::remove_file(root.join(OS_SSO_REFUSED_FILE));
 }
 
@@ -511,6 +531,21 @@ mod tests {
             os_sso_profile_dropped_in(&root),
             "the start keeps the profile the new sign-in fills"
         );
+        clear_os_sso_refused_in(&root);
+        assert!(!os_sso_refused_in(&root), "`Online` turns it on again");
+
+        // One test: the start holds a single data folder in memory. A file where the data
+        // folder should be leaves the marker unwritten, and this start still signs in without.
+        let root = temp.path().join("not-a-folder");
+        std::fs::write(&root, "").unwrap();
+        assert!(first_sign_in_without_os_sso_in(&root).is_err());
+        assert!(os_sso_refused_in(&root) && os_sso_profile_dropped_in(&root));
+        assert!(
+            !os_sso_refused_in(temp.path()),
+            "another account is not touched"
+        );
+        clear_os_sso_refused_in(&root);
+        assert!(!os_sso_refused_in(&root));
     }
 
     #[cfg(not(windows))]
