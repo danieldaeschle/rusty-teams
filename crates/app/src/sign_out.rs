@@ -71,6 +71,8 @@ const HANG_UP_POLL: Duration = Duration::from_millis(100);
 /// One budget for all files, so a locked folder cannot hold the start for long.
 const REMOVE_WAIT: Duration = Duration::from_secs(10);
 const REMOVE_POLL: Duration = Duration::from_millis(250);
+/// How long the marker of a finished sign-out may stay locked before the start gives up on it.
+const RETIRE_WAIT: Duration = Duration::from_secs(2);
 /// The OS keyring may wait on an unlock prompt; the start does not wait longer than this.
 const KEYRING_WAIT: Duration = Duration::from_secs(5);
 /// A start that cannot finish the sign-out tries again on the next start, at most this often,
@@ -202,7 +204,13 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
             }
             // The email travels in the marker and nowhere else: saved as the account context
             // now, it would meet the old session if this restart or the removal failed.
-            let unfinished = std::fs::read_to_string(&marker).ok();
+            // A marker that is there but cannot be read may ask for both contexts: it must not
+            // be narrowed, so this sign-out waits for it.
+            let unfinished = match std::fs::read_to_string(&marker) {
+                Ok(text) => Some(text),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
             let pending = Pending::after(unfinished.as_deref(), next_email);
             write_marker(&marker, &pending)?;
             let spawned = std::env::current_exe().and_then(|exe| {
@@ -215,9 +223,13 @@ fn restart(state: &Entity<AppState>, next_email: Option<&str>, cx: &mut App) {
                     .spawn()
             });
             // Without the new process nobody would finish the sign-out, and the next manual
-            // start would remove the account unasked: take the marker back.
+            // start would remove the account unasked: take the marker back, or put back the one
+            // of a sign-out that had not finished.
             if spawned.is_err() {
-                let _ = std::fs::remove_file(&marker);
+                let _ = match &unfinished {
+                    Some(text) => write_marker(&marker, &Pending::read(text)),
+                    None => std::fs::remove_file(&marker),
+                };
             }
             spawned.map(|_| ())
         });
@@ -273,33 +285,38 @@ fn finish_pending_with(
         }
     };
     let pending = Pending::read(&text);
-    let attempt = pending.attempts + 1;
+    let attempt = pending.attempts.saturating_add(1);
     app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
     let failed = remove(pending.work_only);
     if failed.is_empty() {
-        let retired = std::fs::remove_file(marker);
         app_base::diagnostics::record("sign-out: account removed from this device");
+        // A marker that stays removes the next sign-in at the start after it.
+        let retired = retire(marker);
+        if let Err(error) = &retired {
+            app_base::diagnostics::record(format!("sign-out: marker not removed: {error}"));
+        }
         if !pending.work_only {
-            return None;
+            return retired.err().map(|_| "sign_out.incomplete");
         }
         // The email is saved only here and only once the marker is gone. Earlier it could meet
         // the old account's session or cache, and a marker that stays would remove the sign-in
         // it starts at the following start.
-        let email = match (&pending.next_email, retired) {
+        let email = match (&pending.next_email, &retired) {
             (Some(email), Ok(())) => Some(email.as_str()),
-            (Some(_), Err(error)) => {
-                app_base::diagnostics::record(format!(
-                    "sign-out: marker not removed, the start asks for an email: {error}"
-                ));
-                // Kept with its email, the marker would save it over the context chosen at
-                // the prompt, a personal one included, at the next start.
-                let _ = write_marker(marker, &Pending::first(None).work_only());
+            // Kept with its email, the marker would sign in with it at the next start: the
+            // start asks for an email instead.
+            (Some(_), Err(_)) => {
+                if let Err(error) = write_marker(marker, &Pending::first(None).work_only()) {
+                    app_base::diagnostics::record(format!(
+                        "sign-out: marker keeps the email: {error}"
+                    ));
+                }
                 None
             }
             (None, _) => None,
         };
         work_removed(email);
-        return None;
+        return retired.err().map(|_| "sign_out.incomplete");
     }
     let failed = failed.join("; ");
     let retry = Pending {
@@ -318,6 +335,15 @@ fn finish_pending_with(
 
 fn attempts(marker_text: &str) -> u32 {
     marker_text.trim().parse().unwrap_or(0)
+}
+
+/// Removes the marker, retrying a moment as the account's own files are: a scanner may still
+/// hold it after the read.
+fn retire(marker: &Path) -> std::io::Result<()> {
+    match remove_all(&[marker.to_path_buf()], Instant::now() + RETIRE_WAIT).pop() {
+        Some((_, error)) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// Writes the marker whole or not at all: a marker cut short would ask the next start for
@@ -431,9 +457,19 @@ fn remove_account(account: &Account, data_dir: &Path, work_only: bool) -> Vec<St
                 .collect();
         }
     }
-    remove_calendar_credentials(&removed_paths(data_dir, work_only));
+    let listed = |data_dir: &Path| {
+        removed_paths(data_dir, work_only)
+            .map_err(|error| vec![format!("{}: cannot list: {error}", data_dir.display())])
+    };
+    match listed(data_dir) {
+        Ok(paths) => remove_calendar_credentials(&paths),
+        Err(failed) => return failed,
+    }
     // Listed after the caches were read: opening one may have left its journal files.
-    let mut targets = removed_paths(data_dir, work_only);
+    let mut targets = match listed(data_dir) {
+        Ok(paths) => paths,
+        Err(failed) => return failed,
+    };
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     targets.extend(browser_profiles(account, contexts));
     #[cfg(windows)]
@@ -456,24 +492,29 @@ fn webview_paths(data_dir: &Path, work_only: bool) -> Vec<PathBuf> {
 }
 
 /// The account's files and folders in the data folder. Logs, crash reports and caches that
-/// are not the account's (sounds, backgrounds) stay.
-fn account_paths(data_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(data_dir) else {
-        return Vec::new();
+/// are not the account's (sounds, backgrounds) stay. A folder that cannot be listed is an
+/// error, not an empty folder: a cache left unlisted would meet the next sign-in.
+fn account_paths(data_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let entries = match std::fs::read_dir(data_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_str().is_some_and(is_account_entry))
-        .map(|entry| entry.path())
-        .collect();
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(is_account_entry) {
+            paths.push(entry.path());
+        }
+    }
     paths.sort();
-    paths
+    Ok(paths)
 }
 
 /// What a sign-out removes from the data folder: the account's files and folders, or with
 /// `work_only` those of the work context.
-fn removed_paths(data_dir: &Path, work_only: bool) -> Vec<PathBuf> {
-    let mut paths = account_paths(data_dir);
+fn removed_paths(data_dir: &Path, work_only: bool) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = account_paths(data_dir)?;
     if work_only {
         paths.retain(|path| {
             path.file_name()
@@ -481,7 +522,7 @@ fn removed_paths(data_dir: &Path, work_only: bool) -> Vec<PathBuf> {
                 .is_some_and(is_work_entry)
         });
     }
-    paths
+    Ok(paths)
 }
 
 /// The personal cache, `account-context.json` and the unused `images-personal` are not the work
@@ -724,6 +765,7 @@ mod tests {
         }
         std::fs::create_dir(root.path().join("images")).unwrap();
         let names: Vec<String> = account_paths(root.path())
+            .unwrap()
             .iter()
             .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
@@ -835,6 +877,7 @@ mod tests {
         }
         let names = |work_only| -> Vec<String> {
             super::removed_paths(root.path(), work_only)
+                .unwrap()
                 .iter()
                 .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
                 .collect()
@@ -1058,6 +1101,21 @@ mod tests {
             finished("2", &["cache.sqlite3"]),
             (Some("sign_out.given_up"), None, Some(false), None)
         );
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_not_taken_for_an_empty_one() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            account_paths(&root.path().join("missing"))
+                .unwrap()
+                .is_empty()
+        );
+        // A file where the data folder should be cannot be listed.
+        let file = root.path().join("data");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(account_paths(&file).is_err());
+        assert!(super::removed_paths(&file, true).is_err());
     }
 
     #[test]

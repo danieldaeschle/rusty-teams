@@ -195,6 +195,10 @@ pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountC
 /// is typed, so the next work sign-in runs without it and Microsoft's page asks for the account
 /// (ADR 0034). That holds for a start that retried the removal too, which no longer knows the
 /// email. Reaching `Online` turns OS single sign-on on again.
+///
+/// "Switch account" removed the context before the question, so a context that is there now
+/// was chosen at a prompt since, perhaps a personal one after a start that could not read the
+/// marker. That choice stays, and the email of the older question is dropped.
 pub fn after_work_account_removed(account: &Account, email: Option<&str>) {
     #[cfg(windows)]
     if let Some(root) = account.data_local_dir()
@@ -204,9 +208,26 @@ pub fn after_work_account_removed(account: &Account, email: Option<&str>) {
             "switch account: OS single sign-on stays on, the Windows account may sign in: {error}"
         ));
     }
-    if let Some(email) = email {
-        adopt_work(account, email);
+    if let (Some(email), Some(path)) = (email, AccountContext::path(account))
+        && !adopt_work_unless_chosen_in(&path, email)
+    {
+        crate::diagnostics::record(
+            "switch account: a context was chosen since the question, the typed email is dropped",
+        );
     }
+}
+
+/// Saves `email` as the work context unless a context was saved since. False when it was.
+fn adopt_work_unless_chosen_in(context_path: &Path, email: &str) -> bool {
+    if context_path.is_file() {
+        return false;
+    }
+    let adopted = AccountContext {
+        context: TeamsContext::Work,
+        account_key: email.to_owned(),
+    };
+    let _ = adopted.save(context_path);
+    true
 }
 
 /// Turns OS single sign-on off, in one write, for the start that removed the work account and
@@ -451,6 +472,32 @@ mod tests {
         clear_os_sso_refused_in(root);
         assert!(!os_sso_refused_in(root));
         assert!(!os_sso_profile_dropped_in(root));
+    }
+
+    #[test]
+    fn the_email_of_the_question_does_not_replace_a_context_chosen_since() {
+        let temp = tempfile::tempdir().unwrap();
+        let context_path = temp.path().join("state").join(CONTEXT_FILE);
+
+        assert!(adopt_work_unless_chosen_in(
+            &context_path,
+            "bob@contoso.example"
+        ));
+        assert_eq!(
+            AccountContext::load(&context_path).typed_email(),
+            Some("bob@contoso.example")
+        );
+
+        let personal = AccountContext {
+            context: TeamsContext::Personal,
+            account_key: "carol@outlook.example".to_owned(),
+        };
+        personal.save(&context_path).unwrap();
+        assert!(!adopt_work_unless_chosen_in(
+            &context_path,
+            "bob@contoso.example"
+        ));
+        assert_eq!(AccountContext::load(&context_path), personal);
     }
 
     #[test]
