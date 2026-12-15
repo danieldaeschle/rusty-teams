@@ -286,10 +286,10 @@ fn finish_pending_with(
     };
     let pending = Pending::read(&text);
     if pending.attempts >= MAX_ATTEMPTS {
-        // Only a marker that outlived a finished removal counts this far: removing again would
-        // take the sign-in made since.
+        // Only a marker that outlived a finished or a given-up removal counts this far:
+        // removing again would take the sign-in made since.
         let _ = retire(marker);
-        app_base::diagnostics::record("sign-out: given up, the marker outlived the removal");
+        app_base::diagnostics::record("sign-out: given up, the marker outlived its removal");
         return Some("sign_out.given_up");
     }
     let attempt = pending.attempts.saturating_add(1);
@@ -328,6 +328,15 @@ fn finish_pending_with(
 /// Removes the marker. One that stays is written again with `attempts` starts counted and
 /// without the email, so [`MAX_ATTEMPTS`] still ends it.
 fn retire_or_count(marker: &Path, work_only: bool, attempts: u32) -> std::io::Result<()> {
+    retire_or_count_with(marker, work_only, attempts, retire)
+}
+
+fn retire_or_count_with(
+    marker: &Path,
+    work_only: bool,
+    attempts: u32,
+    retire: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let retired = retire(marker);
     if let Err(error) = &retired {
         app_base::diagnostics::record(format!("sign-out: marker not removed: {error}"));
@@ -1086,8 +1095,7 @@ mod tests {
             )
         );
         // The retry stays with the work account and asks for an email afterwards. It still
-        // reports the work account gone: on Windows the next sign-in runs without OS single
-        // sign-on, or the empty profile would sign the Windows account in again.
+        // reports the work account gone, without an email to save.
         assert_eq!(
             finished("work 1", &[]),
             (None, None, Some(true), Some(None))
@@ -1132,9 +1140,28 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_that_stays_is_counted_without_the_email() {
+        use super::{MAX_ATTEMPTS, retire_or_count_with};
+        use std::path::Path;
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join("sign-out-pending");
+        let stays = |_: &Path| Err(std::io::Error::other("locked"));
+        for (text, work_only, attempts, counted) in [
+            ("work-email bob@contoso.example", true, 1, "work 1"),
+            ("", false, 1, "1"),
+            ("work 2", true, MAX_ATTEMPTS, "work 3"),
+            ("2", false, MAX_ATTEMPTS, "3"),
+        ] {
+            std::fs::write(&marker, text).unwrap();
+            assert!(retire_or_count_with(&marker, work_only, attempts, stays).is_err());
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), counted, "{text}");
+        }
+    }
+
+    #[test]
     fn a_marker_that_outlived_the_removal_stops_at_the_limit() {
-        // Only a finished removal whose marker could not be removed counts to the limit. The
-        // next start removes nothing more: that would be the sign-in made since.
+        // Only a finished or given-up removal whose marker could not be removed counts to the
+        // limit. The next start removes nothing more: that would be the sign-in made since.
         for marker in ["work 3", "3"] {
             assert_eq!(
                 finished(marker, &[]),

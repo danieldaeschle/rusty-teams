@@ -231,7 +231,7 @@ pub fn first_sign_in_without_os_sso(account: &Account) -> std::io::Result<()> {
     first_sign_in_without_os_sso_in(&root)
 }
 
-/// [`first_sign_in_without_os_sso`] in one write. This start holds it in memory first: an
+/// `first_sign_in_without_os_sso` in one write. This start holds it in memory first: an
 /// unwritten marker must not let the Windows account sign in before the next start retries.
 #[cfg(any(windows, test))]
 fn first_sign_in_without_os_sso_in(root: &Path) -> std::io::Result<()> {
