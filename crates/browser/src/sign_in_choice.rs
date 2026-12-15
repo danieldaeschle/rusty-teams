@@ -640,6 +640,7 @@ mod tests {
         assert_eq!(found[0].engine, Engine::Firefox);
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolves_a_browser_executable_by_path_outside_the_usual_folders() {
         let chrome =
@@ -657,6 +658,7 @@ mod tests {
         assert_eq!(found.engine, Engine::Chromium);
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolves_a_macos_app_bundle_to_its_executable() {
         let bundle = Path::new("/Volumes/External/Applications/Zen Browser.app");
@@ -674,6 +676,7 @@ mod tests {
         assert_eq!(found.engine, Engine::Firefox);
     }
 
+    #[cfg(unix)]
     #[test]
     fn expands_a_home_relative_browser_path() {
         let executable = Path::new("/Users/joe/Applications/Zen.app/Contents/MacOS/zen");
@@ -711,6 +714,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn rejects_relative_non_executable_and_unsupported_browser_paths() {
         assert_eq!(
