@@ -256,7 +256,7 @@ pub fn finish_pending(account: &Account) -> Option<&'static str> {
         &marker,
         |work_only| remove_account(account, data_dir, work_only),
         |email| {
-            app_base::account_context::adopt_work(account, email);
+            app_base::account_context::adopt_work_for_another_account(account, email);
         },
     )
 }

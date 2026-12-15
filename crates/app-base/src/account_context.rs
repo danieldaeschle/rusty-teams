@@ -189,6 +189,31 @@ pub fn adopt_work(account: &Account, account_key: impl Into<String>) -> AccountC
     adopted
 }
 
+/// The work email typed at the cold-start prompt for another account than the one signed in,
+/// once that account was removed from this device (ADR 0031). On Windows the empty work profile
+/// would sign the Windows account in through OS single sign-on whatever was typed, so the first
+/// sign-in runs without it and Microsoft's page asks for the account (ADR 0034). Reaching
+/// `Online` turns it on again.
+pub fn adopt_work_for_another_account(
+    account: &Account,
+    email: impl Into<String>,
+) -> AccountContext {
+    #[cfg(windows)]
+    if let Some(root) = account.data_local_dir() {
+        first_sign_in_without_os_sso_in(&root);
+    }
+    adopt_work(account, email)
+}
+
+/// Turns OS single sign-on off for the next start. The work profile went with the old account,
+/// so that start must not drop the new sign-in's profile once more.
+#[cfg(any(windows, test))]
+fn first_sign_in_without_os_sso_in(root: &Path) {
+    if mark_os_sso_refused_in(root) {
+        mark_os_sso_profile_dropped_in(root);
+    }
+}
+
 /// Deletes the persisted context, so the next cold start asks for an email again
 /// ("switch account", ADR 0031).
 pub fn clear(account: &Account) {
@@ -415,6 +440,19 @@ mod tests {
         clear_os_sso_refused_in(root);
         assert!(!os_sso_refused_in(root));
         assert!(!os_sso_profile_dropped_in(root));
+    }
+
+    #[test]
+    fn the_first_sign_in_for_another_work_account_runs_without_os_sso() {
+        let temp = tempfile::tempdir().unwrap();
+        // The data folder may be gone with the old account.
+        let root = temp.path().join("data");
+        first_sign_in_without_os_sso_in(&root);
+        assert!(os_sso_refused_in(&root));
+        assert!(
+            os_sso_profile_dropped_in(&root),
+            "the start keeps the profile the new sign-in fills"
+        );
     }
 
     #[cfg(not(windows))]

@@ -174,7 +174,7 @@ pub struct AppState {
     /// `cx.quit()` runs, and two children would race for the same WebView2 profile.
     relaunching: bool,
     /// Set while the cold-start prompt has to ask: the typed work email names another account
-    /// than the one signed in on this device (Linux, macOS). The prompt takes it and asks.
+    /// than the one signed in on this device. The prompt takes it and asks.
     pub cold_start_account_change: Option<ColdStartAccountChange>,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
@@ -2242,7 +2242,6 @@ impl AppState {
         }
         // An answer still out from a prompt that is gone must not open for this email.
         self.cold_start_account_change = None;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let account = self.account.clone();
         cx.spawn(async move |this, cx| {
             // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
@@ -2255,9 +2254,7 @@ impl AppState {
                 Ok(Ok(realm)) => realm,
                 Ok(Err(_)) | Err(_) => session::RealmKind::Unknown,
             };
-            // Reads the work cache, so it stays off the UI thread like the lookup. Windows
-            // keeps the work profile, where OS single sign-on picks the account.
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            // Reads the work cache, so it stays off the UI thread like the lookup.
             let signed_in = {
                 let typed = email.clone();
                 app_base::runtime::spawn(async move {
@@ -2267,8 +2264,6 @@ impl AppState {
                 .ok()
                 .flatten()
             };
-            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-            let signed_in = None;
             this.update(cx, |state, cx| {
                 state.finish_cold_start_email(&email, realm, signed_in, cx)
             })
