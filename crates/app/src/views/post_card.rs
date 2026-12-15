@@ -24,6 +24,7 @@ use super::translation_line::translation_line;
 use super::widgets::{icon, symbol};
 use crate::agents::run_chip;
 use crate::data::Directory;
+use crate::i18n::tr;
 use crate::rows::{Delivery, MessageRow, PostRow};
 use crate::theme;
 
@@ -34,20 +35,14 @@ const AVATAR_GAP: f32 = 10.;
 const CARD_PADDING: f32 = 12.;
 const CARD_RADIUS: f32 = 10.;
 const CARD_GAP: f32 = 12.;
-const PINNED_LABEL: &str = "Pinned";
 const SLOTS_PER_POST: usize = 64;
 const TOOLBAR_RIGHT_INSET: f32 = 8.;
 const SUBJECT_SIZE: f32 = 14.;
 const FOOTER_AVATAR: f32 = 20.;
 const FOOTER_BUTTON_PADDING: f32 = 6.;
 const FOOTER_BUTTON_VERTICAL: f32 = 4.;
-const REPLY_IN_THREAD: &str = "Reply in thread";
 const NEW_STRIPE_WIDTH: f32 = 3.;
 const NEW_BADGE_HEIGHT: f32 = 20.;
-const NEW_LABEL: &str = "New";
-const POST_IN_CHANNEL: &str = "Post in channel";
-const POST_LABEL: &str = "Post";
-const ANNOUNCEMENT_LABEL: &str = "Announcement";
 pub const POST_IN_CHANNEL_ANNOUNCE_TAG: &str = "post-in-channel/announcement";
 pub const POST_CARD_TAG: &str = "post-card";
 pub const POST_AVATAR_TAG: &str = "post-card/avatar";
@@ -80,7 +75,7 @@ fn edited_marker() -> Div {
         .text_size(px(11.))
         .italic()
         .text_color(theme::text_muted())
-        .child("Edited")
+        .child(tr("message_row.edited"))
 }
 
 fn pinned_marker() -> Div {
@@ -90,7 +85,7 @@ fn pinned_marker() -> Div {
         .text_size(px(11.))
         .text_color(theme::text_muted())
         .child(icon(IconName::Pin, 11., theme::text_muted()))
-        .child(PINNED_LABEL)
+        .child(tr("sidebar.pinned"))
 }
 
 fn message_content(
@@ -471,13 +466,13 @@ fn reply_footer(
                     })
                     .on_click(move |_, window, cx| open(window, cx))
                     .children(own_avatar)
-                    .child(REPLY_IN_THREAD),
+                    .child(tr("composer.reply_in_thread")),
             ),
         ),
     )
 }
 
-fn card_action(label: &'static str, glyph: IconName, primary: bool) -> Div {
+fn card_action(label: String, glyph: IconName, primary: bool) -> Div {
     let color = if primary {
         theme::accent_text()
     } else {
@@ -530,15 +525,19 @@ pub fn post_in_channel_card(
                         .text_size(px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_strong())
-                        .child(POST_IN_CHANNEL),
+                        .child(tr("post_card.post_in_channel")),
                 ),
         )
         .child(
             h_flex()
                 .gap(px(4.))
-                .child(card_action(POST_LABEL, IconName::MessageSquare, true))
+                .child(card_action(
+                    tr("post_card.post"),
+                    IconName::MessageSquare,
+                    true,
+                ))
                 .child(
-                    card_action(ANNOUNCEMENT_LABEL, IconName::Megaphone, false)
+                    card_action(tr("post_card.announcement"), IconName::Megaphone, false)
                         .id(POST_IN_CHANNEL_ANNOUNCE_TAG)
                         .debug_selector(|| POST_IN_CHANNEL_ANNOUNCE_TAG.into())
                         .hover(|action| action.bg(theme::reply_surface()))
@@ -565,7 +564,7 @@ fn new_post_badge() -> Div {
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::accent_text())
-        .child(NEW_LABEL)
+        .child(tr("message_row.new"))
 }
 
 fn new_post_stripe() -> Div {

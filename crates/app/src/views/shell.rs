@@ -1,6 +1,7 @@
 pub(crate) mod chat_list_resize;
 mod team_keys;
 
+use crate::i18n::{tr, tr_with};
 use std::sync::Arc;
 
 use gpui_kit::component::{elevation, h_flex, v_flex};
@@ -43,7 +44,9 @@ use super::title_bar::{mode_label, render_title_bar, update_button};
 use super::window_zoom::{WindowZoom, change_zoom};
 use crate::activity::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
-use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for};
+use crate::app_state::{
+    AppEvent, AppState, QuickView, Selection, selection_for, selection_for_or_store,
+};
 use crate::call::{CallMedia, CallWindows, ZoomStep};
 use crate::chat_filter::ChatFilterPill;
 use crate::notice::NoticeAction;
@@ -120,7 +123,7 @@ fn copy_link(url: &str, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
     if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
         handle.0.clone().update(cx, |state, cx| {
-            state.raise_notice("Link copied".to_owned(), None, cx)
+            state.raise_notice(tr("shell.link_copied"), None, cx)
         });
     }
 }
@@ -128,10 +131,13 @@ fn copy_link(url: &str, cx: &mut App) {
 fn open_link(url: &str, cx: &mut App) {
     if let Some(handle) = cx.try_global::<crate::app_state::AppHandle>() {
         let text = opening_link_text(url);
+        let browser = crate::external_browser::load(&handle.0.read(cx).store);
         handle
             .0
             .clone()
             .update(cx, |state, cx| state.raise_notice(text, None, cx));
+        crate::external_browser::open_url_for_browser(cx, &browser, url);
+        return;
     }
     app_base::open_link::open_url(cx, url);
 }
@@ -144,9 +150,9 @@ fn opening_link_text(url: &str) -> String {
         .next()
         .unwrap_or_default();
     if host.is_empty() {
-        "Opening link...".to_owned()
+        tr("shell.opening_link")
     } else {
-        format!("Opening {host}...")
+        tr_with("shell.opening_host", &[("host", host)])
     }
 }
 
@@ -311,6 +317,16 @@ impl AppShell {
     pub(crate) fn set_update_status(&mut self, update: UpdateStatus, cx: &mut Context<Self>) {
         self.update = update;
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_dial_people(
+        &mut self,
+        people: Vec<super::new_chat::Pick>,
+        cx: &mut Context<Self>,
+    ) {
+        self.calls_page
+            .update(cx, |page, cx| page.set_dial_people(people, cx));
     }
 
     fn focus_opened_quick_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -965,15 +981,22 @@ impl AppShell {
         message_id: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(selection) = selection_for(&self.state.read(cx).sidebar, conversation_id) else {
+        let state = self.state.read(cx);
+        let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
+        drop(state);
+        let Some(selection) = selection else {
             return false;
         };
         let message_id = message_id.to_owned();
         self.state.update(cx, |state, cx| {
-            if message_id.is_empty() {
-                state.select(selection, cx)
+            if !message_id.is_empty() {
+                state.jump_to_message(selection, message_id, cx);
+            } else if state.selection.as_ref() == Some(&selection) {
+                // Conversation already open — still emit so the view scrolls/refreshes.
+                cx.emit(crate::app_state::AppEvent::Selection);
+                cx.notify();
             } else {
-                state.jump_to_message(selection, message_id, cx)
+                state.select(selection, cx);
             }
         });
         true
@@ -1278,6 +1301,7 @@ impl AppShell {
                 synced: state.last_sync.is_some(),
                 demo: state.mode.demo,
                 opening,
+                sign_in_host: state.sign_in_host.as_deref(),
             });
             // Poll only when the progress bar is not already driving repaints
             // (idle/stopped bar or reduced motion); otherwise the sweep animation

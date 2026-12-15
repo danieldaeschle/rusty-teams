@@ -14,6 +14,7 @@ use super::POPUP_WIDTH;
 use super::super::avatar::{person_avatar, square_avatar};
 use super::super::widgets::symbol;
 use crate::data::Directory;
+use crate::i18n::tr;
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::title_bar::TITLE_BAR_HEIGHT;
@@ -58,9 +59,9 @@ fn candidate_subtitle(candidate: &MentionCandidate) -> String {
             .filter(|title| !title.trim().is_empty())
             .or_else(|| person.mail.clone())
             .unwrap_or_default(),
-        MentionCandidate::Channel { .. } => "Channel".to_owned(),
-        MentionCandidate::Team { .. } => "Team".to_owned(),
-        MentionCandidate::Tag { .. } => "Tag".to_owned(),
+        MentionCandidate::Channel { .. } => tr("composer.mention.channel"),
+        MentionCandidate::Team { .. } => tr("composer.mention.team"),
+        MentionCandidate::Tag { .. } => tr("composer.mention.tag"),
         MentionCandidate::Everyone { .. } => String::new(),
     }
 }

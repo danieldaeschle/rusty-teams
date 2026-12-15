@@ -30,8 +30,12 @@ pub fn filter_close_box() -> String {
     app_base::ui_locale::tr("sidebar.filter.close_box")
 }
 
-pub const MORE_FILTERS: &str = "More filters";
-pub const FEWER_FILTERS: &str = "Fewer filters";
+pub fn more_filters() -> String {
+    app_base::ui_locale::tr("state.filters.more")
+}
+pub fn fewer_filters() -> String {
+    app_base::ui_locale::tr("state.filters.fewer")
+}
 const MEETING_KIND: &str = "meeting";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

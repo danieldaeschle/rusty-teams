@@ -71,12 +71,16 @@ impl ThemeChoice {
             .find(|choice| choice.key() == key)
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ThemeChoice::FollowOperatingSystem => "Follow operating system theme",
-            ThemeChoice::Light => "Light",
-            ThemeChoice::Dark => "Dark",
-            ThemeChoice::HighContrast => "High contrast",
+            ThemeChoice::FollowOperatingSystem => {
+                crate::ui_locale::tr("settings.appearance.theme_follow_os")
+            }
+            ThemeChoice::Light => crate::ui_locale::tr("settings.appearance.theme_light"),
+            ThemeChoice::Dark => crate::ui_locale::tr("settings.appearance.theme_dark"),
+            ThemeChoice::HighContrast => {
+                crate::ui_locale::tr("settings.appearance.theme_high_contrast")
+            }
         }
     }
 

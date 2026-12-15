@@ -10,7 +10,6 @@ use super::history::{CallRow, call_rows};
 pub const CALL_ROW_HEIGHT: f32 = 54.;
 pub const EMPTY_HEIGHT: f32 = 56.;
 const MAX_AGE_SECONDS: i64 = 60;
-const NO_CALLS_TEXT: &str = "No calls yet";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HistoryFilter {
@@ -31,19 +30,19 @@ impl HistoryFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            HistoryFilter::All => "All",
-            HistoryFilter::Missed => "Missed",
-            HistoryFilter::Incoming => "Incoming",
-            HistoryFilter::Outgoing => "Outgoing",
+            HistoryFilter::All => app_call_model::i18n::tr_static("calls.model.filter_all"),
+            HistoryFilter::Missed => app_call_model::i18n::tr_static("calls.model.filter_missed"),
+            HistoryFilter::Incoming => app_call_model::i18n::tr_static("calls.model.log_incoming"),
+            HistoryFilter::Outgoing => app_call_model::i18n::tr_static("calls.model.log_outgoing"),
         }
     }
 
     fn empty_text(self) -> &'static str {
         match self {
-            HistoryFilter::All => NO_CALLS_TEXT,
-            HistoryFilter::Missed => "No missed calls",
-            HistoryFilter::Incoming => "No incoming calls",
-            HistoryFilter::Outgoing => "No outgoing calls",
+            HistoryFilter::All => app_call_model::i18n::tr_static("calls.notice.no_calls"),
+            HistoryFilter::Missed => app_call_model::i18n::tr_static("calls.model.no_missed"),
+            HistoryFilter::Incoming => app_call_model::i18n::tr_static("calls.model.no_incoming"),
+            HistoryFilter::Outgoing => app_call_model::i18n::tr_static("calls.model.no_outgoing"),
         }
     }
 

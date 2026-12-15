@@ -235,6 +235,9 @@ impl Session {
                 break;
             }
             let batch: Vec<&Request> = pending.iter().map(|&index| &requests[index]).collect();
+            for request in &batch {
+                crate::request_count::note(&request.url);
+            }
             if let Some(trace) = trace {
                 trace.begin(attempt + 1);
             }

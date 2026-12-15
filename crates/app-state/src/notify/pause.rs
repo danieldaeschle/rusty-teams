@@ -6,7 +6,9 @@ use crate::app_state::AppState;
 use crate::own_status::until_label;
 
 const META_KEY: &str = "notify_paused_until";
-pub const PAUSE_LABEL: &str = "Pause notifications";
+pub fn pause_label() -> String {
+    app_base::ui_locale::tr("state.pause.menu_label")
+}
 
 pub fn load(store: &Store) -> Option<DateTime<Utc>> {
     store
@@ -23,8 +25,11 @@ pub fn is_paused(until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
 
 pub fn menu_label(until: Option<DateTime<Utc>>, now: DateTime<Local>) -> String {
     match until.filter(|until| now.with_timezone(&Utc) < *until) {
-        Some(until) => format!("Paused {}", until_label(until, &now)),
-        None => PAUSE_LABEL.to_owned(),
+        Some(until) => app_base::ui_locale::tr_with(
+            "state.pause.paused_until",
+            &[("until", &until_label(until, &now))],
+        ),
+        None => pause_label(),
     }
 }
 
@@ -60,6 +65,6 @@ mod tests {
         assert!(!is_paused(Some(until), until));
         assert!(!is_paused(None, before));
         let later = Local.from_utc_datetime(&until.naive_utc());
-        assert_eq!(menu_label(Some(until), later), PAUSE_LABEL);
+        assert_eq!(menu_label(Some(until), later), pause_label());
     }
 }

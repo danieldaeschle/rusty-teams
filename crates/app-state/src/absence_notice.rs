@@ -9,7 +9,7 @@ pub struct AbsenceNotice {
 
 impl AbsenceNotice {
     pub fn text(&self) -> String {
-        format!("{} is out of office and may not respond", self.name)
+        app_base::ui_locale::tr_with("state.absence.out_of_office", &[("name", &self.name)])
     }
 }
 

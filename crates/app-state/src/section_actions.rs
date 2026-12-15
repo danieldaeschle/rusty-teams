@@ -6,7 +6,9 @@ use teams_core::FolderChange;
 use crate::app_state::{AppEvent, AppState};
 use crate::data::{Directory, PENDING_FOLDER_PREFIX};
 
-pub const READ_ONLY_SECTIONS: &str = "Read-only mode: sections not changed";
+pub fn read_only_sections() -> String {
+    app_base::ui_locale::tr("state.read_only.sections")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedFolderChange {
@@ -58,7 +60,7 @@ impl AppState {
         let change = FolderChange::Create {
             name: name.to_owned(),
         };
-        self.change_sections(change, "New section", cx);
+        self.change_sections(change, "sidebar.new_section", cx);
     }
 
     pub fn rename_section(&mut self, folder_id: &str, name: &str, cx: &mut Context<Self>) {
@@ -66,14 +68,14 @@ impl AppState {
             folder_id: folder_id.to_owned(),
             name: name.to_owned(),
         };
-        self.change_sections(change, "Rename section", cx);
+        self.change_sections(change, "sidebar.rename_section", cx);
     }
 
     pub fn delete_section(&mut self, folder_id: &str, cx: &mut Context<Self>) {
         let change = FolderChange::Delete {
             folder_id: folder_id.to_owned(),
         };
-        self.change_sections(change, "Delete section", cx);
+        self.change_sections(change, "sidebar.delete_section", cx);
     }
 
     pub fn move_section(
@@ -86,7 +88,7 @@ impl AppState {
             folder_id: folder_id.to_owned(),
             target_folder_id: target_folder_id.to_owned(),
         };
-        self.change_sections(change, "Move section", cx);
+        self.change_sections(change, "state.label.move_section", cx);
     }
 
     fn change_sections(
@@ -96,7 +98,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.mode.read_only {
-            self.raise_notice(READ_ONLY_SECTIONS.to_owned(), None, cx);
+            self.raise_notice(read_only_sections(), None, cx);
             return;
         }
         if self.engine.is_none() {
@@ -126,7 +128,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            queued.label,
+            app_base::ui_locale::tr(queued.label),
             async move { engine.change_folders(queued.change).await },
             Self::finish_section_change,
             Self::finish_section_change,

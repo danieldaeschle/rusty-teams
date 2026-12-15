@@ -3,7 +3,7 @@ use store::MessageRecord;
 
 use super::ConversationView;
 use crate::notice::short_error;
-use crate::restorable_deletes::RESTORE_FAILED_NOTICE;
+use crate::restorable_deletes::restore_failed_notice;
 use crate::runtime;
 
 impl ConversationView {
@@ -24,7 +24,7 @@ impl ConversationView {
             let message = if mode.context == app_base::account_context::TeamsContext::Personal {
                 crate::i18n::tr("notice.personal_delete_unavailable")
             } else {
-                "Read-only mode: message not deleted".to_owned()
+                crate::i18n::tr("conversation.notice.read_only_not_deleted")
             };
             self.show_notice(&message, cx);
             return;
@@ -58,7 +58,13 @@ impl ConversationView {
                         .restorable_deletes
                         .forget(&failed_conversation, &failed_message)
                 });
-                this.show_notice(&format!("Delete failed: {error}"), cx);
+                this.show_notice(
+                    &crate::i18n::tr_with(
+                        "conversation.notice.delete_failed",
+                        &[("error", &error.to_string())],
+                    ),
+                    cx,
+                );
             })
             .ok();
         })
@@ -112,7 +118,7 @@ impl ConversationView {
             this.update(cx, |this, cx| {
                 this.remember_delete(&record, cx);
                 this.store_deleted(record, true, cx);
-                this.show_notice(RESTORE_FAILED_NOTICE, cx);
+                this.show_notice(&restore_failed_notice(), cx);
             })
             .ok();
         })

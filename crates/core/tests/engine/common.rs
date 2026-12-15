@@ -104,7 +104,13 @@ pub(crate) struct Fake {
     pub(crate) calls: Mutex<Vec<String>>,
     pub(crate) delta_items: Mutex<Vec<Message>>,
     pub(crate) thread_replies: Mutex<Vec<Message>>,
+    /// Reading the replies of this root fails with this status.
+    pub(crate) failing_replies: Mutex<Option<(String, u16)>>,
     pub(crate) delta_fails: Mutex<bool>,
+    /// While set, a delta read from a link links on to this page and never completes.
+    pub(crate) delta_next: Mutex<Option<String>>,
+    /// When a chat message or channel post was sent, instead of the fixed time.
+    pub(crate) sent_at: Mutex<Option<DateTime<Utc>>>,
     pub(crate) photos: Mutex<HashMap<String, Vec<u8>>>,
     pub(crate) photo_requests: Mutex<Vec<Vec<String>>>,
     pub(crate) presence_answers: Mutex<Vec<Presence>>,
@@ -510,7 +516,20 @@ impl Remote for Handle {
             return unsupported();
         }
         Ok(DeltaPage {
-            items: self.delta_items.lock().unwrap().clone(),
+            items: self
+                .delta_items
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|message| {
+                    // Match the Graph filter when a fixture supplies lastModifiedDateTime.
+                    match (message.last_modified_date_time, modified_after) {
+                        (Some(changed), Some(since)) => changed > since,
+                        _ => true,
+                    }
+                })
+                .cloned()
+                .collect(),
             next_link: None,
             delta_link: Some("delta:1".to_owned()),
         })
@@ -521,10 +540,11 @@ impl Remote for Handle {
         if *self.delta_fails.lock().unwrap() {
             return unsupported();
         }
+        let next_link = self.delta_next.lock().unwrap().clone();
         Ok(DeltaPage {
             items: std::mem::take(&mut *self.delta_items.lock().unwrap()),
-            next_link: None,
-            delta_link: Some("delta:2".to_owned()),
+            delta_link: next_link.is_none().then(|| "delta:2".to_owned()),
+            next_link,
         })
     }
 
@@ -535,9 +555,17 @@ impl Remote for Handle {
         root_ids: &[String],
     ) -> Result<Vec<Result<Vec<Message>>>> {
         let replies = self.thread_replies.lock().unwrap().clone();
+        let failing = self.failing_replies.lock().unwrap().clone();
         Ok(root_ids
             .iter()
             .map(|root_id| {
+                if let Some((_, status)) = failing.as_ref().filter(|(id, _)| id == root_id) {
+                    return Err(Error::Graph(graph::Error::Session(session::Error::api(
+                        *status,
+                        root_id,
+                        json!({}),
+                    ))));
+                }
                 Ok(replies
                     .iter()
                     .filter(|reply| reply.reply_to_id.as_deref() == Some(root_id.as_str()))
@@ -559,7 +587,11 @@ impl Remote for Handle {
         self.record(format!("post subject={subject:?}"));
         self.mentions_sent.lock().unwrap().push(mentions.to_vec());
         self.extras_sent.lock().unwrap().push(extras.clone());
-        Ok(message(9001, 501, html))
+        let mut sent = message(9001, 501, html);
+        if let Some(sent_at) = *self.sent_at.lock().unwrap() {
+            sent.created_date_time = Some(sent_at);
+        }
+        Ok(sent)
     }
 
     async fn reply_to_channel_message(
@@ -592,7 +624,11 @@ impl Remote for Handle {
             display_name.to_owned(),
             properties.clone(),
         ));
-        Ok("1727203440000".to_owned())
+        let sent_at = *self.sent_at.lock().unwrap();
+        Ok(sent_at.map_or_else(
+            || "1727203440000".to_owned(),
+            |sent_at| sent_at.timestamp_millis().to_string(),
+        ))
     }
 
     async fn upload_ams_image(

@@ -11,9 +11,9 @@ impl CaptionSize {
 
     pub fn label(self) -> &'static str {
         match self {
-            CaptionSize::Small => "Small",
-            CaptionSize::Medium => "Medium",
-            CaptionSize::Large => "Large",
+            CaptionSize::Small => crate::i18n::tr_static("calls.model.size_small"),
+            CaptionSize::Medium => crate::i18n::tr_static("calls.model.size_medium"),
+            CaptionSize::Large => crate::i18n::tr_static("calls.model.size_large"),
         }
     }
 
@@ -54,8 +54,8 @@ impl CaptionPosition {
 
     pub fn label(self) -> &'static str {
         match self {
-            CaptionPosition::Bottom => "Bottom",
-            CaptionPosition::Top => "Top",
+            CaptionPosition::Bottom => crate::i18n::tr_static("calls.model.position_bottom"),
+            CaptionPosition::Top => crate::i18n::tr_static("calls.model.position_top"),
         }
     }
 

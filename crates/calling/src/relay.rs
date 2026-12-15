@@ -26,19 +26,6 @@ const RELAY_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 const RELAY_PROBE_GRACE: Duration = Duration::from_millis(80);
 const RELAY_HOST_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 
-/// Returns `TEAMS_RELAY_HOST` when non-empty, otherwise [`DEFAULT_RELAY_HOST`].
-pub fn default_relay_host() -> String {
-    default_relay_host_from(std::env::var(RELAY_HOST_ENV).ok().as_deref())
-}
-
-fn default_relay_host_from(env_value: Option<&str>) -> String {
-    env_value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_RELAY_HOST)
-        .to_owned()
-}
-
 pub fn ic3_scope() -> Scope {
     Scope::new(IC3, "Teams.AccessAsUser.All")
 }
@@ -362,16 +349,6 @@ mod tests {
         let server = grant.ice_server(DEFAULT_RELAY_HOST);
         assert_eq!(server.urls.len(), 3);
         assert!(server.urls[2].starts_with("turns:"));
-    }
-
-    #[test]
-    fn default_relay_host_prefers_non_empty_env_override() {
-        assert_eq!(default_relay_host_from(None), DEFAULT_RELAY_HOST);
-        assert_eq!(default_relay_host_from(Some("   ")), DEFAULT_RELAY_HOST);
-        assert_eq!(
-            default_relay_host_from(Some("  worldaz.tr.teams.microsoft.com  ")),
-            "worldaz.tr.teams.microsoft.com"
-        );
     }
 
     #[test]

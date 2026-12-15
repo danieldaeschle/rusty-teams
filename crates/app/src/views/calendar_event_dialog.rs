@@ -52,7 +52,6 @@ const TRACKING_GROUPS: [ResponseType; 4] = [
     ResponseType::Declined,
     ResponseType::NotResponded,
 ];
-const COPY_JOIN_INFO: &str = "Copy join info";
 
 pub enum EventPeekEvent {
     Close,
@@ -704,7 +703,7 @@ impl EventPeek {
                         .dropdown_menu(move |menu, _, _| {
                             let info = info.clone();
                             menu.item(
-                                PopupMenuItem::new(COPY_JOIN_INFO)
+                                PopupMenuItem::new(tr("calendar.view.copy_join_info"))
                                     .icon(IconName::Copy)
                                     .on_click(move |_, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(

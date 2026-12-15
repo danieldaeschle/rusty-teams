@@ -1,3 +1,4 @@
+use crate::i18n::{tr, tr_with};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -21,7 +22,7 @@ use crate::agent_api::{
     pending::{PendingKind, PendingProposal, conversation_label as proposal_conversation_label},
 };
 use crate::app_state::{AppEvent, AppState, chat_title};
-use crate::chat_filter::{FEWER_FILTERS, MORE_FILTERS};
+use crate::chat_filter::{fewer_filters, more_filters};
 use crate::data::is_one_on_one;
 use crate::emoticons::emoji_presentation;
 use crate::format;
@@ -44,7 +45,6 @@ const EMPTY_HEIGHT: f32 = 84.;
 const FALLBACK_VIEWPORT: f32 = 900.;
 const VIEWPORT_MARGIN: f32 = 300.;
 const FILTER_KEY: &str = "activity_filter";
-const PROPOSALS_LABEL: &str = "Agent proposals";
 pub const ACTIVITY_PROPOSALS_TAG: &str = "shell/islands/sidebar/activity-proposals";
 
 pub enum ActivityPanelEvent {
@@ -175,7 +175,11 @@ impl ActivityPanel {
 
     fn more_filters_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.more_filters_open;
-        let label = if open { FEWER_FILTERS } else { MORE_FILTERS };
+        let label = if open {
+            fewer_filters()
+        } else {
+            more_filters()
+        };
         div()
             .id("activity-filter-more")
             .size(px(24.))
@@ -187,7 +191,7 @@ impl ActivityPanel {
             .cursor_pointer()
             .bg(theme::surface_raised())
             .hover(|pill| pill.bg(theme::border_strong()))
-            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
             .child(icon(
                 if open {
                     IconName::ChevronUp
@@ -234,7 +238,7 @@ impl ActivityPanel {
                             .text_size(px(16.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text())
-                            .child("Activity"),
+                            .child(tr("rail.activity")),
                     )
                     .child(
                         div()
@@ -248,7 +252,7 @@ impl ActivityPanel {
                             .text_size(px(12.))
                             .text_color(theme::accent_text())
                             .hover(|button| button.bg(theme::surface_raised()))
-                            .child("Mark all as read")
+                            .child(tr("sidebar.mark_all_read"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.activity
                                     .update(cx, |activity, cx| activity.mark_all_read(cx));
@@ -532,7 +536,7 @@ fn status_slot(element_id: String, unread: bool, group: SharedString, mark_read:
                 .bg(theme::surface_raised())
                 .cursor_pointer()
                 .child(icon(IconName::Check, 12., theme::text()))
-                .tooltip(|window, cx| Tooltip::new("Mark as read").build(window, cx))
+                .tooltip(|window, cx| Tooltip::new(tr("activity.mark_read")).build(window, cx))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     mark_read(cx);
@@ -602,32 +606,43 @@ fn headline(entry: &Entry, sidebar: &Sidebar, resolved_names: &HashMap<String, S
     };
     let channel = channel_of(sidebar, &entry.conversation_id);
     let verb = match (entry.kind, entry.subtype.as_str()) {
-        (Kind::Mention, "everyone") => format!("{names} mentioned Everyone"),
+        (Kind::Mention, "everyone") => tr_with("activity.mentioned_everyone", &[("names", &names)]),
         (Kind::Mention, "channel") => match channel {
-            Some((_, channel_name)) => format!("{names} mentioned {channel_name}"),
-            None => format!("{names} mentioned the channel"),
+            Some((_, channel_name)) => tr_with(
+                "activity.mentioned_name",
+                &[("names", &names), ("target", channel_name)],
+            ),
+            None => tr_with("activity.mentioned_channel", &[("names", &names)]),
         },
         (Kind::Mention, "team") => match channel {
-            Some((team_name, _)) => format!("{names} mentioned {team_name}"),
-            None => format!("{names} mentioned the team"),
+            Some((team_name, _)) => tr_with(
+                "activity.mentioned_name",
+                &[("names", &names), ("target", team_name)],
+            ),
+            None => tr_with("activity.mentioned_team", &[("names", &names)]),
         },
-        (Kind::Mention, _) => format!("{names} mentioned you"),
+        (Kind::Mention, _) => tr_with("activity.mentioned_you", &[("names", &names)]),
         (Kind::Reply, _) => reply_headline(entry, &names),
-        (Kind::Reaction, _) => format!("{names} reacted to your message"),
-        (Kind::MissedCall, _) => format!("Missed call from {actor}"),
-        (Kind::Call, "voicemail") => format!("Voicemail from {actor}"),
-        (Kind::Call, "missedMeetingNudge") => format!("{actor} asked you to join a meeting"),
+        (Kind::Reaction, _) => tr_with("activity.reacted", &[("names", &names)]),
+        (Kind::MissedCall, _) => tr_with("activity.missed_call_from", &[("actor", &actor)]),
+        (Kind::Call, "voicemail") => tr_with("activity.voicemail_from", &[("actor", &actor)]),
+        (Kind::Call, "missedMeetingNudge") => {
+            tr_with("activity.asked_join_meeting", &[("actor", &actor)])
+        }
         (Kind::Call, _) => actor,
-        (Kind::Posted, "channelReplyMessage") => format!("{names} replied"),
-        (Kind::Posted, _) => format!("{names} posted a new message"),
+        (Kind::Posted, "channelReplyMessage") => tr_with("activity.replied", &[("names", &names)]),
+        (Kind::Posted, _) => tr_with("activity.posted_new_message", &[("names", &names)]),
         (Kind::Team, "promotedToTeamAdmin") => {
-            return format!(
-                "{actor} made you an owner of {}",
-                team_label(entry, channel)
+            return tr_with(
+                "activity.made_owner",
+                &[("actor", &actor), ("team", &team_label(entry, channel))],
             );
         }
         (Kind::Team, _) => {
-            return format!("{actor} added you to {}", team_label(entry, channel));
+            return tr_with(
+                "activity.added_you",
+                &[("actor", &actor), ("team", &team_label(entry, channel))],
+            );
         }
         (Kind::App, _) => match &entry.title {
             Some(title) => return title.clone(),
@@ -644,20 +659,26 @@ where
 {
     let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
     let clock = crate::format::clock_format();
-    let dated = format!("%b %-d, {clock}");
-    let end_format = if end.date_naive() == start.date_naive() {
-        clock
-    } else {
-        dated.as_str()
+    let dated = |time: &DateTime<Zone>| {
+        format!(
+            "{}, {}",
+            crate::format::day_month_label(time.date_naive()),
+            time.format(clock)
+        )
     };
-    format!("{} - {}", start.format(&dated), end.format(end_format))
+    let end_text = if end.date_naive() == start.date_naive() {
+        end.format(clock).to_string()
+    } else {
+        dated(&end)
+    };
+    format!("{} - {end_text}", dated(&start))
 }
 
 fn reply_headline(entry: &Entry, names: &str) -> String {
     match entry.activity_type.as_str() {
-        "reply" => format!("{names} replied to your post"),
-        "replyInChat" => format!("{names} replied to message"),
-        _ => format!("{names} replied"),
+        "reply" => tr_with("activity.replied_to_post", &[("names", names)]),
+        "replyInChat" => tr_with("activity.replied_to_message", &[("names", names)]),
+        _ => tr_with("activity.replied", &[("names", names)]),
     }
 }
 
@@ -665,7 +686,7 @@ fn team_label(entry: &Entry, channel: Option<(&str, &str)>) -> String {
     channel
         .map(|(team_name, _)| team_name.to_owned())
         .or_else(|| entry.source_label.clone())
-        .unwrap_or_else(|| "a team".to_owned())
+        .unwrap_or_else(|| tr("activity.a_team"))
 }
 
 fn channel_of<'a>(sidebar: &'a Sidebar, conversation_id: &str) -> Option<(&'a str, &'a str)> {
@@ -679,10 +700,17 @@ fn channel_of<'a>(sidebar: &'a Sidebar, conversation_id: &str) -> Option<(&'a st
 
 fn detail(entry: &Entry) -> String {
     match entry.kind {
-        Kind::Reaction if !entry.glyphs.is_empty() => {
-            format!("{} to: {}", entry.glyphs.join(" "), entry.preview)
-        }
-        Kind::MissedCall if entry.count > 1 => format!("{} missed calls", entry.count),
+        Kind::Reaction if !entry.glyphs.is_empty() => tr_with(
+            "activity.reaction_to",
+            &[
+                ("glyphs", &entry.glyphs.join(" ")),
+                ("preview", &entry.preview),
+            ],
+        ),
+        Kind::MissedCall if entry.count > 1 => tr_with(
+            "activity.missed_calls",
+            &[("count", &entry.count.to_string())],
+        ),
         _ => entry.preview.clone(),
     }
 }
@@ -691,7 +719,10 @@ fn conversation_label(sidebar: &Sidebar, conversation_id: &str) -> Option<String
     if let Some(chat) = sidebar.chats.iter().find(|chat| chat.id == conversation_id) {
         return match (is_one_on_one(chat), chat.title.trim().is_empty()) {
             (true, _) => None,
-            (false, true) => Some(format!("Chat with {}", chat_title(chat))),
+            (false, true) => Some(tr_with(
+                "activity.chat_with",
+                &[("names", &chat_title(chat))],
+            )),
             (false, false) => Some(chat_title(chat)),
         };
     }
@@ -703,7 +734,7 @@ fn conversation_label(sidebar: &Sidebar, conversation_id: &str) -> Option<String
     })
 }
 
-fn group_header(label: &'static str) -> Div {
+fn group_header(label: impl Into<SharedString>) -> Div {
     div()
         .h(px(HEADER_HEIGHT - 4.))
         .mt(px(4.))
@@ -714,7 +745,7 @@ fn group_header(label: &'static str) -> Div {
         .text_size(px(11.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
-        .child(label)
+        .child(label.into())
 }
 
 struct RowText {
@@ -816,7 +847,7 @@ fn location_line(entry: &Entry, sidebar: &Sidebar) -> Option<String> {
 
 enum Slot<'a> {
     Proposals(Vec<PendingProposal>),
-    Header(&'static str),
+    Header(String),
     Row(&'a Entry, RowText),
     Empty,
 }
@@ -942,7 +973,7 @@ impl Render for ActivityPanel {
             rows.push(match slot {
                 Slot::Proposals(proposals) => v_flex()
                     .debug_selector(|| ACTIVITY_PROPOSALS_TAG.into())
-                    .child(group_header(PROPOSALS_LABEL))
+                    .child(group_header(tr("activity.agent_proposals")))
                     .children(proposals.iter().map(|pending| {
                         self.proposal_row(pending, &state.sidebar, today, offset, panel.clone())
                     }))

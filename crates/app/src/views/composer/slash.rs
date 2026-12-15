@@ -8,6 +8,7 @@ use gpui_kit::*;
 use teams_core::{ForcedAvailability, ForcedKind};
 
 use super::Composer;
+use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::actions::OpenSwitcher;
 use crate::views::chat_menu::confirm_leave;
@@ -19,8 +20,8 @@ const ROW_HEIGHT: f32 = 32.;
 const HEADER_HEIGHT: f32 = 28.;
 const VISIBLE_ROWS: usize = 8;
 const NAME_WIDTH: f32 = 128.;
-pub const HEADER: &str = "Commands";
-pub const NO_RESULTS: &str = "No results";
+pub const HEADER: &str = "composer.slash.header";
+pub const NO_RESULTS: &str = "composer.slash.no_results";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlashCommand {
@@ -80,42 +81,36 @@ impl SlashCommand {
         }
     }
 
-    pub fn description(self) -> &'static str {
-        match self {
-            SlashCommand::Presence(ForcedKind::Available) => "Set your status to available",
-            SlashCommand::Presence(ForcedKind::Away) => "Set your status to away",
-            SlashCommand::Presence(ForcedKind::BeRightBack) => "Set your status to be right back",
-            SlashCommand::Presence(ForcedKind::Busy) => "Set your status to busy",
-            SlashCommand::Presence(ForcedKind::DoNotDisturb) => "Set your status to do not disturb",
-            SlashCommand::Presence(ForcedKind::Offline) => "Set your status to offline",
-            SlashCommand::ResetPresence => "Reset your presence status",
-            SlashCommand::Goto => "Go right to a chat or channel",
-            SlashCommand::LeaveChat => "Leave the chat",
-            SlashCommand::Mute => "Mute the chat",
-            SlashCommand::Unmute => "Unmute the chat",
-            SlashCommand::ScheduleMessage => "Schedule a message",
-            SlashCommand::Settings => "Open Settings",
-            SlashCommand::Shortcuts => "Open keyboard shortcuts",
-        }
+    pub fn description(self) -> String {
+        tr(match self {
+            SlashCommand::Presence(ForcedKind::Available) => "composer.slash.desc_available",
+            SlashCommand::Presence(ForcedKind::Away) => "composer.slash.desc_away",
+            SlashCommand::Presence(ForcedKind::BeRightBack) => "composer.slash.desc_brb",
+            SlashCommand::Presence(ForcedKind::Busy) => "composer.slash.desc_busy",
+            SlashCommand::Presence(ForcedKind::DoNotDisturb) => "composer.slash.desc_dnd",
+            SlashCommand::Presence(ForcedKind::Offline) => "composer.slash.desc_offline",
+            SlashCommand::ResetPresence => "composer.slash.desc_reset",
+            SlashCommand::Goto => "composer.slash.desc_goto",
+            SlashCommand::LeaveChat => "composer.slash.desc_leavechat",
+            SlashCommand::Mute => "composer.slash.desc_mute",
+            SlashCommand::Unmute => "composer.slash.desc_unmute",
+            SlashCommand::ScheduleMessage => "composer.slash.desc_schedulemessage",
+            SlashCommand::Settings => "composer.slash.desc_settings",
+            SlashCommand::Shortcuts => "composer.slash.desc_shortcuts",
+        })
     }
 
-    pub fn confirmation(self) -> Option<&'static str> {
-        match self {
-            SlashCommand::Presence(ForcedKind::Available) => {
-                Some("Your status is set to available.")
-            }
-            SlashCommand::Presence(ForcedKind::Away) => Some("Your status is set to away."),
-            SlashCommand::Presence(ForcedKind::BeRightBack) => {
-                Some("Your status is set to be right back.")
-            }
-            SlashCommand::Presence(ForcedKind::Busy) => Some("Your status is set to busy."),
-            SlashCommand::Presence(ForcedKind::DoNotDisturb) => {
-                Some("Your status is set to do not disturb.")
-            }
-            SlashCommand::Presence(ForcedKind::Offline) => Some("Your status is set to offline."),
-            SlashCommand::ResetPresence => Some("Your presence status is reset."),
-            _ => None,
-        }
+    pub fn confirmation(self) -> Option<String> {
+        Some(tr(match self {
+            SlashCommand::Presence(ForcedKind::Available) => "composer.slash.done_available",
+            SlashCommand::Presence(ForcedKind::Away) => "composer.slash.done_away",
+            SlashCommand::Presence(ForcedKind::BeRightBack) => "composer.slash.done_brb",
+            SlashCommand::Presence(ForcedKind::Busy) => "composer.slash.done_busy",
+            SlashCommand::Presence(ForcedKind::DoNotDisturb) => "composer.slash.done_dnd",
+            SlashCommand::Presence(ForcedKind::Offline) => "composer.slash.done_offline",
+            SlashCommand::ResetPresence => "composer.slash.done_reset",
+            _ => return None,
+        }))
     }
 
     fn available_in(self, context: SlashContext) -> bool {
@@ -233,7 +228,7 @@ fn row(index: usize, command: SlashCommand, selected: bool) -> Stateful<Div> {
         )
 }
 
-fn label(text: &'static str) -> Div {
+fn label(text: String) -> Div {
     h_flex()
         .h(px(HEADER_HEIGHT))
         .px(px(8.))
@@ -266,7 +261,7 @@ pub fn render(
         .rounded(px(10.))
         .flyout_surface()
         .occlude()
-        .child(label(HEADER))
+        .child(label(tr(HEADER)))
         .when(popup.commands.is_empty(), |panel| {
             panel.child(
                 h_flex()
@@ -276,7 +271,7 @@ pub fn render(
                     .items_center()
                     .text_size(px(13.))
                     .text_color(theme::text_muted())
-                    .child(NO_RESULTS),
+                    .child(tr(NO_RESULTS)),
             )
         })
         .when(!popup.commands.is_empty(), |panel| {
@@ -402,7 +397,7 @@ impl Composer {
         self.app.update(cx, |state, cx| {
             state.set_own_availability(forced, cx);
             if let Some(text) = command.confirmation() {
-                state.raise_notice(text.to_owned(), None, cx);
+                state.raise_notice(text, None, cx);
             }
         });
     }

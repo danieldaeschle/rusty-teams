@@ -160,6 +160,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// yields a message): the same link refused again is an error, not another drop and walk from
     /// the newest page. A different link (from a later catch-up or walk) can be dropped again.
     older_links_dropped: Mutex<HashMap<String, String>>,
+    /// One chat list line fill at a time ([`Self::fill_unknown_lines`]).
+    pub(crate) line_fill_running: AtomicBool,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -205,6 +207,7 @@ impl<R: Remote> SyncEngine<R> {
             bot_partners: Mutex::default(),
             older_links_read: Mutex::default(),
             older_links_dropped: Mutex::default(),
+            line_fill_running: AtomicBool::new(false),
         }
     }
 
@@ -581,7 +584,7 @@ impl<R: Remote> SyncEngine<R> {
             .await;
         let covered = covered_fetched.filter(|_| has_next);
         collected.extend(self.meeting_activities(conversation_id, covered).await);
-        let delta = self.ingest(conversation_id, collected)?;
+        let delta = self.ingest_with(conversation_id, collected, false, true)?;
         self.store.set_sync_state(conversation_id, &state)?;
         Ok(delta)
     }
@@ -673,7 +676,7 @@ impl<R: Remote> SyncEngine<R> {
                 }),
         );
         // An older page must not replace a newer version stored from a newer page.
-        let delta = self.ingest_with(conversation_id, records.clone(), true)?;
+        let delta = self.ingest_with(conversation_id, records.clone(), true, false)?;
         // A sync that ran meanwhile may have written newer fields; it wins if it moved the boundary.
         let latest = self.store.sync_state(conversation_id)?.unwrap_or_default();
         if latest.oldest_loaded == state.oldest_loaded && latest.older_cursor == state.older_cursor
@@ -806,17 +809,20 @@ impl<R: Remote> SyncEngine<R> {
         conversation_id: &str,
         records: Vec<MessageRecord>,
     ) -> Result<Delta> {
-        self.ingest_with(conversation_id, records, false)
+        self.ingest_with(conversation_id, records, false, false)
     }
 
     /// `keep_newer`: the records come from an older page, which must not replace a stored row
     /// that is newer (see [`store::Store::upsert_older_messages`]); the rows kept are left out
     /// of the delta.
+    /// `fill_unknown`: the records are the chat's newest, so they may fill a line never known (see
+    /// [`store::Store::update_chat_preview`]); an older page or a window around a message must not.
     fn ingest_with(
         &self,
         conversation_id: &str,
         mut records: Vec<MessageRecord>,
         keep_newer: bool,
+        fill_unknown: bool,
     ) -> Result<Delta> {
         let ids: Vec<String> = records
             .iter()
@@ -836,7 +842,7 @@ impl<R: Remote> SyncEngine<R> {
         } else {
             self.store.upsert_messages(&records)?;
         }
-        self.update_chat_preview(&records)?;
+        self.update_chat_preview(&records, fill_unknown)?;
         let mut delta = Delta::default();
         for record in sorted(records) {
             match existing.get(&record.message_id) {
@@ -849,7 +855,11 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// A call keeps the older line but moves the chat time to the call, like Teams.
-    pub(crate) fn update_chat_preview(&self, records: &[MessageRecord]) -> Result<()> {
+    pub(crate) fn update_chat_preview(
+        &self,
+        records: &[MessageRecord],
+        fill_unknown: bool,
+    ) -> Result<()> {
         let (calls, lines): (Vec<&MessageRecord>, Vec<&MessageRecord>) = records
             .iter()
             .filter(|record| crate::preview::moves_the_chat(record))
@@ -861,6 +871,7 @@ impl<R: Remote> SyncEngine<R> {
                 &newest.conversation_id,
                 newest.created_at,
                 &preview.as_store(),
+                fill_unknown,
             )?;
         }
         if let Some(call) = calls.into_iter().max_by_key(|record| record.created_at) {
@@ -912,7 +923,7 @@ fn is_stale_link(error: &Error) -> bool {
         || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }
 
-fn error_status(error: &Error) -> Option<u16> {
+pub(crate) fn error_status(error: &Error) -> Option<u16> {
     match error {
         Error::Graph(graph::Error::Session(session::Error::Api { status, .. })) => Some(*status),
         _ => None,

@@ -21,11 +21,6 @@ pub fn current_preference(cx: &App) -> LocalePreference {
         .unwrap_or_default()
 }
 
-#[allow(dead_code)]
-pub fn effective(cx: &App) -> &'static str {
-    ui_locale::effective_locale(current_preference(cx))
-}
-
 pub fn set_preference(pref: LocalePreference, store: &Store, cx: &mut App) {
     ui_locale::save(store, pref);
     ui_locale::apply_locale(ui_locale::effective_locale(pref));

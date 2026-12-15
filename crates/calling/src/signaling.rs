@@ -96,6 +96,8 @@ pub struct Callee {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MeetingTarget {
     pub thread_id: String,
+    /// The chat message the meeting is anchored to; `None` falls back to `MEETING_MESSAGE_ID`.
+    pub message_id: Option<String>,
     pub tenant_id: String,
     pub organizer_id: String,
     pub meeting_data: Option<Value>,
@@ -1186,7 +1188,10 @@ fn group_chat(invitation: &Invitation<'_>) -> Value {
         InviteTarget::People { thread_id, .. } => json!({"threadId": thread_id, "messageId": null}),
         InviteTarget::Running(call) => json!({"threadId": call.thread_id, "messageId": null}),
         InviteTarget::Meeting(meeting) => {
-            json!({"threadId": meeting.thread_id, "messageId": MEETING_MESSAGE_ID})
+            json!({
+                "threadId": meeting.thread_id,
+                "messageId": meeting.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID),
+            })
         }
     }
 }
@@ -1264,7 +1269,10 @@ pub fn subscribe_body(
     json!({
         "conversationRequest": subscribe_request(callbacks),
         "participants": {"from": from.wire()},
-        "groupChat": {"threadId": meeting.thread_id, "messageId": MEETING_MESSAGE_ID},
+        "groupChat": {
+            "threadId": meeting.thread_id,
+            "messageId": meeting.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID),
+        },
         "meetingInfo": {"tenantId": meeting.tenant_id, "organizerId": meeting.organizer_id},
         "endpointState": endpoint_state(),
     })
@@ -1932,6 +1940,7 @@ mod tests {
     fn meeting_join_body_carries_thread_and_meeting_info() {
         let target = InviteTarget::Meeting(MeetingTarget {
             thread_id: "19:meeting_x@thread.v2".into(),
+            message_id: None,
             tenant_id: "tenant".into(),
             organizer_id: "organizer".into(),
             meeting_data: Some(json!({"meetingCode": "123"})),
@@ -1959,6 +1968,7 @@ mod tests {
     fn meeting_subscribe_is_roster_only() {
         let meeting = MeetingTarget {
             thread_id: "19:meeting_x@thread.v2".into(),
+            message_id: None,
             tenant_id: "tenant".into(),
             organizer_id: "organizer".into(),
             meeting_data: None,

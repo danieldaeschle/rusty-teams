@@ -6,23 +6,49 @@ use chatsvc::substrate_search::{MessageFilter, SearchMessage, split_highlights};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
 
-pub const FIND_IN_CHAT: &str = "Find in chat";
-pub const FIND_IN_CHANNEL: &str = "Find in channel";
-pub const EMPTY_HINT: &str = "Find messages and links shared in this chat.";
-pub const NO_RESULTS_CHAT: &str = "We couldn't find any results in this chat";
-pub const NO_RESULTS_CHANNEL: &str = "We couldn't find any results in this channel";
-pub const LOAD_ERROR: &str = "Something went wrong while loading the results.";
-pub const LOADING: &str = "Fetching Data...";
-pub const FROM_LABEL: &str = "From";
-pub const DATE_LABEL: &str = "Date";
-pub const HAS_ATTACHMENT_LABEL: &str = "Has attachment";
-pub const MENTIONS_LABEL: &str = "@Mentions";
-pub const THIS_MONTH: &str = "This month";
-pub const LAST_MONTH: &str = "Last month";
+pub fn find_in_chat() -> String {
+    app_base::ui_locale::tr("state.find.find_in_chat")
+}
+pub fn find_in_channel() -> String {
+    app_base::ui_locale::tr("state.find.find_in_channel")
+}
+pub fn empty_hint() -> String {
+    app_base::ui_locale::tr("state.find.empty_hint")
+}
+pub fn no_results_chat() -> String {
+    app_base::ui_locale::tr("state.find.no_results_chat")
+}
+pub fn no_results_channel() -> String {
+    app_base::ui_locale::tr("state.find.no_results_channel")
+}
+pub fn load_error() -> String {
+    app_base::ui_locale::tr("state.find.load_error")
+}
+pub fn loading() -> String {
+    app_base::ui_locale::tr("state.find.loading")
+}
+pub fn from_label() -> String {
+    app_base::ui_locale::tr("state.find.from")
+}
+pub fn date_label() -> String {
+    app_base::ui_locale::tr("state.find.date")
+}
+pub fn has_attachment_label() -> String {
+    app_base::ui_locale::tr("state.find.has_attachment")
+}
+pub fn mentions_label() -> String {
+    app_base::ui_locale::tr("state.find.mentions")
+}
+pub fn this_month() -> String {
+    app_base::ui_locale::tr("state.find.this_month")
+}
+pub fn last_month() -> String {
+    app_base::ui_locale::tr("state.find.last_month")
+}
 const ORG_PREFIX: &str = "8:orgid:";
 
 pub fn no_results_with_filters(search_term: &str) -> String {
-    format!("We couldn't find any results for '{search_term}' with the applied filters.")
+    app_base::ui_locale::tr_with("state.find.no_results_filters", &[("term", search_term)])
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,12 +79,12 @@ impl DateRange {
         DateRange::ThisMonth,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            DateRange::Today => "Today",
-            DateRange::Yesterday => "Yesterday",
-            DateRange::ThisWeek => "This week",
-            DateRange::ThisMonth => "This month",
+            DateRange::Today => app_base::ui_locale::tr("regional.today"),
+            DateRange::Yesterday => app_base::ui_locale::tr("regional.yesterday"),
+            DateRange::ThisWeek => app_base::ui_locale::tr("status.duration_this_week"),
+            DateRange::ThisMonth => this_month(),
         }
     }
 
@@ -248,8 +274,8 @@ pub fn merge(local: Vec<FindHit>, server: Vec<FindHit>) -> Vec<FindHit> {
 pub fn month_label(date: NaiveDate, today: NaiveDate) -> String {
     let months = |date: NaiveDate| date.year() * 12 + date.month0() as i32;
     match months(today) - months(date) {
-        0 => THIS_MONTH.to_owned(),
-        1 => LAST_MONTH.to_owned(),
+        0 => this_month(),
+        1 => last_month(),
         _ => crate::format::month_year_label(date),
     }
 }
@@ -345,7 +371,14 @@ mod tests {
             .iter()
             .map(|group| (group.label.as_str(), group.hits.len()))
             .collect();
-        assert_eq!(labels, [(THIS_MONTH, 2), (LAST_MONTH, 1), ("July 2026", 1)]);
+        assert_eq!(
+            labels,
+            [
+                (this_month().as_str(), 2),
+                (last_month().as_str(), 1),
+                ("July 2026", 1)
+            ]
+        );
         assert_eq!(
             month_label(NaiveDate::from_ymd_opt(2025, 10, 3).unwrap(), today()),
             "October 2025"

@@ -5,10 +5,13 @@ use super::call_stage::{StageMode, render_stage, share_stage_size_changed};
 use super::shortcuts::{ZoomShareIn, ZoomShareOut, ZoomShareReset};
 use crate::app_state::AppState;
 use crate::call::ZoomStep;
+use crate::i18n::tr;
 use crate::theme;
 use crate::window_corners::WindowCorners as _;
 
-pub const POP_OUT_TITLE: &str = "Shared content";
+pub fn pop_out_title() -> String {
+    tr("calls.stage.shared_content")
+}
 pub const POP_OUT_SIZE: (f32, f32) = (960., 600.);
 const KEY_CONTEXT: &str = "SharePopOut";
 

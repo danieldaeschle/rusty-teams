@@ -1,5 +1,5 @@
 //! Tray icon on Linux through the StatusNotifierItem D-Bus protocol (KDE Plasma
-//! natively; GNOME with the AppIndicator extension).
+//! natively; GNOME with the AppIndicator extension; other hosts such as Quickshell bars).
 
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -13,6 +13,7 @@ use ksni::{Category, Icon, MenuItem, ToolTip};
 use super::{TrayCommand, TrayPresence};
 use crate::linux_desktop::{DESKTOP_ID, Layout, TRAY_GLYPH_NAMES, refresh_desktop_caches};
 use crate::notify::tray_status;
+use crate::notify::wake::Waker;
 
 const TRAY_ICON_SIZES: [u32; 3] = [22, 32, 64];
 const DOT_COLOR: [u8; 4] = [0xef, 0x44, 0x44, 0xff];
@@ -41,14 +42,16 @@ impl Labels {
             open: tr("tray.open"),
             notifications: tr("tray.notifications"),
             quit: tr("tray.quit"),
-            duration: tray_status::duration_menu_label().to_owned(),
-            reset: tray_status::reset_label().to_owned(),
+            duration: tray_status::duration_menu_label(),
+            reset: tray_status::reset_label(),
         }
     }
 }
 
 struct Item {
     commands: Sender<TrayCommand>,
+    /// Wakes the loop that polls `commands`.
+    waker: Waker,
     labels: Labels,
     title: String,
     forced: Option<ForcedKind>,
@@ -63,6 +66,7 @@ struct Item {
 impl Item {
     fn send(&self, command: TrayCommand) {
         let _ = self.commands.send(command);
+        self.waker.wake();
     }
 }
 
@@ -77,7 +81,7 @@ fn status_submenu(item: &Item) -> MenuItem<Item> {
         let label = tray_status::choice_label(kind);
         entries.push(
             CheckmarkItem {
-                label: menu_label(label),
+                label: menu_label(&label),
                 checked: item.forced == Some(kind),
                 activate: Box::new(move |item: &mut Item| item.send(TrayCommand::SetStatus(kind))),
                 ..Default::default()
@@ -91,7 +95,7 @@ fn status_submenu(item: &Item) -> MenuItem<Item> {
     for duration in tray_status::STATUS_DURATIONS {
         duration_items.push(
             StandardItem {
-                label: menu_label(duration.label()),
+                label: menu_label(&duration.label()),
                 enabled: duration_enabled,
                 activate: Box::new(move |item: &mut Item| {
                     item.send(TrayCommand::SetStatusDuration(duration))
@@ -201,11 +205,13 @@ pub struct Tray {
 
 impl Tray {
     /// `None` when there is no session bus or no tray host (no StatusNotifierWatcher).
-    pub fn new(presence: TrayPresence, icon_png: &[u8]) -> Option<Self> {
+    /// Menu clicks wake `waker`'s loop, which then polls them.
+    pub fn new(presence: TrayPresence, icon_png: &[u8], waker: Waker) -> Option<Self> {
         let (plain, dotted) = tray_icons(icon_png)?;
         let (sender, receiver) = channel();
         let item = Item {
             commands: sender,
+            waker,
             labels: Labels::current(),
             title: presence.title,
             forced: presence.forced,
@@ -214,7 +220,9 @@ impl Tray {
             dotted,
             symbolic: is_default_icon(icon_png) && install_symbolic_icons(),
         };
-        let handle = match item.spawn() {
+        // Flatpak's bus proxy does not let the app own `org.kde.StatusNotifierItem-*`, so there the
+        // item registers with the host by its unique bus name instead.
+        let handle = match item.disable_dbus_name(in_flatpak()).spawn() {
             Ok(handle) => handle,
             Err(error) => {
                 log::warn!("no tray icon: {error}");
@@ -274,9 +282,13 @@ fn is_default_icon(icon_png: &[u8]) -> bool {
     icon_png == crate::appearance::AppIcon::default().png()
 }
 
+fn in_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some()
+}
+
 fn install_symbolic_icons() -> bool {
     // The tray host cannot read the sandbox's data folder: it would get a name it cannot load.
-    if std::env::var_os("FLATPAK_ID").is_some() {
+    if in_flatpak() {
         return false;
     }
     let Some(layout) = Layout::current() else {
@@ -380,6 +392,7 @@ mod tests {
     fn item(symbolic: bool, mention: bool) -> Item {
         Item {
             commands: channel().0,
+            waker: crate::notify::wake::channel().0,
             labels: Labels::current(),
             title: String::new(),
             forced: None,
@@ -440,6 +453,7 @@ mod tests {
         let (sender, _receiver) = channel();
         let item = Item {
             commands: sender,
+            waker: crate::notify::wake::channel().0,
             labels: Labels::current(),
             title: "Available".into(),
             forced: Some(ForcedKind::Busy),
@@ -463,9 +477,9 @@ mod tests {
             })
             .collect();
         for kind in tray_status::STATUS_CHOICES {
-            assert!(labels.contains(&tray_status::choice_label(kind)));
+            assert!(labels.contains(&tray_status::choice_label(kind).as_str()));
         }
-        assert!(labels.contains(&tray_status::reset_label()));
-        assert!(labels.contains(&tray_status::duration_menu_label()));
+        assert!(labels.contains(&tray_status::reset_label().as_str()));
+        assert!(labels.contains(&tray_status::duration_menu_label().as_str()));
     }
 }

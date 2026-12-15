@@ -37,6 +37,7 @@ use super::stack::{
 };
 use super::taskbar::taskbar_badge_count;
 use super::text::describe;
+use super::tick_report::TickReport;
 use super::toast::{PillView, ToastView};
 use super::urgent_repeat::UrgentRepeats;
 use crate::active_appearance::{self, ActiveAppearance};
@@ -44,18 +45,24 @@ use crate::active_locale::ActiveLocale;
 use crate::activity::ActivityCenter;
 use crate::agent_api::{self, pending::PendingProposal};
 use crate::agents::{AgentRun, AgentRunsEvent, RunState};
-use crate::app_state::{AppEvent, AppState, selection_for};
+use crate::app_state::{AppEvent, AppState, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
 use crate::data::{self, Directory, PresenceKind};
+use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
 use crate::own_status;
 use crate::runtime;
 use crate::settings_section::SettingsSection;
 use crate::single_instance;
+use app_base::notify::wake::{self, Waker};
 
 const TICK: Duration = Duration::from_millis(33);
+/// Longest sleep with nothing on screen; tray, second instance and new toasts wake it early.
+/// A sleep across a suspend can run on after resume, so this bounds how late a meeting
+/// reminder can come then.
+const IDLE_TICK: Duration = Duration::from_secs(15);
 const SLIDE_DURATION: Duration = Duration::from_millis(180);
 const SLIDE_DISTANCE: f32 = 48.;
 const DEMO_SPEC_DELAY: Duration = Duration::from_secs(3);
@@ -127,6 +134,8 @@ pub struct NotificationCenter {
     unread_mentions: HashSet<String>,
     tray: Option<Tray>,
     #[cfg(target_os = "linux")]
+    launcher_badge: Option<platform::LauncherBadge>,
+    #[cfg(target_os = "linux")]
     desktop: Option<DesktopNotifications>,
     #[cfg(target_os = "linux")]
     desktop_close: Vec<String>,
@@ -153,6 +162,9 @@ pub struct NotificationCenter {
     started_at: DateTime<Utc>,
     known_proposals: HashSet<String>,
     _proposal_observation: Option<Subscription>,
+    tick_report: TickReport,
+    /// Wakes this center's tick loop and no other: every app has its own.
+    waker: Waker,
 }
 
 impl NotificationCenter {
@@ -166,10 +178,12 @@ impl NotificationCenter {
         settings.account = app.read(cx).account_chat_settings().notifications;
         let app_icon = active_appearance::current(cx).app_icon;
         let initial_presence = tray_presence_from(&app.read(cx), false);
+        let (waker, mut wakes) = wake::channel();
+        single_instance::wake_on_command(waker.clone());
         let tray = if app.read(cx).mode.demo || !settings.show_in_tray {
             None
         } else {
-            Tray::new(initial_presence.clone(), app_icon.png())
+            Tray::new(initial_presence.clone(), app_icon.png(), waker.clone())
         };
         let last_tray_presence = tray.as_ref().map(|_| initial_presence);
         platform::set_window_icon(window, app_icon.png());
@@ -199,13 +213,14 @@ impl NotificationCenter {
             agent_api::handle(cx).map(|api| cx.observe(&api, |this, _, cx| this.on_proposals(cx)));
         let center = NotificationCenter {
             started_at: Utc::now(),
+            tick_report: TickReport::new(Instant::now()),
             known_proposals: HashSet::new(),
             _proposal_observation: proposal_observation,
             main_window: window.window_handle(),
             main_native: platform::native_handle(window),
             settings,
             startup: StartupSettings::load(&app.read(cx).store, !app.read(cx).mode.demo),
-            stack: ToastStack::default(),
+            stack: ToastStack::waking(waker.clone()),
             tracker: IncomingTracker::new(Utc::now()),
             throttle: SoundThrottle::default(),
             urgent_repeats: UrgentRepeats::default(),
@@ -224,10 +239,18 @@ impl NotificationCenter {
             unread_mentions: HashSet::new(),
             tray,
             #[cfg(target_os = "linux")]
+            launcher_badge: (!app.read(cx).mode.demo).then(|| {
+                platform::LauncherBadge::start(Self::badge_count(
+                    app.read(cx),
+                    activity.read(cx),
+                    cx,
+                ))
+            }),
+            #[cfg(target_os = "linux")]
             desktop: if app.read(cx).mode.demo {
                 None
             } else {
-                DesktopNotifications::start()
+                DesktopNotifications::start(waker.clone())
             },
             #[cfg(target_os = "linux")]
             desktop_close: Vec::new(),
@@ -253,12 +276,20 @@ impl NotificationCenter {
             _appearance_observation: appearance_observation,
             _locale_observation: locale_observation,
             _agent_subscription: agent_subscription,
+            waker,
         };
         cx.spawn(async move |this, cx| {
+            let mut delay = TICK;
             loop {
-                cx.background_executor().timer(TICK).await;
-                if this.update(cx, |center, cx| center.tick(cx)).is_err() {
-                    break;
+                let timer = cx.background_executor().timer(delay);
+                wakes.sleep_or_wake(timer).await;
+                let next = this.update(cx, |center, cx| {
+                    center.tick(cx);
+                    center.next_tick_delay(cx)
+                });
+                match next {
+                    Ok(next) => delay = next,
+                    Err(_) => break,
                 }
             }
         })
@@ -354,7 +385,7 @@ impl NotificationCenter {
         {
             self.app.update(cx, |state, cx| {
                 state.raise_notice(
-                    format!("Auto-start could not be changed: {error}"),
+                    tr_with("notify.auto_start_failed", &[("error", &error.to_string())]),
                     None,
                     cx,
                 )
@@ -487,9 +518,17 @@ impl NotificationCenter {
             AppEvent::ChatSettings => self.on_account_notifications(cx),
             AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
             AppEvent::FollowedStatus { user_id, text } => {
-                self.present_status_change(user_id, text, cx)
+                self.present_status_change(user_id, &text, cx)
             }
             _ => {}
+        }
+        // Rings, reminders, calls and calendar edits need the tick; presence, typing,
+        // draft and image events are frequent and never do.
+        if !matches!(
+            event,
+            AppEvent::Directory | AppEvent::Typing | AppEvent::LocalPreviews | AppEvent::Images(_)
+        ) {
+            self.waker.wake();
         }
     }
 
@@ -561,7 +600,7 @@ impl NotificationCenter {
             .chat_desktop_notifications(&incoming.conversation_id);
         let bubble_text = match &incoming.preview {
             Preview::Text(text) => text.replace('\n', " "),
-            Preview::Image => "Sent a picture".to_owned(),
+            Preview::Image => tr("notify.sent_picture"),
         };
         self.app.update(cx, |state, cx| {
             state.note_call_chat_message(
@@ -582,6 +621,7 @@ impl NotificationCenter {
         self.present(&incoming, decision, cx);
         if !environment.chat_in_foreground {
             self.urgent_repeats.track(&incoming, Utc::now());
+            self.waker.wake();
         }
         if should_flash(&self.settings, decision.toast, self.main_window_active(cx))
             && let Some(native) = self.main_native
@@ -682,16 +722,25 @@ impl NotificationCenter {
             return;
         }
         let failed = matches!(run.state, RunState::Failed { .. });
-        let verb = if failed { "failed" } else { "finished" };
+        let title_key = if failed {
+            "notify.agent_failed"
+        } else {
+            "notify.agent_finished"
+        };
         let body = if failed {
-            run.current_step.clone()
+            run.shown_step()
         } else {
             first_lines(&run.final_text, AGENT_BODY_LINES)
         };
         let toast = AgentToast {
             kind: AgentToastKind::Run {
                 run_id: run.id,
-                session_id: run.session_id.clone(),
+                // Empty when the agent cannot open a session, so the toast offers no "Open session".
+                session_id: if crate::agents::can_open_session(&run.session_id, cx) {
+                    run.session_id.clone()
+                } else {
+                    String::new()
+                },
                 failed,
             },
             header: format!(
@@ -700,12 +749,16 @@ impl NotificationCenter {
                 run.agent_name,
                 run.elapsed_text()
             ),
-            title: format!(
-                "{} {verb}: {} for {}",
-                run.agent_name, run.action_label, run.sender_name
+            title: tr_with(
+                title_key,
+                &[
+                    ("agent", run.agent_name.as_str()),
+                    ("action", run.action_label.as_str()),
+                    ("sender", run.sender_name.as_str()),
+                ],
             ),
             body: if body.is_empty() {
-                "Done".to_owned()
+                tr("notify.agent_done")
             } else {
                 body
             },
@@ -1282,17 +1335,7 @@ impl NotificationCenter {
             self.app
                 .update(cx, |state, cx| state.tick_meeting_reminders(show, cx));
         }
-        let needs_sync = !self.stack.is_empty()
-            || !self.windows.is_empty()
-            || self.pill.is_some()
-            || !self.call_windows.is_empty()
-            || self.app.read(cx).rings.is_ringing()
-            || !self.app.read(cx).meeting_toasts.is_empty();
-        #[cfg(target_os = "linux")]
-        let needs_sync = needs_sync
-            || !self.desktop_close.is_empty()
-            || !self.desktop_withdraw.is_empty()
-            || !self.desktop_published.is_empty();
+        let needs_sync = self.needs_sync(cx);
         #[cfg(target_os = "linux")]
         if self
             .desktop
@@ -1324,6 +1367,62 @@ impl NotificationCenter {
         }
     }
 
+    /// Anything on screen, opening, ringing or repeating needs the fast tick.
+    fn busy(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        self.needs_sync(cx)
+            || !self.opening.is_empty()
+            || self.pill_opening
+            || !self.call_opening.is_empty()
+            || !self.urgent_repeats.is_empty()
+            || !state.rings.is_empty()
+    }
+
+    /// Windows, sounds or desktop notifications to place or update this tick.
+    fn needs_sync(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        !self.stack.is_empty()
+            || !self.windows.is_empty()
+            || self.pill.is_some()
+            || !self.call_windows.is_empty()
+            || state.rings.is_ringing()
+            || !state.meeting_toasts.is_empty()
+            || self.desktop_pending()
+    }
+
+    /// `desktop_published` mirrors the toasts, rings and reminders above: the sync after
+    /// the last one goes closes their desktop notifications and empties it.
+    #[cfg(target_os = "linux")]
+    fn desktop_pending(&self) -> bool {
+        !self.desktop_close.is_empty()
+            || !self.desktop_withdraw.is_empty()
+            || !self.desktop_published.is_empty()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn desktop_pending(&self) -> bool {
+        false
+    }
+
+    /// Idle, the loop sleeps until the next meeting reminder check, at most [`IDLE_TICK`].
+    fn next_tick_delay(&mut self, cx: &mut Context<Self>) -> Duration {
+        let busy = self.busy(cx);
+        if let Some(line) = self.tick_report.note(busy, Instant::now()) {
+            app_base::diagnostics::record(line);
+        }
+        if busy {
+            return TICK;
+        }
+        let until_reminder = self
+            .app
+            .read(cx)
+            .meeting_toasts
+            .next_check()
+            .and_then(|next| (next - Utc::now()).to_std().ok())
+            .unwrap_or_default();
+        until_reminder.clamp(TICK, IDLE_TICK)
+    }
+
     fn repeat_urgent(&mut self, cx: &mut Context<Self>) {
         let sidebar = &self.app.read(cx).sidebar;
         self.urgent_repeats.stop_read(|conversation_id| {
@@ -1351,9 +1450,20 @@ impl NotificationCenter {
         }
     }
 
+    /// Only a withdrawal wakes the loop: a wake during a tick would start the next one at
+    /// once.
+    #[cfg(target_os = "linux")]
+    fn withdraw_desktop(&mut self, withdraw: Vec<String>) {
+        if !withdraw.is_empty() {
+            self.desktop_withdraw.extend(withdraw);
+            self.waker.wake();
+        }
+    }
+
     #[cfg(target_os = "linux")]
     fn queue_desktop_close(&mut self, key: DesktopKey) {
         self.desktop_close.push(key.replace_token());
+        self.waker.wake();
     }
 
     #[cfg(target_os = "linux")]
@@ -1383,9 +1493,14 @@ impl NotificationCenter {
     }
 
     #[cfg(target_os = "linux")]
-    fn to_bus(payload: DesktopPayload, image: Option<NotificationImage>) -> BusNotification {
+    fn to_bus(
+        payload: DesktopPayload,
+        image: Option<NotificationImage>,
+        message_count: Option<u32>,
+    ) -> BusNotification {
         BusNotification {
             logical_key: payload.key.replace_token(),
+            message_count,
             replace_key: payload.replace_key,
             summary: payload.summary,
             body: payload.body,
@@ -1501,7 +1616,7 @@ impl NotificationCenter {
                 .map(|toast| toast.conversation_id.as_str())
                 .collect();
             let withdraw = self.desktop_history.read_since(&unread, &showing);
-            self.desktop_withdraw.extend(withdraw);
+            self.withdraw_desktop(withdraw);
         }
         for toast in desktop_payload::one_per_replace_key(&message_toasts) {
             if !toast.conversation_id.is_empty() {
@@ -1526,7 +1641,7 @@ impl NotificationCenter {
                 self.avatar_notification_image(self.app.read(cx), toast.sender_id.as_deref());
             let payload = desktop_payload::message_payload(toast, preview_on, &message_labels);
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image));
+            visible.push(Self::to_bus(payload, image, Some(toast.count)));
         }
         for (payload, caller_id) in ring_payloads {
             if let Some(user_id) = caller_id.as_deref() {
@@ -1534,11 +1649,11 @@ impl NotificationCenter {
             }
             let image = self.avatar_notification_image(self.app.read(cx), caller_id.as_deref());
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, image));
+            visible.push(Self::to_bus(payload, image, None));
         }
         for payload in meeting_payloads {
             visible_logical.insert(payload.key.replace_token());
-            visible.push(Self::to_bus(payload, None));
+            visible.push(Self::to_bus(payload, None, None));
         }
         self.desktop_avatar_cache
             .retain(|user_id, _| used_avatars.contains(user_id));
@@ -1764,7 +1879,7 @@ impl NotificationCenter {
             self.last_tray_presence = None;
         } else if self.tray.is_none() && !self.demo_mode {
             let presence = tray_presence_from(self.app.read(cx), !self.unread_mentions.is_empty());
-            self.tray = Tray::new(presence, self.app_icon.png());
+            self.tray = Tray::new(presence, self.app_icon.png(), self.waker.clone());
             self.last_tray_presence = None;
         }
     }
@@ -1787,13 +1902,22 @@ impl NotificationCenter {
         self.last_tray_presence = Some(presence);
     }
 
+    fn badge_count(state: &AppState, activity: &ActivityCenter, cx: &App) -> usize {
+        taskbar_badge_count(
+            &state.sidebar,
+            activity.feed(),
+            state.directory.section_settings.adaptive_rail(),
+        ) + crate::agent_api::unseen_proposal_count(cx)
+    }
+
     fn refresh_badge(&mut self, cx: &mut Context<Self>) {
         let state = self.app.read(cx);
-        let count = taskbar_badge_count(
-            &state.sidebar,
-            self.activity.read(cx).feed(),
-            state.directory.section_settings.adaptive_rail(),
-        ) + crate::agent_api::unseen_proposal_count(cx);
+        let count = Self::badge_count(state, self.activity.read(cx), cx);
+        // The dock needs the full count even when the rendered badge stays at "9+".
+        #[cfg(target_os = "linux")]
+        if let Some(launcher) = &self.launcher_badge {
+            launcher.set_count(count);
+        }
         let still_unread = unread_conversation_ids(&state.sidebar);
         self.unread_mentions
             .retain(|conversation_id| still_unread.contains(conversation_id.as_str()));
@@ -1806,7 +1930,7 @@ impl NotificationCenter {
                 .map(|toast| toast.conversation_id.as_str())
                 .collect();
             let withdraw = self.desktop_history.read_since(&still_unread, &showing);
-            self.desktop_withdraw.extend(withdraw);
+            self.withdraw_desktop(withdraw);
         }
         let badge = badge_for(count);
         let mention_dot = !self.unread_mentions.is_empty();
@@ -1986,13 +2110,19 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         self.raise_main_window(cx);
-        let selection = selection_for(&self.app.read(cx).sidebar, conversation_id);
+        let state = self.app.read(cx);
+        let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
+        drop(state);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
-                if message_id.is_empty() {
-                    state.select(selection, cx)
+                if !message_id.is_empty() {
+                    state.jump_to_message(selection, message_id, cx);
+                } else if state.selection.as_ref() == Some(&selection) {
+                    // Conversation already open — still emit so the view scrolls/refreshes.
+                    cx.emit(crate::app_state::AppEvent::Selection);
+                    cx.notify();
                 } else {
-                    state.jump_to_message(selection, message_id, cx)
+                    state.select(selection, cx);
                 }
             });
         }

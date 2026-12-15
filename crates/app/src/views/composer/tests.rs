@@ -584,6 +584,33 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn emoji_suggestions_follow_a_language_change_without_retyping(cx: &mut TestAppContext) {
+        use app_base::ui_locale::LocalePreference;
+
+        let _guard = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let set_language = |language, cx: &mut gpui_kit::App| {
+            let store = composer.read(cx).app.read(cx).store.clone();
+            crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx);
+        };
+        typist.act(|_, cx| set_language("de", cx));
+        typist.type_text(":daumen");
+        assert!(
+            typist
+                .cx
+                .update(|cx| composer.read(cx).emoji_popup.is_some())
+        );
+        typist.act(|_, cx| set_language("en", cx));
+        assert!(
+            typist
+                .cx
+                .update(|cx| composer.read(cx).emoji_popup.is_none())
+        );
+        assert_eq!(typist.value(), ":daumen");
+    }
+
+    #[gpui_kit::test]
     fn an_inserted_emoji_lands_at_the_cursor(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("ab");
@@ -857,6 +884,40 @@ two https://c.d"
             })
             .collect();
         assert_eq!(links, ["https://a.b", "https://c.d"]);
+    }
+
+    #[gpui_kit::test]
+    fn page_keys_scroll_the_messages_only_from_an_empty_composer(cx: &mut TestAppContext) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use crate::views::shortcuts::{
+            ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom,
+            ScrollMessagesToTop,
+        };
+
+        let scrolled = Rc::new(RefCell::new(Vec::new()));
+        let mut typist = typist(cx);
+        typist.cx.update(|cx| {
+            let log = scrolled.clone();
+            cx.on_action(move |_: &ScrollMessagesPageUp, _| log.borrow_mut().push("pageup"));
+            let log = scrolled.clone();
+            cx.on_action(move |_: &ScrollMessagesPageDown, _| log.borrow_mut().push("pagedown"));
+            let log = scrolled.clone();
+            cx.on_action(move |_: &ScrollMessagesToTop, _| log.borrow_mut().push("home"));
+            let log = scrolled.clone();
+            cx.on_action(move |_: &ScrollMessagesToBottom, _| log.borrow_mut().push("end"));
+        });
+
+        typist.press("pageup pagedown home end");
+        assert_eq!(*scrolled.borrow(), ["pageup", "pagedown", "home", "end"]);
+
+        scrolled.borrow_mut().clear();
+        typist.type_text("draft");
+        typist.press("pageup pagedown home end home");
+        typist.type_text("X");
+        assert!(scrolled.borrow().is_empty());
+        assert_eq!(typist.draft().text(), "Xdraft");
     }
 
     #[gpui_kit::test]

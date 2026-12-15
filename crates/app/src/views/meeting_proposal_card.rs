@@ -7,7 +7,7 @@ use mcp::MeetingProposal;
 
 use super::proposal_card::{CardAction, age_label, card_button};
 use crate::agent_api::{self, meetings};
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 pub const MEETING_PROPOSAL_CARD: &str = "calendar/meeting-proposal";
@@ -64,9 +64,12 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
             div()
                 .text_size(px(12.))
                 .text_color(theme::accent_text())
-                .child(format!(
-                    "{agent} proposes a meeting - {}",
-                    age_label(proposal.created_at, now)
+                .child(tr_with(
+                    "meeting_proposal.proposes",
+                    &[
+                        ("agent", &agent),
+                        ("age", &age_label(proposal.created_at, now)),
+                    ],
                 )),
         )
         .child(
@@ -84,7 +87,10 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
             div()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child(format!("Invites {}", draft.attendees.join(", "))),
+                .child(tr_with(
+                    "meeting_proposal.invites",
+                    &[("names", &draft.attendees.join(", "))],
+                )),
         )
         .children(description_excerpt(&draft.description).map(|excerpt| {
             div()

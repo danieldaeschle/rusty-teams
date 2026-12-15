@@ -9,6 +9,7 @@ use gpui_kit::*;
 use super::image_viewer::{suggested_name, write_image};
 use super::widgets::menu_icon;
 use crate::downloads;
+use crate::i18n::tr;
 use crate::image_clipboard::ClipboardImage;
 
 pub type ImageShare = Rc<dyn Fn(&mut App)>;
@@ -55,18 +56,18 @@ pub(crate) fn fill_image_menu(popup: PopupMenu, actions: &ImageMenuActions) -> P
     let (copy, download) = (actions.copy.clone(), actions.download.clone());
     let popup = popup
         .item(
-            PopupMenuItem::new("Copy image")
+            PopupMenuItem::new(tr("image_menu.copy"))
                 .icon(menu_icon(IconName::Copy))
                 .on_click(move |_, _, cx| copy(cx)),
         )
         .item(
-            PopupMenuItem::new("Download")
+            PopupMenuItem::new(tr("image_menu.download"))
                 .icon(menu_icon(IconName::Download))
                 .on_click(move |_, _, cx| download(cx)),
         );
     match actions.share.clone() {
         Some(share) => popup.item(
-            PopupMenuItem::new("Share")
+            PopupMenuItem::new(tr("image_menu.share"))
                 .icon(menu_icon(IconName::Share))
                 .on_click(move |_, _, cx| share(cx)),
         ),

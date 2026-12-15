@@ -249,7 +249,7 @@ async fn resend_record(engine: &Arc<Engine>, record: OutboxRecord) {
     let store = engine.store();
     let outcome = match outgoing_of(&record) {
         Some(outgoing) => resend(engine, &record, &outgoing).await,
-        None => Err("The saved message could not be read".to_owned()),
+        None => Err(app_base::ui_locale::tr("state.outbox.unreadable")),
     };
     match outcome {
         Ok(()) => store.delete_outbox(&record.id).ok(),
@@ -471,7 +471,7 @@ async fn personal_resend_record(
 ) {
     let outcome = match outgoing_of(&record) {
         Some(outgoing) => personal_resend(messages, store, &record, &outgoing, display_name).await,
-        None => Err("The saved message could not be read".to_owned()),
+        None => Err(app_base::ui_locale::tr("state.outbox.unreadable")),
     };
     match outcome {
         Ok(()) => store.delete_outbox(&record.id).ok(),

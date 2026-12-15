@@ -2,8 +2,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::notify::wake::Waker;
+
 static ACTIVATION: AtomicBool = AtomicBool::new(false);
 static COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The socket and its command queue belong to the process, so the waker of the center
+/// that reads the queue is kept beside them.
+static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
 
 const RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const RETRY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -28,9 +33,23 @@ pub fn take_commands() -> Vec<String> {
     std::mem::take(&mut *COMMANDS.lock().unwrap())
 }
 
+/// A command from a second instance wakes the loop of `waker`, the one that reads
+/// `take_activation` and `take_commands`. A command that came before stays queued for
+/// that loop's first tick.
+pub fn wake_on_command(waker: Waker) {
+    *WAKER.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(waker);
+}
+
 fn received(message: &[u8]) {
     queue_command(String::from_utf8_lossy(message).trim());
     ACTIVATION.store(true, Ordering::Release);
+    if let Some(waker) = WAKER
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .as_ref()
+    {
+        waker.wake();
+    }
 }
 
 /// `command` travels to the running instance, which queues it for `take_commands`.

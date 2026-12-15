@@ -94,7 +94,7 @@ impl ConversationView {
             author: record
                 .sender_name
                 .clone()
-                .unwrap_or_else(|| "Unknown".to_owned()),
+                .unwrap_or_else(|| crate::i18n::tr("common.unknown")),
             excerpt: reply_excerpt(&record),
         };
         Some((record, preview))
@@ -285,7 +285,7 @@ impl ConversationView {
         };
         if mode.read_only || mode.demo {
             self.restore_unsent(
-                "Read-only mode: nothing was sent",
+                &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
                 &outgoing,
                 reply_root.as_deref(),
                 window,
@@ -296,7 +296,7 @@ impl ConversationView {
         if engine.is_none() && !personal_ready {
             self.discard_outbox_row(&id, cx);
             self.restore_unsent(
-                "Not connected yet: nothing was sent",
+                &crate::i18n::tr("conversation.notice.not_connected_nothing_sent"),
                 &outgoing,
                 reply_root.as_deref(),
                 window,
@@ -328,8 +328,13 @@ impl ConversationView {
         self.rebuild(false, cx);
         if self.in_feed() {
             if thread_root_id.is_none() {
-                self.scroller
-                    .update(cx, |scroller, cx| scroller.scroll_to_item(0, cx));
+                if self.feed_newest_first(cx) {
+                    self.scroller
+                        .update(cx, |scroller, cx| scroller.scroll_to_item(0, cx));
+                } else {
+                    self.scroller
+                        .update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+                }
             }
         } else {
             self.scroller
@@ -471,7 +476,13 @@ impl ConversationView {
             (draft.chips().to_vec(), topic)
         };
         if recipients.is_empty() {
-            self.restore_unsent("Add at least one person first", &outgoing, None, window, cx);
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.add_person"),
+                &outgoing,
+                None,
+                window,
+                cx,
+            );
             self.draft
                 .update(cx, |draft, cx| draft.focus_query(window, cx));
             return;
@@ -481,14 +492,20 @@ impl ConversationView {
             .iter()
             .any(|row| matches!(row.delivery, Delivery::Sending))
         {
-            self.restore_unsent("Still creating the chat", &outgoing, None, window, cx);
+            self.restore_unsent(
+                &crate::i18n::tr("conversation.notice.still_creating"),
+                &outgoing,
+                None,
+                window,
+                cx,
+            );
             return;
         }
         let state = self.app.read(cx);
         let (mode, engine) = (state.mode, state.engine.clone());
         if mode.read_only {
             self.restore_unsent(
-                "Read-only mode: nothing was sent",
+                &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
                 &outgoing,
                 None,
                 window,
@@ -498,7 +515,7 @@ impl ConversationView {
         }
         if mode.demo && outgoing.has_attachments() {
             self.restore_unsent(
-                "Read-only mode: nothing was sent",
+                &crate::i18n::tr("conversation.notice.read_only_nothing_sent"),
                 &outgoing,
                 None,
                 window,
@@ -512,7 +529,7 @@ impl ConversationView {
         }
         let Some(engine) = engine else {
             self.restore_unsent(
-                "Not connected yet: nothing was sent",
+                &crate::i18n::tr("conversation.notice.not_connected_nothing_sent"),
                 &outgoing,
                 None,
                 window,
@@ -597,14 +614,11 @@ impl ConversationView {
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error.unwrap_or_default());
                 }
-                self.draft_error = Some(
-                    if created.is_some() {
-                        "Couldn't send the message."
-                    } else {
-                        "Couldn't create the chat."
-                    }
-                    .to_owned(),
-                );
+                self.draft_error = Some(if created.is_some() {
+                    crate::i18n::tr("conversation.notice.send_failed")
+                } else {
+                    crate::i18n::tr("conversation.notice.create_failed")
+                });
                 self.rebuild(false, cx);
             }
         }
@@ -739,7 +753,7 @@ impl ConversationView {
         }
         let engine = engine.filter(|_| !mode.read_only);
         if engine.is_none() && personal_session.is_none() {
-            self.notice = Some("Read-only mode: edit not saved".to_owned());
+            self.notice = Some(crate::i18n::tr("conversation.notice.read_only_edit"));
             self.show_main_composer(cx);
             self.composer
                 .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
@@ -800,18 +814,18 @@ impl ConversationView {
                 this.rebuild(false, cx);
                 let same_chat = this.conversation_id().as_deref() == Some(&*edited_conversation);
                 if failed && !same_chat {
-                    this.notice = Some("Edit failed".to_owned());
+                    this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
                     cx.notify();
                 } else if failed {
                     this.show_main_composer(cx);
                     if !this.composer.read(cx).is_editing() {
                         this.notice =
-                            Some("Edit failed: your text is back in the composer".to_owned());
+                            Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
                         this.composer.update(cx, |composer, cx| {
                             composer.begin_edit(outgoing.clone(), window, cx)
                         });
                     } else {
-                        this.notice = Some("Edit failed".to_owned());
+                        this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
                     }
                     cx.notify();
                 }
@@ -868,7 +882,10 @@ impl ConversationView {
                 store.mark_outbox_failed(key, &error).ok();
                 if let Some(row) = self.pending.iter_mut().find(|row| row.key == key) {
                     row.delivery = Delivery::Failed(error.clone());
-                    self.notice = Some(format!("Not sent: {error}"));
+                    self.notice = Some(crate::i18n::tr_with(
+                        "conversation.notice.not_sent",
+                        &[("error", &error)],
+                    ));
                 }
             }
         }

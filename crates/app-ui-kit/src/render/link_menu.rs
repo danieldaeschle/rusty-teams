@@ -6,6 +6,8 @@ use gpui_kit::base::POPUP_PRIORITY;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
+use app_base::ui_locale::tr;
+
 use super::hooks::{copy_link, is_openable_link, open_link};
 use crate::widgets::menu_icon;
 
@@ -15,12 +17,12 @@ fn fill_link_menu(popup: PopupMenu, url: String) -> PopupMenu {
     let open_url = url.clone();
     popup
         .item(
-            PopupMenuItem::new("Open link")
+            PopupMenuItem::new(tr("common.open_link"))
                 .icon(menu_icon(IconName::ExternalLink))
                 .on_click(move |_, _, cx| open_link(&open_url, cx)),
         )
         .item(
-            PopupMenuItem::new("Copy link")
+            PopupMenuItem::new(tr("common.copy_link"))
                 .icon(menu_icon(IconName::Link))
                 .on_click(move |_, _, cx| copy_link(&url, cx)),
         )
@@ -206,6 +208,7 @@ impl LinkContextMenu {
 
 #[cfg(test)]
 mod tests {
+    use app_base::ui_locale::tr;
     use std::cell::Cell;
     use std::rc::Rc;
 
@@ -354,7 +357,10 @@ mod tests {
     fn link_menu_opens_and_acts(cx: &mut TestAppContext, content: fn() -> AnyElement) {
         let (mut visual, row_right_clicks) = open(cx, content);
         right_click(&mut visual, FIRST_WORD);
-        assert_eq!(menu_labels(&mut visual), ["Open link", "Copy link"]);
+        assert_eq!(
+            menu_labels(&mut visual),
+            [tr("common.open_link"), tr("common.copy_link")]
+        );
         assert_eq!(row_right_clicks.get(), 0);
         click_item(&mut visual, 1);
         assert!(menu_labels(&mut visual).is_empty());
@@ -458,7 +464,10 @@ mod tests {
             )
         });
         right_click(&mut visual, FIRST_WORD);
-        assert_eq!(menu_labels(&mut visual), ["Open link", "Copy link"]);
+        assert_eq!(
+            menu_labels(&mut visual),
+            [tr("common.open_link"), tr("common.copy_link")]
+        );
         let outside_on_link = Point {
             x: px(280.),
             y: px(8.),

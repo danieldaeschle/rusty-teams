@@ -57,7 +57,16 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         extras: &MessageExtras,
     ) -> Result<MessageRecord> {
-        let conversation = self.resolve(conversation_id).await?;
+        let conversation = match self.resolve(conversation_id).await? {
+            // A flat send in a channel meeting's chat is sent to chatsvc under the meeting's
+            // thread id, as Teams sends it. It is not a new channel post.
+            Conversation::Channel { .. }
+                if thread_root_id.is_none() && is_meeting_thread(conversation_id) =>
+            {
+                Conversation::Chat
+            }
+            resolved => resolved,
+        };
         let (html, mentions) = outgoing(&conversation, html, mentions)?;
         let sent = match (conversation, thread_root_id) {
             (Conversation::Chat, None) => {
@@ -971,15 +980,9 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.seed_sent_images(&record, html, extras);
         self.store.upsert_messages(std::slice::from_ref(&record))?;
-        self.update_chat_preview(std::slice::from_ref(&record))?;
-        let mut state = self.store.sync_state(conversation_id)?.unwrap_or_default();
-        if state
-            .newest_seen
-            .is_some_and(|newest| newest < record.created_at)
-        {
-            state.newest_seen = Some(record.created_at);
-            self.store.set_sync_state(conversation_id, &state)?;
-        }
+        self.update_chat_preview(std::slice::from_ref(&record), false)?;
+        // `newest_seen` stays: messages by others may be missing before this one, and the next sync
+        // reads only back to it.
         self.announce(conversation_id, true);
         Ok(record)
     }
@@ -1026,6 +1029,11 @@ pub(crate) fn outgoing(
         ensure_allowed_in_chat(mentions)?;
     }
     Ok(apply_mentions(html, mentions))
+}
+
+/// A channel meeting's chat: its conversation id is the meeting's thread (`19:meeting_…`).
+fn is_meeting_thread(conversation_id: &str) -> bool {
+    conversation_id.starts_with("19:meeting_")
 }
 
 fn missing_attachment_id() -> Error {
