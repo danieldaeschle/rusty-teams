@@ -1110,7 +1110,8 @@ pub fn seed_directory(state: &mut AppState) {
             name: String::new(),
             kind: FolderKind::Favorites,
             expanded: None,
-            conversation_ids: ids(&["demo-chat-mara", RELEASE_CHAT]),
+            // Teams keeps a favorite channel in Favorites next to the chats.
+            conversation_ids: ids(&["demo-chat-mara", DEMO_EXTRA_TABS_CHANNEL, RELEASE_CHAT]),
         },
         FolderInfo {
             id: CUSTOMERS_FOLDER.to_owned(),

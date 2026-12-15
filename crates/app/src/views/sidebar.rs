@@ -1322,6 +1322,7 @@ impl SidebarView {
             let offset = app_base::format::Zone::Local;
             let input = SectionInput {
                 chats: &state.sidebar.chats,
+                teams: &state.sidebar.teams,
                 directory: &state.directory,
                 collapsed: &state.collapsed,
                 expanded_lists: &state.expanded_lists,
@@ -1404,7 +1405,38 @@ impl SidebarView {
                     collect_faces(&item.avatar, &mut faces);
                     presence_users.extend(item.presence_user.clone());
                 }
-                if on_screen {
+                let favorite_channel = item.team_id.as_deref().and_then(|team_id| {
+                    let entry = directory_state
+                        .read(cx)
+                        .sidebar
+                        .teams
+                        .iter()
+                        .find(|entry| entry.team.id == team_id)?
+                        .clone();
+                    let channel = entry
+                        .channels
+                        .iter()
+                        .find(|channel| channel.id == item.id)?
+                        .clone();
+                    Some((entry, channel))
+                });
+                if on_screen && let Some((entry, channel)) = favorite_channel {
+                    list = with_spacer(list, &mut skipped_height);
+                    let is_selected = selected == Some(Selection::Channel(item.id.clone()));
+                    let photo = directory_state
+                        .read(cx)
+                        .directory
+                        .avatar(&team_avatar_key(&entry.team.id))
+                        .cloned();
+                    list = list.child(self.channel_row(
+                        &item.id,
+                        &entry,
+                        &channel,
+                        is_selected,
+                        photo.as_ref(),
+                        row_height,
+                    ));
+                } else if on_screen {
                     list = with_spacer(list, &mut skipped_height);
                     let is_selected = selected == Some(Selection::Chat(item.id.clone()));
                     let directory = &directory_state.read(cx).directory;
@@ -1521,6 +1553,7 @@ impl SidebarView {
         channel: &ChannelRecord,
         selected: bool,
         team_photo: Option<&AvatarState>,
+        height: f32,
     ) -> AnyElement {
         let team = &entry.team;
         let unread = channel_shows_unread(entry, channel);
@@ -1535,7 +1568,7 @@ impl SidebarView {
         h_flex()
             .id(SharedString::from(format!("pinned-{channel_id}")))
             .mx(px(6.))
-            .h(px(PINNED_CHANNEL_HEIGHT))
+            .h(px(height))
             .px(px(10.))
             .gap(px(12.))
             .items_center()
@@ -1985,6 +2018,7 @@ impl SidebarView {
                         channel,
                         is_selected,
                         team_photos.get(&entry.team.id),
+                        PINNED_CHANNEL_HEIGHT,
                     ),
                 );
             }
@@ -2137,6 +2171,7 @@ pub(crate) fn channel_menu(
                     action_state.update(cx, |state, cx| match item {
                         ChannelMenuItem::Pin => state.set_channel_pinned(&action_id, true, cx),
                         ChannelMenuItem::Unpin => state.set_channel_pinned(&action_id, false, cx),
+                        ChannelMenuItem::RemoveFromSection => state.move_chat(&action_id, None, cx),
                         ChannelMenuItem::Show => state.set_channel_shown(&action_id, true, cx),
                         ChannelMenuItem::Hide => state.set_channel_shown(&action_id, false, cx),
                         ChannelMenuItem::ManageChannel => {
@@ -2158,6 +2193,7 @@ fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
         ChannelMenuItem::Notifications => IconName::Bell,
         ChannelMenuItem::Pin => IconName::Pin,
         ChannelMenuItem::Unpin => IconName::PinOff,
+        ChannelMenuItem::RemoveFromSection => IconName::FolderMinus,
         ChannelMenuItem::Show => IconName::Eye,
         ChannelMenuItem::Hide => IconName::EyeOff,
         ChannelMenuItem::EditChannel => IconName::Pencil,

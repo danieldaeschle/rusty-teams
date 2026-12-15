@@ -541,6 +541,8 @@ impl AppState {
     fn chat_sections(&self) -> Vec<Section> {
         let input = SectionInput {
             chats: &self.sidebar.chats,
+            // Stepping moves between chats; favorite channels are skipped.
+            teams: &[],
             directory: &self.directory,
             collapsed: &self.collapsed,
             expanded_lists: &self.expanded_lists,
