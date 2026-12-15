@@ -336,10 +336,19 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let store = self.app.read(cx).store.clone();
+        let mut ids = vec![message_id.to_owned()];
+        ids.extend(reply_id.iter().cloned());
         let record = store
-            .messages_by_id(conversation_id, &[message_id.to_owned()])
+            .messages_by_id(conversation_id, &ids)
             .ok()
-            .and_then(|mut found| found.remove(message_id));
+            .and_then(|mut found| {
+                found.remove(message_id).or_else(|| {
+                    // A cached reply can open its thread offline even without the root post.
+                    found
+                        .remove(reply_id.as_ref()?)
+                        .filter(|reply| reply.reply_to_id.as_deref() == Some(message_id))
+                })
+            });
         if self.chat_id().as_deref() == Some(conversation_id) {
             let created_at = record.as_ref().map(|record| record.created_at);
             match self.jump_plan_for(conversation_id, created_at, cx) {
@@ -388,6 +397,8 @@ impl ConversationView {
         current.first_unread = None;
         let in_channel = matches!(current.selection, Selection::Channel(_));
         if in_channel {
+            // A superseded post load must not move us back to the root on completion.
+            self.loading_post = None;
             self.pane = ChannelPane::Posts;
             self.enter_feed_mode();
             self.stop_typing(cx);

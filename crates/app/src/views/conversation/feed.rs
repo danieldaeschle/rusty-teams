@@ -419,6 +419,7 @@ impl ConversationView {
             self.rows = Rc::new(RefCell::new(Vec::new()));
         }
         current.mode = ViewMode::Thread(root_id);
+        current.pending_reply_jump = None;
         self.reply_root = None;
     }
 
@@ -541,11 +542,15 @@ impl ConversationView {
             ));
         }
         self.rebuild(false, cx);
-        if let Some(reply_id) = self
-            .current
-            .as_mut()
-            .and_then(|current| current.pending_reply_jump.take())
-        {
+        if let Some(reply_id) = self.current.as_mut().and_then(|current| {
+            // Overlapping refreshes may finish before the selected reply arrives.
+            current.pending_reply_jump.take_if(|id| {
+                self.rows
+                    .borrow()
+                    .iter()
+                    .any(|row| row.key() == id.as_str())
+            })
+        }) {
             self.reveal_row(reply_id.clone(), reply_id, cx);
         }
     }
@@ -599,6 +604,15 @@ mod tests {
             root_message_id: Some("root".into()),
         };
 
+        // Offline, the reply may be the only cached message in its thread.
+        store.upsert_messages(&[reply("cached")]).unwrap();
+        app.update(cx, |state, cx| state.jump_to(jump("cached"), cx));
+        view.update(cx, |view, cx| {
+            assert_eq!(view.open_thread_root().as_deref(), Some("root"));
+            assert_eq!(view.highlighted_message.as_deref(), Some("cached"));
+            view.back_to_threads(cx);
+        });
+
         // A search pick while the post is loading must survive the post's completion.
         view.update(cx, |view, cx| view.show_loading_post("root".into(), cx));
         app.update(cx, |state, cx| state.jump_to(jump("first"), cx));
@@ -619,9 +633,25 @@ mod tests {
         app.update(cx, |state, cx| state.jump_to(jump("second"), cx));
         view.update(cx, |view, cx| {
             assert_eq!(view.open_thread_root().as_deref(), Some("root"));
+            view.finish_thread_refresh(
+                channel,
+                "root",
+                Ok(Err(teams_core::Error::Io(std::io::Error::other("offline")))),
+                cx,
+            );
+            view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
             store.upsert_messages(&[reply("second")]).unwrap();
             view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
             assert_eq!(view.highlighted_message.as_deref(), Some("second"));
+        });
+
+        // A newer pick supersedes the missing reply even in the same thread.
+        app.update(cx, |state, cx| state.jump_to(jump("late"), cx));
+        app.update(cx, |state, cx| state.jump_to(jump("first"), cx));
+        view.update(cx, |view, cx| {
+            store.upsert_messages(&[reply("late")]).unwrap();
+            view.finish_thread_refresh(channel, "root", Ok(Ok(teams_core::Delta::default())), cx);
+            assert_eq!(view.highlighted_message.as_deref(), Some("first"));
         });
     }
 }
