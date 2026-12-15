@@ -14,7 +14,7 @@
 
 [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
 
-https://github.com/user-attachments/assets/4c49409b-8333-4418-9064-51117ee1b68a
+https://github.com/user-attachments/assets/64a73c8e-b39c-4b4b-9c9c-74acef432cda
 
 </div>
 
