@@ -778,6 +778,8 @@ sidebar:
     drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
     saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
 shortcuts:
+  search: "Zoeken op actie of toetsen"
+  empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
   group:
     general: Algemeen

@@ -803,6 +803,8 @@ sidebar:
     drafts_empty: Nenhum rascunho. Mensagens que você começar e não enviar aparecerão aqui.
     saved_empty: Nenhuma mensagem salva. Use Salvar mensagem no menu ... de uma mensagem.
 shortcuts:
+  search: "Pesquisar por ação ou teclas"
+  empty: "Nenhum atalho encontrado"
   title: Atalhos de teclado
   group:
     general: Geral

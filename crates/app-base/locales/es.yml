@@ -778,6 +778,8 @@ sidebar:
     drafts_empty: No hay borradores. Los mensajes que empiezas y no envías aparecen aquí.
     saved_empty: No hay mensajes guardados. Usa Guardar mensaje en el menú ... de un mensaje.
 shortcuts:
+  search: "Buscar por acción o teclas"
+  empty: "No hay atajos que coincidan"
   title: Métodos abreviados de teclado
   group:
     general: General

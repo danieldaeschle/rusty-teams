@@ -1347,6 +1347,8 @@ sidebar:
     user_added: "Utilisateur ajouté"
     user_joined: "Un utilisateur a rejoint"
 shortcuts:
+  search: "Rechercher une action ou des touches"
+  empty: "Aucun raccourci correspondant"
   title: Raccourcis clavier
   group:
     general: Général

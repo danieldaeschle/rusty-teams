@@ -1349,6 +1349,8 @@ sidebar:
     user_added: "User added"
     user_joined: "User joined"
 shortcuts:
+  search: "Search by action or keys"
+  empty: "No matching shortcuts"
   title: Keyboard shortcuts
   group:
     general: General
