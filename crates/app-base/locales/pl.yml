@@ -451,6 +451,7 @@ calls:
     hold_change_failed: Zawieszenie się nie powiodło
     recording_stop_failed: Nie udało się zatrzymać nagrywania
     background_image_failed: Nie można użyć tego obrazu tła
+    camera_effects_failed: Nie udało się uruchomić efektów kamery. Obraz z kamery pozostanie ukryty, dopóki jest wybrane tło.
     camera_stopped: "Kamera zatrzymana: %{detail}"
     screen_share_stopped: "Udostępnianie ekranu zatrzymane: %{detail}"
     admit_failed: Nie udało się wpuścić tej osoby

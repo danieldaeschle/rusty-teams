@@ -451,6 +451,7 @@ calls:
     hold_change_failed: La messa in attesa non è riuscita
     recording_stop_failed: Impossibile interrompere la registrazione
     background_image_failed: Impossibile usare questa immagine di sfondo
+    camera_effects_failed: Impossibile avviare gli effetti della videocamera. Il video rimane nascosto finché è selezionato uno sfondo.
     camera_stopped: "Fotocamera interrotta: %{detail}"
     screen_share_stopped: "Condivisione dello schermo interrotta: %{detail}"
     admit_failed: Impossibile ammettere questa persona

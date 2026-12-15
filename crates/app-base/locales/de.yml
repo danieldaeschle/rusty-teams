@@ -591,6 +591,7 @@ calls:
     hold_change_failed: Halten ist fehlgeschlagen
     recording_stop_failed: Die Aufzeichnung konnte nicht gestoppt werden
     background_image_failed: Dieses Hintergrundbild konnte nicht verwendet werden
+    camera_effects_failed: Die Kameraeffekte konnten nicht gestartet werden. Ihr Video bleibt ausgeblendet, solange ein Hintergrund ausgewählt ist.
     camera_stopped: "Kamera gestoppt: %{detail}"
     screen_share_stopped: "Bildschirmfreigabe gestoppt: %{detail}"
     admit_failed: Diese Person konnte nicht zugelassen werden

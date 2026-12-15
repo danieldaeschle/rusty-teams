@@ -428,6 +428,7 @@ calls:
     hold_change_failed: De wachtstand is niet doorgekomen
     recording_stop_failed: De opname kon niet worden gestopt
     background_image_failed: Die achtergrondafbeelding kon niet worden gebruikt
+    camera_effects_failed: De camera-effecten konden niet worden gestart. Je video blijft verborgen zolang er een achtergrond is geselecteerd.
     camera_stopped: "Camera gestopt: %{detail}"
     screen_share_stopped: "Scherm delen gestopt: %{detail}"
     admit_failed: Die persoon kon niet worden toegelaten

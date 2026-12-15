@@ -591,6 +591,7 @@ calls:
     hold_change_failed: The hold did not go through
     recording_stop_failed: The recording could not be stopped
     background_image_failed: That background image could not be used
+    camera_effects_failed: Camera effects couldn’t start. Your video stays hidden while a background is selected.
     camera_stopped: "Camera stopped: %{detail}"
     screen_share_stopped: "Screen share stopped: %{detail}"
     admit_failed: Could not admit that person

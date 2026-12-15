@@ -441,6 +441,7 @@ calls:
     hold_change_failed: A espera não foi concluída
     recording_stop_failed: Não foi possível parar a gravação
     background_image_failed: Não foi possível usar essa imagem de fundo
+    camera_effects_failed: Não foi possível iniciar os efeitos da câmera. Seu vídeo ficará oculto enquanto um plano de fundo estiver selecionado.
     camera_stopped: "Câmera parou: %{detail}"
     screen_share_stopped: "Compartilhamento de tela parou: %{detail}"
     admit_failed: Não foi possível admitir essa pessoa

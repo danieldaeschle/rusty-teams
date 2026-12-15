@@ -428,6 +428,7 @@ calls:
     hold_change_failed: La espera no se ha aplicado
     recording_stop_failed: No se ha podido detener la grabación
     background_image_failed: No se ha podido usar esa imagen de fondo
+    camera_effects_failed: No se han podido iniciar los efectos de cámara. El vídeo permanecerá oculto mientras haya un fondo seleccionado.
     camera_stopped: "Cámara detenida: %{detail}"
     screen_share_stopped: "Uso compartido de pantalla detenido: %{detail}"
     admit_failed: No se ha podido admitir a esa persona

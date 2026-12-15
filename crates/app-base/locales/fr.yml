@@ -591,6 +591,7 @@ calls:
     hold_change_failed: "La mise en attente n'a pas abouti"
     recording_stop_failed: "Impossible d'arrêter l'enregistrement"
     background_image_failed: "Impossible d'utiliser cette image d'arrière-plan"
+    camera_effects_failed: Impossible de démarrer les effets de caméra. Votre vidéo reste masquée tant qu’un arrière-plan est sélectionné.
     camera_stopped: "Caméra arrêtée : %{detail}"
     screen_share_stopped: "Partage d'écran arrêté : %{detail}"
     admit_failed: "Impossible d'admettre cette personne"

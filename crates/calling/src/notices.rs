@@ -38,6 +38,7 @@ pub const CAPTIONS_START_FAILED_NOTICE: &str = "calls.notice.captions_start_fail
 pub const HOLD_CHANGE_FAILED_NOTICE: &str = "calls.notice.hold_change_failed";
 pub const RECORDING_STOP_FAILED_NOTICE: &str = "calls.notice.recording_stop_failed";
 pub const BACKGROUND_IMAGE_FAILED_NOTICE: &str = "calls.notice.background_image_failed";
+pub const CAMERA_EFFECTS_FAILED_NOTICE: &str = "calls.notice.camera_effects_failed";
 pub const CAMERA_STOPPED_NOTICE: &str = "calls.notice.camera_stopped";
 pub const SCREEN_SHARE_STOPPED_NOTICE: &str = "calls.notice.screen_share_stopped";
 pub const ADMIT_FAILED_NOTICE: &str = "calls.notice.admit_failed";
