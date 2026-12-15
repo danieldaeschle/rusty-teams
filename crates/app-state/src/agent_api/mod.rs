@@ -308,24 +308,30 @@ pub fn free_writing(conversation_id: &str, cx: &App) -> Option<mcp::FreeWriting>
     handle(cx)?.read(cx).hub.free_writing(conversation_id)
 }
 
-pub fn allow_free_writing(
-    conversation_id: &str,
-    minutes: u32,
-    agent: Option<String>,
-    cx: &mut App,
-) {
+pub fn allow_free_writing(conversation_id: &str, minutes: u32, proposal: &Proposal, cx: &mut App) {
+    let Some(writer) = proposal.writer.clone() else {
+        return;
+    };
     let until = chrono::Utc::now() + chrono::Duration::minutes(i64::from(minutes));
-    grant_free_writing_until(conversation_id, until, agent, false, cx);
+    grant_free_writing_until(
+        conversation_id,
+        until,
+        Some(writer),
+        proposal.agent.clone(),
+        false,
+        cx,
+    );
 }
 
 /// A write window the user opens from the chat menu: any agent, also in a chat not allowed in Settings > MCP.
 pub fn let_agents_write(conversation_id: &str, until: DateTime<chrono::Utc>, cx: &mut App) {
-    grant_free_writing_until(conversation_id, until, None, true, cx);
+    grant_free_writing_until(conversation_id, until, None, None, true, cx);
 }
 
 fn grant_free_writing_until(
     conversation_id: &str,
     until: DateTime<chrono::Utc>,
+    holder: Option<String>,
     agent: Option<String>,
     from_user: bool,
     cx: &mut App,
@@ -335,7 +341,7 @@ fn grant_free_writing_until(
     };
     api.update(cx, |api, cx| {
         api.hub
-            .grant_free_writing(conversation_id, until, agent, from_user);
+            .grant_free_writing(conversation_id, until, holder, agent, from_user);
         api.end_free_writing_at(conversation_id.to_owned(), until, cx);
         api.reconcile(cx);
         cx.notify();

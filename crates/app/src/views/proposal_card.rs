@@ -654,6 +654,7 @@ pub fn sample_entry(text: &str, mentions: &[(&str, &str)], images: &[Vec<u8>]) -
             images: Vec::new(),
             free_writing_ask: None,
             agent: None,
+            writer: None,
             session_id: None,
             created_at: Utc::now(),
             direct: false,

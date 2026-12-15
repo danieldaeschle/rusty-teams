@@ -170,7 +170,7 @@ impl ConversationView {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
         };
-        agent_api::allow_free_writing(&conversation_id, minutes, entry.proposal.agent.clone(), cx);
+        agent_api::allow_free_writing(&conversation_id, minutes, &entry.proposal, cx);
         self.send_proposal(window, cx);
     }
 

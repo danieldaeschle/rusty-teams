@@ -70,6 +70,8 @@ pub struct FreeWriting {
     pub until: DateTime<Utc>,
     pub agent: Option<String>,
     #[serde(default)]
+    pub holder: Option<String>,
+    #[serde(default)]
     pub from_user: bool,
 }
 
@@ -84,6 +86,8 @@ pub struct Proposal {
     pub images: Vec<ProposalImage>,
     pub free_writing_ask: Option<FreeWritingAsk>,
     pub agent: Option<String>,
+    /// Who may write on in a granted window: the verified app session or the MCP connection.
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub direct: bool,
@@ -99,6 +103,7 @@ pub struct NewProposal {
     pub images: Vec<ProposalImage>,
     pub free_writing_ask: Option<FreeWritingAsk>,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub direct: bool,
 }
@@ -110,6 +115,7 @@ pub struct ReactionProposal {
     pub message_id: String,
     pub emoji: String,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub direct: bool,
@@ -121,6 +127,7 @@ pub struct NewReactionProposal {
     pub message_id: String,
     pub emoji: String,
     pub agent: Option<String>,
+    pub writer: Option<String>,
     pub session_id: Option<String>,
     pub direct: bool,
 }
@@ -342,6 +349,14 @@ impl AgentHub {
         self.proposal_permits.clone()
     }
 
+    /// The identity a granted window is bound to: a session rusty-teams started, else this connection.
+    pub fn writer_identity(&self, session_id: Option<&str>, connection_id: &str) -> String {
+        match session_id.filter(|session_id| self.lock().app_sessions.contains(*session_id)) {
+            Some(session_id) => format!("session:{session_id}"),
+            None => format!("connection:{connection_id}"),
+        }
+    }
+
     pub fn set_app_sessions(&self, session_ids: HashSet<String>) {
         self.lock().app_sessions = session_ids;
     }
@@ -407,8 +422,24 @@ impl AgentHub {
             .unwrap_or_default();
         state.free_writing = saved
             .into_iter()
-            .filter(|(_, grant)| grant.until > now)
+            .filter(|(_, grant)| grant.until > now && restorable(grant))
             .collect();
+    }
+
+    /// Until when one of these writers may write in the conversation without review.
+    pub fn free_until_for(
+        &self,
+        conversation_id: &str,
+        writers: &[String],
+    ) -> Option<DateTime<Utc>> {
+        self.free_writing(conversation_id)
+            .filter(|grant| {
+                grant
+                    .holder
+                    .as_ref()
+                    .is_none_or(|holder| writers.contains(holder))
+            })
+            .map(|grant| grant.until)
     }
 
     pub fn free_writing(&self, conversation_id: &str) -> Option<FreeWriting> {
@@ -423,6 +454,7 @@ impl AgentHub {
         &self,
         conversation_id: &str,
         until: DateTime<Utc>,
+        holder: Option<String>,
         agent: Option<String>,
         from_user: bool,
     ) {
@@ -432,6 +464,7 @@ impl AgentHub {
             FreeWriting {
                 until,
                 agent,
+                holder,
                 from_user,
             },
         );
@@ -467,10 +500,10 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
-    pub fn needs_review(&self, conversation_id: &str, agent: Option<&str>) -> bool {
-        let granted = self
-            .free_writing(conversation_id)
-            .is_some_and(|grant| grant.agent.is_none() || grant.agent.as_deref() == agent);
+    pub fn needs_review(&self, conversation_id: &str, writer: Option<&str>) -> bool {
+        let granted = self.free_writing(conversation_id).is_some_and(|grant| {
+            grant.holder.is_none() || (writer.is_some() && grant.holder.as_deref() == writer)
+        });
         self.policy().review && !granted
     }
 
@@ -530,7 +563,7 @@ impl AgentHub {
     }
 
     pub fn add_proposal(&self, new: NewProposal) -> store::Result<Proposal> {
-        let direct = new.direct && !self.needs_review(&new.conversation_id, new.agent.as_deref());
+        let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -541,6 +574,7 @@ impl AgentHub {
             images: new.images,
             free_writing_ask: new.free_writing_ask,
             agent: new.agent,
+            writer: new.writer,
             session_id: new.session_id,
             created_at: now_millis(),
             direct,
@@ -664,13 +698,14 @@ impl AgentHub {
         &self,
         new: NewReactionProposal,
     ) -> store::Result<ReactionProposal> {
-        let direct = new.direct && !self.needs_review(&new.conversation_id, new.agent.as_deref());
+        let direct = new.direct && !self.needs_review(&new.conversation_id, new.writer.as_deref());
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
             message_id: new.message_id,
             emoji: new.emoji,
             agent: new.agent,
+            writer: new.writer,
             session_id: new.session_id,
             created_at: now_millis(),
             direct,
@@ -1026,6 +1061,14 @@ fn reaction_key(reaction: &ReactionProposal) -> (String, String) {
     )
 }
 
+/// Connection ids die with the app, and a window an agent asked for always has a holder.
+fn restorable(grant: &FreeWriting) -> bool {
+    match &grant.holder {
+        Some(holder) => !holder.starts_with("connection:"),
+        None => grant.from_user,
+    }
+}
+
 fn reaction_from_record(record: AgentReactionRecord) -> ReactionProposal {
     ReactionProposal {
         id: record.id,
@@ -1033,6 +1076,7 @@ fn reaction_from_record(record: AgentReactionRecord) -> ReactionProposal {
         message_id: record.message_id,
         emoji: record.emoji,
         agent: record.agent,
+        writer: None,
         session_id: record.session_id,
         created_at: record.created_at,
         direct: false,
@@ -1095,6 +1139,7 @@ fn proposal_from_record(record: AgentProposalRecord) -> Proposal {
             .collect(),
         free_writing_ask: None,
         agent: record.agent,
+        writer: None,
         session_id: record.session_id,
         created_at: record.created_at,
         direct: false,
@@ -1199,23 +1244,49 @@ mod tests {
     }
 
     #[test]
+    fn only_a_session_rusty_teams_started_outlives_its_connection() {
+        let (hub, _receiver, _store) = hub_with(open_policy());
+        hub.set_app_sessions(HashSet::from(["app-run".to_owned()]));
+        assert_eq!(
+            hub.writer_identity(Some("app-run"), "c-1"),
+            "session:app-run"
+        );
+        assert_eq!(
+            hub.writer_identity(Some("app-run"), "c-2"),
+            "session:app-run"
+        );
+        assert_eq!(
+            hub.writer_identity(Some("made-up"), "c-1"),
+            "connection:c-1"
+        );
+        assert_eq!(hub.writer_identity(None, "c-2"), "connection:c-2");
+    }
+
+    #[test]
     fn a_free_writing_window_skips_review_until_it_ends_or_stops() {
         let (hub, _receiver, _store) = hub_with(open_policy());
-        let claude = Some("claude");
+        let claude = Some("connection:one");
         assert!(hub.needs_review("c1", claude));
         hub.grant_free_writing(
             "c1",
             Utc::now() + chrono::Duration::minutes(15),
+            Some("connection:one".to_owned()),
             Some("claude".to_owned()),
             false,
         );
         assert!(!hub.needs_review("c1", claude));
-        assert!(hub.needs_review("c1", Some("codex")));
+        assert!(hub.needs_review("c1", Some("connection:two")));
         assert!(hub.needs_review("c1", None));
         assert!(hub.needs_review("c2", claude));
         hub.stop_free_writing("c1");
         assert!(hub.needs_review("c1", claude));
-        hub.grant_free_writing("c1", Utc::now() - chrono::Duration::seconds(1), None, false);
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() - chrono::Duration::seconds(1),
+            None,
+            None,
+            false,
+        );
         assert!(hub.needs_review("c1", claude));
         let kinds: Vec<Option<DateTime<Utc>>> = hub
             .events_after(0)
@@ -1261,7 +1332,15 @@ mod tests {
             ..AgentPolicy::default()
         });
         let until = Utc::now() + chrono::Duration::minutes(15);
-        hub.grant_free_writing("c1", until, None, true);
+        hub.grant_free_writing("c1", until, None, None, true);
+        hub.grant_free_writing("c2", until, Some("session:run".into()), None, false);
+        hub.grant_free_writing("c3", until, Some("connection:gone".into()), None, false);
+        hub.grant_free_writing("c4", until, None, None, false);
+        assert_eq!(hub.free_until_for("c2", &["connection:other".into()]), None);
+        assert_eq!(
+            hub.free_until_for("c2", &["session:run".into()]),
+            Some(until)
+        );
         assert!(hub.policy().can_write(ConversationKind::Chat, "c1"));
         hub.set_policy(hub.policy());
         assert!(hub.policy().granted.contains("c1"));
@@ -1279,6 +1358,9 @@ mod tests {
             restarted.free_writing("c1").map(|grant| grant.until),
             Some(until)
         );
+        assert!(restarted.free_writing("c2").is_some());
+        assert!(restarted.free_writing("c3").is_none());
+        assert!(restarted.free_writing("c4").is_none());
         restarted.stop_free_writing("c1");
         assert!(!restarted.policy().can_read(ConversationKind::Chat, "c1"));
     }
@@ -1290,7 +1372,13 @@ mod tests {
             calendar: true,
             ..open_policy()
         });
-        hub.grant_free_writing("c1", Utc::now() + chrono::Duration::minutes(15), None, true);
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(15),
+            None,
+            None,
+            true,
+        );
         let policy = hub.policy();
         assert!(policy.can_write(ConversationKind::Chat, "c1"));
         assert!(!policy.can_read(ConversationKind::Chat, "c2"));
@@ -1305,7 +1393,13 @@ mod tests {
             chats: Access::None,
             ..open_policy()
         });
-        hub.grant_free_writing("c1", Utc::now() + chrono::Duration::minutes(15), None, true);
+        hub.grant_free_writing(
+            "c1",
+            Utc::now() + chrono::Duration::minutes(15),
+            None,
+            None,
+            true,
+        );
         let cursor = hub.events_after(0).1;
         hub.stop_free_writing("c1");
         let (events, _) = hub.events_after(cursor);
@@ -1321,6 +1415,7 @@ mod tests {
         hub.grant_free_writing(
             "c1",
             Utc::now() + chrono::Duration::minutes(15),
+            None,
             None,
             false,
         );
