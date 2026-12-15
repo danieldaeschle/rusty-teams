@@ -23,7 +23,7 @@ pub(super) fn withhold_media(
         remote,
         control,
     );
-    if local_video.camera_on() {
+    if local_video.camera_on() || local_video.camera_previewing() {
         local_video.stop_camera();
         control.send(CallUpdate::Camera(false));
     }

@@ -1140,50 +1140,7 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ConversationUpdate(body)) => {
-            if let Some(thread) = chat_thread_id(&body)
-                && s.meeting_chat.as_ref() != Some(&thread)
-            {
-                control.send(CallUpdate::MeetingChat(thread.clone()));
-                s.meeting_chat = Some(thread);
-            }
-            if s.capability.apply(&body) {
-                control.send(CallUpdate::Capability(s.capability));
-            }
-            let change = s.recording_status.apply(&body);
-            if let Some(on) = change.recording {
-                control.send(CallUpdate::Recording(on));
-                if on {
-                    s.recording_deadline = None;
-                    control.send(CallUpdate::RecordingPending(false));
-                }
-            }
-            if let Some(on) = change.transcription {
-                control.send(CallUpdate::Transcribing(on));
-                if on {
-                    s.recording_deadline = None;
-                    control.send(CallUpdate::RecordingPending(false));
-                }
-            }
-            if let Some(required) = change.consent_required {
-                s.consent_pending = required;
-                control.send(CallUpdate::ConsentRequired(required));
-                if required {
-                    withhold_media(
-                        &mut s.muted,
-                        live.audio.as_ref().expect("audio set above"),
-                        s.software_audio.as_ref(),
-                        &s.remote,
-                        &mut s.local_video,
-                        control,
-                    );
-                }
-            }
-            if !s.main_meeting_sent
-                && let Some(main) = breakout::main_meeting_target(&body)
-            {
-                s.main_meeting_sent = true;
-                control.send(CallUpdate::BreakoutRoom { main });
-            }
+            apply_conversation_update(s, live, control, &body);
         }
         Ok(CallEvent::LocalParticipantUpdate(body)) => {
             let moved = s
@@ -1475,6 +1432,62 @@ pub(super) async fn on_callback(
     }
 
     Ok(DriveStep::Stay)
+}
+
+/// Meeting state from a conversationUpdate, or from the conversation answer at join: Teams runs
+/// both through one handler, so a consent that is already required stops media from the start.
+pub(super) fn apply_conversation_update(
+    s: &mut DriveState,
+    live: &Live,
+    control: &CallControl,
+    body: &serde_json::Value,
+) {
+    if let Some(thread) = chat_thread_id(body)
+        && s.meeting_chat.as_ref() != Some(&thread)
+    {
+        control.send(CallUpdate::MeetingChat(thread.clone()));
+        s.meeting_chat = Some(thread);
+    }
+    if s.capability.apply(body) {
+        control.send(CallUpdate::Capability(s.capability));
+    }
+    let change = s.recording_status.apply(body);
+    if let Some(on) = change.recording {
+        control.send(CallUpdate::Recording(on));
+        if on {
+            s.recording_deadline = None;
+            control.send(CallUpdate::RecordingPending(false));
+        }
+    }
+    if let Some(on) = change.transcription {
+        control.send(CallUpdate::Transcribing(on));
+        if on {
+            s.recording_deadline = None;
+            control.send(CallUpdate::RecordingPending(false));
+        }
+    }
+    if let Some(required) = change.consent_required {
+        s.consent_pending = required;
+        control.send(CallUpdate::ConsentRequired(required));
+        if required {
+            // A camera queued to start once media connects would only be refused later.
+            s.start_camera_pending = false;
+            withhold_media(
+                &mut s.muted,
+                live.audio.as_ref().expect("audio set in prepare"),
+                s.software_audio.as_ref(),
+                &s.remote,
+                &mut s.local_video,
+                control,
+            );
+        }
+    }
+    if !s.main_meeting_sent
+        && let Some(main) = breakout::main_meeting_target(body)
+    {
+        s.main_meeting_sent = true;
+        control.send(CallUpdate::BreakoutRoom { main });
+    }
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]

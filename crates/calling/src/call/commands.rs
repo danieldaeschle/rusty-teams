@@ -250,6 +250,11 @@ pub(super) async fn on_command(
             s.local_video.stop_camera();
             control.send(CallUpdate::Camera(false));
         }
+        Some(CallCommand::SetCamera(true)) if s.consent_pending => {
+            s.start_camera_pending = false;
+            drop_camera_preview(&mut s.local_video, control);
+            control.send(CallUpdate::Notice(CONSENT_FIRST_NOTICE.into()));
+        }
         Some(CallCommand::SetCamera(on)) => {
             let direct = s.layout == Layout::OneToOne && s.negotiator.path() != MediaPath::Mixer;
             let waits = camera_waits(on, s.remote_set, s.next.is_some());
@@ -289,9 +294,6 @@ pub(super) async fn on_command(
                     }
                 }
                 control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
-            } else if on && s.consent_pending {
-                drop_camera_preview(&mut s.local_video, control);
-                control.send(CallUpdate::Notice(CONSENT_FIRST_NOTICE.into()));
             } else if s.local_hold {
                 drop_camera_preview(&mut s.local_video, control);
                 control.send(CallUpdate::Notice(ON_HOLD_NOTICE.into()));
