@@ -16,6 +16,7 @@ const SECTION_GAP: f32 = 12.;
 const ROW_GAP: f32 = 6.;
 const BACKDROP_OPACITY: f32 = 0.55;
 const CLOSE_SIZE: f32 = 28.;
+const CARD_TAG: &str = "shortcuts-card";
 
 pub enum ShortcutsDialogEvent {
     Close,
@@ -134,6 +135,7 @@ impl Render for ShortcutsDialog {
             .child(
                 v_flex()
                     .id("shortcuts-card")
+                    .debug_selector(|| CARD_TAG.into())
                     .track_focus(&self.focus_handle)
                     .w(px(CARD_WIDTH))
                     .max_w(relative(1.))
@@ -156,5 +158,29 @@ impl Render for ShortcutsDialog {
                             .children(Group::ALL.into_iter().map(group_block)),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::{CARD_TAG, ShortcutsDialog};
+
+    // The rows are far taller than any window, so the card must fill the window height
+    // and not shrink to its header (the scrollable body then has no height to show rows in).
+    #[gpui_kit::test]
+    fn the_dialog_card_has_room_for_the_shortcut_rows(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(ShortcutsDialog::new);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let card = cx.debug_bounds(CARD_TAG).expect("the dialog card is drawn");
+        let window_height = cx.update(|window, _| window.viewport_size().height);
+        assert!(
+            card.size.height > window_height / 2.,
+            "the card shrank to {:?} in a window {:?} tall",
+            card.size.height,
+            window_height
+        );
     }
 }
