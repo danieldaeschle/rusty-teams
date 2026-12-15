@@ -58,10 +58,10 @@ impl GuestSetup {
                 None => account_session::data_path(&self.account, &file),
             };
             if restarted {
-                account_session::open_store_after_restart(&path)?
+                account_session::open_store_after_restart(&path, &self.account)?
             } else {
                 // The window waits for it.
-                Store::open(&path)?
+                Store::open_in_account(&path, &self.account)?
             }
         };
         store.take_app_settings_from(home_store);
