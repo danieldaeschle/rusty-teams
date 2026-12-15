@@ -6,6 +6,8 @@ use chatsvc::substrate_search::{MessageFilter, SearchMessage, split_highlights};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use store::{HIGHLIGHT_END, HIGHLIGHT_START, MessageRecord, SearchHit};
 
+use crate::app_state::Selection;
+
 pub fn find_in_chat() -> String {
     app_base::ui_locale::tr("state.find.find_in_chat")
 }
@@ -136,9 +138,14 @@ impl FindFilters {
             && (!self.mentions_me || hit.mentions_me)
     }
 
-    pub fn server_filters(&self, thread_id: &str) -> Vec<MessageFilter> {
-        let mut filters = vec![MessageFilter::InChat {
-            thread_id: thread_id.to_owned(),
+    pub fn server_filters(&self, selection: &Selection) -> Vec<MessageFilter> {
+        let mut filters = vec![match selection {
+            Selection::Chat(thread_id) => MessageFilter::InChat {
+                thread_id: thread_id.clone(),
+            },
+            Selection::Channel(thread_id) => MessageFilter::InChannel {
+                thread_id: thread_id.clone(),
+            },
         }];
         if let Some(sender) = &self.from {
             filters.push(MessageFilter::FromSender {
@@ -440,7 +447,7 @@ mod tests {
             mentions_me: true,
         };
         assert_eq!(
-            filters.server_filters("19:chat@thread.v2"),
+            filters.server_filters(&Selection::Chat("19:chat@thread.v2".into())),
             [
                 MessageFilter::InChat {
                     thread_id: "19:chat@thread.v2".into()
@@ -450,6 +457,24 @@ mod tests {
                 },
                 MessageFilter::HasAttachment,
                 MessageFilter::MentionsMe,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_channel_search_keeps_posts_and_scopes_the_filter_chips() {
+        let selection = Selection::Channel("19:reviews@thread.tacv2".into());
+        let filters = FindFilters {
+            has_attachment: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            filters.server_filters(&selection),
+            [
+                MessageFilter::InChannel {
+                    thread_id: "19:reviews@thread.tacv2".into()
+                },
+                MessageFilter::HasAttachment,
             ]
         );
     }
