@@ -12,6 +12,7 @@ use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _, VideoFrame, VideoRota
 use libwebrtc::video_source::VideoResolution;
 use libwebrtc::video_source::native::NativeVideoSource;
 use libwebrtc::video_track::RtcVideoTrack;
+use libwebrtc::{RtcError, RtcErrorType};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::background::BackgroundPicture;
@@ -30,7 +31,7 @@ use crate::screen::{
     PortalFollowUp, ShareKind, ShareSource, start_portal_capture, start_screen_capture,
 };
 use crate::send_control::{
-    EncoderLimits, KEYFRAME_NUDGE, LayerPlan, SendLimit, encoder_limits, plan_layers,
+    EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, plan_layers,
 };
 use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
@@ -217,6 +218,9 @@ pub struct LocalVideo {
     /// The desktop dialog already bound the PipeWire stream. Later `StartShare`
     /// commands must attach that capturer, not replace it.
     portal_bound: bool,
+    /// libwebrtc refuses sender parameters on a line whose offer was rolled
+    /// back until the next offer is set. They are applied after that answer.
+    share_parameters_pending: bool,
     camera_bitrate_cap: Option<u64>,
     /// The saved camera choice the call report already named as missing.
     missing_camera_reported: Arc<std::sync::Mutex<Option<DeviceChoice>>>,
@@ -252,6 +256,7 @@ impl LocalVideo {
             portal_armed: false,
             portal_keep: false,
             portal_bound: false,
+            share_parameters_pending: false,
             camera_bitrate_cap: None,
             missing_camera_reported: Arc::default(),
             camera_target: Arc::default(),
@@ -322,6 +327,15 @@ impl LocalVideo {
         framerate_limit: f64,
         activate: Option<bool>,
     ) -> Result<()> {
+        Self::set_share_parameters(sender, framerate_limit, activate)
+            .map_err(|error| Error::Webrtc(error.to_string()))
+    }
+
+    fn set_share_parameters(
+        sender: &RtpSender,
+        framerate_limit: f64,
+        activate: Option<bool>,
+    ) -> std::result::Result<(), RtcError> {
         let mut parameters = sender.parameters();
         // Software H.264 (OpenH264) screen-content rate control floors QP at
         // 26, above libwebrtc's H.264 QualityScaler low threshold (24), so
@@ -333,9 +347,7 @@ impl LocalVideo {
                 encoding.active = active;
             }
         }
-        sender
-            .set_parameters(parameters)
-            .map_err(|error| Error::Webrtc(error.to_string()))
+        sender.set_parameters(parameters)
     }
 
     fn outgoing_mut(&mut self, source: SendSource) -> &mut Outgoing {
@@ -395,10 +407,13 @@ impl LocalVideo {
             } else {
                 Self::apply_framerate_cap_to_plans(&mut plans, share_fps);
             }
-            if plans.iter().any(|plan| plan.keyframe) {
-                Self::set_layers(&sender, &plans, KEYFRAME_NUDGE)?;
+            Self::set_layers(&sender, &plans)?;
+            let rids = keyframe_rids(&plans);
+            if !rids.is_empty() {
+                sender
+                    .generate_key_frame(&rids)
+                    .map_err(|error| Error::Webrtc(error.to_string()))?;
             }
-            Self::set_layers(&sender, &plans, 1.0)?;
             return Ok(Some(plans));
         }
         let Some(limit) = limits.first() else {
@@ -416,10 +431,12 @@ impl LocalVideo {
                     .map_or(share_fps, |max| max.min(share_fps)),
             );
         }
+        Self::set_limits(&sender, &encoder)?;
         if limit.keyframe {
-            Self::set_limits(&sender, &encoder, KEYFRAME_NUDGE)?;
+            sender
+                .generate_key_frame(&[])
+                .map_err(|error| Error::Webrtc(error.to_string()))?;
         }
-        Self::set_limits(&sender, &encoder, 1.0)?;
         Ok(Some(vec![LayerPlan {
             rid: rids.into_iter().next().unwrap_or_default(),
             active: true,
@@ -485,17 +502,15 @@ impl LocalVideo {
         }
     }
 
-    fn set_layers(sender: &RtpSender, plans: &[LayerPlan], nudge: f64) -> Result<()> {
+    fn set_layers(sender: &RtpSender, plans: &[LayerPlan]) -> Result<()> {
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
             let Some(plan) = plans.iter().find(|plan| plan.rid == encoding.rid) else {
                 continue;
             };
-            let nudged = nudge != 1.0 && plan.keyframe;
             encoding.active = plan.active;
             let Some(limits) = &plan.limits else { continue };
-            encoding.scale_resolution_down_by =
-                Some(limits.scale_down_by * if nudged { nudge } else { 1.0 });
+            encoding.scale_resolution_down_by = Some(limits.scale_down_by);
             if let Some(framerate) = limits.max_framerate {
                 encoding.max_framerate = Some(framerate);
             }
@@ -506,10 +521,10 @@ impl LocalVideo {
             .map_err(|error| Error::Webrtc(error.to_string()))
     }
 
-    fn set_limits(sender: &RtpSender, limits: &EncoderLimits, nudge: f64) -> Result<()> {
+    fn set_limits(sender: &RtpSender, limits: &EncoderLimits) -> Result<()> {
         let mut parameters = sender.parameters();
         for encoding in &mut parameters.encodings {
-            encoding.scale_resolution_down_by = Some(limits.scale_down_by * nudge);
+            encoding.scale_resolution_down_by = Some(limits.scale_down_by);
             if let Some(framerate) = limits.max_framerate {
                 encoding.max_framerate = Some(framerate);
             }
@@ -578,6 +593,7 @@ impl LocalVideo {
     }
 
     pub fn clear_lines(&mut self) {
+        self.share_parameters_pending = false;
         if let Some(lines) = self.lines.take() {
             let _ = lines.camera.sender().set_track(None);
             let _ = Self::set_active(&lines.camera.sender(), false);
@@ -599,10 +615,31 @@ impl LocalVideo {
             .and_then(|share| share.mid())
     }
 
-    pub fn has_share_line(&self) -> bool {
+    /// The sharing line a share can start on. A line the far side stopped
+    /// with port 0 does not count: a share needs a new one.
+    pub fn share_line(&self) -> Option<RtpTransceiver> {
         self.lines
             .as_ref()
-            .is_some_and(|lines| lines.share.is_some())
+            .and_then(|lines| lines.share.clone())
+            .filter(|share| share.direction() != RtpTransceiverDirection::Stopped)
+    }
+
+    pub fn has_share_line(&self) -> bool {
+        self.share_line().is_some()
+    }
+
+    /// Only retire a rolled-back line once the caller's line owns a negotiated
+    /// slot. Otherwise libwebrtc can bind the next offer to the stopped line.
+    pub fn replace_unbound_share(&mut self, line: RtpTransceiver) -> Result<()> {
+        let Some(kept) = self.share_line().filter(|line| line.mid().is_none()) else {
+            return Ok(());
+        };
+        kept.stop()
+            .map_err(|error| Error::Webrtc(error.to_string()))?;
+        self.add_share_line(line.clone(), None)?;
+        self.share_parameters_pending = self.share_live()
+            && !Self::begin_share_on(&line, &self.screen.track, self.effective_share_fps_limit())?;
+        Ok(())
     }
 
     pub fn add_share_line(
@@ -621,6 +658,21 @@ impl LocalVideo {
             (None, None) => return Err(Error::Webrtc("no video line negotiated".into())),
         }
         Ok(())
+    }
+
+    /// Drops a sharing line Teams refused with port 0. A line whose offer was
+    /// rolled back stays: libwebrtc hands its m-line to it again, so a new one
+    /// would never be negotiated.
+    pub fn forget_stopped_share_line(&mut self) {
+        let stopped = self
+            .lines
+            .as_ref()
+            .and_then(|lines| lines.share.as_ref())
+            .is_some_and(|share| share.direction() == RtpTransceiverDirection::Stopped);
+        if stopped && let Some(lines) = self.lines.as_mut() {
+            lines.share = None;
+            self.share_parameters_pending = false;
+        }
     }
 
     pub fn share_sending(&self) -> bool {
@@ -706,7 +758,8 @@ impl LocalVideo {
         if self.share_live()
             && let Some(share) = &lines.share
         {
-            Self::begin_share_on(share, &self.screen.track, self.effective_share_fps_limit())?;
+            self.share_parameters_pending =
+                !Self::begin_share_on(share, &self.screen.track, self.effective_share_fps_limit())?;
         }
         self.lines = Some(lines);
         Ok(())
@@ -727,19 +780,57 @@ impl LocalVideo {
         Self::begin_sending(&transceiver.sender(), track)
     }
 
+    /// False when the sender takes its parameters only after the next offer.
     fn begin_share_on(
         transceiver: &RtpTransceiver,
         track: &RtcVideoTrack,
         framerate_limit: f64,
-    ) -> Result<()> {
-        Self::ensure_send_direction(transceiver)?;
+    ) -> Result<bool> {
         let sender = transceiver.sender();
         // Configure share parameters before attaching the track so the first
         // frame never encodes under another degradation preference.
-        Self::apply_share_parameters(&sender, framerate_limit, Some(true))?;
+        let configured = match Self::set_share_parameters(&sender, framerate_limit, Some(true)) {
+            Ok(()) => true,
+            Err(error) if error.error_type == RtcErrorType::InvalidState => false,
+            Err(error) => return Err(Error::Webrtc(error.to_string())),
+        };
         sender
             .set_track(Some(MediaStreamTrack::Video(track.clone())))
-            .map_err(|error| Error::Webrtc(error.to_string()))
+            .map_err(|error| Error::Webrtc(error.to_string()))?;
+        if let Err(error) = Self::ensure_send_direction(transceiver) {
+            let _ = sender.set_track(None);
+            return Err(error);
+        }
+        Ok(configured)
+    }
+
+    /// A rolled-back offer that goes out again (glare) must bring the share
+    /// parameters back too.
+    pub fn share_offer_rolled_back(&mut self) {
+        self.share_parameters_pending |= self.share_live();
+    }
+
+    /// Applies share parameters libwebrtc refused until our next offer was
+    /// set. Call it right after that offer, before the answer starts sending.
+    pub fn apply_pending_share_parameters(&mut self) -> Result<()> {
+        if !self.share_parameters_pending {
+            return Ok(());
+        }
+        let Some(share) = self.share_line() else {
+            self.share_parameters_pending = false;
+            return Ok(());
+        };
+        if self.share_live() {
+            Self::apply_share_parameters(
+                &share.sender(),
+                self.effective_share_fps_limit(),
+                Some(true),
+            )?;
+        } else {
+            Self::set_active(&share.sender(), false)?;
+        }
+        self.share_parameters_pending = false;
+        Ok(())
     }
 
     fn begin_sending(sender: &RtpSender, track: &RtcVideoTrack) -> Result<()> {
@@ -1156,15 +1247,16 @@ impl LocalVideo {
             };
             self.screen.capture = Some(capture);
         }
-        if let Err(error) =
-            Self::begin_share_on(share, &self.screen.track, self.effective_share_fps_limit())
-        {
-            // A capture started here has no Stop button yet. Stop it so a
-            // later offer cannot send it. A pick stays for the caller.
-            if !keep {
-                self.stop_share();
+        match Self::begin_share_on(share, &self.screen.track, self.effective_share_fps_limit()) {
+            Ok(configured) => self.share_parameters_pending = !configured,
+            Err(error) => {
+                // A capture started here has no Stop button yet. Stop it so a
+                // later offer cannot send it. A pick stays for the caller.
+                if !keep {
+                    self.stop_share();
+                }
+                return Err(error);
             }
-            return Err(error);
         }
         // Only a pick on the line is done waiting. On a send failure the pick
         // must still count as waiting so the caller stops its capture.
@@ -1181,8 +1273,8 @@ impl LocalVideo {
         self.portal_bound = false;
         self.screen.capture = None;
         self.hub.forget(&VideoKey::LocalScreen);
-        if let Some(share) = self.lines.as_ref().and_then(|lines| lines.share.as_ref()) {
-            let _ = Self::set_active(&share.sender(), false);
+        if let Some(share) = self.share_line() {
+            self.share_parameters_pending = Self::set_active(&share.sender(), false).is_err();
         }
     }
 

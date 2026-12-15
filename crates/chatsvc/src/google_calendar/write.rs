@@ -1,7 +1,7 @@
 use chrono::Datelike;
 use serde_json::{Value, json};
 
-use crate::calendar::{Attendee, NewEvent, Repeat, Reply};
+use crate::calendar::{Attendee, NewEvent, Repeat, Reply, ShowAs};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoogleEventDraft {
@@ -13,6 +13,8 @@ pub struct GoogleEventDraft {
     pub details: String,
     pub join_url: Option<String>,
     pub repeat: Repeat,
+    /// Shows the time as free. Google has no other Show as states for an event.
+    pub transparent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +45,7 @@ impl From<&NewEvent> for GoogleEventDraft {
             details: event.details.clone(),
             join_url: None,
             repeat: event.repeat,
+            transparent: event.show_as == ShowAs::Free,
         }
     }
 }
@@ -116,6 +119,9 @@ pub fn google_event_body(draft: &GoogleEventDraft) -> Value {
     if !description.is_empty() {
         body["description"] = json!(description);
     }
+    if draft.transparent {
+        body["transparency"] = json!("transparent");
+    }
     if let Some(rrule) = rrule_for_repeat(draft.repeat, series_start) {
         body["recurrence"] = json!([rrule]);
     }
@@ -155,7 +161,22 @@ mod tests {
             details: "Notes".into(),
             join_url: Some("https://teams.microsoft.com/l/meetup-join/x".into()),
             repeat,
+            transparent: false,
         }
+    }
+
+    #[test]
+    fn a_free_event_is_transparent() {
+        assert!(
+            google_event_body(&draft(Repeat::Never))
+                .get("transparency")
+                .is_none()
+        );
+        let free = GoogleEventDraft {
+            transparent: true,
+            ..draft(Repeat::Never)
+        };
+        assert_eq!(google_event_body(&free)["transparency"], "transparent");
     }
 
     #[test]

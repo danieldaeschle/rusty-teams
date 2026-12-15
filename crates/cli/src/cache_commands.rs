@@ -11,7 +11,7 @@ use crate::BoxedResult;
 fn open_store(database: Option<PathBuf>) -> BoxedResult<Arc<Store>> {
     let store = match database {
         Some(path) => Store::open(&path)?,
-        None => Store::open_default()?,
+        None => Store::open_default(store::account::process())?,
     };
     Ok(Arc::new(store))
 }

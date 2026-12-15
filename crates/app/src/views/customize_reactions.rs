@@ -21,13 +21,6 @@ use crate::emoticons::{SKIN_TONE_COUNT, emoji_presentation, with_tone};
 use crate::i18n::tr;
 use crate::theme;
 
-pub const CUSTOMIZE_TOOLTIP: &str = "Customise default reactions";
-const TITLE: &str = "Customise your reactions and appearance in Teams";
-const DESCRIPTION: &str = "Click on a reaction below, then choose an emoji to replace it with.";
-const SKIN_TONE_TEXT: &str =
-    "Choose a skin tone. After selection, reactions and emoji will appear with this skin tone.";
-const CHOOSE_EMOJI: &str = "Choose an emoji";
-const REMOVE_REACTION: &str = "Remove reaction";
 const TONE_SAMPLE: &str = "\u{1F44D}";
 const DIALOG_WIDTH: f32 = 440.;
 const SLOT_SIZE: f32 = 48.;
@@ -116,9 +109,9 @@ impl CustomizeForm {
             .flatten()
             .and_then(|reaction_id| self.slot_glyph(&reaction_id));
         let label = if glyph.is_some() {
-            REMOVE_REACTION
+            tr("reactions.remove")
         } else {
-            CHOOSE_EMOJI
+            tr("reactions.choose_emoji")
         };
         let trigger = Button::new(("customize-reaction-slot", index))
             .size(px(SLOT_SIZE))
@@ -175,7 +168,7 @@ impl CustomizeForm {
                     .bg(theme::popup_hover())
                     .hover(|button| button.bg(theme::row_hover()))
                     .child(icon(IconName::X, 10., theme::text_soft()))
-                    .tooltip(|window, cx| Tooltip::new(REMOVE_REACTION).build(window, cx))
+                    .tooltip(|window, cx| Tooltip::new(tr("reactions.remove")).build(window, cx))
                     .on_click(cx.listener(move |form, _, window, cx| {
                         cx.stop_propagation();
                         form.remove(index, window, cx);
@@ -226,7 +219,11 @@ impl Render for CustomizeForm {
             .gap(px(SECTION_GAP))
             .text_size(px(TEXT_SIZE))
             .text_color(theme::text())
-            .child(div().text_color(theme::text_soft()).child(DESCRIPTION))
+            .child(
+                div()
+                    .text_color(theme::text_soft())
+                    .child(tr("reactions.customize_description")),
+            )
             .child(
                 h_flex()
                     .justify_center()
@@ -234,7 +231,11 @@ impl Render for CustomizeForm {
                     .py(px(4.))
                     .children(slots),
             )
-            .child(div().text_color(theme::text_soft()).child(SKIN_TONE_TEXT))
+            .child(
+                div()
+                    .text_color(theme::text_soft())
+                    .child(tr("reactions.skin_tone_text")),
+            )
             .child(h_flex().gap(px(6.)).children(tones))
     }
 }
@@ -266,7 +267,7 @@ pub fn open_customize_reactions(state: Entity<AppState>, window: &mut Window, cx
                     }),
             );
         dialog
-            .title(TITLE)
+            .title(tr("reactions.customize_title"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .footer(footer)

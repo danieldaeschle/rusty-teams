@@ -56,10 +56,6 @@ impl<R: Remote> SyncEngine<R> {
         Ok(apps)
     }
 
-    pub fn cached_chat_apps(&self, conversation_id: &str) -> Option<Vec<ChatApp>> {
-        locked(&self.chat_apps).get(conversation_id).cloned()
-    }
-
     pub async fn dialog_identity(&self) -> Result<DialogIdentity> {
         let user_id = self.my_user_id().await?;
         self.ensure_display_name().await?;
@@ -195,11 +191,8 @@ impl<R: Remote> SyncEngine<R> {
             apps.iter()
                 .find(|app| app.has_bot(sender) || app.app_id == sender)
         });
-        let mut with_bots = apps.iter().filter(|app| !app.bot_ids.is_empty());
-        let app = match (matched, with_bots.next(), with_bots.next()) {
-            (Some(app), _, _) | (None, Some(app), None) => app,
-            _ => return Err(Error::Unsupported("a card from an unknown app")),
-        };
+        // A card posted by a person must never reach a bot: that would invoke it as the viewer.
+        let app = matched.ok_or(Error::Unsupported("a card from an unknown app"))?;
         let bot_id = sender_application_id
             .filter(|sender| app.has_bot(sender))
             .or_else(|| app.bot_ids.first().cloned())

@@ -10,6 +10,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 
+use crate::chat_settings_actions::ChannelPostOrder;
+
 use super::{ConversationView, ViewMode};
 use crate::i18n::tr;
 use crate::notice::short_error;
@@ -32,7 +34,8 @@ pub(super) fn subject_input(
     cx: &mut Context<ConversationView>,
 ) -> Entity<InputState> {
     cx.new(|cx| {
-        InputState::new(window, cx).placeholder(crate::views::composer::SUBJECT_PLACEHOLDER)
+        InputState::new(window, cx)
+            .placeholder(crate::i18n::tr(crate::views::composer::SUBJECT_PLACEHOLDER))
     })
 }
 
@@ -43,6 +46,14 @@ impl ConversationView {
                 .current
                 .as_ref()
                 .is_some_and(|current| current.mode == ViewMode::ThreadList)
+    }
+
+    pub(super) fn channel_post_order(&self, cx: &App) -> ChannelPostOrder {
+        self.app.read(cx).channel_post_order
+    }
+
+    pub(super) fn feed_newest_first(&self, cx: &App) -> bool {
+        self.in_feed() && self.channel_post_order(cx) == ChannelPostOrder::NewestFirst
     }
 
     pub fn start_channel_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -443,6 +454,33 @@ impl ConversationView {
             .update(cx, |composer, cx| composer.focus(window, cx));
     }
 
+    /// Root post of the channel conversation on screen.
+    pub(in crate::views) fn open_thread_root(&self) -> Option<String> {
+        match &self.current.as_ref()?.mode {
+            ViewMode::Thread(root_id) => Some(root_id.clone()),
+            ViewMode::Flat | ViewMode::ThreadList => None,
+        }
+    }
+
+    /// Reopens a thread of the last run. The channel stays on its posts when the thread is gone.
+    pub(in crate::views) fn restore_thread(
+        &mut self,
+        channel_id: &str,
+        root_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.in_feed() || self.conversation_id().as_deref() != Some(channel_id) {
+            return;
+        }
+        let ids = [root_id.to_owned()];
+        let cached = self.app.read(cx).store.messages_by_id(channel_id, &ids);
+        if !cached.is_ok_and(|found| found.contains_key(root_id)) {
+            return;
+        }
+        self.open_thread(root_id.to_owned(), window, cx);
+    }
+
     pub(super) fn back_to_threads(&mut self, cx: &mut Context<Self>) {
         self.stop_typing(cx);
         let restored = self.enter_feed_mode();
@@ -496,7 +534,10 @@ impl ConversationView {
             Err(error) => Some(short_error(&error)),
         };
         if let Some(failure) = failure {
-            self.notice = Some(format!("Could not load all replies: {failure}"));
+            self.notice = Some(crate::i18n::tr_with(
+                "conversation.notice.load_replies_failed",
+                &[("error", &failure)],
+            ));
         }
         self.rebuild(false, cx);
     }

@@ -20,7 +20,7 @@ use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use store::MessageRecord;
-use teams_core::{JumpPlan, LinkPreview, WindowDirection, is_notes_chat};
+use teams_core::{AdaptiveCard, JumpPlan, LinkPreview, WindowDirection, is_notes_chat};
 
 impl ConversationView {
     pub(super) fn open(
@@ -53,6 +53,7 @@ impl ConversationView {
         self.toolbar_pinned = None;
         self.toolbar_suppressed = None;
         self.context_menu = None;
+        self.right_press.clear();
         self.agent_layouts.clear();
         self.agent_runs.borrow_mut().clear();
         self.reaction_proposals.borrow_mut().clear();
@@ -70,8 +71,11 @@ impl ConversationView {
             mode,
             loaded_count: 0,
             has_older: false,
+            more_cached: false,
             loading_older: false,
-            older_blocked: false,
+            older_failures: 0,
+            older_retry_at: None,
+            older_empty_rounds: 0,
             fetched: false,
             opened_at: Utc::now(),
             quiet_retries: 0,
@@ -81,6 +85,8 @@ impl ConversationView {
             detached: None,
             window_request: None,
         });
+        let state = self.app.read(cx);
+        self.opened_offline = state.engine.is_none() && !state.mode.demo;
         self.refresh_agent_runs(cx);
         self.refresh_reaction_pills(cx);
         self.sync_generation += 1;
@@ -132,6 +138,7 @@ impl ConversationView {
             self.toolbar_pinned = None;
             self.toolbar_suppressed = None;
             self.hovered_message = None;
+            self.right_press.clear();
             self.pointer_on = PointerOn::default();
             self.sync_generation += 1;
             self.draft.update(cx, |draft, cx| draft.reset(window, cx));
@@ -247,6 +254,11 @@ impl ConversationView {
                         || app_ui_kit::render::blocks::emoji_urls(&message.blocks)
                             .iter()
                             .any(|url| keys.contains(url))
+                        || message
+                            .adaptive_cards
+                            .iter()
+                            .flat_map(AdaptiveCard::image_urls)
+                            .any(|url| keys.iter().any(|key| key == url))
                 })
             })
             .map(|(index, _)| index)
@@ -455,7 +467,10 @@ impl ConversationView {
             Ok(Ok(Some(_))) => self.rebuild(true, cx),
             failure => {
                 if let Ok(Err(error)) = &failure {
-                    self.notice = Some(format!("Could not load the post: {}", short_error(error)));
+                    self.notice = Some(crate::i18n::tr_with(
+                        "conversation.notice.load_post_failed",
+                        &[("error", &short_error(error))],
+                    ));
                 }
                 if still_waiting {
                     self.back_to_threads(cx);
@@ -496,6 +511,34 @@ impl ConversationView {
             .ok();
         })
         .detach();
+    }
+    /// What [`Self::open`] could not read without a session. Runs before anything marks the
+    /// conversation read, so the unread line still finds its place.
+    pub(super) fn load_after_connect(&mut self, cx: &mut Context<Self>) {
+        if !self.opened_offline || self.app.read(cx).engine.is_none() {
+            return;
+        }
+        self.opened_offline = false;
+        let Some(selection) = self.current.as_ref().map(|c| c.selection.clone()) else {
+            return;
+        };
+        let first_unread = self.first_unread_id(&selection, cx);
+        let posts_new_after = self.channel_read_until(&selection, cx);
+        if let Some(current) = self.current.as_mut() {
+            current.first_unread = first_unread;
+            current.posts_new_after = posts_new_after;
+        }
+        self.reset_recap(cx);
+        let conversation_id = selection.conversation_id().to_owned();
+        self.app.update(cx, |state, cx| {
+            state.refresh_pins(&conversation_id, cx);
+            state.refresh_partner_absence(&conversation_id, cx);
+            state.refresh_language_stamps(&conversation_id, cx);
+        });
+        if let Some(root_id) = self.open_thread_root() {
+            self.refresh_thread(root_id, cx);
+        }
+        self.rebuild(false, cx);
     }
     pub(super) fn channel_read_until(
         &self,
@@ -599,7 +642,7 @@ impl ConversationView {
             return;
         }
         let subscription = cx.observe(&self.scroller, |this, _, cx| {
-            if this.in_feed() {
+            if this.feed_newest_first(cx) {
                 cx.notify();
             }
         });
@@ -708,9 +751,9 @@ impl ConversationView {
                 )
             }),
             syncing_messages: current.sync.messages,
-            older_blocked: current.older_blocked,
             can_load_older: self.app.read(cx).engine.is_some(),
             start: self.start_info(cx),
+            channel_post_order: self.channel_post_order(cx),
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
@@ -754,6 +797,7 @@ impl ConversationView {
             current.loaded_count = records.len();
         }
         current.has_older = built.has_older;
+        current.more_cached = loaded.more_cached;
         let in_feed = current.mode == ViewMode::ThreadList;
         let appear_scope = format!("{}/{:?}", plan.conversation_id, current.mode);
         let appear_live =
@@ -769,7 +813,7 @@ impl ConversationView {
                 .collect()
         };
         if in_feed {
-            place_local_rows(&mut rows, local);
+            place_local_rows(&mut rows, local, plan.channel_post_order);
         } else {
             rows.extend(local.into_iter().map(|row| Row::Message(Box::new(row))));
         }
@@ -833,11 +877,11 @@ impl ConversationView {
         let old_rows = std::mem::replace(&mut *self.rows.borrow_mut(), new_rows);
         self.drop_stale_reaction_details();
         let new_len = self.rows.borrow().len();
-        let in_feed = self.in_feed();
+        let newest_on_top = self.feed_newest_first(cx);
         let older_anchor = self.older_anchor.take().and_then(|key| {
             let top_was_loader = matches!(old_rows.first(), Some(Row::LoadOlder));
             let index = self.rows.borrow().iter().position(|row| row.key() == key)?;
-            (top_was_loader && !in_feed).then_some(index)
+            (top_was_loader && !newest_on_top).then_some(index)
         });
         if reset {
             let marker_index = self
@@ -848,7 +892,7 @@ impl ConversationView {
             self.feed_at_top = true;
             self.scroller.update(cx, |scroller, cx| {
                 scroller.reset(new_len, cx);
-                if in_feed {
+                if newest_on_top {
                     scroller.scroll_to_item(0, cx);
                     return;
                 }
@@ -875,7 +919,7 @@ impl ConversationView {
         let top_changed = splice
             .as_ref()
             .is_some_and(|splice| splice.range.start == 0);
-        let keep_top = in_feed && (old_rows.is_empty() || (self.feed_at_top && top_changed));
+        let keep_top = newest_on_top && (old_rows.is_empty() || (self.feed_at_top && top_changed));
         self.scroller.update(cx, |scroller, cx| {
             if let Some(splice) = splice
                 && !scroller.splice(splice.range, splice.count, cx)
@@ -1067,7 +1111,10 @@ impl ConversationView {
             sync.failed = true;
             sync.receipts = false;
         }
-        self.notice = Some(format!("Could not refresh: {error}"));
+        self.notice = Some(crate::i18n::tr_with(
+            "conversation.notice.refresh_failed",
+            &[("error", &error.to_string())],
+        ));
     }
     pub(super) fn denies_access(error: &teams_core::Error) -> bool {
         matches!(error, teams_core::Error::Graph(graph::Error::NotAMember))
@@ -1077,7 +1124,7 @@ impl ConversationView {
             sync.failed = true;
             sync.receipts = false;
         }
-        self.notice = Some("No access to this chat".to_owned());
+        self.notice = Some(crate::i18n::tr("conversation.notice.no_access"));
     }
     pub(super) fn mark_fetched_new(
         &mut self,
@@ -1197,11 +1244,11 @@ impl ConversationView {
                 .iter()
                 .map(|(key, receipt)| {
                     let label = if *receipt == Receipt::Read {
-                        "Seen"
+                        crate::i18n::tr("conversation.notice.seen")
                     } else {
-                        "Sent"
+                        crate::i18n::tr("conversation.notice.sent")
                     };
-                    (key.clone(), label.to_owned())
+                    (key.clone(), label)
                 })
                 .collect();
             return (receipts, labels);
@@ -1334,15 +1381,28 @@ impl ConversationView {
         if self.is_detached() {
             return self.request_window_page(WindowDirection::Backward, cx);
         }
-        let Some(engine) = self.app.read(cx).engine.clone() else {
-            return;
-        };
+        let engine = self.app.read(cx).engine.clone();
         let Some(current) = self.current.as_mut() else {
             return;
         };
-        if current.loading_older || current.older_blocked || !current.has_older {
+        if current.loading_older || !current.has_older {
             return;
         }
+        if current.more_cached {
+            current.loaded_limit = current.loaded_count + OLDER_CACHED_ROWS;
+            self.anchor_older(cx);
+            return self.rebuild(false, cx);
+        }
+        if current.older_empty_rounds >= MAX_EMPTY_OLDER_ROUNDS
+            || current
+                .older_retry_at
+                .is_some_and(|retry_at| Instant::now() < retry_at)
+        {
+            return;
+        }
+        let Some(engine) = engine else {
+            return;
+        };
         current.loading_older = true;
         let conversation_id = current.selection.conversation_id().to_owned();
         let task_id = conversation_id.clone();
@@ -1373,36 +1433,111 @@ impl ConversationView {
         }
         current.loading_older = false;
         match result {
-            Ok(Ok(records)) if !records.is_empty() => {
-                app_base::diagnostics::record(&format!(
-                    "chat: older page, {} messages",
-                    records.len()
-                ));
-                current.loaded_limit = current.loaded_count + records.len();
-                self.older_anchor = self
-                    .rows
-                    .borrow()
-                    .iter()
-                    .find(|row| matches!(row, Row::Message(_) | Row::Post(_)))
-                    .map(|row| row.key().to_owned());
+            Ok(Ok(records)) => {
+                current.older_failures = 0;
+                current.older_retry_at = None;
+                if self.older_failed_notice.is_some() && self.notice == self.older_failed_notice {
+                    self.notice = None;
+                }
+                self.older_failed_notice = None;
+                if records.is_empty() {
+                    current.older_empty_rounds += 1;
+                    let rounds = current.older_empty_rounds;
+                    app_base::diagnostics::record("chat: no older messages");
+                    // Only hidden events so far: go on while the loader row is in view, not in one
+                    // burst and not for ever; a scroll resumes (`resume_older`).
+                    if rounds < MAX_EMPTY_OLDER_ROUNDS && self.loader_in_view(cx) {
+                        self.schedule_older(OLDER_EMPTY_PAGE_GAP, cx);
+                    }
+                } else {
+                    current.older_empty_rounds = 0;
+                    app_base::diagnostics::record(&format!(
+                        "chat: older page, {} messages",
+                        records.len()
+                    ));
+                    current.loaded_limit = current.loaded_count + records.len();
+                    self.anchor_older(cx);
+                }
             }
-            Ok(Ok(_)) => {
-                app_base::diagnostics::record("chat: no older messages");
-                current.older_blocked = true;
-            }
-            Ok(Err(error)) => {
-                app_base::diagnostics::record(&format!(
-                    "chat: older page failed: {}",
-                    short_error(&error)
-                ));
-                current.older_blocked = true;
-                self.notice = Some(format!(
-                    "Could not load older messages: {}",
-                    short_error(&error)
-                ));
-            }
-            Err(_) => current.older_blocked = true,
+            Ok(Err(error)) => self.fail_older(short_error(&error), cx),
+            Err(error) => self.fail_older(short_error(&error), cx),
         }
         self.rebuild(false, cx);
+    }
+
+    /// Asks for the next older page after `delay` if the same chat is still open.
+    fn schedule_older(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        let retry_at = Instant::now() + delay;
+        current.older_retry_at = Some(retry_at);
+        let conversation_id = current.selection.conversation_id().to_owned();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| {
+                if this.is_detached() {
+                    return;
+                }
+                let Some(current) = this.current.as_mut() else {
+                    return;
+                };
+                if current.selection.conversation_id() == conversation_id
+                    && current.older_retry_at == Some(retry_at)
+                {
+                    current.older_retry_at = None;
+                    // After an empty page only while the loader row shows: rendering it asks again.
+                    if current.older_empty_rounds == 0 || this.loader_in_view(cx) {
+                        this.request_older(cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Keeps the loader row and tries again later.
+    fn fail_older(&mut self, error: String, cx: &mut Context<Self>) {
+        let Some(current) = self.current.as_mut() else {
+            return;
+        };
+        let delay = older_retry_delay(current.older_failures);
+        current.older_failures += 1;
+        app_base::diagnostics::record(&format!("chat: older page failed: {error}"));
+        if current.older_failures == 1 {
+            let notice = format!("{}: {error}", tr("conversation.older_failed"));
+            self.older_failed_notice = Some(notice.clone());
+            self.notice = Some(notice);
+        }
+        self.schedule_older(delay, cx);
+    }
+
+    /// Resumes paging over empty pages that stopped after `MAX_EMPTY_OLDER_ROUNDS`.
+    pub(super) fn resume_older(&mut self, cx: &mut Context<Self>) {
+        if let Some(current) = self.current.as_mut()
+            && current.older_empty_rounds >= MAX_EMPTY_OLDER_ROUNDS
+        {
+            current.older_empty_rounds = 0;
+            cx.notify();
+        }
+    }
+
+    fn loader_in_view(&self, cx: &App) -> bool {
+        self.scroller.read(cx).top_item() == 0
+            && matches!(self.rows.borrow().first(), Some(Row::LoadOlder))
+    }
+
+    /// Keeps the first message in place when older rows arrive while the loader row is on top.
+    fn anchor_older(&mut self, cx: &App) {
+        if self.scroller.read(cx).top_item() > 0 {
+            return;
+        }
+        self.older_anchor = self
+            .rows
+            .borrow()
+            .iter()
+            .find(|row| matches!(row, Row::Message(_) | Row::Post(_)))
+            .map(|row| row.key().to_owned());
     }
 }

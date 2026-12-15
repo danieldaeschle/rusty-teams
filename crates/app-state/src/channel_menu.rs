@@ -6,9 +6,6 @@ use crate::app_state::AppState;
 use crate::sidebar_model::channel_shown;
 use crate::team_admin::ChannelAdmin;
 
-pub const COPIED_TO_CLIPBOARD: &str = "Copied to clipboard";
-pub const PINNED_CHANNEL_CANNOT_HIDE: &str = "Pinned channels can't be hidden.";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelMenuItem {
     Notifications,
@@ -38,29 +35,31 @@ pub enum MenuEntry<Item> {
 }
 
 impl ChannelMenuItem {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ChannelMenuItem::Notifications => "Channel notifications",
-            ChannelMenuItem::Pin => "Pin",
-            ChannelMenuItem::Unpin => "Unpin",
-            ChannelMenuItem::Show => "Show",
-            ChannelMenuItem::Hide => "Hide",
-            ChannelMenuItem::EditChannel => "Edit channel",
-            ChannelMenuItem::ManageChannel => "Manage channel",
-            ChannelMenuItem::CopyLink => "Copy link",
-            ChannelMenuItem::DeleteChannel => "Delete channel",
+            ChannelMenuItem::Notifications => {
+                app_base::ui_locale::tr("state.channel.notifications")
+            }
+            ChannelMenuItem::Pin => app_base::ui_locale::tr("state.channel.pin"),
+            ChannelMenuItem::Unpin => app_base::ui_locale::tr("state.channel.unpin"),
+            ChannelMenuItem::Show => app_base::ui_locale::tr("state.channel.show"),
+            ChannelMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
+            ChannelMenuItem::EditChannel => app_base::ui_locale::tr("state.channel.edit"),
+            ChannelMenuItem::ManageChannel => app_base::ui_locale::tr("state.channel.manage"),
+            ChannelMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
+            ChannelMenuItem::DeleteChannel => app_base::ui_locale::tr("state.channel.delete"),
         }
     }
 }
 
 impl TeamMenuItem {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            TeamMenuItem::AddChannel => "Add channel",
-            TeamMenuItem::Show => "Show",
-            TeamMenuItem::Hide => "Hide",
-            TeamMenuItem::ManageTeam => "Manage team",
-            TeamMenuItem::CopyLink => "Copy link",
+            TeamMenuItem::AddChannel => app_base::ui_locale::tr("state.channel.add"),
+            TeamMenuItem::Show => app_base::ui_locale::tr("state.channel.show"),
+            TeamMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
+            TeamMenuItem::ManageTeam => app_base::ui_locale::tr("state.channel.manage_team"),
+            TeamMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
         }
     }
 }
@@ -74,8 +73,12 @@ enum LinkUse {
 impl LinkUse {
     fn failure(self, reason: &str) -> String {
         match self {
-            LinkUse::Copy => format!("Copy link failed: {reason}"),
-            LinkUse::OpenInBrowser => format!("Couldn't open Teams on the web: {reason}"),
+            LinkUse::Copy => {
+                app_base::ui_locale::tr_with("state.channel.copy_failed", &[("reason", reason)])
+            }
+            LinkUse::OpenInBrowser => {
+                app_base::ui_locale::tr_with("state.channel.open_web_failed", &[("reason", reason)])
+            }
         }
     }
 }
@@ -148,62 +151,66 @@ pub fn team_menu_entries(state: TeamMenuState) -> Vec<MenuEntry<TeamMenuItem>> {
     entries
 }
 
-pub fn pin_failure(pinned: bool) -> &'static str {
+pub fn pin_failure(pinned: bool) -> String {
     if pinned {
-        "We couldn't pin the channel."
+        app_base::ui_locale::tr("state.channel.pin_failed")
     } else {
-        "We couldn't unpin the channel."
+        app_base::ui_locale::tr("state.channel.unpin_failed")
     }
 }
 
-pub fn channel_visibility_failure(shown: bool) -> &'static str {
+pub fn channel_visibility_failure(shown: bool) -> String {
     if shown {
-        "We couldn't show the channel."
+        app_base::ui_locale::tr("state.channel.show_failed")
     } else {
-        "We couldn't hide the channel."
+        app_base::ui_locale::tr("state.channel.hide_failed")
     }
 }
 
-pub fn team_visibility_failure(shown: bool) -> &'static str {
+pub fn team_visibility_failure(shown: bool) -> String {
     if shown {
-        "We couldn't show the team."
+        app_base::ui_locale::tr("state.channel.team_show_failed")
     } else {
-        "We couldn't hide the team."
+        app_base::ui_locale::tr("state.channel.team_hide_failed")
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostPinDialog {
-    pub title: &'static str,
-    pub body: &'static str,
-    pub confirm: &'static str,
+    pub title: String,
+    pub body: String,
+    pub confirm: String,
 }
 
 pub fn post_pin_dialog(pin: bool) -> PostPinDialog {
     if pin {
         PostPinDialog {
-            title: "Pin in channel",
-            body: "The message will be pinned for everyone who views the channel.",
-            confirm: "Pin",
+            title: app_base::ui_locale::tr("state.channel.pin_post_title"),
+            body: app_base::ui_locale::tr("state.channel.pin_post_body"),
+            confirm: app_base::ui_locale::tr("state.channel.pin"),
         }
     } else {
         PostPinDialog {
-            title: "Unpin this message?",
-            body: "The message will be unpinned for everyone who views the channel.",
-            confirm: "Unpin",
+            title: app_base::ui_locale::tr("state.channel.unpin_post_title"),
+            body: app_base::ui_locale::tr("state.channel.unpin_post_body"),
+            confirm: app_base::ui_locale::tr("state.channel.unpin"),
         }
     }
 }
 
-pub fn post_pin_notice(pin: bool) -> &'static str {
-    if pin { "Post pinned" } else { "Post unpinned" }
+pub fn post_pin_notice(pin: bool) -> String {
+    if pin {
+        app_base::ui_locale::tr("state.channel.post_pinned")
+    } else {
+        app_base::ui_locale::tr("state.channel.post_unpinned")
+    }
 }
 
-pub fn post_pin_failure(pin: bool) -> &'static str {
+pub fn post_pin_failure(pin: bool) -> String {
     if pin {
-        "We couldn't pin the post."
+        app_base::ui_locale::tr("state.channel.post_pin_failed")
     } else {
-        "We couldn't unpin the post."
+        app_base::ui_locale::tr("state.channel.post_unpin_failed")
     }
 }
 
@@ -264,7 +271,11 @@ impl AppState {
 
     pub fn set_channel_shown(&mut self, channel_id: &str, shown: bool, cx: &mut Context<Self>) {
         if !shown && self.channel_pinned(channel_id) {
-            self.raise_notice(PINNED_CHANNEL_CANNOT_HIDE.to_owned(), None, cx);
+            self.raise_notice(
+                app_base::ui_locale::tr("state.channel.pinned_cannot_hide"),
+                None,
+                cx,
+            );
             return;
         }
         let Some(engine_or_demo) = self.chat_action_engine(cx) else {
@@ -393,7 +404,11 @@ impl AppState {
         match link_use {
             LinkUse::Copy => {
                 cx.write_to_clipboard(ClipboardItem::new_string(link));
-                self.raise_notice(COPIED_TO_CLIPBOARD.to_owned(), None, cx);
+                self.raise_notice(
+                    app_base::ui_locale::tr("state.channel.copied_to_clipboard"),
+                    None,
+                    cx,
+                );
             }
             LinkUse::OpenInBrowser => app_base::open_link::open_url(cx, &link),
         }
@@ -410,7 +425,7 @@ impl AppState {
             let outcome = match receiver.await {
                 Ok(Ok(link)) => Ok(link),
                 Ok(Err(error)) => Err(crate::notice::short_error(&error)),
-                Err(_) => Err("cancelled".to_owned()),
+                Err(_) => Err(app_base::ui_locale::tr("state.cancelled")),
             };
             this.update(cx, |state, cx| match outcome {
                 Ok(link) => state.use_link(link, link_use, cx),
@@ -423,10 +438,10 @@ impl AppState {
 
     pub(crate) fn run_channel_action(
         &mut self,
-        failure: &'static str,
+        failure: String,
         call: impl Future<Output = teams_core::Result<()>> + Send + 'static,
         revert: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
-        success: Option<&'static str>,
+        success: Option<String>,
         cx: &mut Context<Self>,
     ) {
         let receiver = crate::runtime::spawn(call);
@@ -435,9 +450,9 @@ impl AppState {
             this.update(cx, |state, cx| {
                 if failed {
                     revert(state, cx);
-                    state.raise_notice(failure.to_owned(), None, cx);
+                    state.raise_notice(failure, None, cx);
                 } else if let Some(text) = success {
-                    state.raise_notice(text.to_owned(), None, cx);
+                    state.raise_notice(text, None, cx);
                 }
             })
             .ok();
@@ -458,13 +473,13 @@ mod tests {
 
     fn labels<Item: Copy>(
         entries: &[MenuEntry<Item>],
-        label: impl Fn(Item) -> &'static str,
-    ) -> Vec<&'static str> {
+        label: impl Fn(Item) -> String,
+    ) -> Vec<String> {
         entries
             .iter()
             .map(|entry| match entry {
                 MenuEntry::Item(item) => label(*item),
-                MenuEntry::Separator => "-",
+                MenuEntry::Separator => "-".to_owned(),
             })
             .collect()
     }

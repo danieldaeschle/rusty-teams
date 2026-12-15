@@ -351,6 +351,13 @@ pub(crate) async fn keep_msal_cache_key(bidi: &Bidi) -> std::result::Result<(), 
     Ok(())
 }
 
+/// Asks Firefox to quit through the session. Firefox writes cookie changes to disk a moment
+/// later, so SIGTERM right after [`keep_msal_cache_key`] loses the new expiry; a clean quit
+/// writes it first.
+pub(crate) async fn quit(bidi: &Bidi) -> std::result::Result<(), BrowserError> {
+    bidi.call("browser.close", json!({})).await.map(drop)
+}
+
 /// The string inside a BiDi cookie value: Firefox sends `{"type":"string","value":...}`, and a
 /// plain string is accepted too.
 fn cookie_value(value: &Value) -> Option<String> {
@@ -481,6 +488,65 @@ fn tab_event(context: &str, bindings: &HashMap<String, String>, event: &Event) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    /// A BiDi endpoint that records every method and answers `browser.close` as `close_answers`.
+    async fn fake_firefox(close_answers: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let methods = Arc::new(Mutex::new(Vec::new()));
+        let seen = methods.clone();
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = stream.next().await {
+                let call = serde_json::from_str::<Value>(&text).unwrap();
+                let method = call["method"].as_str().unwrap_or_default().to_owned();
+                seen.lock().unwrap().push(method.clone());
+                let result = match method.as_str() {
+                    "browsingContext.getTree" => {
+                        json!({"contexts": [{"context": "tab-1", "url": "https://teams.cloud.microsoft/"}]})
+                    }
+                    "storage.getCookies" => json!({"cookies": [{
+                        "name": "msal.cache.encryption",
+                        "value": {"type": "string", "value": "test-key"},
+                        "domain": "teams.cloud.microsoft", "path": "/",
+                        "secure": true, "httpOnly": false, "sameSite": "none",
+                    }], "partitionKey": {}}),
+                    _ => json!({}),
+                };
+                let answer = if method == "browser.close" && !close_answers {
+                    json!({"id": call["id"], "type": "error", "error": "unknown error", "message": "test refusal"})
+                } else {
+                    json!({"id": call["id"], "type": "success", "result": result})
+                };
+                stream
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        (port, methods)
+    }
+
+    #[tokio::test]
+    async fn the_key_gets_its_expiry_before_firefox_is_asked_to_quit() {
+        let (port, methods) = fake_firefox(true).await;
+        let bidi = Bidi::new(port);
+        keep_msal_cache_key(&bidi).await.unwrap();
+        quit(&bidi).await.unwrap();
+        let methods = methods.lock().unwrap().clone();
+        let position = |name: &str| methods.iter().position(|method| method == name);
+        assert!(position("storage.setCookie").unwrap() < position("browser.close").unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_refused_quit_is_an_error() {
+        let (port, _) = fake_firefox(false).await;
+        let bidi = Bidi::new(port);
+        assert!(quit(&bidi).await.is_err());
+    }
 
     fn bindings() -> HashMap<String, String> {
         HashMap::from([("sink#1".to_owned(), "sink".to_owned())])

@@ -1,11 +1,13 @@
 #![allow(dead_code)]
 
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use browser::{
-    Browser, BrowserError, Config, ConfigInputs, LaunchRequest, Launcher, Platform, Timeouts,
+    Browser, BrowserError, Config, ConfigInputs, LaunchRequest, Launcher, Owner, Platform, Timeouts,
 };
 use futures_util::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -21,6 +23,8 @@ pub struct MockState {
     pub opened: usize,
     pub hung: bool,
     pub ignore_close: bool,
+    /// Earlier pages per tab id, before its current URL.
+    pub history: std::collections::HashMap<String, Vec<String>>,
 }
 
 fn numbered(urls: &[&str]) -> Vec<(String, String)> {
@@ -30,28 +34,41 @@ fn numbered(urls: &[&str]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Ports handed to a mock in this process. A mock binds its port only in `start`, so a stopped
+/// browser refuses connections; until then the OS may hand the same free port to a parallel test.
+/// The set never shrinks: a mock that `kill` stopped binds the same port again in `start`.
+static HANDED_OUT: LazyLock<Mutex<HashSet<u16>>> = LazyLock::new(Mutex::default);
+
 pub struct MockChrome {
     pub port: u16,
     pub state: Arc<Mutex<MockState>>,
     kill: Arc<Notify>,
     task: Mutex<Option<JoinHandle<()>>>,
+    /// Counts starts, standing in for the listening process's PID.
+    starts: AtomicU32,
 }
 
 impl MockChrome {
     pub async fn new() -> Arc<MockChrome> {
-        let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = probe.local_addr().unwrap().port();
-        drop(probe);
+        let port = loop {
+            let probe = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = probe.local_addr().unwrap().port();
+            if HANDED_OUT.lock().unwrap().insert(port) {
+                break port;
+            }
+        };
         Arc::new(MockChrome {
             port,
             state: Arc::default(),
             kill: Arc::new(Notify::new()),
             task: Mutex::new(None),
+            starts: AtomicU32::new(0),
         })
     }
 
     pub async fn start(&self, urls: &[&str]) {
         let listener = TcpListener::bind(("127.0.0.1", self.port)).await.unwrap();
+        self.starts.fetch_add(1, Ordering::SeqCst);
         {
             let mut state = self.state.lock().unwrap();
             state.tabs = numbered(urls);
@@ -120,6 +137,13 @@ impl MockChrome {
         self.state.lock().unwrap().tabs = numbered(urls);
     }
 
+    pub fn set_history(&self, id: &str, earlier: &[&str]) {
+        self.state.lock().unwrap().history.insert(
+            id.to_owned(),
+            earlier.iter().map(|url| (*url).to_owned()).collect(),
+        );
+    }
+
     pub fn set_attached(&self, ids: &[&str]) {
         self.state.lock().unwrap().attached = ids.iter().map(|id| (*id).to_owned()).collect();
     }
@@ -172,6 +196,35 @@ async fn handle_connection(
                     std::future::pending::<()>().await;
                 }
                 serde_json::json!({"result": {"type": "number", "value": 2}})
+            }
+            ("Page.getNavigationHistory", Some(id)) => {
+                let urls = {
+                    let state = state.lock().unwrap();
+                    state
+                        .tabs
+                        .iter()
+                        .find(|(tab_id, _)| tab_id == id)
+                        .map(|(_, current)| {
+                            let mut urls = state.history.get(id).cloned().unwrap_or_default();
+                            urls.push(current.clone());
+                            urls
+                        })
+                };
+                let Some(urls) = urls else {
+                    let reply =
+                        serde_json::json!({"id": request["id"], "error": {"message": "No target"}});
+                    let _ = futures_util::SinkExt::send(
+                        &mut socket,
+                        tokio_tungstenite::tungstenite::Message::text(reply.to_string()),
+                    )
+                    .await;
+                    return;
+                };
+                let entries: Vec<_> = urls
+                    .iter()
+                    .map(|url| serde_json::json!({"url": url}))
+                    .collect();
+                serde_json::json!({"currentIndex": entries.len() - 1, "entries": entries})
             }
             ("Target.getTargets", None) => {
                 let state = state.lock().unwrap();
@@ -282,6 +335,8 @@ pub struct FakeLauncher {
     pub foreign: Mutex<Option<Vec<&'static str>>>,
     pub kills: Mutex<usize>,
     pub own_profile: Mutex<Option<bool>>,
+    /// How often the owner of the port was looked up.
+    pub owner_checks: Mutex<usize>,
 }
 
 impl Launcher for FakeLauncher {
@@ -308,8 +363,20 @@ impl Launcher for FakeLauncher {
         Ok(())
     }
 
-    fn runs_own_profile(&self, _port: u16) -> Option<bool> {
-        *self.own_profile.lock().unwrap()
+    fn runs_own_profile(&self, _port: u16) -> Option<Owner> {
+        *self.owner_checks.lock().unwrap() += 1;
+        let pid = self.mock.starts.load(Ordering::SeqCst);
+        self.own_profile.lock().unwrap().map(|own| {
+            if own {
+                Owner::This { pid }
+            } else {
+                Owner::Other
+            }
+        })
+    }
+
+    fn alive(&self, pid: u32) -> bool {
+        pid == self.mock.starts.load(Ordering::SeqCst)
     }
 }
 
@@ -339,7 +406,8 @@ pub async fn harness() -> Harness {
         fail: Mutex::new(false),
         foreign: Mutex::default(),
         kills: Mutex::default(),
-        own_profile: Mutex::default(),
+        own_profile: Mutex::new(Some(true)),
+        owner_checks: Mutex::default(),
     });
     let timeouts = Timeouts {
         start: Duration::from_secs(5),

@@ -31,7 +31,7 @@ pub fn pending_row(
     MessageRow {
         key,
         conversation_id,
-        author: "You".to_owned(),
+        author: app_base::ui_locale::tr("common.you"),
         sender_id: my_user_id,
         application_id: None,
         created_at,

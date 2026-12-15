@@ -106,6 +106,7 @@ const IMAGE_TOKEN_PREFIX: &str = "image-";
 
 pub fn bind_keys(cx: &mut App) {
     super::shortcuts::bind_scopes(cx, &[super::shortcuts::Scope::Composer]);
+    super::shortcuts::bind_composer_paging_keys(cx);
 }
 
 enum UploadEvent {
@@ -271,7 +272,7 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -333,6 +334,12 @@ impl Composer {
         });
         let fun_picker = cx.new(|cx| FunPicker::new(app.clone(), window, cx));
         let picker_subscription = cx.subscribe_in(&fun_picker, window, Self::on_fun_pick);
+        let locale_observer =
+            cx.observe_global::<crate::active_locale::ActiveLocale>(|this, cx| {
+                this.emoji_popup = None;
+                this.update_emoji(cx);
+                cx.notify();
+            });
         let decorations = input.update(cx, |state, cx| {
             (
                 state.create_decorations_collection(Vec::new(), cx),
@@ -419,7 +426,13 @@ impl Composer {
             cloud_picker: None,
             delivery_menu: false,
             plus_menu: false,
-            _subscriptions: [subscription, observer, image_observer, picker_subscription],
+            _subscriptions: [
+                subscription,
+                observer,
+                image_observer,
+                picker_subscription,
+                locale_observer,
+            ],
         }
     }
 
@@ -949,6 +962,32 @@ impl Composer {
                 .is_some_and(|popup| !popup.candidates.is_empty())
     }
 
+    /// Page Up, Page Down, Home and End scroll the messages only from the message
+    /// box itself while it holds nothing, and no menu or edit could take the key.
+    /// The inline reply box of a channel post sits inside the list it would scroll.
+    fn paging_keys_scroll_messages(&self, window: &Window, cx: &App) -> bool {
+        !self.inline
+            && self.input.focus_handle(cx).is_focused(window)
+            && !self.cell_has_focus(window, cx)
+            && self.table_menu.is_none()
+            && self.link_editor.is_none()
+            && self.schedule.is_none()
+            && !self.popup_is_open()
+            && self.editing.is_none()
+            && self.draft.text().is_empty()
+            && self.is_empty(cx)
+    }
+
+    /// The paging keys arrive as scroll actions; anywhere they should edit text,
+    /// they go back to the focused field as the movement they replace.
+    fn paging_key(&mut self, movement: impl Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.paging_keys_scroll_messages(window, cx) {
+            cx.propagate();
+        } else {
+            window.dispatch_action(Box::new(movement), cx);
+        }
+    }
+
     fn move_highlight(&mut self, delta: isize, cx: &mut Context<Self>) {
         if let Some(popup) = self.slash_popup.as_mut() {
             popup.move_highlight(delta);
@@ -1037,6 +1076,10 @@ impl Composer {
         }
         self.schedule_draft_save(cx);
         cx.notify();
+    }
+
+    pub fn reply_target_id(&self) -> Option<&str> {
+        self.reply.as_ref().map(|reply| reply.message_id.as_str())
     }
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
@@ -1362,6 +1405,21 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.input.focus_handle(cx).contains_focused(window, cx) || self.cell_has_focus(window, cx)
+    }
+
+    /// Whether the input with the keyboard (a table cell or the main input) holds IME marked (not
+    /// yet committed) text.
+    pub fn is_composing(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let input = self
+            .focused_cell_input(window, cx)
+            .unwrap_or_else(|| self.input.clone());
+        input.update(cx, |state, cx| {
+            state.marked_text_range(window, cx).is_some()
+        })
     }
 
     fn render_emoji_popup(

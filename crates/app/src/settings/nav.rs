@@ -57,6 +57,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         SettingsSection::General => vec![
             tr("settings.general.auto_start"),
             tr("settings.general.open_in_background"),
+            tr("settings.general.reopen_last_view"),
             tr("settings.general.show_in_tray"),
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
@@ -88,7 +89,6 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.appearance.first_day.title"),
             tr("settings.appearance.theme"),
             tr("settings.appearance.color_scheme"),
-            tr("settings.appearance.app_icon"),
         ],
         SettingsSection::Chats => vec![
             tr("settings.chats.density"),
@@ -104,23 +104,23 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             CALENDAR_ACCOUNTS_TERMS.iter().map(|key| tr(key)).collect()
         }
         SettingsSection::Devices => vec![
-            "Speaker".to_owned(),
-            "Microphone".to_owned(),
+            tr("calls.prejoin.speaker"),
+            tr("calls.prejoin.microphone"),
             tr("settings.devices.auto_gain"),
             tr("settings.devices.noise_suppression"),
             tr("calls.chrome.music_mode"),
-            "Camera".to_owned(),
-            "Background".to_owned(),
-            "Soft focus".to_owned(),
-            "Adjust brightness".to_owned(),
-            "Mirror my video".to_owned(),
-            "Make a test call".to_owned(),
-            "Save a test report after each call".to_owned(),
+            tr("calls.prejoin.camera"),
+            tr("calls.prejoin.background"),
+            tr("calls.chrome.soft_focus"),
+            tr("calls.chrome.adjust_brightness"),
+            tr("calls.chrome.mirror_video"),
+            tr("status_menu.test_call"),
+            tr("settings.devices.report"),
         ],
-        SettingsSection::Agents => vec!["Claude".to_owned(), "Agent runs".to_owned()],
+        SettingsSection::Agents => vec!["Claude".to_owned(), tr("settings.nav.agent_runs")],
         SettingsSection::Mcp => vec![
             "Model Context Protocol".to_owned(),
-            "Conversation access".to_owned(),
+            tr("settings.mcp.conversation_access"),
         ],
         SettingsSection::Help => vec![
             tr("settings.help.create_bundle"),
@@ -129,7 +129,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             "diagnostics".to_owned(),
             "support".to_owned(),
         ],
-        SettingsSection::About => vec!["Version".to_owned(), "Build".to_owned()],
+        SettingsSection::About => vec![tr("settings.help.version"), tr("settings.about.build")],
     }
 }
 
@@ -418,6 +418,7 @@ mod tests {
             SettingsSection::General => &[
                 "settings.general.auto_start",
                 "settings.general.open_in_background",
+                "settings.general.reopen_last_view",
                 "settings.general.show_in_tray",
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",
@@ -443,7 +444,6 @@ mod tests {
             SettingsSection::Appearance => &[
                 "settings.appearance.theme",
                 "settings.appearance.color_scheme",
-                "settings.appearance.app_icon",
             ],
             SettingsSection::Chats => &[
                 "settings.chats.density",
@@ -505,8 +505,14 @@ mod tests {
                     .into_iter()
                     .filter(|term| !translated.contains(term))
                 {
+                    // A page may write the text itself or take it from the catalog.
+                    let in_catalog = source
+                        .split('"')
+                        .skip(1)
+                        .step_by(2)
+                        .any(|key| key.contains('.') && crate::i18n::tr(key) == term);
                     assert!(
-                        source.contains(&term),
+                        source.contains(&term) || in_catalog,
                         "{term} is not on {}",
                         label(section)
                     );

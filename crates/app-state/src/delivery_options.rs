@@ -6,10 +6,32 @@ use crate::app_state::AppState;
 use crate::data::is_one_on_one;
 use crate::runtime;
 
-pub const DELIVERY_BUTTON_TITLE: &str = "Set delivery options";
+pub fn delivery_button_title() -> String {
+    app_base::ui_locale::tr("state.delivery.button_title")
+}
 pub const URGENT_MAX_MEMBERS: usize = 20;
-pub const URGENT_TOO_MANY_MEMBERS: &str = "Unavailable in chats with more than 20 people";
+pub fn urgent_too_many_members() -> String {
+    app_base::ui_locale::tr("state.delivery.urgent_too_many")
+}
 const MEETING_KIND: &str = "meeting";
+
+impl DeliveryOption {
+    pub fn header_text(&self) -> String {
+        app_base::ui_locale::tr(match self.importance {
+            MessageImportance::Normal => "state.delivery.standard",
+            MessageImportance::High => "state.delivery.important",
+            MessageImportance::Urgent => "state.delivery.urgent",
+        })
+    }
+
+    pub fn content_text(&self) -> String {
+        app_base::ui_locale::tr(match self.importance {
+            MessageImportance::Normal => "state.delivery.standard_content",
+            MessageImportance::High => "state.delivery.important_content",
+            MessageImportance::Urgent => "state.delivery.urgent_content",
+        })
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeliveryOption {
@@ -145,11 +167,11 @@ pub fn allowed_importance(
     }
 }
 
-pub fn urgent_banner(member_count: usize) -> &'static str {
+pub fn urgent_banner(member_count: usize) -> String {
     if member_count > 2 {
-        "Notify recipients every 2 minutes for 20 minutes"
+        app_base::ui_locale::tr("state.delivery.banner_many")
     } else {
-        "Notify recipient every 2 minutes for 20 minutes"
+        app_base::ui_locale::tr("state.delivery.banner_one")
     }
 }
 

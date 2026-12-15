@@ -57,15 +57,15 @@ pub enum PresenceKind {
 }
 
 impl PresenceKind {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            PresenceKind::Available => "Available",
-            PresenceKind::Busy => "Busy",
-            PresenceKind::DoNotDisturb => "Do not disturb",
-            PresenceKind::Away => "Away",
-            PresenceKind::OutOfOffice => "Out of office",
-            PresenceKind::Offline => "Offline",
-            PresenceKind::Unknown => "",
+            PresenceKind::Available => app_base::ui_locale::tr("status.available"),
+            PresenceKind::Busy => app_base::ui_locale::tr("status.busy"),
+            PresenceKind::DoNotDisturb => app_base::ui_locale::tr("status.do_not_disturb"),
+            PresenceKind::Away => app_base::ui_locale::tr("status.away"),
+            PresenceKind::OutOfOffice => app_base::ui_locale::tr("state.presence.out_of_office"),
+            PresenceKind::Offline => app_base::ui_locale::tr("status.offline"),
+            PresenceKind::Unknown => String::new(),
         }
     }
 
@@ -334,7 +334,7 @@ impl Directory {
         }
     }
 
-    pub fn status_label(&self, user_id: &str, presence: Presence) -> &'static str {
+    pub fn status_label(&self, user_id: &str, presence: Presence) -> String {
         match self.activity.get(user_id) {
             Some(activity) if matches!(presence, Presence::Live(_)) => activity_label(*activity),
             _ => presence.kind().label(),
@@ -634,7 +634,8 @@ fn folder_kind(kind: &str) -> FolderKind {
     }
 }
 
-pub fn folders(store: &Store, pinned_ids: &[String]) -> Vec<FolderInfo> {
+/// The stored folders. Before the first folder read, an empty Favorites folder.
+pub fn folders(store: &Store) -> Vec<FolderInfo> {
     let stored: Vec<FolderInfo> = store
         .folders()
         .unwrap_or_default()
@@ -655,7 +656,7 @@ pub fn folders(store: &Store, pinned_ids: &[String]) -> Vec<FolderInfo> {
         name: String::new(),
         kind: FolderKind::Favorites,
         expanded: None,
-        conversation_ids: pinned_ids.to_vec(),
+        conversation_ids: Vec::new(),
     }]
 }
 
@@ -734,12 +735,14 @@ pub fn shown_presence(availability: Availability, activity: Option<Activity>) ->
     }
 }
 
-pub fn activity_label(activity: Activity) -> &'static str {
+pub fn activity_label(activity: Activity) -> String {
     match activity {
-        Activity::InACall => "In a call",
-        Activity::InAConferenceCall | Activity::InAMeeting => "In a meeting",
-        Activity::Presenting => "Presenting",
-        Activity::OutOfOffice => "Out of office",
+        Activity::InACall => app_base::ui_locale::tr("state.presence.in_call"),
+        Activity::InAConferenceCall | Activity::InAMeeting => {
+            app_base::ui_locale::tr("state.presence.in_meeting")
+        }
+        Activity::Presenting => app_base::ui_locale::tr("state.presence.presenting"),
+        Activity::OutOfOffice => app_base::ui_locale::tr("state.presence.out_of_office"),
     }
 }
 
@@ -775,6 +778,46 @@ pub fn fetch_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
     run(async move { engine.fetch_image(&image).await.map(|_| ()) })
 }
 
+/// A card image as the engine fetches it: keyed by its URL.
+pub fn card_image(url: &str) -> teams_core::ImageRef {
+    teams_core::ImageRef {
+        id: format!("card-{url}"),
+        url: url.to_owned(),
+        width: None,
+        height: None,
+        alt: None,
+    }
+}
+
+/// Public https card images: the engine fetches them without a token, so their size is known and the
+/// row is measured again once they are in (a picture without a height would otherwise keep the strip's).
+pub fn public_card_images(
+    cards: &[teams_core::AdaptiveCard],
+) -> impl Iterator<Item = teams_core::ImageRef> + '_ {
+    cards
+        .iter()
+        .flat_map(teams_core::AdaptiveCard::image_urls)
+        .filter(|url| url.starts_with("https://") && !teams_core::is_account_image_url(url))
+        .map(card_image)
+}
+
+/// Card images behind the Teams URL proxy or AMS: they need the account's token, so the engine fetches them.
+pub fn account_card_images(
+    cards: &[teams_core::AdaptiveCard],
+) -> impl Iterator<Item = teams_core::ImageRef> + '_ {
+    cards
+        .iter()
+        .flat_map(teams_core::AdaptiveCard::image_urls)
+        .filter(|url| teams_core::is_account_image_url(url))
+        .map(card_image)
+}
+
+/// A public picture fetched without the account's token, so its size is known before it is drawn.
+pub fn fetch_public_image(engine: &Arc<Engine>, image: teams_core::ImageRef) -> Done {
+    let engine = engine.clone();
+    run(async move { engine.fetch_public_image(&image).await.map(|_| ()) })
+}
+
 /// A public Teams emoticon image for the demo, saved in the user's cache folder; `None` when it cannot
 /// be fetched (offline).
 pub async fn download_demo_emoticon(url: String) -> Option<std::path::PathBuf> {
@@ -796,7 +839,8 @@ pub async fn download_demo_emoticon(url: String) -> Option<std::path::PathBuf> {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
     // The user's own cache folder, not the shared temp folder another user could plant files in.
-    let folder = store::account::project_dirs()?
+    let folder = store::account::process()
+        .dirs()?
         .cache_dir()
         .join("demo-emoticons");
     std::fs::create_dir_all(&folder).ok()?;
@@ -857,6 +901,42 @@ pub fn remove_from_folder(engine: &Arc<Engine>, conversation_id: &str, folder_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_https_card_images_are_requested_apart_from_account_ones() {
+        let proxied = "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fbar.png&v=1";
+        let card = teams_core::AdaptiveCard::parse(
+            &serde_json::json!({"body": [
+                {"type": "Image", "url": proxied},
+                {"type": "Image", "url": "https://img.example/public.png"},
+                {"type": "Image", "url": "http://img.example/plain.png"},
+                {"type": "Image", "url": "data:image/png;base64,AAAA"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let requested: Vec<String> = public_card_images(&[card]).map(|image| image.url).collect();
+        assert_eq!(requested, ["https://img.example/public.png"]);
+    }
+
+    #[test]
+    fn only_card_images_behind_the_proxy_or_ams_are_requested() {
+        let proxied = "https://eu-prod.asyncgw.teams.microsoft.com/urlp/v1/url/content?url=https%3A%2F%2Fforms.example.com%2Fbar.png&v=1";
+        let ams = "https://eu-api.asm.skype.com/v1/objects/0-example/views/imgo";
+        let card = teams_core::AdaptiveCard::parse(
+            &serde_json::json!({"body": [
+                {"type": "Image", "url": proxied},
+                {"type": "Image", "url": "https://img.example/public.png"},
+                {"type": "Container", "items": [{"type": "Image", "url": ams}]}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let requested: Vec<String> = account_card_images(&[card])
+            .map(|image| image.url)
+            .collect();
+        assert_eq!(requested, [proxied, ams]);
+    }
 
     #[test]
     fn an_address_is_looked_up_once_whatever_its_case() {

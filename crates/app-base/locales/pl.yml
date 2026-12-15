@@ -101,7 +101,6 @@ settings:
     language: JĘZYK
     regional_format: FORMAT REGIONALNY
     theme: MOTYW
-    app_icon: IKONA APLIKACJI
     appearance_and_sound: WYGLĄD I DŹWIĘK
     sound: DŹWIĘK
   calendar:
@@ -195,6 +194,8 @@ settings:
   general:
     auto_start: Automatycznie uruchamiaj Teams
     open_in_background: Otwieraj aplikację w tle
+    reopen_last_view: "Wracaj do ostatniego miejsca"
+    reopen_last_view_detail: "Otwiera ostatni czat, kanał lub widok po uruchomieniu aplikacji. Wyłączone uruchamia aplikację na Czacie. Dotyczy tylko tej organizacji"
     show_in_tray: Pokazuj ikonę w zasobniku
     show_in_tray_detail: "Na pasku menu macOS lub w zasobniku systemowym. Bez niej zamknięcie okna kończy aplikację"
     close_to_tray: "Po zamknięciu nie kończ działania aplikacji"
@@ -250,9 +251,6 @@ settings:
     theme_light: Jasny
     theme_dark: Ciemny
     theme_high_contrast: Duży kontrast
-    app_icon: Ikona aplikacji
-    app_icon_detail_windows: "Widoczna na pasku tytułu, pasku zadań i w zasobniku. Przypięte skróty zachowują ikonę pliku .exe"
-    app_icon_detail: "Widoczna na pasku tytułu, pasku zadań i w zasobniku"
     language:
       title: Język
       detail: Język Rusty Teams i kontrolek
@@ -722,6 +720,7 @@ auth:
     personal_account_unsupported: Osobiste konta Microsoft nie są jeszcze obsługiwane. Zaloguj się kontem służbowym lub szkolnym. Aplikacja sprawdza ponownie co minutę.
     live_unavailable: Aktualizacje na żywo są niedostępne
     last_synced: "Ostatnia synchronizacja: %{time}"
+    sign_in_page: "Strona logowania: %{host}"
   email_prompt:
     title: Zaloguj się do Teams
     hint: Podaj adres e-mail, aby aplikacja odróżniła konto służbowe lub szkolne od osobistego.

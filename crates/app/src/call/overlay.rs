@@ -17,7 +17,7 @@ use super::share_overlay::{
 use crate::app_state::AppState;
 use crate::notify::platform::{self, NativeHandle, ScreenRect, ShareGeometry, WorkArea};
 use crate::views::call_mini_window::MiniWindowView;
-use crate::views::call_pop_out::{POP_OUT_SIZE, POP_OUT_TITLE, SharePopOutView};
+use crate::views::call_pop_out::{POP_OUT_SIZE, SharePopOutView, pop_out_title};
 use crate::views::call_share_gallery::ShareGalleryView;
 use crate::views::call_window::{
     CALL_WINDOW_MIN_SIZE, CALL_WINDOW_SIZE, CallWindowView, call_window_title,
@@ -175,6 +175,9 @@ fn overlay_options(role: Role, rect: ScreenRect, scale: f32) -> WindowOptions {
         focus: false,
         show: true,
         kind: WindowKind::PopUp,
+        // Linux: asked for server decorations (GPUI's default), KWin puts a title bar on the
+        // popup. The window grows by the client frame instead (`Root::content_sized`).
+        window_decorations: Some(WindowDecorations::Client),
         is_movable: matches!(role, Role::Mini | Role::Gallery),
         is_resizable: false,
         is_minimizable: false,
@@ -673,7 +676,7 @@ impl CallWindows {
                 cx,
             ))),
             titlebar: Some(TitlebarOptions {
-                title: Some(POP_OUT_TITLE.into()),
+                title: Some(pop_out_title().into()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -835,7 +838,11 @@ impl CallWindows {
                         .into(),
                     Role::Border(_) => cx.new(|_| ShareBorderView).into(),
                 };
-                cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
+                cx.new(|cx| {
+                    base::Root::new(view, window, cx)
+                        .content_sized()
+                        .bg(transparent_black())
+                })
             });
             let placed = opened.ok().map(|handle| {
                 let handle = AnyWindowHandle::from(handle);

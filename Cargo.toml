@@ -5,7 +5,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2024"
-version = "0.8.0"
+version = "0.9.0"
 license = "MIT"
 publish = false
 
@@ -55,6 +55,7 @@ webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
 nokhwa = { path = "vendor/nokhwa" }
 nokhwa-bindings-macos = { path = "vendor/nokhwa-bindings-macos" }
+xim-ctext = { path = "vendor/xim-ctext" }
 
 [profile.dev]
 debug = "line-tables-only"

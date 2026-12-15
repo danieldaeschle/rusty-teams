@@ -16,6 +16,7 @@ const QUOTE_INDENT: f32 = 12.;
 /// Room before code lines: the line numbers sit in it.
 pub const CODE_INDENT: f32 = 36.;
 const LIST_LEVEL_INDENT: f32 = 18.;
+const LIST_CONTINUATION_INDENT: f32 = 14.;
 const HEADING_SCALES: [f32; 3] = [1.6, 1.35, 1.15];
 const INDENT_STEP: f32 = teams_core::INDENT_PIXELS as f32;
 const HIGHLIGHT_RADIUS: f32 = 3.;
@@ -38,6 +39,11 @@ fn line_indent(kind: &LineKind) -> f32 {
         LineKind::Code(_) => CODE_INDENT,
         LineKind::Bullet(depth) | LineKind::Numbered(depth) => {
             LIST_LEVEL_INDENT * f32::from(*depth)
+        }
+        LineKind::QuotedList { depth, .. } => QUOTE_INDENT + LIST_LEVEL_INDENT * f32::from(*depth),
+        LineKind::ListContinuation { depth, quoted, .. } => {
+            let quote = if *quoted { QUOTE_INDENT } else { 0. };
+            quote + LIST_LEVEL_INDENT * f32::from(*depth) + LIST_CONTINUATION_INDENT
         }
     }
 }
@@ -198,6 +204,19 @@ pub fn draft_style(draft: &Draft, mono: SharedString) -> DraftStyle {
     let mut index = 0;
     while index < kinds.len() {
         let kind = &kinds[index];
+        if kind.is_quoted() && (index == 0 || !kinds[index - 1].is_quoted()) {
+            let quote_end = index
+                + kinds[index..]
+                    .iter()
+                    .take_while(|kind| kind.is_quoted())
+                    .count();
+            ranges.push(
+                RangeDecoration::new(block_range(draft, index..quote_end))
+                    .with_style(RangeDecorationStyle::Bar)
+                    .with_color(theme::border_strong())
+                    .with_radius(px(QUOTE_BAR_WIDTH)),
+            );
+        }
         let run_end = index
             + kinds[index..]
                 .iter()
@@ -238,15 +257,15 @@ pub fn draft_style(draft: &Draft, mono: SharedString) -> DraftStyle {
                 continue;
             }
             match kind {
-                LineKind::Quote => {
-                    text.push(TextDecoration::new(content, color(theme::text_soft())))
-                }
                 LineKind::Code(_) => {
                     text.extend(code_pieces(content, &tokens).map(|(range, style)| {
                         TextDecoration::new(range, style).with_font_family(mono.clone())
                     }))
                 }
                 LineKind::Heading(level) => text.push(heading_decoration(content, *level)),
+                _ if kind.is_quoted() => {
+                    text.push(TextDecoration::new(content, color(theme::text_soft())))
+                }
                 _ => {}
             }
         }
@@ -257,12 +276,6 @@ pub fn draft_style(draft: &Draft, mono: SharedString) -> DraftStyle {
                     .with_color(theme::code_surface())
                     .with_border(theme::code_frame())
                     .with_radius(px(CODE_BLOCK_RADIUS)),
-            ),
-            LineKind::Quote => Some(
-                RangeDecoration::new(block_range(draft, index..run_end))
-                    .with_style(RangeDecorationStyle::Bar)
-                    .with_color(theme::border_strong())
-                    .with_radius(px(QUOTE_BAR_WIDTH)),
             ),
             _ => None,
         };
@@ -388,6 +401,93 @@ mod tests {
             ranges.windows(2).all(|pair| pair[0].end <= pair[1].start),
             "{ranges:?}"
         );
+    }
+
+    #[test]
+    fn a_quote_with_a_list_gets_one_bar_and_list_indents_inside_it() {
+        let draft = Draft::from_lines(&[
+            line(LineKind::Text, "before"),
+            line(LineKind::Quote, "Intro"),
+            line(LineKind::Quote, ""),
+            line(
+                LineKind::QuotedList {
+                    ordered: false,
+                    depth: 0,
+                },
+                "Alpha",
+            ),
+            line(
+                LineKind::QuotedList {
+                    ordered: false,
+                    depth: 1,
+                },
+                "Beta",
+            ),
+            line(
+                LineKind::ListContinuation {
+                    ordered: false,
+                    depth: 1,
+                    quoted: true,
+                },
+                "more",
+            ),
+            line(LineKind::Text, "after"),
+        ]);
+        let style = draft_style(&draft, "Mono".into());
+        let bars: Vec<_> = style
+            .ranges
+            .iter()
+            .filter(|range| range.style() == RangeDecorationStyle::Bar)
+            .map(|range| range.range().clone())
+            .collect();
+        assert_eq!(bars, [block_range(&draft, 1..6)]);
+        let starts = draft.line_ranges();
+        assert_eq!(
+            style.indents,
+            [
+                (starts[1].start, gpui_kit::px(12.)),
+                (starts[2].start, gpui_kit::px(12.)),
+                (starts[3].start, gpui_kit::px(12.)),
+                (starts[4].start, gpui_kit::px(30.)),
+                (starts[5].start, gpui_kit::px(44.)),
+            ]
+        );
+        assert_eq!(
+            style.markers,
+            [draft.marker_range(3), draft.marker_range(4)],
+            "a continuation hangs no marker"
+        );
+        let soft: Vec<_> = style
+            .text
+            .iter()
+            .map(|decoration| &draft.text()[decoration.range.clone()])
+            .collect();
+        for quoted in ["Intro", "Alpha", "Beta", "more"] {
+            assert!(soft.contains(&quoted), "{quoted} is dimmed: {soft:?}");
+        }
+        assert!(!soft.contains(&"before") && !soft.contains(&"after"));
+    }
+
+    #[test]
+    fn a_continuation_hangs_under_its_item_text() {
+        let draft = Draft::from_lines(&[
+            line(LineKind::Numbered(0), "one"),
+            line(
+                LineKind::ListContinuation {
+                    ordered: true,
+                    depth: 0,
+                    quoted: false,
+                },
+                "more",
+            ),
+        ]);
+        let style = draft_style(&draft, "Mono".into());
+        assert_eq!(
+            style.indents,
+            [(draft.line_ranges()[1].start, gpui_kit::px(14.))]
+        );
+        assert_eq!(style.markers, [draft.marker_range(0)]);
+        assert!(style.ranges.is_empty());
     }
 
     #[test]

@@ -17,7 +17,6 @@ use crate::backend::Engine;
 use crate::data::PresenceKind;
 
 pub const NOTE_LIMIT: usize = 280;
-const WORK_LOCATION_FAILED: &str = "Work location couldn't be set. Try again.";
 pub const NOTE_DURATIONS: [NoteDuration; 5] = [
     NoteDuration::Never,
     NoteDuration::OneHour,
@@ -38,13 +37,13 @@ pub enum NoteDuration {
 impl NoteDuration {
     pub const DEFAULT: NoteDuration = NoteDuration::Today;
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            NoteDuration::Never => "Never",
-            NoteDuration::OneHour => "1 hour",
-            NoteDuration::FourHours => "4 hours",
-            NoteDuration::Today => "Today",
-            NoteDuration::ThisWeek => "This week",
+            NoteDuration::Never => app_base::ui_locale::tr("status.duration_never"),
+            NoteDuration::OneHour => app_base::ui_locale::tr("status.duration_1_hour"),
+            NoteDuration::FourHours => app_base::ui_locale::tr("status.duration_4_hours"),
+            NoteDuration::Today => app_base::ui_locale::tr("status.duration_today"),
+            NoteDuration::ThisWeek => app_base::ui_locale::tr("status.duration_this_week"),
         }
     }
 
@@ -87,7 +86,7 @@ where
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateSummary {
-    pub label: &'static str,
+    pub label: String,
     pub presence: PresenceKind,
     pub until: Option<String>,
 }
@@ -109,9 +108,9 @@ where
                 .map(|expires_at| until_label(expires_at, now)),
         },
         None => StateSummary {
-            label: match live.label() {
-                "" => "Set status",
-                label => label,
+            label: match live.label().as_str() {
+                "" => app_base::ui_locale::tr("status.set_status"),
+                label => label.to_owned(),
             },
             presence: live,
             until: None,
@@ -145,29 +144,29 @@ pub fn with_note(status: &PresenceStatus, note: Option<StatusNote>) -> PresenceS
     }
 }
 
-pub fn work_location_label(location: Option<WorkLocation>) -> &'static str {
+pub fn work_location_label(location: Option<WorkLocation>) -> String {
     match location {
-        None => "Set work location",
+        None => app_base::ui_locale::tr("state.work_location.set"),
         Some(WorkLocation {
             kind: WorkLocationKind::Office,
             source: WorkLocationSource::Set,
-        }) => "In the office",
+        }) => app_base::ui_locale::tr("state.work_location.office"),
         Some(WorkLocation {
             kind: WorkLocationKind::Office,
             source: WorkLocationSource::Scheduled,
-        }) => "Planned in the office",
+        }) => app_base::ui_locale::tr("state.work_location.office_planned"),
         Some(WorkLocation {
             kind: WorkLocationKind::Office,
             source: WorkLocationSource::Verified,
-        }) => "Checked in to the office",
+        }) => app_base::ui_locale::tr("state.work_location.office_checked_in"),
         Some(WorkLocation {
             kind: WorkLocationKind::Remote,
             source: WorkLocationSource::Scheduled,
-        }) => "Planned to work remotely",
+        }) => app_base::ui_locale::tr("state.work_location.remote_planned"),
         Some(WorkLocation {
             kind: WorkLocationKind::Remote,
             ..
-        }) => "Working remotely",
+        }) => app_base::ui_locale::tr("state.work_location.remote"),
     }
 }
 
@@ -251,7 +250,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            "Status",
+            app_base::ui_locale::tr("state.label.status"),
             async move { engine.set_own_availability(forced).await },
             move |state, cx| {
                 state.own_status = previous_status;
@@ -274,7 +273,7 @@ impl AppState {
             return;
         };
         self.run_chat_action(
-            "Status message",
+            app_base::ui_locale::tr("state.label.status_message"),
             async move { engine.set_own_status_note(note).await },
             move |state, cx| {
                 state.own_status = previous_status;
@@ -315,7 +314,11 @@ impl AppState {
                     return;
                 }
                 state.own_status = previous_status;
-                state.raise_notice(WORK_LOCATION_FAILED.to_owned(), None, cx);
+                state.raise_notice(
+                    app_base::ui_locale::tr("status.work_location_failed"),
+                    None,
+                    cx,
+                );
             })
             .ok();
         })
@@ -337,7 +340,7 @@ impl AppState {
 
     fn own_status_engine(&mut self, cx: &mut Context<Self>) -> Option<Option<Arc<Engine>>> {
         if self.mode.read_only {
-            self.raise_notice("Read-only mode: status not changed".to_owned(), None, cx);
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.status"), None, cx);
             return None;
         }
         match self.engine.clone() {
@@ -443,16 +446,16 @@ mod tests {
         assert_eq!(
             state_summary(&status, PresenceKind::Available, &now),
             StateSummary {
-                label: "Do not disturb",
+                label: "Do not disturb".to_owned(),
                 presence: PresenceKind::DoNotDisturb,
                 until: Some("until 15:30".into()),
             }
         );
         let automatic = state_summary(&PresenceStatus::default(), PresenceKind::Away, &now);
-        assert_eq!(automatic.label, "Away");
+        assert_eq!(automatic.label.as_str(), "Away");
         assert_eq!(automatic.until, None);
         let unknown = state_summary(&PresenceStatus::default(), PresenceKind::Unknown, &now);
-        assert_eq!(unknown.label, "Set status");
+        assert_eq!(unknown.label.as_str(), "Set status");
     }
 
     #[test]
@@ -516,7 +519,7 @@ mod tests {
 
     #[test]
     fn labels_follow_the_teams_menu() {
-        let labels: Vec<&str> = STATUS_CHOICES
+        let labels: Vec<String> = STATUS_CHOICES
             .iter()
             .map(|kind| choice_label(*kind))
             .collect();

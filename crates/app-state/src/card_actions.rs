@@ -15,9 +15,15 @@ use crate::data::{is_one_on_one, others};
 use crate::runtime;
 use crate::task_dialog::{UrlDialog, UrlDialogNext, open_url_dialog};
 
-const NOT_CONNECTED: &str = "Not connected";
-const READ_ONLY: &str = "Read-only mode";
-const CANCELLED: &str = "Cancelled";
+fn not_connected() -> String {
+    app_base::ui_locale::tr("state.card.not_connected")
+}
+fn read_only() -> String {
+    app_base::ui_locale::tr("state.card.read_only")
+}
+fn cancelled() -> String {
+    app_base::ui_locale::tr("state.card.cancelled")
+}
 const DIALOG_MESSAGE_HOLD: std::time::Duration = std::time::Duration::from_millis(2200);
 
 pub enum CardTask {
@@ -48,8 +54,8 @@ impl AppState {
         let answer = self.card_answer(&scope, task);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
-                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(CANCELLED.to_owned())),
-                None => Err(NOT_CONNECTED.to_owned()),
+                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
+                None => Err(not_connected()),
             };
             this.update(cx, |state, cx| {
                 state.finish_card_task(scope, action_key, answer, cx)
@@ -68,7 +74,7 @@ impl AppState {
             return Some(runtime::spawn(crate::demo::card_answer(task)));
         }
         if self.mode.read_only {
-            return Some(runtime::spawn(async { Err(READ_ONLY.to_owned()) }));
+            return Some(runtime::spawn(async { Err(read_only()) }));
         }
         let engine = self.engine.clone()?;
         let (conversation_id, message_id) =
@@ -118,7 +124,12 @@ impl AppState {
                 if self.replace_card(&scope, &json, cx) {
                     self.mark_done(&scope, &action_key, cx);
                 } else {
-                    self.fail_card_action(&scope, &action_key, "Unreadable card".into(), cx);
+                    self.fail_card_action(
+                        &scope,
+                        &action_key,
+                        app_base::ui_locale::tr("state.card.unreadable"),
+                        cx,
+                    );
                 }
             }
             CardActionOutcome::Message(text) => {
@@ -148,8 +159,8 @@ impl AppState {
         let answer = self.card_answer(&scope, CardTask::Submit(result));
         cx.spawn(async move |this, cx| {
             let answer = match answer {
-                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(CANCELLED.to_owned())),
-                None => Err(NOT_CONNECTED.to_owned()),
+                Some(receiver) => receiver.await.unwrap_or_else(|_| Err(cancelled())),
+                None => Err(not_connected()),
             };
             this.update(cx, |state, cx| {
                 state.finish_url_dialog_submit(&scope, answer, cx)
@@ -233,6 +244,9 @@ impl AppState {
         };
         self.cards.clear_card(&scope.card_key());
         if scope.surface == Surface::Dialog {
+            if self.task_dialog.is_some() {
+                self.request_card_images(std::slice::from_ref(&card), cx);
+            }
             if let Some(dialog) = self.task_dialog.as_mut() {
                 dialog.card = card;
             }
@@ -283,6 +297,7 @@ impl AppState {
                     return;
                 };
                 self.cards.clear_card(&CardScope::dialog_key());
+                self.request_card_images(std::slice::from_ref(&card), cx);
                 self.task_dialog = Some(TaskDialogState {
                     title,
                     card,
@@ -317,22 +332,27 @@ impl AppState {
                     ),
                     None => (String::new(), String::new(), None, Vec::new()),
                 };
+                let url_dialog = UrlDialog {
+                    title,
+                    url,
+                    fallback_url,
+                    width: dialog.width,
+                    height: dialog.height,
+                    app_id,
+                    bot_id,
+                    scope: scope.clone(),
+                    web_application_resource,
+                    valid_domains,
+                };
+                #[cfg(windows)]
                 open_url_dialog(
-                    UrlDialog {
-                        title,
-                        url,
-                        fallback_url,
-                        width: dialog.width,
-                        height: dialog.height,
-                        app_id,
-                        bot_id,
-                        scope: scope.clone(),
-                        web_application_resource,
-                        valid_domains,
-                    },
+                    url_dialog,
+                    self.task_dialog_host.clone(),
                     self.engine.clone(),
                     cx,
                 );
+                #[cfg(not(windows))]
+                open_url_dialog(url_dialog, self.engine.clone(), cx);
                 if in_dialog {
                     self.close_task_dialog(cx);
                 }
@@ -398,11 +418,7 @@ impl AppState {
         let matched = apps
             .iter()
             .find(|app| app.has_bot(application_id) || app.app_id == application_id);
-        let mut with_bots = apps.iter().filter(|app| !app.bot_ids.is_empty());
-        let app = match (matched, with_bots.next(), with_bots.next()) {
-            (Some(app), _, _) | (None, Some(app), None) => app,
-            _ => return None,
-        };
+        let app = matched?;
         Some(BotIdentity {
             name: app.name.clone(),
             icon_url: app.small_image_url.clone(),

@@ -41,12 +41,17 @@ pub fn tooltip_text(names: &[&str]) -> String {
         [only] => (*only).to_owned(),
         names if names.len() <= TOOLTIP_NAME_LIMIT => {
             let (last, lead) = names.split_last().expect("not empty");
-            format!("{} and {last}", lead.join(", "))
+            app_base::ui_locale::tr_with(
+                "state.reactions.and_last",
+                &[("names", &lead.join(", ")), ("last", last)],
+            )
         }
-        names => format!(
-            "{} and {} others",
-            names[..TOOLTIP_LEAD_NAMES].join(", "),
-            names.len() - TOOLTIP_LEAD_NAMES
+        names => app_base::ui_locale::tr_with(
+            "state.reactions.and_others",
+            &[
+                ("names", &names[..TOOLTIP_LEAD_NAMES].join(", ")),
+                ("count", &(names.len() - TOOLTIP_LEAD_NAMES).to_string()),
+            ],
         ),
     }
 }
@@ -91,7 +96,7 @@ pub fn reaction_tabs(chips: &[ReactionChip]) -> Vec<ReactionTab> {
     let total = chips.iter().map(|chip| chip.reactors.len()).sum();
     std::iter::once(ReactionTab {
         glyph: None,
-        label: "All".to_owned(),
+        label: app_base::ui_locale::tr("state.reactions.all"),
         count: total,
     })
     .chain(chips.iter().map(|chip| ReactionTab {

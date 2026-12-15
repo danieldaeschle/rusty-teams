@@ -24,10 +24,14 @@ use super::super::actions::{
 use super::super::attachment_tray::{inline_preview, render_tray};
 use super::super::format_toolbar::{self};
 use super::super::link_preview::{draft_link, link_preview_card, meeting_join_chip};
+use super::super::shortcuts::{
+    ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
+};
 use super::super::widgets::{icon, symbol};
 use super::code_language::is_code_header_token;
 use super::rule::{is_rule_token, render_rule_token};
 use super::table::{TableKey, TableLineMenu, is_table_token};
+use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
 use crate::theme::{self};
@@ -37,8 +41,8 @@ use gpui_kit::component::{
     button::{Button, ButtonCustomVariant},
     h_flex,
     input::{
-        Backspace, Copy, Cut, Delete, Enter, Escape, IndentInline, MoveDown, MoveRight, MoveUp,
-        OutdentInline, Redo, Textarea, Undo,
+        Backspace, Copy, Cut, Delete, Enter, Escape, IndentInline, MoveDown, MoveEnd, MoveHome,
+        MovePageDown, MovePageUp, MoveRight, MoveUp, OutdentInline, Redo, Textarea, Undo,
     },
     popover::Popover,
     tooltip::Tooltip,
@@ -159,7 +163,7 @@ impl Composer {
                 .items_center()
                 .text_size(px(12.))
                 .text_color(theme::text_muted())
-                .child("Formatted from Markdown")
+                .child(tr("composer.render.markdown_formatted"))
                 .child(
                     div()
                         .px(px(4.))
@@ -170,7 +174,7 @@ impl Composer {
                         .text_color(theme::text())
                         .child("Ctrl+Z"),
                 )
-                .child("plain text"),
+                .child(tr("composer.render.plain_text")),
         )
     }
     pub(super) fn render_edit_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -202,11 +206,11 @@ impl Composer {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::accent_text())
                                 .child(match edit.scheduled {
-                                    Some(send_at) => format!(
-                                        "Editing scheduled message - {}",
-                                        scheduled_label(send_at, Utc::now())
+                                    Some(send_at) => tr_with(
+                                        "composer.render.editing_scheduled",
+                                        &[("time", &scheduled_label(send_at, Utc::now()))],
                                     ),
-                                    None => "Editing message".to_owned(),
+                                    None => tr("composer.render.editing"),
                                 }),
                         )
                         .child(
@@ -256,7 +260,10 @@ impl Composer {
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::accent_text())
-                                .child(format!("Replying to {}", reply.author)),
+                                .child(tr_with(
+                                    "composer.render.replying_to",
+                                    &[("name", reply.author.as_str())],
+                                )),
                         )
                         .child(
                             div()
@@ -328,7 +335,7 @@ impl Render for Composer {
                         .rounded(px(8.))
                         .with_size(px(COMPOSER_ICON_SIZE / BUTTON_ICON_SCALE))
                         .size(px(COMPOSER_BUTTON_SIZE))
-                        .tooltip("Emoji, GIFs und Sticker")
+                        .tooltip(tr("composer.emoji_gifs_stickers"))
                         .icon(symbol("mood", COMPOSER_ICON_SIZE, theme::text_muted())),
                 )
                 .on_open_change(move |open, window, cx| {
@@ -708,6 +715,18 @@ impl Render for Composer {
                     cx.emit(event);
                     cx.stop_propagation();
                 }
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageUp, window, cx| {
+                this.paging_key(MovePageUp, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageDown, window, cx| {
+                this.paging_key(MovePageDown, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesToTop, window, cx| {
+                this.paging_key(MoveHome, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, window, cx| {
+                this.paging_key(MoveEnd, window, cx)
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
                 if this.side_input_focused(window, cx) {

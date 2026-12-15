@@ -2,6 +2,7 @@ pub mod blocks;
 pub mod elements;
 mod flow_text;
 pub mod hooks;
+pub mod link_menu;
 mod link_tooltip;
 mod selectable;
 pub(crate) mod syntax;
@@ -11,5 +12,5 @@ pub use blocks::{
 };
 pub use elements::{
     CODE_BLOCK_TAG, CODE_BODY_TAG, CODE_LINE_TAG, CODE_LINES_TAG, CODE_ROW_HEIGHT,
-    highlight_styles, render_blocks, render_code_row, render_table,
+    highlight_styles, render_blocks, render_code_row, render_table, table_preferred_width,
 };

@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-pub const RESTORE_FAILED_NOTICE: &str = "Message restore failed. Please try again";
+pub fn restore_failed_notice() -> String {
+    app_base::ui_locale::tr("state.restore_failed")
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct RestorableDeletes {

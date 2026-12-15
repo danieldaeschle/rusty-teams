@@ -1,15 +1,11 @@
 use calling::{CallCommand, Callee, MeetingOptions, MeetingRole, Modality};
 use gpui_kit::*;
 
-use super::actions::NOT_CONNECTED_NOTICE;
 use super::features::TransferCandidate;
 use super::model::{CallKind, Tile, TileState};
 use super::options_dialog::OptionsDialog;
 use crate::app_state::{AppEvent, AppState};
 use crate::runtime;
-
-const INVITE_FAILED_NOTICE: &str = "Could not add that person";
-const NO_PEER_NOTICE: &str = "This call cannot be extended";
 
 impl AppState {
     pub fn toggle_call_people(&mut self, cx: &mut Context<Self>) {
@@ -208,9 +204,9 @@ impl AppState {
             (self.engine.clone(), peer_user_id, target.user_id.clone())
         else {
             let notice = if self.engine.is_none() {
-                NOT_CONNECTED_NOTICE
+                app_base::ui_locale::tr("calls.notice.not_connected")
             } else {
-                NO_PEER_NOTICE
+                app_base::ui_locale::tr("calls.notice.no_peer")
             };
             self.drop_invited_tile(&callee.mri);
             self.raise_notice(notice.to_owned(), None, cx);
@@ -235,7 +231,11 @@ impl AppState {
                     if state.call.as_ref().is_some_and(|call| call.id == call_id) {
                         state.drop_invited_tile(&invited_mri);
                     }
-                    state.raise_notice(INVITE_FAILED_NOTICE.to_owned(), None, cx);
+                    state.raise_notice(
+                        app_base::ui_locale::tr("calls.notice.invite_failed"),
+                        None,
+                        cx,
+                    );
                 }
             })
             .ok();

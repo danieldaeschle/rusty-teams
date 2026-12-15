@@ -92,7 +92,6 @@ settings:
     language: TAAL
     regional_format: REGIONALE NOTATIE
     theme: THEMA
-    app_icon: APP-PICTOGRAM
     appearance_and_sound: UITERLIJK EN GELUID
     sound: GELUID
   calendar:
@@ -184,6 +183,8 @@ settings:
   general:
     auto_start: Teams automatisch starten
     open_in_background: Toepassing op de achtergrond openen
+    reopen_last_view: "Verdergaan waar je gebleven was"
+    reopen_last_view_detail: "Opent bij het starten de laatste chat, het laatste kanaal of de laatste weergave. Uit start in Chat. Geldt alleen voor deze organisatie"
     show_in_tray: Pictogram in het systeemvak tonen
     show_in_tray_detail: In de menubalk van macOS of in het systeemvak. Zonder pictogram sluit je de app als je het venster sluit
     close_to_tray: Bij sluiten de toepassing actief houden
@@ -237,9 +238,6 @@ settings:
     theme_light: Licht
     theme_dark: Donker
     theme_high_contrast: Hoog contrast
-    app_icon: App-pictogram
-    app_icon_detail_windows: Zichtbaar in de titelbalk, de taakbalk en het systeemvak. Vastgemaakte snelkoppelingen houden het pictogram van het .exe-bestand
-    app_icon_detail: Zichtbaar in de titelbalk, de taakbalk en het systeemvak
     language:
       title: Taal
       detail: Taal voor Rusty Teams en de besturingselementen
@@ -648,6 +646,14 @@ agents:
     start: Starten
     message_placeholder: Typ het bericht dat je wilt verzenden
     chat_invisible: Agents kunnen deze chat nog niet zien.
+    extra_placeholder: "bijv. alleen de backend, open een PR als het klaar is"
+    action_default: standaard van de actie
+    from_session: uit de sessie
+    other_distro: Die map staat in een andere WSL-distributie dan de agent
+  panel:
+    empty: Nog geen agent-runs. Wijs een bericht aan en klik op de robotknop.
+    running: Bezig
+    show: Tonen
   settings:
     note: Agents krijgen het bericht, de afzender en maximaal 20 eerdere berichten. Er gaat niets naar Teams zonder jou.
     on_this_computer: OP DEZE COMPUTER
@@ -661,6 +667,9 @@ agents:
     new_action: Nieuwe actie
     custom_agent: Aangepaste agent
     unknown_agent: Onbekende agent
+  toast:
+    open_chat: Chat openen
+    review: Bekijken
 auth:
   sign_in: Aanmelden
   splash:
@@ -686,6 +695,7 @@ auth:
     personal_account_unsupported: Persoonlijke Microsoft-accounts worden nog niet ondersteund. Meld je aan met een werk- of schoolaccount. De app controleert dit eens per minuut opnieuw.
     live_unavailable: Live-updates niet beschikbaar
     last_synced: "Laatst gesynchroniseerd %{time}"
+    sign_in_page: "Aanmeldpagina: %{host}"
 shell:
   settings_and_more: Instellingen en meer
 status_menu:

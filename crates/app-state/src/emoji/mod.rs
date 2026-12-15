@@ -7,8 +7,6 @@ use std::sync::OnceLock;
 pub use recent::Recent;
 pub use typing::{active_query, closing_code, smiley_before_space, trailing_smiley, typed_char};
 
-const INDEX: &str = include_str!("../../../app/assets/emoji/emoji.tsv");
-
 #[derive(Debug)]
 pub struct Emoji {
     pub glyph: &'static str,
@@ -45,11 +43,18 @@ enum Tier {
     Contains,
 }
 
-fn index() -> &'static [Emoji] {
-    static PARSED: OnceLock<Vec<Emoji>> = OnceLock::new();
-    PARSED.get_or_init(|| {
-        INDEX
-            .lines()
+fn index(language: &str) -> &'static [Emoji] {
+    static ENGLISH: OnceLock<Vec<Emoji>> = OnceLock::new();
+    static GERMAN: OnceLock<Vec<Emoji>> = OnceLock::new();
+    let (parsed, data) = match language {
+        "de" => (&GERMAN, include_str!("../../../app/assets/emoji/emoji.tsv")),
+        _ => (
+            &ENGLISH,
+            include_str!("../../../app/assets/emoji/emoji-en.tsv"),
+        ),
+    };
+    parsed.get_or_init(|| {
+        data.lines()
             .filter_map(|line| {
                 let mut fields = line.split('\t');
                 let glyph = fields.next()?;
@@ -142,16 +147,27 @@ fn best_match(emoji: &'static Emoji, query: &str) -> Option<(Tier, usize, Match)
 }
 
 pub fn glyphs() -> impl Iterator<Item = &'static str> {
-    index().iter().map(|emoji| emoji.glyph)
+    index(&app_base::ui_locale::active_language())
+        .iter()
+        .map(|emoji| emoji.glyph)
 }
 
-/// Ranked by: recent, exact, English prefix, German prefix, word start, contains, emoji order.
+/// Ranked by: recent, exact, shortcode prefix, localized prefix, word start, contains, emoji order.
 pub fn search(query: &str, recent: &[String], limit: usize) -> Vec<Match> {
+    search_in(
+        &app_base::ui_locale::active_language(),
+        query,
+        recent,
+        limit,
+    )
+}
+
+fn search_in(language: &str, query: &str, recent: &[String], limit: usize) -> Vec<Match> {
     let query = query.to_lowercase();
     if query.is_empty() {
         return Vec::new();
     }
-    let mut hits: Vec<(usize, Tier, usize, usize, Match)> = index()
+    let mut hits: Vec<(usize, Tier, usize, usize, Match)> = index(language)
         .iter()
         .enumerate()
         .filter_map(|(order, emoji)| {
@@ -179,29 +195,33 @@ pub fn search(query: &str, recent: &[String], limit: usize) -> Vec<Match> {
         .collect()
 }
 
-/// A full English code, or a German alias written with underscores.
+/// Keep existing colon codes stable when an English tag collides with a German alias.
 pub fn lookup(code: &str) -> Option<&'static str> {
     let code = code.to_lowercase();
-    if let Some(emoji) = index()
+    let existing = index("de");
+    if let Some(emoji) = existing
         .iter()
         .find(|emoji| emoji.codes.contains(&code.as_str()))
     {
         return Some(emoji.glyph);
     }
     let alias = code.replace('_', " ");
-    index()
-        .iter()
-        .filter_map(|emoji| {
-            let position = emoji.aliases.iter().position(|known| *known == alias)?;
-            Some((position, emoji.glyph))
-        })
-        .min_by_key(|(position, _)| *position)
-        .map(|(_, glyph)| glyph)
+    let find_alias = |entries: &[Emoji]| {
+        entries
+            .iter()
+            .filter_map(|emoji| {
+                let position = emoji.aliases.iter().position(|known| *known == alias)?;
+                Some((position, emoji.glyph))
+            })
+            .min_by_key(|(position, _)| *position)
+            .map(|(_, glyph)| glyph)
+    };
+    find_alias(existing).or_else(|| find_alias(index("en")))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Recent, lookup, search};
+    use super::{Recent, index, lookup, search, search_in};
 
     fn glyphs(query: &str, recent: &[String]) -> Vec<&'static str> {
         search(query, recent, 7)
@@ -231,8 +251,29 @@ mod tests {
     }
 
     #[test]
+    fn keyword_search_follows_the_ui_language_with_english_fallback() {
+        for language in ["en", "fr"] {
+            let found = search_in(language, "tears_of_joy", &[], 7);
+            assert_eq!(found[0].glyph, "😂");
+            assert_eq!(found[0].alias, Some("face with tears of joy"));
+            assert!(search_in(language, "daumen", &[], 7).is_empty());
+        }
+        assert!(search_in("de", "tears of joy", &[], 7).is_empty());
+    }
+
+    #[test]
+    fn both_indexes_have_the_same_glyphs_and_shortcodes_in_order() {
+        let entries = |language| {
+            index(language)
+                .iter()
+                .map(|emoji| (emoji.glyph, &emoji.codes))
+        };
+        assert!(entries("en").eq(entries("de")));
+    }
+
+    #[test]
     fn german_alias_finds_english_code() {
-        let found = search("dau", &[], 7);
+        let found = search_in("de", "dau", &[], 7);
         let thumbs = found.iter().find(|found| found.glyph == "👍").unwrap();
         assert_eq!(thumbs.code, "thumbsup");
         assert_eq!(thumbs.alias, Some("daumen hoch"));
@@ -241,7 +282,7 @@ mod tests {
 
     #[test]
     fn exact_alias_beats_alias_prefix() {
-        let found = search("herz", &[], 40);
+        let found = search_in("de", "herz", &[], 40);
         let exact = found.iter().position(|found| found.glyph == "💔").unwrap();
         let prefix = found.iter().position(|found| found.glyph == "😍").unwrap();
         assert!(exact < prefix);
@@ -249,7 +290,7 @@ mod tests {
 
     #[test]
     fn quick_reactions_lead_with_a_case_insensitive_query() {
-        let found = search("Herz", &Recent::default().glyphs(), 7);
+        let found = search_in("de", "Herz", &Recent::default().glyphs(), 7);
         assert_eq!(found[0].glyph, "❤️");
         assert_eq!(found[0].alias, Some("herz"));
     }
@@ -258,7 +299,11 @@ mod tests {
     fn lookup_takes_english_and_german_codes() {
         assert_eq!(lookup("thumbsup"), Some("👍"));
         assert_eq!(lookup("+1"), Some("👍"));
+        assert_eq!(lookup("thumbs_up"), Some("👍"));
         assert_eq!(lookup("daumen_hoch"), Some("👍"));
+        assert_eq!(lookup("auto"), Some("🚗"));
+        assert_eq!(lookup("pause"), Some("⏸️"));
+        assert_eq!(lookup("1"), Some("1️⃣"));
         assert_eq!(lookup("ganzneu"), None);
     }
 }

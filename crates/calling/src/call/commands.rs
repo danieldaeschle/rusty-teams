@@ -5,6 +5,49 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
+    tell_media_descriptions(
+        &s.remote,
+        &s.media_links,
+        mixer_share_description(&s.local_video),
+        &mut s.media_description_request,
+        timeline,
+    );
+}
+
+pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
+    match offer_same_peer(
+        &s.current,
+        s.local_video.share_mid(),
+        &s.layout_plan,
+        s.layout,
+        s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
+        s.local_hold,
+        s.local_video.camera_on(),
+        false,
+        &s.remote,
+        &s.links,
+        &s.media_leg_id,
+        &s.media_links,
+        &mut s.negotiator,
+    )
+    .await
+    {
+        Ok((browser_offer, signaled, reply_tags)) => {
+            timeline.record_sdp("local offer", &signaled.sdp);
+            s.same_peer = Some(SamePeerOffer {
+                browser_offer,
+                signaled,
+                change: Change::Share(false),
+                reply_tags,
+            });
+            s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
+            s.same_peer_grace_until = None;
+        }
+        Err(error) => timeline.record("share offer failed", error.to_string()),
+    }
+}
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_command(
     s: &mut DriveState,
@@ -265,8 +308,7 @@ pub(super) async fn on_command(
                 match started {
                     Ok(()) if direct => {
                         match offer_same_peer(
-                            &s.current.peer,
-                            &s.current.gathered,
+                            &s.current,
                             s.local_video.share_mid(),
                             &s.layout_plan,
                             s.layout,
@@ -328,8 +370,7 @@ pub(super) async fn on_command(
             } else if direct {
                 s.local_video.stop_camera();
                 match offer_same_peer(
-                    &s.current.peer,
-                    &s.current.gathered,
+                    &s.current,
                     s.local_video.share_mid(),
                     &s.layout_plan,
                     s.layout,
@@ -584,8 +625,7 @@ pub(super) async fn on_command(
                             timeline,
                         );
                         match offer_same_peer(
-                            &s.current.peer,
-                            &s.current.gathered,
+                            &s.current,
                             s.local_video.share_mid(),
                             &s.layout_plan,
                             s.layout,
@@ -603,6 +643,9 @@ pub(super) async fn on_command(
                         {
                             Ok((browser_offer, signaled, reply_tags)) => {
                                 timeline.record_sdp("local offer", &signaled.sdp);
+                                if let Err(error) = s.local_video.apply_pending_share_parameters() {
+                                    timeline.record("share parameters failed", error.to_string());
+                                }
                                 s.same_peer = Some(SamePeerOffer {
                                     browser_offer,
                                     signaled,
@@ -654,18 +697,7 @@ pub(super) async fn on_command(
                 match s.local_video.start_share(&source) {
                     Ok(()) => {
                         announce_share(control, &source);
-                        tell_media_descriptions(
-                            &s.remote,
-                            &s.media_links,
-                            MediaDescription::share_line(
-                                s.local_video
-                                    .share_mid()
-                                    .unwrap_or_else(|| SHARE_MID.to_owned()),
-                                true,
-                            ),
-                            &mut s.media_description_request,
-                            timeline,
-                        );
+                        tell_mixer_share(s, timeline);
                         sync_software_audio(
                             &s.factory,
                             options,
@@ -772,37 +804,7 @@ pub(super) async fn on_command(
                     control,
                     timeline,
                 );
-                match offer_same_peer(
-                    &s.current.peer,
-                    &s.current.gathered,
-                    s.local_video.share_mid(),
-                    &s.layout_plan,
-                    s.layout,
-                    s.direct_video_mid.as_deref().unwrap_or(CAMERA_MID),
-                    s.local_hold,
-                    s.local_video.camera_on(),
-                    false,
-                    &s.remote,
-                    &s.links,
-                    &s.media_leg_id,
-                    &s.media_links,
-                    &mut s.negotiator,
-                )
-                .await
-                {
-                    Ok((browser_offer, signaled, reply_tags)) => {
-                        timeline.record_sdp("local offer", &signaled.sdp);
-                        s.same_peer = Some(SamePeerOffer {
-                            browser_offer,
-                            signaled,
-                            change: Change::Share(false),
-                            reply_tags,
-                        });
-                        s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
-                        s.same_peer_grace_until = None;
-                    }
-                    Err(error) => timeline.record("share offer failed", error.to_string()),
-                }
+                offer_share_stop(s, timeline).await;
             } else if s.local_video.sharing() {
                 s.local_video.stop_share();
                 sync_software_audio(
@@ -826,18 +828,7 @@ pub(super) async fn on_command(
                     timeline,
                 );
                 clear_share(control);
-                tell_media_descriptions(
-                    &s.remote,
-                    &s.media_links,
-                    MediaDescription::share_line(
-                        s.local_video
-                            .share_mid()
-                            .unwrap_or_else(|| SHARE_MID.to_owned()),
-                        false,
-                    ),
-                    &mut s.media_description_request,
-                    timeline,
-                );
+                tell_mixer_share(s, timeline);
             }
         }
         Some(CallCommand::SetShareSound(on)) => {
@@ -865,6 +856,9 @@ pub(super) async fn on_command(
         }
         Some(CallCommand::RefreshShareSources) => {
             refresh_share_sources(control.updates(), options.video, true)
+        }
+        Some(CallCommand::ListShareSources) => {
+            refresh_share_sources(control.updates(), options.video, false)
         }
         Some(CallCommand::SetHand(true)) => match s
             .remote
@@ -943,6 +937,10 @@ pub(super) async fn on_command(
                     &s.links,
                 )
                 .await;
+            s.admit_notices.clicked(AdmitAsk::One);
+            if result.is_err() {
+                s.admit_notices.shown(Instant::now());
+            }
             report_organizer_result(result, "admit", ADMIT_FAILED_NOTICE, control, timeline);
         }
         Some(CallCommand::AdmitAll) => {
@@ -961,6 +959,10 @@ pub(super) async fn on_command(
                 if result.is_err() {
                     break;
                 }
+            }
+            s.admit_notices.clicked(AdmitAsk::All);
+            if result.is_err() {
+                s.admit_notices.shown(Instant::now());
             }
             report_organizer_result(
                 result,
@@ -1349,8 +1351,7 @@ pub(super) async fn on_command(
             }
             let camera = !hold && s.local_video.camera_on();
             match offer_same_peer(
-                &s.current.peer,
-                &s.current.gathered,
+                &s.current,
                 s.local_video.share_mid(),
                 &s.layout_plan,
                 s.layout,
@@ -1371,7 +1372,7 @@ pub(super) async fn on_command(
                     s.same_peer = Some(SamePeerOffer {
                         browser_offer,
                         signaled,
-                        change: Change::Hold(hold),
+                        change: if hold { Change::hold() } else { Change::Resume },
                         reply_tags,
                     });
                     s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);
@@ -1490,16 +1491,21 @@ pub(super) async fn on_command(
         }
         Some(CallCommand::Hangup) | None => {
             // Stop publishing before leave so remotes do not keep a frozen camera tile.
-            stop_local_publish(
-                &mut s.local_video,
-                &s.remote,
-                &s.media_links,
-                &mut s.media_description_request,
+            let control = &*control;
+            leave_then(
+                state,
                 control,
                 timeline,
+                stop_local_publish(
+                    &mut s.local_video,
+                    &s.remote,
+                    &s.media_links,
+                    &mut s.media_description_request,
+                    control,
+                    timeline,
+                ),
             )
             .await;
-            advance(state, CallSignal::LocalLeave, control);
             return Ok(DriveStep::Stop);
         }
     }

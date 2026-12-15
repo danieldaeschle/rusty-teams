@@ -568,6 +568,7 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                 room_name: "Room 1".to_owned(),
                 target: MeetingTarget {
                     thread_id: DEMO_ROOM_THREAD.to_owned(),
+                    message_id: None,
                     tenant_id: "demo-tenant".to_owned(),
                     organizer_id: "demo-me".to_owned(),
                     meeting_data: None,
@@ -799,7 +800,7 @@ async fn speak_until_hangup(
                     return;
                 }
                 Some(CallCommand::OpenWhiteboard { .. }) => control.send(CallUpdate::WhiteboardUrl(DEMO_BOARD_URL.to_owned())),
-                Some(CallCommand::RefreshShareSources) => send_demo_share_sources(&control),
+                Some(CallCommand::RefreshShareSources | CallCommand::ListShareSources) => send_demo_share_sources(&control),
                 Some(
                     CallCommand::StartPortalShare(_)
                     | CallCommand::AbandonPortalShare

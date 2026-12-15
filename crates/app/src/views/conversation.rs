@@ -40,6 +40,7 @@ mod header;
 mod jump;
 mod notes_space;
 mod open;
+mod paging;
 mod pins;
 mod proposal;
 mod reactions;
@@ -59,12 +60,17 @@ use super::find_panel::{FIND_PANEL_WIDTH, FindPanel};
 use super::group_name::GroupNameSlot;
 use super::message_actions::{Action, DelegateEntry, MessageMenu};
 use super::message_context_menu::OpenContextMenu;
-use super::message_row::{AVATAR_GAP, AVATAR_SIZE, render_message_row, render_skeleton_row};
+use super::message_row::{
+    AVATAR_GAP, AVATAR_SIZE, RightPress, render_message_row, render_skeleton_row,
+};
 use super::new_chat::NewChatDraft;
 use super::pin_banner::{pin_banner_inset, pin_banner_overlay};
 use super::post_card::render_post;
 use super::reaction_picker::{PickHandler, ReactionPicker};
 use super::scroll_edge::edge_divider;
+use super::shortcuts::{
+    ScrollMessagesPageDown, ScrollMessagesPageUp, ScrollMessagesToBottom, ScrollMessagesToTop,
+};
 use super::text_viewer::open_text_viewer;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
@@ -73,11 +79,12 @@ use crate::app_state::{AppEvent, AppState, Selection, selection_title};
 use crate::backend::Engine;
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
+use crate::chat_settings_actions::ChannelPostOrder;
 use crate::demo_library::DemoLibrary;
 use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
 use crate::emoji;
-use crate::i18n::tr;
-use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of};
+use crate::i18n::{tr, tr_with};
+use crate::image_view_gallery::{ViewerRequest, collect_gallery, position_of, video_clip_request};
 use crate::notice::short_error;
 use crate::read_state::ReadTrigger;
 use crate::rows::{
@@ -90,10 +97,12 @@ use crate::sidebar_model::Face;
 use crate::theme;
 use crate::translation::TranslationLine;
 use crate::typing::typing_tooltip;
+use crate::video_player;
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ISLAND_GAP};
 use detached::DetachedWindow;
 use feed::{FeedStash, subject_input};
 use mcp::ReactionProposal;
+use paging::MessageScroll;
 use render_env::RenderEnv;
 use shared::SharedState;
 
@@ -121,6 +130,10 @@ const TABS_ROW_HEIGHT: f32 = 36.;
 const CHAT_OPEN_LIMIT: usize = 60;
 const CHANNEL_OPEN_LIMIT: usize = 300;
 const GROWTH_HEADROOM: usize = 20;
+const OLDER_CACHED_ROWS: usize = 50;
+const OLDER_EMPTY_PAGE_GAP: Duration = Duration::from_secs(1);
+/// Empty older pages in a row (each up to 5 pages) before paging waits for a scroll.
+const MAX_EMPTY_OLDER_ROUNDS: usize = 3;
 const META_USER_ID: &str = "me_user_id";
 const PENDING_KEY_PREFIX: &str = "pending-";
 const DEMO_DOWNLOAD_STEPS: u8 = 10;
@@ -206,8 +219,11 @@ struct Current {
     loaded_limit: usize,
     loaded_count: usize,
     has_older: bool,
+    more_cached: bool,
     loading_older: bool,
-    older_blocked: bool,
+    older_failures: usize,
+    older_retry_at: Option<Instant>,
+    older_empty_rounds: usize,
     quiet_retries: usize,
     fetched: bool,
     opened_at: DateTime<Utc>,
@@ -249,6 +265,7 @@ pub struct ConversationView {
     feed_stash: Option<FeedStash>,
     feed_rows_seen: Rc<Cell<usize>>,
     feed_at_top: bool,
+    last_channel_post_order: ChannelPostOrder,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
     draft_active: bool,
@@ -292,12 +309,17 @@ pub struct ConversationView {
     pin_previews: HashMap<String, pins::PinPreview>,
     pin_fetches: HashSet<String>,
     notice: Option<String>,
+    /// The notice raised by a failed older-messages load, to clear it once a load works.
+    older_failed_notice: Option<String>,
     scheduled_failure: Option<scheduled::ScheduledFailure>,
     scheduled_in_flight: HashSet<String>,
     drag_file_count: usize,
     sync_generation: u64,
     rebuild_generation: u64,
     window_active: bool,
+    /// The conversation opened without an engine, like the one reopened at start. Personal
+    /// accounts never get an engine, so there it stays set and nothing waits for it.
+    opened_offline: bool,
     pane: ChannelPane,
     recap: recap::RecapState,
     recap_search: Entity<InputState>,
@@ -310,11 +332,13 @@ pub struct ConversationView {
     agent_layouts: HashMap<String, (usize, bool)>,
     agent_runs: Rc<RefCell<HashMap<String, AgentRun>>>,
     reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
+    right_press: RightPress,
     receipt_fade: receipt_fade::ReceiptFade,
     appear_tracker: appear_tracker::AppearTracker,
     find_panel: Option<Entity<FindPanel>>,
     find_subscription: Option<Subscription>,
     group_name: GroupNameSlot,
+    clip_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -327,14 +351,16 @@ struct RebuildPlan {
     thread_root: Option<String>,
     window: Option<(DateTime<Utc>, DateTime<Utc>, bool, bool)>,
     syncing_messages: bool,
-    older_blocked: bool,
     can_load_older: bool,
     start: Option<StartInfo>,
+    channel_post_order: ChannelPostOrder,
 }
 
 struct LoadedRecords {
     records: Vec<MessageRecord>,
     sync_has_more: bool,
+    /// The store may hold older messages than the limit let through.
+    more_cached: bool,
 }
 
 struct BuiltRows {
@@ -363,6 +389,9 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
             .unwrap_or_default(),
     };
     LoadedRecords {
+        more_cached: plan.thread_root.is_none()
+            && plan.window.is_none()
+            && records.len() >= plan.limit,
         records,
         sync_has_more: sync_state.as_ref().is_none_or(|state| state.has_more),
     }
@@ -370,7 +399,7 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
 
 fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) -> BuiltRows {
     let records = &loaded.records;
-    let has_older = loaded.sync_has_more && !plan.older_blocked && plan.can_load_older;
+    let has_older = loaded.more_cached || loaded.sync_has_more && plan.can_load_older;
     let placeholders = records.is_empty()
         && (plan.loading_post || plan.syncing_messages && plan.thread_root.is_none());
     if placeholders {
@@ -397,7 +426,10 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
                 (rows, has_older)
             }
         },
-        ViewMode::ThreadList => (thread_list_rows(records, context, has_older), has_older),
+        ViewMode::ThreadList => (
+            thread_list_rows(records, context, has_older, plan.channel_post_order),
+            has_older,
+        ),
         ViewMode::Thread(root_id) => (thread_rows(records, root_id, context), false),
     };
     BuiltRows {
@@ -405,6 +437,11 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
         has_older,
         placeholders,
     }
+}
+
+/// Waits longer after each failed older page, up to the longest quiet retry delay.
+fn older_retry_delay(failures: usize) -> Duration {
+    QUIET_RETRY_DELAYS[failures.min(QUIET_RETRY_DELAYS.len() - 1)]
 }
 
 fn open_limit(selection: &Selection) -> usize {
@@ -580,34 +617,86 @@ impl ConversationView {
         });
     }
 
-    /// Downloads a Teams video clip into the image cache, then opens it in the system player.
-    fn play_clip(&mut self, url: String, cx: &mut Context<Self>) {
-        let Some(engine) = self.app.read(cx).engine.clone() else {
-            return;
-        };
-        let clip = ImageRef {
-            id: url.clone(),
-            url,
-            width: None,
-            height: None,
-            alt: None,
-        };
-        let fetched = runtime::spawn(async move { engine.fetch_image(&clip).await });
-        cx.spawn(async move |this, cx| {
-            let Ok(outcome) = fetched.await else {
+    fn play_clip(
+        &mut self,
+        message_key: &str,
+        image: &ImageRef,
+        clip_url: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cached = self
+            .app
+            .read(cx)
+            .directory
+            .image(&clip_url)
+            .map(|entry| entry.path.clone());
+        let download = if cached.is_some() {
+            None
+        } else {
+            let Some(engine) = self.app.read(cx).engine.clone() else {
                 return;
             };
-            this.update(cx, |this, cx| match outcome {
-                Ok(Some(path)) => cx.open_with_system(&path),
-                Ok(None) => {}
-                Err(error) => this.show_notice(
-                    &format!("Could not play the video: {}", short_error(&error)),
-                    cx,
-                ),
+            let clip = ImageRef {
+                id: clip_url.clone(),
+                url: clip_url,
+                width: None,
+                height: None,
+                alt: None,
+            };
+            Some(runtime::spawn(
+                async move { engine.fetch_image(&clip).await },
+            ))
+        };
+        let mut request = self.current.as_ref().and_then(|current| {
+            video_clip_request(
+                &self.rows.borrow(),
+                message_key,
+                image,
+                PathBuf::new(),
+                selection_title(&self.app.read(cx).sidebar, &current.selection),
+                Local::now().date_naive(),
+                app_base::format::Zone::Local,
+            )
+        });
+        let window = self.window_id;
+        self.clip_task = Some(cx.spawn(async move |this, cx| {
+            let path = match (cached, download) {
+                (Some(path), _) => path,
+                (None, Some(download)) => match download.await {
+                    Ok(Ok(Some(path))) => path,
+                    Ok(Err(error)) => {
+                        this.update(cx, |this, cx| {
+                            let detail = short_error(&error);
+                            this.show_notice(
+                                &tr_with("video_viewer.failed", &[("detail", detail.as_str())]),
+                                cx,
+                            )
+                        })
+                        .ok();
+                        return;
+                    }
+                    _ => return,
+                },
+                (None, None) => return,
+            };
+            let in_app = cx
+                .background_executor()
+                .spawn(async { video_player::available() })
+                .await;
+            this.update(cx, |this, cx| {
+                this.clip_task = None;
+                if in_app && let Some(request) = request.as_mut() {
+                    request.path = path;
+                    let request = request.clone();
+                    this.app.update(cx, |state, cx| {
+                        state.request_video_viewer(window, request, cx)
+                    });
+                } else {
+                    cx.open_with_system(&path);
+                }
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     fn activate_file(
@@ -795,8 +884,8 @@ impl ConversationView {
                 measure: typing_measure,
             }
         });
+        let last_channel_post_order = app.read(cx).channel_post_order;
         let mut view = ConversationView {
-            group_name: GroupNameSlot::default(),
             app,
             pinned: pinned.is_some(),
             popped_out: false,
@@ -811,6 +900,7 @@ impl ConversationView {
             feed_stash: None,
             feed_rows_seen: Rc::new(Cell::new(usize::MAX)),
             feed_at_top: true,
+            last_channel_post_order,
             older_anchor: None,
             draft,
             draft_active: false,
@@ -854,12 +944,14 @@ impl ConversationView {
             pin_previews: HashMap::new(),
             pin_fetches: HashSet::new(),
             notice: None,
+            older_failed_notice: None,
             scheduled_failure: None,
             scheduled_in_flight: HashSet::new(),
             drag_file_count: 0,
             sync_generation: 0,
             rebuild_generation: 0,
             window_active: window.is_window_active(),
+            opened_offline: false,
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
             recap_search,
@@ -872,10 +964,13 @@ impl ConversationView {
             agent_layouts: HashMap::new(),
             agent_runs: Rc::new(RefCell::new(HashMap::new())),
             reaction_proposals: Rc::new(RefCell::new(HashMap::new())),
+            right_press: RightPress::default(),
             receipt_fade: receipt_fade::ReceiptFade::default(),
             appear_tracker: appear_tracker::AppearTracker::default(),
             find_panel: None,
             find_subscription: None,
+            group_name: GroupNameSlot::default(),
+            clip_task: None,
             _subscriptions: subscriptions,
         };
         if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
@@ -969,12 +1064,13 @@ impl ConversationView {
             AppEvent::Cards(conversation_id) => self.refresh_cards(conversation_id, cx),
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
+                self.load_after_connect(cx);
                 if let Some(current) = self.current.as_mut()
                     && current.sync.failed
                 {
                     current.fetched = false;
                 }
-                self.start_fetch(cx)
+                self.start_fetch(cx);
             }
             AppEvent::Directory => {
                 self.refresh_reactor_names(cx);
@@ -984,7 +1080,7 @@ impl ConversationView {
             AppEvent::TaskDialog
             | AppEvent::LocalPreviews
             | AppEvent::Forward
-            | AppEvent::ImageViewer
+            | AppEvent::MediaViewer { .. }
             | AppEvent::StatusMessage
             | AppEvent::CalendarEventPeek
             | AppEvent::Settings(_)
@@ -1003,7 +1099,16 @@ impl ConversationView {
             | AppEvent::Call => {}
             AppEvent::Refresh | AppEvent::LiveMeeting => cx.notify(),
             AppEvent::Saved => cx.notify(),
-            AppEvent::Translation | AppEvent::ChatSettings => self.rebuild(false, cx),
+            AppEvent::Translation => self.rebuild(false, cx),
+            AppEvent::ChatSettings => {
+                let order = self.channel_post_order(cx);
+                let order_changed = order != self.last_channel_post_order;
+                self.last_channel_post_order = order;
+                if order_changed {
+                    self.feed_stash = None;
+                }
+                self.rebuild(order_changed && self.in_feed(), cx);
+            }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
             AppEvent::Typing => cx.notify(),
             AppEvent::Scheduled => self.rebuild(false, cx),
@@ -1359,7 +1464,7 @@ impl ConversationView {
                     .map(|agent| agent.name.clone())
                     .unwrap_or_default();
                 DelegateEntry {
-                    label: action.label.clone(),
+                    label: crate::agents::display_action_label(&action.label),
                     agent_name,
                     action: Rc::new(move |_, cx| crate::agents::delegate(request.clone(), cx)),
                 }
@@ -1379,8 +1484,14 @@ impl ConversationView {
             return (false, HashSet::new());
         };
         let mut snapshot: HashMap<String, AgentRun> = HashMap::new();
-        for run in runs.read(cx).for_conversation(&conversation_id) {
-            snapshot.insert(run.message_id.clone(), run.clone());
+        let runs = runs.read(cx);
+        for run in runs.for_conversation(&conversation_id) {
+            let mut run = run.clone();
+            // The chip shows "Open session" only for a session id; hide it when the agent cannot open one.
+            if !runs.settings().can_open_session(&run.agent_id) {
+                run.session_id.clear();
+            }
+            snapshot.insert(run.message_id.clone(), run);
         }
         let layouts: HashMap<String, (usize, bool)> = snapshot
             .iter()
@@ -1679,7 +1790,19 @@ impl Render for ConversationView {
             .rounded(px(10.))
             .bg(background)
             .overflow_hidden()
-            .track_focus(&self.focus_handle);
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageUp, _, cx| {
+                this.scroll_messages(MessageScroll::PageUp, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageDown, _, cx| {
+                this.scroll_messages(MessageScroll::PageDown, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesToTop, _, cx| {
+                this.scroll_messages(MessageScroll::Top, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, _, cx| {
+                this.scroll_messages(MessageScroll::Bottom, cx)
+            }));
         let drafting = self.draft_active;
         if self.current.is_none() && !drafting {
             clear_typing_place(&self.typing_measure, &self.typing_pulse, window);
@@ -1687,13 +1810,14 @@ impl Render for ConversationView {
                 .items_center()
                 .justify_center()
                 .text_color(theme::text_muted())
-                .child("Select a chat or channel")
+                .child(tr("conversation.select_chat"))
                 .into_any_element();
         }
         let in_feed = self.in_feed();
+        let newest_on_top = self.feed_newest_first(cx);
         let detached = self.is_detached();
         let rows_seen = self.feed_rows_seen.replace(usize::MAX);
-        if in_feed && rows_seen != usize::MAX {
+        if newest_on_top && rows_seen != usize::MAX {
             self.feed_at_top = rows_seen == 0;
         }
         let forward_selection = self.active_forward_selection(cx);
@@ -1709,6 +1833,7 @@ impl Render for ConversationView {
             agent_runs: self.agent_runs.clone(),
             reaction_proposals: self.reaction_proposals.clone(),
             forward_selection: forward_selection.clone(),
+            right_press: self.right_press.clone(),
             appearing: self.appear_tracker.entering(Instant::now()),
         };
         let pin_banner = self
@@ -1769,7 +1894,7 @@ impl Render for ConversationView {
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
                             .child(icon(IconName::Loader, 12., theme::text_muted()))
-                            .child("Loading older messages")
+                            .child(tr("conversation.loading_older"))
                             .into_any_element()
                     }
                     Some(Row::LoadNewer) => {
@@ -1788,7 +1913,7 @@ impl Render for ConversationView {
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
                             .child(icon(IconName::Loader, 12., theme::text_muted()))
-                            .child("Loading newer messages")
+                            .child(tr("conversation.loading_newer"))
                             .into_any_element()
                     }
                     Some(Row::Start(start)) => {
@@ -1826,7 +1951,7 @@ impl Render for ConversationView {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(theme::text_muted())
-                                    .child("This is the beginning of the conversation"),
+                                    .child(tr("conversation.beginning")),
                             )
                             .into_any_element()
                     }
@@ -1837,12 +1962,12 @@ impl Render for ConversationView {
         )
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
         .wheel_mask(false)
-        .jump_button(!in_feed)
+        .jump_button(!newest_on_top)
         .force_jump_button(detached)
-        .with_jump_button_label(jump::JUMP_TO_NEWEST_LABEL)
+        .with_jump_button_label(jump::jump_to_newest_label())
         .with_jump_button_renderer(|button| {
             button
-                .label(jump::JUMP_TO_NEWEST_LABEL)
+                .label(jump::jump_to_newest_label())
                 .tooltip(jump::jump_to_newest_tooltip())
                 .border_0()
                 .bg(theme::accent())
@@ -1869,7 +1994,7 @@ impl Render for ConversationView {
                     .render_tab_bar(window, cx)
                     .or_else(|| self.render_chat_tab_bar(cx));
                 let (inline_tabs, tabs_row) = match tab_bar {
-                    Some(tabs) if self.tabs_below_title(window) => (None, Some(tabs)),
+                    Some(tabs) if self.tabs_below_title(window, cx) => (None, Some(tabs)),
                     tabs => (tabs, None),
                 };
                 root.child(self.render_header(current, inline_tabs, cx))
@@ -1914,8 +2039,13 @@ impl Render for ConversationView {
         let recap_active = self.recap_active();
         let empty_channel = in_feed && self.rows.borrow().is_empty();
         let new_post = self.render_new_post(cx);
+        let (top_new_post, bottom_new_post) = if newest_on_top {
+            (new_post, None)
+        } else {
+            (None, new_post)
+        };
         self.watch_feed_scroll(cx);
-        let feed_scrolled = new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
+        let feed_scrolled = top_new_post.is_some() && self.scroller.read(cx).is_scrolled_from_top();
         let body = if drafting && self.current.is_none() && self.rows.borrow().is_empty() {
             let draft = self.draft.read(cx);
             let group_name = draft.group_name(cx);
@@ -1934,7 +2064,7 @@ impl Render for ConversationView {
                 .justify_center()
                 .text_size(px(13.))
                 .text_color(theme::text_muted())
-                .child("No posts in this channel yet")
+                .child(tr("conversation.no_posts"))
                 .into_any_element()
         } else {
             scroller.into_any_element()
@@ -1942,21 +2072,26 @@ impl Render for ConversationView {
         let channel_details = self.render_channel_details(cx);
         let copilot_island = self.render_copilot(cx);
         let find_panel = self.find_panel.clone().filter(|_| !drafting);
-        let find_overlays = self.header_width(window) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
+        let find_overlays =
+            self.header_width(window, cx) < FIND_PANEL_WIDTH + FIND_MIN_TIMELINE_WIDTH;
+        let timeline = self.right_press.clear_on_any_press(div());
         let content = v_flex()
             .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .children(new_post.map(|post| runway(post, comfy)))
+            .children(top_new_post.map(|post| runway(post, comfy)))
             .child(
-                div()
+                timeline
                     .debug_selector(|| TIMELINE_TAG.into())
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .child(record_bounds(&self.timeline_bounds, timeline_top_inset))
-                    .on_scroll_wheel(cx.listener(|this, _, _, cx| this.close_reaction_details(cx)))
+                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                        this.close_reaction_details(cx);
+                        this.resume_older(cx);
+                    }))
                     .child(body)
                     .children(typing_line.map(|line| {
                         div()
@@ -1981,6 +2116,7 @@ impl Render for ConversationView {
                 self.render_draft_error(cx)
                     .map(|error| runway(error, comfy)),
             )
+            .children(bottom_new_post.map(|post| runway(post, comfy)))
             .when(
                 !in_feed && !recap_active && !self.shared_active(),
                 |column| match &forward_selection {
@@ -2036,7 +2172,7 @@ impl Render for ConversationView {
                         this.draft.update(cx, |draft, cx| draft.escape(cx));
                     }
                 } else if this.cancel_forward_selection(cx) {
-                } else if !this.on_escape(window, cx) {
+                } else if !this.on_escape(window, cx) && !this.drop_reply_on_escape(window, cx) {
                     cx.propagate();
                 }
             }));
@@ -2288,7 +2424,7 @@ fn add_people_button(app: &Entity<AppState>, chat_id: &str) -> AnyElement {
         .ghost()
         .compact()
         .icon(IconName::UserPlus)
-        .tooltip("Add people")
+        .tooltip(tr("members.add_people"))
         .on_click(move |_, window, cx| open_add_people(&app, &chat_id, true, window, cx))
         .into_any_element()
 }
@@ -2319,6 +2455,8 @@ mod tests {
 
     use super::ConversationView;
     use crate::app_state::{AppState, Mode, Selection};
+    use crate::image_view_gallery::MediaViewerRequest;
+    use crate::rows::Row;
 
     #[test]
     fn chat_overlay_names_the_chat_and_the_onedrive() {
@@ -2348,6 +2486,119 @@ mod tests {
             detail,
             "2 files. Images go into the message. Files can be added once the chat exists."
         );
+    }
+
+    #[test]
+    fn older_page_retries_wait_longer_up_to_a_cap() {
+        let delays: Vec<_> = (0..6).map(super::older_retry_delay).collect();
+        assert!(delays.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert_eq!(delays[5], *super::QUIET_RETRY_DELAYS.last().unwrap());
+    }
+
+    /// The first demo chat with 150 more cached messages than it opens with.
+    fn long_cached_chat(
+        cx: &mut TestAppContext,
+    ) -> (gpui_kit::Entity<ConversationView>, String, usize) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let Selection::Chat(chat_id) = crate::demo::first_selection() else {
+            unreachable!("the demo opens a chat");
+        };
+        let oldest_seeded = store.messages(&chat_id, None, 1000).unwrap()[0].created_at;
+        let older: Vec<_> = (1..=150)
+            .map(|minute| store::MessageRecord {
+                conversation_id: chat_id.clone(),
+                message_id: format!("older-{minute:03}"),
+                sender_id: Some("user-older".into()),
+                sender_name: Some("Older Example".into()),
+                created_at: oldest_seeded - chrono::Duration::minutes(minute),
+                body_html: "<p>older</p>".into(),
+                links_json: "[]".into(),
+                attachments_json: "[]".into(),
+                reactions_json: "[]".into(),
+                mentions_json: "[]".into(),
+                ..Default::default()
+            })
+            .collect();
+        store.upsert_messages(&older).unwrap();
+        let total = store.messages(&chat_id, None, 1000).unwrap().len();
+        let view = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.selection = Some(crate::demo::first_selection());
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+            .1
+        });
+        (view, chat_id, total)
+    }
+
+    fn loaded_and_loader(
+        view: &gpui_kit::Entity<ConversationView>,
+        cx: &mut TestAppContext,
+    ) -> (usize, bool) {
+        cx.update(|cx| {
+            let this = view.read(cx);
+            let loaded = this.current.as_ref().unwrap().loaded_count;
+            let loader = matches!(this.rows.borrow().first(), Some(Row::LoadOlder));
+            (loaded, loader)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn cached_history_pages_in_on_scroll_up_until_the_start(cx: &mut TestAppContext) {
+        let (view, _, total) = long_cached_chat(cx);
+        assert_eq!(loaded_and_loader(&view, cx), (super::CHAT_OPEN_LIMIT, true));
+        let mut pages = 0;
+        while loaded_and_loader(&view, cx).1 {
+            cx.update(|cx| view.update(cx, |this, cx| this.request_older(cx)));
+            pages += 1;
+            assert!(pages < 10, "the loader row never went away");
+        }
+        assert_eq!(loaded_and_loader(&view, cx).0, total);
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_older_page_retries_by_itself_and_success_clears_the_notice(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let finish = |cx: &mut TestAppContext, result: teams_core::Result<Vec<_>>| {
+            cx.update(|cx| view.update(cx, |this, cx| this.finish_older(&chat_id, Ok(result), cx)));
+        };
+        let notice = |cx: &mut TestAppContext| cx.update(|cx| view.read(cx).notice.clone());
+        finish(cx, Err(teams_core::Error::Unsupported("offline")));
+        assert!(
+            notice(cx)
+                .unwrap()
+                .starts_with(&crate::i18n::tr("conversation.older_failed"))
+        );
+        let retry_due = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                view.read(cx)
+                    .current
+                    .as_ref()
+                    .unwrap()
+                    .older_retry_at
+                    .is_some()
+            })
+        };
+        assert!(retry_due(cx));
+        let before = loaded_and_loader(&view, cx).0;
+
+        cx.executor()
+            .advance_clock(super::older_retry_delay(0) + std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+        assert!(!retry_due(cx));
+        assert!(loaded_and_loader(&view, cx).0 > before);
+
+        finish(cx, Ok(Vec::new()));
+        assert_eq!(notice(cx), None);
     }
 
     #[gpui_kit::test]
@@ -2392,6 +2643,70 @@ mod tests {
         hover(cx, HoverSlot::Row, "c", false);
         cx.executor().advance_clock(HOVER_LEAVE_GRACE * 2);
         assert_eq!(shown(cx).1.as_deref(), Some("c"));
+    }
+
+    #[gpui_kit::test]
+    fn the_demo_clip_opens_in_the_in_app_player(cx: &mut TestAppContext) {
+        if crate::video_player::libmpv_missing() {
+            return;
+        }
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let (app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                crate::demo::seed_directory(&mut state);
+                state.selection = Some(crate::demo::first_selection());
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (app, view)
+        });
+        cx.run_until_parked();
+        let (key, clip) = cx.update(|cx| {
+            view.read(cx)
+                .rows
+                .borrow()
+                .iter()
+                .find_map(|row| match row {
+                    Row::Message(message) => message
+                        .images
+                        .iter()
+                        .find(|image| image.video_url().is_some())
+                        .map(|image| (message.key.clone(), image.clone())),
+                    _ => None,
+                })
+                .expect("the demo chat has a video clip")
+        });
+        let clip_url = clip.video_url().unwrap();
+        let file = cx.update(|cx| {
+            app.read(cx)
+                .directory
+                .image(&clip_url)
+                .unwrap()
+                .path
+                .clone()
+        });
+
+        view.update(cx, |this, cx| this.play_clip(&key, &clip, clip_url, cx));
+        cx.run_until_parked();
+
+        let window = cx.update(|cx| view.read(cx).window_id);
+        let request = app.update(cx, |state, _| state.take_media_viewer_request(window));
+        let Some(MediaViewerRequest::Video(request)) = request else {
+            panic!("expected the in-app player, got {request:?}");
+        };
+        assert_eq!(request.path, file);
+        assert_eq!(request.declared_size, Some((720, 1280)));
+        assert!(
+            request.thumbnail_url.is_some(),
+            "the poster shows while it loads"
+        );
     }
 
     #[gpui_kit::test]
@@ -2521,5 +2836,106 @@ mod tests {
         assert!(!ConversationView::denies_access(
             &teams_core::Error::Unsupported("refresh")
         ));
+    }
+
+    #[gpui_kit::test]
+    fn channel_post_order_flips_rows_and_loader_position_on_change(cx: &mut TestAppContext) {
+        use crate::chat_settings_actions::ChannelPostOrder;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel_id = store
+            .sidebar()
+            .unwrap()
+            .teams
+            .iter()
+            .flat_map(|team| team.channels.iter())
+            .find(|channel| !store.messages(&channel.id, None, 1).unwrap().is_empty())
+            .expect("demo seeds a channel with posts")
+            .id
+            .clone();
+        let oldest_seeded = store.messages(&channel_id, None, 1000).unwrap()[0].created_at;
+        let older: Vec<_> = (1..=(super::CHANNEL_OPEN_LIMIT as i64 + 5))
+            .map(|minute| store::MessageRecord {
+                conversation_id: channel_id.clone(),
+                message_id: format!("older-post-{minute:03}"),
+                sender_id: Some("user-older".into()),
+                sender_name: Some("Older Example".into()),
+                created_at: oldest_seeded - chrono::Duration::minutes(minute),
+                body_html: format!("<p>older post {minute}</p>"),
+                links_json: "[]".into(),
+                attachments_json: "[]".into(),
+                reactions_json: "[]".into(),
+                mentions_json: "[]".into(),
+                ..Default::default()
+            })
+            .collect();
+        store.upsert_messages(&older).unwrap();
+
+        let (view, app) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.selection = Some(Selection::Channel(channel_id.clone()));
+                state
+            });
+            let shared = app.clone();
+            let (_, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(shared, window, cx))
+            })
+            .unwrap();
+            (view, app)
+        });
+
+        // Default: newest activity first, loader at the bottom.
+        let (first_key_newest, last_post_key_newest) = cx.update(|cx| {
+            let rows = view.read(cx).rows.borrow();
+            assert!(matches!(rows.last(), Some(Row::LoadOlder)));
+            let first = rows.first().unwrap().key().to_owned();
+            let last_post = rows[rows.len() - 2].key().to_owned();
+            (first, last_post)
+        });
+
+        // Switch to oldest first: loader moves to top, order reverses.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::OldestFirst, cx)
+            });
+        });
+        cx.update(|cx| {
+            let rows = view.read(cx).rows.borrow();
+            assert!(matches!(rows.first(), Some(Row::LoadOlder)));
+            assert_eq!(rows[1].key(), last_post_key_newest);
+            assert_eq!(rows.last().unwrap().key(), first_key_newest);
+        });
+
+        // Paging older posts in OldestFirst loads more posts while keeping newest at the bottom.
+        cx.update(|cx| {
+            let before = view.read(cx).rows.borrow().len();
+            view.update(cx, |this, cx| this.request_older(cx));
+            let rows = view.read(cx).rows.borrow();
+            assert!(rows.len() > before);
+            assert!(!matches!(rows.first(), Some(Row::LoadOlder)));
+            assert_eq!(rows.last().unwrap().key(), first_key_newest);
+        });
+
+        // Entering a thread and changing the order invalidates feed_stash so back_to_threads resets cleanly.
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.enter_thread_mode(first_key_newest.clone(), cx);
+            });
+            assert!(view.read(cx).feed_stash.is_some());
+            app.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::NewestFirst, cx)
+            });
+        });
+        cx.update(|cx| {
+            assert!(view.read(cx).feed_stash.is_none());
+            view.update(cx, |this, cx| this.back_to_threads(cx));
+        });
+        cx.update(|cx| {
+            let rows = view.read(cx).rows.borrow();
+            assert_eq!(rows.first().unwrap().key(), first_key_newest);
+        });
     }
 }

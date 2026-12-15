@@ -165,7 +165,13 @@ pub fn one_per_replace_key(toasts: &[ToastModel]) -> Vec<&ToastModel> {
             None => chosen.push((key, toast)),
         }
     }
-    chosen.into_iter().map(|(_, toast)| toast).collect()
+    // Desktop banners have their own timeout. Neither a dismissed toast nor
+    // its still-fading predecessor should reappear after a desktop close.
+    chosen
+        .into_iter()
+        .map(|(_, toast)| toast)
+        .filter(|toast| !toast.dismissed && !toast.is_leaving())
+        .collect()
 }
 
 pub fn ring_payload(
@@ -298,6 +304,18 @@ mod tests {
     }
 
     #[test]
+    fn dismissing_a_banner_does_not_republish_it_during_fade_out() {
+        let mut first = toast(false, false, Preview::Text("A1".into()));
+        assert_eq!(published_ids(std::slice::from_ref(&first)), [7]);
+        first.dismissed = true;
+        assert!(published_ids(std::slice::from_ref(&first)).is_empty());
+
+        let mut next = toast(false, false, Preview::Text("A2".into()));
+        next.id = 8;
+        assert_eq!(published_ids(&[first, next]), [8]);
+    }
+
+    #[test]
     fn a_fading_toast_gives_way_to_the_new_toast_of_the_same_chat() {
         let mut leaving = toast(false, false, Preview::Text("A2".into()));
         leaving.fade = Fade::new(
@@ -312,7 +330,12 @@ mod tests {
         other.conversation_id = "chat-b".into();
         let mut newer = toast(false, false, Preview::Text("A3".into()));
         newer.id = 9;
-        assert_eq!(published_ids(&[leaving, other, newer]), [9, 8]);
+        let mut stack = vec![leaving, other, newer];
+        assert_eq!(published_ids(&stack), [9, 8]);
+        stack[2].dismissed = true;
+        assert_eq!(published_ids(&stack), [8]);
+        stack.pop();
+        assert_eq!(published_ids(&stack), [8]);
     }
 
     #[test]

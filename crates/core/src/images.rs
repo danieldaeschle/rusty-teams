@@ -25,11 +25,23 @@ pub struct StoredImage {
     pub height: Option<u32>,
 }
 
+/// An image only the signed-in account can load: the Teams link image proxy or an AMS object.
+/// A plain web request gets 401 for these, so they go through [`SyncEngine::fetch_image`] instead.
+pub fn is_account_image_url(url: &str) -> bool {
+    chatsvc::is_link_image_url(url) || chatsvc::is_ams_image_url(url)
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// Keeps downloaded images as files in `directory` (least recently used evicted above `max_total_bytes`) instead of the database.
     pub fn with_image_dir(mut self, directory: &Path, max_total_bytes: u64) -> Result<Self> {
         self.image_files = Some(ImageFileCache::open(directory, max_total_bytes)?);
         Ok(self)
+    }
+
+    /// Whether images are kept as files. Without a folder they live in the database, and a view that draws
+    /// images from a file path cannot show a downloaded public picture.
+    pub fn has_image_dir(&self) -> bool {
+        self.image_files.is_some()
     }
 
     /// Cached file of the image, `None` when not downloaded yet or no image directory is set.
@@ -69,12 +81,41 @@ impl<R: Remote> SyncEngine<R> {
         if self.image_files.is_none() && self.store.has_image(key)? {
             return Ok(None);
         }
-        if !self.claim_image(key) {
+        let Some(_claim) = self.claim_image(key) else {
+            return Ok(None);
+        };
+        self.download_image(key).await
+    }
+
+    /// A public picture (a bot card's hero image, say), downloaded without the account's token so its size
+    /// is known before it is drawn. Refused for anything but https and for images only the account can load.
+    /// Emits `ImagesChanged` once stored, like [`Self::fetch_image`].
+    pub async fn fetch_public_image(&self, image: &ImageRef) -> Result<Option<PathBuf>> {
+        let key = image.key();
+        let public = Url::parse(key).is_ok_and(|url| url.scheme() == "https");
+        if !public || is_account_image_url(key) {
+            return Err(Error::Unsupported("public images"));
+        }
+        if let Some(path) = self.image_path(image) {
+            return Ok(Some(path));
+        }
+        if self.image_files.is_none() && self.store.has_image(key)? {
             return Ok(None);
         }
-        let outcome = self.download_image(key).await;
-        self.release_image(key);
-        outcome
+        let Some(_claim) = self.claim_image(key) else {
+            return Ok(None);
+        };
+        self.download_public_image(key).await
+    }
+
+    async fn download_public_image(&self, key: &str) -> Result<Option<PathBuf>> {
+        // `external_image` sends the request without a token, whatever the host.
+        let photo = self.remote.external_image(key).await?;
+        let path = self.store_image(key, photo.bytes, photo.content_type)?;
+        let _ = self.events.send(CoreEvent::ImagesChanged {
+            keys: vec![key.to_owned()],
+        });
+        Ok(path)
     }
 
     async fn download_image(&self, key: &str) -> Result<Option<PathBuf>> {
@@ -169,18 +210,32 @@ impl<R: Remote> SyncEngine<R> {
         Ok(self.remote.hosted_content(&url).await?.bytes)
     }
 
-    fn claim_image(&self, key: &str) -> bool {
-        self.images_in_flight
+    /// Marks the image as being downloaded until the returned claim is dropped, also when the download
+    /// is cancelled halfway, so a later request is not turned away for good. `None` while another runs.
+    fn claim_image(&self, key: &str) -> Option<ImageClaim<'_>> {
+        let claimed = self
+            .images_in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(key.to_owned())
+            .insert(key.to_owned());
+        claimed.then(|| ImageClaim {
+            in_flight: &self.images_in_flight,
+            key: key.to_owned(),
+        })
     }
+}
 
-    fn release_image(&self, key: &str) {
-        self.images_in_flight
+struct ImageClaim<'a> {
+    in_flight: &'a std::sync::Mutex<std::collections::HashSet<String>>,
+    key: String,
+}
+
+impl Drop for ImageClaim<'_> {
+    fn drop(&mut self) {
+        self.in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(key);
+            .remove(&self.key);
     }
 }
 

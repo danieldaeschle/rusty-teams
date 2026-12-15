@@ -21,26 +21,81 @@ pub trait Launcher: Send + Sync {
         self.kill_listener(port)
     }
 
-    /// Whether the browser on `port` runs this launcher's profile; `None` when that cannot be told.
-    fn runs_own_profile(&self, _port: u16) -> Option<bool> {
+    /// The PID of the browser on `port`, when this launcher can signal it by PID.
+    fn browser_pid(&self, _port: u16) -> Option<String> {
         None
     }
+
+    /// Gives `pid` until `term_at` to quit by itself, then SIGTERM, and waits until `give_up`.
+    fn stop_pid(
+        &self,
+        _pid: &str,
+        _term_at: std::time::Instant,
+        _give_up: std::time::Instant,
+    ) -> Result<(), BrowserError> {
+        Ok(())
+    }
+
+    /// Who listens on `port`; `None` when that cannot be told.
+    fn runs_own_profile(&self, _port: u16) -> Option<Owner> {
+        None
+    }
+
+    /// Whether `pid` still runs as this user, told without starting a program. `false` when
+    /// that cannot be told, which makes the caller check the port's owner again.
+    fn alive(&self, _pid: u32) -> bool {
+        false
+    }
+}
+
+/// The program listening on the debugging port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owner {
+    /// Another user's program or a browser of another profile.
+    Other,
+    /// The browser of this profile, as process `pid`.
+    This { pid: u32 },
 }
 
 const LISTEN_PROBE: Duration = Duration::from_millis(200);
 
 /// Of `candidates`, the port where this profile's browser already runs, else the first one
-/// nothing listens on. A port held by a browser of another profile is never chosen; one whose
+/// nothing listens on. A port held by another user or profile is never chosen; one whose
 /// owner cannot be told is taken as this profile's.
 pub fn own_port(launcher: &dyn Launcher, candidates: &[u16]) -> Option<u16> {
-    let listening = |port: u16| {
-        TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
-    };
     candidates
         .iter()
         .copied()
-        .find(|port| listening(*port) && launcher.runs_own_profile(*port) != Some(false))
+        .find(|port| listening(*port) && launcher.runs_own_profile(*port) != Some(Owner::Other))
         .or_else(|| candidates.iter().copied().find(|port| !listening(*port)))
+}
+
+/// [`own_port`] of `candidates`, but this profile's browser already running on a `fallbacks`
+/// port wins, and when every candidate is held by another profile the first free fallback is
+/// taken. A fallback port is adopted only when its listener is known to run this profile.
+pub fn own_port_with_fallbacks(
+    launcher: &dyn Launcher,
+    candidates: &[u16],
+    fallbacks: &[u16],
+) -> Option<u16> {
+    fallbacks
+        .iter()
+        .copied()
+        .find(|port| {
+            listening(*port) && matches!(launcher.runs_own_profile(*port), Some(Owner::This { .. }))
+        })
+        .or_else(|| own_port(launcher, candidates))
+        .or_else(|| fallbacks.iter().copied().find(|port| !listening(*port)))
+}
+
+pub(crate) fn listening(port: u16) -> bool {
+    TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), LISTEN_PROBE).is_ok()
+}
+
+/// [`listening`] without blocking a runtime thread.
+pub(crate) async fn answers(port: u16) -> bool {
+    let connect = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+    matches!(tokio::time::timeout(LISTEN_PROBE, connect).await, Ok(Ok(_)))
 }
 
 pub struct ArgumentSpec<'a> {
@@ -122,7 +177,22 @@ user_pref("privacy.clearOnShutdown.offlineApps", false);
 "#;
 
 fn write_firefox_prefs(profile: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(profile)?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        builder.mode(0o700);
+        builder.create(profile)?;
+        // Tighten profiles created by earlier versions too.
+        if let Err(error) =
+            std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700))
+        {
+            log::warn!("could not restrict Firefox profile permissions: {error}");
+        }
+    }
+    #[cfg(not(unix))]
+    builder.create(profile)?;
     std::fs::write(Path::new(profile).join("user.js"), FIREFOX_PREFS)
 }
 
@@ -270,7 +340,24 @@ impl Launcher for SystemLauncher {
         crate::process::terminate_listener(self.config.platform, port)
     }
 
-    fn runs_own_profile(&self, port: u16) -> Option<bool> {
+    fn browser_pid(&self, port: u16) -> Option<String> {
+        crate::process::browser_pid(self.config.platform, port)
+    }
+
+    fn stop_pid(
+        &self,
+        pid: &str,
+        term_at: std::time::Instant,
+        give_up: std::time::Instant,
+    ) -> Result<(), BrowserError> {
+        crate::process::stop_pid(self.config.platform, pid, term_at, give_up)
+    }
+
+    fn alive(&self, pid: u32) -> bool {
+        crate::process::alive(pid)
+    }
+
+    fn runs_own_profile(&self, port: u16) -> Option<Owner> {
         crate::process::listener_runs_profile(
             self.config.platform,
             port,
@@ -309,11 +396,17 @@ mod tests {
             Ok(())
         }
 
-        fn runs_own_profile(&self, port: u16) -> Option<bool> {
+        fn runs_own_profile(&self, port: u16) -> Option<Owner> {
             self.0
                 .iter()
                 .find(|(owned, _)| *owned == port)
-                .map(|(_, own)| *own)
+                .map(|(_, own)| {
+                    if *own {
+                        Owner::This { pid: 1 }
+                    } else {
+                        Owner::Other
+                    }
+                })
         }
     }
 
@@ -351,6 +444,39 @@ mod tests {
         let held = listeners(1);
         let taken = held[0].local_addr().unwrap().port();
         assert_eq!(own_port(&Owners(vec![(taken, false)]), &[taken]), None);
+    }
+
+    #[test]
+    fn a_fallback_is_used_only_when_another_profile_holds_the_port() {
+        let held = listeners(2);
+        let primary = held[0].local_addr().unwrap().port();
+        let unknown = held[1].local_addr().unwrap().port();
+        let free = free_port();
+        let launcher = Owners(vec![(primary, false)]);
+        assert_eq!(
+            own_port_with_fallbacks(&launcher, &[primary], &[unknown, free]),
+            Some(free)
+        );
+        assert_eq!(
+            own_port_with_fallbacks(&Owners(Vec::new()), &[free], &[unknown]),
+            Some(free)
+        );
+        assert_eq!(
+            own_port_with_fallbacks(&launcher, &[primary], &[unknown]),
+            None
+        );
+    }
+
+    #[test]
+    fn its_browser_on_a_fallback_wins_over_a_free_port() {
+        let held = listeners(1);
+        let own = held[0].local_addr().unwrap().port();
+        let free = free_port();
+        let launcher = Owners(vec![(own, true)]);
+        assert_eq!(
+            own_port_with_fallbacks(&launcher, &[free], &[own]),
+            Some(own)
+        );
     }
 
     #[test]
@@ -429,6 +555,29 @@ mod tests {
         );
         let visible = firefox_arguments(&spec(false, &urls));
         assert!(!visible.iter().any(|argument| argument.contains("headless")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn firefox_profile_is_private_including_existing_profiles() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("firefox");
+        write_firefox_prefs(profile.to_str().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_firefox_prefs(profile.to_str().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::metadata(&profile).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::read_to_string(profile.join("user.js")).unwrap(),
+            FIREFOX_PREFS
+        );
     }
 
     #[test]

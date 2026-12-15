@@ -62,6 +62,9 @@ impl LineWrapper {
         let mut last_candidate_width = px(0.);
         let mut last_wrap_ix = 0;
         let mut prev_c = '\0';
+        // Whether the character before this one is a no-break glue character. `prev_c`
+        // cannot tell: it is one behind on the first character after a boundary.
+        let mut after_glue = false;
         let mut index = 0;
         let mut candidates = fragments
             .iter()
@@ -78,14 +81,23 @@ impl LineWrapper {
                             continue;
                         }
 
+                        // No break right after a no-break glue character: it holds the
+                        // next character to its word, as in French `vendredi ?`.
+                        let held = after_glue;
+                        after_glue = Self::is_glue_char(c);
+
                         if Self::is_word_char(c) {
-                            if prev_c == ' ' && c != ' ' && first_non_whitespace_ix.is_some() {
+                            if prev_c == ' '
+                                && c != ' '
+                                && first_non_whitespace_ix.is_some()
+                                && !held
+                            {
                                 last_candidate_ix = ix;
                                 last_candidate_width = width;
                             }
                         } else {
                             // CJK may not be space separated, e.g.: `Hello world你好世界`
-                            if c != ' ' && first_non_whitespace_ix.is_some() {
+                            if c != ' ' && first_non_whitespace_ix.is_some() && !held {
                                 last_candidate_ix = ix;
                                 last_candidate_width = width;
                             }
@@ -103,7 +115,10 @@ impl LineWrapper {
                         width: element_width,
                         ..
                     } => {
-                        if prev_c == ' ' && first_non_whitespace_ix.is_some() {
+                        let held = after_glue;
+                        after_glue = false;
+
+                        if prev_c == ' ' && first_non_whitespace_ix.is_some() && !held {
                             last_candidate_ix = ix;
                             last_candidate_width = width;
                         }
@@ -433,7 +448,7 @@ impl LineWrapper {
                     last_candidate_ix = ix;
                     last_candidate_width = width;
                 }
-            } else if c != ' ' && first_non_whitespace_ix.is_some() {
+            } else if c != ' ' && first_non_whitespace_ix.is_some() && !Self::is_glue_char(prev_c) {
                 last_candidate_ix = ix;
                 last_candidate_width = width;
             }
@@ -537,6 +552,12 @@ impl LineWrapper {
         matches!(c, '⋯') ||
 
         // Non-breaking glue characters
+        Self::is_glue_char(c)
+    }
+
+    /// No-break space, narrow no-break space and non-breaking hyphen: no line break may
+    /// follow them (UAX #14 GL).
+    pub(crate) fn is_glue_char(c: char) -> bool {
         matches!(c, '\u{202F}' | '\u{00A0}' | '\u{2011}')
     }
 

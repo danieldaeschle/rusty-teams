@@ -6,6 +6,9 @@ pub enum Error {
     Session(#[from] session::Error),
     #[error("unexpected service answer: {0}")]
     UnexpectedAnswer(String),
+    /// An older-page link that is no longer followed or no longer answered with a message list.
+    #[error("older page link no longer usable: {0}")]
+    StaleLink(String),
     #[error("no Favorites folder in the conversation folders")]
     NoFavoritesFolder,
     #[error("unknown folder {0}")]

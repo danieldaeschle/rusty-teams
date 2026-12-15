@@ -34,7 +34,7 @@ impl StartupSettings {
 }
 
 pub fn launch_command(executable: &Path) -> String {
-    command_with(executable, &store::account::arguments())
+    command_with(executable, &store::account::process().arguments())
 }
 
 fn command_with(executable: &Path, account: &[String]) -> String {
@@ -63,7 +63,7 @@ fn entry_path() -> Option<std::path::PathBuf> {
     directories::BaseDirs::new().map(|base| {
         base.config_dir()
             .join("autostart")
-            .join(entry_file_name(store::account::current()))
+            .join(entry_file_name(store::account::process().name()))
     })
 }
 

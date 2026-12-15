@@ -47,7 +47,7 @@ pub fn signature_path(file: &Path) -> PathBuf {
 pub fn verify(bytes: &[u8], signature: &str) -> Result<(), String> {
     match PUBLIC_KEYS.get() {
         Some(keys) => verify_with_any(keys, bytes, signature),
-        None => Ok(()),
+        None => Err("this build has no release verification key; use the release page".to_owned()),
     }
 }
 
@@ -71,15 +71,23 @@ fn verify_with(key: &[u8], bytes: &[u8], signature: &str) -> Result<(), String> 
         .map_err(|_| "update signature does not match".to_owned())
 }
 
-/// Checks a staged update against the signature file beside it, when this build requires signatures.
+/// Checks a staged update when keys are configured. Keyless development builds trust
+/// local staging: anyone who can write the update folder can also replace the executable.
 pub fn verify_file(file: &Path) -> Result<(), String> {
-    if !required() {
-        return Ok(());
+    match PUBLIC_KEYS.get() {
+        Some(keys) => verify_file_with_keys(file, keys),
+        None => Ok(()),
     }
+}
+
+pub(crate) fn verify_file_with_keys(
+    file: &Path,
+    keys: &[[u8; PUBLIC_KEY_BYTES]],
+) -> Result<(), String> {
     let signature = std::fs::read_to_string(signature_path(file))
         .map_err(|_| "staged update has no signature".to_owned())?;
     let bytes = std::fs::read(file).map_err(|error| error.to_string())?;
-    verify(&bytes, &signature)
+    verify_with_any(keys, &bytes, &signature)
 }
 
 #[cfg(test)]
@@ -92,6 +100,21 @@ mod tests {
     fn key_pair() -> Ed25519KeyPair {
         let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
         Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap()
+    }
+
+    #[test]
+    fn a_build_without_keys_refuses_downloads_but_accepts_local_staging() {
+        assert!(!required());
+        assert!(verify(b"MZ release", "").is_err());
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("teams");
+        std::fs::write(&file, b"MZ release").unwrap();
+        std::fs::write(signature_path(&file), "").unwrap();
+        assert!(verify_file(&file).is_ok());
+        assert!(verify_file_with_keys(&file, &[[1; 32]]).is_err());
+        std::fs::remove_file(signature_path(&file)).unwrap();
+        assert!(verify_file_with_keys(&file, &[[1; 32]]).is_err());
+        assert!(!crate::updater::self_update_allowed());
     }
 
     #[test]

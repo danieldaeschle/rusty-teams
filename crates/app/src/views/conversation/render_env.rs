@@ -11,6 +11,7 @@ use super::{ConversationView, HoverSlot, PENDING_KEY_PREFIX};
 use crate::agent_api::agent_label;
 use crate::agents::AgentRun;
 use crate::app_state::AppState;
+use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -22,7 +23,9 @@ use crate::views::call_notice::RecapActions;
 use crate::views::composer::Composer;
 use crate::views::message_appear::AppearKind;
 use crate::views::message_context_menu::message_context_menu;
-use crate::views::message_row::{DeliveryActions, RowActions, RowSelect, SharedRowAction};
+use crate::views::message_row::{
+    DeliveryActions, RightPress, RowActions, RowSelect, SharedRowAction,
+};
 use crate::views::post_card::{PostAction, PostActions};
 use crate::views::reaction_proposal_pill::ReactionPill;
 use crate::views::toolbar_placement::TimelineBounds;
@@ -38,6 +41,7 @@ pub(super) struct RenderEnv {
     pub agent_runs: Rc<RefCell<HashMap<String, AgentRun>>>,
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
+    pub right_press: RightPress,
     pub appearing: HashMap<String, AppearKind>,
 }
 
@@ -79,6 +83,7 @@ impl RenderEnv {
             )
             .chain(message.files.iter().filter_map(FileCard::preview))
             .chain(message.banner.as_ref().and_then(AnnouncementBanner::image))
+            .chain(account_card_images(&message.adaptive_cards))
             .chain(
                 message
                     .reactions
@@ -99,6 +104,20 @@ impl RenderEnv {
             let app = self.app.clone();
             cx.defer(move |cx| {
                 app.update(cx, |state, cx| state.request_images(missing_images, cx));
+            });
+        }
+        let app = self.app.read(cx);
+        let public_missing = app.loads_public_images()
+            && public_card_images(&message.adaptive_cards).any(|image| {
+                app.directory.image(&image.url).is_none()
+                    && !app.directory.images_requested.contains(&image.url)
+                    && !app.directory.image_failed(&image.url)
+            });
+        if public_missing {
+            let app = self.app.clone();
+            let cards = message.adaptive_cards.clone();
+            cx.defer(move |cx| {
+                app.update(cx, |state, cx| state.request_public_card_images(&cards, cx));
             });
         }
     }
@@ -306,7 +325,7 @@ impl RenderEnv {
                 cx.defer(move |cx| {
                     handle
                         .update(cx, move |_, window, cx| {
-                            view.update(cx, |this, cx| this.begin_reply(&key, window, cx))
+                            view.update(cx, |this, cx| this.toggle_reply(&key, window, cx))
                                 .ok();
                         })
                         .ok();
@@ -321,14 +340,17 @@ impl RenderEnv {
                     .read(cx)
                     .file_actions(&message.key, &message.files, view.clone())
             });
-        let open_image = (is_real && !message.deleted && !message.images.is_empty()).then(|| {
+        let open_image = (is_real
+            && !message.deleted
+            && (!message.images.is_empty() || !message.adaptive_cards.is_empty()))
+        .then(|| {
             let (open_view, open_key) = (view.clone(), message.key.clone());
             let (share_view, share_key) = (view.clone(), message.key.clone());
             ImageActions {
                 open: Rc::new(move |image: &ImageRef, cx: &mut App| {
                     open_view
                         .update(cx, |this, cx| match image.video_url() {
-                            Some(clip) => this.play_clip(clip, cx),
+                            Some(clip) => this.play_clip(&open_key, image, clip, cx),
                             None => this.open_image_viewer(&open_key, &image.url, cx),
                         })
                         .ok();
@@ -376,6 +398,7 @@ impl RenderEnv {
             delivery,
             reply: reply.filter(|_| !selecting),
             open_context: open_context.filter(|_| !selecting),
+            right_press: self.right_press.clone(),
             context_menu: context_menu.filter(|_| !selecting),
             hovered: hovered.filter(|_| !selecting),
             menu: menu.filter(|_| !selecting),

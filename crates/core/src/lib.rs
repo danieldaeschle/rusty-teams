@@ -44,10 +44,12 @@ mod italic;
 mod jumbo;
 mod legacy_card;
 mod library;
+mod line_fill;
 mod link_sync;
 mod links;
 mod mapping;
 mod markdown;
+mod markdown_preview;
 mod meeting_join;
 mod mentions;
 mod message_actions;
@@ -169,11 +171,12 @@ pub use graph::{
     CloudFile, DriveEntry, DriveFolder, FileReference, HostedImage, KeptAttachment, MentionTarget,
     MessageExtras, QuickSite, Recipient, SharedFile, UploadedFile,
 };
-pub use images::{StoredImage, data_url_image};
+pub use images::{StoredImage, data_url_image, is_account_image_url};
 pub use jumbo::{JumboEmoji, MAX_JUMBO_EMOJI, jumbo_emoji};
 pub use links::{LinkPreview, first_public_link, is_public_link, link_preview, public_links};
 pub use mapping::{chat_record, message_record};
 pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_text_to_html};
+pub use markdown_preview::{PreviewPart, markdown_preview, preview_image_url};
 pub use meeting_join::{
     MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
     meeting_link_in_html, parse_meeting_link,
@@ -187,13 +190,18 @@ pub use message_window::{JumpPlan, WINDOW_PAGE_SIZE, WindowPage, jump_plan, with
 pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
 pub use presence::{Activity, Availability, Presence};
-pub use preview::{is_event_preview, preview_text};
+pub use preview::{
+    AUDIO_PREVIEW, CARD_PREVIEW, FILE_PREVIEW, FORWARD_PREVIEW, GIF_PREVIEW, IMAGE_PREVIEW,
+    LOOP_PREVIEW, RECORDING_READY_PREVIEW, RECORDING_STARTED_PREVIEW, RECORDING_STOPPED_PREVIEW,
+    TRANSCRIPT_PREVIEW, USER_ADDED_PREVIEW, USER_JOINED_PREVIEW, VIDEO_PREVIEW, is_event_preview,
+    preview_text,
+};
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::NOTES_CHAT_ID;
 pub use skin_tone::{skin_tone, store_account_skin_tone};
-pub use spans::{CODE_BLOCK_ITEMTYPE, FontSize, Span, html_to_spans};
+pub use spans::{Align, CODE_BLOCK_ITEMTYPE, FontSize, Span, html_to_spans};
 pub use store::{ConversationHit, HIGHLIGHT_END, HIGHLIGHT_START, SearchHit};
 pub use stored::{
     AttachmentInfo, FileCard, FileKind, GroupMentionKind, ImageKind, ImageRef, MentionInfo,

@@ -2,9 +2,10 @@
 //!
 //! Shown instead of the splash when neither a persisted account context nor a migrated Work
 //! Chrome profile exists yet (see [`app_base::account_context::load_or_detect_existing`]). The
-//! email is only used to ask Microsoft's `GetUserRealm.srf` whether it is a work/school or a
+//! email is used to ask Microsoft's `GetUserRealm.srf` whether it is a work/school or a
 //! consumer account (`session::user_realm::lookup_realm`); the app then relaunches onto the
-//! right path with no browser/backend ever started for the wrong one.
+//! right path with no browser/backend ever started for the wrong one. On Linux and macOS a work
+//! or school email also names the first sign-in, as the `login_hint` of the Teams start URL.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};

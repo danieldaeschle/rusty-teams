@@ -13,10 +13,13 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use teams_core::{FileCard, FileKind, preview_language};
 
+mod markdown_preview;
+
+use self::markdown_preview::{MarkdownPreview, PreviewToggle, Source};
 use super::attachments::file_badge;
 use crate::app_state::AppState;
 use crate::channel_files::DownloadSource;
-use crate::demo::DEMO_FILE_TEXT;
+use crate::demo::{DEMO_FILE_TEXT, DEMO_MARKDOWN_TEXT};
 use crate::i18n::tr;
 use crate::notice::short_error;
 use crate::runtime;
@@ -143,14 +146,16 @@ struct TextViewer {
     open_url: String,
     focus: FocusHandle,
     _load: Option<Task<()>>,
+    preview: MarkdownPreview,
 }
 
 impl Drop for TextViewer {
     /// Closing the dialog does not run `on_close`, so the download stops here.
     fn drop(&mut self) {
-        if let Some(abort) = &self.abort {
+        for abort in self.abort.iter().chain(self.preview.abort()) {
             abort.abort();
         }
+        self.preview.cancel();
     }
 }
 
@@ -242,6 +247,7 @@ pub fn bind_keys(cx: &mut App) {
 pub const TEXT_VIEWER_HEADER_TAG: &str = "text-viewer/header";
 pub const TEXT_VIEWER_NAME_TAG: &str = "text-viewer/header/name";
 pub const TEXT_VIEWER_CLOSE_TAG: &str = "text-viewer/header/close";
+pub const TEXT_VIEWER_PREVIEW_TAG: &str = "text-viewer/header/preview";
 pub const TEXT_VIEWER_BODY_TAG: &str = "text-viewer/body";
 pub const TEXT_VIEWER_OPEN_TAG: &str = "text-viewer/body/open";
 pub const TEXT_VIEWER_DOWNLOAD_TAG: &str = "text-viewer/body/download";
@@ -280,6 +286,14 @@ fn show(
     cx: &mut App,
 ) {
     let focus = viewer.read(cx).focus.clone();
+    let toggle = viewer.read(cx).preview.enabled.then(|| {
+        cx.new(|cx| {
+            cx.observe(&viewer, |_, _, cx| cx.notify()).detach();
+            PreviewToggle {
+                viewer: viewer.clone(),
+            }
+        })
+    });
     window.open_dialog(cx, move |dialog: Dialog, window, _| {
         let viewer = viewer.clone();
         let header = h_flex()
@@ -298,6 +312,7 @@ fn show(
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name.clone()),
             )
+            .children(toggle.clone())
             .child(
                 Button::new("text-viewer-close")
                     .debug_selector(|| TEXT_VIEWER_CLOSE_TAG.into())
@@ -338,7 +353,18 @@ impl TextViewer {
             open_url,
             focus,
             _load: None,
+            preview: MarkdownPreview::new(),
         }
+    }
+
+    /// Switches between the source and the rendered Markdown.
+    fn toggle_preview(&mut self, cx: &mut Context<Self>) {
+        if self.preview.showing {
+            self.preview.showing = false;
+        } else if let Phase::Ready(lines) = &self.phase {
+            self.preview.show(|| Line::file_text(lines), cx);
+        }
+        cx.notify();
     }
 
     fn new(
@@ -354,12 +380,26 @@ impl TextViewer {
             (state.mode.demo, state.engine.clone())
         };
         let mut viewer = TextViewer::loading(download, card.open_url.clone(), cx.focus_handle());
+        viewer.preview.enabled = language == "markdown";
+        viewer.preview.source = if demo {
+            Source::Demo
+        } else {
+            Source::Live {
+                file_url: card.open_url.clone(),
+                engine: engine.clone(),
+            }
+        };
         if card.size.is_some_and(|size| size > PREVIEW_MAX_BYTES) {
             viewer.set_phase(Phase::TooLarge);
         } else if demo {
-            // shortcut: every demo file shows this Rust text, Dockerfile.dev too;
-            // key it by file name if demo screenshots need the right text.
-            viewer.set_phase(build(DEMO_FILE_TEXT.as_bytes().to_vec(), language));
+            // shortcut: every demo file shows this Rust text, Dockerfile.dev too, only the
+            // Markdown file has its own; key it by file name if demo screenshots need more.
+            let text = if viewer.preview.enabled {
+                DEMO_MARKDOWN_TEXT
+            } else {
+                DEMO_FILE_TEXT
+            };
+            viewer.set_phase(build(text.as_bytes().to_vec(), language));
         } else if let Some(engine) = engine {
             let url = card.open_url.clone();
             let (fetched, abort) = runtime::spawn_abortable(async move {
@@ -492,6 +532,9 @@ impl TextViewer {
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        if self.preview.showing {
+            return;
+        }
         if let Phase::Ready(lines) = &self.phase {
             self.selection = Some(select_all(lines));
             cx.notify();
@@ -499,7 +542,8 @@ impl TextViewer {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if let Phase::Ready(lines) = &self.phase
+        if !self.preview.showing
+            && let Phase::Ready(lines) = &self.phase
             && let Some(selection) = self.selection.filter(|(anchor, focus)| anchor != focus)
         {
             cx.write_to_clipboard(ClipboardItem::new_string(selected_text(lines, selection)));
@@ -554,7 +598,7 @@ impl TextViewer {
 }
 
 impl Render for TextViewer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewer = cx.entity();
         {
             // Only rows painted lately are kept, so this stays small while scrolling a long file.
@@ -564,6 +608,7 @@ impl Render for TextViewer {
             }
         }
         let body = match &self.phase {
+            Phase::Ready(_) if self.preview.showing => self.preview.body(window, cx),
             Phase::Loading => v_flex()
                 .size_full()
                 .items_center()

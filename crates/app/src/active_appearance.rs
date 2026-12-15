@@ -90,31 +90,11 @@ pub fn system_appearance_changed(appearance: WindowAppearance, cx: &mut App) {
     restyle(cx);
 }
 
-pub fn set_app_icon(icon: AppIcon, store: &Store, cx: &mut App) {
-    let settings = AppearanceSettings {
-        app_icon: icon,
-        ..current(cx)
-    };
-    store_settings(settings, store, cx);
-    cx.refresh_windows();
-}
-
 /// The dock and app grid show the `.desktop` icon; it follows the chosen app icon.
 #[cfg(target_os = "linux")]
 pub fn show_app_icon_on_desktop(cx: &App) {
-    static ALTERNATIVES: std::sync::LazyLock<Vec<&'static [u8]>> = std::sync::LazyLock::new(|| {
-        AppIcon::ALL
-            .into_iter()
-            .filter(|icon| *icon != AppIcon::default())
-            .map(AppIcon::png)
-            .collect()
-    });
     let icon = current(cx).app_icon;
-    app_base::linux_desktop::show_app_icon(
-        icon.png(),
-        icon == AppIcon::default(),
-        ALTERNATIVES.as_slice(),
-    );
+    app_base::linux_desktop::show_app_icon(icon.png(), icon == AppIcon::default());
 }
 
 pub fn set_zoom(zoom: f32, store: &Store, cx: &mut App) -> bool {
@@ -137,10 +117,9 @@ mod tests {
     use store::Store;
 
     use super::{
-        current, install, set_app_icon, set_color_scheme, set_theme, set_zoom,
-        system_appearance_changed,
+        current, install, set_color_scheme, set_theme, set_zoom, system_appearance_changed,
     };
-    use crate::appearance::{self, AppIcon, AppearanceSettings, ThemeChoice};
+    use crate::appearance::{self, AppearanceSettings, ThemeChoice};
     use crate::theme::{self, Shade};
 
     /// The active scheme and shade are process-wide (`theme::set_active_scheme` and
@@ -167,11 +146,9 @@ mod tests {
             assert_eq!(current(cx), AppearanceSettings::default());
             let teams = theme::scheme_by_id("teams").expect("teams scheme");
             set_color_scheme(teams, &store, cx);
-            set_app_icon(AppIcon::MicrosoftTeams, &store, cx);
             assert_eq!(theme::scheme().id, "teams");
             assert_eq!(theme::accent(), theme::color(teams.dark.accent));
             assert_eq!(appearance::load(&store), current(cx));
-            assert_eq!(current(cx).app_icon, AppIcon::MicrosoftTeams);
             set_theme(ThemeChoice::Light, &store, cx);
             assert_eq!(theme::shade(), Shade::Light);
             assert_eq!(theme::background(), theme::color(teams.light.background));

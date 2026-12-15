@@ -58,25 +58,25 @@ impl Filter {
         Filter::ALL.into_iter().find(|filter| filter.key() == key)
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Filter::All => "All",
-            Filter::Mentions => "@Mentions",
-            Filter::Unread => "Unread",
-            Filter::Replies => "Replies",
-            Filter::Reactions => "Reactions",
-            Filter::MissedCalls => "Missed calls",
+            Filter::All => app_base::ui_locale::tr("state.activity.filter.all"),
+            Filter::Mentions => app_base::ui_locale::tr("state.activity.filter.mentions"),
+            Filter::Unread => app_base::ui_locale::tr("state.activity.filter.unread"),
+            Filter::Replies => app_base::ui_locale::tr("state.activity.filter.replies"),
+            Filter::Reactions => app_base::ui_locale::tr("state.activity.filter.reactions"),
+            Filter::MissedCalls => app_base::ui_locale::tr("state.activity.filter.missed_calls"),
         }
     }
 
-    pub fn empty_label(self) -> &'static str {
+    pub fn empty_label(self) -> String {
         match self {
-            Filter::All => "No activity yet",
-            Filter::Mentions => "No mentions",
-            Filter::Unread => "Nothing unread",
-            Filter::Replies => "No replies",
-            Filter::Reactions => "No reactions",
-            Filter::MissedCalls => "No missed calls",
+            Filter::All => app_base::ui_locale::tr("state.activity.empty.all"),
+            Filter::Mentions => app_base::ui_locale::tr("state.activity.empty.mentions"),
+            Filter::Unread => app_base::ui_locale::tr("state.activity.empty.unread"),
+            Filter::Replies => app_base::ui_locale::tr("state.activity.empty.replies"),
+            Filter::Reactions => app_base::ui_locale::tr("state.activity.empty.reactions"),
+            Filter::MissedCalls => app_base::ui_locale::tr("state.activity.empty.missed_calls"),
         }
     }
 
@@ -109,11 +109,11 @@ impl Bucket {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Bucket::Today => "Today",
-            Bucket::Yesterday => "Yesterday",
-            Bucket::Earlier => "Earlier",
+            Bucket::Today => app_base::ui_locale::tr("regional.today"),
+            Bucket::Yesterday => app_base::ui_locale::tr("regional.yesterday"),
+            Bucket::Earlier => app_base::ui_locale::tr("state.activity.bucket.earlier"),
         }
     }
 }

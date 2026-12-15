@@ -32,8 +32,9 @@ conflicts:
 # with dlopen, so the package tools can't see them: Wayland (libwayland-client) and X11
 # (libX11) for the window, Vulkan or EGL for wgpu. libwebrtc dlopens the rest only for calls
 # (PipeWire for Wayland screen sharing, VA-API/GBM/DRM for hardware video, the X11 extensions
-# for X11 screen capture), so those stay recommended. The Teams session runs in the user's
-# own browser, suggested below.
+# for X11 screen capture), and chat video clips dlopen libmpv (falling back to the system player
+# when absent), so those stay recommended. The Teams session runs in the user's own browser,
+# suggested below.
 overrides:
   deb:
     depends:
@@ -66,6 +67,7 @@ overrides:
       - libxfixes3
       - libxrandr2
       - xdg-desktop-portal
+      - libmpv2
     suggests:
       - chromium | google-chrome-stable | microsoft-edge-stable | firefox | firefox-esr
   rpm:
@@ -94,6 +96,7 @@ overrides:
       - libva.so.2()(64bit)
       - libgbm.so.1()(64bit)
       - xdg-desktop-portal
+      - libmpv.so.2()(64bit)
   archlinux:
     depends:
       - glibc>=${GLIBC_MIN}
@@ -119,6 +122,7 @@ overrides:
       - libxext
       - libxfixes
       - libxrandr
+      - mpv
 
 contents:
   - src: ${STAGE}/usr/bin/teams

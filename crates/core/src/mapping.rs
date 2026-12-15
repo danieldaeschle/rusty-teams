@@ -1,5 +1,8 @@
+use std::sync::LazyLock;
+
 use chrono::{DateTime, Utc};
 use graph::{Attachment, Chat, Mention, Message, Reaction};
+use regex::Regex;
 use store::{
     ChannelRecord, ChatRecord, MemberRecord, MessageImportance, MessageRecord, TeamRecord,
 };
@@ -46,11 +49,13 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         .as_ref()
         .map(OwnedPreview::from_graph);
     let last_event_system = preview.as_ref().is_some_and(|preview| preview.system);
-    // Teams leaves calls out of the chat list line: the line of the message before the call stays.
-    // Graph also leaves out the attachments, so a card line only comes from the synced message.
+    // Teams leaves calls, departures and renames out of the chat list line: the line of the message
+    // before stays. A message whose line the listing cannot read leaves the line unknown (no line
+    // time), so the chat's newest messages fill it.
     let keeps_stored_preview = preview
         .as_ref()
-        .is_some_and(|preview| preview.call || preview.attachments_only);
+        .is_some_and(OwnedPreview::keeps_stored_line);
+    let line_unreadable = preview.as_ref().is_some_and(OwnedPreview::line_unreadable);
     ChatRecord {
         id: chat.id.clone(),
         kind: chat.chat_type.clone(),
@@ -61,7 +66,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
             .collect::<Vec<_>>()
             .join(", "),
         last_message_at,
-        preview_at: last_message_at.filter(|_| !keeps_stored_preview),
+        preview_at: last_message_at.filter(|_| !keeps_stored_preview && !line_unreadable),
         last_read_at,
         unread: !last_event_system
             && is_unread(chat.last_message_time(), last_read_at, last_from_me),
@@ -163,13 +168,7 @@ pub fn message_record(conversation_id: &str, message: &Message) -> Option<Messag
         } else {
             body_html(message)
         },
-        attachments_json: to_json(
-            &message
-                .attachments
-                .iter()
-                .map(attachment_info)
-                .collect::<Vec<_>>(),
-        ),
+        attachments_json: to_json(&attachment_infos(message)),
         reactions_json: to_json(
             &message
                 .reactions
@@ -209,7 +208,7 @@ pub fn flatten_thread(conversation_id: &str, thread: &Message) -> Vec<MessageRec
         .collect()
 }
 
-fn body_html(message: &Message) -> String {
+pub(crate) fn body_html(message: &Message) -> String {
     let Some(body) = message.body.as_ref() else {
         return String::new();
     };
@@ -217,8 +216,30 @@ fn body_html(message: &Message) -> String {
     if body.content_type.eq_ignore_ascii_case("html") {
         content.to_owned()
     } else {
-        plain_text_to_html(content.trim())
+        text_body_to_html(content.trim())
     }
+}
+
+/// Graph puts `<attachment id="…"></attachment>` markers into text bodies too.
+/// Only that exact form stays raw; all other text is escaped.
+fn text_body_to_html(text: &str) -> String {
+    static MARKER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"<attachment id="[A-Za-z0-9_.:-]{1,200}"></attachment>"#).unwrap()
+    });
+    let mut html = String::with_capacity(text.len());
+    let mut position = 0;
+    for marker in MARKER.find_iter(text) {
+        html.push_str(&plain_text_to_html(&text[position..marker.start()]));
+        html.push_str(marker.as_str());
+        position = marker.end();
+    }
+    html.push_str(&plain_text_to_html(&text[position..]));
+    html
+}
+
+/// The attachments as stored, and as the chat list line reads them.
+pub(crate) fn attachment_infos(message: &Message) -> Vec<AttachmentInfo> {
+    message.attachments.iter().map(attachment_info).collect()
 }
 
 pub(crate) fn attachment_info(attachment: &Attachment) -> AttachmentInfo {
@@ -354,6 +375,31 @@ mod tests {
         let record = chat_record(&chat, "me");
         assert_eq!(record.last_message_at, "2025-03-21T10:00:00Z".parse().ok());
         assert!(record.without_last_message);
+    }
+
+    #[test]
+    fn a_listed_departure_or_rename_keeps_the_stored_line() {
+        for detail in [
+            json!({"@odata.type": "#microsoft.graph.membersLeftEventMessageDetail", "members": [{"id": "u"}]}),
+            json!({"@odata.type": "#microsoft.graph.membersDeletedEventMessageDetail", "members": [{"id": "u"}]}),
+            json!({"@odata.type": "#microsoft.graph.chatRenamedEventMessageDetail", "chatDisplayName": "Daily"}),
+        ] {
+            let chat: Chat = serde_json::from_value(json!({
+                "id": "19:meeting@thread.v2",
+                "chatType": "meeting",
+                "lastMessagePreview": {
+                    "id": "1",
+                    "messageType": "systemEventMessage",
+                    "createdDateTime": "2026-11-02T14:41:00Z",
+                    "eventDetail": detail,
+                },
+            }))
+            .unwrap();
+            let record = chat_record(&chat, "me");
+            assert!(record.keeps_stored_preview);
+            assert_eq!(record.last_message_preview, None);
+            assert_eq!(record.preview_at, None);
+        }
     }
 
     #[test]
@@ -683,5 +729,65 @@ mod tests {
         ] {
             assert!(!mentions_of(mentioned)[0].group);
         }
+    }
+
+    fn text_message_record(content: &str, attachments: serde_json::Value) -> MessageRecord {
+        let message: Message = serde_json::from_value(json!({
+            "id": "m1",
+            "messageType": "message",
+            "createdDateTime": "2026-10-17T10:00:00Z",
+            "body": {"contentType": "text", "content": content},
+            "attachments": attachments,
+        }))
+        .unwrap();
+        message_record("c", &message).unwrap()
+    }
+
+    #[test]
+    fn text_body_keeps_the_attachment_marker_raw() {
+        let record = text_message_record(r#"<attachment id="a1"></attachment>"#, json!([]));
+        assert!(
+            record
+                .body_html
+                .contains(r#"<attachment id="a1"></attachment>"#)
+        );
+        assert!(!record.body_html.contains("&lt;"));
+        let spans = crate::spans::html_to_spans(&record.body_html);
+        assert!(!format!("{spans:?}").contains("attachment"));
+    }
+
+    #[test]
+    fn text_body_keeps_text_escaped_next_to_the_attachment_marker() {
+        let record =
+            text_message_record("look <b>\n<attachment id=\"a1\"></attachment>", json!([]));
+        assert_eq!(
+            record.body_html,
+            r#"look &lt;b&gt;<br><attachment id="a1"></attachment>"#
+        );
+    }
+
+    #[test]
+    fn text_body_escapes_a_hostile_attachment_tag() {
+        let record = text_message_record(
+            r#"<attachment id="x" onclick="y"></attachment><b>hi</b>"#,
+            json!([]),
+        );
+        assert!(!record.body_html.contains('<'));
+        let nested = text_message_record(
+            r#"<attachment id="a&quot;><script>"></attachment>"#,
+            json!([]),
+        );
+        assert!(!nested.body_html.contains("<attachment"));
+        assert!(!nested.body_html.contains("<script"));
+    }
+
+    #[test]
+    fn text_body_with_only_a_file_marker_previews_as_a_sent_file() {
+        let record = text_message_record(
+            r#"<attachment id="a1"></attachment>"#,
+            json!([{"id": "a1", "contentType": "reference", "name": "plan.pdf"}]),
+        );
+        let preview = crate::preview::OwnedPreview::from_record(&record);
+        assert_eq!(preview.text.as_deref(), Some(crate::preview::FILE_PREVIEW));
     }
 }
