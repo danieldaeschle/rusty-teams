@@ -389,6 +389,7 @@ dependencies = [
  "calling",
  "chatsvc",
  "chrono",
+ "futures-util",
  "gpui-kit",
  "graph",
  "image",
