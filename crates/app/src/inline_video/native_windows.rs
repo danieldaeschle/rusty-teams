@@ -1,39 +1,30 @@
-use std::cell::{Cell, OnceCell, RefCell};
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::cell::{Cell, RefCell};
 
 use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use webview::{EmbedBounds, EmbedEvent, EmbedHost, EmbedSpec, MainEmbed};
 
+use crate::app_state::WebViewProfile;
 use crate::notify::platform;
 use crate::theme;
 
-static USER_DATA_FOLDER: OnceLock<PathBuf> = OnceLock::new();
-static USER_OS_SSO: OnceLock<bool> = OnceLock::new();
-
 thread_local! {
-    static HOST: OnceCell<EmbedHost> = const { OnceCell::new() };
+    /// One host per account profile, created on first use.
+    static HOSTS: RefCell<Vec<(WebViewProfile, EmbedHost)>> = const { RefCell::new(Vec::new()) };
 }
 
-pub fn configure(user_data_folder: PathBuf, os_sso: bool) {
-    let _ = USER_DATA_FOLDER.set(user_data_folder);
-    let _ = USER_OS_SSO.set(os_sso);
-}
-
-pub fn available() -> bool {
-    USER_DATA_FOLDER.get().is_some()
-}
-
-fn host() -> Option<EmbedHost> {
-    let folder = USER_DATA_FOLDER.get()?;
-    // Same options as the sign-in host: WebView2 refuses a second environment with other
-    // options on the same user data folder.
-    let os_sso = USER_OS_SSO.get().copied().unwrap_or(true);
-    Some(HOST.with(|host| {
-        host.get_or_init(|| EmbedHost::new(folder.clone(), os_sso))
-            .clone()
-    }))
+fn host(profile: &WebViewProfile) -> EmbedHost {
+    HOSTS.with(|hosts| {
+        let mut hosts = hosts.borrow_mut();
+        if let Some((_, host)) = hosts.iter().find(|(known, _)| known == profile) {
+            return host.clone();
+        }
+        // Same options as the sign-in host: WebView2 refuses a second environment with other
+        // options on the same user data folder.
+        let host = EmbedHost::new(profile.user_data_folder.clone(), profile.os_sso);
+        hosts.push((profile.clone(), host.clone()));
+        host
+    })
 }
 
 fn physical(bounds: Bounds<Pixels>, scale: f32) -> EmbedBounds {
@@ -53,9 +44,13 @@ pub struct Native {
 }
 
 impl Native {
-    pub fn open(url: &str, window: &Window) -> Option<(Native, UnboundedReceiver<String>)> {
+    pub fn open(
+        profile: &WebViewProfile,
+        url: &str,
+        window: &Window,
+    ) -> Option<(Native, UnboundedReceiver<String>)> {
         let parent = platform::native_handle(window)?;
-        let (embed, mut events) = host()?.open(EmbedSpec {
+        let (embed, mut events) = host(profile).open(EmbedSpec {
             parent,
             url: url.to_owned(),
             background: theme::background_hex(),

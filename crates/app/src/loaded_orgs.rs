@@ -12,7 +12,7 @@ use store::Store;
 use store::account::Account;
 
 use crate::account_session::{self, SessionEvents};
-use crate::app_state::{AppEvent, AppHandle, AppState, Mode};
+use crate::app_state::{AppEvent, AppHandle, AppState, Mode, WebViewProfile};
 use crate::backend::OpenOrg;
 use crate::org_actions::OrgRequest;
 use crate::views::shell::{AppShell, OpenTarget, Startup};
@@ -28,6 +28,7 @@ pub struct GuestSetup {
     pub browser: Option<crate::linux_browser::BrowserHost>,
     #[cfg(windows)]
     pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    pub inline_video: Option<WebViewProfile>,
 }
 
 impl GuestSetup {
@@ -68,6 +69,7 @@ impl GuestSetup {
             {
                 state.task_dialog_host = self.task_dialog_host.clone();
             }
+            state.inline_video = self.inline_video.clone();
             state
         })
     }
@@ -571,6 +573,7 @@ mod tests {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            inline_video: None,
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();

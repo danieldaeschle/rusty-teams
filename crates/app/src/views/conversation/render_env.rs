@@ -357,6 +357,7 @@ impl RenderEnv {
                     &message.key,
                     &message.files,
                     view.clone(),
+                    state.inline_video.clone(),
                 )
             });
         let open_image = (is_real

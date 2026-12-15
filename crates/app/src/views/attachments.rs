@@ -10,6 +10,7 @@ use teams_core::{FileCard, FileKind, ImageRef, external_image_url};
 
 use super::image_menu::{ImageShare, with_image_menu};
 use super::widgets::{icon, symbol};
+use crate::app_state::WebViewProfile;
 use crate::data::Directory;
 use crate::downloads::{self, DownloadState};
 use crate::format;
@@ -51,6 +52,8 @@ pub struct FileActions {
     pub states: Vec<Option<DownloadState>>,
     pub activate: FileActivate,
     pub preview: FilePreview,
+    /// The account's WebView2 profile for the inline video player; Windows only.
+    pub video: Option<WebViewProfile>,
 }
 
 pub fn fit_image(size: Option<(u32, u32)>) -> (f32, f32) {
@@ -305,7 +308,12 @@ fn save_button(
     }
 }
 
-fn file_preview(card: &FileCard, id: &str, directory: &Directory) -> Option<Stateful<Div>> {
+fn file_preview(
+    card: &FileCard,
+    id: &str,
+    directory: &Directory,
+    video: Option<&WebViewProfile>,
+) -> Option<Stateful<Div>> {
     let image = card.preview().and_then(|preview| {
         directory
             .image(&preview.url)
@@ -338,12 +346,15 @@ fn file_preview(card: &FileCard, id: &str, directory: &Directory) -> Option<Stat
     };
     let player_key = SharedString::from(format!("{id}-player"));
     let content_url = card.open_url.clone();
+    let video = video.cloned();
     Some(frame.when(card.kind == FileKind::Video, |frame| {
         let play_key = player_key.clone();
         frame
             .child(inline_video::slot(player_key))
             .on_click(move |_, window, cx| {
-                if inline_video::play(play_key.clone(), &content_url, window, cx) {
+                if let Some(profile) = &video
+                    && inline_video::play(profile, play_key.clone(), &content_url, window, cx)
+                {
                     cx.stop_propagation();
                 }
             })
@@ -386,7 +397,8 @@ fn file_view(
     let button = actions
         .filter(|_| !card.open_url.is_empty() && card.kind != FileKind::Loop)
         .map(|actions| save_button(state, format!("{id}-save"), index, actions.activate.clone()));
-    let preview = file_preview(card, &id, directory);
+    let video = actions.and_then(|actions| actions.video.as_ref());
+    let preview = file_preview(card, &id, directory, video);
     let row = h_flex()
         .w_full()
         .gap(px(12.))

@@ -1,14 +1,16 @@
 use gpui_kit::*;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-pub fn available() -> bool {
-    false
-}
+use crate::app_state::WebViewProfile;
 
 pub struct Native;
 
 impl Native {
-    pub fn open(_url: &str, _window: &Window) -> Option<(Native, UnboundedReceiver<String>)> {
+    pub fn open(
+        _profile: &WebViewProfile,
+        _url: &str,
+        _window: &Window,
+    ) -> Option<(Native, UnboundedReceiver<String>)> {
         None
     }
 

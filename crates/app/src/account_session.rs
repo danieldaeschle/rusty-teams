@@ -14,7 +14,7 @@ use store::account::Account;
 use tokio::sync::mpsc;
 
 use crate::Arguments;
-use crate::app_state::{AppState, Mode};
+use crate::app_state::{AppState, Mode, WebViewProfile};
 use crate::backend::{self, BackendEvent};
 
 #[cfg(windows)]
@@ -42,6 +42,7 @@ pub struct AccountSession {
     browser: Option<crate::linux_browser::BrowserHost>,
     #[cfg(windows)]
     task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    inline_video: Option<WebViewProfile>,
     events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
 }
 
@@ -116,12 +117,12 @@ impl AccountSession {
             demo_downloads: true,
         };
         #[cfg(windows)]
-        if arguments.demo {
-            crate::inline_video::configure(
-                std::env::temp_dir().join(&*account.scoped(DEMO_WEBVIEW_FOLDER)),
-                true,
-            );
-        }
+        let inline_video = arguments.demo.then(|| WebViewProfile {
+            user_data_folder: std::env::temp_dir().join(&*account.scoped(DEMO_WEBVIEW_FOLDER)),
+            os_sso: true,
+        });
+        #[cfg(not(windows))]
+        let inline_video = None;
         let mut orgs = if arguments.demo || context == TeamsContext::Personal {
             Orgs::default()
         } else {
@@ -164,6 +165,7 @@ impl AccountSession {
             browser: None,
             #[cfg(windows)]
             task_dialog_host: None,
+            inline_video,
             events: None,
         }
     }
@@ -239,7 +241,10 @@ impl AccountSession {
                 Some(directory) => directory.join(webview_folder),
                 None => data_path(&self.account, webview_folder),
             };
-            crate::inline_video::configure(user_data_folder.clone(), self.os_sso);
+            self.inline_video = Some(WebViewProfile {
+                user_data_folder: user_data_folder.clone(),
+                os_sso: self.os_sso,
+            });
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,
@@ -291,6 +296,7 @@ impl AccountSession {
             browser: self.browser.clone(),
             #[cfg(windows)]
             task_dialog_host: self.task_dialog_host.clone(),
+            inline_video: self.inline_video.clone(),
         }
     }
 
@@ -310,6 +316,7 @@ impl AccountSession {
         {
             state.task_dialog_host = self.task_dialog_host;
         }
+        state.inline_video = self.inline_video;
         Some(SessionEvents {
             receiver: self.events?,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
