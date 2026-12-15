@@ -10,6 +10,32 @@ use super::model::CallModel;
 use crate::app_state::{AppEvent, AppState};
 
 const OPTIONS_META_KEY: &str = "prejoin_options";
+const MUTE_AT_OTHER_ATTENDEES: usize = 3;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PrejoinMic {
+    #[default]
+    Saved,
+    AutoMuted,
+    Manual(bool),
+}
+
+impl PrejoinMic {
+    pub fn observe_attendance(&mut self, count: usize) {
+        // A falling count or a lost roster must never turn the microphone back on.
+        if *self == Self::Saved && count >= MUTE_AT_OTHER_ATTENDEES {
+            *self = Self::AutoMuted;
+        }
+    }
+
+    pub fn is_on(self, saved: bool) -> bool {
+        match self {
+            Self::Saved => saved,
+            Self::AutoMuted => false,
+            Self::Manual(on) => on,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AudioChoice {
@@ -239,7 +265,12 @@ impl AppState {
         let Some(pending) = self.prejoin.take_if(|pending| pending.id == id) else {
             return;
         };
+        // The roster can arrive between the last preview frame and Join now.
+        mic.observe_attendance(pending.attendance().count);
         drop(pending.attendance);
+        if let PrejoinMic::Manual(on) = mic {
+            options.mic_on = on;
+        }
         let _ = self.store.set_meta(OPTIONS_META_KEY, &options.to_meta());
         self.join_options = options.clone();
         if self.call.is_some() {
@@ -308,7 +339,11 @@ impl AppState {
         else {
             return;
         };
-        let model = CallModel::meeting(&join.title, join.organizer);
+        let mut model = CallModel::meeting(&join.title, join.organizer);
+        model.audio_off = options.is_some_and(|options| options.audio == AudioChoice::NoAudio);
+        model.muted = model.audio_off || options.is_some_and(|options| !options.mic_on);
+        // Live meetings start muted; the demo audio loop starts unmuted.
+        let mute_demo = self.mode.demo && model.muted && !model.audio_off;
         if let Some(tone) = join_tone(model.kind) {
             cx.emit(AppEvent::CallTone(tone));
         }
@@ -502,6 +537,46 @@ mod tests {
             assert!(state.prejoin.is_none());
             assert!(!state.can_join_another_meeting());
             assert_eq!(control.try_recv_command(), None);
+        });
+    }
+
+    #[test]
+    fn a_third_attendee_mutes_the_preview_but_only_the_user_can_unmute() {
+        let mut mic = PrejoinMic::default();
+        mic.observe_attendance(2);
+        assert!(mic.is_on(true));
+        assert!(!mic.is_on(false));
+        mic.observe_attendance(3);
+        assert!(!mic.is_on(true));
+        mic.observe_attendance(0);
+        assert!(!mic.is_on(true));
+        mic = PrejoinMic::Manual(true);
+        mic.observe_attendance(4);
+        assert!(mic.is_on(false));
+    }
+
+    #[gpui_kit::test]
+    fn join_checks_the_latest_count_without_saving_an_automatic_mute(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::app_state::Mode;
+        use gpui_kit::AppContext as _;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        app.update(cx, |state, cx| {
+            state.start_meet_now(cx);
+            assert!(state.prejoin.as_ref().unwrap().attendance().count >= 3);
+            state.confirm_prejoin(JoinOptions::default(), PrejoinMic::Saved, cx);
+            assert!(state.call.as_ref().unwrap().model.muted);
+            assert!(state.join_options.mic_on);
+            assert!(load_join_options(&state.store).mic_on);
+            state.leave_call(cx);
         });
     }
 
