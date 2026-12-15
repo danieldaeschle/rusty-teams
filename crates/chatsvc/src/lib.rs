@@ -55,6 +55,8 @@ pub mod translate;
 pub mod user_profiles;
 pub mod window;
 
+const CLIENT_VERSION: &str = "1415/26091712213";
+
 pub use activity_feed::{
     ACTIVITY_FEED_ID, ActivityFeed, ActivityHorizons, ActivityItem, ActivitySnapshot,
 };

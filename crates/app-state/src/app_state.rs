@@ -157,7 +157,7 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
-    custom_emoji_loaded: Option<Instant>,
+    custom_emoji_next_request: Option<Instant>,
     custom_emoji_task: Option<Task<()>>,
     custom_emoji_deferred: bool,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
@@ -427,7 +427,7 @@ impl AppState {
             } else {
                 Vec::new()
             },
-            custom_emoji_loaded: None,
+            custom_emoji_next_request: None,
             custom_emoji_task: None,
             custom_emoji_deferred: false,
             personal_session: None,
@@ -1003,34 +1003,47 @@ impl AppState {
         self.custom_emoji_deferred || self.custom_emoji_task.is_some()
     }
 
-    /// All composers and reaction pickers in this account share one catalog and request.
-    pub fn load_custom_emoji(&mut self, cx: &mut Context<Self>) {
-        const REFRESH: std::time::Duration = std::time::Duration::from_secs(300);
+    fn custom_emoji_engine(&mut self, now: Instant) -> Option<Arc<Engine>> {
+        // A cached chat can accept input before we know the account type.
+        // Teams Free never supplies a Graph engine or an organization catalog.
         if self.mode.demo
+            || self.personal_session.is_some()
             || self.custom_emoji_task.is_some()
             || self
-                .custom_emoji_loaded
-                .is_some_and(|time| time.elapsed() < REFRESH)
+                .custom_emoji_next_request
+                .is_some_and(|next| now < next)
         {
-            return;
+            return None;
         }
-        let Some(engine) = self.engine.clone() else {
-            // A cached chat can accept input before the account connects.
-            self.custom_emoji_deferred = true;
+        self.custom_emoji_deferred = self.engine.is_none();
+        self.engine.clone()
+    }
+
+    fn finish_custom_emoji(&mut self, keys: Option<Vec<String>>, now: Instant) {
+        use std::time::Duration;
+        self.custom_emoji_task = None;
+        let delay = if let Some(keys) = keys {
+            self.custom_emoji = keys;
+            Duration::from_secs(300)
+        } else {
+            // Keep a previous catalog and avoid retrying on every colon or picker open.
+            Duration::from_secs(30)
+        };
+        self.custom_emoji_next_request = Some(now + delay);
+    }
+
+    /// All composers and reaction pickers in this account share one catalog and request.
+    pub fn load_custom_emoji(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = self.custom_emoji_engine(Instant::now()) else {
             return;
         };
-        self.custom_emoji_deferred = false;
         let receiver = crate::runtime::spawn(async move {
             chatsvc::custom_emojis::reaction_keys(engine.remote().session()).await
         });
         self.custom_emoji_task = Some(cx.spawn(async move |this, cx| {
-            let result = receiver.await;
+            let keys = receiver.await.ok().and_then(Result::ok);
             this.update(cx, |this, cx| {
-                this.custom_emoji_task = None;
-                if let Ok(Ok(keys)) = result {
-                    this.custom_emoji_loaded = Some(Instant::now());
-                    this.custom_emoji = keys;
-                }
+                this.finish_custom_emoji(keys, Instant::now());
                 cx.emit(AppEvent::CustomEmoji);
             })
             .ok();
@@ -2124,6 +2137,10 @@ impl AppState {
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
+                if std::mem::take(&mut self.custom_emoji_deferred) {
+                    // Release any pending shortcode and the picker's loading indicator.
+                    cx.emit(AppEvent::CustomEmoji);
+                }
                 self.resend_pending_receipts(&session);
                 self.start_personal_realtime(session, cx);
                 self.resend_outbox(cx);
@@ -2447,23 +2464,47 @@ mod tests {
         ))
     }
 
-    #[gpui_kit::test]
-    fn custom_emoji_request_resumes_when_the_engine_arrives(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
+    #[test]
+    fn custom_emoji_request_resumes_when_the_engine_arrives() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let engine = offline_engine(store.clone());
-        cx.update(|cx| {
-            let app = cx.new(|_| AppState::new(store, Mode::default()));
-            app.update(cx, |state, cx| {
-                assert!(!state.custom_emoji_loading());
-                state.load_custom_emoji(cx);
-                assert!(state.custom_emoji_loading());
-                assert!(state.custom_emoji_task.is_none());
-                state.apply(BackendEvent::Engine(engine), cx);
-                assert!(state.custom_emoji_task.is_some());
-                assert!(!state.custom_emoji_deferred);
-            });
-        });
+        let mut state = AppState::new(store, Mode::default());
+        let now = Instant::now();
+        assert!(!state.custom_emoji_loading());
+        assert!(state.custom_emoji_engine(now).is_none());
+        assert!(state.custom_emoji_loading());
+        state.engine = Some(engine.clone());
+        let handed_off = state.custom_emoji_engine(now).unwrap();
+        assert!(Arc::ptr_eq(&handed_off, &engine));
+        assert!(!state.custom_emoji_deferred);
+    }
+
+    #[test]
+    fn custom_emoji_personal_session_never_waits_for_a_graph_engine() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = offline_engine(store.clone());
+        let mut state = AppState::new(store, Mode::default());
+        state.personal_session = Some(engine.remote().session().clone());
+        assert!(state.custom_emoji_engine(Instant::now()).is_none());
+        assert!(!state.custom_emoji_loading());
+    }
+
+    #[test]
+    fn custom_emoji_failed_refresh_keeps_the_catalog_and_backs_off() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store.clone(), Mode::default());
+        state.engine = Some(offline_engine(store));
+        let now = Instant::now();
+        let minute = std::time::Duration::from_secs(60);
+        state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
+        assert!(state.custom_emoji_engine(now + minute).is_none());
+        let refresh = now + 5 * minute;
+        assert!(state.custom_emoji_engine(refresh).is_some());
+        state.finish_custom_emoji(None, refresh);
+        assert_eq!(state.custom_emoji, ["party;0-demo"]);
+        assert!(!state.custom_emoji_loading());
+        assert!(state.custom_emoji_engine(refresh + minute / 4).is_none());
+        assert!(state.custom_emoji_engine(refresh + minute / 2).is_some());
     }
 
     #[gpui_kit::test]

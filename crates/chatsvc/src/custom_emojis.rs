@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::messages::ensure_success;
 use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
-use crate::{Error, Result, custom_emoji};
+use crate::{CLIENT_VERSION, Error, Result, custom_emoji};
 
 /// Without a continuation token Teams returns the whole organization catalog.
 pub async fn reaction_keys(session: &Session) -> Result<Vec<String>> {
@@ -14,7 +14,7 @@ pub async fn reaction_keys(session: &Session) -> Result<Vec<String>> {
     request.headers = vec![
         ("x-ms-request-id".into(), Uuid::new_v4().to_string()),
         ("x-ms-client-type".into(), "web".into()),
-        ("x-ms-client-version".into(), "1415/26091712213".into()),
+        ("x-ms-client-version".into(), CLIENT_VERSION.into()),
     ];
     let answer = SessionTransport::new(session).send(request).await?;
     if answer.status == 403 {
