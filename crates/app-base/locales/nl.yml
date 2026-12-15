@@ -374,6 +374,7 @@ install:
 calls:
   notice:
     not_connected: Nog niet verbonden met Teams
+    call_elsewhere: "Je bent al in een gesprek in een andere organisatie"
     read_only: Gesprekken staan uit in de alleen-lezenmodus
     not_callable: Dit chatgesprek kan niet worden gebeld
     meeting_unavailable: Aan deze vergadering kan niet worden deelgenomen
@@ -598,6 +599,8 @@ calendar:
     next_month_short: Volgende maand
     add_calendar: Agenda toevoegen
     my_calendars: "Mijn agenda's"
+    outlook_groups: Groepen
+    outlook_no_access: Geen toegang
     show_all: Alles tonen
     show_fewer: Minder tonen
     series: Reeks

@@ -10,13 +10,13 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use store::{CalDavAccount, CalendarAccounts, GoogleAccount, IcsSubscription};
+use store::{CalDavAccount, CalendarAccounts, GoogleAccount, IcsSubscription, OutlookCalendarInfo};
 
 use super::calendar_mini_month::mini_month_grid;
 use crate::app_state::AppState;
 use crate::call::calendar_list::{GroupCheck, group_check, listed_calendars, offers_show_all};
-use crate::call::calendar_prefs::OUTLOOK_GROUP;
-use crate::call::week_grid::google_calendar_index;
+use crate::call::calendar_prefs::{OUTLOOK_GROUP, OUTLOOK_GROUPS};
+use crate::call::week_grid::{google_calendar_index, outlook_calendar_index};
 use crate::i18n::tr;
 use crate::settings_section::SettingsSection;
 use crate::theme;
@@ -58,6 +58,15 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             app,
             &accounts,
             prefs.group_collapsed(OUTLOOK_GROUP),
+        ))
+        .children(outlook_groups(
+            app,
+            &accounts,
+            prefs.group_collapsed(OUTLOOK_GROUPS),
+            state
+                .calendar_expanded_groups
+                .iter()
+                .any(|group| group == OUTLOOK_GROUPS),
         ));
     for account in &accounts.google_accounts {
         column = column.child(google_group(
@@ -169,33 +178,155 @@ fn add_calendar_row(app: &Entity<AppState>) -> Stateful<Div> {
 
 fn outlook_group(app: &Entity<AppState>, accounts: &CalendarAccounts, collapsed: bool) -> Div {
     let on = accounts.outlook_selected;
+    let others: Vec<&OutlookCalendarInfo> = accounts
+        .outlook_calendars
+        .iter()
+        .filter(|calendar| !calendar.group)
+        .collect();
+    let selected: Vec<bool> = std::iter::once(on)
+        .chain(others.iter().map(|calendar| calendar.selected))
+        .collect();
+    let check = group_check(&selected);
     let (toggle_group, toggle_row) = (app.clone(), app.clone());
     let collapse = app.clone();
-    group(
+    let mut body = group(
         format!("calendar-group-{OUTLOOK_GROUP}"),
         tr("calendar.view.my_calendars"),
-        if on {
-            GroupCheck::All
-        } else {
-            GroupCheck::None
-        },
+        check,
         collapsed,
-        move |cx| toggle_group.update(cx, |state, cx| state.toggle_outlook_calendar_selected(cx)),
+        move |cx| {
+            toggle_group.update(cx, |state, cx| {
+                state.set_outlook_calendars_selected(false, check != GroupCheck::All, cx)
+            })
+        },
         move |cx| {
             collapse.update(cx, |state, cx| {
                 state.update_calendar_prefs(|prefs| prefs.toggle_group(OUTLOOK_GROUP), cx)
             })
         },
+    );
+    if collapsed {
+        return body;
+    }
+    body = body.child(calendar_row(
+        "calendar-picker-outlook",
+        "Outlook".to_owned(),
+        on,
+        theme::calendar_color(0),
+        move |cx| toggle_row.update(cx, |state, cx| state.toggle_outlook_calendar_selected(cx)),
+    ));
+    for calendar in others {
+        body = body.child(outlook_row(app, accounts, calendar));
+    }
+    body
+}
+
+/// Microsoft 365 group calendars, listed under "Groups" as in Outlook. A user is in a group
+/// for every team, so a long list shows the ones turned on until "Show all".
+fn outlook_groups(
+    app: &Entity<AppState>,
+    accounts: &CalendarAccounts,
+    collapsed: bool,
+    expanded: bool,
+) -> Option<Div> {
+    let groups: Vec<&OutlookCalendarInfo> = accounts
+        .outlook_calendars
+        .iter()
+        .filter(|calendar| calendar.group)
+        .collect();
+    if groups.is_empty() {
+        return None;
+    }
+    let selected: Vec<bool> = groups.iter().map(|calendar| calendar.selected).collect();
+    let check = group_check(&selected);
+    let (toggle_group, collapse, expand) = (app.clone(), app.clone(), app.clone());
+    let mut body = group(
+        format!("calendar-group-{OUTLOOK_GROUPS}"),
+        tr("calendar.view.outlook_groups"),
+        check,
+        collapsed,
+        move |cx| {
+            toggle_group.update(cx, |state, cx| {
+                state.set_outlook_calendars_selected(true, check != GroupCheck::All, cx)
+            })
+        },
+        move |cx| {
+            collapse.update(cx, |state, cx| {
+                state.update_calendar_prefs(|prefs| prefs.toggle_group(OUTLOOK_GROUPS), cx)
+            })
+        },
+    );
+    if collapsed {
+        return Some(body);
+    }
+    for index in listed_calendars(&selected, &[], expanded) {
+        body = body.child(outlook_row(app, accounts, groups[index]));
+    }
+    if offers_show_all(groups.len()) {
+        body = body.child(show_all_row(OUTLOOK_GROUPS, expanded, expand));
+    }
+    Some(body)
+}
+
+fn outlook_row(
+    app: &Entity<AppState>,
+    accounts: &CalendarAccounts,
+    calendar: &OutlookCalendarInfo,
+) -> Stateful<Div> {
+    let toggle = app.clone();
+    let (calendar_id, group) = (calendar.id.clone(), calendar.group);
+    let color = outlook_calendar_index(accounts, &calendar.id, calendar.group)
+        .map_or_else(theme::accent, theme::calendar_color);
+    calendar_row(
+        format!(
+            "calendar-picker-outlook-{}-{}",
+            if group { "group" } else { "mailbox" },
+            calendar.id
+        ),
+        calendar.name.clone(),
+        calendar.selected,
+        color,
+        move |cx| {
+            toggle.update(cx, |state, cx| {
+                state.toggle_other_outlook_calendar(&calendar_id, group, cx)
+            });
+        },
     )
-    .when(!collapsed, |group| {
-        group.child(calendar_row(
-            "calendar-picker-outlook",
-            "Outlook".to_owned(),
-            on,
-            theme::calendar_color(0),
-            move |cx| toggle_row.update(cx, |state, cx| state.toggle_outlook_calendar_selected(cx)),
-        ))
+    // Turned on but refused for lack of permission: say why its events are missing.
+    .when(calendar.selected && calendar.no_access, |row| {
+        row.child(
+            div()
+                .flex_none()
+                .text_size(px(11.))
+                .text_color(theme::text_muted())
+                .child(tr("calendar.view.outlook_no_access")),
+        )
     })
+}
+
+/// "Show all" / "Show fewer" under a long group.
+fn show_all_row(group_id: &str, expanded: bool, app: Entity<AppState>) -> Stateful<Div> {
+    let expand_id = group_id.to_owned();
+    div()
+        .id(SharedString::from(format!("calendar-show-all-{group_id}")))
+        .pl(px(28.))
+        .h(px(ROW_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .text_size(px(12.))
+        .text_color(theme::accent_text())
+        .child(if expanded {
+            tr("calendar.view.show_fewer")
+        } else {
+            tr("calendar.view.show_all")
+        })
+        .on_click(move |_, _, cx| {
+            app.update(cx, |state, cx| {
+                state.toggle_calendar_group_expanded(&expand_id, cx)
+            })
+        })
 }
 
 fn google_group(
@@ -217,8 +348,7 @@ fn google_group(
         .collect();
     let check = group_check(&selected);
     let (toggle_group, collapse, expand) = (app.clone(), app.clone(), app.clone());
-    let (group_id, collapse_id, expand_id) =
-        (account.id.clone(), account.id.clone(), account.id.clone());
+    let (group_id, collapse_id) = (account.id.clone(), account.id.clone());
     let mut body = group(
         format!("calendar-group-{}", account.id),
         account.email.clone(),
@@ -257,31 +387,7 @@ fn google_group(
         ));
     }
     if offers_show_all(account.calendars.len()) {
-        body = body.child(
-            div()
-                .id(SharedString::from(format!(
-                    "calendar-show-all-{}",
-                    account.id
-                )))
-                .pl(px(28.))
-                .h(px(ROW_HEIGHT))
-                .flex_none()
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(12.))
-                .text_color(theme::accent_text())
-                .child(if expanded {
-                    tr("calendar.view.show_fewer")
-                } else {
-                    tr("calendar.view.show_all")
-                })
-                .on_click(move |_, _, cx| {
-                    expand.update(cx, |state, cx| {
-                        state.toggle_calendar_group_expanded(&expand_id, cx)
-                    })
-                }),
-        );
+        body = body.child(show_all_row(&account.id, expanded, expand));
     }
     body
 }

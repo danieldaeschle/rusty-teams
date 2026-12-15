@@ -72,7 +72,7 @@ pub fn confirm(state: &Entity<AppState>, window: &mut Window, cx: &mut App) {
         state.update(cx, |state, cx| state.raise_notice(tr(key), None, cx));
         return;
     }
-    let state = state.clone();
+    let state = crate::loaded_orgs::call_or_shown(cx).unwrap_or_else(|| state.clone());
     let app = [("app", app_base::APP_NAME)];
     let mut description = tr_with("sign_out.body", &app);
     if state.read(cx).in_call() {
@@ -138,7 +138,7 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
             std::fs::write(&marker, b"")?;
             let spawned = std::env::current_exe().and_then(|exe| {
                 std::process::Command::new(exe)
-                    .args(app_base::start_flags::current_restart_arguments(None))
+                    .args(app_base::start_flags::current_restart_arguments())
                     .env(
                         app_base::updater::RELAUNCH_ENV,
                         std::process::id().to_string(),
@@ -302,7 +302,8 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
 
 /// The managed sign-in browser profiles of both contexts (Chromium and Firefox), their mode
 /// files and the MCAS marker of the old tenant. A Flatpak browser's profiles are in its own
-/// data folder; every known one is cleared, since the user may have switched browsers.
+/// data folder unless the app runs as a Flatpak too; every known one is cleared, since the user
+/// may have switched browsers.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles(account: &Account) -> Vec<PathBuf> {
     let Some(config) = crate::linux_browser::account_browser_config(

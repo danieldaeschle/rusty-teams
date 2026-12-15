@@ -537,6 +537,7 @@ install:
 calls:
   notice:
     not_connected: Not connected to Teams yet
+    call_elsewhere: "You're already in a call in another org"
     read_only: Calls are off in read-only mode
     not_callable: This chat cannot be called
     meeting_unavailable: This meeting cannot be joined
@@ -619,6 +620,8 @@ calls:
     mic_unavailable_sharing: "The microphone could not be captured while sharing sound, others cannot hear you"
     computer_sound_failed: "Computer sound could not start, sharing without it"
     mic_processing_failed: "Microphone processing could not start, using the standard microphone"
+    mic_starting: "Your microphone is still starting, others cannot hear you yet"
+    mic_start_failed: "Your microphone could not start, others cannot hear you. Mute and unmute to try again, or pick another microphone."
     device_disconnected: "%{detail} disconnected."
     device_disconnected_using: "%{detail} disconnected. Using %{detail2}."
     stop_reason_macos: "macOS stopped the capture"
@@ -740,6 +743,8 @@ calls:
     err_no_email: "No email address found for %{name}."
     err_ics_delete: "Read-only ICS subscriptions cannot delete events"
     err_ics_rsvp: "Read-only ICS subscriptions cannot RSVP"
+    err_other_outlook_delete: "Read-only Outlook calendars cannot delete events"
+    err_other_outlook_rsvp: "Read-only Outlook calendars cannot RSVP"
     err_cancelled: "The request was cancelled."
     partial_create: "Meeting link ready, but calendar write failed for %{calendars}: %{url}"
     repeat_never: "Does not repeat"
@@ -1053,6 +1058,8 @@ calendar:
     next_month_short: Next month
     add_calendar: Add calendar
     my_calendars: My calendars
+    outlook_groups: Groups
+    outlook_no_access: No access
     show_all: Show all
     show_fewer: Show fewer
     series: Series

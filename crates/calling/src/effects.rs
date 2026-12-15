@@ -168,8 +168,11 @@ impl EffectsStage {
         if effects.adjust_brightness {
             self.adjust_brightness(&mut buffer, width, height, elapsed);
         }
+        let mut mask_time = Duration::ZERO;
         if needs_mask && self.load_masks() {
+            let mask_started = Instant::now();
             let fresh = self.refresh_mask(&buffer, effects.auto_framing && !pending);
+            mask_time = mask_started.elapsed();
             if effects.soft_focus {
                 self.soften(&mut buffer, width, height, effects.soft_focus_strength);
             }
@@ -184,7 +187,7 @@ impl EffectsStage {
                 self.blur.background_only(&mut buffer);
                 return buffer;
             }
-            buffer = self.compose_background(buffer);
+            buffer = self.compose_background(buffer, mask_time);
         }
         buffer = self.frame(buffer, effects.auto_framing, elapsed);
         self.record(started);
@@ -267,7 +270,7 @@ impl EffectsStage {
         );
     }
 
-    fn compose_background(&mut self, mut buffer: I420Buffer) -> I420Buffer {
+    fn compose_background(&mut self, mut buffer: I420Buffer, mask_time: Duration) -> I420Buffer {
         // Only shrink this frame's display copy, never the mask used for motion
         // tracking or smoothing across frames.
         tighten_edges(&mut self.shown);
@@ -275,8 +278,13 @@ impl EffectsStage {
         if self.compose_on_gpu(&mut buffer) {
             return buffer;
         }
+        let started = Instant::now();
         let matte = refine(&self.shown, Planes::of(&buffer));
+        let matte_time = started.elapsed();
         self.blur.compose(&mut buffer, &matte);
+        let background_time = started.elapsed() - matte_time;
+        self.settings
+            .note_steps(mask_time, matte_time, background_time);
         buffer
     }
 
@@ -363,6 +371,7 @@ impl EffectsStage {
         self.settings.set_average_ms(self.average_ms);
         if let Some(masks) = &self.masks {
             self.settings.set_model(masks.model());
+            self.settings.set_inference(masks.inference());
         }
     }
 }

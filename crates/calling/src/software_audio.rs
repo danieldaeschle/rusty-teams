@@ -303,6 +303,8 @@ impl Drop for SoftwareAudio {
         // workers. Joining the feeder on a Tokio worker used to hang when capture_frame waited on a
         // drained queue; aborting the far-end mid-OnData raced with remove_sink.
         self.running.store(false, Ordering::SeqCst);
+        // Until another track replaces it, WebRTC may still send its own recording through this one.
+        self.track.set_enabled(false);
         drop(self.far_end_task.take());
         drop(self.feeder.take());
     }

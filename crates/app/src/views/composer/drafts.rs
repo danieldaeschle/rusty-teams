@@ -145,11 +145,16 @@ impl Composer {
         }));
     }
 
-    fn storable_conversation(&self) -> Option<String> {
-        self.conversation_id
-            .clone()
+    fn draft_key(&self) -> Option<String> {
+        let id = self
+            .conversation_id
+            .as_deref()
             .filter(|conversation_id| !conversation_id.is_empty())
-            .filter(|_| self.editing.is_none() && !self.inline)
+            .filter(|_| self.editing.is_none() && !self.inline)?;
+        Some(match &self.draft_thread {
+            Some(root) => format!("{id};messageid={root}"),
+            None => id.to_owned(),
+        })
     }
 
     fn storable_draft(&self, cx: &App) -> Option<Outgoing> {
@@ -163,7 +168,7 @@ impl Composer {
     }
 
     fn pending_draft_write(&self, cx: &App) -> Option<(DraftWrite, Option<ImageFingerprint>)> {
-        let conversation_id = self.storable_conversation()?;
+        let conversation_id = self.draft_key()?;
         let stored = self
             .storable_draft(cx)
             .and_then(|outgoing| Some((draft_preview(&outgoing), encode(&outgoing)?)));
@@ -208,25 +213,31 @@ impl Composer {
     pub(super) fn clear_stored_draft(&mut self, cx: &mut Context<Self>) {
         self.draft_save = None;
         self.saved_images = None;
-        let Some(conversation_id) = self.storable_conversation() else {
+        let Some(conversation_id) = self.draft_key() else {
             return;
         };
         self.write_draft_now(DraftWrite::Delete(conversation_id), cx);
     }
 
-    pub(super) fn load_stored_draft(
-        &mut self,
-        conversation_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let stored = Some(conversation_id)
-            .filter(|conversation_id| !conversation_id.is_empty() && !self.inline)
-            .and_then(|conversation_id| self.app.read(cx).store.draft(conversation_id).ok())
+    pub(super) fn load_stored_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store = &self.app.read(cx).store;
+        let stored = self
+            .draft_key()
+            .and_then(|key| store.draft(&key).ok())
             .flatten()
             .and_then(|record| decode(&record.payload, &record.images));
         match stored {
-            Some(outgoing) => self.restore(&outgoing, window, cx),
+            Some(mut outgoing) => {
+                if let (Some(channel), Some(root), Some(reply)) =
+                    (&self.conversation_id, &self.draft_thread, &outgoing.reply)
+                    && !store
+                        .message_in_thread(channel, root, &reply.message_id)
+                        .unwrap_or(false)
+                {
+                    outgoing.reply = None;
+                }
+                self.restore(&outgoing, window, cx);
+            }
             None => {
                 self.mention_inputs.clear();
                 self.load_draft(Draft::default(), InputContent::new(""), window, cx);

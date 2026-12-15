@@ -9,7 +9,7 @@ use crate::app_state::AppState;
 use crate::runtime;
 
 const POLL_SECONDS: i64 = 60;
-const WATCH_BEFORE_LEAD_MINUTES: i64 = 1;
+pub(super) const WATCH_BEFORE_LEAD_MINUTES: i64 = 1;
 const RANGE_HOURS: i64 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

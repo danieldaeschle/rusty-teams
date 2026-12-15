@@ -387,6 +387,7 @@ install:
 calls:
   notice:
     not_connected: Ainda não conectado ao Teams
+    call_elsewhere: "Você já está em uma chamada em outra organização"
     read_only: Chamadas desativadas no modo somente leitura
     not_callable: Não é possível ligar para este chat
     meeting_unavailable: Não é possível entrar nesta reunião
@@ -617,6 +618,8 @@ calendar:
     next_month_short: Próximo mês
     add_calendar: Adicionar calendário
     my_calendars: Meus calendários
+    outlook_groups: Grupos
+    outlook_no_access: Sem acesso
     show_all: Mostrar todos
     show_fewer: Mostrar menos
     series: Série

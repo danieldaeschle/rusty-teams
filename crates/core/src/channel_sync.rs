@@ -2,8 +2,8 @@ use chrono::{DateTime, Duration, Utc};
 use graph::Message;
 use store::{MessageRecord, SyncState};
 
-use crate::engine::{Delta, SyncEngine, sorted, thread_records};
-use crate::error::Result;
+use crate::engine::{Delta, SyncEngine, error_status, sorted, thread_records};
+use crate::error::{Error, Result};
 use crate::mapping::message_record;
 use crate::remote::{DeltaPage, Remote};
 
@@ -12,6 +12,8 @@ const MAX_DELTA_AGE_DAYS: i64 = 200;
 struct DeltaRun {
     items: Vec<Message>,
     link: Option<String>,
+    /// Whether every change was read; otherwise `link` continues at the next page.
+    complete: bool,
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -61,10 +63,9 @@ impl<R: Remote> SyncEngine<R> {
                 older_cursor: next_link,
                 delta_link: None,
             },
-            Some(known) => SyncState {
-                newest_seen: Some(known.max(newest_fetched.unwrap_or(known))),
-                ..previous.clone()
-            },
+            // The page may not reach back to `newest_seen`: only a complete delta moves it, or a
+            // failed one would leave a gap that no later delta asks for.
+            Some(_) => previous.clone(),
         };
         let mut records = records;
         self.apply_chat_emotions(channel_id, &mut records).await;
@@ -92,6 +93,7 @@ impl<R: Remote> SyncEngine<R> {
         self.apply_chat_emotions(channel_id, &mut records).await;
         let newest = records.iter().map(|record| record.created_at).max();
         let delta = self.ingest(channel_id, records)?;
+        let newest = newest.filter(|_| run.complete);
         let newest_seen = match (state.newest_seen, newest) {
             (Some(known), Some(found)) => Some(known.max(found)),
             (known, found) => known.or(found),
@@ -134,8 +136,13 @@ impl<R: Remote> SyncEngine<R> {
             page = self.remote.channel_delta_at(next).await?;
         }
         items.append(&mut page.items);
+        let complete = page.next_link.is_none();
         let link = page.delta_link.or(page.next_link);
-        Ok(DeltaRun { items, link })
+        Ok(DeltaRun {
+            items,
+            link,
+            complete,
+        })
     }
 
     async fn delta_records(
@@ -160,8 +167,13 @@ impl<R: Remote> SyncEngine<R> {
                 .channel_replies(team_id, channel_id, &root_ids)
                 .await?;
             for listing in listings {
+                let replies = match listing {
+                    // This thread stays unreadable: failing the delta would stop the channel here.
+                    Err(error) if is_refused(&error) => continue,
+                    listing => listing?,
+                };
                 records.extend(
-                    listing?
+                    replies
                         .iter()
                         .filter_map(|reply| message_record(channel_id, reply)),
                 );
@@ -250,6 +262,12 @@ impl<R: Remote> SyncEngine<R> {
 enum DeltaStart {
     Link(String),
     Since(DateTime<Utc>),
+}
+
+/// The service refuses this one request, so asking again cannot help. Not an expired token, a
+/// timeout or throttling.
+fn is_refused(error: &Error) -> bool {
+    error_status(error).is_some_and(|status| matches!(status, 400 | 403 | 404 | 410))
 }
 
 fn bootstrap_start(newest_seen: Option<DateTime<Utc>>, started_at: DateTime<Utc>) -> DateTime<Utc> {

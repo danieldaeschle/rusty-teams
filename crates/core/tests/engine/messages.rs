@@ -78,16 +78,20 @@ async fn send_message_converts_markdown_and_caches_the_answer() {
             conversation_id: CHAT.to_owned()
         }
     );
-    assert!(
-        engine
-            .store()
-            .sync_state(CHAT)
-            .unwrap()
-            .unwrap()
-            .newest_seen
-            .unwrap()
-            >= record.created_at
-    );
+}
+#[tokio::test]
+async fn sending_before_a_chat_caught_up_keeps_the_missed_messages() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(3));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+
+    fake.set_chat_messages(numbered(38));
+    *fake.sent_at.lock().unwrap() = Some(base() + Duration::days(1));
+    engine.send_message(CHAT, "hi", None).await.unwrap();
+    engine.fetch_newer(CHAT).await.unwrap();
+    while !engine.load_older(CHAT).await.unwrap().is_empty() {}
+    assert_eq!(engine.store().message_count(CHAT).unwrap(), 39);
 }
 #[tokio::test]
 async fn unknown_chat_is_fetched_stored_and_resolves() {

@@ -253,6 +253,11 @@ impl CallWindows {
         &self.app
     }
 
+    /// The call windows show the call of the org that holds it.
+    pub fn follow(&mut self, app: &Entity<AppState>) {
+        self.app = app.clone();
+    }
+
     pub fn pinned(&self) -> bool {
         self.pinned
     }
@@ -598,7 +603,12 @@ impl CallWindows {
             return;
         }
         if std::mem::take(&mut self.minimized_for_share) && self.minimized {
+            // Screen share auto-minimized the call window; restore it fully.
             self.return_to_call(cx);
+        } else {
+            // Window share (or screen share with no overlap): window was never
+            // minimized, but still needs to come to the front.
+            self.raise_stage(cx);
         }
         self.bar_collapsed = false;
         self.close(Role::Bar, cx);

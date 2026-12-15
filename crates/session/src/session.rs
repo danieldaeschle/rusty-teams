@@ -32,6 +32,10 @@ pub struct SessionConfig {
     /// After a wait for a scope's token times out, further requests for it fail without waiting for this long.
     pub token_cooldown: Duration,
     pub token_poll: Duration,
+    /// How long the reloaded tab must stay on the Microsoft sign-in page before a token wait gives
+    /// up early. A silent sign-in passes through that page too, e.g. WebView2 signing in with the
+    /// Windows account under device-based Conditional Access.
+    pub login_page_wait: Duration,
     pub evaluate_timeout: Duration,
     pub max_throttle_retries: usize,
     pub max_retry_wait: Duration,
@@ -49,6 +53,7 @@ impl Default for SessionConfig {
             token_wait: Duration::from_secs(60),
             token_cooldown: Duration::from_secs(180),
             token_poll: Duration::from_secs(3),
+            login_page_wait: Duration::from_secs(15),
             evaluate_timeout: Duration::from_secs(60),
             max_throttle_retries: 3,
             max_retry_wait: Duration::from_secs(30),
@@ -319,6 +324,32 @@ impl Session {
         Ok(results.into_iter().flatten().collect())
     }
 
+    /// An access token for `scope` from `app`'s tab. With native requests on, it is held in Rust
+    /// until shortly before it expires, and callers that miss together share one lookup.
+    pub async fn access_token(
+        &self,
+        app: App,
+        scope: &Scope,
+        force_refresh: bool,
+    ) -> Result<String> {
+        if let Some(native) = &self.native {
+            return native.token_in(self, app, scope, force_refresh).await;
+        }
+        match self
+            .run_with_token(
+                app,
+                scope,
+                crate::native::TOKEN_BODY,
+                &json!({}),
+                force_refresh,
+            )
+            .await?
+        {
+            Value::String(token) => Ok(token),
+            _ => Err(Error::Cdp("token lookup gave no text".into())),
+        }
+    }
+
     /// Keeps the app tab where it is until the guard drops, e.g. for the length of a call.
     pub fn hold_tab(&self, app: App) -> TabHold {
         self.transport.hold(app, true);
@@ -343,6 +374,11 @@ impl Session {
             .unwrap()
             .remove(&scope.to_string());
         Ok(results)
+    }
+
+    /// Lets the next request for every scope wait for a token again, e.g. right after sign-in.
+    pub fn end_token_cooldowns(&self) {
+        self.no_token_until.lock().unwrap().clear();
     }
 
     async fn find_token_and_run(
@@ -428,12 +464,49 @@ impl Session {
                 }
                 self.reload_all().await;
                 let deadline = Instant::now() + self.config.token_wait;
+                let mut refusals = 0;
+                let mut on_login_page_since: Option<Instant> = None;
                 while Instant::now() < deadline {
                     sleep(self.config.token_poll).await;
                     self.drop_all().await;
-                    if let Some(results) = self.run_in_any_tab(requests, scope, &mut search).await?
-                    {
+                    let mut round = TokenSearch::default();
+                    let found = self.run_in_any_tab(requests, scope, &mut round).await?;
+                    if let Some(results) = found {
                         return Ok((results, Path::Page));
+                    }
+                    if let Some(reason) = &round.refresh_error {
+                        keep_refresh_error(&mut search.refresh_error, reason);
+                    }
+                    // Each app keeps its latest line, as when a single search runs on.
+                    for line in round.pages {
+                        let app = line.split_once(':').map_or(line.as_str(), |(app, _)| app);
+                        let prefix = format!("{app}:");
+                        search.pages.retain(|seen| !seen.starts_with(&prefix));
+                        search.pages.push(line);
+                    }
+                    // The reloaded page already tried its silent renewal: waiting out the rest of
+                    // token_wait cannot help once it refuses twice in a row, a clear answer, or
+                    // stays on the sign-in page for login_page_wait. A reload can pass through
+                    // the sign-in page and come back signed in by itself, so that is timed.
+                    let refused = round
+                        .refresh_error
+                        .as_deref()
+                        .is_some_and(crate::error::is_refusal);
+                    refusals = if refused { refusals + 1 } else { 0 };
+                    let login_pending = self
+                        .transport
+                        .diagnose()
+                        .await
+                        .is_ok_and(|diagnosis| diagnosis.login_pending);
+                    on_login_page_since = if login_pending {
+                        Some(on_login_page_since.unwrap_or_else(Instant::now))
+                    } else {
+                        None
+                    };
+                    let stuck_on_login_page = on_login_page_since
+                        .is_some_and(|since| since.elapsed() >= self.config.login_page_wait);
+                    if refusals >= 2 || stuck_on_login_page {
+                        break;
                     }
                 }
                 self.no_token_until.lock().unwrap().insert(
@@ -791,6 +864,116 @@ mod tests {
 
     fn forced_in(expression: &str) -> bool {
         expression.contains("\"forceRefresh\":true")
+    }
+
+    fn token_expiring_in(seconds: u64) -> String {
+        use base64::Engine as _;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let claims = format!("{{\"exp\":{}}}", now + seconds);
+        format!(
+            "e30.{}.sig",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims)
+        )
+    }
+
+    async fn native_session(tab: Arc<ScriptedTab>) -> Session {
+        let config = SessionConfig {
+            native_http: true,
+            ..SessionConfig::default()
+        };
+        Session::with_transport(tab, config).await.unwrap()
+    }
+
+    fn ic3() -> Scope {
+        Scope::new(crate::scope::IC3, "Teams.AccessAsUser.All")
+    }
+
+    /// Lets the spawned callers run until each waits on the tab or on the lookup ahead.
+    async fn settle() {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn token_lookups_for_one_scope_are_shared_and_held() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = native_session(tab.clone()).await;
+        let callers: Vec<_> = (0..3)
+            .map(|_| {
+                let session = session.clone();
+                tokio::spawn(async move { session.access_token(App::Teams, &ic3(), false).await })
+            })
+            .collect();
+        settle().await;
+        assert_eq!(
+            tab.expressions().len(),
+            1,
+            "the others wait for the first lookup"
+        );
+        let token = token_expiring_in(3600);
+        tab.push(json!(token));
+        for caller in callers {
+            assert_eq!(caller.await.unwrap().unwrap(), token);
+        }
+        assert_eq!(
+            session
+                .access_token(App::Teams, &ic3(), false)
+                .await
+                .unwrap(),
+            token
+        );
+        assert_eq!(tab.expressions().len(), 1, "one lookup for four callers");
+        tab.push(json!(token_expiring_in(3000)));
+        let refreshed = session
+            .access_token(App::Teams, &ic3(), true)
+            .await
+            .unwrap();
+        assert_ne!(
+            refreshed, token,
+            "a forced call does not take the held token"
+        );
+        assert_eq!(tab.expressions().len(), 2);
+        assert!(forced_in(&tab.expressions()[1]));
+    }
+
+    #[tokio::test]
+    async fn callers_queued_behind_a_failed_lookup_share_its_failure() {
+        let tab = ScriptedTab::answering(Vec::new());
+        let session = native_session(tab.clone()).await;
+        let callers: Vec<_> = (0..3)
+            .map(|_| {
+                let session = session.clone();
+                tokio::spawn(async move { session.access_token(App::Teams, &ic3(), false).await })
+            })
+            .collect();
+        settle().await;
+        tab.push(json!({"noToken": true, "refreshError": "timeout"}));
+        for caller in callers {
+            assert!(matches!(
+                caller.await.unwrap(),
+                Err(Error::NoFreshToken { .. })
+            ));
+        }
+        assert_eq!(
+            tab.expressions().len(),
+            1,
+            "the failure is not looked up again in turn"
+        );
+        let token = token_expiring_in(3600);
+        tab.push(json!(token));
+        assert_eq!(
+            session
+                .access_token(App::Teams, &ic3(), false)
+                .await
+                .unwrap(),
+            token,
+            "a later caller tries again"
+        );
+        assert_eq!(tab.expressions().len(), 2);
     }
 
     #[test]

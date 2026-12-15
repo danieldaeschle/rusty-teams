@@ -61,6 +61,15 @@ pub struct AgentProfile {
     pub backend: AgentBackend,
 }
 
+/// Windows Terminal exists only on Windows; elsewhere a preset has no open session command.
+fn windows_terminal(command: &str) -> String {
+    if cfg!(windows) {
+        command.to_string()
+    } else {
+        String::new()
+    }
+}
+
 impl AgentProfile {
     pub fn is_command(&self) -> bool {
         matches!(self.backend, AgentBackend::Command)
@@ -119,7 +128,7 @@ impl AgentProfile {
             environment: Environment::Host,
             command: CLAUDE_COMMAND.to_string(),
             output: OutputFormat::ClaudeStreamJson,
-            open_session_command: "wt.exe -d {cwd} claude --resume {session_id}".to_string(),
+            open_session_command: windows_terminal("wt.exe -d {cwd} claude --resume {session_id}"),
             mcp_config_flag: "--mcp-config".to_string(),
             backend: AgentBackend::Command,
         }
@@ -132,7 +141,7 @@ impl AgentProfile {
             environment: Environment::Host,
             command: COPILOT_COMMAND.to_string(),
             output: OutputFormat::CopilotJsonl,
-            open_session_command: "wt.exe -d {cwd} copilot --resume {session_id}".to_string(),
+            open_session_command: windows_terminal("wt.exe -d {cwd} copilot --resume {session_id}"),
             mcp_config_flag: "--additional-mcp-config".to_string(),
             backend: AgentBackend::Command,
         }

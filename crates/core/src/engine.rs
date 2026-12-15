@@ -280,6 +280,18 @@ impl<R: Remote> SyncEngine<R> {
             .contains_key(message_id))
     }
 
+    /// A meeting can open a post older than the channel's cached pages.
+    pub async fn open_channel_thread(&self, conversation_id: &str, root_id: &str) -> Result<()> {
+        if !self.is_cached(conversation_id, root_id)?
+            && let Some(post) = self.open_post(conversation_id, root_id).await?
+            && post.replies_loaded
+        {
+            return Ok(());
+        }
+        self.refresh_thread(conversation_id, root_id).await?;
+        Ok(())
+    }
+
     pub async fn refresh_thread(&self, conversation_id: &str, root_id: &str) -> Result<Delta> {
         let Conversation::Channel { team_id } = self.resolve(conversation_id).await? else {
             return Err(Error::Unsupported("refreshing a thread of a chat"));
@@ -923,7 +935,7 @@ fn is_stale_link(error: &Error) -> bool {
         || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }
 
-fn error_status(error: &Error) -> Option<u16> {
+pub(crate) fn error_status(error: &Error) -> Option<u16> {
     match error {
         Error::Graph(graph::Error::Session(session::Error::Api { status, .. })) => Some(*status),
         _ => None,

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use calling::{DeviceEntry, MicSettings, Reaction, ShareKind, ShareSource, VideoKey};
+use calling::{DeviceEntry, MicSettings, MicStatus, Reaction, ShareKind, ShareSource, VideoKey};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -439,6 +439,16 @@ fn mic_action(button: Stateful<Div>, app: &Entity<AppState>, model: &CallModel) 
             .cursor_default()
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
     }
+    let hint = model.unheard().map(|status| match status {
+        MicStatus::Failed => tr("calls.notice.mic_start_failed"),
+        MicStatus::FailedWhileSharing => tr("calls.notice.mic_unavailable_sharing"),
+        _ => tr("calls.notice.mic_starting"),
+    });
+    let button = button.when_some(hint, |button, hint| {
+        button
+            .opacity(DISABLED_OPACITY)
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+    });
     let app = app.clone();
     button.on_click(move |_, _, cx| {
         cx.stop_propagation();
@@ -1422,7 +1432,7 @@ fn folded_controls(
     if model.kind != CallKind::Test {
         present.push(Foldable::People);
     }
-    if call.chat_thread().is_some() {
+    if state.call_chat_target().is_some() {
         present.push(Foldable::Chat);
     }
     let leave_menu = has_leave_menu(model);
@@ -1519,7 +1529,7 @@ pub fn render_call_view(
     let region = stage_region(app, state, call, now, hold, share_stage);
 
     let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);
-    let shows_chat = call.chat_thread().is_some() && !folded.folds(Foldable::Chat);
+    let shows_chat = state.call_chat_target().is_some() && !folded.folds(Foldable::Chat);
     let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))

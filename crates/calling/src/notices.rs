@@ -61,6 +61,8 @@ pub const MIC_DEFAULT_FALLBACK_NOTICE: &str = "calls.notice.mic_default_fallback
 pub const MIC_UNAVAILABLE_SHARING_NOTICE: &str = "calls.notice.mic_unavailable_sharing";
 pub const COMPUTER_SOUND_FAILED_NOTICE: &str = "calls.notice.computer_sound_failed";
 pub const MIC_PROCESSING_FAILED_NOTICE: &str = "calls.notice.mic_processing_failed";
+pub const MIC_STARTING_NOTICE: &str = "calls.notice.mic_starting";
+pub const MIC_START_FAILED_NOTICE: &str = "calls.notice.mic_start_failed";
 pub const DEVICE_DISCONNECTED_NOTICE: &str = "calls.notice.device_disconnected";
 pub const DEVICE_DISCONNECTED_USING_NOTICE: &str = "calls.notice.device_disconnected_using";
 /// Details of a screen share stop. They are catalog keys, resolved when the notice is shown.

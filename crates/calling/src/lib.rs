@@ -51,6 +51,7 @@ pub mod meeting_options;
 pub mod mic_chain;
 pub mod mic_effects;
 pub mod mic_processing;
+mod mic_warm;
 pub mod mixer;
 pub mod mute;
 pub mod noise_stage;
@@ -93,7 +94,9 @@ pub use breakout::BreakoutMove;
 pub use call::{AcceptMode, CallOptions, CallReport, CallSpec, run_test_call};
 pub use camera::{CameraCaptureStats, CameraDevice, camera_entries};
 pub use captions::{CaptionEntry, CaptionState, SPOKEN_LANGUAGES};
-pub use control::{CallCommand, CallControl, CallHandle, CallUpdate, Progress, call_channel};
+pub use control::{
+    CallCommand, CallControl, CallHandle, CallUpdate, MicStatus, Progress, call_channel,
+};
 pub use devices::{AudioDevice, DeviceChoice, DeviceEntry, DeviceLists};
 pub use diagnostics::{CallDiagnostics, SdpLine, SdpSummary, StatsSample};
 pub use effects::CameraEffects;

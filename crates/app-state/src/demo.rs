@@ -26,6 +26,9 @@ use crate::{demo_clip, demo_gifs};
 static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
 
 pub const DEMO_USER_ID: &str = "demo-me";
+pub const DEMO_HOME_ORG: &str = "00000000-0000-4000-8000-00000000c050";
+pub const DEMO_FABRIKAM_ORG: &str = "00000000-0000-4000-8000-00000000fab1";
+pub const DEMO_NORTHWIND_ORG: &str = "00000000-0000-4000-8000-0000000000aa";
 pub(crate) const DEMO_USER_NAME: &str = "Dana Demo";
 const DEMO_USER_EMAIL: &str = "dana.demo@example.com";
 const DEMO_TIME_ZONE: &str = "W. Europe Standard Time";
@@ -746,16 +749,129 @@ fn seed_orgs(state: &mut AppState) {
         guest,
     };
     state.orgs.replace_list(vec![
-        org("demo-org-home", "Contoso", false),
-        org("demo-org-fabrikam", "Fabrikam", true),
-        org("demo-org-northwind", "Northwind Traders", true),
+        org(DEMO_HOME_ORG, "Contoso", false),
+        org(DEMO_FABRIKAM_ORG, "Fabrikam", true),
+        org(DEMO_NORTHWIND_ORG, "Northwind Traders", true),
     ]);
     state
         .org_unread
-        .entry("demo-org-fabrikam".to_owned())
+        .entry(DEMO_FABRIKAM_ORG.to_owned())
         .or_default()
-        .insert("demo-fabrikam-chat".to_owned());
-    state.org_sign_in.insert("demo-org-northwind".to_owned());
+        .insert(guest_chat_id(DEMO_FABRIKAM_ORG, "project"));
+    state.org_sign_in.insert(DEMO_NORTHWIND_ORG.to_owned());
+}
+
+/// A guest org of the demo, opened from the account menu: its own chats in its own cache.
+pub fn start_guest_session(state: &Entity<AppState>, cx: &mut App) {
+    state.update(cx, |state, cx| {
+        seed_directory(state);
+        for folder in &mut state.directory.folders {
+            folder.conversation_ids.clear();
+        }
+        state
+            .directory
+            .folders
+            .retain(|folder| folder.kind != FolderKind::UserCreated);
+        let project = state
+            .org()
+            .map(|org| guest_chat_id(&org.id, "project"))
+            .unwrap_or_default();
+        state.select(Selection::Chat(project), cx);
+    });
+}
+
+fn guest_chat_id(org_id: &str, name: &str) -> String {
+    format!(
+        "19:demo-{name}-{}@thread.v2",
+        &org_id[org_id.len().saturating_sub(4)..]
+    )
+}
+
+/// Chats of a demo guest org: a project group and a one-on-one with its host.
+pub fn seed_guest(store: &Store, org: &app_base::orgs::Org) {
+    let host = ("demo-guest-host", "Lena Fischer");
+    let colleague = ("demo-guest-colleague", "Tomás Ruiz");
+    let project = guest_chat_id(&org.id, "project");
+    let direct = guest_chat_id(&org.id, "host");
+    let chat = |id: &str,
+                kind: &str,
+                title: &str,
+                members: Vec<MemberRecord>,
+                time,
+                unread,
+                preview: (&str, &str, &str)| ChatRecord {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        title: title.to_owned(),
+        member_summary: title.to_owned(),
+        last_message_at: Some(time),
+        unread,
+        members,
+        last_message_preview: Some(preview.2.to_owned()),
+        last_message_sender_id: Some(preview.0.to_owned()),
+        last_message_sender_name: Some(preview.1.to_owned()),
+        picture_known: true,
+        ..Default::default()
+    };
+    let welcome = format!("Welcome to {}! The shared workspace is ready.", org.name);
+    let _ = store.upsert_chats(&[
+        chat(
+            &project,
+            "group",
+            &format!("{} rollout", org.name),
+            people(&[host, colleague]),
+            at(0, 9, 40),
+            true,
+            (
+                colleague.0,
+                colleague.1,
+                "Can you review the checklist before Friday?",
+            ),
+        ),
+        chat(
+            &direct,
+            "oneOnOne",
+            host.1,
+            people(&[host]),
+            at(1, 16, 5),
+            false,
+            (host.0, host.1, &welcome),
+        ),
+    ]);
+    let _ = store.set_meta("me_user_id", DEMO_USER_ID);
+    let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
+    let _ = store.upsert_messages(&[
+        message(
+            &direct,
+            "g1",
+            None,
+            host,
+            at(1, 16, 5),
+            &format!("<p>{welcome}</p>"),
+            "[]",
+            false,
+        ),
+        message(
+            &project,
+            "g2",
+            None,
+            host,
+            at(0, 9, 12),
+            "<p>Kickoff notes are in the files tab.</p>",
+            "[]",
+            false,
+        ),
+        message(
+            &project,
+            "g3",
+            None,
+            colleague,
+            at(0, 9, 40),
+            "<p>Can you review the checklist before Friday?</p>",
+            "[]",
+            false,
+        ),
+    ]);
 }
 
 pub fn first_selection() -> Selection {
@@ -987,6 +1103,7 @@ pub fn seed(store: &Store) {
     );
     let _ = store.set_meta("me_user_id", DEMO_USER_ID);
     let _ = store.set_meta("me_display_name", DEMO_USER_NAME);
+    crate::call::week::seed_demo_outlook_calendars(store);
     let _ = store.upsert_messages(&release_messages());
     let _ = store.upsert_messages(&unread_messages());
     let _ = store.upsert_messages(&allhands_messages());

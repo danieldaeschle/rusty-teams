@@ -52,7 +52,8 @@ pub(crate) const MACOS_FIREFOX_APP_PATHS: [&str; 4] = [
 pub(crate) const LINUX_FIREFOX_NAMES: [&str; 5] =
     ["firefox", "zen-browser", "zen", "librewolf", "floorp"];
 /// Flathub browsers by app ID. Their export in `exports/bin` is a script that runs
-/// `flatpak run <app ID> "$@"`, so it starts like any other browser executable.
+/// `flatpak run <app ID> "$@"`, so outside the app's own Flatpak it starts like any other
+/// browser executable.
 pub(crate) const FLATPAK_BROWSERS: [(&str, Engine); 9] = [
     ("org.chromium.Chromium", Engine::Chromium),
     ("com.google.Chrome", Engine::Chromium),
@@ -67,13 +68,9 @@ pub(crate) const FLATPAK_BROWSERS: [(&str, Engine); 9] = [
 const FLATPAK_EXPORTS: &str = "flatpak/exports/bin";
 const SYSTEM_FLATPAK_EXPORTS: &str = "/var/lib/flatpak/exports/bin";
 
-/// Folders with Flatpak exports: the user installation in `data_dir` (`$XDG_DATA_HOME`), then
-/// the system one. None while the app itself runs in a Flatpak: its sandbox cannot see the
-/// browsers' `~/.var/app` folders, where their profiles live.
+/// Folders with Flatpak exports: the user installation in the host's `data_dir`
+/// (`$XDG_DATA_HOME`), then the system one.
 pub(crate) fn flatpak_export_dirs(data_dir: Option<&Path>) -> Vec<PathBuf> {
-    if crate::host::in_flatpak() {
-        return Vec::new();
-    }
     data_dir
         .map(|data| data.join(FLATPAK_EXPORTS))
         .into_iter()
@@ -226,6 +223,7 @@ impl Config {
         Ok(config.select_browser(
             chosen,
             home_dir.as_deref(),
+            crate::host::in_flatpak(),
             &path_variable,
             &crate::host::is_file,
         ))
@@ -245,11 +243,14 @@ impl Config {
 
     /// Uses `chosen` as the sign-in browser, else the first Chromium browser, else the first
     /// Firefox-based one on Linux and macOS. A Firefox browser gets its own profile, and a
-    /// Flatpak browser keeps its profiles in its own data folder.
+    /// Flatpak browser keeps its profiles in its own data folder. When the app runs in a Flatpak
+    /// too, its sandbox cannot see that folder: the profile stays in the app's data folder and
+    /// the browser is given that one folder when it starts.
     pub(crate) fn select_browser(
         mut self,
         chosen: Option<PathBuf>,
         home_dir: Option<&Path>,
+        app_in_flatpak: bool,
         path_variable: &std::ffi::OsStr,
         exists: &dyn Fn(&Path) -> bool,
     ) -> Config {
@@ -257,7 +258,8 @@ impl Config {
         let chosen = chosen.filter(|path| flatpak_browser(path).is_none() || home_dir.is_some());
         if let Some(path) = chosen {
             self.engine = Engine::of_executable(&path);
-            if let Some(home) = home_dir
+            if !app_in_flatpak
+                && let Some(home) = home_dir
                 && let Some((app_id, _)) = flatpak_browser(&path)
             {
                 self.profile_parent = path_text(&flatpak_data_dir(home, app_id));
@@ -785,6 +787,7 @@ mod tests {
         macos_config().select_browser(
             chosen.map(PathBuf::from),
             Some(Path::new("/Users/joe")),
+            false,
             &OsString::new(),
             &|path| {
                 installed
@@ -835,6 +838,10 @@ mod tests {
     }
 
     fn select_on_linux(chosen: &str) -> Config {
+        select_on_linux_from(chosen, false)
+    }
+
+    fn select_on_linux_from(chosen: &str, app_in_flatpak: bool) -> Config {
         let to_local = |path: &str| path.to_owned();
         let inputs = ConfigInputs {
             windows_variables: HashMap::new(),
@@ -847,9 +854,40 @@ mod tests {
             .select_browser(
                 Some(PathBuf::from(chosen)),
                 Some(Path::new("/home/joe")),
+                app_in_flatpak,
                 &OsString::new(),
                 &|_| true,
             )
+    }
+
+    #[test]
+    fn a_flatpak_browser_of_the_flatpak_app_keeps_its_profile_in_the_app_data_folder() {
+        let chromium =
+            select_on_linux_from("/var/lib/flatpak/exports/bin/org.chromium.Chromium", true);
+        assert_eq!(chromium.engine, Engine::Chromium);
+        assert_eq!(
+            Path::new(&chromium.profile),
+            Path::new("/home/joe/.local/share/rusty-teams-chrome")
+        );
+        let BrowserSearch::Files(files) = &chromium.search else {
+            panic!("expected the chosen path")
+        };
+        assert_eq!(
+            files,
+            &[PathBuf::from(
+                "/var/lib/flatpak/exports/bin/org.chromium.Chromium"
+            )]
+        );
+
+        let firefox = select_on_linux_from(
+            "/home/joe/.local/share/flatpak/exports/bin/org.mozilla.firefox",
+            true,
+        );
+        assert_eq!(firefox.engine, Engine::Firefox);
+        assert_eq!(
+            Path::new(&firefox.profile),
+            Path::new("/home/joe/.local/share/rusty-teams-firefox")
+        );
     }
 
     #[test]
@@ -895,6 +933,7 @@ mod tests {
                     "/var/lib/flatpak/exports/bin/org.mozilla.firefox",
                 )),
                 None,
+                false,
                 &OsString::new(),
                 &|_| false,
             );

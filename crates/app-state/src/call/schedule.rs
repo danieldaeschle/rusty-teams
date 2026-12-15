@@ -222,6 +222,7 @@ impl AppState {
         {
             event.response = response;
         }
+        self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         self.save_calendar_cache();
     }
@@ -246,6 +247,7 @@ impl AppState {
                 removed = Some(event);
             }
         }
+        self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         self.save_calendar_cache();
         removed
@@ -273,6 +275,7 @@ impl AppState {
             self.calendar_events
                 .sort_by_key(|item| (item.start, item.end));
         }
+        self.meeting_toasts.recheck();
         self.calls_list.invalidate();
     }
 
@@ -352,6 +355,9 @@ impl AppState {
                     chatsvc::CalendarSource::Ics => {
                         Err(app_base::ui_locale::tr("calls.meeting.err_ics_delete"))
                     }
+                    chatsvc::CalendarSource::OutlookOther => Err(app_base::ui_locale::tr(
+                        "calls.meeting.err_other_outlook_delete",
+                    )),
                 }
             }
         });
@@ -402,6 +408,7 @@ impl AppState {
                 chatsvc::apply_event_details(event, details);
             }
         }
+        self.meeting_toasts.recheck();
         cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
     }
@@ -613,6 +620,9 @@ impl AppState {
                     chatsvc::CalendarSource::Ics => {
                         Err(app_base::ui_locale::tr("calls.meeting.err_ics_rsvp"))
                     }
+                    chatsvc::CalendarSource::OutlookOther => Err(app_base::ui_locale::tr(
+                        "calls.meeting.err_other_outlook_rsvp",
+                    )),
                 }
             }
         });

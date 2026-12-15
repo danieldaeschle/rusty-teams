@@ -1580,6 +1580,67 @@ mod frames {
         assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
+    /// The sizes Teams desktop uses: a 48 px title bar with a 470 x 32 px search field.
+    #[gpui_kit::test]
+    fn the_title_bar_and_its_search_have_the_sizes_of_teams(cx: &mut TestAppContext) {
+        // The labels' width depends on the language, as in `title_search_is_centered_on_the_window`.
+        let _locale = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("en");
+        let (handle, _) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let mut found = Vec::new();
+        for (width, height, full_width) in TITLE_SEARCH_SIZES {
+            visual.simulate_resize(size(px(width), px(height)));
+            collect(&mut visual, Some(TITLE_SEARCH));
+            let bar = visual
+                .debug_bounds("shell/title-bar")
+                .expect("title bar rendered");
+            let search = visual
+                .debug_bounds(TITLE_SEARCH)
+                .expect("title search rendered");
+            eprintln!(
+                "title bar @{width}x{height}: {} search {}",
+                describe(bar),
+                describe(search)
+            );
+            if (f32::from(bar.size.height) - 48.).abs() > TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: title bar {} is not 48 px high",
+                    describe(bar)
+                ));
+            }
+            if (f32::from(search.size.height) - 32.).abs() > TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: search {} is not 32 px high",
+                    describe(search)
+                ));
+            }
+            let above = f32::from(search.top() - bar.top());
+            let below = f32::from(bar.bottom() - search.bottom());
+            if (above - below).abs() > TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: search {} is not centered in the title bar {}",
+                    describe(search),
+                    describe(bar)
+                ));
+            }
+            let search_width = f32::from(search.size.width);
+            if full_width && (search_width - 470.).abs() > TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: search {} is not 470 px wide",
+                    describe(search)
+                ));
+            }
+            if search_width > 470. + TOLERANCE {
+                found.push(format!(
+                    "@{width}x{height}: search {} is wider than 470 px",
+                    describe(search)
+                ));
+            }
+        }
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
     /// Opens the meeting chat in a call with the side panels at `width` and
     /// returns the call window.
     fn call_with_chat_panel(

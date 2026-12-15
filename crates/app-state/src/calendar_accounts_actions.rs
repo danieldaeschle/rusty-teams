@@ -260,6 +260,52 @@ impl AppState {
         self.changed(cx);
     }
 
+    /// One of the mailbox's other calendars, or a group calendar.
+    pub fn toggle_other_outlook_calendar(
+        &mut self,
+        calendar_id: &str,
+        group: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut accounts = load_calendar_accounts(&self.store);
+        if let Some(calendar) = accounts
+            .outlook_calendars
+            .iter_mut()
+            .find(|calendar| calendar.id == calendar_id && calendar.group == group)
+        {
+            calendar.selected = !calendar.selected;
+        }
+        self.save_outlook_selection(&accounts, cx);
+    }
+
+    /// Group check box: "My calendars" turns the default calendar and the mailbox's other
+    /// calendars on or off; "Groups" turns every group calendar on or off.
+    pub fn set_outlook_calendars_selected(
+        &mut self,
+        group: bool,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut accounts = load_calendar_accounts(&self.store);
+        if !group {
+            accounts.outlook_selected = selected;
+        }
+        for calendar in &mut accounts.outlook_calendars {
+            if calendar.group == group {
+                calendar.selected = selected;
+            }
+        }
+        self.save_outlook_selection(&accounts, cx);
+    }
+
+    fn save_outlook_selection(&mut self, accounts: &CalendarAccounts, cx: &mut Context<Self>) {
+        let _ = save_calendar_accounts(&self.store, accounts);
+        self.refresh_calendar(cx);
+        self.forget_calendar_cache();
+        self.load_calendar_week(cx);
+        self.changed(cx);
+    }
+
     pub fn reopen_google_connect(&mut self, cx: &mut Context<Self>) {
         if let Some(url) = self.google_connect_pending.clone() {
             crate::external_browser::open_url(cx, &self.store, &url);

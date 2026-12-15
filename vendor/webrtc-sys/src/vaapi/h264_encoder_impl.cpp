@@ -181,7 +181,7 @@ int32_t VAAPIH264EncoderWrapper::Release() {
 int32_t VAAPIH264EncoderWrapper::Encode(
     const VideoFrame& input_frame,
     const std::vector<VideoFrameType>* frame_types) {
-  if (!encoder_) {
+  if (!encoder_ || !encoder_->IsInitialized()) {
     ReportError();
     return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
   }
@@ -218,8 +218,15 @@ int32_t VAAPIH264EncoderWrapper::Encode(
     configuration_.key_frame_request = false;
   }
 
-  RTC_DCHECK_EQ(configuration_.width, frame_buffer->width());
-  RTC_DCHECK_EQ(configuration_.height, frame_buffer->height());
+  if (frame_buffer->width() != configuration_.width ||
+      frame_buffer->height() != configuration_.height) {
+    RTC_LOG(LS_ERROR) << "VAAPI H264 input frame size mismatch: got "
+                      << frame_buffer->width() << "x" << frame_buffer->height()
+                      << ", expected " << configuration_.width << "x"
+                      << configuration_.height;
+    ReportError();
+    return WEBRTC_VIDEO_CODEC_ERR_PARAMETER;
+  }
 
   if (!configuration_.sending) {
     return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
@@ -233,11 +240,13 @@ int32_t VAAPIH264EncoderWrapper::Encode(
   }
 
   std::vector<uint8_t> output;
-  encoder_->Encode(VA_FOURCC_I420, frame_buffer->DataY(), frame_buffer->DataU(),
-                   frame_buffer->DataV(), send_key_frame, output);
-
-  if (output.empty()) {
+  if (!encoder_->Encode(VA_FOURCC_I420, frame_buffer->DataY(),
+                        frame_buffer->StrideY(), frame_buffer->DataU(),
+                        frame_buffer->StrideU(), frame_buffer->DataV(),
+                        frame_buffer->StrideV(), send_key_frame, output) ||
+      output.empty()) {
     RTC_LOG(LS_ERROR) << "Failed to encode frame.";
+    ReportError();
     return WEBRTC_VIDEO_CODEC_ERROR;
   }
 
