@@ -333,14 +333,14 @@ pub(super) fn settle_microphone(
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
     let silent = silence_sent_audio(s, live, control);
     let own_capture = own_capture_state(s);
-    if silent
-        && own_capture == Some(true)
+    if own_capture.is_some()
         && live.audio.as_ref().is_some_and(AudioSetup::uses_devices)
         && s.factory.platform_adm_ref_count() <= 1
         && s.factory.adm_recording_enabled()
     {
-        // A consult call that ended left it on. Muting our own capture does not mute it, and no
-        // other call needs it any more.
+        // A consult call that ended left it on, or our own capture found no microphone. It would
+        // be sent next to our own capture, whose mute does not reach it. While another call holds
+        // the devices it stays on, because that call may need it.
         s.factory.set_adm_recording_enabled(false);
     }
     if s.mic.recheck(silent, own_capture)
@@ -348,19 +348,14 @@ pub(super) fn settle_microphone(
         && !s.audio_disabled
         && live.audio.as_ref().is_some_and(AudioSetup::uses_devices)
     {
-        match own_capture {
-            // Another call switched WebRTC's recording on; ours would be heard twice.
-            Some(true) => s.factory.set_adm_recording_enabled(false),
-            // Another call switched it off, or it did not start after our own capture ended.
-            None if !s.factory.adm_recording_enabled() => {
-                if s.mic.may_open_by_itself() {
-                    s.mic.phase = Phase::Released;
-                    timeline.record("microphone lost", "opening it again");
-                } else {
-                    timeline.record("microphone lost", "opened too often, waiting for the user");
-                }
+        // Another call switched it off, or it did not start after our own capture ended.
+        if own_capture.is_none() && !s.factory.adm_recording_enabled() {
+            if s.mic.may_open_by_itself() {
+                s.mic.phase = Phase::Released;
+                timeline.record("microphone lost", "opening it again");
+            } else {
+                timeline.record("microphone lost", "opened too often, waiting for the user");
             }
-            _ => {}
         }
     }
     if matches!(s.mic.phase, Phase::Released | Phase::Failed)

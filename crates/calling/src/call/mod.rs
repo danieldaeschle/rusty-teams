@@ -759,7 +759,7 @@ async fn drive(
                 .await?
             }
             DriveWake::RestartIce => {
-                media_ticks::restart_ice(&mut session, state, control, timeline).await
+                media_ticks::restart_ice(&mut session, live, state, control, timeline).await
             }
             DriveWake::Reconnect => {
                 media_ticks::on_reconnect_timeout(

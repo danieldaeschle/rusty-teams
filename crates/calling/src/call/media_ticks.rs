@@ -684,6 +684,7 @@ pub(super) async fn on_keep_alive(
 
 pub(super) async fn restart_ice(
     s: &mut DriveState,
+    live: &Live,
     state: &mut CallState,
     control: &mut CallControl,
     timeline: &Timeline,
@@ -720,6 +721,12 @@ pub(super) async fn restart_ice(
     {
         Err(_) => {
             timeline.record("ICE restart", "cancelled by hangup");
+            silence_for_hold(
+                true,
+                s.muted,
+                live.audio.as_ref(),
+                s.software_audio.as_ref(),
+            );
             leave_then(
                 state,
                 control,

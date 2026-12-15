@@ -83,7 +83,7 @@ pub(super) async fn on_command(
                     control,
                 );
                 silence_for_hold(
-                    s.local_hold,
+                    s.local_hold || s.hold_asked(),
                     s.muted,
                     live.audio.as_ref(),
                     s.software_audio.as_ref(),
@@ -1353,6 +1353,16 @@ pub(super) async fn on_command(
                 || s.next.is_some()
             {
                 return Ok(DriveStep::Next);
+            }
+            if hold {
+                // Before the request below, which can take a while. `settle_microphone` undoes it
+                // for a hold that fails.
+                silence_for_hold(
+                    true,
+                    s.muted,
+                    live.audio.as_ref(),
+                    s.software_audio.as_ref(),
+                );
             }
             if hold && s.local_video.camera_on() {
                 s.local_video.stop_camera();
