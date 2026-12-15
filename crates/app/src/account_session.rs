@@ -61,7 +61,12 @@ pub struct SessionEvents {
 
 impl AccountSession {
     /// Reads the account's context and orgs and opens its cache. Nothing connects yet.
-    pub fn open(account: Account, arguments: &Arguments) -> AccountSession {
+    /// `presence` unregisters the presence endpoints of every loaded account when the app quits.
+    pub fn open(
+        account: Account,
+        arguments: &Arguments,
+        presence: presence_link::Unregister,
+    ) -> AccountSession {
         // Cold start (ADR 0031): if there is neither a persisted account context nor an existing
         // Work browser profile (WebView2 folder on Windows, managed Chromium on Linux/macOS), ask
         // for an email before opening any browser/backend.
@@ -128,7 +133,8 @@ impl AccountSession {
             demo_sync: arguments.demo_sync,
             context,
             needs_email_prompt,
-            demo_downloads: true,
+            // Tests never touch the network.
+            demo_downloads: !cfg!(test),
         };
         #[cfg(windows)]
         let inline_video = arguments.demo.then(|| WebViewProfile {
@@ -174,7 +180,7 @@ impl AccountSession {
             database: arguments.database.clone(),
             #[cfg(windows)]
             os_sso,
-            presence: presence_link::Unregister::default(),
+            presence,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
             #[cfg(windows)]
@@ -290,11 +296,6 @@ impl AccountSession {
                 .as_deref()
                 .unwrap_or(session::DEFAULT_ENDPOINT),
         ))
-    }
-
-    /// Unregisters the session's presence endpoint when the app quits.
-    pub fn presence(&self) -> presence_link::Unregister {
-        self.presence.clone()
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -450,7 +451,7 @@ mod tests {
             ..Arguments::default()
         };
         let account = Account::named("session-test-demo").unwrap();
-        let mut session = AccountSession::open(account.clone(), &arguments);
+        let mut session = AccountSession::open(account.clone(), &arguments, Default::default());
         #[cfg(windows)]
         session.start(&arguments, &user_activity::UserInput::new(), String::new());
         #[cfg(not(windows))]
@@ -475,7 +476,7 @@ mod tests {
             ..Arguments::default()
         };
         let account = Account::named("session-test-database").unwrap();
-        let session = AccountSession::open(account.clone(), &arguments);
+        let session = AccountSession::open(account.clone(), &arguments, Default::default());
         assert_eq!(session.mode.context, TeamsContext::Work);
         assert!(!session.mode.needs_email_prompt);
         assert!(database.is_file());

@@ -33,7 +33,8 @@ use crate::trouter_events::{
 const ENDPOINT_WAIT: Duration = Duration::from_secs(30);
 const PRESENCE_SUFFIX: &str = "unifiedPresenceService";
 const SEEN_WINDOW: Duration = Duration::from_secs(120);
-const RING_ID_START: u64 = 1;
+/// Ring ids count across every engine of the process, so the rings of two accounts never share one.
+static NEXT_RING_ID: AtomicU64 = AtomicU64::new(1);
 pub const TRACE_ENV: &str = "CALLING_TRACE";
 
 pub fn calling_instance_names() -> InstanceNames {
@@ -192,7 +193,6 @@ pub(crate) struct Inner {
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
     seen: Mutex<HashMap<(String, String), Instant>>,
-    next_ring_id: AtomicU64,
     default_camera: Mutex<DeviceChoice>,
     default_mic: Mutex<MicSettings>,
     runtime: tokio::runtime::Handle,
@@ -458,7 +458,6 @@ impl CallEngine {
             routes: Mutex::default(),
             rings: Mutex::default(),
             seen: Mutex::default(),
-            next_ring_id: AtomicU64::new(RING_ID_START),
             relay: RelayCache::default(),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
@@ -640,7 +639,7 @@ impl CallEngine {
         if self.inner.already_seen(&notification) {
             return;
         }
-        let ring_id = self.inner.next_ring_id.fetch_add(1, Ordering::SeqCst);
+        let ring_id = NEXT_RING_ID.fetch_add(1, Ordering::SeqCst);
         let (commands, receiver) = mpsc::unbounded_channel();
         self.inner
             .rings

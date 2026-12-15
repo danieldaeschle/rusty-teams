@@ -124,7 +124,7 @@ impl Prompt {
 }
 
 fn app_state(cx: &App) -> Option<Entity<AppState>> {
-    crate::loaded_orgs::call_or_shown(cx)
+    crate::loaded_accounts::call_or_shown(cx)
         .or_else(|| cx.try_global::<AppHandle>().map(|handle| handle.0.clone()))
 }
 

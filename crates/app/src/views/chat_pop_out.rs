@@ -139,10 +139,11 @@ pub fn return_to_main_window(
     forget(chat_id, cx);
     let selection = Selection::Chat(chat_id.to_owned());
     app.update(cx, |state, cx| state.select(selection, cx));
-    let main_window = cx
-        .windows()
-        .into_iter()
-        .find(|handle| handle.downcast::<crate::loaded_orgs::MainRoot>().is_some());
+    let main_window = cx.windows().into_iter().find(|handle| {
+        handle
+            .downcast::<crate::loaded_accounts::MainRoot>()
+            .is_some()
+    });
     if let Some(main_window) = main_window {
         main_window
             .update(cx, |_, window, _| window.activate_window())

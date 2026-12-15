@@ -24,6 +24,7 @@ mod linux_install;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
 mod linux_update;
+mod loaded_accounts;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
@@ -48,7 +49,6 @@ use std::time::Duration;
 use gpui_kit::*;
 use store::Store;
 
-use crate::app_state::AppState;
 use crate::call::remote_command::{
     ADMIT_ALL_FLAG, CALL_FLAG, HANG_UP_FLAG, JOIN_FLAG, RemoteCommand, UNMUTE_FLAG,
 };
@@ -295,7 +295,8 @@ fn main() {
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();
-    let mut session = AccountSession::open(account, &arguments);
+    let on_exit = loaded_accounts::OnExit::default();
+    let mut session = AccountSession::open(account, &arguments, on_exit.presence.clone());
     let store = session.store.clone();
     let stored_diag = store
         .meta(diagnostics::DIAGNOSTICS_SETTING_KEY)
@@ -325,12 +326,6 @@ fn main() {
     #[cfg(not(windows))]
     session.start(&arguments, &user_input);
     let mode = session.mode;
-    let presence = session.presence();
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let browser = session.browser();
-
-    #[cfg(target_os = "linux")]
-    let browser_on_exit = browser.clone();
     let startup_zoom = appearance::load(&store).zoom;
     let platform = zoom::wrap(
         gpui_kit::platform::current_platform(false),
@@ -339,6 +334,7 @@ fn main() {
             .scoped(LINUX_APP_ID)
             .into_owned(),
     );
+    let loaded_on_exit = on_exit.clone();
     let mut application = Application::with_platform(platform);
     let user_agent = http_identity::user_agent(std::env::consts::OS);
     if let Ok(http_client) = reqwest_client::ReqwestClient::user_agent(&user_agent) {
@@ -361,22 +357,17 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             #[cfg(target_os = "macos")]
-            let browser_on_quit = browser.clone();
+            let on_quit = loaded_on_exit.clone();
             cx.on_app_quit(move |cx| {
                 // The process ends after this: a call report still waiting for its
                 // diagnostics or for the writer task is written now, or it is lost.
-                let states = loaded_orgs::handle(cx)
-                    .map(|orgs| orgs.read(cx).states())
-                    .unwrap_or_default();
-                for state in states {
+                for state in loaded_accounts::all_states(cx) {
                     state.update(cx, |state, _| state.write_call_reports_on_quit());
                 }
                 // On macOS `run` never returns (NSApp terminates the process), so the
                 // cleanup after it never runs. Stop the managed Chrome here instead.
                 #[cfg(target_os = "macos")]
-                if let Some(browser) = &browser_on_quit {
-                    browser.stop();
-                }
+                on_quit.stop_browsers();
                 updater::exit_after_grace();
                 async {}
             })
@@ -402,13 +393,13 @@ fn main() {
             app_menu::bind_keys(cx);
             bind_keys(cx);
             keyboard_layout::follow_layout_changes(cx);
-            let mut events = None;
-            let guests = session.guests();
-            let state = cx.new(|_| {
-                let mut state = AppState::new(store, mode);
-                state.start_on_channels = arguments.channels_tab;
-                events = session.connect(&mut state);
-                state
+            let accounts = loaded_accounts::install(loaded_on_exit.clone(), cx);
+            let state = accounts.update(cx, |accounts, cx| {
+                accounts.open(
+                    session,
+                    |state| state.start_on_channels = arguments.channels_tab,
+                    cx,
+                )
             });
             if let Some(key) = sign_out_notice {
                 state.update(cx, |state, cx| {
@@ -418,7 +409,8 @@ fn main() {
             cx.set_global(views::shell::UserActive(user_activity::track(
                 user_input.clone(),
             )));
-            views::shell::install_globals(&state, user_input, cx);
+            let shown = accounts.read(cx).shown(cx).unwrap_or_else(|| state.clone());
+            views::shell::install_globals(&shown, user_input, cx);
             #[cfg(target_os = "macos")]
             mac_terminate::attach(&state, cx);
             #[cfg(target_os = "macos")]
@@ -428,13 +420,6 @@ fn main() {
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }
-            if arguments.demo {
-                demo::start_session(&state, cx);
-            }
-            if let Some(events) = events {
-                events.forward(state.clone(), cx);
-            }
-            loaded_orgs::install(state.clone(), guests, cx);
 
             // The main window decides when to quit (see `main_window`): closing it into
             // the tray leaves the app running without windows.
@@ -458,7 +443,7 @@ fn main() {
                     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
                         cx.new(|cx| {
                             window_placement::track_main_window(store, window, cx);
-                            loaded_orgs::MainRoot::new(open_target, startup, window, cx)
+                            loaded_accounts::MainRoot::new(open_target, startup, window, cx)
                         })
                     });
                     match opened {
@@ -496,11 +481,9 @@ fn main() {
             })
             .detach();
         });
-    presence.on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
+    on_exit.presence.on_exit(ENDPOINT_UNREGISTER_TIMEOUT);
     #[cfg(target_os = "linux")]
-    if let Some(browser) = browser_on_exit {
-        browser.stop();
-    }
+    on_exit.stop_browsers();
     #[cfg(windows)]
     updater::exit_now();
 }
