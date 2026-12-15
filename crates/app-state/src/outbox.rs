@@ -77,7 +77,14 @@ pub async fn deliver(
     let record = match (target, &outgoing.reply) {
         (_, Some(reply)) => {
             engine
-                .reply_to_with_extras(conversation_id, &reply.message_id, &html, mentions, &extras)
+                .reply_in_thread_with_extras(
+                    conversation_id,
+                    &reply.message_id,
+                    thread_root_id,
+                    &html,
+                    mentions,
+                    &extras,
+                )
                 .await
         }
         (OutboxTarget::Flat, None) => {

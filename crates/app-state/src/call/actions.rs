@@ -46,6 +46,42 @@ const CAMERA_META_KEY: &str = "call_camera";
 const VIDEO_QUALITY_META_KEY: &str = "call_video_quality";
 const INPUT_META_KEY: &str = "call_input";
 
+pub struct CallChatTarget<'a> {
+    pub conversation_id: &'a str,
+    pub thread_root: Option<&'a str>,
+}
+
+impl<'a> CallChatTarget<'a> {
+    pub(super) fn resolve(call: &'a ActiveCall, sidebar: &store::Sidebar) -> Option<Self> {
+        let id = call.chat_thread()?;
+        // Signaling can replace the channel with a separate, flat meeting chat.
+        let channel = !id.starts_with("19:meeting_")
+            && (id.ends_with("@thread.tacv2")
+                || sidebar
+                    .teams
+                    .iter()
+                    .flat_map(|team| &team.channels)
+                    .any(|channel| channel.id == id));
+        let thread_root = if channel {
+            let target = call
+                .meeting_target
+                .as_ref()
+                .filter(|target| target.thread_id == id)?;
+            let root = target.message_id.as_deref()?.trim();
+            if root.is_empty() || root == "0" {
+                return None;
+            }
+            Some(root)
+        } else {
+            None
+        };
+        Some(Self {
+            conversation_id: id,
+            thread_root,
+        })
+    }
+}
+
 /// The real report folder for the app. Tests of this crate get a temporary folder,
 /// so a test call never lands among the user's reports.
 #[cfg(not(test))]
@@ -772,7 +808,7 @@ impl AppState {
         }
         if !local_share_before
             && call.model.local_share_source.is_some()
-            && call.chat_thread().is_some()
+            && CallChatTarget::resolve(call, &self.sidebar).is_some()
         {
             call.chat_open = true;
             call.transcript_open = false;
@@ -1052,7 +1088,7 @@ impl AppState {
         let Some(call) = self
             .call
             .as_mut()
-            .filter(|call| call.chat_thread().is_some())
+            .filter(|call| CallChatTarget::resolve(call, &self.sidebar).is_some())
         else {
             return;
         };
@@ -1068,17 +1104,24 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn call_chat_target(&self) -> Option<CallChatTarget<'_>> {
+        CallChatTarget::resolve(self.call.as_ref()?, &self.sidebar)
+    }
+
     pub fn call_chat_thread(&self) -> Option<String> {
-        let call = self.call.as_ref().filter(|call| call.chat_open)?;
-        call.chat_thread().map(str::to_owned)
+        self.call.as_ref().filter(|call| call.chat_open)?;
+        Some(self.call_chat_target()?.conversation_id.to_owned())
     }
 
     pub fn call_chat_unread(&self) -> u32 {
+        // A channel-wide count says nothing about the meeting's post.
         let Some(thread) = self
             .call
             .as_ref()
             .filter(|call| !call.chat_open)
-            .and_then(|call| call.chat_thread())
+            .and_then(|call| CallChatTarget::resolve(call, &self.sidebar))
+            .filter(|target| target.thread_root.is_none())
+            .map(|target| target.conversation_id)
         else {
             return 0;
         };
@@ -3197,6 +3240,71 @@ mod tests {
                 assert_eq!(state.call_chat_unread(), 0);
                 state.toggle_call_chat(cx);
                 assert_eq!(state.call_chat_thread(), None);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn channel_meeting_needs_an_anchor_unless_signaling_supplies_a_separate_chat(
+        cx: &mut TestAppContext,
+    ) {
+        let channel = "19:channel@thread.tacv2";
+        let (app, _control) = app_with_commands(cx, live_meeting(false), Some(channel));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                assert!(state.call_chat_target().is_none());
+                for anchor in [None, Some(""), Some("0")] {
+                    state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                        thread_id: channel.into(),
+                        message_id: anchor.map(str::to_owned),
+                        ..main_target()
+                    });
+                    state.toggle_call_chat(cx);
+                    assert!(!state.call.as_ref().unwrap().chat_open);
+                    assert!(state.call_chat_target().is_none());
+                }
+                let chat = "19:meeting_other@thread.v2";
+                state.apply_call_update(7, CallUpdate::MeetingChat(chat.into()), cx);
+                state.toggle_call_chat(cx);
+                assert_eq!(state.call_chat_thread().as_deref(), Some(chat));
+                assert_eq!(state.call_chat_target().unwrap().thread_root, None);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn channel_meeting_bubbles_only_show_the_meeting_post_and_its_replies(cx: &mut TestAppContext) {
+        let channel = "19:channel@thread.tacv2";
+        let (app, _control) = app_with_commands(cx, live_meeting(false), Some(channel));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().meeting_target = Some(calling::MeetingTarget {
+                    thread_id: channel.into(),
+                    message_id: Some("meeting".into()),
+                    ..main_target()
+                });
+                for (id, root) in [
+                    ("meeting", None),
+                    ("reply", Some("meeting")),
+                    ("other", None),
+                    ("other-reply", Some("other")),
+                ] {
+                    state
+                        .store
+                        .upsert_messages(&[store::MessageRecord {
+                            conversation_id: channel.into(),
+                            message_id: id.into(),
+                            reply_to_id: root.map(str::to_owned),
+                            ..Default::default()
+                        }])
+                        .unwrap();
+                    state.note_call_chat_message(channel, id, None, "Ada", "Hello", cx);
+                }
+                state.note_call_chat_message(channel, "uncached", None, "Ada", "Hello", cx);
+                let bubbles = &state.call.as_ref().unwrap().bubbles;
+                assert_eq!(bubbles.len(), 2);
+                assert!(bubbles.iter().any(|bubble| bubble.id == "meeting"));
+                assert!(bubbles.iter().any(|bubble| bubble.id == "reply"));
             })
         });
     }
