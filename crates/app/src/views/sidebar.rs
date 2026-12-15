@@ -1562,7 +1562,7 @@ impl SidebarView {
                                     .font_weight(name_weight(name_style))
                                     .text_color(name_color(name_style))
                                     .child(emoji_label(
-                                        format!("{} / {}", team.name, channel.name).into(),
+                                        channel.name.clone().into(),
                                         name_weight(name_style),
                                         name_color(name_style),
                                     )),
