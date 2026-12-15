@@ -62,8 +62,8 @@ pub fn stored_chat_sort_order(store: &Store) -> crate::sidebar_model::SortOrder 
         .flatten()
         .as_deref()
     {
-        Some("name") => crate::sidebar_model::SortOrder::Name,
-        _ => crate::sidebar_model::SortOrder::Recent,
+        Some("recent") => crate::sidebar_model::SortOrder::Recent,
+        _ => crate::sidebar_model::SortOrder::Name,
     }
 }
 

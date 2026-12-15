@@ -24,8 +24,8 @@ pub const SECTION_PAGE_SIZE: usize = 5;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SortOrder {
-    #[default]
     Recent,
+    #[default]
     Name,
 }
 
