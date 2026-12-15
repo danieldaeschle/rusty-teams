@@ -55,6 +55,13 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 })
             }),
         )
+        .child(
+            div()
+                .pb(px(10.))
+                .text_size(px(12.))
+                .text_color(theme::text_muted())
+                .child("Date grouping (This month / Last 30 days), Unread first, and Favorites sorting are in the Chat pane's ... menu."),
+        )
         .child(caption(tr("settings.caption.chats")))
         .child(account_select(
             app,
