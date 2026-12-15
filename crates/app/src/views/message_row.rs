@@ -86,6 +86,8 @@ const META_BOTTOM_INSET: f32 = 4.;
 const META_RIGHT_INSET: f32 = 8.;
 const META_SIZE: f32 = 11.;
 const META_CHECK_SIZE: f32 = 15.;
+/// Teams web shows an eye on an own message the other person has read.
+const SEEN_SYMBOL: &str = "visibility";
 const SAVED_MARK_SIZE: f32 = 12.;
 const FORWARDED_SIZE: f32 = 11.;
 const IMPORTANCE_LABEL_SIZE: f32 = 12.;
@@ -679,11 +681,11 @@ fn bubble_meta(row: &MessageRow, index: usize, own: bool, saved: bool) -> Div {
                 Receipt::Hidden => return meta,
                 Receipt::Sent => symbol("check_circle", META_CHECK_SIZE, tint).into_any_element(),
                 Receipt::Read => {
-                    symbol("visibility", META_CHECK_SIZE, theme::own_read()).into_any_element()
+                    symbol(SEEN_SYMBOL, META_CHECK_SIZE, theme::own_read()).into_any_element()
                 }
                 Receipt::ReadLive => receipt_fade_in(
                     &row.key,
-                    div().child(symbol("visibility", META_CHECK_SIZE, theme::own_read())),
+                    div().child(symbol(SEEN_SYMBOL, META_CHECK_SIZE, theme::own_read())),
                 )
                 .into_any_element(),
             };
