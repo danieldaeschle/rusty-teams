@@ -302,7 +302,8 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
 
 /// The managed sign-in browser profiles of both contexts (Chromium and Firefox), their mode
 /// files and the MCAS marker of the old tenant. A Flatpak browser's profiles are in its own
-/// data folder; every known one is cleared, since the user may have switched browsers.
+/// data folder unless the app runs as a Flatpak too; every known one is cleared, since the user
+/// may have switched browsers.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn browser_profiles(account: &Account) -> Vec<PathBuf> {
     let Some(config) = crate::linux_browser::account_browser_config(
