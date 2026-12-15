@@ -2954,6 +2954,15 @@ mod tests {
 
     #[gpui_kit::test]
     fn channel_meeting_reply_keeps_user_mentions_on_edit_submit(cx: &mut TestAppContext) {
+        assert_channel_reply_edit_mentions(cx, true);
+    }
+
+    #[gpui_kit::test]
+    fn main_window_channel_reply_keeps_user_mentions_on_edit_submit(cx: &mut TestAppContext) {
+        assert_channel_reply_edit_mentions(cx, false);
+    }
+
+    fn assert_channel_reply_edit_mentions(cx: &mut TestAppContext, in_meeting: bool) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
@@ -2965,28 +2974,40 @@ mod tests {
             .unwrap();
         reply.message_id = "my-meeting-reply".into();
         reply.sender_id = Some(crate::demo::DEMO_USER_ID.into());
-        reply.body_html = r#"<p>Thanks <at id="0">Ada</at></p>"#.into();
-        reply.mentions_json = r#"[{"user_id":"U1","name":"Ada","id":0,"target_id":"U1"}]"#.into();
+        reply.body_html = r#"<p>Thanks <at id="0">Ada</at> and <at id="1">Bo</at></p>"#.into();
+        reply.mentions_json = r#"[
+            {"user_id":"U1","name":"Ada","id":0,"target_id":"U1"},
+            {"user_id":"U2","name":"Bo","id":1,"target_id":"U2"}
+        ]"#
+        .into();
         store.upsert_messages(&[reply]).unwrap();
 
         let submitted = std::rc::Rc::new(std::cell::Cell::new(false));
         let _subscription = cx.update(|cx| {
+            let chat = CallChat {
+                selection: Selection::Channel(channel.into()),
+                thread_root: Some("meet-1".into()),
+            };
             let app = cx.new(|_| {
-                AppState::new(
+                let mut state = AppState::new(
                     store,
                     Mode {
                         demo: true,
                         ..Default::default()
                     },
-                )
+                );
+                state.selection = Some(chat.selection.clone());
+                state
             });
-            let chat = CallChat {
-                selection: Selection::Channel(channel.into()),
-                thread_root: Some("meet-1".into()),
-            };
             let (handle, view) =
                 gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+                    cx.new(|cx| {
+                        if in_meeting {
+                            ConversationView::for_call(app, &chat, window, cx)
+                        } else {
+                            ConversationView::new(app, window, cx)
+                        }
+                    })
                 })
                 .unwrap();
             let composer = view.read(cx).composer.clone();
@@ -2999,18 +3020,35 @@ mod tests {
                     );
                     assert_eq!(
                         outgoing.mentions,
-                        [teams_core::MentionInput::user("U1", "Ada")]
+                        [
+                            teams_core::MentionInput::user("U1", "Ada"),
+                            teams_core::MentionInput::user("U2", "Bo"),
+                        ]
                     );
-                    let (_, placed) =
+                    let (html, placed) =
                         teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
-                    assert_eq!(placed.len(), 1);
+                    assert!(
+                        html.contains(r#"Thanks <at id="0">Ada</at> and <at id="1">Bo</at>!"#),
+                        "{html}"
+                    );
+                    assert_eq!(placed.len(), 2);
+                    for (id, mention) in placed.iter().enumerate() {
+                        assert_eq!(mention.id, id as u32);
+                        assert_eq!(mention.target, outgoing.mentions[id].target);
+                    }
                     saved.set(true);
                 }
             });
             cx.update_window(handle, |_, window, cx| {
                 view.update(cx, |view, cx| {
+                    if !in_meeting {
+                        view.open_thread("meet-1".into(), window, cx);
+                    }
                     view.begin_edit("my-meeting-reply", window, cx)
                 });
+                window.render_frame(cx);
+                window.press("end", cx);
+                window.input("!", cx);
                 composer.update(cx, |composer, cx| composer.submit_current(window, cx));
             })
             .unwrap();

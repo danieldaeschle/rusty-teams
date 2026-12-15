@@ -681,7 +681,7 @@ impl ConversationView {
             scheduled: None,
             post,
         };
-        let mentions = if in_chat || self.pinned_thread.is_some() {
+        let mentions = if in_chat || record.reply_to_id.is_some() || self.pinned_thread.is_some() {
             teams_core::user_mention_inputs(&record)
         } else {
             Vec::new()
