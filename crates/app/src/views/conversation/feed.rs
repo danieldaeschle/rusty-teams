@@ -397,6 +397,7 @@ impl ConversationView {
             self.current.as_ref().map(|current| &current.mode),
             Some(ViewMode::Thread(_))
         ) && !self.draft_active
+            && self.pinned_thread.is_none()
         {
             self.back_to_threads(cx);
             return true;

@@ -60,7 +60,10 @@ impl ConversationView {
         let title = selection_title(&self.app.read(cx).sidebar, &selection);
         let mode = match selection {
             Selection::Chat(_) => ViewMode::Flat,
-            Selection::Channel(_) => ViewMode::ThreadList,
+            Selection::Channel(_) => self
+                .pinned_thread
+                .clone()
+                .map_or(ViewMode::ThreadList, ViewMode::Thread),
         };
         let first_unread = self.first_unread_id(&selection, cx);
         let posts_new_after = self.channel_read_until(&selection, cx);
@@ -98,6 +101,9 @@ impl ConversationView {
         self.app.update(cx, |state, cx| state.refresh_scheduled(cx));
         self.rebuild(true, cx);
         self.start_fetch(cx);
+        if let Some(root_id) = self.pinned_thread.clone() {
+            self.refresh_thread(root_id, cx);
+        }
         self.mark_read(ReadTrigger::Open, cx);
         self.refresh_pin_previews(cx);
         self.pinned_posts_expanded = false;
@@ -298,6 +304,9 @@ impl ConversationView {
         cx.notify();
     }
     pub(super) fn apply_pending_jump(&mut self, cx: &mut Context<Self>) {
+        if self.pinned_thread.is_some() {
+            return;
+        }
         let Some(conversation_id) = self
             .current
             .as_ref()
@@ -1336,7 +1345,8 @@ impl ConversationView {
         .detach();
     }
     pub(super) fn mark_read(&mut self, trigger: ReadTrigger, cx: &mut Context<Self>) {
-        if self.draft_active {
+        // Viewing one meeting must not mark the whole channel read.
+        if self.draft_active || self.pinned_thread.is_some() {
             return;
         }
         let state = self.app.read(cx);

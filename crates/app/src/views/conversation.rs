@@ -249,9 +249,48 @@ enum ReactionAttempt {
     Blocked,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct CallChat {
+    selection: Selection,
+    thread_root: Option<String>,
+}
+
+impl CallChat {
+    pub(super) fn from_state(state: &AppState) -> Option<Self> {
+        let id = state.call_chat_thread()?;
+        // Signaling can replace the channel with a separate, flat meeting chat.
+        let thread_root = state
+            .call
+            .as_ref()?
+            .meeting_target
+            .as_ref()
+            .filter(|target| target.thread_id == id && !id.starts_with("19:meeting_"))
+            .and_then(|target| target.message_id.as_deref())
+            .filter(|root| !root.is_empty() && *root != "0")
+            .filter(|_| {
+                id.ends_with("@thread.tacv2")
+                    || matches!(
+                        crate::app_state::selection_for(&state.sidebar, &id),
+                        Some(Selection::Channel(_))
+                    )
+            })
+            .map(str::to_owned);
+        let selection = if thread_root.is_some() {
+            Selection::Channel(id)
+        } else {
+            Selection::Chat(id)
+        };
+        Some(Self {
+            selection,
+            thread_root,
+        })
+    }
+}
+
 pub struct ConversationView {
     app: Entity<AppState>,
     pinned: bool,
+    pinned_thread: Option<String>,
     popped_out: bool,
     // call window and pop-out each show the image viewer in there own window
     window_id: WindowId,
@@ -816,16 +855,22 @@ impl ConversationView {
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::build(app, None, window, cx)
+        Self::build(app, None, None, window, cx)
     }
 
-    pub fn pinned_to(
+    pub(super) fn for_call(
         app: Entity<AppState>,
-        selection: Selection,
+        chat: &CallChat,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(app, Some(selection), window, cx)
+        Self::build(
+            app,
+            Some(chat.selection.clone()),
+            chat.thread_root.clone(),
+            window,
+            cx,
+        )
     }
 
     pub fn popped_out(
@@ -834,7 +879,7 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(app, Some(selection), window, cx);
+        let mut view = Self::build(app, Some(selection), None, window, cx);
         view.popped_out = true;
         view
     }
@@ -842,6 +887,7 @@ impl ConversationView {
     fn build(
         app: Entity<AppState>,
         pinned: Option<Selection>,
+        pinned_thread: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -888,6 +934,7 @@ impl ConversationView {
         let mut view = ConversationView {
             app,
             pinned: pinned.is_some(),
+            pinned_thread,
             popped_out: false,
             window_id: window.window_handle().window_id(),
             scroller,
@@ -1982,6 +2029,8 @@ impl Render for ConversationView {
         .with_top_inset(timeline_top_inset);
 
         root = match self.current.as_ref().filter(|_| !drafting) {
+            // The meeting panel has its own header and stays on the meeting's post.
+            Some(_) if self.pinned_thread.is_some() => root,
             Some(current) => {
                 let tab_bar = self
                     .render_tab_bar(window, cx)
@@ -2446,7 +2495,7 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
     use store::Store;
 
-    use super::ConversationView;
+    use super::{CallChat, ConversationView};
     use crate::app_state::{AppState, Mode, Selection};
     use crate::image_view_gallery::MediaViewerRequest;
     use crate::rows::Row;
@@ -2829,6 +2878,70 @@ mod tests {
         assert!(!ConversationView::denies_access(
             &teams_core::Error::Unsupported("refresh")
         ));
+    }
+
+    #[gpui_kit::test]
+    fn channel_meeting_chat_reads_and_sends_in_the_anchored_thread(cx: &mut TestAppContext) {
+        use crate::call::{ActiveCall, CallModel};
+        use store::OutboxTarget;
+
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let (handle, _control) = calling::call_channel();
+        let mut call = ActiveCall::new(
+            1,
+            CallModel::meeting("Design review", false),
+            handle.commands,
+            Some(channel.into()),
+            handle.video,
+        );
+        call.chat_open = true;
+        call.meeting_target = Some(calling::MeetingTarget {
+            thread_id: channel.into(),
+            message_id: Some("meet-1".into()),
+            tenant_id: "tenant".into(),
+            organizer_id: "organizer".into(),
+            meeting_data: None,
+        });
+        cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.call = Some(call);
+                state
+            });
+            let open = |cx: &mut gpui_kit::App| {
+                let chat = CallChat::from_state(app.read(cx)).unwrap();
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::for_call(app.clone(), &chat, window, cx))
+                })
+                .unwrap()
+                .1
+            };
+            let view = open(cx);
+            assert_eq!(
+                view.read(cx).outbox_route(None),
+                (OutboxTarget::Thread, Some("meet-1".into()))
+            );
+            assert!(
+                view.read(cx)
+                    .rows
+                    .borrow()
+                    .iter()
+                    .any(|row| row.key() == "meet-1-r1")
+            );
+
+            app.update(cx, |state, _| {
+                state.call.as_mut().unwrap().model.meeting_chat =
+                    Some("19:meeting_other@thread.v2".into());
+            });
+            let separate = open(cx);
+            assert_eq!(
+                separate.read(cx).outbox_route(None),
+                (OutboxTarget::Flat, None)
+            );
+        });
     }
 
     #[gpui_kit::test]
