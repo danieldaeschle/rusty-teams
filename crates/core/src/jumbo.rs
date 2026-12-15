@@ -85,9 +85,14 @@ fn walk(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
 fn visit_element(element: ElementRef<'_>, scan: &mut Scan, depth: usize) {
     let value = element.value();
     let is_emoji_image = value.name() == "img"
-        && value
-            .attr("itemtype")
-            .is_some_and(|itemtype| itemtype.contains(EMOJI_ITEMTYPE));
+        && value.attr("itemtype").is_some_and(|itemtype| {
+            itemtype.contains(EMOJI_ITEMTYPE)
+                || (itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
+                    && value
+                        .attr("itemid")
+                        .and_then(chatsvc::custom_emoji)
+                        .is_some())
+        });
     match value.name() {
         "emoji" => {
             scan.content_follows();

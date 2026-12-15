@@ -1,7 +1,6 @@
 use crate::i18n::tr;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 use gpui_kit::base::PopoverState;
 use gpui_kit::component::{
@@ -22,7 +21,6 @@ use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::emoticons;
 use crate::rows::{custom_emoji_image, reaction_glyph};
-use crate::runtime;
 use crate::theme;
 use crate::views::image_memory::bounded;
 
@@ -57,7 +55,6 @@ const CELL_SIZE: f32 = 32.;
 const GRID_COLUMNS: usize = 8;
 const GRID_LIMIT: usize = 32;
 const ROW_HEIGHT: f32 = CELL_SIZE + 2.;
-const CATALOG_REFRESH: Duration = Duration::from_secs(300);
 
 pub type PickHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub type DoneHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -73,10 +70,7 @@ pub struct ReactionPicker {
     app: Entity<AppState>,
     input: Entity<InputState>,
     query: String,
-    custom: Vec<String>,
     custom_tab: bool,
-    catalog_loaded: Option<Instant>,
-    catalog_task: Option<Task<()>>,
     results: Vec<String>,
     scroll: UniformListScrollHandle,
     recent: Entity<emoji::Recent>,
@@ -98,21 +92,22 @@ impl ReactionPicker {
         let input = cx.new(|cx| InputState::new(window, cx));
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
         let images = cx.subscribe(&app, |this, _, event: &AppEvent, cx| {
-            if this.target.is_some()
-                && !this.custom.is_empty()
-                && matches!(event, AppEvent::Images(_))
-            {
-                cx.notify();
+            if this.target.is_some() && !this.customizing {
+                match event {
+                    AppEvent::CustomEmoji => {
+                        this.custom_tab &= !this.custom(cx).is_empty();
+                        this.refresh_results(cx);
+                    }
+                    AppEvent::Images(_) if !this.custom(cx).is_empty() => cx.notify(),
+                    _ => {}
+                }
             }
         });
         ReactionPicker {
             app,
             input,
             query: String::new(),
-            custom: Vec::new(),
             custom_tab: false,
-            catalog_loaded: None,
-            catalog_task: None,
             results: Vec::new(),
             scroll: UniformListScrollHandle::new(),
             recent,
@@ -158,7 +153,9 @@ impl ReactionPicker {
         });
         self.query.clear();
         self.custom_tab = false;
-        self.load_custom_emoji(cx);
+        if !self.customizing {
+            self.app.update(cx, AppState::load_custom_emoji);
+        }
         self.refresh_results(cx);
         self.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
@@ -167,39 +164,12 @@ impl ReactionPicker {
         });
     }
 
-    fn load_custom_emoji(&mut self, cx: &mut Context<Self>) {
-        if self.customizing
-            || self.catalog_task.is_some()
-            || self
-                .catalog_loaded
-                .is_some_and(|time| time.elapsed() < CATALOG_REFRESH)
-        {
-            return;
+    fn custom<'a>(&self, cx: &'a App) -> &'a [String] {
+        if self.customizing {
+            &[]
+        } else {
+            &self.app.read(cx).custom_emoji
         }
-        let state = self.app.read(cx);
-        if state.mode.demo {
-            self.custom = crate::demo::CUSTOM_REACTIONS.map(str::to_owned).to_vec();
-            return;
-        }
-        let Some(engine) = state.engine.clone() else {
-            return;
-        };
-        let receiver = runtime::spawn(async move {
-            chatsvc::custom_emojis::reaction_keys(engine.remote().session()).await
-        });
-        self.catalog_task = Some(cx.spawn(async move |this, cx| {
-            let result = receiver.await;
-            this.update(cx, |this, cx| {
-                this.catalog_task = None;
-                if let Ok(Ok(keys)) = result {
-                    this.catalog_loaded = Some(Instant::now());
-                    this.custom = keys;
-                    this.custom_tab &= !this.custom.is_empty();
-                }
-                this.refresh_results(cx);
-            })
-            .ok();
-        }));
     }
 
     fn on_input_event(
@@ -230,10 +200,11 @@ impl ReactionPicker {
     }
 
     fn results(&self, cx: &App) -> Vec<String> {
-        let recent = self.recent.read(cx).reaction_glyphs(&self.custom);
+        let custom = self.custom(cx);
+        let recent = self.recent.read(cx).reaction_glyphs(custom);
         if self.query.is_empty() {
             if self.custom_tab {
-                return self.custom.clone();
+                return custom.to_vec();
             }
             let fill = FALLBACK_RECENT
                 .iter()
@@ -246,7 +217,7 @@ impl ReactionPicker {
                 .take(GRID_LIMIT)
                 .collect();
         }
-        search_reactions(&self.query, &recent, &self.custom)
+        search_reactions(&self.query, &recent, custom)
     }
 
     fn pick(&mut self, glyph: &str, keep_open: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -458,32 +429,19 @@ impl ReactionPicker {
 }
 
 fn search_reactions(query: &str, recent: &[String], custom: &[String]) -> Vec<String> {
-    let query = query.trim_matches(':').to_lowercase();
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let mut matches = custom
-        .iter()
-        .filter_map(|key| {
-            let name = chatsvc::custom_emoji(key)?.name.to_lowercase();
-            let start = name.find(&query)?;
-            Some(((name != query, start != 0), key))
-        })
-        .collect::<Vec<_>>();
-    matches.sort_by_key(|(rank, _)| *rank);
-    let mut results: Vec<_> = emoji::search(&query, recent, GRID_LIMIT)
-        .into_iter()
-        .map(|found| found.glyph.to_owned())
-        .collect();
-    // Keep custom matches in reach even when a short query fills the built-in grid.
-    let first_row = results.len().min(GRID_COLUMNS);
-    let split = matches.partition_point(|((partial, _), _)| !partial);
-    results.splice(
-        first_row..first_row,
-        matches[split..].iter().map(|(_, key)| (*key).clone()),
-    );
-    results.splice(0..0, matches[..split].iter().map(|(_, key)| (*key).clone()));
-    results
+    emoji::suggestions(
+        query.trim_matches(':'),
+        recent,
+        custom,
+        GRID_LIMIT,
+        GRID_COLUMNS,
+    )
+    .into_iter()
+    .map(|found| match found {
+        emoji::Suggestion::BuiltIn(found) => found.glyph.to_owned(),
+        emoji::Suggestion::Custom { key, .. } => key,
+    })
+    .collect()
 }
 
 impl Render for ReactionPicker {
@@ -492,14 +450,17 @@ impl Render for ReactionPicker {
             .gap(px(12.))
             .text_size(px(11.))
             .text_color(theme::text_muted());
-        let header = if self.query.is_empty() && !self.custom.is_empty() {
+        let header = if self.query.is_empty() && !self.custom(cx).is_empty() {
             header
                 .child(self.category(false, cx))
                 .child(self.category(true, cx))
         } else {
             header.child(if self.query.is_empty() {
                 tr("fun_picker.recent")
-            } else if self.results.is_empty() && self.catalog_task.is_some() {
+            } else if self.results.is_empty()
+                && !self.customizing
+                && self.app.read(cx).custom_emoji_loading()
+            {
                 tr("new_chat.searching")
             } else if self.results.is_empty() {
                 tr("fun_picker.no_emoji_found")

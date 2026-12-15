@@ -364,9 +364,9 @@ pub fn images(record: &MessageRecord) -> Vec<ImageRef> {
         .filter_map(ElementRef::wrap)
     {
         let value = element.value();
-        let is_emoji = value
-            .attr("itemtype")
-            .is_some_and(|itemtype| itemtype.contains(EMOJI_ITEMTYPE));
+        let is_emoji = value.attr("itemtype").is_some_and(|itemtype| {
+            itemtype.contains(EMOJI_ITEMTYPE) || itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
+        });
         let src = value.attr("src").filter(|src| !src.is_empty());
         let Some(url) = (match value.name() {
             "img" if !is_emoji => src.map(str::to_owned),
@@ -412,9 +412,9 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
         .filter_map(ElementRef::wrap)
     {
         let value = element.value();
-        let is_emoji = value
-            .attr("itemtype")
-            .is_some_and(|itemtype| itemtype.contains(EMOJI_ITEMTYPE));
+        let is_emoji = value.attr("itemtype").is_some_and(|itemtype| {
+            itemtype.contains(EMOJI_ITEMTYPE) || itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
+        });
         match value.name() {
             "img" if !is_emoji && value.attr("src").is_some_and(|src| !src.is_empty()) => {
                 preserved
@@ -1053,6 +1053,7 @@ mod tests {
             r#"<p>a</p><img src="https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/aWQ9/$value" style="width:300px; height: 120px">"#,
             r#"<img itemtype="http://schema.skype.com/AMSImage" src="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/imgo" width="64" height="auto">"#,
             r#"<img itemtype="http://schema.skype.com/Emoji" src="https://x/e.png" alt="x">"#,
+            r#"<img itemtype="http://schema.skype.com/CustomEmoji" src="https://x/custom.png" alt="party">"#,
             r#"<img src="https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/aWQ9/$value">"#,
         );
         let found = images(&record(html, "[]"));

@@ -1086,6 +1086,7 @@ impl ConversationView {
             | AppEvent::Settings(_)
             | AppEvent::Profile
             | AppEvent::CallHistory
+            | AppEvent::CustomEmoji
             | AppEvent::Ring
             | AppEvent::Activity
             | AppEvent::MissedCall(_)

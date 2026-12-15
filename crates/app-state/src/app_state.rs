@@ -77,6 +77,7 @@ pub enum AppEvent {
     Selection,
     Messages(String),
     Images(Vec<String>),
+    CustomEmoji,
     Jump,
     Status,
     Directory,
@@ -155,6 +156,9 @@ pub struct AppState {
     relaunching: bool,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
+    pub custom_emoji: Vec<String>,
+    custom_emoji_loaded: Option<Instant>,
+    custom_emoji_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
     /// File cache for inline images downloaded on the personal path (no Graph SyncEngine).
@@ -417,6 +421,13 @@ impl AppState {
             relaunching: false,
             store,
             engine: None,
+            custom_emoji: if mode.demo {
+                crate::demo::CUSTOM_REACTIONS.map(str::to_owned).to_vec()
+            } else {
+                Vec::new()
+            },
+            custom_emoji_loaded: None,
+            custom_emoji_task: None,
             personal_session: None,
             personal_image_cache: None,
             personal_realtime_started: false,
@@ -984,6 +995,41 @@ impl AppState {
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
         self.request_images_by(images, data::fetch_image, cx);
+    }
+
+    pub fn custom_emoji_loading(&self) -> bool {
+        self.custom_emoji_task.is_some()
+    }
+
+    /// All composers and reaction pickers in this account share one catalog and request.
+    pub fn load_custom_emoji(&mut self, cx: &mut Context<Self>) {
+        const REFRESH: std::time::Duration = std::time::Duration::from_secs(300);
+        if self.mode.demo
+            || self.custom_emoji_task.is_some()
+            || self
+                .custom_emoji_loaded
+                .is_some_and(|time| time.elapsed() < REFRESH)
+        {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let receiver = crate::runtime::spawn(async move {
+            chatsvc::custom_emojis::reaction_keys(engine.remote().session()).await
+        });
+        self.custom_emoji_task = Some(cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |this, cx| {
+                this.custom_emoji_task = None;
+                if let Ok(Ok(keys)) = result {
+                    this.custom_emoji_loaded = Some(Instant::now());
+                    this.custom_emoji = keys;
+                }
+                cx.emit(AppEvent::CustomEmoji);
+            })
+            .ok();
+        }));
     }
 
     /// Whether public card pictures come from the engine: only with an image folder, as the view draws

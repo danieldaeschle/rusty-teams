@@ -756,7 +756,11 @@ fn push_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
 fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let value = element.value();
     let name = value.attr("alt").unwrap_or_default().to_owned();
-    match value.attr("source").filter(|source| !source.is_empty()) {
+    match value
+        .attr("source")
+        .or_else(|| value.attr("src"))
+        .filter(|source| !source.is_empty())
+    {
         Some(source) => spans.push(Span::CustomEmoji {
             name,
             url: source.to_owned(),
@@ -768,6 +772,9 @@ fn push_custom_emoji(element: ElementRef<'_>, spans: &mut Vec<Span>) {
 
 fn push_image(element: ElementRef<'_>, spans: &mut Vec<Span>) {
     let value = element.value();
+    if value.attr("itemtype") == Some(crate::emoticon_tags::CUSTOM_ITEMTYPE) {
+        return push_custom_emoji(element, spans);
+    }
     let is_emoji = value
         .attr("itemtype")
         .is_some_and(|itemtype| itemtype.contains(EMOJI_ITEMTYPE));

@@ -431,6 +431,19 @@ impl Render for Composer {
                     .unwrap_or(false)
             })
             .token(move |context, _, cx| {
+                if let Some(key) = custom_emoji::key(context.token())
+                    && let Ok(image) = tokens_composer.read_with(cx, |this, cx| {
+                        emoji_popup::custom_image(key, &this.app.read(cx).directory, 20.)
+                    })
+                {
+                    return div()
+                        .h(context.line_height())
+                        .flex()
+                        .items_center()
+                        .when(context.is_selected(), |cell| cell.bg(theme::selection()))
+                        .child(image)
+                        .into_any_element();
+                }
                 if context.is_block() && is_code_header_token(context.token()) {
                     let weak = tokens_composer.clone();
                     let (at, width) = (context.range().start, context.available_width());

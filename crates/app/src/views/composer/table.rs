@@ -185,6 +185,7 @@ impl Composer {
         }
         self.sync_rules(window, cx);
         self.sync_code_headers(window, cx);
+        self.sync_custom_emoji(window, cx);
     }
 
     fn sync_table_view(

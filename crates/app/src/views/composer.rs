@@ -16,14 +16,15 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{
-    CODE_HEADER_MARK, Draft, DraftLine, Edit, EnterKeyBehavior, MentionCandidate, MentionInput,
-    OBJECT_MARK, TABLE_MARK, TypingStyle, UpArrowBehavior, UploadedFile, changed_span, map_offset,
-    reverse_edits,
+    CODE_HEADER_MARK, CUSTOM_EMOJI_MARK, Draft, DraftLine, Edit, EnterKeyBehavior,
+    MentionCandidate, MentionInput, OBJECT_MARK, TABLE_MARK, TypingStyle, UpArrowBehavior,
+    UploadedFile, changed_span, map_offset, reverse_edits,
 };
 
 mod attach_menu;
 mod cloud_picker;
 mod code_language;
+mod custom_emoji;
 pub(crate) mod delivery;
 mod drafts;
 mod format_menus;
@@ -57,7 +58,7 @@ use super::emoji_popup::{self, EmojiPopup};
 use super::format_toolbar::FormatButton;
 use super::fun_picker::{FunPicker, FunPickerEvent};
 use super::link_preview::ComposeLink;
-use crate::app_state::AppState;
+use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::i18n::tr;
 pub use crate::outgoing::{EditPreview, Outgoing, ReplyPreview};
@@ -210,6 +211,7 @@ pub struct Composer {
     lookup: Option<Task<()>>,
     emoji_popup: Option<EmojiPopup>,
     emoji_dismissed_at: Option<usize>,
+    pending_shortcode: Option<usize>,
     slash_popup: Option<SlashPopup>,
     slash_dismissed: bool,
     recent_emoji: emoji::Recent,
@@ -270,7 +272,7 @@ pub struct Composer {
     cloud_picker: Option<(Entity<cloud_picker::CloudPicker>, Subscription)>,
     delivery_menu: bool,
     plus_menu: bool,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -329,6 +331,7 @@ impl Composer {
                 cx.notify();
             }
         });
+        let emoji_observer = cx.subscribe_in(&app, window, Self::on_emoji_event);
         let fun_picker = cx.new(|cx| FunPicker::new(app.clone(), window, cx));
         let picker_subscription = cx.subscribe_in(&fun_picker, window, Self::on_fun_pick);
         let locale_observer =
@@ -357,6 +360,7 @@ impl Composer {
             lookup: None,
             emoji_popup: None,
             emoji_dismissed_at: None,
+            pending_shortcode: None,
             slash_popup: None,
             slash_dismissed: false,
             recent_emoji,
@@ -422,6 +426,7 @@ impl Composer {
                 subscription,
                 observer,
                 image_observer,
+                emoji_observer,
                 picker_subscription,
                 locale_observer,
             ],
@@ -478,6 +483,7 @@ impl Composer {
         self.report_typing(!value.trim().is_empty(), cx);
         let previous = std::mem::replace(&mut self.previous_value, value.clone());
         if previous != value {
+            self.pending_shortcode = None;
             // The menu names its block by line, which an edit can move.
             self.code_language_menu = None;
             let (start, old_end, new_end) = changed_span(&previous, &value);
@@ -559,6 +565,12 @@ impl Composer {
     ) {
         if self.draft.in_code(cursor) {
             return;
+        }
+        if typed == Some(':') {
+            self.app.update(cx, AppState::load_custom_emoji);
+            if self.convert_custom_emoji(cursor, window, cx) {
+                return;
+            }
         }
         let value = self.draft.text();
         let found = match typed {
@@ -694,6 +706,7 @@ impl Composer {
         });
         self.previous_value = draft.text().to_owned();
         self.draft = draft;
+        self.pending_shortcode = None;
         self.code_language_menu = None;
         self.pending_style = None;
         self.conversion = None;
@@ -832,7 +845,7 @@ impl Composer {
         };
         let text = text
             .replace("\r\n", "\n")
-            .replace([OBJECT_MARK, TABLE_MARK], "");
+            .replace([OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK], "");
         if let Some(input) = self.focused_cell_input(window, cx) {
             input.update(cx, |state, cx| state.replace(text, window, cx));
             return;
@@ -862,7 +875,7 @@ impl Composer {
         } else {
             self.draft.slice(selection)
         };
-        let text = if selected.contains(TABLE_MARK) {
+        let text = if selected.contains([TABLE_MARK, CUSTOM_EMOJI_MARK]) {
             Draft::from_lines(&lines).plain_text()
         } else {
             selected.replace([OBJECT_MARK, CODE_HEADER_MARK], "")
@@ -922,8 +935,24 @@ impl Composer {
         if unchanged {
             return;
         }
-        let matches = emoji::search(&query, &self.recent_emoji.glyphs(), emoji_popup::LIMIT);
-        let skin_tone = teams_core::skin_tone(&self.app.read(cx).store);
+        let app = self.app.read(cx);
+        let custom = &app.custom_emoji;
+        let mut matches = emoji::suggestions(
+            &query,
+            &self.recent_emoji.reaction_glyphs(custom),
+            custom,
+            emoji_popup::LIMIT,
+            3,
+        );
+        matches.truncate(emoji_popup::LIMIT);
+        let skin_tone = teams_core::skin_tone(&app.store);
+        self.request_emoji_images(
+            matches.iter().filter_map(|found| match found {
+                emoji::Suggestion::Custom { key, .. } => Some(key.as_str()),
+                _ => None,
+            }),
+            cx,
+        );
         self.emoji_popup =
             (!matches.is_empty()).then(|| EmojiPopup::new(range, query, matches, skin_tone));
     }
@@ -932,12 +961,22 @@ impl Composer {
         let Some(popup) = self.emoji_popup.take() else {
             return;
         };
-        let Some(glyph) = popup.selected_glyph() else {
-            return;
-        };
-        let cursor = popup.range.end;
-        self.replace_text(popup.range, &glyph, cursor, window, cx);
-        self.remember_emoji(&crate::emoticons::without_tone(&glyph), cx);
+        match popup.selected() {
+            Some(emoji::Suggestion::Custom { key, .. }) => {
+                let cursor = self
+                    .draft
+                    .replace_with_custom_emoji(popup.range.clone(), key);
+                self.commit(Some(cursor), window, cx);
+                self.remember_emoji(key, cx);
+            }
+            Some(emoji::Suggestion::BuiltIn(found)) => {
+                let glyph = crate::emoticons::with_tone(found.glyph, popup.skin_tone);
+                let cursor = popup.range.end;
+                self.replace_text(popup.range, &glyph, cursor, window, cx);
+                self.remember_emoji(&crate::emoticons::without_tone(&glyph), cx);
+            }
+            None => return,
+        }
         cx.notify();
     }
 
@@ -1161,7 +1200,11 @@ impl Composer {
             .filter_map(|span| self.mention_inputs.get(span.token().id().as_ref()))
             .cloned()
             .collect();
-        if self.app.read(cx).markdown_mode && mentions.is_empty() && image_ids.is_empty() {
+        if self.app.read(cx).markdown_mode
+            && mentions.is_empty()
+            && image_ids.is_empty()
+            && draft.custom_emojis().next().is_none()
+        {
             draft = Draft::from_markdown(draft.text());
         }
         Outgoing {
@@ -1430,6 +1473,7 @@ impl Composer {
         let composer = cx.entity().downgrade();
         Some(emoji_popup::render(
             popup,
+            &self.app.read(cx).directory,
             anchor,
             move |index, window, cx| {
                 composer

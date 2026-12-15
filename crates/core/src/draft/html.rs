@@ -175,6 +175,15 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
             .filter(|mark| mark.range.start <= segment.start && segment.end <= mark.range.end)
             .map(|mark| &mark.kind)
             .collect();
+        // An emoji is an object, not a continuing format, even next to an identical one.
+        let mut custom = None;
+        active.retain(|kind| match kind {
+            MarkKind::CustomEmoji(key) => {
+                custom = Some(key.as_str());
+                false
+            }
+            _ => true,
+        });
         active.sort();
         active.dedup();
         let common = open
@@ -195,7 +204,11 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
             }
         }
         open.extend(active[common..].iter().copied());
-        html.push_str(&escape_html(&content[segment]));
+        if let Some(key) = custom {
+            html.push_str(&crate::emoticon_tags::custom_span(key));
+        } else {
+            html.push_str(&escape_html(&content[segment]));
+        }
     }
     for kind in open.into_iter().rev() {
         html.push_str(kind.close_tag());
@@ -689,7 +702,23 @@ impl SpanLines {
                         .get_or_insert_default()
                         .push(hosted_content_url.trim().to_owned());
                 }
-                Span::Image { .. } | Span::Quote { .. } | Span::CustomEmoji { .. } => {}
+                Span::CustomEmoji { name, url } => {
+                    let key = url
+                        .split_once("/objects/")
+                        .and_then(|(_, rest)| rest.split_once('/'))
+                        .map(|(id, _)| format!("{name};{id}"))
+                        .filter(|key| chatsvc::custom_emoji(key).is_some());
+                    if let Some(key) = key {
+                        self.append(
+                            &CUSTOM_EMOJI_MARK.to_string(),
+                            kind,
+                            &with(MarkKind::CustomEmoji(key)),
+                        );
+                    } else {
+                        self.append(&format!(":{name}:"), kind, marks);
+                    }
+                }
+                Span::Image { .. } | Span::Quote { .. } => {}
             }
         }
     }
@@ -834,7 +863,7 @@ impl Draft {
                     ));
                     let code = run
                         .iter()
-                        .map(|line| escape_html(&line.content))
+                        .map(|line| escape_html(&line.clone().visible_content()))
                         .collect::<Vec<_>>()
                         .join("<br>");
                     html.push_str(&code);
@@ -853,11 +882,29 @@ impl Draft {
             .map(|line| match &line.kind {
                 LineKind::Table(table) => table.plain_text(),
                 LineKind::Rule => String::new(),
-                _ => line.content,
+                _ => line.visible_content(),
             })
             .collect::<Vec<_>>()
             .join("\n")
             .replace(&format!(" {OBJECT_MARK} "), " ")
             .replace(OBJECT_MARK, "")
+    }
+}
+
+impl DraftLine {
+    fn visible_content(mut self) -> String {
+        if self.content.contains(CUSTOM_EMOJI_MARK) {
+            self.marks
+                .sort_by_key(|mark| std::cmp::Reverse(mark.range.start));
+            for mark in self.marks {
+                if let MarkKind::CustomEmoji(key) = mark.kind
+                    && let Some(emoji) = chatsvc::custom_emoji(&key)
+                {
+                    self.content
+                        .replace_range(mark.range, &format!(":{}:", emoji.name));
+                }
+            }
+        }
+        self.content
     }
 }

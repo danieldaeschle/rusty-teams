@@ -23,6 +23,22 @@ fn object_marks_stay_in_the_html_and_leave_the_plain_text() {
 }
 
 #[test]
+fn custom_emoji_survive_edits_and_round_trip_as_inline_objects() {
+    let mut draft = Draft::plain("Hi ");
+    let key = "team-party;demo-party";
+    let end = draft.replace_with_custom_emoji(3..3, key);
+    draft.replace_with_custom_emoji(end..end, key);
+    draft.clear_formatting(0..draft.text().len());
+    assert_eq!(draft.plain_text(), "Hi :team-party::team-party:");
+    let html = draft.to_html();
+    assert_eq!(html.matches("itemid=\"team-party;demo-party\"").count(), 2);
+    assert_eq!(Draft::from_spans(&html_to_spans(&html)).to_html(), html);
+    draft.replace(3..end, "there");
+    assert_eq!(draft.plain_text(), "Hi there:team-party:");
+    assert_eq!(draft.to_html().matches("<img ").count(), 1);
+}
+
+#[test]
 fn slices_without_objects_keep_the_formatting_of_the_rest() {
     let mut draft = Draft::plain("ab\u{FFFC}cd");
     draft.toggle(0..draft.text().len(), MarkKind::Bold);

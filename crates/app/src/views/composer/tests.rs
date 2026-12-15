@@ -584,6 +584,73 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn custom_shortcode_inserts_an_inline_emoji_and_preserves_surrounding_text(
+        cx: &mut TestAppContext,
+    ) {
+        let mut typist = typist(cx);
+        typist.type_text("hi :TEAM-party: there");
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.text(), "hi :team-party: there");
+        assert!(!outgoing.has_attachments());
+        let html = outgoing.html();
+        assert!(html.starts_with("hi <span contenteditable=\"false\"><img alt=\"team-party\""));
+        assert!(html.contains("itemid=\"team-party;demo-party\""));
+        assert!(html.contains("itemtype=\"http://schema.skype.com/CustomEmoji\""));
+        assert!(html.contains("/objects/demo-party/views/imgt2_anim"));
+        assert!(html.ends_with("width:20px;height:20px;\"></span> there"));
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+            assert_eq!(composer.read(cx).input.read(cx).tokens().len(), 1);
+        });
+        assert_eq!(typist.outgoing().html(), html);
+    }
+
+    #[gpui_kit::test]
+    fn custom_suggestion_accepts_tab_and_backspace_removes_one_emoji(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text(":team-wa");
+        typist.press("tab");
+        assert_eq!(typist.outgoing().text(), ":team-wave:");
+        let html = typist.outgoing().html();
+        assert!(html.contains("itemid=\"team-wave;demo-wave\""));
+        assert!(html.contains("width:50px;height:50px;"));
+        typist.press("backspace");
+        assert_eq!(typist.value(), "");
+    }
+
+    #[gpui_kit::test]
+    fn open_shortcode_search_picks_up_a_late_catalog(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let app = typist.cx.update(|cx| typist.composer.read(cx).app.clone());
+        typist.type_text(":delayed-gif");
+        typist.act(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.custom_emoji = vec!["delayed-gif;demo-late".into()];
+                cx.emit(crate::app_state::AppEvent::CustomEmoji);
+            });
+        });
+        typist.press("enter");
+        assert!(
+            typist
+                .outgoing()
+                .html()
+                .contains("itemid=\"delayed-gif;demo-late\"")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn closing_custom_code_can_be_undone_and_unknown_codes_stay_literal(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text(":team-coffee:");
+        assert!(typist.outgoing().html().contains("team-coffee;demo-coffee"));
+        typist.press("backspace");
+        assert_eq!(typist.outgoing().html(), ":team-coffee:");
+        typist.type_text(" :unknown-emoji: :thumbsup:");
+        assert_eq!(typist.outgoing().text(), ":team-coffee: :unknown-emoji: 👍");
+    }
+
+    #[gpui_kit::test]
     fn emoji_suggestions_follow_a_language_change_without_retyping(cx: &mut TestAppContext) {
         use app_base::ui_locale::LocalePreference;
 
@@ -1483,14 +1550,14 @@ two https://c.d"
     fn code_blocks_take_markdown_and_smileys_literally(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("```");
-        typist.type_text(":) ");
+        typist.type_text(":) :team-wave: ");
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("**x**".to_owned()));
         typist.press("ctrl-v");
         assert_eq!(
             typist.value(),
-            format!("{}:) **x**", teams_core::CODE_HEADER_MARK)
+            format!("{}:) :team-wave: **x**", teams_core::CODE_HEADER_MARK)
         );
         let composer = typist.composer.clone();
         assert!(
@@ -1501,7 +1568,7 @@ two https://c.d"
         let outgoing = typist.outgoing();
         assert_eq!(
             outgoing.draft.to_html(),
-            "<pre class=\"language-plaintext skipProofing\" spellcheck=\"false\"><code>:) **x**</code></pre>"
+            "<pre class=\"language-plaintext skipProofing\" spellcheck=\"false\"><code>:) :team-wave: **x**</code></pre>"
         );
     }
 

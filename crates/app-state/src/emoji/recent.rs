@@ -75,8 +75,7 @@ impl Recent {
         self.reaction_glyphs(&[])
     }
 
-    /// Only the reaction picker can render org emoji. Drop keys removed from
-    /// the current (sorted) catalog, including ones from an earlier sync.
+    /// Drop keys removed from the current (sorted) catalog, including ones from an earlier sync.
     pub fn reaction_glyphs(&self, custom: &[String]) -> Vec<String> {
         self.0
             .iter()
