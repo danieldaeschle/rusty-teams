@@ -165,7 +165,13 @@ pub fn one_per_replace_key(toasts: &[ToastModel]) -> Vec<&ToastModel> {
             None => chosen.push((key, toast)),
         }
     }
-    chosen.into_iter().map(|(_, toast)| toast).collect()
+    // A dismissed toast stays in the stack for its fade-out. Publishing it
+    // alongside its desktop close request would immediately reopen it.
+    chosen
+        .into_iter()
+        .map(|(_, toast)| toast)
+        .filter(|toast| !toast.dismissed)
+        .collect()
 }
 
 pub fn ring_payload(
@@ -295,6 +301,18 @@ mod tests {
             .iter()
             .map(|toast| toast.id)
             .collect()
+    }
+
+    #[test]
+    fn dismissing_a_banner_does_not_republish_it_during_fade_out() {
+        let mut first = toast(false, false, Preview::Text("A1".into()));
+        assert_eq!(published_ids(std::slice::from_ref(&first)), [7]);
+        first.dismissed = true;
+        assert!(published_ids(std::slice::from_ref(&first)).is_empty());
+
+        let mut next = toast(false, false, Preview::Text("A2".into()));
+        next.id = 8;
+        assert_eq!(published_ids(&[first, next]), [8]);
     }
 
     #[test]

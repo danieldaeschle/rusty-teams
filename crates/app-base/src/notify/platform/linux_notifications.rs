@@ -266,10 +266,14 @@ fn fingerprint(note: &BusNotification) -> u64 {
     note.timeout_ms.hash(&mut hasher);
     note.urgency.hash(&mut hasher);
     note.category.hash(&mut hasher);
-    note.image
-        .as_ref()
-        .map(|image| (image.width, image.height, image.rgba.len()))
-        .hash(&mut hasher);
+    // Some desktops show a replacement as a fresh banner. Include a cached
+    // avatar on delivery, but don't resend a message just because it loaded.
+    if note.category != "im.received" {
+        note.image
+            .as_ref()
+            .map(|image| (image.width, image.height, image.rgba.len()))
+            .hash(&mut hasher);
+    }
     hasher.finish()
 }
 
@@ -670,7 +674,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fingerprint_changes_with_body() {
+    fn a_late_avatar_does_not_reannounce_a_message_but_new_content_does() {
         let mut note = BusNotification {
             logical_key: "message:1".into(),
             replace_key: "conversation:a".into(),
@@ -683,7 +687,16 @@ mod tests {
             image: None,
         };
         let first = fingerprint(&note);
+        note.image = Some(NotificationImage {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        });
+        assert_eq!(first, fingerprint(&note));
         note.body = "two".into();
+        assert_ne!(first, fingerprint(&note));
+        note.body = "one".into();
+        note.logical_key = "message:2".into();
         assert_ne!(first, fingerprint(&note));
     }
 
