@@ -12,6 +12,8 @@ use super::google_client_form::GoogleClientForm;
 use super::help::HelpView;
 use super::mcp::McpView;
 use super::nav::{NavLayout, NavSearch, first_match, label, matches, render_nav};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::sign_in_browser_form::SignInBrowserForm;
 use super::{about, appearance, calendar, calls, chats, general, notifications};
 use crate::agents::AgentsSettings;
 use crate::app_state::AppState;
@@ -76,6 +78,8 @@ pub struct SettingsDialog {
     google_client: Option<Entity<GoogleClientForm>>,
     caldav: Option<Entity<CalDavForm>>,
     ics: Option<Entity<IcsForm>>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    sign_in_browser: Option<Entity<SignInBrowserForm>>,
     body_scroll: ScrollHandle,
     focus_handle: FocusHandle,
     search: Entity<InputState>,
@@ -123,6 +127,8 @@ impl SettingsDialog {
             google_client: None,
             caldav: None,
             ics: None,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            sign_in_browser: None,
             body_scroll: ScrollHandle::new(),
             focus_handle,
             search,
@@ -166,6 +172,10 @@ impl SettingsDialog {
         if section == SettingsSection::Agents && self.agents.is_none() {
             self.agents = crate::agents::runs_handle(cx)
                 .map(|runs| cx.new(|cx| AgentsSettings::new(runs, cx)));
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if section == SettingsSection::General && self.sign_in_browser.is_none() {
+            self.sign_in_browser = Some(cx.new(|cx| SignInBrowserForm::new(window, cx)));
         }
         if section == SettingsSection::CalendarAccounts {
             if self.google_client.is_none() {
@@ -224,7 +234,14 @@ impl SettingsDialog {
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         match self.section {
             SettingsSection::General => {
-                general::render(&self.center, &self.app, cx).into_any_element()
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                let sign_in_browser = self
+                    .sign_in_browser
+                    .as_ref()
+                    .map(|form| form.clone().into_any_element());
+                #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                let sign_in_browser = None;
+                general::render(&self.center, &self.app, sign_in_browser, cx).into_any_element()
             }
             SettingsSection::Notifications => {
                 notifications::render(&self.center, &self.app, &self.calendar, cx)

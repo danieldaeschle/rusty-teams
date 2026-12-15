@@ -60,7 +60,12 @@ fn startup_rows(center: &Entity<NotificationCenter>, cx: &App) -> [Stateful<Div>
     ]
 }
 
-pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &App) -> Div {
+pub fn render(
+    center: &Entity<NotificationCenter>,
+    app: &Entity<AppState>,
+    sign_in_browser: Option<AnyElement>,
+    cx: &App,
+) -> Div {
     let settings = center.read(cx).settings();
     v_flex()
         .w_full()
@@ -94,7 +99,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         .when(app.read(cx).mode.capabilities().work_presence, |rows| {
             rows.child(away_after_row(app, cx))
         })
-        .children(external_browser_rows(app, cx))
+        .children(external_browser_rows(app, sign_in_browser, cx))
         .children(install_rows(cx))
         .children(update_rows(cx))
         .child(caption(tr("settings.caption.compose_box")))
@@ -463,10 +468,14 @@ fn update_rows(cx: &App) -> Vec<AnyElement> {
     ]
 }
 
-fn external_browser_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
+fn external_browser_rows(
+    app: &Entity<AppState>,
+    sign_in_browser: Option<AnyElement>,
+    cx: &App,
+) -> Vec<AnyElement> {
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = (app, cx);
+        let _ = (app, sign_in_browser, cx);
         return Vec::new();
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -508,109 +517,20 @@ fn external_browser_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
                 })
             })
             .collect();
-        vec![
-            caption(tr("settings.caption.browser")).into_any_element(),
-            sign_in_browser_row(),
+        let mut rows: Vec<AnyElement> =
+            vec![caption(tr("settings.caption.browser")).into_any_element()];
+        if let Some(form) = sign_in_browser {
+            rows.push(form);
+        }
+        rows.push(
             control_row(
                 tr("settings.general.external_browser"),
                 tr("settings.general.external_browser_detail"),
                 select("settings-external-browser", current_label, false, choices),
             )
             .into_any_element(),
-        ]
-    }
-}
-
-/// The browser the Teams session runs in. Changing it restarts the app, which stops the old
-/// browser on the way out and starts the new one.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn sign_in_browser_row() -> AnyElement {
-    use std::sync::LazyLock;
-
-    use browser::{InstalledBrowser, SignInBrowser};
-
-    static INSTALLED: LazyLock<Vec<InstalledBrowser>> = LazyLock::new(browser::installed_browsers);
-    static AUTOMATIC: LazyLock<Option<String>> = LazyLock::new(|| {
-        browser::automatic_browser(&INSTALLED).map(|browser| browser.name.clone())
-    });
-    // Read once: choosing another browser restarts the app.
-    static LISTENS_ON_PORT: LazyLock<bool> =
-        LazyLock::new(|| browser::Config::detect().is_ok_and(|config| config.listens_on_port()));
-
-    let saved = SignInBrowser::load();
-    let automatic_label = match AUTOMATIC.as_deref() {
-        Some(name) => format!(
-            "{} ({name})",
-            tr("settings.general.sign_in_browser_automatic")
-        ),
-        None => tr("settings.general.sign_in_browser_automatic"),
-    };
-    let options = std::iter::once((SignInBrowser::Automatic, automatic_label)).chain(
-        INSTALLED.iter().map(|browser| {
-            (
-                SignInBrowser::Program(browser.path.clone()),
-                browser.name.clone(),
-            )
-        }),
-    );
-    let mut current_label = None;
-    let choices: Vec<Choice> = options
-        .map(|(option, label)| {
-            let is_selected = option == saved;
-            if is_selected {
-                current_label = Some(label.clone());
-            }
-            Choice::new(label, is_selected, move |cx| {
-                if is_selected {
-                    return;
-                }
-                match option.save() {
-                    Ok(()) => restart_app(cx),
-                    Err(error) => {
-                        app_base::diagnostics::record(format!("sign-in browser not saved: {error}"))
-                    }
-                }
-            })
-        })
-        .collect();
-    let current_label =
-        current_label.unwrap_or_else(|| tr("settings.general.sign_in_browser_automatic"));
-    let mut detail = tr("settings.general.sign_in_browser_detail");
-    if *LISTENS_ON_PORT {
-        detail = format!(
-            "{detail} {}",
-            tr("settings.general.sign_in_browser_port_note")
         );
-    }
-    control_row(
-        tr("settings.general.sign_in_browser"),
-        detail,
-        select("settings-sign-in-browser", current_label, false, choices),
-    )
-    .into_any_element()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn restart_app(cx: &mut App) {
-    let open_link = cx
-        .try_global::<crate::app_state::AppHandle>()
-        .and_then(|handle| handle.0.read(cx).pending_link_to_keep().map(str::to_owned));
-    let spawned = std::env::current_exe().and_then(|exe| {
-        std::process::Command::new(exe)
-            .args(app_base::start_flags::restart_arguments_with_link(
-                open_link.as_deref(),
-            ))
-            .env(
-                app_base::updater::RELAUNCH_ENV,
-                std::process::id().to_string(),
-            )
-            .spawn()
-    });
-    match spawned {
-        Ok(_) => cx.quit(),
-        Err(error) => app_base::diagnostics::record(format!(
-            "restart for the sign-in browser failed: {error}"
-        )),
+        rows
     }
 }
 

@@ -47,8 +47,10 @@ pub(crate) const MACOS_CHROME_APP_PATHS: [&str; 6] = [
     "Vivaldi.app/Contents/MacOS/Vivaldi",
 ];
 /// Firefox-based browsers, tried only when no Chromium browser is installed.
-pub(crate) const MACOS_FIREFOX_APP_PATHS: [&str; 4] = [
+pub(crate) const MACOS_FIREFOX_APP_PATHS: [&str; 5] = [
     "Firefox.app/Contents/MacOS/firefox",
+    // Zen ships as "Zen Browser.app" on macOS; older builds used "Zen.app".
+    "Zen Browser.app/Contents/MacOS/zen",
     "Zen.app/Contents/MacOS/zen",
     "LibreWolf.app/Contents/MacOS/librewolf",
     "Floorp.app/Contents/MacOS/floorp",
@@ -306,10 +308,16 @@ impl Engine {
     pub fn of_executable(path: &Path) -> Engine {
         if let Some((_, engine)) = flatpak_browser(path) {
             engine
-        } else if crate::process::is_firefox_image(&path.to_string_lossy()) {
-            Engine::Firefox
         } else {
-            Engine::Chromium
+            let image = path.to_string_lossy();
+            let firefox = crate::process::is_firefox_image(&image)
+                || (!crate::process::is_chrome_image(&image)
+                    && crate::sign_in_choice::is_firefox_bundle(path));
+            if firefox {
+                Engine::Firefox
+            } else {
+                Engine::Chromium
+            }
         }
     }
 }
@@ -1088,6 +1096,17 @@ mod tests {
             config.profile,
             "/Users/joe/Library/Application Support/rusty-teams-firefox"
         );
+        let found = find_browser(&config.search, &OsString::new(), &|path| {
+            path == Path::new(zen)
+        });
+        assert_eq!(found.unwrap(), PathBuf::from(zen));
+    }
+
+    #[test]
+    fn zen_browser_app_is_found_as_the_firefox_fallback() {
+        let zen = "/Applications/Zen Browser.app/Contents/MacOS/zen";
+        let config = select(&[zen], None);
+        assert_eq!(config.engine, Engine::Firefox);
         let found = find_browser(&config.search, &OsString::new(), &|path| {
             path == Path::new(zen)
         });
