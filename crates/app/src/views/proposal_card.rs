@@ -160,7 +160,7 @@ pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> 
 }
 
 fn open_session_available(session_id: &str, cx: &App) -> bool {
-    crate::agents::has_session(session_id, cx)
+    crate::agents::can_open_session(session_id, cx)
 }
 
 fn open_session(session_id: &str, _window: &mut Window, cx: &mut App) {

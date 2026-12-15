@@ -13,6 +13,7 @@ use ksni::{Category, Icon, MenuItem, ToolTip};
 use super::{TrayCommand, TrayPresence};
 use crate::linux_desktop::{DESKTOP_ID, Layout, TRAY_GLYPH_NAMES, refresh_desktop_caches};
 use crate::notify::tray_status;
+use crate::notify::wake::Waker;
 
 const TRAY_ICON_SIZES: [u32; 3] = [22, 32, 64];
 const DOT_COLOR: [u8; 4] = [0xef, 0x44, 0x44, 0xff];
@@ -49,6 +50,8 @@ impl Labels {
 
 struct Item {
     commands: Sender<TrayCommand>,
+    /// Wakes the loop that polls `commands`.
+    waker: Waker,
     labels: Labels,
     title: String,
     forced: Option<ForcedKind>,
@@ -63,6 +66,7 @@ struct Item {
 impl Item {
     fn send(&self, command: TrayCommand) {
         let _ = self.commands.send(command);
+        self.waker.wake();
     }
 }
 
@@ -201,11 +205,13 @@ pub struct Tray {
 
 impl Tray {
     /// `None` when there is no session bus or no tray host (no StatusNotifierWatcher).
-    pub fn new(presence: TrayPresence, icon_png: &[u8]) -> Option<Self> {
+    /// Menu clicks wake `waker`'s loop, which then polls them.
+    pub fn new(presence: TrayPresence, icon_png: &[u8], waker: Waker) -> Option<Self> {
         let (plain, dotted) = tray_icons(icon_png)?;
         let (sender, receiver) = channel();
         let item = Item {
             commands: sender,
+            waker,
             labels: Labels::current(),
             title: presence.title,
             forced: presence.forced,
@@ -386,6 +392,7 @@ mod tests {
     fn item(symbolic: bool, mention: bool) -> Item {
         Item {
             commands: channel().0,
+            waker: crate::notify::wake::channel().0,
             labels: Labels::current(),
             title: String::new(),
             forced: None,
@@ -446,6 +453,7 @@ mod tests {
         let (sender, _receiver) = channel();
         let item = Item {
             commands: sender,
+            waker: crate::notify::wake::channel().0,
             labels: Labels::current(),
             title: "Available".into(),
             forced: Some(ForcedKind::Busy),

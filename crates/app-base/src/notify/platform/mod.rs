@@ -4,6 +4,8 @@ mod windows_impl;
 pub use windows_impl::*;
 
 #[cfg(target_os = "linux")]
+mod linux_badge;
+#[cfg(target_os = "linux")]
 mod linux_notifications;
 #[cfg(any(windows, target_os = "macos"))]
 mod tray_icon_impl;
@@ -20,6 +22,8 @@ mod macos_audio_device;
 mod stub;
 #[cfg(target_os = "linux")]
 mod x11_input;
+#[cfg(target_os = "linux")]
+pub use linux_badge::LauncherBadge;
 #[cfg(target_os = "linux")]
 pub use linux_notifications::{
     BusNotification, DesktopNotifications, NotificationEvent, NotificationImage,

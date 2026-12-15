@@ -236,6 +236,100 @@ async fn channel_delta_picks_up_new_and_edited_posts_and_stores_the_link() {
         Some("delta:2")
     );
 }
+/// Post `id` is created and last changed `id` minutes after this time yesterday.
+fn dated_post(id: u32) -> Message {
+    let time = chrono::Utc::now() - Duration::days(1) + Duration::minutes(i64::from(id));
+    let mut post = thread(id, 0, 0);
+    post.created_date_time = Some(time);
+    post.last_modified_date_time = Some(time);
+    post
+}
+/// A channel with only post 1 cached, then `backlog` more posts on the server while the delta fails.
+async fn channel_behind_a_failed_delta(fake: &Arc<Fake>, backlog: u32) -> SyncEngine<Handle> {
+    let engine = channel_engine(fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![dated_post(1)]];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    let posts: Vec<_> = (1..=backlog + 1).rev().map(dated_post).collect();
+    *fake.delta_items.lock().unwrap() = posts.clone();
+    *fake.channel_pages.lock().unwrap() = posts
+        .chunks(small_pages().page_size)
+        .map(<[Message]>::to_vec)
+        .collect();
+    *fake.delta_fails.lock().unwrap() = true;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    engine
+}
+#[tokio::test]
+async fn posts_beyond_the_first_page_arrive_once_a_failed_delta_works_again() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_behind_a_failed_delta(&fake, 25).await;
+    // The first page shows at once, also while the delta keeps failing.
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 11);
+
+    *fake.delta_fails.lock().unwrap() = false;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 26);
+}
+#[tokio::test]
+async fn an_own_post_after_a_failed_delta_does_not_hide_the_missing_posts() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_behind_a_failed_delta(&fake, 25).await;
+    *fake.sent_at.lock().unwrap() = Some(chrono::Utc::now());
+    engine
+        .post_to_channel(CHANNEL, "hello", None)
+        .await
+        .unwrap();
+
+    *fake.delta_fails.lock().unwrap() = false;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 27);
+}
+#[tokio::test]
+async fn a_thread_whose_replies_are_refused_does_not_stop_the_channel() {
+    // A refusal is skipped; a passing failure keeps the gap open for the next refresh.
+    for (status, expected) in [(403, 26), (404, 26), (429, 11), (503, 11)] {
+        let fake = Arc::new(Fake::default());
+        let engine = channel_behind_a_failed_delta(&fake, 25).await;
+        *fake.delta_fails.lock().unwrap() = false;
+        *fake.failing_replies.lock().unwrap() = Some((dated_post(2).id, status));
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        let count = engine.store().message_count(CHANNEL).unwrap();
+        assert_eq!(count, expected, "status {status}");
+
+        *fake.failing_replies.lock().unwrap() = None;
+        engine.fetch_newer(CHANNEL).await.unwrap();
+        assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 26);
+    }
+}
+#[tokio::test]
+async fn a_delta_cut_off_by_the_page_limit_resumes_before_its_unread_pages() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![dated_post(1)]];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let known = engine
+        .store()
+        .sync_state(CHANNEL)
+        .unwrap()
+        .unwrap()
+        .newest_seen;
+
+    *fake.delta_items.lock().unwrap() = vec![dated_post(30)];
+    *fake.delta_next.lock().unwrap() = Some("delta:more".to_owned());
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert_eq!(state.delta_link.as_deref(), Some("delta:more"));
+    assert_eq!(state.newest_seen, known);
+
+    *fake.delta_next.lock().unwrap() = None;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.delta_items.lock().unwrap() = vec![dated_post(31)];
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    let state = engine.store().sync_state(CHANNEL).unwrap().unwrap();
+    assert!(state.newest_seen > known);
+}
 #[tokio::test]
 async fn channel_delta_failure_falls_back_to_the_first_page() {
     let fake = Arc::new(Fake::default());

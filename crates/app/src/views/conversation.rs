@@ -1483,8 +1483,14 @@ impl ConversationView {
             return (false, HashSet::new());
         };
         let mut snapshot: HashMap<String, AgentRun> = HashMap::new();
-        for run in runs.read(cx).for_conversation(&conversation_id) {
-            snapshot.insert(run.message_id.clone(), run.clone());
+        let runs = runs.read(cx);
+        for run in runs.for_conversation(&conversation_id) {
+            let mut run = run.clone();
+            // The chip shows "Open session" only for a session id; hide it when the agent cannot open one.
+            if !runs.settings().can_open_session(&run.agent_id) {
+                run.session_id.clear();
+            }
+            snapshot.insert(run.message_id.clone(), run);
         }
         let layouts: HashMap<String, (usize, bool)> = snapshot
             .iter()

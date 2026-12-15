@@ -32,9 +32,31 @@ pub(crate) fn call_label(method: &str, params: &serde_json::Value) -> String {
         return rest[..end].split('/').take(3).collect::<Vec<_>>().join("/");
     }
     if expression.contains("return token;") {
-        return "token lookup".to_owned();
+        return token_lookup_label(expression);
     }
     "script".to_owned()
+}
+
+/// "token lookup" with the resource host and scope name the lookup asks for, and "forced" for a
+/// refresh-token grant. The arguments are the last object in the expression.
+fn token_lookup_label(expression: &str) -> String {
+    let field = |name: &str| {
+        let key = format!("\"{name}\":\"");
+        let start = expression.rfind(&key)? + key.len();
+        let rest = &expression[start..];
+        Some(&rest[..rest.find('"')?])
+    };
+    let mut label = "token lookup".to_owned();
+    if let (Some(resource), Some(scope)) = (field("resource"), field("scope")) {
+        let host = resource
+            .trim_start_matches("https://")
+            .trim_end_matches('/');
+        label.push_str(&format!(" {host}/{scope}"));
+    }
+    if expression.contains("\"forceRefresh\":true") {
+        label.push_str(" forced");
+    }
+    label
 }
 
 #[derive(Debug, Default)]
@@ -52,7 +74,7 @@ impl CallTally {
         counts.sort_by(|first, second| second.1.cmp(&first.1).then_with(|| first.0.cmp(&second.0)));
         counts
             .iter()
-            .take(6)
+            .take(8)
             .map(|(label, count)| format!("{label} x{count}"))
             .collect::<Vec<_>>()
             .join(", ")
@@ -219,6 +241,16 @@ mod tests {
         );
         let token = serde_json::json!({"expression": "x; return token;"});
         assert_eq!(call_label("Runtime.evaluate", &token), "token lookup");
+        let scoped = serde_json::json!({"expression": "(async ({resource, scope}) => { return token; })({\"forceRefresh\":false,\"resource\":\"https://ic3.teams.office.com\",\"scope\":\"Teams.AccessAsUser.All\"})"});
+        assert_eq!(
+            call_label("Runtime.evaluate", &scoped),
+            "token lookup ic3.teams.office.com/Teams.AccessAsUser.All"
+        );
+        let forced = serde_json::json!({"expression": "return token;})({\"forceRefresh\":true,\"resource\":\"https://graph.microsoft.com\",\"scope\":\"User.Read\"})"});
+        assert_eq!(
+            call_label("Runtime.evaluate", &forced),
+            "token lookup graph.microsoft.com/User.Read forced"
+        );
         assert_eq!(
             call_label("Page.reload", &serde_json::Value::Null),
             "Page.reload"

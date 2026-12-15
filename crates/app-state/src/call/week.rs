@@ -182,6 +182,7 @@ impl AppState {
     /// The calendar view only redraws on events. A local change still has to emit one,
     /// or the grid, the mini month and the group list stay on the previous frame.
     fn calendar_changed(&mut self, cx: &mut Context<Self>) {
+        self.meeting_toasts.recheck();
         cx.emit(crate::app_state::AppEvent::CallHistory);
         cx.notify();
     }
