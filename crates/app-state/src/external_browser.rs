@@ -88,7 +88,11 @@ fn launch_program(program: &str, url: &str) -> std::io::Result<()> {
             return Ok(());
         }
     }
-    Command::new(program).arg(url).spawn()?;
+    let mut command = Command::new(program);
+    command.arg(url);
+    #[cfg(target_os = "linux")]
+    app_base::linux_gpu::keep_from(&mut command);
+    command.spawn()?;
     Ok(())
 }
 
