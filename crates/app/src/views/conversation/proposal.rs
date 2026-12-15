@@ -72,8 +72,13 @@ impl ConversationView {
                 submit: action(Self::submit_feedback),
                 cancel: action(Self::close_feedback),
             });
+        let card = proposal_card::render(&entry, quote, actions, field.as_ref(), Utc::now(), cx);
+        let stop_bar = self.render_free_writing_bar(&conversation_id, cx);
         Some(
-            proposal_card::render(&entry, quote, actions, field.as_ref(), Utc::now(), cx)
+            div()
+                .flex_none()
+                .child(card)
+                .children(stop_bar)
                 .into_any_element(),
         )
     }
@@ -88,7 +93,15 @@ impl ConversationView {
         let conversation_id = conversation_id.to_owned();
         let dismiss: CardAction =
             Rc::new(move |_, cx| agent_api::dismiss_revision(&conversation_id, cx));
-        Some(proposal_card::revision_bar(agent, &revision.feedback, dismiss).into_any_element())
+        Some(
+            proposal_card::revision_bar(
+                agent,
+                &revision.original_text,
+                &revision.feedback,
+                dismiss,
+            )
+            .into_any_element(),
+        )
     }
 
     fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -131,7 +144,7 @@ impl ConversationView {
         if text.is_empty() {
             return;
         }
-        agent_api::request_revision(&conversation_id, &text, cx);
+        agent_api::request_revision(&conversation_id, &feedback.proposal_id, &text, cx);
         self.close_feedback(window, cx);
     }
 

@@ -176,28 +176,60 @@ pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> 
     ))
 }
 
-pub fn revision_bar(agent: &str, feedback: &str, dismiss: CardAction) -> Div {
-    slim_bar(
-        REVISION_BAR,
-        tr_with(
-            "proposal.revision_waiting",
-            &[("agent", agent), ("feedback", feedback)],
-        ),
-    )
-    .child(
-        div()
-            .id("revision-dismiss")
-            .size(px(BUTTON_HEIGHT))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(BUTTON_RADIUS))
-            .cursor_pointer()
-            .hover(|button| button.bg(theme::surface_raised()))
-            .child(icon(IconName::Close, 14., theme::text_muted()))
-            .on_click(move |_, window, cx| dismiss(window, cx)),
-    )
+pub fn revision_bar(agent: &str, original: &str, feedback: &str, dismiss: CardAction) -> Div {
+    let original: String = original.lines().next().unwrap_or_default().to_owned();
+    v_flex()
+        .flex_none()
+        .mx(px(CARD_MARGIN_X))
+        .mb(px(CARD_MARGIN_BOTTOM))
+        .p(px(CARD_PADDING))
+        .gap(px(4.))
+        .rounded(px(CARD_RADIUS))
+        .bg(theme::row_hover())
+        .debug_selector(|| REVISION_BAR.into())
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(CARD_GAP))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(theme::text_muted())
+                        .child(tr_with(
+                            "proposal.revision_waiting",
+                            &[("agent", agent), ("feedback", feedback)],
+                        )),
+                )
+                .child(dismiss_button(dismiss)),
+        )
+        .child(
+            div()
+                .w_full()
+                .truncate()
+                .text_size(px(14.))
+                .text_color(theme::text())
+                .opacity(0.6)
+                .child(original),
+        )
+}
+
+fn dismiss_button(dismiss: CardAction) -> Stateful<Div> {
+    div()
+        .id("revision-dismiss")
+        .size(px(BUTTON_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(BUTTON_RADIUS))
+        .cursor_pointer()
+        .hover(|button| button.bg(theme::surface_raised()))
+        .child(icon(IconName::Close, 14., theme::text_muted()))
+        .on_click(move |_, window, cx| dismiss(window, cx))
 }
 
 fn feedback_row(field: &FeedbackField, agent: &str) -> Div {

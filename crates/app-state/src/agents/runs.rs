@@ -24,7 +24,7 @@ use crate::runtime;
 
 mod wakeups;
 
-pub use wakeups::PendingWakeup;
+pub use wakeups::{HeldRevision, PendingWakeup};
 
 const STEP_LIMIT: usize = 50;
 const VISIBLE_STEPS: usize = 6;
@@ -314,7 +314,7 @@ pub struct AgentRuns {
     progress_saved_at: Option<Instant>,
     progress_unsaved: bool,
     wakeups: Vec<PendingWakeup>,
-    held_revisions: HashMap<String, (String, String)>,
+    held_revisions: HashMap<String, Vec<HeldRevision>>,
 }
 
 impl EventEmitter<AgentRunsEvent> for AgentRuns {}
@@ -1156,10 +1156,10 @@ impl AgentRuns {
         if was_active {
             self.release(&session_id, cx);
         }
-        if let Some((prompt, step)) = self.held_revisions.remove(&session_id)
+        if let Some(held) = self.held_revisions.remove(&session_id)
             && !stopped
         {
-            self.resume_session(&session_id, prompt, step, cx);
+            self.resume_with_revisions(&session_id, held, cx);
         }
         cx.notify();
     }
@@ -2154,25 +2154,33 @@ pub(super) mod tests {
                 })
                 .unwrap()
             });
+            let held = |conversation_id: &str, proposal_id: &str| crate::agents::HeldRevision {
+                conversation_id: conversation_id.to_owned(),
+                proposal_id: proposal_id.to_owned(),
+                prompt: format!("change {proposal_id}"),
+                step: "Changes requested".to_owned(),
+            };
+            let session_id = cx.update(|cx| runs.read(cx).get(first).unwrap().session_id.clone());
             cx.update(|cx| {
                 runs.update(cx, |runs, cx| {
-                    let session_id = runs.get(first).unwrap().session_id.clone();
-                    runs.resume_when_idle(
-                        &session_id,
-                        "shorter".to_owned(),
-                        "Changes requested - shorter".to_owned(),
-                        cx,
-                    );
-                    assert!(runs.get(first + 1).is_none());
+                    runs.run_mut(first).unwrap().launched = true;
+                    runs.resume_when_idle(&session_id, held("c1", "p1"), cx);
+                    runs.resume_when_idle(&session_id, held("c2", "p2"), cx);
+                    runs.resume_when_idle(&session_id, held("c1", "p3"), cx);
+                    runs.resume_when_idle("not-an-app-session", held("c3", "p4"), cx);
+                    let queued: Vec<&str> = runs.held_revisions[&session_id]
+                        .iter()
+                        .map(|revision| revision.proposal_id.as_str())
+                        .collect();
+                    assert_eq!(queued, ["p2", "p3"]);
+                    assert!(!runs.held_revisions.contains_key("not-an-app-session"));
                 })
             });
             wait_until_finished(cx, &runs, first);
-            wait_until_finished(cx, &runs, first + 1);
             cx.update(|cx| {
-                let first_run = runs.read(cx).get(first).unwrap().clone();
-                let resumed = runs.read(cx).get(first + 1).unwrap().clone();
-                assert_eq!(resumed.session_id, first_run.session_id);
-                assert_eq!(resumed.steps[0].1, "Changes requested - shorter");
+                let runs = runs.read(cx);
+                assert!(runs.held_revisions.is_empty());
+                assert!(runs.get(first + 1).is_none());
             });
         }
 

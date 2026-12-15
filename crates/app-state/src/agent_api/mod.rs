@@ -320,9 +320,6 @@ pub fn allow_free_writing(
 
 /// A write window the user opens from the chat menu: any agent, also in a chat not allowed in Settings > MCP.
 pub fn let_agents_write(conversation_id: &str, until: DateTime<chrono::Utc>, cx: &mut App) {
-    if !policy(cx).enabled {
-        update_policy(cx, |policy| policy.enabled = true);
-    }
     grant_free_writing_until(conversation_id, until, None, true, cx);
 }
 
@@ -340,6 +337,7 @@ fn grant_free_writing_until(
         api.hub
             .grant_free_writing(conversation_id, until, agent, from_user);
         api.end_free_writing_at(conversation_id.to_owned(), until, cx);
+        api.reconcile(cx);
         cx.notify();
     });
 }
@@ -348,6 +346,7 @@ pub fn stop_free_writing(conversation_id: &str, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
             api.hub.stop_free_writing(conversation_id);
+            api.reconcile(cx);
             cx.notify();
         });
     }
@@ -491,7 +490,7 @@ pub fn resolve_proposal(conversation_id: &str, outcome: Outcome, cx: &mut App) {
     }
 }
 
-pub fn request_revision(conversation_id: &str, feedback: &str, cx: &mut App) {
+pub fn request_revision(conversation_id: &str, proposal_id: &str, feedback: &str, cx: &mut App) {
     let Some(api) = handle(cx) else {
         return;
     };
@@ -499,7 +498,8 @@ pub fn request_revision(conversation_id: &str, feedback: &str, cx: &mut App) {
         let Some(entry) = api.proposals.get(conversation_id) else {
             return;
         };
-        if matches!(entry.status, ProposalStatus::Stale { .. }) {
+        if entry.proposal.id != proposal_id || matches!(entry.status, ProposalStatus::Stale { .. })
+        {
             return;
         }
         if api
@@ -580,11 +580,13 @@ fn forward_revision(revision: &mcp::Revision, cx: &mut Context<AgentApi>) {
         "agent_run.revision_requested",
         &[("feedback", revision.feedback.as_str())],
     );
-    cx.defer(move |cx| {
-        runs.update(cx, |runs, cx| {
-            runs.resume_when_idle(&session_id, prompt, step, cx);
-        })
-    });
+    let held = crate::agents::HeldRevision {
+        conversation_id: revision.conversation_id.clone(),
+        proposal_id: revision.proposal_id.clone(),
+        prompt,
+        step,
+    };
+    cx.defer(move |cx| runs.update(cx, |runs, cx| runs.resume_when_idle(&session_id, held, cx)));
 }
 
 impl AgentApi {
@@ -600,6 +602,7 @@ impl AgentApi {
             this.update(cx, |api, cx| {
                 if api.hub.free_writing(&conversation_id).is_none() {
                     api.hub.stop_free_writing(&conversation_id);
+                    api.reconcile(cx);
                 }
                 cx.notify();
             })

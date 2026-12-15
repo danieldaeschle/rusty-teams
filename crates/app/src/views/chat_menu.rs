@@ -264,7 +264,11 @@ const DESKTOP_NOTIFICATIONS: [(&str, DesktopNotifications); 2] = [
     ("chat_menu.desktop_off", DesktopNotifications::Off),
 ];
 
-const AGENT_WRITING_MINUTES: [i64; 3] = [15, 60, 240];
+const AGENT_WRITING_CHOICES: [(u32, fn() -> chrono::DateTime<chrono::Utc>); 3] = [
+    (15, || chrono::Utc::now() + chrono::Duration::minutes(15)),
+    (60, || chrono::Utc::now() + chrono::Duration::minutes(60)),
+    (240, || chrono::Utc::now() + chrono::Duration::minutes(240)),
+];
 
 fn end_of_today() -> chrono::DateTime<chrono::Utc> {
     let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
@@ -289,27 +293,25 @@ fn agent_writing_submenu(
         window,
         cx,
         move |submenu, _, _| {
-            let grant = |until: chrono::DateTime<chrono::Utc>| {
+            let grant = |until: fn() -> chrono::DateTime<chrono::Utc>| {
                 let chat_id = chat_id.clone();
                 move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    agent_api::let_agents_write(&chat_id, until, cx)
+                    agent_api::let_agents_write(&chat_id, until(), cx)
                 }
             };
-            let now = chrono::Utc::now();
-            let submenu = AGENT_WRITING_MINUTES
+            let submenu = AGENT_WRITING_CHOICES
                 .iter()
                 .fold(
                     submenu.label(tr("chat_menu.let_agents_write_hint")),
-                    |submenu, minutes| {
+                    |submenu, (minutes, until)| {
                         submenu.item(
-                            PopupMenuItem::new(duration_label(*minutes as u32))
-                                .on_click(grant(now + chrono::Duration::minutes(*minutes))),
+                            PopupMenuItem::new(duration_label(*minutes)).on_click(grant(*until)),
                         )
                     },
                 )
                 .item(
                     PopupMenuItem::new(tr("chat_menu.until_end_of_day"))
-                        .on_click(grant(end_of_today())),
+                        .on_click(grant(end_of_today)),
                 );
             let Some(running) = &running else {
                 return submenu;

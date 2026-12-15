@@ -12,6 +12,15 @@ pub struct PendingWakeup {
     pub reason: String,
 }
 
+/// Feedback on a draft that waits for the session's running turn to end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldRevision {
+    pub conversation_id: String,
+    pub proposal_id: String,
+    pub prompt: String,
+    pub step: String,
+}
+
 impl PendingWakeup {
     fn step(&self) -> String {
         let time = self
@@ -133,10 +142,12 @@ impl AgentRuns {
     pub fn resume_when_idle(
         &mut self,
         session_id: &str,
-        prompt: String,
-        step: String,
+        revision: HeldRevision,
         cx: &mut Context<Self>,
     ) {
+        if !self.app_session_ids().contains(session_id) {
+            return;
+        }
         let Some(run) = self
             .latest_run_of(session_id)
             .and_then(|run_id| self.get(run_id))
@@ -144,10 +155,39 @@ impl AgentRuns {
             return;
         };
         if run.is_running() || run.is_queued() {
-            self.held_revisions
-                .insert(session_id.to_owned(), (prompt, step));
+            let held = self
+                .held_revisions
+                .entry(session_id.to_owned())
+                .or_default();
+            held.retain(|existing| existing.conversation_id != revision.conversation_id);
+            held.push(revision);
             return;
         }
+        self.resume_with_revisions(session_id, vec![revision], cx);
+    }
+
+    pub(super) fn resume_with_revisions(
+        &mut self,
+        session_id: &str,
+        held: Vec<HeldRevision>,
+        cx: &mut Context<Self>,
+    ) {
+        let outstanding: Vec<HeldRevision> = held
+            .into_iter()
+            .filter(|revision| {
+                crate::agent_api::revision(&revision.conversation_id, cx)
+                    .is_some_and(|waiting| waiting.proposal_id == revision.proposal_id)
+            })
+            .collect();
+        let Some(last) = outstanding.last() else {
+            return;
+        };
+        let step = last.step.clone();
+        let prompt = outstanding
+            .iter()
+            .map(|revision| revision.prompt.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
         self.resume_session(session_id, prompt, step, cx);
     }
 

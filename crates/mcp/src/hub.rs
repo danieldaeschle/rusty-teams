@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -58,6 +58,7 @@ pub struct FreeWritingAsk {
 pub struct Revision {
     pub proposal_id: String,
     pub conversation_id: String,
+    pub original_text: String,
     pub feedback: String,
     pub agent: Option<String>,
     pub session_id: Option<String>,
@@ -230,6 +231,8 @@ pub enum EventKind {
     FreeWritingChanged {
         conversation_id: String,
         until: Option<DateTime<Utc>>,
+        #[serde(skip)]
+        closes_access: bool,
     },
     MeetingResolved {
         proposal_id: String,
@@ -243,7 +246,10 @@ impl EventKind {
     fn visible(&self, policy: &AgentPolicy) -> bool {
         match self {
             EventKind::MeetingResolved { .. } => policy.can_organize_meetings(),
-            EventKind::FreeWritingChanged { .. } => policy.enabled,
+            EventKind::FreeWritingChanged {
+                closes_access: true,
+                ..
+            } => policy.enabled,
             other => policy.can_read_any_kind(other.conversation_id()),
         }
     }
@@ -435,6 +441,7 @@ impl AgentHub {
             EventKind::FreeWritingChanged {
                 conversation_id: conversation_id.to_owned(),
                 until: Some(until),
+                closes_access: false,
             },
         );
         drop(state);
@@ -443,15 +450,17 @@ impl AgentHub {
 
     pub fn stop_free_writing(&self, conversation_id: &str) {
         let mut state = self.lock();
-        if state.free_writing.remove(conversation_id).is_none() {
+        let Some(removed) = state.free_writing.remove(conversation_id) else {
             return;
-        }
+        };
         self.save_free_writing(&state);
+        let closes_access = removed.from_user && !state.policy.can_read_any_kind(conversation_id);
         push_event(
             &mut state,
             EventKind::FreeWritingChanged {
                 conversation_id: conversation_id.to_owned(),
                 until: None,
+                closes_access,
             },
         );
         drop(state);
@@ -521,6 +530,7 @@ impl AgentHub {
     }
 
     pub fn add_proposal(&self, new: NewProposal) -> store::Result<Proposal> {
+        let direct = new.direct && !self.needs_review(&new.conversation_id, new.agent.as_deref());
         let proposal = Proposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -533,7 +543,7 @@ impl AgentHub {
             agent: new.agent,
             session_id: new.session_id,
             created_at: now_millis(),
-            direct: new.direct,
+            direct,
         };
         self.store.insert_agent_proposal(&AgentProposalRecord {
             id: proposal.id.clone(),
@@ -622,6 +632,7 @@ impl AgentHub {
         let revision = Revision {
             proposal_id: proposal.id.clone(),
             conversation_id: conversation_id.clone(),
+            original_text: proposal.text.clone(),
             feedback: feedback.to_owned(),
             agent: proposal.agent.clone(),
             session_id: proposal.session_id.clone(),
@@ -653,6 +664,7 @@ impl AgentHub {
         &self,
         new: NewReactionProposal,
     ) -> store::Result<ReactionProposal> {
+        let direct = new.direct && !self.needs_review(&new.conversation_id, new.agent.as_deref());
         let reaction = ReactionProposal {
             id: uuid::Uuid::new_v4().to_string(),
             conversation_id: new.conversation_id,
@@ -661,7 +673,7 @@ impl AgentHub {
             agent: new.agent,
             session_id: new.session_id,
             created_at: now_millis(),
-            direct: new.direct,
+            direct,
         };
         self.store.insert_agent_reaction(&AgentReactionRecord {
             id: reaction.id.clone(),
@@ -971,14 +983,25 @@ impl AgentHub {
 
 fn effective_policy(state: &HubState) -> AgentPolicy {
     let now = Utc::now();
-    let mut policy = state.policy.clone();
-    policy.granted = state
+    let granted: BTreeSet<String> = state
         .free_writing
         .iter()
         .filter(|(_, grant)| grant.from_user && grant.until > now)
         .map(|(conversation_id, _)| conversation_id.clone())
         .collect();
-    policy
+    if !state.policy.enabled && !granted.is_empty() {
+        return AgentPolicy {
+            enabled: true,
+            port: state.policy.port,
+            review: state.policy.review,
+            granted,
+            ..AgentPolicy::default()
+        };
+    }
+    AgentPolicy {
+        granted,
+        ..state.policy.clone()
+    }
 }
 
 fn now_millis() -> DateTime<Utc> {
@@ -1258,6 +1281,35 @@ mod tests {
         );
         restarted.stop_free_writing("c1");
         assert!(!restarted.policy().can_read(ConversationKind::Chat, "c1"));
+    }
+
+    #[test]
+    fn a_window_with_mcp_off_opens_only_that_chat() {
+        let (hub, _ui, _store) = hub_with(AgentPolicy {
+            enabled: false,
+            calendar: true,
+            ..open_policy()
+        });
+        hub.grant_free_writing("c1", Utc::now() + chrono::Duration::minutes(15), None, true);
+        let policy = hub.policy();
+        assert!(policy.can_write(ConversationKind::Chat, "c1"));
+        assert!(!policy.can_read(ConversationKind::Chat, "c2"));
+        assert!(!policy.calendar);
+        let cursor = hub.events_after(0).1;
+        hub.stop_free_writing("c1");
+        assert!(!hub.policy().enabled);
+        let (events, _) = hub.events_after(cursor);
+        assert!(events.is_empty());
+        hub.set_policy(AgentPolicy {
+            enabled: true,
+            chats: Access::None,
+            ..open_policy()
+        });
+        hub.grant_free_writing("c1", Utc::now() + chrono::Duration::minutes(15), None, true);
+        let cursor = hub.events_after(0).1;
+        hub.stop_free_writing("c1");
+        let (events, _) = hub.events_after(cursor);
+        assert_eq!(events.len(), 1);
     }
 
     #[test]
