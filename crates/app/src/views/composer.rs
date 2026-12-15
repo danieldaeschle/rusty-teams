@@ -984,6 +984,8 @@ impl Composer {
         };
         match popup.selected() {
             Some(emoji::Suggestion::Custom { key, .. }) => {
+                // Different custom emoji share the same input marker and cursor.
+                self.conversion = None;
                 let cursor = self
                     .draft
                     .replace_with_custom_emoji(popup.range.clone(), key);

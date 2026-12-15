@@ -712,15 +712,18 @@ mod keys {
     }
 
     fn type_pending_custom_shortcode(typist: &mut Typist<'_>) {
-        typist.type_text("hi :delayed-cat:");
-        // Demo mode has no in-flight catalog request.
-        let composer = typist.composer.clone();
+        let app = typist.cx.update(|cx| typist.composer.read(cx).app.clone());
         typist.act(|_, cx| {
-            composer.update(cx, |composer, _| {
-                let end = composer.draft.text().len();
-                composer.pending_shortcode = Some(end..end);
+            app.update(cx, |state, _| {
+                state.mode.demo = false;
+                state.custom_emoji.clear();
+                assert!(state.engine.is_none());
             });
         });
+        typist.type_text("hi :delayed-cat:");
+        typist
+            .cx
+            .update(|cx| assert!(app.read(cx).custom_emoji_loading()));
     }
 
     fn deliver_custom_catalog(typist: &mut Typist<'_>) {
@@ -763,6 +766,20 @@ mod keys {
         deliver_custom_catalog(&mut typist);
         typist.type_text("!");
         assert_eq!(typist.value(), "hi :delayed-cat:! ");
+    }
+
+    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    #[gpui_kit::test]
+    fn replacing_a_converted_emoji_does_not_restore_its_shortcode(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text(":team-party:");
+        assert!(typist.outgoing().html().contains("team-party;demo-party"));
+        typist.press("ctrl-a");
+        typist.type_text(":team-wa");
+        typist.press("tab");
+        assert!(typist.outgoing().html().contains("team-wave;demo-wave"));
+        typist.press("backspace");
+        assert_eq!(typist.value(), "");
     }
 
     #[gpui_kit::test]
