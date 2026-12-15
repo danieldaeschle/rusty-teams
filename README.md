@@ -14,7 +14,13 @@
 
 [Install](#install) · [Features](#features) · [How it works](#how-it-works) · [Roadmap](ROADMAP.md) · [Discord](https://discord.gg/SPQQp3DCH)
 
-https://github.com/user-attachments/assets/64a73c8e-b39c-4b4b-9c9c-74acef432cda
+<a href="https://danieldaeschle.github.io/rusty-teams/assets/video/promo.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="site/assets/img/promo-poster.webp">
+    <img src="site/assets/video/promo.gif" alt="Rusty Teams demo showing chat, keyboard shortcuts, calls and screen sharing" width="800">
+  </picture><br>
+  Watch with sound (1:04)
+</a>
 
 </div>
 
