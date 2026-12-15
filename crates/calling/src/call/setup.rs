@@ -691,7 +691,7 @@ pub(super) async fn prepare(
     let (echo_add_tx, mut echo_add_rx) = mpsc::unbounded_channel::<Result<()>>();
     let mut echo_add_pending = false;
 
-    Ok(DriveState {
+    let mut drive_state = DriveState {
         _device_watcher,
         own_mri,
         links,
@@ -795,5 +795,24 @@ pub(super) async fn prepare(
         echo_add_tx,
         echo_add_rx,
         echo_add_pending,
-    })
+    };
+    if let Some(meeting_state) = conversation.meeting_state.as_ref() {
+        super::signaling_loop::apply_conversation_update(
+            &mut drive_state,
+            live,
+            control,
+            meeting_state,
+        );
+        let status = &drive_state.recording_status;
+        timeline.record(
+            "meeting state from the conversation answer",
+            format!(
+                "consent required: {}, recording: {}, transcribing: {}",
+                status.consent_required(),
+                status.active(),
+                status.transcribing()
+            ),
+        );
+    }
+    Ok(drive_state)
 }
