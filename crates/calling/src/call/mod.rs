@@ -894,7 +894,7 @@ enum DriveWake {
     Peer(PeerEvent),
     NextPeer(PeerEvent),
     Command(Option<CallCommand>),
-    MicrophoneOpened(Result<()>),
+    MicrophoneOpened(Result<Duration>),
     Stats,
     Device(Option<String>),
     DeviceSettle,

@@ -10,6 +10,8 @@ pub enum Error {
     Webrtc(String),
     #[error("audio: {0}")]
     Audio(String),
+    #[error("audio: microphone access denied")]
+    MicrophoneDenied,
     #[error("call cancelled")]
     Cancelled,
     #[error(transparent)]

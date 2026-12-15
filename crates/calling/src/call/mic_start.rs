@@ -1,3 +1,5 @@
+use std::sync::Weak;
+
 use super::setup::DriveState;
 use super::*;
 use crate::control::MicStatus;
@@ -29,6 +31,13 @@ enum Step {
 /// microphone button says it at once.
 const STARTING_NOTICE_AFTER: Duration = Duration::from_secs(1);
 
+/// A driver can hang in the open. Its thread closes the device itself if it ever gets it.
+const OPEN_LIMIT: Duration = Duration::from_secs(10);
+
+/// A busy device can become free while the user stays unmuted.
+const RETRY_EVERY: Duration = Duration::from_secs(5);
+const RETRIES: u8 = 5;
+
 const RECHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// The microphone's way into a call that does not wait for it. The audio track is negotiated
@@ -41,6 +50,13 @@ pub(super) struct MicStart {
     seen: Option<(bool, Option<bool>)>,
     checked: Instant,
     retried: bool,
+    failed_at: Instant,
+    retries_left: u8,
+    /// This open is an automatic retry: the user still sees the failure until it records.
+    quiet: bool,
+    /// The thread of the open that failed. While a hung one lives, a retry would only add another.
+    last_open: Weak<()>,
+    warm_up: Duration,
 }
 
 impl MicStart {
@@ -65,6 +81,11 @@ impl MicStart {
             seen: None,
             checked: Instant::now(),
             retried: false,
+            failed_at: Instant::now(),
+            retries_left: RETRIES,
+            quiet: false,
+            last_open: Weak::new(),
+            warm_up: Duration::ZERO,
         }
     }
 
@@ -77,7 +98,7 @@ impl MicStart {
     /// device and would go on forever.
     pub(super) fn retry_failed(&mut self, choice: &DeviceChoice) {
         if matches!(self.phase, Phase::Failed) && !self.retried {
-            self.open(choice);
+            self.open_quietly(choice, self.retries_left);
             self.retried = true;
         }
     }
@@ -98,8 +119,34 @@ impl MicStart {
     /// A device switch of a running microphone did not start the new one.
     fn note_switch(&mut self, started: bool) {
         if !started && matches!(self.phase, Phase::Settled) {
-            self.phase = Phase::Failed;
+            self.fail(RETRIES);
         }
+    }
+
+    fn fail(&mut self, retries_left: u8) {
+        self.phase = Phase::Failed;
+        self.failed_at = Instant::now();
+        self.retries_left = retries_left;
+    }
+
+    fn retry_due(&self, silent: bool, own_capture: Option<bool>, connected: bool) -> bool {
+        matches!(self.phase, Phase::Failed)
+            && !silent
+            && own_capture.is_none()
+            && connected
+            && self.retries_left > 0
+            && self.last_open.strong_count() == 0
+            && self.failed_at.elapsed() >= RETRY_EVERY
+    }
+
+    fn retry(&mut self, choice: &DeviceChoice) {
+        self.open_quietly(choice, self.retries_left.saturating_sub(1));
+    }
+
+    fn open_quietly(&mut self, choice: &DeviceChoice, retries_left: u8) {
+        self.open(choice);
+        self.retries_left = retries_left;
+        self.quiet = true;
     }
 
     /// Another device was picked or the device changed while the old one still opened.
@@ -115,6 +162,8 @@ impl MicStart {
     fn open(&mut self, choice: &DeviceChoice) {
         self.phase = Phase::Opening(WarmMicrophone::start(choice));
         self.since = Instant::now();
+        self.retries_left = RETRIES;
+        self.quiet = false;
     }
 
     /// Nothing to start any more: the user switched the call's audio off.
@@ -122,34 +171,50 @@ impl MicStart {
         self.phase = Phase::Settled;
     }
 
-    /// Resolves once when the endpoint answered; never while nothing opens.
-    pub(super) async fn opened(&mut self) -> Result<()> {
+    /// Resolves once when the endpoint answered or took too long; never while nothing opens.
+    pub(super) async fn opened(&mut self) -> Result<Duration> {
+        let limit = self.since + OPEN_LIMIT;
         match &mut self.phase {
-            Phase::Opening(warm) => warm.opened().await,
+            Phase::Opening(warm) => tokio::time::timeout_at(limit, warm.opened())
+                .await
+                .unwrap_or_else(|_| Err(Error::Audio("the device does not answer".into()))),
             _ => std::future::pending().await,
         }
     }
 
-    pub(super) fn note_opened(&mut self, opened: &Result<()>, timeline: &Timeline) {
-        let took = self.since.elapsed().as_millis();
+    pub(super) fn note_opened(&mut self, opened: &Result<Duration>, timeline: &Timeline) {
         timeline.record(
             "microphone device",
             match opened {
-                Ok(()) => format!("open after {took} ms"),
-                Err(error) => format!("failed after {took} ms: {error}"),
+                Ok(took) => format!("warm-up took {} ms", took.as_millis()),
+                Err(error) => {
+                    let waited = self.since.elapsed().as_millis();
+                    format!("failed, waited {waited} ms: {error}")
+                }
             },
         );
         // WebRTC would fail the same way, but on its worker thread and in the way of the voice.
-        self.phase = match std::mem::replace(&mut self.phase, Phase::Settled) {
-            Phase::Opening(warm) if opened.is_ok() => Phase::Opened(warm),
-            Phase::Opening(_) => Phase::Failed,
-            other => other,
-        };
+        match (std::mem::replace(&mut self.phase, Phase::Settled), opened) {
+            (Phase::Opening(warm), Ok(took)) => {
+                self.phase = Phase::Opened(warm);
+                self.warm_up = *took;
+            }
+            (Phase::Opening(warm), Err(error)) => {
+                self.last_open = warm.running();
+                self.fail(match error {
+                    Error::MicrophoneDenied => 0,
+                    _ => self.retries_left,
+                });
+            }
+            (other, _) => self.phase = other,
+        }
     }
 
     /// `own_capture` says whether our own capture runs, and then whether it has a microphone.
     fn step(&self, silent: bool, own_capture: Option<bool>) -> Step {
         match (&self.phase, own_capture) {
+            // Muting ends the automatic retries.
+            (Phase::Opening(_) | Phase::Opened(_), _) if silent && self.quiet => Step::Release,
             (Phase::Settled, _) | (_, Some(false)) => Step::Wait,
             (_, Some(true)) => Step::TakenOver,
             (Phase::Opened(_), None) if !silent => Step::GoLive,
@@ -163,8 +228,9 @@ impl MicStart {
     fn status(&self) -> MicStatus {
         match self.phase {
             Phase::Settled => MicStatus::Ready,
-            Phase::Opening(_) | Phase::Opened(_) | Phase::Released => MicStatus::Starting,
             Phase::Failed => MicStatus::Failed,
+            Phase::Opening(_) | Phase::Opened(_) if self.quiet => MicStatus::Failed,
+            Phase::Opening(_) | Phase::Opened(_) | Phase::Released => MicStatus::Starting,
         }
     }
 
@@ -251,6 +317,9 @@ pub(super) fn settle_microphone(
         timeline.record("microphone ready", "already recording");
     }
     let connected = matches!(state, CallState::Connected { .. });
+    if s.mic.retry_due(silent, own_capture, connected) {
+        s.mic.retry(&s.input);
+    }
     match s.mic.step(silent, own_capture) {
         Step::Wait => {}
         Step::Release => {
@@ -267,19 +336,38 @@ pub(super) fn settle_microphone(
         // Our own capture starts over when the remote voice arrives, so it waits for it.
         Step::GoLive if !connected && s.remote_audio.is_none() && music_wanted(s, live) => {}
         Step::GoLive => {
+            let music = music_wanted(s, live);
             let started = Instant::now();
             let records = go_live(s, options, live, control, timeline);
             let took = started.elapsed().as_millis();
+            let opener = match (music, s.software_audio.is_some()) {
+                (false, _) => "go-live on WebRTC's thread",
+                (true, true) => "our own capture",
+                (true, false) => "our own capture and the fallback to WebRTC",
+            };
             // Replacing the phase lets the held endpoint go, after WebRTC has its own stream.
             if records {
                 s.mic.phase = Phase::Settled;
                 s.mic.retried = false;
-                timeline.record("microphone ready", format!("recording after {took} ms"));
+                timeline.record(
+                    "microphone ready",
+                    format!(
+                        "recording, warm-up {} ms, then {opener} {took} ms",
+                        s.mic.warm_up.as_millis()
+                    ),
+                );
             } else {
                 s.factory.stop_recording();
                 s.factory.set_adm_recording_enabled(false);
-                s.mic.phase = Phase::Failed;
-                timeline.record("microphone failed", format!("not recording, {took} ms"));
+                // This open blocks WebRTC's worker thread and so the remote voice: no retry.
+                s.mic.fail(0);
+                timeline.record(
+                    "microphone failed",
+                    format!(
+                        "not recording, warm-up {} ms, then {opener} {took} ms",
+                        s.mic.warm_up.as_millis()
+                    ),
+                );
             }
         }
     }
@@ -351,7 +439,7 @@ mod tests {
 
     fn opened() -> MicStart {
         let mut mic = MicStart::opening(WarmMicrophone::start(&DeviceChoice::SystemDefault));
-        mic.note_opened(&Ok(()), &Timeline::new(false));
+        mic.note_opened(&Ok(Duration::ZERO), &Timeline::new(false));
         mic
     }
 
@@ -423,9 +511,87 @@ mod tests {
         fail(&mut mic);
         mic.retry_failed(&DeviceChoice::SystemDefault);
         assert!(matches!(mic.phase, Phase::Opening(_)));
+        assert_eq!(mic.status(), MicStatus::Failed, "no second notice");
         fail(&mut mic);
         mic.retry_failed(&DeviceChoice::SystemDefault);
         assert!(matches!(mic.phase, Phase::Failed));
+    }
+
+    fn failed(error: Error) -> MicStart {
+        let mut mic = opening();
+        mic.note_opened(&Err(error), &Timeline::new(false));
+        ready_to_retry(&mut mic);
+        mic
+    }
+
+    fn ready_to_retry(mic: &mut MicStart) {
+        mic.failed_at -= RETRY_EVERY;
+        mic.last_open = Weak::new();
+    }
+
+    #[test]
+    fn a_busy_microphone_is_retried_quietly_and_not_forever() {
+        let mut mic = failed(Error::Audio("busy".into()));
+        for _ in 0..RETRIES {
+            assert!(mic.retry_due(false, None, true));
+            mic.retry(&DeviceChoice::SystemDefault);
+            assert_eq!(mic.status(), MicStatus::Failed, "no second notice");
+            mic.note_opened(&Err(Error::Audio("busy".into())), &Timeline::new(false));
+            assert!(!mic.retry_due(false, None, true), "not at once");
+            ready_to_retry(&mut mic);
+        }
+        assert!(!mic.retry_due(false, None, true));
+    }
+
+    #[test]
+    fn nothing_is_retried_while_muted_not_connected_or_denied() {
+        let mic = failed(Error::Audio("busy".into()));
+        assert!(!mic.retry_due(true, None, true));
+        assert!(!mic.retry_due(false, None, false));
+        assert!(!failed(Error::MicrophoneDenied).retry_due(false, None, true));
+    }
+
+    #[test]
+    fn muting_ends_a_running_retry() {
+        let mut mic = failed(Error::Audio("busy".into()));
+        mic.retry(&DeviceChoice::SystemDefault);
+        assert_eq!(mic.step(true, None), Step::Release);
+        mic.note_opened(&Ok(Duration::ZERO), &Timeline::new(false));
+        assert_eq!(mic.step(true, None), Step::Release);
+        assert_eq!(mic.step(false, None), Step::GoLive);
+    }
+
+    #[tokio::test]
+    async fn a_hung_open_fails_and_its_late_device_closes_itself() {
+        struct Device(std::sync::mpsc::Sender<()>);
+        impl Drop for Device {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let (closed, is_closed) = std::sync::mpsc::channel();
+        let (answer, hung) = std::sync::mpsc::channel::<()>();
+        let (started, has_started) = std::sync::mpsc::channel();
+        let mut mic = MicStart::opening(WarmMicrophone::start_with(move || {
+            let device = Device(closed);
+            started.send(()).unwrap();
+            let _ = hung.recv();
+            Ok(device)
+        }));
+        has_started.recv_timeout(Duration::from_secs(5)).unwrap();
+        mic.since -= OPEN_LIMIT;
+        let opened = mic.opened().await;
+        assert!(opened.is_err());
+        mic.note_opened(&opened, &Timeline::new(false));
+        assert_eq!(mic.status(), MicStatus::Failed);
+        mic.failed_at -= RETRY_EVERY;
+        assert!(
+            !mic.retry_due(false, None, true),
+            "not while the hung open still runs"
+        );
+        answer.send(()).unwrap();
+        assert!(is_closed.recv_timeout(Duration::from_secs(5)).is_ok());
+        assert_eq!(mic.step(false, None), Step::Wait);
     }
 
     #[test]
@@ -449,7 +615,7 @@ mod tests {
     fn audio_switched_off_while_opening_never_goes_live() {
         let mut mic = opening();
         mic.cancel();
-        mic.note_opened(&Ok(()), &Timeline::new(false));
+        mic.note_opened(&Ok(Duration::ZERO), &Timeline::new(false));
         assert_eq!(mic.step(false, None), Step::Wait);
         assert!(!mic.pending());
     }

@@ -619,7 +619,7 @@ calls:
     computer_sound_failed: "Der Computerton konnte nicht gestartet werden, die Freigabe läuft ohne ihn"
     mic_processing_failed: "Die Mikrofonverarbeitung konnte nicht gestartet werden, das Standardmikrofon wird verwendet"
     mic_starting: "Ihr Mikrofon startet noch, die anderen können Sie noch nicht hören"
-    mic_start_failed: "Ihr Mikrofon konnte nicht gestartet werden, die anderen können Sie nicht hören"
+    mic_start_failed: "Ihr Mikrofon konnte nicht gestartet werden, die anderen können Sie nicht hören. Schalten Sie sich stumm und heben Sie die Stummschaltung wieder auf, oder wählen Sie ein anderes Mikrofon."
     device_disconnected: "%{detail} wurde getrennt."
     device_disconnected_using: "%{detail} wurde getrennt. %{detail2} wird verwendet."
     stop_reason_macos: "macOS hat die Aufnahme beendet"

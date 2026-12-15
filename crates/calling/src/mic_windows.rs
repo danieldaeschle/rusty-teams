@@ -35,6 +35,14 @@ fn audio_error(what: &str, error: impl std::fmt::Display) -> Error {
     Error::Audio(format!("{what}: {error}"))
 }
 
+fn open_error(what: &str, error: windows::core::Error) -> Error {
+    if error.code() == windows::Win32::Foundation::E_ACCESSDENIED {
+        Error::MicrophoneDenied
+    } else {
+        audio_error(what, error)
+    }
+}
+
 fn open_device(choice: &DeviceChoice) -> Result<IMMDevice> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
@@ -100,7 +108,7 @@ pub fn hold_endpoint(choice: &DeviceChoice) -> Result<HeldEndpoint> {
     unsafe {
         let client: IAudioClient = device
             .Activate(CLSCTX_ALL, None)
-            .map_err(|error| audio_error("activate microphone", error))?;
+            .map_err(|error| open_error("activate microphone", error))?;
         let format = client
             .GetMixFormat()
             .map_err(|error| audio_error("microphone format", error))?;
@@ -113,7 +121,7 @@ pub fn hold_endpoint(choice: &DeviceChoice) -> Result<HeldEndpoint> {
             None,
         );
         CoTaskMemFree(Some(format.cast_const().cast()));
-        initialised.map_err(|error| audio_error("initialize microphone", error))?;
+        initialised.map_err(|error| open_error("initialize microphone", error))?;
         Ok(HeldEndpoint {
             _client: client,
             _com: com,

@@ -6,7 +6,8 @@
 //! open on the worker thread short. The stream is only initialised, never started: it captures
 //! nothing.
 
-use std::sync::mpsc;
+use std::sync::{Arc, Weak, mpsc};
+use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
@@ -16,8 +17,9 @@ use crate::error::{Error, Result};
 /// Dropping it lets the endpoint go. That never waits, not even while the open still runs: its
 /// thread then closes the stream as soon as Windows hands it over.
 pub struct WarmMicrophone {
-    answer: oneshot::Receiver<Result<()>>,
+    answer: oneshot::Receiver<Result<Duration>>,
     _hold: mpsc::Sender<()>,
+    running: Weak<()>,
 }
 
 impl WarmMicrophone {
@@ -26,18 +28,22 @@ impl WarmMicrophone {
         Self::start_with(move || open_endpoint(&choice))
     }
 
-    fn start_with<T>(open: impl FnOnce() -> Result<T> + Send + 'static) -> Self {
+    pub(crate) fn start_with<T>(open: impl FnOnce() -> Result<T> + Send + 'static) -> Self {
         let (answer_sender, answer) = oneshot::channel();
         let (hold, released) = mpsc::channel::<()>();
+        let alive = Arc::new(());
+        let running = Arc::downgrade(&alive);
         // A thread that does not start drops the sender, which `opened` reports as an error.
         let _ = std::thread::Builder::new()
             .name("mic-warm-up".into())
             .spawn(move || {
+                let _alive = alive;
                 if answer_sender.is_closed() {
                     return;
                 }
+                let started = Instant::now();
                 let (held, answer) = match open() {
-                    Ok(held) => (Some(held), Ok(())),
+                    Ok(held) => (Some(held), Ok(started.elapsed())),
                     Err(error) => (None, Err(error)),
                 };
                 if answer_sender.send(answer).is_ok() && held.is_some() {
@@ -49,11 +55,18 @@ impl WarmMicrophone {
         WarmMicrophone {
             answer,
             _hold: hold,
+            running,
         }
     }
 
-    /// Waits until the endpoint is open or failed to open. Cancel safe. Ask once.
-    pub async fn opened(&mut self) -> Result<()> {
+    /// Expires when the thread has ended and the device is closed, also after a hung open.
+    pub fn running(&self) -> Weak<()> {
+        self.running.clone()
+    }
+
+    /// Waits until the endpoint is open or failed to open, and says how long the open took.
+    /// Cancel safe. Ask once.
+    pub async fn opened(&mut self) -> Result<Duration> {
         (&mut self.answer)
             .await
             .unwrap_or_else(|_| Err(Error::Audio("microphone thread ended".into())))
@@ -63,9 +76,12 @@ impl WarmMicrophone {
 #[cfg(all(windows, not(test)))]
 fn open_endpoint(choice: &DeviceChoice) -> Result<crate::mic_windows::HeldEndpoint> {
     use crate::mic_windows::hold_endpoint;
-    hold_endpoint(choice).or_else(|_| {
+    hold_endpoint(choice).or_else(|error| {
+        if matches!(error, Error::MicrophoneDenied) {
+            return Err(error);
+        }
         // A Bluetooth headset that switches its profile can refuse the first open.
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(150));
         hold_endpoint(choice)
     })
 }
@@ -79,8 +95,6 @@ fn open_endpoint(_choice: &DeviceChoice) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use super::*;
 
     struct Endpoint(mpsc::Sender<&'static str>);
