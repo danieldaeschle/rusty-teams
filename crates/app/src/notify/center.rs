@@ -919,6 +919,17 @@ fn call_cards_while_desktop_connected(toasts: &[(CallToast, f32)]) -> Vec<(CallT
 impl NotificationCenter {
     /// Ring and meeting cards stay on screen when a notification service is connected.
     /// Chat toasts stay desktop notifications.
+    /// A card the compositor holds on the layer shell (KDE, wlroots) is the one alert. GNOME and
+    /// X11 may stack a card window below a focused or fullscreen window, so the banner stays.
+    #[cfg(target_os = "linux")]
+    fn card_is_the_alert(&self, key: CallToast) -> bool {
+        self.call_opening.contains(&key)
+            || self
+                .call_windows
+                .get(&key)
+                .is_some_and(|window| window.anchored.is_some())
+    }
+
     fn sync_ring_cards(&mut self, cx: &mut Context<Self>) {
         let rings = call_cards_while_desktop_connected(&self.call_toasts(cx));
         let stale: Vec<CallToast> = self
@@ -957,8 +968,9 @@ impl NotificationCenter {
     fn sync_windows(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "linux")]
         if self.desktop.is_some() {
-            self.sync_desktop(cx);
+            // Cards first: a card still opening holds back its banner.
             self.sync_ring_cards(cx);
+            self.sync_desktop(cx);
             return;
         }
         let visible = self.visible_ids();
@@ -1079,14 +1091,15 @@ impl NotificationCenter {
                     if layered && !window.fallback {
                         window.anchored = Some(slot);
                     }
-                    let refused = window.fallback;
-                    this.call_windows.insert(key, window);
-                    if refused && !LAYER_SHELL_REFUSED.swap(true, Ordering::Relaxed) {
-                        #[cfg(target_os = "linux")]
-                        if this.desktop.is_some() {
-                            this.sync_desktop(cx);
-                        }
+                    if window.fallback {
+                        LAYER_SHELL_REFUSED.store(true, Ordering::Relaxed);
                     }
+                    this.call_windows.insert(key, window);
+                }
+                // Only an anchored card replaces the banner: publish it for a window or no card.
+                #[cfg(target_os = "linux")]
+                if this.desktop.is_some() {
+                    this.sync_desktop(cx);
                 }
                 #[cfg(not(target_os = "linux"))]
                 let _ = cx;
@@ -1573,13 +1586,12 @@ impl NotificationCenter {
         let mut visible_logical = HashSet::new();
         let mut used_avatars = HashSet::new();
         let message_toasts: Vec<_> = self.stack.visible().to_vec();
-        let (ring_payloads, meeting_payloads) = if cards_held_on_top(cx) {
-            (Vec::new(), Vec::new())
-        } else {
+        let (ring_payloads, meeting_payloads) = {
             let state = self.app.read(cx);
             let rings: Vec<_> = state
                 .rings
                 .ringing()
+                .filter(|entry| !self.card_is_the_alert(CallToast::Ring(entry.ring.ring_id)))
                 .map(|entry| {
                     (
                         desktop_payload::ring_payload(
@@ -1599,6 +1611,7 @@ impl NotificationCenter {
                 .meeting_toasts
                 .entries()
                 .iter()
+                .filter(|toast| !self.card_is_the_alert(CallToast::Meeting(toast.id)))
                 .map(|toast| {
                     let body = crate::call::meeting_subtitle(toast, now, offset);
                     desktop_payload::meeting_payload(toast, &body, &meeting_labels)
@@ -2318,14 +2331,6 @@ fn open_popup_or<V: Into<AnyView>>(
         };
         center.update(cx, |this, cx| opened(this, Some(window), cx));
     });
-}
-
-/// Where the compositor keeps the call and meeting cards on the layer shell (KDE, wlroots), the
-/// card is the one alert. GNOME and X11 may stack it below a focused or fullscreen window, so
-/// the shell banner stays there too.
-#[cfg(target_os = "linux")]
-fn cards_held_on_top(cx: &App) -> bool {
-    cx.compositor_name() == "Wayland" && !LAYER_SHELL_REFUSED.load(Ordering::Relaxed)
 }
 
 fn window_is_open(window_id: WindowId, cx: &App) -> bool {
