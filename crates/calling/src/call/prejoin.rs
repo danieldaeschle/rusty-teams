@@ -42,14 +42,17 @@ impl PreviewRoster {
             .is_some_and(|(next, last)| next <= last);
         // A snapshot covers everyone. A newer delta, however, may concern
         // someone else: let Roster check member versions and departures.
-        if (snapshot && stale_count)
+        // An empty snapshot clears the list; an empty delta names no changes.
+        let has_list = body["participants"]
+            .as_object()
+            .is_some_and(|people| snapshot || !people.is_empty());
+        if (snapshot && !has_list && stale_count)
             || sequence
                 .zip(self.snapshot_sequence)
                 .is_some_and(|(next, floor)| next <= floor)
         {
             return None;
         }
-        let has_list = body["participants"].is_object();
         if snapshot {
             // A sequenced snapshot can retain newer members from queued deltas.
             if sequence.is_none() || !has_list {
@@ -57,7 +60,9 @@ impl PreviewRoster {
             }
             self.roster.apply_preview_snapshot(body);
             self.snapshot_sequence = sequence.or(self.snapshot_sequence);
-            self.complete = has_list;
+            // A delayed full list can fill gaps between member deltas, but
+            // cannot replace a newer headcount that had no complete list.
+            self.complete = has_list && (!stale_count || self.complete);
         } else if !self.roster.apply(body) && stale_count {
             return None;
         }
@@ -101,6 +106,11 @@ impl PreviewRoster {
                 .saturating_sub(lobby)
                 .saturating_sub(preheated)
                 .saturating_sub(excluded);
+            if !has_list && attendance.count != in_meeting {
+                // A count-only lobby admission can change who has joined
+                // without changing the number of members in the roster.
+                self.complete = false;
+            }
             attendance.count = if self.complete {
                 attendance.count.min(in_meeting)
             } else {
@@ -157,10 +167,12 @@ impl CallEngine {
         updates: watch::Sender<Arc<Attendance>>,
         report: impl Fn(&'static str),
     ) {
-        if updates.is_closed() {
-            return;
-        }
         let inner = &self.inner;
+        tokio::select! {
+            biased;
+            _ = updates.closed() => return,
+            _ = inner.confirm_callback_socket() => {}
+        }
         let signaling = Arc::new(inner.signaling(Timeline::new(false)));
         let from = inner.participant(&uuid::Uuid::new_v4().to_string());
         let links = inner.callback_links();
@@ -338,6 +350,42 @@ mod tests {
         let before_snapshot =
             json!({"sequenceNumber":4, "participants":{"8:orgid:c":{"state":"active"}}});
         assert!(roster.update(&before_snapshot, false, ME).is_none());
+    }
+
+    #[test]
+    fn delayed_snapshot_fills_in_missing_people_without_losing_newer_arrivals() {
+        let mut roster = PreviewRoster::default();
+        let first = json!({"sequenceNumber":5, "participants":{"a":{"state":"active"}}});
+        let latest = json!({"sequenceNumber":7, "participants":{"c":{"state":"active"}}});
+        let delayed = json!({"sequenceNumber":6, "participants":{
+            "a":{"state":"active"}, "b":{"state":"active"}
+        }, "participantCounts":{"totalParticipants":2}});
+        assert_eq!(roster.update(&first, true, ME).unwrap().count, 1);
+        assert_eq!(roster.update(&latest, false, ME).unwrap().count, 2);
+        assert_eq!(roster.update(&delayed, true, ME).unwrap().count, 3);
+        assert!(roster.update(&first, true, ME).is_none());
+    }
+
+    #[test]
+    fn count_only_admission_overrides_stale_lobby_membership() {
+        let mut roster = PreviewRoster::default();
+        let first = json!({"sequenceNumber":5, "participants":{
+            "a":{"state":"active"}, "b":{"state":"active"},
+            "c":{"state":"active","endpoints":{"pc":{"lobby":{}}}}
+        }, "participantCounts":{"totalParticipants":3,"lobbyParticipants":1}});
+        assert_eq!(roster.update(&first, true, ME).unwrap().count, 2);
+        let admitted = json!({"sequenceNumber":7,
+            "participantCounts":{"totalParticipants":3,"lobbyParticipants":0}});
+        assert_eq!(roster.update(&admitted, false, ME).unwrap().count, 3);
+        let mut delayed = first;
+        delayed["sequenceNumber"] = json!(6);
+        assert_eq!(roster.update(&delayed, true, ME).unwrap().count, 3);
+
+        let mut roster = PreviewRoster::default();
+        roster.update(&delayed, true, ME).unwrap();
+        let mut admitted = admitted;
+        admitted["participants"] = json!({});
+        assert_eq!(roster.update(&admitted, false, ME).unwrap().count, 3);
     }
 
     #[test]
