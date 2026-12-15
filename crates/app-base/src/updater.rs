@@ -417,7 +417,7 @@ mod tests {
         fs::write(&paths.update_exe, "#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&paths.update_exe, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(check(&paths));
-        install_and_relaunch(&paths).unwrap();
+        install_and_relaunch(&paths, None).unwrap();
         assert_eq!(
             fs::read_to_string(&paths.exe).unwrap(),
             "#!/bin/sh\nexit 0\n"
