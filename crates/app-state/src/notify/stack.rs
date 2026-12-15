@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use app_base::notify::wake::Waker;
+
 use super::rules::{ChatKind, Incoming, Preview};
 
 pub const MAX_VISIBLE: usize = 3;
@@ -239,9 +241,26 @@ impl PushOutcome {
 pub struct ToastStack {
     toasts: Vec<ToastModel>,
     next_id: u64,
+    waker: Option<Waker>,
 }
 
 impl ToastStack {
+    /// A stack whose new toasts wake `waker`'s loop.
+    pub fn waking(waker: Waker) -> Self {
+        ToastStack {
+            waker: Some(waker),
+            ..ToastStack::default()
+        }
+    }
+
+    /// A new toast needs the notification center's fast tick; wake it if it sleeps.
+    fn add(&mut self, toast: ToastModel) {
+        self.toasts.push(toast);
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+    }
+
     pub fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
         if let Some(existing) = self.toasts.iter_mut().find(|toast| {
             toast.takes_new_messages() && toast.conversation_id == incoming.conversation_id
@@ -264,7 +283,7 @@ impl ToastStack {
         }
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;
-        self.toasts.push(ToastModel {
+        self.add(ToastModel {
             id: self.next_id,
             conversation_id: incoming.conversation_id.clone(),
             message_id: incoming.message_id.clone(),
@@ -304,7 +323,7 @@ impl ToastStack {
     ) -> u64 {
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;
-        self.toasts.push(ToastModel {
+        self.add(ToastModel {
             id: self.next_id,
             conversation_id: conversation_id.to_owned(),
             message_id: message_id.to_owned(),
@@ -341,7 +360,7 @@ impl ToastStack {
     ) -> u64 {
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;
-        self.toasts.push(ToastModel {
+        self.add(ToastModel {
             id: self.next_id,
             conversation_id: conversation_id.to_owned(),
             message_id: String::new(),
@@ -376,7 +395,7 @@ impl ToastStack {
     ) -> u64 {
         self.next_id += 1;
         let queued = self.toasts.len() >= MAX_VISIBLE;
-        self.toasts.push(ToastModel {
+        self.add(ToastModel {
             id: self.next_id,
             conversation_id: message.conversation_id.clone(),
             message_id: message.message_id.clone(),

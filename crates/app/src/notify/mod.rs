@@ -6,6 +6,7 @@ mod desktop_history;
 mod desktop_targets;
 mod meeting_view;
 mod ring_view;
+mod tick_report;
 mod toast;
 
 pub use center::NotificationCenter;

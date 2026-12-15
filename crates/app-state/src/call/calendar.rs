@@ -23,6 +23,7 @@ impl AppState {
             return;
         }
         self.calendar_events = events;
+        self.meeting_toasts.recheck();
         self.calls_list.invalidate();
         cx.emit(AppEvent::CallHistory);
         cx.notify();

@@ -117,7 +117,11 @@ pub struct Tray;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl Tray {
-    pub fn new(_presence: super::TrayPresence, _icon_png: &[u8]) -> Option<Self> {
+    pub fn new(
+        _presence: super::TrayPresence,
+        _icon_png: &[u8],
+        _waker: crate::notify::wake::Waker,
+    ) -> Option<Self> {
         None
     }
 

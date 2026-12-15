@@ -10,6 +10,7 @@ use zbus::Connection;
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::linux_desktop::DESKTOP_ID;
+use crate::notify::wake::Waker;
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -152,7 +153,8 @@ struct Startup {
 }
 
 impl DesktopNotifications {
-    pub fn start() -> Option<Self> {
+    /// Clicks, replies and closes wake `waker`'s loop, which then polls them.
+    pub fn start(waker: Waker) -> Option<Self> {
         let (command_tx, command_rx) = channel();
         let (event_tx, event_rx) = channel();
         let (ready_tx, ready_rx) = channel();
@@ -169,7 +171,7 @@ impl DesktopNotifications {
                         return;
                     }
                 };
-                runtime.block_on(worker(command_rx, event_tx, ready_tx));
+                runtime.block_on(worker(command_rx, event_tx, ready_tx, waker));
             })
             .ok()?;
         Some(Self {
@@ -277,6 +279,7 @@ async fn worker(
     commands: Receiver<Command>,
     events: Sender<NotificationEvent>,
     ready: Sender<Result<(), String>>,
+    waker: Waker,
 ) {
     let connection = match Connection::session().await {
         Ok(connection) => connection,
@@ -320,6 +323,7 @@ async fn worker(
                     && let Some(event) = parse_action_invoked(&message, &by_dbus, &history)
                 {
                     let _ = events.send(event);
+                    waker.wake();
                 }
             }
             message = async {
@@ -332,6 +336,7 @@ async fn worker(
                     && let Some(event) = parse_replied(&message, &by_dbus, &history)
                 {
                     let _ = events.send(event);
+                    waker.wake();
                 }
             }
             message = async {
@@ -346,6 +351,7 @@ async fn worker(
                     }
                     if let Some(event) = parse_closed(&message, &by_dbus) {
                         let _ = events.send(event);
+                        waker.wake();
                     }
                 }
             }

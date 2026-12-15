@@ -4,12 +4,15 @@ use chatsvc::{CalendarEvent, ResponseType};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use gpui_kit::Context;
 
-use super::outlook_reminders::{OutlookReminders, ReminderWrite};
+use super::outlook_reminders::{OutlookReminders, ReminderWrite, WATCH_BEFORE_LEAD_MINUTES};
+use super::week::CalendarWeek;
 use crate::app_state::{AppEvent, AppState};
 
 pub const LEAD_MINUTES: i64 = 5;
 pub const GRACE_MINUTES: i64 = 5;
 const CHECK_EVERY_SECONDS: i64 = 1;
+/// Outside every reminder window; also catches calendar edits that did not call `recheck`.
+const IDLE_CHECK_SECONDS: i64 = 60;
 const LIVE_POLL_SECONDS: i64 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,6 +60,31 @@ pub fn phase_at(event: &CalendarEvent, now: DateTime<Utc>, live: bool) -> Option
         return Some(ReminderPhase::Soon);
     }
     (now >= event.start && now < started_until).then_some(ReminderPhase::Started)
+}
+
+/// From the Outlook watch (a minute before the toast opens) to the end of the Started phase.
+fn reminder_window(event: &CalendarEvent) -> (DateTime<Utc>, DateTime<Utc>) {
+    let opens = event.start - Duration::minutes(LEAD_MINUTES + WATCH_BEFORE_LEAD_MINUTES);
+    let started_until = event
+        .end
+        .min(event.start + Duration::minutes(GRACE_MINUTES));
+    (opens, started_until.max(event.start))
+}
+
+/// Every second while a meeting is inside its reminder window, like before; otherwise
+/// when the next window opens, at most [`IDLE_CHECK_SECONDS`] away.
+pub fn next_check_after(events: &[&CalendarEvent], now: DateTime<Utc>) -> DateTime<Utc> {
+    let mut next = now + Duration::seconds(IDLE_CHECK_SECONDS);
+    for event in events.iter().filter(|event| is_eligible(event)) {
+        let (opens, closes) = reminder_window(event);
+        if now >= opens && now < closes {
+            return now + Duration::seconds(CHECK_EVERY_SECONDS);
+        }
+        if opens > now {
+            next = next.min(opens);
+        }
+    }
+    next
 }
 
 fn is_live(event: &CalendarEvent, live_threads: &HashSet<String>) -> bool {
@@ -113,7 +141,7 @@ pub struct MeetingToasts {
     dismissed: HashMap<String, ReminderPhase>,
     chimed: HashSet<String>,
     next_id: u64,
-    last_check: Option<DateTime<Utc>>,
+    next_check: Option<DateTime<Utc>>,
     last_live_poll: Option<DateTime<Utc>>,
     outlook: OutlookReminders,
 }
@@ -174,11 +202,24 @@ impl MeetingToasts {
     }
 
     pub fn is_due_for_check(&self, now: DateTime<Utc>) -> bool {
-        self.last_check
-            .is_none_or(|last| now - last >= Duration::seconds(CHECK_EVERY_SECONDS))
+        self.next_check.is_none_or(|next| now >= next)
     }
 
-    pub fn live_candidates(&mut self, events: &[CalendarEvent], now: DateTime<Utc>) -> Vec<String> {
+    /// When the next check is due; `None` means now.
+    pub fn next_check(&self) -> Option<DateTime<Utc>> {
+        self.next_check
+    }
+
+    /// The calendar changed: check on the next tick instead of at the planned time.
+    pub fn recheck(&mut self) {
+        self.next_check = None;
+    }
+
+    pub fn live_candidates(
+        &mut self,
+        events: &[&CalendarEvent],
+        now: DateTime<Utc>,
+    ) -> Vec<String> {
         let due = self
             .last_live_poll
             .is_none_or(|last| now - last >= Duration::seconds(LIVE_POLL_SECONDS));
@@ -201,12 +242,12 @@ impl MeetingToasts {
 
     pub fn update(
         &mut self,
-        events: &[CalendarEvent],
+        events: &[&CalendarEvent],
         live_threads: &HashSet<String>,
         now: DateTime<Utc>,
         show: bool,
     ) -> ReminderUpdate {
-        self.last_check = Some(now);
+        self.next_check = Some(next_check_after(events, now));
         let before = self.entries.clone();
         let outlook = &self.outlook;
         self.entries.retain(|toast| {
@@ -217,13 +258,13 @@ impl MeetingToasts {
                     && (phase == Some(ReminderPhase::Live) || outlook.allows(event, now))
             })
         });
-        let keys: HashSet<String> = events.iter().map(event_key).collect();
+        let keys: HashSet<String> = events.iter().map(|event| event_key(event)).collect();
         self.fired.retain(|(key, _)| keys.contains(key));
         self.snoozed.retain(|key| keys.contains(key));
         self.dismissed.retain(|key, _| keys.contains(key));
         self.chimed.retain(|key| keys.contains(key));
         let mut chime = false;
-        for event in events {
+        for &event in events {
             let Some(phase) = phase_at(event, now, is_live(event, live_threads)) else {
                 continue;
             };
@@ -287,17 +328,21 @@ impl MeetingToasts {
     }
 }
 
-fn reminder_source_events(state: &AppState) -> Vec<CalendarEvent> {
-    let mut events = state.calendar_events.clone();
-    if state.calendar_week.from_cache {
+fn reminder_source_events<'a>(
+    calendar_events: &'a [CalendarEvent],
+    calendar_week: &'a CalendarWeek,
+) -> Vec<&'a CalendarEvent> {
+    let mut events: Vec<&CalendarEvent> = calendar_events.iter().collect();
+    if calendar_week.from_cache {
         return events;
     }
-    for event in &state.calendar_week.events {
-        if !events
-            .iter()
-            .any(|existing| existing.object_id == event.object_id)
-        {
-            events.push(event.clone());
+    let mut known: HashSet<&str> = events
+        .iter()
+        .map(|event| event.object_id.as_str())
+        .collect();
+    for event in &calendar_week.events {
+        if known.insert(event.object_id.as_str()) {
+            events.push(event);
         }
     }
     events
@@ -309,18 +354,20 @@ impl AppState {
         self.poll_outlook_reminders(now, cx);
         let in_call = self.call.is_some();
         let show = show && !in_call && !self.mode.read_only;
-        let events = reminder_source_events(self);
-        for thread_id in self.meeting_toasts.live_candidates(&events, now) {
-            self.fetch_live_meeting(&thread_id, cx);
-        }
+        let events = reminder_source_events(&self.calendar_events, &self.calendar_week);
         let live_threads: HashSet<String> = events
             .iter()
             .filter_map(|event| event.thread_id.clone())
             .filter(|thread_id| self.running_meeting(thread_id).is_some())
             .collect();
+        let live_candidates = self.meeting_toasts.live_candidates(&events, now);
         let update = self
             .meeting_toasts
             .update(&events, &live_threads, now, show);
+        // The fetches answer later; starting them after the update changes nothing.
+        for thread_id in live_candidates {
+            self.fetch_live_meeting(&thread_id, cx);
+        }
         if (in_call && self.meeting_toasts.clear()) || update.changed {
             cx.emit(AppEvent::MeetingReminder);
             cx.notify();
@@ -408,13 +455,17 @@ mod tests {
         }
     }
 
+    fn refs(events: &[CalendarEvent]) -> Vec<&CalendarEvent> {
+        events.iter().collect()
+    }
+
     fn tick(
         toasts: &mut MeetingToasts,
         events: &[CalendarEvent],
         now: DateTime<Utc>,
         show: bool,
     ) -> ReminderUpdate {
-        toasts.update(events, &HashSet::new(), now, show)
+        toasts.update(&refs(events), &HashSet::new(), now, show)
     }
 
     fn tick_live(
@@ -423,7 +474,7 @@ mod tests {
         now: DateTime<Utc>,
     ) -> ReminderUpdate {
         let live_threads = HashSet::from(["thread".to_owned()]);
-        toasts.update(events, &live_threads, now, true)
+        toasts.update(&refs(events), &live_threads, now, true)
     }
 
     fn live_event(id: &str) -> CalendarEvent {
@@ -631,17 +682,31 @@ mod tests {
     fn live_state_is_polled_every_thirty_seconds_inside_the_window() {
         let events = [live_event("a"), event("b")];
         let mut toasts = MeetingToasts::default();
-        assert!(toasts.live_candidates(&events, at(8, 54, 0)).is_empty());
+        assert!(
+            toasts
+                .live_candidates(&refs(&events), at(8, 54, 0))
+                .is_empty()
+        );
         assert_eq!(
-            toasts.live_candidates(&events, at(8, 55, 0)),
+            toasts.live_candidates(&refs(&events), at(8, 55, 0)),
             vec!["thread".to_owned()]
         );
-        assert!(toasts.live_candidates(&events, at(8, 55, 29)).is_empty());
-        assert_eq!(toasts.live_candidates(&events, at(8, 55, 30)).len(), 1);
+        assert!(
+            toasts
+                .live_candidates(&refs(&events), at(8, 55, 29))
+                .is_empty()
+        );
+        assert_eq!(
+            toasts.live_candidates(&refs(&events), at(8, 55, 30)).len(),
+            1
+        );
         tick(&mut toasts, &events, at(8, 56, 0), true);
         let id = toasts.entries()[0].id;
         toasts.dismiss(id);
-        assert_eq!(toasts.live_candidates(&events, at(8, 57, 0)).len(), 1);
+        assert_eq!(
+            toasts.live_candidates(&refs(&events), at(8, 57, 0)).len(),
+            1
+        );
     }
 
     #[test]
@@ -812,15 +877,97 @@ mod tests {
         tick(&mut toasts, &events, at(8, 55, 0), true);
         toasts.dismiss_for_good(toasts.entries()[0].id);
         assert!(!tick_live(&mut toasts, &events, at(9, 2, 0)).changed);
-        assert!(toasts.live_candidates(&events, at(9, 2, 0)).is_empty());
+        assert!(
+            toasts
+                .live_candidates(&refs(&events), at(9, 2, 0))
+                .is_empty()
+        );
     }
 
     #[test]
-    fn checks_run_at_most_once_a_second() {
+    fn checks_run_every_second_inside_a_reminder_window() {
+        let events = [event("a")];
         let mut toasts = MeetingToasts::default();
-        assert!(toasts.is_due_for_check(at(9, 0, 0)));
-        tick(&mut toasts, &[], at(9, 0, 0), true);
-        assert!(!toasts.is_due_for_check(at(9, 0, 0)));
-        assert!(toasts.is_due_for_check(at(9, 0, 1)));
+        assert!(toasts.is_due_for_check(at(8, 56, 0)));
+        tick(&mut toasts, &events, at(8, 56, 0), true);
+        assert!(!toasts.is_due_for_check(at(8, 56, 0)));
+        assert!(toasts.is_due_for_check(at(8, 56, 1)));
+    }
+
+    #[test]
+    fn the_window_starts_with_the_outlook_watch_and_ends_after_the_grace() {
+        let events = [event("a")];
+        let second = Duration::seconds(1);
+        assert_eq!(
+            next_check_after(&refs(&events), at(8, 54, 0)),
+            at(8, 54, 0) + second
+        );
+        assert_eq!(
+            next_check_after(&refs(&events), at(9, 4, 59)),
+            at(9, 4, 59) + second
+        );
+        assert_eq!(next_check_after(&refs(&events), at(9, 5, 0)), at(9, 6, 0));
+    }
+
+    #[test]
+    fn outside_every_window_the_check_waits_for_the_next_one() {
+        let events = [
+            CalendarEvent {
+                start: at(10, 0, 0),
+                end: at(10, 30, 0),
+                ..event("later")
+            },
+            event("a"),
+        ];
+        assert_eq!(
+            next_check_after(&refs(&events), at(8, 53, 30)),
+            at(8, 54, 0)
+        );
+        let mut toasts = MeetingToasts::default();
+        tick(&mut toasts, &events, at(8, 53, 30), true);
+        assert!(!toasts.is_due_for_check(at(8, 53, 59)));
+        assert!(toasts.is_due_for_check(at(8, 54, 0)));
+        assert_eq!(toasts.next_check(), Some(at(8, 54, 0)));
+    }
+
+    #[test]
+    fn a_far_or_quiet_calendar_is_still_checked_once_a_minute() {
+        let far = [CalendarEvent {
+            start: at(15, 0, 0),
+            end: at(16, 0, 0),
+            ..event("far")
+        }];
+        assert_eq!(next_check_after(&refs(&far), at(8, 0, 0)), at(8, 1, 0));
+        let declined = [CalendarEvent {
+            response: ResponseType::Declined,
+            ..event("a")
+        }];
+        assert_eq!(
+            next_check_after(&refs(&declined), at(8, 58, 0)),
+            at(8, 59, 0)
+        );
+        assert_eq!(next_check_after(&[], at(8, 0, 0)), at(8, 1, 0));
+    }
+
+    #[test]
+    fn a_calendar_change_makes_the_check_due_at_once() {
+        let mut toasts = MeetingToasts::default();
+        tick(&mut toasts, &[], at(8, 0, 0), true);
+        assert!(!toasts.is_due_for_check(at(8, 0, 10)));
+        toasts.recheck();
+        assert!(toasts.is_due_for_check(at(8, 0, 10)));
+    }
+
+    #[test]
+    fn the_week_view_adds_only_events_the_agenda_lacks() {
+        let agenda = [event("a")];
+        let mut week = CalendarWeek::default();
+        week.events = vec![event("a"), event("b"), event("b")];
+        let ids = |events: Vec<&CalendarEvent>| -> Vec<String> {
+            events.iter().map(|event| event.object_id.clone()).collect()
+        };
+        assert_eq!(ids(reminder_source_events(&agenda, &week)), ["a", "b"]);
+        week.from_cache = true;
+        assert_eq!(ids(reminder_source_events(&agenda, &week)), ["a"]);
     }
 }
