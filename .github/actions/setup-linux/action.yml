@@ -29,6 +29,11 @@ runs:
         # apt.llvm.org's llvm.sh adds their apt repo and installs clang-21 (lld-21
         # and friends alongside). The distro clang above stays: it carries
         # libclang-dev, which bindgen loads for nokhwa, and mold is the linker.
-        curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
-        sudo bash "$RUNNER_TEMP/llvm.sh" 21
-        sudo apt-get install --no-install-recommends -y clang-21
+        # apt.llvm.org sometimes stalls for many minutes; a fresh attempt is usually fast.
+        curl -fsSL --retry 3 https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+        for attempt in 1 2 3; do
+          sudo timeout 240 bash "$RUNNER_TEMP/llvm.sh" 21 &&
+            sudo timeout 240 apt-get install --no-install-recommends -y clang-21 && break
+          [ "$attempt" = 3 ] && exit 1
+          echo "clang-21 install attempt $attempt failed, retrying"
+        done
