@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Italiano
 common:
+  copied: Copiato
   cancel: Annulla
   save: Salva
   upload: Carica

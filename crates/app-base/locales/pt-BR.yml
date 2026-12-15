@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Português (Brasil)
 common:
+  copied: Copiado
   cancel: Cancelar
   save: Salvar
   upload: Carregar

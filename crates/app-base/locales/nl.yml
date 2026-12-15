@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Nederlands
 common:
+  copied: Gekopieerd
   cancel: Annuleren
   save: Opslaan
   close: Sluiten
