@@ -1,6 +1,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::ui_locale::{tr, tr_with};
 
 const FALLBACK_FILE_NAME: &str = "file";
@@ -13,7 +15,7 @@ const DEMO_DIRECTORY: &str = "rusty-teams-demo";
 const ASK_KEY: &str = "ask_where_to_save_files";
 const DEMO_CONTENT: &[u8] = b"Rusty Teams demo file\n";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadState {
     Saving(u8),
     Saved(PathBuf),
@@ -86,7 +88,7 @@ pub fn progress_fraction(state: Option<&DownloadState>) -> Option<f32> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DownloadKey {
     pub conversation_id: String,
     pub message_key: String,
@@ -103,7 +105,7 @@ impl DownloadKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadEntry {
     pub key: DownloadKey,
     pub name: String,
@@ -111,7 +113,7 @@ pub struct DownloadEntry {
     pub state: DownloadState,
 }
 
-/// Downloads in the order they were started, one entry per file. Kept in memory for the run.
+/// Downloads in the order they were started, one entry per file. Saved files survive a restart.
 #[derive(Default)]
 pub struct Downloads {
     entries: Vec<DownloadEntry>,
@@ -128,6 +130,23 @@ impl Downloads {
 
     pub fn entries(&self) -> &[DownloadEntry] {
         &self.entries
+    }
+
+    pub fn saved_entries(&self) -> Vec<DownloadEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| matches!(entry.state, DownloadState::Saved(_)))
+            .cloned()
+            .collect()
+    }
+
+    pub fn restore_saved(&mut self, entries: impl IntoIterator<Item = DownloadEntry>) {
+        for entry in entries {
+            if !matches!(entry.state, DownloadState::Saved(_)) || self.entry(&entry.key).is_some() {
+                continue;
+            }
+            self.entries.push(entry);
+        }
     }
 
     pub fn states_for(
@@ -175,7 +194,15 @@ impl Downloads {
             return;
         }
         entry.state = match outcome {
-            Ok(path) => DownloadState::Saved(path),
+            Ok(path) => {
+                if let Some(name) = path.file_name() {
+                    let name = name.to_string_lossy();
+                    if !name.is_empty() {
+                        entry.name = name.into_owned();
+                    }
+                }
+                DownloadState::Saved(path)
+            }
             Err(reason) => DownloadState::Failed(reason),
         };
     }
@@ -306,6 +333,14 @@ pub fn reveal_target(path: &Path, exists: bool, fallback_folder: PathBuf) -> Rev
     } else {
         RevealTarget::Folder(fallback_folder)
     }
+}
+
+/// The folder to show when a saved file is gone: its folder if it still exists, else Downloads.
+pub fn saved_folder(path: &Path) -> PathBuf {
+    path.parent()
+        .filter(|folder| folder.is_dir())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(downloads_directory)
 }
 
 fn home_dir() -> Option<&'static Path> {
@@ -682,6 +717,50 @@ mod tests {
             .collect();
         assert_eq!(names, ["notes.txt", "report.pdf"]);
         assert_eq!(downloads.state(&first), Some(&DownloadState::Saving(0)));
+    }
+
+    #[test]
+    fn finishing_uses_the_saved_file_name() {
+        let mut downloads = Downloads::default();
+        let key = DownloadKey::new("chat", "m1", "u1");
+        downloads.begin(&key, "report.pdf", "Design");
+        downloads.finish(&key, Ok(PathBuf::from("/d/report (1).pdf")));
+        assert_eq!(
+            downloads.entry(&key).map(|entry| entry.name.as_str()),
+            Some("report (1).pdf")
+        );
+    }
+
+    #[test]
+    fn only_saved_entries_are_restored_after_a_restart() {
+        let mut downloads = Downloads::default();
+        let saved = DownloadKey::new("chat", "m1", "u1");
+        let failed = DownloadKey::new("chat", "m2", "u2");
+        downloads.begin(&saved, "a.pdf", "Design");
+        downloads.finish(&saved, Ok(PathBuf::from("/d/a.pdf")));
+        downloads.begin(&failed, "b.pdf", "Design");
+        downloads.finish(&failed, Err("offline".into()));
+        let saved_entries = downloads.saved_entries();
+        assert_eq!(saved_entries.len(), 1);
+        assert_eq!(saved_entries[0].key, saved);
+        let mut restored = Downloads::default();
+        restored.restore_saved(saved_entries);
+        assert_eq!(
+            restored.state(&saved),
+            Some(&DownloadState::Saved(PathBuf::from("/d/a.pdf")))
+        );
+        assert_eq!(restored.state(&failed), None);
+    }
+
+    #[test]
+    fn a_missing_saved_file_falls_back_to_an_existing_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let gone = directory.path().join("gone.pdf");
+        assert_eq!(saved_folder(&gone), directory.path());
+        assert_eq!(
+            saved_folder(Path::new("/nonexistent-folder/gone.pdf")),
+            downloads_directory()
+        );
     }
 
     #[test]

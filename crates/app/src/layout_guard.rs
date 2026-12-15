@@ -3637,6 +3637,14 @@ mod frames {
                 "download row {index} has no height"
             );
         }
+        let close = visual
+            .debug_bounds("downloads-close")
+            .expect("downloads close button");
+        visual.simulate_mouse_down(close.center(), MouseButton::Left, Default::default());
+        visual.simulate_mouse_up(close.center(), MouseButton::Left, Default::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.render_frame(cx));
+        assert!(visual.debug_bounds(DOWNLOADS_DIALOG_TAG).is_none());
     }
 
     const NAV_LABEL_SIZES: [(f32, f32); 3] = [(960., 640.), (1280., 800.), (1920., 1080.)];

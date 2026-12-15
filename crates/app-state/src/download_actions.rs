@@ -1,11 +1,21 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use app_base::channel_files::DownloadSource;
-use app_base::downloads::DownloadKey;
+use app_base::downloads::{self, DownloadKey, PartFile};
+use app_base::ui_locale::tr;
 use gpui_kit::Context;
 use teams_core::FileCard;
+use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app_state::{AppEvent, AppState};
+use crate::app_state::{AppEvent, AppState, selection_for, selection_title};
+use crate::backend::Engine;
+use crate::notice::short_error;
+use crate::runtime;
+
+const DOWNLOADS_META_KEY: &str = "downloads_history";
+const DEMO_DOWNLOAD_STEPS: u8 = 10;
+const DEMO_DOWNLOAD_STEP: Duration = Duration::from_millis(100);
 
 /// What a file download was started from, so it can run again after a failure.
 #[derive(Debug, Clone)]
@@ -14,17 +24,126 @@ pub struct DownloadRequest {
     pub source: DownloadSource,
 }
 
-impl AppState {
-    pub fn remember_download_request(&mut self, key: DownloadKey, request: DownloadRequest) {
-        self.download_requests.insert(key, request);
-    }
+enum DownloadEvent {
+    Progress(u8),
+    Finished(Result<PathBuf, String>),
+}
 
+async fn save_file(
+    engine: &Engine,
+    card: &FileCard,
+    target: &Path,
+    source: &DownloadSource,
+    events: &UnboundedSender<DownloadEvent>,
+) -> Result<PathBuf, String> {
+    let mut part = PartFile::create_at(target).map_err(|error| short_error(&error))?;
+    let write = |bytes: &[u8]| part.write(bytes);
+    let progress = |percent| {
+        let _ = events.send(DownloadEvent::Progress(percent));
+    };
+    match source {
+        DownloadSource::Share => engine.download_file(&card.open_url, write, progress).await,
+        DownloadSource::Library(file) => engine.download_library_file(file, write, progress).await,
+    }
+    .map_err(|error| short_error(&error))?;
+    part.finish().map_err(|error| short_error(&error))
+}
+
+pub(crate) fn load_saved_downloads(store: &store::Store) -> downloads::Downloads {
+    let entries = store
+        .meta(DOWNLOADS_META_KEY)
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str::<Vec<downloads::DownloadEntry>>(&json).ok())
+        .unwrap_or_default();
+    let mut saved = downloads::Downloads::default();
+    saved.restore_saved(entries);
+    saved
+}
+
+impl AppState {
     pub fn download_request(&self, key: &DownloadKey) -> Option<DownloadRequest> {
-        self.download_requests.get(key).cloned()
+        let mut request = self.download_requests.get(key)?.clone();
+        if let DownloadSource::Library(file) = &mut request.source {
+            file.cached_url = None;
+        }
+        Some(request)
     }
 
     pub fn open_downloads(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppEvent::DownloadsDialog);
+    }
+
+    pub fn start_download(
+        &mut self,
+        key: DownloadKey,
+        card: FileCard,
+        source: DownloadSource,
+        target: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let source_title = selection_for(&self.sidebar, &key.conversation_id)
+            .map(|selection| selection_title(&self.sidebar, &selection))
+            .unwrap_or_else(|| tr("common.chat"));
+        if !self.downloads.begin(&key, &card.name, &source_title) {
+            return false;
+        }
+        self.download_requests.insert(
+            key.clone(),
+            DownloadRequest {
+                card: card.clone(),
+                source: source.clone(),
+            },
+        );
+        self.notify_downloads(cx);
+        let demo = self.mode.demo;
+        let engine = self.engine.clone();
+        if demo {
+            cx.spawn(async move |this, cx| {
+                for step in 1..=DEMO_DOWNLOAD_STEPS {
+                    cx.background_executor().timer(DEMO_DOWNLOAD_STEP).await;
+                    let percent = (u32::from(step) * 100 / u32::from(DEMO_DOWNLOAD_STEPS)) as u8;
+                    if this
+                        .update(cx, |state, cx| {
+                            state.set_download_progress(&key, percent, cx)
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let outcome =
+                    downloads::write_demo_file(&target).map_err(|error| short_error(&error));
+                this.update(cx, |state, cx| state.finish_download(&key, outcome, cx))
+                    .ok();
+            })
+            .detach();
+            return true;
+        }
+        let Some(engine) = engine else {
+            self.finish_download(&key, Err(tr("conversation.notice.not_connected")), cx);
+            return true;
+        };
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
+        drop(runtime::spawn(async move {
+            let outcome = save_file(&engine, &card, &target, &source, &sender).await;
+            let _ = sender.send(DownloadEvent::Finished(outcome));
+        }));
+        cx.spawn(async move |this, cx| {
+            while let Some(event) = receiver.recv().await {
+                let updated = this.update(cx, |state, cx| match event {
+                    DownloadEvent::Progress(percent) => {
+                        state.set_download_progress(&key, percent, cx)
+                    }
+                    DownloadEvent::Finished(outcome) => state.finish_download(&key, outcome, cx),
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        true
     }
 
     pub fn begin_download(
@@ -57,8 +176,27 @@ impl AppState {
         outcome: Result<PathBuf, String>,
         cx: &mut Context<Self>,
     ) {
+        let saved = outcome.is_ok();
         self.downloads.finish(key, outcome);
+        if saved {
+            self.download_requests.remove(key);
+            self.persist_downloads();
+        }
         self.notify_downloads(cx);
+    }
+
+    fn persist_downloads(&self) {
+        let saved = self.downloads.saved_entries();
+        let json = match serde_json::to_string(&saved) {
+            Ok(json) => json,
+            Err(error) => {
+                log::warn!("serializing {DOWNLOADS_META_KEY} failed: {error}");
+                return;
+            }
+        };
+        if let Err(error) = self.store.set_meta(DOWNLOADS_META_KEY, &json) {
+            log::warn!("saving {DOWNLOADS_META_KEY} failed: {error}");
+        }
     }
 
     fn notify_downloads(&mut self, cx: &mut Context<Self>) {

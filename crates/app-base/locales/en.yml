@@ -1290,7 +1290,7 @@ status:
   clear_message: Clear message
 downloads:
   title: "Downloads"
-  empty: "Files you download appear here."
+  empty: "Files from chats and channels that you download appear here."
   show_in_folder: "Show in folder"
   failed: "Save failed: %{reason}"
 status_menu:

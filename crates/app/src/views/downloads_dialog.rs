@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -23,7 +24,6 @@ const ROW_GAP: f32 = 4.;
 const BACKDROP_OPACITY: f32 = 0.55;
 const CLOSE_SIZE: f32 = 28.;
 const ICON_SIZE: f32 = 18.;
-const ACTION_ICON_SIZE: f32 = 15.;
 const PROGRESS_WIDTH: f32 = 120.;
 const PROGRESS_HEIGHT: f32 = 4.;
 const LIST_MAX_HEIGHT: f32 = 420.;
@@ -83,6 +83,7 @@ impl DownloadsDialog {
             .child(
                 div()
                     .id("downloads-close")
+                    .debug_selector(|| "downloads-close".into())
                     .size(px(CLOSE_SIZE))
                     .flex_none()
                     .flex()
@@ -91,6 +92,7 @@ impl DownloadsDialog {
                     .rounded_full()
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::popup_hover()))
+                    .aria_label(tr("common.close"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DownloadsDialogEvent::Close)))
                     .child(symbol("close", 16., theme::text_muted())),
             )
@@ -181,7 +183,7 @@ impl DownloadsDialog {
                 let path = path.clone();
                 action_button(
                     format!("downloads-reveal-{index}"),
-                    "folder_open",
+                    IconName::FolderOpen,
                     tr("downloads.show_in_folder"),
                     move |_, _, cx| reveal_download(&path, cx),
                 )
@@ -191,7 +193,7 @@ impl DownloadsDialog {
                 let key = entry.key.clone();
                 action_button(
                     format!("downloads-retry-{index}"),
-                    "refresh",
+                    IconName::RefreshCw,
                     tr("common.retry"),
                     cx.listener(move |_, _, _, cx| {
                         cx.emit(DownloadsDialogEvent::Retry(key.clone()))
@@ -236,10 +238,7 @@ impl DownloadsDialog {
 }
 
 fn reveal_download(path: &Path, cx: &mut App) {
-    let folder = path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(downloads::downloads_directory);
+    let folder = downloads::saved_folder(path);
     match downloads::reveal_target(path, path.exists(), folder) {
         RevealTarget::File(path) => downloads::reveal_in_file_manager(&path),
         RevealTarget::Folder(folder) => cx.open_with_system(&folder),
@@ -248,22 +247,16 @@ fn reveal_download(path: &Path, cx: &mut App) {
 
 fn action_button(
     id: String,
-    symbol_name: &'static str,
+    icon_name: IconName,
     label: String,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    h_flex()
-        .id(SharedString::from(id))
+) -> Button {
+    Button::new(SharedString::from(id))
+        .ghost()
+        .compact()
         .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .px(px(8.))
-        .py(px(4.))
-        .rounded(px(6.))
-        .cursor_pointer()
-        .hover(|button| button.bg(theme::popup_hover()))
-        .child(symbol(symbol_name, ACTION_ICON_SIZE, theme::text_muted()))
-        .child(div().text_size(px(12.)).child(label))
+        .icon(icon_name)
+        .label(label)
         .on_click(on_click)
 }
 

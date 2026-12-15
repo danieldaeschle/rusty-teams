@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -77,14 +77,12 @@ use super::text_viewer::open_text_viewer;
 use super::toolbar_placement::{TimelineBounds, record_bounds};
 use super::widgets::{icon, symbol};
 use crate::agents::{AgentRun, StartRequest};
-use crate::app_state::{AppEvent, AppState, Selection, selection_for, selection_title};
-use crate::backend::Engine;
+use crate::app_state::{AppEvent, AppState, Selection, selection_title};
 use crate::card_state::CardScope;
 use crate::channel_files::DownloadSource;
 use crate::chat_settings_actions::ChannelPostOrder;
 use crate::demo_library::DemoLibrary;
-use crate::download_actions::DownloadRequest;
-use crate::downloads::{self, ClickAction, DownloadKey, Downloads, PartFile, RevealTarget};
+use crate::downloads::{self, ClickAction, DownloadKey, Downloads, RevealTarget};
 use crate::emoji;
 use crate::i18n::{tr, tr_with};
 use crate::image_view_gallery::{
@@ -141,8 +139,6 @@ const OLDER_EMPTY_PAGE_GAP: Duration = Duration::from_secs(1);
 const MAX_EMPTY_OLDER_ROUNDS: usize = 3;
 const META_USER_ID: &str = "me_user_id";
 const PENDING_KEY_PREFIX: &str = "pending-";
-const DEMO_DOWNLOAD_STEPS: u8 = 10;
-const DEMO_DOWNLOAD_STEP: Duration = Duration::from_millis(100);
 const JUMP_SCAN_LIMIT: usize = 5000;
 const JUMP_CONTEXT_MESSAGES: usize = 12;
 const PROGRESS_DELAY: Duration = Duration::from_millis(400);
@@ -528,31 +524,6 @@ fn shown_in_view(mode: &ViewMode, record: &store::OutboxRecord) -> bool {
     }
 }
 
-enum DownloadEvent {
-    Progress(u8),
-    Finished(Result<PathBuf, String>),
-}
-
-async fn save_file(
-    engine: &Engine,
-    card: &FileCard,
-    target: &Path,
-    source: &DownloadSource,
-    events: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
-) -> Result<PathBuf, String> {
-    let mut part = PartFile::create_at(target).map_err(|error| short_error(&error))?;
-    let write = |bytes: &[u8]| part.write(bytes);
-    let progress = |percent| {
-        let _ = events.send(DownloadEvent::Progress(percent));
-    };
-    match source {
-        DownloadSource::Share => engine.download_file(&card.open_url, write, progress).await,
-        DownloadSource::Library(file) => engine.download_library_file(file, write, progress).await,
-    }
-    .map_err(|error| short_error(&error))?;
-    part.finish().map_err(|error| short_error(&error))
-}
-
 impl ConversationView {
     fn file_actions(
         &self,
@@ -817,21 +788,11 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let key = DownloadKey::new(conversation_id, message_key, &card.open_url);
-        let request = DownloadRequest {
-            card: card.clone(),
-            source: source.clone(),
-        };
-        self.app.update(cx, |state, _| {
-            state.remember_download_request(key.clone(), request);
-        });
         let current = self.app.read(cx).downloads.state(&key).cloned();
         match downloads::click_action(current.as_ref()) {
             ClickAction::Ignore => {}
             ClickAction::Reveal(path) => {
-                let folder = path
-                    .parent()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(downloads::downloads_directory);
+                let folder = downloads::saved_folder(&path);
                 match downloads::reveal_target(&path, path.exists(), folder) {
                     RevealTarget::File(path) => downloads::reveal_in_file_manager(&path),
                     RevealTarget::Folder(folder) => cx.open_with_system(&folder),
@@ -874,80 +835,9 @@ impl ConversationView {
         target: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let (demo, engine, source_title) = {
-            let state = self.app.read(cx);
-            let source_title = selection_for(&state.sidebar, &key.conversation_id)
-                .map(|selection| selection_title(&state.sidebar, &selection))
-                .unwrap_or_else(|| tr("common.chat"));
-            (state.mode.demo, state.engine.clone(), source_title)
-        };
-        let began = self.app.update(cx, |state, cx| {
-            state.begin_download(key.clone(), &card.name, &source_title, cx)
+        self.app.update(cx, |state, cx| {
+            state.start_download(key, card, source, target, cx);
         });
-        if !began {
-            return;
-        }
-        cx.notify();
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
-        if demo {
-            cx.spawn(async move |this, cx| {
-                for step in 1..=DEMO_DOWNLOAD_STEPS {
-                    cx.background_executor().timer(DEMO_DOWNLOAD_STEP).await;
-                    let percent = (u32::from(step) * 100 / u32::from(DEMO_DOWNLOAD_STEPS)) as u8;
-                    let progressed = this.update(cx, |this, cx| {
-                        this.app.update(cx, |state, cx| {
-                            state.set_download_progress(&key, percent, cx)
-                        });
-                        cx.notify();
-                    });
-                    if progressed.is_err() {
-                        return;
-                    }
-                }
-                let outcome =
-                    downloads::write_demo_file(&target).map_err(|error| short_error(&error));
-                this.update(cx, |this, cx| {
-                    this.app
-                        .update(cx, |state, cx| state.finish_download(&key, outcome, cx));
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-            return;
-        }
-        let Some(engine) = engine else {
-            self.app.update(cx, |state, cx| {
-                state.finish_download(&key, Err(tr("conversation.notice.not_connected")), cx)
-            });
-            return;
-        };
-        drop(runtime::spawn(async move {
-            let outcome = save_file(&engine, &card, &target, &source, &sender).await;
-            let _ = sender.send(DownloadEvent::Finished(outcome));
-        }));
-        cx.spawn(async move |this, cx| {
-            while let Some(event) = receiver.recv().await {
-                let updated = this.update(cx, |this, cx| {
-                    match event {
-                        DownloadEvent::Progress(percent) => {
-                            this.app.update(cx, |state, cx| {
-                                state.set_download_progress(&key, percent, cx)
-                            });
-                        }
-                        DownloadEvent::Finished(outcome) => {
-                            this.app
-                                .update(cx, |state, cx| state.finish_download(&key, outcome, cx));
-                        }
-                    }
-                    cx.notify();
-                });
-                if updated.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     pub fn retry_download(&mut self, key: DownloadKey, cx: &mut Context<Self>) {
