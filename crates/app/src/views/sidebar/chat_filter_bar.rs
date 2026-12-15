@@ -43,12 +43,14 @@ impl SidebarView {
             self.open_tab(SidebarTab::Chats, cx);
         }
         if self.chat_filter.toggle(pill) {
+            super::save_chat_filter_pills(&self.state.read(cx).store, &self.chat_filter.pills);
             cx.notify();
         }
     }
 
     pub fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_filter.clear();
+        super::save_chat_filter_pills(&self.state.read(cx).store, &self.chat_filter.pills);
         if let Some(input) = &self.filter_input {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }

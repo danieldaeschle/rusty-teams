@@ -54,6 +54,8 @@ pub(crate) mod chat_filter_bar;
 
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
+const CHAT_FILTER_PILLS_META_KEY: &str = "sidebar_chat_filter_pills";
+const CHANNEL_UNREAD_META_KEY: &str = "sidebar_channel_filter_unread";
 const ROW_HEIGHT: f32 = 54.;
 const ROW_MORE_TOP: f32 = 6.;
 const ROW_MORE_RIGHT: f32 = 6.;
@@ -499,6 +501,11 @@ impl SidebarView {
             SidebarTab::Chats
         };
         let collapsed_teams = load_collapsed_teams(&state.read(cx).store);
+        let chat_filter = load_chat_filter(&state.read(cx).store);
+        let channel_filter = crate::channel_filter::ChannelFilter {
+            unread_only: load_channel_unread_only(&state.read(cx).store),
+            ..Default::default()
+        };
         let activity = activity_panel.read(cx).activity();
         let activity_observation = cx.observe(&activity, |view, _, cx| {
             if view
@@ -521,9 +528,9 @@ impl SidebarView {
             older_chats_seen: Cell::new((false, false)),
             section_ids: RefCell::new(Vec::new()),
             channels_scroll: ScrollHandle::new(),
-            chat_filter: ChatFilter::default(),
+            chat_filter,
             filter_box_open: false,
-            channel_filter: Default::default(),
+            channel_filter,
             channel_filter_open: false,
             channel_filter_input: None,
             channel_filter_subscription: None,
@@ -2298,6 +2305,66 @@ fn serialize_collapsed_teams(collapsed_teams: &HashSet<String>) -> String {
 
 fn parse_collapsed_teams(value: &str) -> HashSet<String> {
     serde_json::from_str(value).unwrap_or_default()
+}
+
+fn pill_key(pill: crate::chat_filter::ChatFilterPill) -> &'static str {
+    use crate::chat_filter::ChatFilterPill;
+    match pill {
+        ChatFilterPill::Unread => "unread",
+        ChatFilterPill::Mentions => "mentions",
+        ChatFilterPill::Chats => "chats",
+        ChatFilterPill::Meetings => "meetings",
+        ChatFilterPill::Muted => "muted",
+    }
+}
+
+fn pill_from_key(key: &str) -> Option<crate::chat_filter::ChatFilterPill> {
+    use crate::chat_filter::ChatFilterPill;
+    match key {
+        "unread" => Some(ChatFilterPill::Unread),
+        "mentions" => Some(ChatFilterPill::Mentions),
+        "chats" => Some(ChatFilterPill::Chats),
+        "meetings" => Some(ChatFilterPill::Meetings),
+        "muted" => Some(ChatFilterPill::Muted),
+        _ => None,
+    }
+}
+
+fn load_chat_filter(store: &Store) -> ChatFilter {
+    let mut filter = ChatFilter::default();
+    let Some(raw) = store.meta(CHAT_FILTER_PILLS_META_KEY).ok().flatten() else {
+        return filter;
+    };
+    let keys: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    for key in keys {
+        if let Some(pill) = pill_from_key(&key) {
+            filter.toggle(pill);
+        }
+    }
+    filter
+}
+
+pub(super) fn save_chat_filter_pills(store: &Store, pills: &[crate::chat_filter::ChatFilterPill]) {
+    let keys: Vec<&'static str> = pills.iter().copied().map(pill_key).collect();
+    if let Ok(json) = serde_json::to_string(&keys) {
+        let _ = store.set_meta(CHAT_FILTER_PILLS_META_KEY, &json);
+    }
+}
+
+fn load_channel_unread_only(store: &Store) -> bool {
+    store
+        .meta(CHANNEL_UNREAD_META_KEY)
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("true")
+}
+
+pub(super) fn save_channel_unread_only(store: &Store, unread_only: bool) {
+    let _ = store.set_meta(
+        CHANNEL_UNREAD_META_KEY,
+        if unread_only { "true" } else { "false" },
+    );
 }
 
 fn team_holds(entry: &SidebarTeam, selected: Option<&Selection>) -> bool {

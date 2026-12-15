@@ -182,6 +182,10 @@ impl SidebarView {
                         .child(channel_unread_pill())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.channel_filter.unread_only = !this.channel_filter.unread_only;
+                            super::save_channel_unread_only(
+                                &this.state.read(cx).store,
+                                this.channel_filter.unread_only,
+                            );
                             cx.notify();
                         })),
                 ),
