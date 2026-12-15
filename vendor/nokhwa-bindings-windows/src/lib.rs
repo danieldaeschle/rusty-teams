@@ -80,7 +80,7 @@ pub mod wmf {
     };
     use windows::Win32::Media::DirectShow::{CameraControl_Flags_Auto, CameraControl_Flags_Manual};
     use windows::Win32::Media::MediaFoundation::{
-        MFCreateSample, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
+        MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
         MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     };
     use windows::{
@@ -454,6 +454,8 @@ pub mod wmf {
         /// MF sample timestamps are relative to stream start, so
         /// `stream_epoch + sample_time` gives us an absolute wallclock.
         stream_epoch: Option<Duration>,
+        // rusty-teams patch: the reader reported an error or the end of the stream.
+        stream_ended: bool,
     }
 
     impl MediaFoundationDevice {
@@ -539,6 +541,7 @@ pub mod wmf {
                         device_format: CameraFormat::default(),
                         source_reader: ManuallyDrop::new(source_reader),
                         stream_epoch: None,
+                        stream_ended: false,
                     })
                 }
                 CameraIndex::String(s) => {
@@ -1113,12 +1116,15 @@ pub mod wmf {
         }
 
         pub fn raw_bytes(&mut self) -> Result<(Cow<'_, [u8]>, Option<Duration>), NokhwaError> {
-            let mut imf_sample: Option<IMFSample> = match unsafe { MFCreateSample() } {
-                Ok(sample) => Some(sample),
-                Err(why) => {
-                    return Err(NokhwaError::ReadFrameError(why.to_string()));
-                }
-            };
+            // rusty-teams patch: the reader must not be used again after it reported an error.
+            if self.stream_ended {
+                return Err(NokhwaError::ReadFrameError(
+                    "the camera stream ended".to_string(),
+                ));
+            }
+            // rusty-teams patch: `ReadSample` overwrites this without releasing it. Upstream put a
+            // new sample here, which leaked on every read.
+            let mut imf_sample: Option<IMFSample> = None;
             let mut stream_flags = 0;
             let mut sample_time_100ns: i64 = 0;
             if let Err(why) = unsafe {
@@ -1139,6 +1145,7 @@ pub mod wmf {
             // the caller too, so it can stop or give up on a camera that only sends gaps.
             let ended = (MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0) as u32;
             if stream_flags & ended != 0 {
+                self.stream_ended = true;
                 return Err(NokhwaError::ReadFrameError(format!(
                     "the camera stream ended (flags {stream_flags:#x})"
                 )));

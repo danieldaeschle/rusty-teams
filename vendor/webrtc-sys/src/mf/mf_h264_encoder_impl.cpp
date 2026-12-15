@@ -655,6 +655,20 @@ int32_t MFH264EncoderImpl::Encode(
   in_sample->SetSampleDuration(duration_100ns);
   ++frame_index_;
 
+  uint32_t outputs_ready = 0;
+  if (is_async_) {
+    const uint32_t outputs_before = outputs_;
+    if (!DrainAsyncReadyOutputs()) {
+      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+    }
+    outputs_ready = outputs_ - outputs_before;
+    if (!PumpAsyncUntilInputNeeded()) {
+      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+    }
+  }
+
+  // Only now: an output fetched above erases every timing up to its own time,
+  // which can include this frame's after a frame rate change.
   pending_meta_[sample_time] = PendingFrameMeta{
       input_frame.rtp_timestamp(),
       input_frame.render_time_ms(),
@@ -662,16 +676,6 @@ int32_t MFH264EncoderImpl::Encode(
   };
 
   if (is_async_) {
-    const uint32_t outputs_before = outputs_;
-    if (!DrainAsyncReadyOutputs()) {
-      pending_meta_.erase(sample_time);
-      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
-    }
-    const uint32_t outputs_ready = outputs_ - outputs_before;
-    if (!PumpAsyncUntilInputNeeded()) {
-      pending_meta_.erase(sample_time);
-      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
-    }
     --async_need_input_;
     HRESULT hr = mft_->ProcessInput(in_stream_id_, in_sample.Get(), 0);
     if (FAILED(hr)) {
