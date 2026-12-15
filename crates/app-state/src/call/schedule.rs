@@ -216,6 +216,7 @@ impl AppState {
         };
         let accounts = store::load_calendar_accounts(&self.store);
         let (teams_account, store) = (self.account.clone(), self.store.clone());
+        let log = self.diagnostics.clone();
         let created = runtime::spawn(async move {
             super::meeting_create::create_across_targets(
                 launcher,
@@ -223,6 +224,7 @@ impl AppState {
                 accounts,
                 teams_account,
                 store,
+                log,
             )
             .await
         });
@@ -342,6 +344,7 @@ impl AppState {
         let send_updates = self.rsvp_send_response;
         let store = self.store.clone();
         let teams_account = self.account.clone();
+        let log = self.diagnostics.clone();
         let deleted = runtime::spawn({
             let event_id = event_id.clone();
             async move {
@@ -357,6 +360,7 @@ impl AppState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::delete_google_event(
+                            &log,
                             &teams_account,
                             &store,
                             &mut accounts,
@@ -464,6 +468,7 @@ impl AppState {
         let Some(launcher) = launcher else {
             return;
         };
+        let log = self.diagnostics.clone();
         let (event_id, ical_uid) = (event.object_id.clone(), event.ical_uid.clone());
         let fetched = runtime::spawn({
             let event_id = event_id.clone();
@@ -477,13 +482,13 @@ impl AppState {
             let details = match fetched.await {
                 Ok(Ok(details)) => details,
                 Ok(Err(error)) => {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar peek: details failed for {event_id}: {error}"
                     ));
                     return;
                 }
                 Err(_) => {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calendar peek: details task join failed for {event_id}"
                     ));
                     return;
@@ -506,7 +511,7 @@ impl AppState {
                         .map(str::len)
                 })
                 .unwrap_or(0);
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "calendar peek: details ok for {event_id}, preview_chars={preview_chars}"
             ));
             this.update(cx, |state, cx| {
@@ -633,6 +638,7 @@ impl AppState {
         let comment = comment.to_owned();
         let store = self.store.clone();
         let teams_account = self.account.clone();
+        let log = self.diagnostics.clone();
         let answered = runtime::spawn({
             let event_id = event_id.clone();
             async move {
@@ -654,6 +660,7 @@ impl AppState {
                             account_id.ok_or_else(|| "Google account missing".to_owned())?;
                         let calendar = calendar_id.unwrap_or_else(|| "primary".to_owned());
                         let result = crate::google_calendar_sync::respond_google_event(
+                            &log,
                             &teams_account,
                             &store,
                             &mut accounts,

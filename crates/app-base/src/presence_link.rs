@@ -7,6 +7,8 @@ use session::Session;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
+use crate::diagnostics::SessionDiagnostics;
+
 const FALLBACK_AFTER: Duration = Duration::from_secs(120);
 const FALLBACK_INTERVAL: Duration = Duration::from_secs(120);
 const CHECK_INTERVAL: Duration = Duration::from_secs(30);
@@ -44,13 +46,14 @@ pub fn start(
     activity: watch::Receiver<bool>,
     resend: Arc<Notify>,
     unregister: &Unregister,
+    log: SessionDiagnostics,
 ) -> mpsc::UnboundedSender<LinkSignal> {
     let (signals, receiver) = mpsc::unbounded_channel();
     let (sender, unregisters) = mpsc::unbounded_channel();
     if let Ok(mut senders) = unregister.0.lock() {
         senders.push(sender);
     }
-    let link = Link::new(PresenceService::new(session), activity, resend);
+    let link = Link::new(PresenceService::new(session), activity, resend, log);
     tokio::spawn(link.run(receiver, unregisters));
     signals
 }
@@ -125,6 +128,7 @@ struct Link<T: CardTransport> {
     last_report: Option<Instant>,
     retry: RetryState,
     endpoint_logged: bool,
+    log: SessionDiagnostics,
 }
 
 impl<T: CardTransport> Link<T> {
@@ -132,6 +136,7 @@ impl<T: CardTransport> Link<T> {
         service: PresenceService<T>,
         activity: watch::Receiver<bool>,
         resend: Arc<Notify>,
+        log: SessionDiagnostics,
     ) -> Self {
         Link {
             service,
@@ -144,6 +149,7 @@ impl<T: CardTransport> Link<T> {
             last_report: None,
             retry: RetryState::default(),
             endpoint_logged: false,
+            log,
         }
     }
 
@@ -231,7 +237,7 @@ impl<T: CardTransport> Link<T> {
         if !self.endpoint_logged {
             self.endpoint_logged = true;
             let endpoint = self.service.endpoint().await;
-            crate::diagnostics::record(format!(
+            self.log.record(format!(
                 "presence: service {} with a token for {}",
                 endpoint.base, endpoint.resource
             ));
@@ -247,9 +253,8 @@ impl<T: CardTransport> Link<T> {
             }
             Err(error) => {
                 if let Some(message) = self.retry.failed(now, &error) {
-                    crate::diagnostics::record(format!(
-                        "presence: endpoint not registered: {message}"
-                    ));
+                    self.log
+                        .record(format!("presence: endpoint not registered: {message}"));
                 }
             }
         }
@@ -273,7 +278,8 @@ impl<T: CardTransport> Link<T> {
         {
             return;
         }
-        crate::diagnostics::record(format!("presence: activity not reported: {error}"));
+        self.log
+            .record(format!("presence: activity not reported: {error}"));
     }
 }
 
@@ -335,7 +341,16 @@ mod tests {
             statuses: Mutex::new(statuses),
             sent: sent.clone(),
         });
-        (Link::new(service, activity, resend.clone()), sent, resend)
+        (
+            Link::new(
+                service,
+                activity,
+                resend.clone(),
+                SessionDiagnostics::default(),
+            ),
+            sent,
+            resend,
+        )
     }
 
     fn calls(sent: &Sent) -> Vec<String> {

@@ -401,6 +401,7 @@ impl Switcher {
         let Some(session) = state.personal_session.clone() else {
             return;
         };
+        let log = state.diagnostics.clone();
         if !query.contains('@') {
             return;
         }
@@ -420,7 +421,7 @@ impl Switcher {
             let people = match receiver.await {
                 Ok(Ok(people)) => people,
                 Ok(Err(error)) => {
-                    app_base::diagnostics::record(format!("search suggestions: {error}"));
+                    log.record(format!("search suggestions: {error}"));
                     return;
                 }
                 Err(_) => return,

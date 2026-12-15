@@ -100,7 +100,7 @@ impl EventPeek {
             .as_ref()
             .map(|value| value.chars().count())
             .unwrap_or(0);
-        app_base::diagnostics::record(format!(
+        state.read(cx).diagnostics.record(format!(
             "calendar peek: open {event_key} preview_chars={opening_preview}"
         ));
         state.update(cx, |app, cx| app.enrich_calendar_event(&event_key, cx));
@@ -143,7 +143,7 @@ impl EventPeek {
             .map(|value| value.chars().count())
             .unwrap_or(0);
         if pulled != opening_preview {
-            app_base::diagnostics::record(format!(
+            peek.state.read(cx).diagnostics.record(format!(
                 "calendar peek: pulled preview_chars={pulled} for {event_key}"
             ));
         }

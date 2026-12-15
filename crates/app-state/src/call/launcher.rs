@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::sync::{Notify, OnceCell, watch};
 use tokio::time::Instant;
 
+use app_base::diagnostics::SessionDiagnostics;
 use calling::camera::CameraStart;
 use calling::{
     AcceptMode, BackgroundCache, CallControl, CallEngine, CallHandle, CallSpec, CallState,
@@ -109,6 +110,7 @@ impl CallLauncher {
     pub fn start(
         transport: Arc<dyn Transport>,
         ringable: bool,
+        diagnostics: SessionDiagnostics,
         on_event: impl Fn(EngineEvent) + Send + 'static,
     ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
@@ -122,14 +124,22 @@ impl CallLauncher {
         let sessions = Arc::new(OnceCell::new());
         crate::runtime::handle().spawn(async move {
             let (engine, mut events) = start_with_retry(
-                || start_engine(transport.clone(), sessions.clone(), ringable),
+                &diagnostics,
+                || {
+                    start_engine(
+                        transport.clone(),
+                        sessions.clone(),
+                        ringable,
+                        diagnostics.clone(),
+                    )
+                },
                 &running.starts,
                 start_refused,
                 &START_RETRY_STEPS,
                 START_RETRY_STEADY,
             )
             .await;
-            crate::diagnostics::record("calls: engine ready, registered with the registrar");
+            diagnostics.record("calls: engine ready, registered with the registrar");
             engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
             engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
             running.engine.send_replace(Some(engine));
@@ -462,6 +472,7 @@ fn start_refused(error: &calling::Error) -> Option<Refused> {
 }
 
 async fn start_with_retry<T, E, F, S>(
+    log: &SessionDiagnostics,
     mut start: S,
     starts: &Starts,
     refused: impl Fn(&E) -> Option<Refused>,
@@ -485,13 +496,13 @@ where
         };
         starts.failed(refusal);
         if session::is_consumer_token_refused(&failure) {
-            crate::diagnostics::record("calls: engine not started: personal account");
+            log.record("calls: engine not started: personal account");
             std::future::pending::<()>().await;
         }
         let delay = steps.get(failures).copied().unwrap_or(steady);
         failures += 1;
         if failure != last_failure {
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "calls: engine start failed, retrying in {}s: {failure}",
                 delay.as_secs()
             ));
@@ -508,6 +519,7 @@ async fn start_engine(
     transport: Arc<dyn Transport>,
     sessions: Arc<OnceCell<(Session, Session)>>,
     ringable: bool,
+    log: SessionDiagnostics,
 ) -> calling::Result<(
     CallEngine,
     tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
@@ -521,11 +533,10 @@ async fn start_engine(
         })
         .await?
         .clone();
-    let dump_dir = crate::support::call_dumps_dir();
     let config = EngineConfig {
         ringable,
         wait_for_background: true,
-        dump_dir,
+        dump_dir: log.call_dumps_dir(),
         ..EngineConfig::default()
     };
     let (engine, events) = CallEngine::start(session, poll_session, config).await?;
@@ -534,9 +545,7 @@ async fn start_engine(
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match recovery.recv().await {
-                Ok(detail) => {
-                    crate::diagnostics::record(format!("calls: trouter recovery: {detail}"))
-                }
+                Ok(detail) => log.record(format!("calls: trouter recovery: {detail}")),
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             }
@@ -614,6 +623,7 @@ mod tests {
         let attempts = Arc::new(AtomicU32::new(0));
         let counter = attempts.clone();
         let started = runtime.block_on(start_with_retry(
+            &SessionDiagnostics::default(),
             move || {
                 let attempt = counter.fetch_add(1, Ordering::SeqCst);
                 async move {
@@ -739,6 +749,7 @@ mod tests {
         let retries = tokio::spawn(async move {
             let mut left = outcomes.into_iter();
             let started = start_with_retry(
+                &SessionDiagnostics::default(),
                 move || {
                     let outcome = left.next();
                     async move {

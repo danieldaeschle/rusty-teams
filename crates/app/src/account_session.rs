@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use app_base::account_context::{AccountContext, TeamsContext};
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::orgs::Orgs;
 use app_base::presence_link;
 use app_base::user_activity;
@@ -43,6 +44,7 @@ pub struct AccountSession {
     #[cfg(windows)]
     task_dialog_host: Option<Arc<webview::WebViewTransport>>,
     inline_video: Option<WebViewProfile>,
+    diagnostics: SessionDiagnostics,
     events: Option<mpsc::UnboundedReceiver<BackendEvent>>,
 }
 
@@ -98,6 +100,18 @@ impl AccountSession {
         let os_sso = arguments.demo
             || context == TeamsContext::Personal
             || !app_base::account_context::os_sso_refused(&account);
+        let diagnostics = match (arguments.demo, arguments.database.as_deref()) {
+            (true, _) => SessionDiagnostics::default(),
+            (false, Some(database)) => database
+                .parent()
+                .filter(|folder| !folder.as_os_str().is_empty())
+                .map(|folder| SessionDiagnostics::in_folder(folder.to_owned()))
+                .unwrap_or_default(),
+            (false, None) => account
+                .data_local_dir()
+                .map(SessionDiagnostics::in_folder)
+                .unwrap_or_default(),
+        };
         #[cfg(windows)]
         if !arguments.demo
             && arguments.database.is_none()
@@ -106,7 +120,7 @@ impl AccountSession {
             && context == TeamsContext::Work
             && !app_base::account_context::os_sso_profile_dropped(&account)
         {
-            drop_work_profile(&account);
+            drop_work_profile(&account, &diagnostics);
         }
         let mode = Mode {
             demo: arguments.demo,
@@ -166,6 +180,7 @@ impl AccountSession {
             #[cfg(windows)]
             task_dialog_host: None,
             inline_video,
+            diagnostics,
             events: None,
         }
     }
@@ -201,6 +216,7 @@ impl AccountSession {
                 ui_events.clone(),
                 stale_guest_logins,
                 self.orgs.active_guest().is_some(),
+                self.diagnostics.clone(),
             ));
         }
         #[cfg(windows)]
@@ -215,6 +231,7 @@ impl AccountSession {
             user_activity::track(user_input.clone()),
             self.context,
             self.presence.clone(),
+            self.diagnostics.clone(),
         );
         app_base::runtime::handle().spawn(async move {
             while let Some(event) = backend_events.recv().await {
@@ -297,6 +314,7 @@ impl AccountSession {
             #[cfg(windows)]
             task_dialog_host: self.task_dialog_host.clone(),
             inline_video: self.inline_video.clone(),
+            diagnostics: self.diagnostics.clone(),
         }
     }
 
@@ -317,6 +335,10 @@ impl AccountSession {
             state.task_dialog_host = self.task_dialog_host;
         }
         state.inline_video = self.inline_video;
+        if let Some(reports) = self.diagnostics.call_reports_dir() {
+            state.call_report_dir = reports;
+        }
+        state.diagnostics = self.diagnostics;
         Some(SessionEvents {
             receiver: self.events?,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -369,8 +391,11 @@ impl SessionEvents {
                 {
                     continue;
                 }
-                state.update(cx, |state, cx| state.apply(event, cx));
-                app_base::diagnostics::record_if_slow(&kind, started.elapsed());
+                let diagnostics = state.update(cx, |state, cx| {
+                    state.apply(event, cx);
+                    state.diagnostics.clone()
+                });
+                diagnostics.record_if_slow(&kind, started.elapsed());
             }
         })
         .detach();
@@ -397,7 +422,7 @@ pub(crate) fn open_store(path: &Path, account: &Account) -> Store {
 /// Drops the work WebView2 profile once, so Microsoft's account picker shows after a refused
 /// consumer token. The previous process may hold it a moment longer, hence the retries.
 #[cfg(windows)]
-fn drop_work_profile(account: &Account) {
+fn drop_work_profile(account: &Account, log: &SessionDiagnostics) {
     let folder = data_path(account, WEBVIEW_FOLDER);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while folder.exists() && std::time::Instant::now() < deadline {
@@ -407,7 +432,7 @@ fn drop_work_profile(account: &Account) {
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     if folder.exists() {
-        app_base::diagnostics::record("os sso: the work profile could not be removed");
+        log.record("os sso: the work profile could not be removed");
     } else {
         // Keep OS SSO off, but do not drop a fresh sign-in on every later start.
         app_base::account_context::mark_os_sso_profile_dropped(account);

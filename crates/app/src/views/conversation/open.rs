@@ -713,7 +713,10 @@ impl ConversationView {
             }
             None => self.rebuild_without_conversation(cx),
         }
-        app_base::diagnostics::record_if_slow("conversation rebuild", started.elapsed());
+        self.app
+            .read(cx)
+            .diagnostics
+            .record_if_slow("conversation rebuild", started.elapsed());
     }
     pub(super) fn rebuild_in_background(&mut self, cx: &mut Context<Self>) {
         let Some(plan) = self.rebuild_plan(false, cx) else {
@@ -748,10 +751,10 @@ impl ConversationView {
                 if view.rebuild_still_current(generation, &plan) {
                     let started = std::time::Instant::now();
                     view.finish_rebuild(plan, loaded, context, built, false, cx);
-                    app_base::diagnostics::record_if_slow(
-                        "conversation rebuild apply",
-                        started.elapsed(),
-                    );
+                    view.app
+                        .read(cx)
+                        .diagnostics
+                        .record_if_slow("conversation rebuild apply", started.elapsed());
                 }
             })
             .ok();
@@ -1502,6 +1505,7 @@ impl ConversationView {
         >,
         cx: &mut Context<Self>,
     ) {
+        let log = self.app.read(cx).diagnostics.clone();
         let Some(current) = self.current.as_mut() else {
             return;
         };
@@ -1520,7 +1524,7 @@ impl ConversationView {
                 if records.is_empty() {
                     current.older_empty_rounds += 1;
                     let rounds = current.older_empty_rounds;
-                    app_base::diagnostics::record("chat: no older messages");
+                    log.record("chat: no older messages");
                     // Only hidden events so far: go on while the loader row is in view, not in one
                     // burst and not for ever; a scroll resumes (`resume_older`).
                     if rounds < MAX_EMPTY_OLDER_ROUNDS && self.loader_in_view(cx) {
@@ -1528,10 +1532,7 @@ impl ConversationView {
                     }
                 } else {
                     current.older_empty_rounds = 0;
-                    app_base::diagnostics::record(&format!(
-                        "chat: older page, {} messages",
-                        records.len()
-                    ));
+                    log.record(format!("chat: older page, {} messages", records.len()));
                     current.loaded_limit = current.loaded_count + records.len();
                     self.anchor_older(cx);
                 }
@@ -1576,12 +1577,13 @@ impl ConversationView {
 
     /// Keeps the loader row and tries again later.
     fn fail_older(&mut self, error: String, cx: &mut Context<Self>) {
+        let log = self.app.read(cx).diagnostics.clone();
         let Some(current) = self.current.as_mut() else {
             return;
         };
         let delay = older_retry_delay(current.older_failures);
         current.older_failures += 1;
-        app_base::diagnostics::record(&format!("chat: older page failed: {error}"));
+        log.record(format!("chat: older page failed: {error}"));
         if current.older_failures == 1 {
             let notice = format!("{}: {error}", tr("conversation.older_failed"));
             self.older_failed_notice = Some(notice.clone());

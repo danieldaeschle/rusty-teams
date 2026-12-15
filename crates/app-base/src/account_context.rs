@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use store::account::Account;
 
+use crate::diagnostics::SessionDiagnostics;
+
 pub const CONTEXT_FILE: &str = "account-context.json";
 /// One-shot flag written by «switch account». Without it the Work browser profile from the
 /// previous sign-in is detected on the next cold start and the email prompt never appears.
@@ -264,24 +266,24 @@ pub fn clear_os_sso_refused(account: &Account) {
 /// Clears the context and suppresses profile detection until a new context is saved. The flag
 /// is written before the context is removed, so a failed write cannot leave the old
 /// auto-adoption path active.
-pub fn clear_and_skip_profile_detection(account: &Account) {
+pub fn clear_and_skip_profile_detection(account: &Account, log: &SessionDiagnostics) {
     if let Some(path) = AccountContext::path(account) {
-        clear_and_skip_profile_detection_in(&path);
+        clear_and_skip_profile_detection_in(&path, log);
     }
 }
 
-fn clear_and_skip_profile_detection_in(context_path: &Path) {
+fn clear_and_skip_profile_detection_in(context_path: &Path, log: &SessionDiagnostics) {
     let marker = skip_profile_detection_marker(context_path);
     if let Some(parent) = marker.parent()
         && let Err(error) = std::fs::create_dir_all(parent)
     {
-        crate::diagnostics::record(format!(
+        log.record(format!(
             "switch account: cannot create state directory: {error}"
         ));
         return;
     }
     if let Err(error) = std::fs::write(&marker, b"") {
-        crate::diagnostics::record(format!("switch account: cannot mark profile skip: {error}"));
+        log.record(format!("switch account: cannot mark profile skip: {error}"));
         return;
     }
     match std::fs::remove_file(context_path) {
@@ -289,7 +291,7 @@ fn clear_and_skip_profile_detection_in(context_path: &Path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
             let _ = std::fs::remove_file(&marker);
-            crate::diagnostics::record(format!("switch account: cannot clear context: {error}"));
+            log.record(format!("switch account: cannot clear context: {error}"));
         }
     }
 }
@@ -567,7 +569,7 @@ mod tests {
         std::fs::create_dir_all(&work_profile_markers(&profile_root, None)[0]).unwrap();
         let skip_marker = skip_profile_detection_marker(&context_path);
 
-        clear_and_skip_profile_detection_in(&context_path);
+        clear_and_skip_profile_detection_in(&context_path, &SessionDiagnostics::default());
         assert!(skip_marker.is_file());
         assert_eq!(
             load_or_detect_existing_in(&context_path, Some(&profile_root), None),

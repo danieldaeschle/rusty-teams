@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::ui_locale::{localize_notice, tr, tr_with};
 use calling::camera::CameraStart;
 use calling::meeting::LiveMeeting;
@@ -115,7 +116,11 @@ impl ReportJobs {
 /// Writes the report for one call. Jobs run one after the other, so a rewrite always
 /// lands on the files of the write before it. A quit writes what is still owed itself
 /// ([`AppState::write_call_reports_on_quit`]); a job it covered is skipped.
-fn spawn_report_writer(report: &PendingReport, cx: &mut Context<AppState>) -> ReportJobs {
+fn spawn_report_writer(
+    log: SessionDiagnostics,
+    report: &PendingReport,
+    cx: &mut Context<AppState>,
+) -> ReportJobs {
     let (queue, mut jobs) = tokio::sync::mpsc::unbounded_channel::<u64>();
     let (recorder, files) = (report.recorder.clone(), report.files.clone());
     let writer_files = files.clone();
@@ -132,7 +137,7 @@ fn spawn_report_writer(report: &PendingReport, cx: &mut Context<AppState>) -> Re
                 })
                 .await;
             if let Some(Err(error)) = outcome {
-                report_not_saved(&error, "");
+                report_not_saved(&log, &error, "");
             }
         }
     })
@@ -142,12 +147,14 @@ fn spawn_report_writer(report: &PendingReport, cx: &mut Context<AppState>) -> Re
 
 /// A report write failed: the diagnostics log keeps the error kind (no path, no
 /// names), the debug log the full error. `when` names the moment, e.g. " on quit".
-fn report_not_saved(error: &std::io::Error, when: &str) {
-    crate::diagnostics::record(format!(
+fn report_not_saved(log: &SessionDiagnostics, error: &std::io::Error, when: &str) {
+    log.record(format!(
         "calls: report not saved{when} kind={:?}",
         error.kind()
     ));
-    log::warn!("call test report not saved{when}: {error}");
+    log.record_debug(format!(
+        "warn state: call test report not saved{when}: {error}"
+    ));
 }
 
 pub fn apply_sound_output(choice: &DeviceChoice) {
@@ -488,7 +495,7 @@ impl AppState {
             video,
         ));
         if let Some(call) = self.call.as_ref() {
-            crate::diagnostics::record(format!(
+            self.diagnostics.record(format!(
                 "calls: start kind={:?} incoming={} peer_chars={}",
                 call.model.kind,
                 call.model.incoming,
@@ -586,7 +593,7 @@ impl AppState {
     pub fn write_call_reports_on_quit(&mut self) {
         for report in std::mem::take(&mut self.call_reports) {
             if let Some(Err(error)) = report.write_on_quit() {
-                report_not_saved(&error, " on quit");
+                report_not_saved(&self.diagnostics, &error, " on quit");
             }
         }
     }
@@ -613,7 +620,7 @@ impl AppState {
             // fallback wrote it. A later quit has nothing left to write for it.
             self.call_reports.retain(|report| !report.settled());
             self.call_reports.push(pending.clone());
-            spawn_report_writer(pending, cx)
+            spawn_report_writer(self.diagnostics.clone(), pending, cx)
         });
         let report = pending.as_ref().map(|pending| pending.recorder.clone());
         let finish = pending.map(|pending| pending.finish);
@@ -884,7 +891,7 @@ impl AppState {
             return;
         };
         let elapsed = call.model.elapsed(Instant::now());
-        crate::diagnostics::record(format!(
+        self.diagnostics.record(format!(
             "calls: end kind={:?} reason={reason:?} elapsed_ms={}",
             call.model.kind,
             elapsed.map(|value| value.as_millis()).unwrap_or(0)
@@ -1696,7 +1703,7 @@ impl AppState {
             EngineEvent::RingEnded { ring_id, kind, .. } => {
                 self.signal_ring(ring_id, RingSignal::Remote(kind), cx);
             }
-            EngineEvent::CallbackSocket(status) => crate::diagnostics::record(format!(
+            EngineEvent::CallbackSocket(status) => self.diagnostics.record(format!(
                 "calls: trouter {:?} {}",
                 status.kind, status.detail
             )),

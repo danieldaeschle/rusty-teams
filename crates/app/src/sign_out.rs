@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::ui_locale::{tr, tr_with};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -156,7 +157,8 @@ fn restart(state: &Entity<AppState>, cx: &mut App) {
     match result {
         Ok(()) => cx.quit(),
         Err(error) => {
-            app_base::diagnostics::record(format!("sign-out: restart failed: {error}"));
+            let log = state.read(cx).diagnostics.clone();
+            log.record(format!("sign-out: restart failed: {error}"));
             let text = tr("notice.generic_detail").replace("%{detail}", &error.to_string());
             state.update(cx, |state, cx| state.raise_notice(text, None, cx));
         }
@@ -178,21 +180,22 @@ fn marker_path(account: &Account) -> Option<PathBuf> {
 pub fn finish_pending(account: &Account) -> Option<&'static str> {
     let marker = marker_path(account).filter(|marker| marker.exists())?;
     let data_dir = marker.parent()?;
+    let log = SessionDiagnostics::in_folder(data_dir.to_owned());
     let attempt = attempts(&std::fs::read_to_string(&marker).unwrap_or_default()) + 1;
-    app_base::diagnostics::record(format!("sign-out: finishing, attempt {attempt}"));
-    let failed = remove_account(account, data_dir);
+    log.record(format!("sign-out: finishing, attempt {attempt}"));
+    let failed = remove_account(&log, account, data_dir);
     if failed.is_empty() {
         let _ = std::fs::remove_file(&marker);
-        app_base::diagnostics::record("sign-out: account removed from this device");
+        log.record("sign-out: account removed from this device");
         return None;
     }
     let failed = failed.join("; ");
     if attempt < MAX_ATTEMPTS && std::fs::write(&marker, attempt.to_string()).is_ok() {
-        app_base::diagnostics::record(format!("sign-out: tries again on the next start: {failed}"));
+        log.record(format!("sign-out: tries again on the next start: {failed}"));
         return Some("sign_out.incomplete");
     }
     let _ = std::fs::remove_file(&marker);
-    app_base::diagnostics::record(format!("sign-out: given up: {failed}"));
+    log.record(format!("sign-out: given up: {failed}"));
     Some("sign_out.given_up")
 }
 
@@ -202,7 +205,7 @@ fn attempts(marker_text: &str) -> u32 {
 
 /// Removes the session and the account's files of both contexts. Returns what could not be
 /// removed.
-fn remove_account(account: &Account, data_dir: &Path) -> Vec<String> {
+fn remove_account(log: &SessionDiagnostics, account: &Account, data_dir: &Path) -> Vec<String> {
     #[cfg(windows)]
     let _ = account;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -217,7 +220,7 @@ fn remove_account(account: &Account, data_dir: &Path) -> Vec<String> {
                 .collect();
         }
     }
-    remove_calendar_credentials(&account_paths(data_dir));
+    remove_calendar_credentials(log, &account_paths(data_dir));
     // Listed after the caches were read: opening one may have left its journal files.
     let mut targets = account_paths(data_dir);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -260,7 +263,7 @@ fn cache_suffix(name: &str) -> Option<&str> {
 }
 
 /// Calendar credentials sit in the OS keyring, outside the files, for every org.
-fn remove_calendar_credentials(targets: &[PathBuf]) {
+fn remove_calendar_credentials(log: &SessionDiagnostics, targets: &[PathBuf]) {
     let accounts: Vec<store::CalendarAccounts> = targets
         .iter()
         .filter(|path| {
@@ -277,18 +280,17 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
         return;
     }
     let (sender, receiver) = std::sync::mpsc::channel();
+    let keyring_log = log.clone();
     std::thread::spawn(move || {
         for accounts in accounts {
             for account in accounts.caldav_accounts {
                 if let Err(error) = crate::caldav_credentials::delete_password(&account.id) {
-                    app_base::diagnostics::record(format!(
-                        "sign-out: CalDAV password not removed: {error}"
-                    ));
+                    keyring_log.record(format!("sign-out: CalDAV password not removed: {error}"));
                 }
             }
             for account in accounts.google_accounts {
                 if let Err(error) = store::delete_google_refresh_token(&account.id) {
-                    app_base::diagnostics::record(format!(
+                    keyring_log.record(format!(
                         "sign-out: Google refresh token not removed: {error}"
                     ));
                 }
@@ -297,7 +299,7 @@ fn remove_calendar_credentials(targets: &[PathBuf]) {
         let _ = sender.send(());
     });
     if receiver.recv_timeout(KEYRING_WAIT).is_err() {
-        app_base::diagnostics::record("sign-out: the keyring did not answer, passwords may stay");
+        log.record("sign-out: the keyring did not answer, passwords may stay");
     }
 }
 

@@ -39,6 +39,8 @@ struct FilePreview {
 
 pub struct HelpView {
     app: Entity<AppState>,
+    /// The account's support bundles folder.
+    bundles_root: Option<PathBuf>,
     bundles: Vec<SupportBundleEntry>,
     expanded: Option<PathBuf>,
     expanded_files: Vec<BundleFileEntry>,
@@ -47,15 +49,16 @@ pub struct HelpView {
 
 impl HelpView {
     pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let bundles_root = app.read(cx).diagnostics.support_bundles_dir();
         let mut view = HelpView {
             app,
+            bundles_root,
             bundles: Vec::new(),
             expanded: None,
             expanded_files: Vec::new(),
             preview: None,
         };
         view.reload_bundles();
-        let _ = cx;
         view
     }
 
@@ -64,7 +67,7 @@ impl HelpView {
     }
 
     pub(crate) fn reload_bundles(&mut self) {
-        let Some(root) = support::support_bundles_dir() else {
+        let Some(root) = self.bundles_root.clone() else {
             self.bundles.clear();
             self.expanded = None;
             self.expanded_files.clear();
@@ -93,9 +96,10 @@ impl HelpView {
     }
 
     fn delete_bundle(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
-        let parent = support::support_bundles_dir();
-        if let Err(error) = support::delete_support_bundle(&directory, parent.as_deref()) {
-            app_base::diagnostics::record(format!("support delete: {error}"));
+        if let Err(error) = support::delete_support_bundle(&directory, self.bundles_root.as_deref())
+        {
+            let log = self.app.read(cx).diagnostics.clone();
+            log.record(format!("support delete: {error}"));
             return;
         }
         if self.expanded.as_ref() == Some(&directory) {
@@ -140,7 +144,10 @@ impl HelpView {
                 });
             }
             Err(error) => {
-                app_base::diagnostics::record(format!("support preview: {error}"));
+                self.app
+                    .read(cx)
+                    .diagnostics
+                    .record(format!("support preview: {error}"));
                 self.preview = Some(FilePreview {
                     name,
                     text: tr("settings.help.preview_error"),
@@ -418,6 +425,7 @@ impl HelpView {
         let info = self.app.read(cx).client_info();
         let summary = info.markdown();
         let copy_summary = summary.clone();
+        let logs_app = self.app.clone();
         let logs_path = info.logs_root.clone();
         let bundles_path = info.support_bundles_root.clone();
         let create_app = self.app.clone();
@@ -521,9 +529,7 @@ impl HelpView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     create_app.update(cx, |state, _| match state.create_support_bundle() {
                         Ok(bundle) => AppState::reveal_support_bundle(&bundle),
-                        Err(error) => {
-                            app_base::diagnostics::record(format!("support bundle: {error}"))
-                        }
+                        Err(error) => state.diagnostics.record(format!("support bundle: {error}")),
                     });
                     this.reload_bundles();
                     cx.notify();
@@ -536,7 +542,7 @@ impl HelpView {
                     cx.listener(move |this, _, _, cx| {
                         issue_app.update(cx, |state, cx| {
                             if let Err(error) = state.open_github_issue_with_bundle(cx) {
-                                app_base::diagnostics::record(format!("support issue: {error}"));
+                                state.diagnostics.record(format!("support issue: {error}"));
                             }
                         });
                         this.reload_bundles();
@@ -556,8 +562,8 @@ impl HelpView {
             .child(control_row(
                 tr("settings.help.open_logs"),
                 tr("settings.help.open_logs_detail"),
-                text_button("settings-help-logs", tr("common.open")).on_click(move |_, _, _| {
-                    AppState::reveal_logs_folder();
+                text_button("settings-help-logs", tr("common.open")).on_click(move |_, _, cx| {
+                    logs_app.read(cx).reveal_logs_folder();
                 }),
             ))
     }

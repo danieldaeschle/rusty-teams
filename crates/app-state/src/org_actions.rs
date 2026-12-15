@@ -163,7 +163,7 @@ impl AppState {
         }
         let saved = Orgs::path(&self.account).map(|path| orgs.save(&path));
         if let Some(Err(error)) = &saved {
-            crate::diagnostics::record(format!(
+            self.diagnostics.record(format!(
                 "orgs: {} not saved: {error}",
                 app_base::orgs::ORGS_FILE
             ));

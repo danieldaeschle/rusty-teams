@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use app_base::account_context::TeamsContext;
+use app_base::diagnostics::SessionDiagnostics;
 use calling::EngineEvent;
 use chatsvc::{
     Calendar, CalendarEvent, EventKind, MessageEvent, Realtime, RealtimeConfig, RealtimeEvent,
@@ -343,6 +344,7 @@ pub fn start(
     ringable: bool,
     activity: watch::Receiver<bool>,
     presence: presence_link::Unregister,
+    diagnostics: SessionDiagnostics,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
     start_with_context(
         account,
@@ -352,6 +354,7 @@ pub fn start(
         activity,
         TeamsContext::Work,
         presence,
+        diagnostics,
     )
 }
 
@@ -364,13 +367,22 @@ pub fn start_with_context(
     activity: watch::Receiver<bool>,
     context: TeamsContext,
     presence: presence_link::Unregister,
+    diagnostics: SessionDiagnostics,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
     let (sender, receiver) = mpsc::unbounded_channel();
     if REQUEST_COUNT_STARTED.set(()).is_ok() {
         crate::runtime::handle().spawn(request_count_loop());
     }
     crate::runtime::handle().spawn(supervise(
-        account, store, transport, ringable, activity, context, presence, sender,
+        account,
+        store,
+        transport,
+        ringable,
+        activity,
+        context,
+        presence,
+        diagnostics,
+        sender,
     ));
     receiver
 }
@@ -383,27 +395,37 @@ async fn supervise(
     activity: watch::Receiver<bool>,
     context: TeamsContext,
     presence: presence_link::Unregister,
+    diagnostics: SessionDiagnostics,
     events: EventSender,
 ) {
     let _ = events.send(BackendEvent::Connection(ConnectionState::Connecting));
     if matches!(context, TeamsContext::Personal) {
-        crate::personal_sync::supervise_personal(store, transport, events).await;
+        crate::personal_sync::supervise_personal(diagnostics, store, transport, events).await;
         return;
     }
-    let home = Home::connect(account, transport, &events).await;
+    let home = Home::connect(account, transport, diagnostics, &events).await;
     let watches = OrgWatches::default();
     tokio::spawn(org_list(
+        home.diagnostics.clone(),
         home.session.clone(),
         watches.clone(),
         events.clone(),
     ));
-    tokio::spawn(msal_key_loop(home.session.clone()));
+    tokio::spawn(msal_key_loop(
+        home.diagnostics.clone(),
+        home.session.clone(),
+    ));
     let org = OrgBackend::open(&home, None, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
-    let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
-        let _ = ring_events.send(BackendEvent::Ring(event));
-    });
+    let launcher = CallLauncher::start(
+        home.transport.clone(),
+        ringable,
+        home.diagnostics.clone(),
+        move |event| {
+            let _ = ring_events.send(BackendEvent::Ring(event));
+        },
+    );
     let _ = events.send(BackendEvent::Calls(
         launcher.clone(),
         Arc::new(org.session.clone()),
@@ -503,19 +525,21 @@ struct Home {
     transport: Arc<dyn Transport>,
     refusal: RefusalOnce,
     renewal: Arc<RenewalWait>,
+    diagnostics: SessionDiagnostics,
 }
 
 impl Home {
     async fn connect(
         account: Account,
         transport: Arc<dyn Transport>,
+        diagnostics: SessionDiagnostics,
         events: &EventSender,
     ) -> Home {
         let refusal = RefusalOnce {
             account: account.clone(),
             handled: Arc::default(),
         };
-        let renewal = Arc::new(RenewalWait::default());
+        let renewal = Arc::new(RenewalWait::logging_to(diagnostics.clone()));
         let session = loop {
             match Session::with_transport(transport.clone(), SessionConfig::for_app()).await {
                 Ok(session) => {
@@ -541,6 +565,7 @@ impl Home {
             transport,
             refusal,
             renewal,
+            diagnostics,
         }
     }
 }
@@ -612,7 +637,13 @@ impl OrgBackend {
         tasks.spawn(forward_core_events(engine.clone(), events.clone()));
         let (nudge, nudges) = mpsc::unbounded_channel();
         let resend = Arc::new(Notify::new());
-        let link = presence_link::start(&session, activity.clone(), resend.clone(), &presence);
+        let link = presence_link::start(
+            &session,
+            activity.clone(),
+            resend.clone(),
+            &presence,
+            home.diagnostics.clone(),
+        );
         let live_retry = Arc::new(Notify::new());
         let live_refused = Arc::new(AtomicBool::new(false));
         let live = Arc::new(AtomicBool::new(false));
@@ -628,6 +659,7 @@ impl OrgBackend {
             live_retry.clone(),
         ));
         tasks.spawn(realtime_loop(
+            home.diagnostics.clone(),
             session.clone(),
             home.refusal.clone(),
             engine.clone(),
@@ -646,6 +678,7 @@ impl OrgBackend {
         // A guest has no calendar in the org it visits: the home org keeps the Outlook calendar.
         if guest_tenant.is_none() {
             tasks.spawn(calendar_loop(
+                home.diagnostics.clone(),
                 home.account.clone(),
                 home.session.clone(),
                 store,
@@ -655,6 +688,7 @@ impl OrgBackend {
         let open_guest = guest_tenant.map(|tenant| (tenant, home.session.clone()));
         tasks.spawn(presence_resubscribe_loop(engine.clone()));
         refresh_loop(
+            home.diagnostics,
             engine,
             home.refusal,
             events,
@@ -695,7 +729,7 @@ async fn reconnect_loop(
 /// token cache. WebView2 drops session cookies with the process just like Chromium does. One
 /// success is enough: the expiry is renewed on the next start, and repeated CDP calls would wake a
 /// parked WebView2.
-async fn msal_key_loop(session: Session) {
+async fn msal_key_loop(log: SessionDiagnostics, session: Session) {
     if !session.can_persist_msal_key() {
         return;
     }
@@ -706,18 +740,18 @@ async fn msal_key_loop(session: Session) {
             tokio::time::timeout(Duration::from_secs(10), session.persist_msal_key()).await;
         match outcome {
             Ok(Ok(true)) => {
-                crate::diagnostics::record("msal: key cookie persisted");
+                log.record("msal: key cookie persisted");
                 return;
             }
             Ok(Ok(false)) => {
                 wait = (wait * 2).min(Duration::from_secs(300));
             }
             Ok(Err(error)) => {
-                crate::diagnostics::record(format!("msal: key cookie not persisted: {error}"));
+                log.record(format!("msal: key cookie not persisted: {error}"));
                 wait = (wait * 2).min(Duration::from_secs(300));
             }
             Err(_) => {
-                crate::diagnostics::record("msal: key cookie persistence timed out");
+                log.record("msal: key cookie persistence timed out");
                 wait = (wait * 2).min(Duration::from_secs(300));
             }
         }
@@ -728,11 +762,16 @@ async fn msal_key_loop(session: Session) {
 /// and keeps every guest org that has not been open live for notifications. An org left because
 /// its sign-in failed gets no watch either: its token searches would reload the shared Teams tab
 /// on every retry.
-async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
+async fn org_list(
+    log: SessionDiagnostics,
+    home: Session,
+    watches: OrgWatches,
+    events: EventSender,
+) {
     for _ in 0..ORG_LIST_ATTEMPTS {
         match chatsvc::list_tenants(&home).await {
             Ok(tenants) => {
-                let own_ids = crate::org_watch::own_ids(&home, &tenants).await;
+                let own_ids = crate::org_watch::own_ids(&log, &home, &tenants).await;
                 let mut orgs = Vec::with_capacity(tenants.len());
                 for tenant in tenants {
                     let org = app_base::orgs::Org {
@@ -744,6 +783,7 @@ async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
                         watches.start(
                             &org.id,
                             crate::org_watch::watch(
+                                log.clone(),
                                 home.in_tenant(&org.id),
                                 org.clone(),
                                 tenant.user_id,
@@ -758,7 +798,7 @@ async fn org_list(home: Session, watches: OrgWatches, events: EventSender) {
                 return;
             }
             Err(error) => {
-                crate::diagnostics::record(format!("orgs: tenant list not loaded: {error}"));
+                log.record(format!("orgs: tenant list not loaded: {error}"));
                 tokio::time::sleep(CONNECT_RETRY).await;
             }
         }
@@ -830,6 +870,7 @@ impl SyncClock {
 
 /// `open_guest` is the open guest org's tenant id with the home session.
 async fn refresh_loop(
+    log: SessionDiagnostics,
     engine: Arc<Engine>,
     refusal: RefusalOnce,
     events: EventSender,
@@ -908,7 +949,7 @@ async fn refresh_loop(
                 let folders = engine.refresh_folders().await;
                 clock.record(resync, started, true, folders.is_ok());
                 if let Err(error) = folders {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "sync: chat folders and channel layout not refreshed: {error}"
                     ));
                 }
@@ -919,9 +960,7 @@ async fn refresh_loop(
                 if let Some((tenant, _)) = &open_guest
                     && account_removed(&error)
                 {
-                    crate::diagnostics::record(format!(
-                        "orgs: the guest org removed the account: {error}"
-                    ));
+                    log.record(format!("orgs: the guest org removed the account: {error}"));
                     let _ = events.send(BackendEvent::OrgGone(tenant.clone()));
                     // No more refreshes: the org stays open only until its call is done. The other
                     // loops of this org (live updates, the call's events) run on until it closes.
@@ -935,7 +974,7 @@ async fn refresh_loop(
                     && refresh_refused(&error)
                     && chatsvc::list_tenants(home).await.is_ok()
                 {
-                    crate::diagnostics::record(format!("orgs: guest org refused: {error}"));
+                    log.record(format!("orgs: guest org refused: {error}"));
                     let _ = events.send(BackendEvent::GuestOrgRefused(tenant.clone()));
                     tokio::time::sleep(CONNECT_RETRY).await;
                     continue;
@@ -965,6 +1004,7 @@ async fn refresh_loop(
 }
 
 async fn realtime_loop(
+    log: SessionDiagnostics,
     session: Session,
     refusal: RefusalOnce,
     engine: Arc<Engine>,
@@ -1042,6 +1082,7 @@ async fn realtime_loop(
                                 receipt_engine.handle_receipt_event(&receipt_event).await
                             });
                             tokio::spawn(handle_message_event(
+                                log.clone(),
                                 engine.clone(),
                                 nudge.clone(),
                                 events.clone(),
@@ -1053,10 +1094,7 @@ async fn realtime_loop(
                         }
                         RealtimeEvent::Status(status) => {
                             if status.kind != StatusKind::Connected {
-                                crate::diagnostics::record(format!(
-                                    "live: {:?} {}",
-                                    status.kind, status.detail
-                                ));
+                                log.record(format!("live: {:?} {}", status.kind, status.detail));
                             }
                             live.store(
                                 live_after(status.kind, live.load(Ordering::SeqCst)),
@@ -1100,7 +1138,7 @@ async fn realtime_loop(
                     failed_starts = 0;
                 } else {
                     failed_starts = failed_starts.saturating_add(1);
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "live: ended right after start (try {failed_starts}, next in {} s)",
                         realtime_retry(failed_starts).as_secs()
                     ));
@@ -1111,7 +1149,7 @@ async fn realtime_loop(
                 gap.lost();
                 let refused = session.tenant().is_none() && live_start_refused(&error);
                 failed_starts = failures_after_error(failed_starts, awaits_sign_in(&error));
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "live: start failed (try {failed_starts}, next in {} s): {error}",
                     realtime_retry(failed_starts).as_secs()
                 ));
@@ -1301,6 +1339,7 @@ fn event_resync(kind: &EventKind, unknown: bool) -> Option<Resync> {
 }
 
 async fn handle_message_event(
+    log: SessionDiagnostics,
     engine: Arc<Engine>,
     nudge: mpsc::UnboundedSender<Resync>,
     events: EventSender,
@@ -1349,7 +1388,7 @@ async fn handle_message_event(
             if !previews.is_empty() {
                 let ready_at = Utc::now();
                 if (ready_at - record.created_at).num_seconds() >= 5 {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "images: slow arrival, sent to notification {} ms, notification to preview request {} ms",
                         (event.received_at - record.created_at).num_milliseconds(),
                         (ready_at - event.received_at).num_milliseconds(),
@@ -1369,7 +1408,13 @@ fn arrival_previews(record: &store::MessageRecord) -> Vec<teams_core::ImageRef> 
         .collect()
 }
 
-async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, events: EventSender) {
+async fn calendar_loop(
+    log: SessionDiagnostics,
+    account: Account,
+    session: Session,
+    store: Arc<Store>,
+    events: EventSender,
+) {
     let calendar = Calendar::new(&session);
     let (nudge, mut nudges) = mpsc::unbounded_channel();
     let _ = events.send(BackendEvent::CalendarNudge(nudge));
@@ -1396,10 +1441,11 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
         last_fetch = Some(tokio::time::Instant::now());
         let (start, end) = fetch_window(Utc::now(), Local::now().offset().fix());
         let calendar_store = store.clone();
+        let cleanup_log = log.clone();
         let accounts = match tokio::task::spawn_blocking(move || {
             let accounts = store::load_calendar_accounts(&calendar_store);
             if let Err(error) = store::finish_google_token_cleanup(&calendar_store) {
-                crate::diagnostics::record(format!(
+                cleanup_log.record(format!(
                     "calls: Google credential cleanup deferred: {error}"
                 ));
             }
@@ -1409,7 +1455,7 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
         {
             Ok(accounts) => accounts,
             Err(error) => {
-                crate::diagnostics::record(format!("calls: calendar accounts not loaded: {error}"));
+                log.record(format!("calls: calendar accounts not loaded: {error}"));
                 continue;
             }
         };
@@ -1421,7 +1467,7 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
                 Ok(fetched) => combined.extend(fetched),
                 Err(error) => {
                     outlook_failed = true;
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calls: outlook calendar not loaded: {}",
                         shorten(&error.to_string())
                     ));
@@ -1429,6 +1475,7 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
             }
         }
         match crate::google_calendar_sync::fetch_google_events(
+            &log,
             &account,
             &store,
             &mut fetched_accounts,
@@ -1442,13 +1489,13 @@ async fn calendar_loop(account: Account, session: Session, store: Arc<Store>, ev
                 let _ = store::merge_google_tokens(&store, &fetched_accounts);
                 combined.extend(google_events);
                 for message in account_errors {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "calls: google account not loaded: {}",
                         shorten(&message)
                     ));
                 }
             }
-            Err(error) => crate::diagnostics::record(format!(
+            Err(error) => log.record(format!(
                 "calls: google calendar not loaded: {}",
                 shorten(&error)
             )),

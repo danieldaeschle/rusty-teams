@@ -439,12 +439,13 @@ impl AppState {
         self.pictures_in_flight.insert(chat_id.to_owned());
         let owned_id = chat_id.to_owned();
         let (failed_id, done_id) = (owned_id.clone(), owned_id.clone());
+        let log = self.diagnostics.clone();
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.change_picture"),
             async move {
                 let outcome = engine.set_chat_picture(&owned_id, picture).await;
                 if let Err(error) = &outcome {
-                    crate::diagnostics::record(format!("group picture: not set: {error}"));
+                    log.record(format!("group picture: not set: {error}"));
                 }
                 outcome
             },

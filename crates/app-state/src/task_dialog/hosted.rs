@@ -115,9 +115,8 @@ async fn apply(
                 UrlDialogNext::Navigate { url, .. }
                     if !chatsvc::cards::task_url_allowed(&dialog.valid_domains, &url) =>
                 {
-                    app_base::diagnostics::record(
-                        "task dialog: refused a url outside the app's domains",
-                    );
+                    let log = state.update(cx, |state, _| state.diagnostics.clone());
+                    log.record("task dialog: refused a url outside the app's domains");
                     handle.close();
                 }
                 UrlDialogNext::Navigate { url, width, height } => {

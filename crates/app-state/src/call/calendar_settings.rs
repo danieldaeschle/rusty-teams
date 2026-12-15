@@ -41,9 +41,9 @@ impl AppState {
                         .collect();
                     state.changed(cx);
                 }
-                Err(error) => crate::diagnostics::record(format!(
-                    "calendar: Outlook categories not read: {error}"
-                )),
+                Err(error) => state
+                    .diagnostics
+                    .record(format!("calendar: Outlook categories not read: {error}")),
             })
             .ok();
         })
@@ -142,9 +142,9 @@ impl AppState {
                         );
                     }
                 }
-                Err(error) => crate::diagnostics::record(format!(
-                    "calendar: mailbox work hours not read: {error}"
-                )),
+                Err(error) => state
+                    .diagnostics
+                    .record(format!("calendar: mailbox work hours not read: {error}")),
             })
             .ok();
         })
@@ -190,7 +190,8 @@ impl AppState {
     }
 
     fn revert_work_hours(&mut self, previous: WorkHours, error: String, cx: &mut Context<Self>) {
-        crate::diagnostics::record(format!("calendar: mailbox work hours not saved: {error}"));
+        self.diagnostics
+            .record(format!("calendar: mailbox work hours not saved: {error}"));
         self.update_calendar_prefs(|prefs| prefs.work_hours = previous, cx);
         self.raise_notice(tr("settings.calendar.work_hours_not_saved"), None, cx);
     }

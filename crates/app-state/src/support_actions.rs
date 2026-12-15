@@ -10,6 +10,7 @@ impl AppState {
     pub fn client_info(&self) -> ClientInfo {
         let locale = app_base::ui_locale::effective_locale(app_base::ui_locale::load(&self.store));
         ClientInfo::capture(
+            &self.diagnostics,
             env!("CARGO_PKG_VERSION"),
             locale,
             self.directory.me.is_some(),
@@ -21,10 +22,12 @@ impl AppState {
     }
 
     pub fn create_support_bundle(&self) -> Result<SupportBundle, String> {
-        let data_dir =
-            support::local_data_dir().ok_or_else(|| "data directory unavailable".to_owned())?;
-        support_bundle::write_support_bundle(&data_dir, &self.client_info())
-            .map_err(|error| error.to_string())
+        support_bundle::write_support_bundle(
+            &self.diagnostics,
+            &self.client_info(),
+            &self.call_report_dir,
+        )
+        .map_err(|error| error.to_string())
     }
 
     pub fn github_issue_url_for_bundle(&self, bundle: &SupportBundle) -> String {
@@ -41,9 +44,8 @@ impl AppState {
         crate::downloads::reveal_in_file_manager(&bundle.directory);
     }
 
-    pub fn reveal_logs_folder() {
-        if let Some(directory) = support::local_data_dir().or_else(app_base::diagnostics::directory)
-        {
+    pub fn reveal_logs_folder(&self) {
+        if let Some(directory) = self.diagnostics.folder() {
             crate::downloads::reveal_in_file_manager(&directory);
         }
     }
@@ -92,8 +94,13 @@ impl AppState {
     }
 
     pub fn clear_diagnostic_logs(&mut self, cx: &mut Context<Self>) {
-        if let Err(error) = app_base::diagnostics::clear_logs() {
-            app_base::diagnostics::record(format!("clear logs: {error}"));
+        for cleared in [
+            app_base::diagnostics::clear_logs(),
+            self.diagnostics.clear(),
+        ] {
+            if let Err(error) = cleared {
+                self.diagnostics.record(format!("clear logs: {error}"));
+            }
         }
         self.changed(cx);
     }

@@ -854,7 +854,7 @@ pub(crate) mod frames {
             state.update(cx, |state, _| {
                 // The demo session opens a chat on its own; a real start opens none.
                 state.selection = None;
-                reopen_view::save(&state.store, saved);
+                reopen_view::save(&state.store, saved, &state.diagnostics);
             })
         });
         cx.run_until_parked();
@@ -878,7 +878,7 @@ pub(crate) mod frames {
         let (first, state) = mount(cx);
         cx.run_until_parked();
         let store = state.read_with(cx, |state, _| state.store.clone());
-        reopen_view::save(&store, &saved);
+        reopen_view::save(&store, &saved, &Default::default());
         cx.update(|cx| cx.set_global(LastViewWaits));
         first
             .update(cx, |_, window, _| window.remove_window())
@@ -961,7 +961,7 @@ pub(crate) mod frames {
         let (window, state) = mount_prepared(cx, false, |state, cx| {
             state.update(cx, |state, _| {
                 state.selection = None;
-                reopen_view::save(&state.store, &saved);
+                reopen_view::save(&state.store, &saved, &state.diagnostics);
             })
         });
         cx.run_until_parked();

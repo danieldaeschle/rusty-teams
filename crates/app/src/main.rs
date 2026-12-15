@@ -246,7 +246,7 @@ fn main() {
     );
     diagnostics::install(
         app_base::support::diagnostics_log_path()
-            .unwrap_or_else(|| data_path(diagnostics::DIAGNOSTICS_FILE)),
+            .unwrap_or_else(|| data_path(diagnostics::PROCESS_FILE)),
     );
     let _ = diagnostics::enable_from_override();
     if let Some(Err(error)) = folder_move {

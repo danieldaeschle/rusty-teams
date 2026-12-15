@@ -29,6 +29,7 @@ pub struct GuestSetup {
     #[cfg(windows)]
     pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
     pub inline_video: Option<WebViewProfile>,
+    pub diagnostics: app_base::diagnostics::SessionDiagnostics,
 }
 
 impl GuestSetup {
@@ -36,7 +37,7 @@ impl GuestSetup {
         let home = home.read(cx);
         let mut orgs = home.orgs.clone();
         let (org_unread, org_sign_in) = (home.org_unread.clone(), home.org_sign_in.clone());
-        let home_store = home.store.clone();
+        let (home_store, home_report_dir) = (home.store.clone(), home.call_report_dir.clone());
         orgs.activate(org);
         let store = if self.mode.demo {
             let store = Store::open_in_memory().expect("in-memory store");
@@ -70,6 +71,8 @@ impl GuestSetup {
                 state.task_dialog_host = self.task_dialog_host.clone();
             }
             state.inline_video = self.inline_video.clone();
+            state.call_report_dir = home_report_dir;
+            state.diagnostics = self.diagnostics.clone();
             state
         })
     }
@@ -574,6 +577,7 @@ mod tests {
             #[cfg(windows)]
             task_dialog_host: None,
             inline_video: None,
+            diagnostics: Default::default(),
         };
         let orgs = cx.update(|cx| install(home.clone(), setup, cx));
         cx.run_until_parked();

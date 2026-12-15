@@ -236,6 +236,7 @@ impl AppState {
             return;
         };
         let receiver = runtime::spawn(async move { engine.list_call_logs().await });
+        let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(entries)) => {
                 this.update(cx, |state, cx| {
@@ -246,7 +247,7 @@ impl AppState {
                 })
                 .ok();
             }
-            Ok(Err(error)) => crate::diagnostics::record(format!(
+            Ok(Err(error)) => log.record(format!(
                 "calls: history not loaded: {}",
                 short_error(&error)
             )),

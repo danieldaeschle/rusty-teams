@@ -318,9 +318,8 @@ impl AppState {
                     None => url.starts_with("https://"),
                 };
                 if !allowed {
-                    app_base::diagnostics::record(
-                        "task dialog: refused a url outside the app's domains",
-                    );
+                    self.diagnostics
+                        .record("task dialog: refused a url outside the app's domains");
                     return;
                 }
                 let (app_id, bot_id, web_application_resource, valid_domains) = match app {

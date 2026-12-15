@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use app_base::diagnostics::SessionDiagnostics;
 use chatsvc::personal::{
     PersonalCookieTransport, conversations_page_url, fetch_conversations_page, fetch_messages,
     fetch_thread, fetch_updates, sync_token_from_updates,
@@ -172,6 +173,7 @@ pub(crate) fn my_display_name(store: &Store) -> String {
 }
 
 pub async fn supervise_personal(
+    log: SessionDiagnostics,
     store: Arc<Store>,
     transport: Arc<dyn Transport>,
     events: EventSender,
@@ -198,10 +200,10 @@ pub async fn supervise_personal(
     let connected_at = Instant::now();
     let mut first_pass = true;
     loop {
-        match sync_once(&lanes, &store, &events, &mut cache).await {
+        match sync_once(&log, &lanes, &store, &events, &mut cache).await {
             Ok(()) => {
                 if std::mem::take(&mut first_pass) {
-                    crate::diagnostics::record(format!(
+                    log.record(format!(
                         "personal sync: first pass done {} ms after the page answered",
                         connected_at.elapsed().as_millis()
                     ));
@@ -210,7 +212,7 @@ pub async fn supervise_personal(
                 let _ = events.send(BackendEvent::Synced(Utc::now()));
             }
             Err(error) => {
-                crate::diagnostics::record(format!("personal sync: {error}"));
+                log.record(format!("personal sync: {error}"));
                 let _ = events.send(BackendEvent::Connection(ConnectionState::Failed(
                     error.to_string().chars().take(120).collect(),
                 )));
@@ -221,6 +223,7 @@ pub async fn supervise_personal(
 }
 
 async fn sync_once(
+    log: &SessionDiagnostics,
     lanes: &Lanes,
     store: &Store,
     events: &EventSender,
@@ -237,7 +240,9 @@ async fn sync_once(
             Ok(updates) => Ok(updates),
             Err(error) if token.is_some() => {
                 // A stale token must not wedge the feed; fall back to the initial sync once.
-                log::warn!("personal CSA sync token was rejected: {error}");
+                log.record_debug(format!(
+                    "warn state: personal CSA sync token was rejected: {error}"
+                ));
                 let _ = store.set_meta(META_CSA_SYNC_TOKEN, "0");
                 fetch_updates(&lanes[0], None).await
             }
@@ -264,14 +269,16 @@ async fn sync_once(
             (Some(updates), conversations)
         }
         (Err(csa_error), Ok(conversations)) => {
-            log::warn!("personal CSA updates failed, continuing with chatsvc: {csa_error}");
+            log.record_debug(format!(
+                "warn state: personal CSA updates failed, continuing with chatsvc: {csa_error}"
+            ));
             cache.full_conversations_synced = true;
             (None, conversations)
         }
         (Ok(updates), Err(chatsvc_error)) => {
-            log::warn!(
-                "personal chatsvc conversations failed, continuing with CSA: {chatsvc_error}"
-            );
+            log.record_debug(format!(
+                "warn state: personal chatsvc conversations failed, continuing with CSA: {chatsvc_error}"
+            ));
             (Some(updates), Vec::new())
         }
         (Err(csa_error), Err(_)) => return Err(csa_error),
@@ -295,6 +302,7 @@ async fn sync_once(
         .map(|chat| chat.id.clone())
         .collect();
     let chatsvc_chats = map_chatsvc_conversations(
+        log,
         lanes,
         store,
         &conversations,
@@ -343,7 +351,7 @@ async fn sync_once(
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
 
-    let read = fetch_changed_messages(lanes, store, events, &chats, &refresh).await;
+    let read = fetch_changed_messages(log, lanes, store, events, &chats, &refresh).await;
     let fetched = read.len();
     for chat in chats.iter().filter(|chat| refresh.contains(&chat.id)) {
         if read.contains(&chat.id) {
@@ -547,6 +555,7 @@ fn save_rosters(store: &Store, rosters: &Rosters) {
 /// `threads/{id}` rosters when a `19:…` thread is new or its `rosterVersion` changed.
 #[allow(clippy::too_many_arguments)]
 async fn map_chatsvc_conversations(
+    log: &SessionDiagnostics,
     lanes: &Lanes,
     store: &Store,
     conversations: &[Value],
@@ -623,7 +632,9 @@ async fn map_chatsvc_conversations(
                             (parsed, props)
                         }
                         Err(error) => {
-                            log::warn!("personal thread roster for {chat_id}: {error}");
+                            log.record_debug(format!(
+                                "warn state: personal thread roster for {chat_id}: {error}"
+                            ));
                             let fallback = rosters
                                 .get(chat_id)
                                 .map(|roster| (roster.members.clone(), roster.properties.clone()))
@@ -1013,6 +1024,7 @@ fn set_chats_to_read(store: &Store, chat_ids: &HashSet<String>) {
 /// Fetches and stores messages for the chats named by `refresh`. Returns the chats that were read,
 /// and those the server refuses for good.
 async fn fetch_changed_messages(
+    log: &SessionDiagnostics,
     lanes: &Lanes,
     store: &Store,
     events: &EventSender,
@@ -1034,7 +1046,9 @@ async fn fetch_changed_messages(
         let natives = match answer {
             Ok(messages) => messages,
             Err(error) => {
-                log::warn!("personal messages for {chat_id}: {error}");
+                log.record_debug(format!(
+                    "warn state: personal messages for {chat_id}: {error}"
+                ));
                 if refused(&error) {
                     read.insert(chat_id);
                 }
@@ -1050,7 +1064,9 @@ async fn fetch_changed_messages(
             .collect();
         if !records.is_empty() {
             if let Err(error) = store.upsert_messages(&records) {
-                log::warn!("personal messages for {chat_id} not stored: {error}");
+                log.record_debug(format!(
+                    "warn state: personal messages for {chat_id} not stored: {error}"
+                ));
                 continue;
             }
             let _ = events.send(BackendEvent::Core(CoreEvent::MessagesChanged {

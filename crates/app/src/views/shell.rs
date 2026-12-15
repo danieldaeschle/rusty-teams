@@ -880,7 +880,8 @@ impl AppShell {
 
     fn save_last_view(&self, cx: &App) {
         if let Some(view) = self.current_view(cx) {
-            reopen_view::save(&self.state.read(cx).store, &view);
+            let state = self.state.read(cx);
+            reopen_view::save(&state.store, &view, &state.diagnostics);
         }
     }
 

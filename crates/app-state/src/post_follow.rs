@@ -136,13 +136,16 @@ impl AppState {
             return;
         };
         let (channel, root) = (channel_id.to_owned(), root_id.to_owned());
+        let log = self.diagnostics.clone();
         self.run_channel_action(
             follow_failure(followed),
             async move {
                 let annotation_failure =
                     engine.set_post_followed(&channel, &root, followed).await?;
                 if let Some(error) = annotation_failure {
-                    log::warn!("post follow annotation not written: {error}");
+                    log.record_debug(format!(
+                        "warn state: post follow annotation not written: {error}"
+                    ));
                 }
                 Ok(())
             },

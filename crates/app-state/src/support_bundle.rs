@@ -2,13 +2,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use app_base::diagnostics::SessionDiagnostics;
 use app_base::support::{self, ClientInfo};
-use app_call_model::report::report_directory;
 use app_call_model::report::scrub::Scrubber;
 use chrono::Utc;
 
 const KEEP_CALL_REPORTS: usize = 3;
-const DIAGNOSTICS_NAME: &str = "diagnostics.log";
+const DIAGNOSTICS_NAME: &str = app_base::diagnostics::DIAGNOSTICS_FILE;
+const PROCESS_NAME: &str = app_base::diagnostics::PROCESS_FILE;
 const CRASH_NAME: &str = "crash.log";
 const TIMELINE_NAME: &str = "last-call-timeline.log";
 const DIAGNOSTICS_MERGE_CAP: u64 = 1024 * 1024;
@@ -20,30 +21,35 @@ pub struct SupportBundle {
     pub folder_name: String,
 }
 
-pub fn write_support_bundle(data_dir: &Path, client: &ClientInfo) -> io::Result<SupportBundle> {
-    write_support_bundle_from(data_dir, client, &report_directory())
-}
-
-fn write_support_bundle_from(
-    data_dir: &Path,
+/// A bundle of one account: its own log, call reports and last call timeline, with the process log
+/// and crash log, which hold no account's data.
+pub fn write_support_bundle(
+    session: &SessionDiagnostics,
     client: &ClientInfo,
     call_reports: &Path,
 ) -> io::Result<SupportBundle> {
+    let bundles = session
+        .support_bundles_dir()
+        .ok_or_else(|| io::Error::other("data directory unavailable"))?;
     let folder_name = support::bundle_folder_name(Utc::now());
-    let directory = support::support_bundles_directory(data_dir).join(&folder_name);
+    let directory = bundles.join(&folder_name);
     fs::create_dir_all(&directory)?;
     fs::write(directory.join("client.md"), client.markdown())?;
     fs::write(directory.join("README.md"), support::readme_text())?;
     write_scrubbed_text(
-        &app_base::diagnostics::read_merged(DIAGNOSTICS_MERGE_CAP),
+        &session.read_merged(DIAGNOSTICS_MERGE_CAP),
         &directory.join(DIAGNOSTICS_NAME),
+    )?;
+    write_scrubbed_text(
+        &app_base::diagnostics::read_merged(DIAGNOSTICS_MERGE_CAP),
+        &directory.join(PROCESS_NAME),
     )?;
     write_scrubbed_text(
         &app_base::crash_log::read_merged(CRASH_MERGE_CAP),
         &directory.join(CRASH_NAME),
     )?;
     copy_recent_call_reports(&directory, call_reports)?;
-    copy_latest_call_timeline(&directory)?;
+    copy_latest_call_timeline(&directory, session)?;
     Ok(SupportBundle {
         directory,
         folder_name,
@@ -85,8 +91,8 @@ fn copy_recent_call_reports(bundle: &Path, reports: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn copy_latest_call_timeline(bundle: &Path) -> io::Result<()> {
-    let Some(dumps) = support::call_dumps_dir() else {
+fn copy_latest_call_timeline(bundle: &Path, session: &SessionDiagnostics) -> io::Result<()> {
+    let Some(dumps) = session.call_dumps_dir() else {
         return Ok(());
     };
     if !dumps.is_dir() {
@@ -147,27 +153,26 @@ mod tests {
         .unwrap();
         fs::write(data.join("store.db"), "secret-store").unwrap();
 
-        app_base::diagnostics::install(diagnostics.clone());
-        app_base::diagnostics::set_enabled(true);
-        if let Some(live) = app_base::diagnostics::path() {
-            let _ = fs::write(
-                &live,
-                "ok line\nbearer eyJhbGciOiJIUzI1NiJ9.aaa.bbb\nemail user@example.com\n",
-            );
-        }
-
         let reports = root.path().join("call-reports");
         fs::create_dir_all(&reports).unwrap();
-        let bundle = write_support_bundle_from(&data, &sample_client(), &reports).unwrap();
+        let bundle = write_support_bundle(
+            &SessionDiagnostics::in_folder(data.clone()),
+            &sample_client(),
+            &reports,
+        )
+        .unwrap();
         let client = fs::read_to_string(bundle.directory.join("client.md")).unwrap();
         assert!(client.contains("### Client"));
         assert!(client.contains("Debug logging:"));
-        let log_path = bundle.directory.join(DIAGNOSTICS_NAME);
-        if log_path.is_file() {
-            let log = fs::read_to_string(&log_path).unwrap();
-            assert!(!log.contains("eyJhbGciOiJIUzI1NiJ9"));
-            assert!(!log.contains("user@example.com"));
-        }
+        let log = fs::read_to_string(bundle.directory.join(DIAGNOSTICS_NAME)).unwrap();
+        assert!(log.contains("ok line"));
+        assert!(!log.contains("eyJhbGciOiJIUzI1NiJ9"));
+        assert!(!log.contains("user@example.com"));
+        assert!(
+            bundle
+                .directory
+                .starts_with(data.join(support::SUPPORT_BUNDLES_DIR))
+        );
         assert!(!bundle.directory.join("store.db").exists());
         assert!(bundle.directory.join("README.md").is_file());
     }
@@ -186,7 +191,12 @@ mod tests {
         )
         .unwrap();
 
-        let bundle = write_support_bundle_from(&data, &sample_client(), &reports).unwrap();
+        let bundle = write_support_bundle(
+            &SessionDiagnostics::in_folder(data.clone()),
+            &sample_client(),
+            &reports,
+        )
+        .unwrap();
         assert!(bundle.directory.join("20260101T000000Z-echo.md").is_file());
         assert!(
             bundle
