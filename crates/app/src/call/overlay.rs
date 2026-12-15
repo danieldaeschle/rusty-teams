@@ -369,7 +369,9 @@ impl CallWindows {
         let wanted = self.stage_wanted(cx);
         let current_call = self.app.read(cx).call.as_ref().map(|call| call.id);
         let another_call = current_call.is_some() && current_call != self.stage_closed_call;
-        if self.stage_closed_by_user && !another_call {
+        // Closing a preview cancels its pending join synchronously. Any
+        // preview still requested at the next tick belongs to a new join.
+        if self.stage_closed_by_user && !another_call && self.app.read(cx).prejoin.is_none() {
             if !wanted {
                 self.stage_closed_by_user = false;
             } else if current_call.is_none() {
