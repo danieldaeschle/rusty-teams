@@ -40,7 +40,7 @@ pub fn spawn_video_pump(
         let mut gates: HashMap<VideoKey, FrameGate> = HashMap::new();
         while let Some(frame) = stream.next().await {
             counters.received.fetch_add(1, Ordering::Relaxed);
-            let Some(key) = router.key_for(&mid) else {
+            let Some((key, generation)) = router.route_for(&mid) else {
                 continue;
             };
             let gate = gates
@@ -52,8 +52,10 @@ pub fn spawn_video_pump(
             let Some(picture) = picture_from_frame(frame, key.max_width()) else {
                 continue;
             };
-            counters.published.fetch_add(1, Ordering::Relaxed);
-            hub.publish(key, picture);
+            // A frame fetched before the route changed must not land after the switch.
+            if hub.publish_if(key, picture, || router.is_current(&mid, generation)) {
+                counters.published.fetch_add(1, Ordering::Relaxed);
+            }
         }
     })
 }
@@ -225,7 +227,17 @@ impl VideoReceive {
                 });
             if wanted != self.screen_held {
                 let route_after = wanted.as_ref().map(|_| VideoKey::Screen);
-                self.router.set(&slot.mid, route_after.clone());
+                // Both sharers use `VideoKey::Screen`. Unrouting bumps the line's generation,
+                // so frames fetched from the old source are dropped. With a requester the line
+                // stays unrouted until the mixer accepts the switch; the requester then forgets
+                // the hub entry and routes it again.
+                let switching = self.screen_held.is_some();
+                if switching {
+                    self.router.set(&slot.mid, None);
+                }
+                if !(switching && requester.is_some()) {
+                    self.router.set(&slot.mid, route_after.clone());
+                }
                 if let Some(requester) = requester {
                     requester.send(
                         SourceRequest {
@@ -435,5 +447,67 @@ mod tests {
                 Err(mpsc::error::TryRecvError::Empty)
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_sharer_stays_unrouted_until_the_mixer_accepts_the_switch() {
+        let router = VideoRouter::default();
+        let mut video = VideoReceive::new("viewer".into(), router.clone());
+        let (queue, mut requests) = mpsc::unbounded_channel();
+        video.negotiated(
+            SlotTable {
+                people: vec![],
+                screen: Some(ReceiveSlot {
+                    mid: "11".into(),
+                    stream_id: 7,
+                }),
+            },
+            Some(SourceRequester {
+                queue,
+                task: tokio::spawn(async {}),
+            }),
+        );
+        let presenting = |source| {
+            json!({"state": "active", "endpoints": {"ep": {"call": {
+                "mediaStreams": [{"type": "video", "label": "applicationsharing-video",
+                                  "direction": "sendonly", "sourceId": source}]
+            }}}})
+        };
+        let mut roster = Roster::default();
+        roster.apply(&json!({"sequenceNumber": 1, "participants": {"chris": presenting(12)}}));
+        video.reselect(&roster);
+        requests.try_recv().unwrap();
+        let (key, fetched_generation) = router.route_for("11").unwrap();
+        assert_eq!(key, VideoKey::Screen);
+
+        roster.apply(&json!({"sequenceNumber": 2, "participants": {
+            "chris": serde_json::Value::Null,
+            "dana": presenting(22),
+        }}));
+        let change = video.reselect(&roster);
+
+        assert_eq!(change.screen_sharer, Some(Some("dana".into())));
+        assert_eq!(router.key_for("11"), None);
+        assert!(!router.is_current("11", fetched_generation));
+        let queued = requests.try_recv().unwrap();
+        assert_eq!(queued.request.source, Some(22));
+        assert_eq!(queued.route_after, Some(VideoKey::Screen));
+    }
+
+    #[test]
+    fn a_frame_fetched_before_a_reroute_is_not_published_after_it() {
+        let (notify, _updates) = mpsc::unbounded_channel();
+        let hub = VideoHub::new(notify);
+        let router = VideoRouter::default();
+        router.set("11", Some(VideoKey::Screen));
+        let (key, generation) = router.route_for("11").unwrap();
+
+        router.set("11", None);
+        hub.forget(&key);
+        router.set("11", Some(VideoKey::Screen));
+        let picture = crate::video_frame::VideoPicture::solid(2, 2, 0, 0, 0);
+
+        assert!(!hub.publish_if(key, picture, || router.is_current("11", generation)));
+        assert!(hub.drain().is_empty());
     }
 }

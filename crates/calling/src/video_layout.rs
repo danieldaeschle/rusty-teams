@@ -551,22 +551,47 @@ impl SendCapabilityReporter {
     }
 }
 
+#[derive(Default)]
+struct Routes {
+    keys: HashMap<String, VideoKey>,
+    generations: HashMap<String, u64>,
+}
+
 #[derive(Clone, Default)]
 pub struct VideoRouter {
-    keys: Arc<Mutex<HashMap<String, VideoKey>>>,
+    routes: Arc<Mutex<Routes>>,
 }
 
 impl VideoRouter {
     pub fn set(&self, mid: &str, key: Option<VideoKey>) {
-        let mut keys = self.keys.lock().expect("router lock");
-        match key {
-            Some(key) => keys.insert(mid.to_owned(), key),
-            None => keys.remove(mid),
+        let mut routes = self.routes.lock().expect("router lock");
+        let previous = match key {
+            Some(key) => routes.keys.insert(mid.to_owned(), key),
+            None => routes.keys.remove(mid),
         };
+        if previous.as_ref() != routes.keys.get(mid) {
+            *routes.generations.entry(mid.to_owned()).or_default() += 1;
+        }
     }
 
     pub fn key_for(&self, mid: &str) -> Option<VideoKey> {
-        self.keys.lock().expect("router lock").get(mid).cloned()
+        self.route_for(mid).map(|(key, _)| key)
+    }
+
+    /// The key and a generation that changes whenever the line's route changes.
+    pub fn route_for(&self, mid: &str) -> Option<(VideoKey, u64)> {
+        let routes = self.routes.lock().expect("router lock");
+        let key = routes.keys.get(mid)?.clone();
+        Some((
+            key,
+            routes.generations.get(mid).copied().unwrap_or_default(),
+        ))
+    }
+
+    pub fn is_current(&self, mid: &str, generation: u64) -> bool {
+        let routes = self.routes.lock().expect("router lock");
+        routes.keys.contains_key(mid)
+            && routes.generations.get(mid).copied().unwrap_or_default() == generation
     }
 }
 
