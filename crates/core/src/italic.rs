@@ -1,3 +1,5 @@
+use crate::markdown::link_destination_end;
+
 const MARKERS: [char; 2] = ['*', '_'];
 const CODE_OPEN: &str = "<code>";
 const CODE_CLOSE: &str = "</code>";
@@ -42,8 +44,9 @@ fn protected_end(characters: &[char], index: usize) -> Option<usize> {
         return Some(close + CODE_CLOSE.chars().count());
     }
     if characters[index] == ']' && starts_with(characters, index, LINK_TARGET_OPEN) {
-        let close = (index..characters.len()).find(|&at| characters[at] == ')')?;
-        return Some(close + 1);
+        let start = index + LINK_TARGET_OPEN.len();
+        let close = link_destination_end(characters[start..].iter().copied().enumerate())?;
+        return Some(start + close + 1);
     }
     let boundary = index == 0 || !characters[index - 1].is_alphanumeric();
     if boundary

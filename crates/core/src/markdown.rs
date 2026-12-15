@@ -9,13 +9,30 @@ static CODE_FENCE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)```[^\n`]*\n(.*?)```").unwrap());
 static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([^`\n]+)`").unwrap());
 static BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*([^*\n]+)\*\*").unwrap());
-static LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)").unwrap());
+static LINK_START: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[([^\]\n]+)\]\((https?://)").unwrap());
 
 static MENTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<at>([^<>\n]{1,100})</at>").unwrap());
 
 const LIST_MARKER: &str = "- ";
+
+/// Find the closing delimiter of a nonempty Markdown link destination.
+pub(crate) fn link_destination_end(
+    characters: impl Iterator<Item = (usize, char)>,
+) -> Option<usize> {
+    let mut depth = 0;
+    for (index, character) in characters {
+        match character {
+            '(' => depth += 1,
+            ')' if depth == 0 => return (index > 0).then_some(index),
+            ')' => depth -= 1,
+            character if character.is_whitespace() => return None,
+            _ => {}
+        }
+    }
+    None
+}
 
 pub fn escape_html(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
@@ -158,6 +175,27 @@ fn inline_markdown(text: &str, dialect: Dialect) -> String {
         Dialect::Message => bolded.into_owned(),
         Dialect::Card => italicize(&bolded),
     };
-    LINK.replace_all(&styled, r#"<a href="${2}">${1}</a>"#)
-        .into_owned()
+    let mut html = String::new();
+    let mut position = 0;
+    for captures in LINK_START.captures_iter(&styled) {
+        let start = captures.get(0).expect("group 0 always exists");
+        if start.start() < position {
+            continue;
+        }
+        let rest = &styled[start.end()..];
+        let Some(end) = link_destination_end(rest.char_indices()) else {
+            continue;
+        };
+        let destination_start = start.end() - captures[2].len();
+        let destination_end = start.end() + end;
+        html.push_str(&styled[position..start.start()]);
+        html.push_str(r#"<a href=""#);
+        html.push_str(&styled[destination_start..destination_end]);
+        html.push_str(r#"">"#);
+        html.push_str(&captures[1]);
+        html.push_str("</a>");
+        position = destination_end + 1;
+    }
+    html.push_str(&styled[position..]);
+    html
 }
