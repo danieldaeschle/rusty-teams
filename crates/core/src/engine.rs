@@ -923,7 +923,7 @@ fn is_stale_link(error: &Error) -> bool {
         || error_status(error).is_some_and(|status| matches!(status, 400 | 404 | 410))
 }
 
-fn error_status(error: &Error) -> Option<u16> {
+pub(crate) fn error_status(error: &Error) -> Option<u16> {
     match error {
         Error::Graph(graph::Error::Session(session::Error::Api { status, .. })) => Some(*status),
         _ => None,

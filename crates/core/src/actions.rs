@@ -981,14 +981,8 @@ impl<R: Remote> SyncEngine<R> {
         let _ = self.seed_sent_images(&record, html, extras);
         self.store.upsert_messages(std::slice::from_ref(&record))?;
         self.update_chat_preview(std::slice::from_ref(&record), false)?;
-        let mut state = self.store.sync_state(conversation_id)?.unwrap_or_default();
-        if state
-            .newest_seen
-            .is_some_and(|newest| newest < record.created_at)
-        {
-            state.newest_seen = Some(record.created_at);
-            self.store.set_sync_state(conversation_id, &state)?;
-        }
+        // `newest_seen` stays: messages by others may be missing before this one, and the next sync
+        // reads only back to it.
         self.announce(conversation_id, true);
         Ok(record)
     }
