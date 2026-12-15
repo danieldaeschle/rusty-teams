@@ -222,6 +222,15 @@ settings:
     behavior_never: Nigdy nie tłumacz
     never_translate: Nigdy nie tłumacz wiadomości w tych językach
   notifications:
+    weekly_pause: "Cotygodniowa przerwa"
+    pause_detail: "Wstrzymaj powiadomienia na tym urządzeniu w wybranych godzinach czasu lokalnego."
+    pause_days: "Dni rozpoczęcia przerwy"
+    pause_start: "Godzina rozpoczęcia"
+    pause_end: "Godzina zakończenia"
+    next_day: "Kończy się następnego dnia"
+    scheduled_now: "Zaplanowana przerwa trwa"
+    end_manual: "Zakończ ręczną przerwę"
+    schedule_error: "Nie udało się zapisać cotygodniowej przerwy."
     flash_taskbar: Migaj paskiem zadań po otrzymaniu powiadomień
     flash_taskbar_detail: "Przy nowych wiadomościach, dopóki nie otworzysz okna"
     play_sounds: Odtwarzaj dźwięki z powiadomieniami

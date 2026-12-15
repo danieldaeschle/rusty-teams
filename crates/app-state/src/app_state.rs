@@ -247,6 +247,7 @@ pub struct AppState {
     pub media_viewer_request: Option<(WindowId, MediaViewerRequest)>,
     pub own_status: PresenceStatus,
     pub notifications_paused_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub weekly_pause: crate::notify::pause::WeeklyPause,
     pub own_email: String,
     pub own_time_zone: Option<String>,
     pub own_time_zone_requested: bool,
@@ -413,6 +414,7 @@ impl AppState {
         let speed_dial = crate::call::speed_dial::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
         let notifications_paused_until = crate::notify::pause::load(&store);
+        let weekly_pause = crate::notify::pause::WeeklyPause::load(&store);
         let chat_settings = teams_core::stored_chat_settings(&store);
         let markdown_mode = crate::chat_settings_actions::stored_markdown_mode(&store);
         let actions_on_right_click =
@@ -500,6 +502,7 @@ impl AppState {
             media_viewer_request: None,
             own_status: PresenceStatus::default(),
             notifications_paused_until,
+            weekly_pause,
             own_email: String::new(),
             own_time_zone: None,
             own_time_zone_requested: false,

@@ -254,6 +254,15 @@ settings:
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
   notifications:
+    weekly_pause: "Weekly pause"
+    pause_detail: "Pause notifications on this device at the selected local times."
+    pause_days: "Days the pause starts"
+    pause_start: "Start time"
+    pause_end: "End time"
+    next_day: "Ends the following day"
+    scheduled_now: "Paused by schedule"
+    end_manual: "End manual pause"
+    schedule_error: "Could not save the weekly pause."
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
     play_sounds: Play sounds with notifications
