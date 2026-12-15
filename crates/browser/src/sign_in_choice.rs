@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::config::{
     Engine, FLATPAK_BROWSERS, LINUX_CHROME_NAMES, LINUX_FIREFOX_NAMES, MACOS_CHROME_APP_PATHS,
-    MACOS_FIREFOX_APP_PATHS, Platform, application_roots, flatpak_browser, flatpak_export_dirs,
+    MACOS_FIREFOX_APP_PATHS, Platform, application_roots, flatpak_export_dirs,
 };
 
 const CHOICE_FILE: &str = "rusty-teams-sign-in-browser";
@@ -70,7 +70,7 @@ pub fn installed_browsers() -> Vec<InstalledBrowser> {
     installed_in(
         Platform::detect(),
         home,
-        &flatpak_export_dirs(base.as_ref().map(|dirs| dirs.data_dir())),
+        &flatpak_export_dirs(crate::host::data_dir().as_deref()),
         &crate::host::path_variable(),
         &crate::host::is_file,
     )
@@ -90,21 +90,15 @@ pub(crate) fn chosen_executable(platform: Platform, home: Option<&Path>) -> Opti
     if !platform.uses_unix_paths() {
         return None;
     }
-    let exports = flatpak_export_dirs(
-        directories::BaseDirs::new()
-            .as_ref()
-            .map(|dirs| dirs.data_dir()),
-    );
     if let SignInBrowser::Program(path) = SignInBrowser::load()
         && crate::host::is_file(&path)
-        && (flatpak_browser(&path).is_none() || !exports.is_empty())
     {
         return Some(path);
     }
     let installed = installed_in(
         platform,
         home,
-        &exports,
+        &flatpak_export_dirs(crate::host::data_dir().as_deref()),
         &crate::host::path_variable(),
         &crate::host::is_file,
     );

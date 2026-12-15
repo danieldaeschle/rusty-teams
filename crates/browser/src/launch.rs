@@ -1,9 +1,10 @@
+use std::ffi::OsString;
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crate::config::{Config, Engine, Platform};
+use crate::config::{Config, Engine, Platform, flatpak_browser};
 use crate::error::BrowserError;
 
 #[derive(Debug, Clone)]
@@ -314,7 +315,7 @@ impl Launcher for SystemLauncher {
                 })
             }
         };
-        let mut command = crate::host::command(&executable);
+        let mut command = browser_command(&executable, &self.config.profile);
         strip_app_fontconfig(&mut command);
         command
             .args(arguments)
@@ -364,6 +365,34 @@ impl Launcher for SystemLauncher {
             self.config.engine,
             &self.config.profile,
         )
+    }
+}
+
+/// The command that starts `executable` with `profile`. A Flatpak browser started from the
+/// app's own Flatpak cannot see the profile in the app's data folder, so it runs through
+/// `flatpak run` with that one folder opened to it instead of through its export script.
+fn browser_command(executable: &Path, profile: &str) -> Command {
+    let program = browser_program(executable, profile, crate::host::in_flatpak());
+    let mut command = crate::host::command(&program[0]);
+    command.args(&program[1..]);
+    command
+}
+
+/// The program and leading arguments of [`browser_command`]. Flatpak reads `:` in a
+/// `--filesystem` path as the start of the access mode and `\` as an escape.
+fn browser_program(executable: &Path, profile: &str, app_in_flatpak: bool) -> Vec<OsString> {
+    match flatpak_browser(executable) {
+        Some((app_id, _)) if app_in_flatpak => vec![
+            "flatpak".into(),
+            "run".into(),
+            format!(
+                "--filesystem={}:create",
+                profile.replace('\\', "\\\\").replace(':', "\\:")
+            )
+            .into(),
+            app_id.into(),
+        ],
+        _ => vec![executable.into()],
     }
 }
 
@@ -640,5 +669,34 @@ mod tests {
         });
         assert_eq!(keys, vec!["FONTCONFIG_FILE"]);
         assert!(app_fontconfig_keys(|_| None).is_empty());
+    }
+
+    #[test]
+    fn a_flatpak_browser_gets_the_profile_folder_only_from_the_flatpak_app() {
+        let chromium = Path::new("/var/lib/flatpak/exports/bin/org.chromium.Chromium");
+        let profile =
+            "/home/joe/.var/app/io.github.danieldaeschle.RustyTeams/data/rusty-teams-chrome";
+        assert_eq!(
+            browser_program(chromium, profile, true),
+            [
+                "flatpak",
+                "run",
+                "--filesystem=/home/joe/.var/app/io.github.danieldaeschle.RustyTeams/data/rusty-teams-chrome:create",
+                "org.chromium.Chromium",
+            ]
+        );
+        assert_eq!(
+            browser_program(chromium, profile, false),
+            [OsString::from(chromium)]
+        );
+        assert_eq!(
+            browser_program(chromium, "/home/a:b\\c/rusty-teams-chrome", true)[2],
+            "--filesystem=/home/a\\:b\\\\c/rusty-teams-chrome:create"
+        );
+        let native = Path::new("/usr/bin/chromium");
+        assert_eq!(
+            browser_program(native, profile, true),
+            [OsString::from(native)]
+        );
     }
 }
