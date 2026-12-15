@@ -4,7 +4,7 @@
 
 # Rusty Teams
 
-**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS without admin approval.**
+**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS. Just sign in.**
 
 [![Rust](https://img.shields.io/badge/Rust-2024-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/4c49409b-8333-4418-9064-51117ee1b68a
 
 Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
 
-- Works in company tenants: no app registration, no admin consent. It uses the Teams web app your account may already use.
+- Works in company tenants: just sign in with your work account. Nothing to register, it uses the Teams web app your account may already use.
 - Starts from a local cache, then syncs live over the Teams realtime socket.
 - Never sees your password. The Microsoft session stays in the sign-in browser profile; Google Calendar refresh tokens go to the OS keyring.
 
