@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -160,6 +161,10 @@ impl Mode {
     }
 }
 
+/// The latest cold-start email submitted. Shared by the account's orgs, each with its own
+/// state: an older answer must not relaunch or ask in any of them.
+static COLD_START_SUBMISSION: AtomicU64 = AtomicU64::new(0);
+
 pub struct AppState {
     /// The account whose session this state shows: its folders, browser and keyring entries.
     pub account: Account,
@@ -177,7 +182,6 @@ pub struct AppState {
     /// than the one signed in on this device. The prompt takes it and asks.
     pub cold_start_account_change: Option<ColdStartAccountChange>,
     /// Counts the cold-start emails submitted, so an answer for an earlier one is dropped.
-    cold_start_submission: u64,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
     pub custom_emoji: Vec<String>,
@@ -458,7 +462,6 @@ impl AppState {
             task_dialog_host: None,
             relaunching: false,
             cold_start_account_change: None,
-            cold_start_submission: 0,
             store,
             engine: None,
             custom_emoji: if mode.demo {
@@ -2246,8 +2249,7 @@ impl AppState {
         // An answer still out from a prompt that is gone must not open for this email, and
         // must not finish once it comes: only the latest submission relaunches or asks.
         self.cold_start_account_change = None;
-        self.cold_start_submission += 1;
-        let submission = self.cold_start_submission;
+        let submission = COLD_START_SUBMISSION.fetch_add(1, Ordering::SeqCst) + 1;
         let account = self.account.clone();
         cx.spawn(async move |this, cx| {
             // reqwest needs a Tokio runtime; GPUI's executor only waits for the result.
@@ -2292,7 +2294,7 @@ impl AppState {
         signed_in: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if submission == self.cold_start_submission {
+        if submission == COLD_START_SUBMISSION.load(Ordering::SeqCst) {
             self.finish_cold_start_email(email, realm, signed_in, cx);
         }
     }
@@ -2841,9 +2843,11 @@ mod tests {
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 // Two submissions, their answers in reverse order.
-                state.cold_start_submission = 2;
+                let latest = super::COLD_START_SUBMISSION
+                    .fetch_add(2, std::sync::atomic::Ordering::SeqCst)
+                    + 2;
                 state.answer_cold_start_email(
-                    2,
+                    latest,
                     "carol@contoso.example",
                     session::RealmKind::Work,
                     Some("ada@contoso.example".to_owned()),
@@ -2855,7 +2859,7 @@ mod tests {
                 );
                 state.cold_start_account_change = None;
                 state.answer_cold_start_email(
-                    1,
+                    latest - 1,
                     "bob@contoso.example",
                     session::RealmKind::Work,
                     Some("ada@contoso.example".to_owned()),

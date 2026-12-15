@@ -80,7 +80,11 @@ impl AccountSession {
             // answer (ADR 0031).
             app_base::account_context::load_or_assume_work_for_external_endpoint(&account)
         } else {
-            match app_base::account_context::load_or_detect_existing(&account) {
+            // A sign-out left to retry would remove a sign-in made now, a new work account's
+            // drafts included (ADR 0029): ask for an email until it is done or given up.
+            match app_base::account_context::load_or_detect_existing(&account)
+                .filter(|_| !crate::sign_out::retry_pending(&account))
+            {
                 Some(account_context) => account_context,
                 None => {
                     needs_email_prompt = true;

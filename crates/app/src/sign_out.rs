@@ -249,6 +249,19 @@ fn marker_path(account: &Account) -> Option<PathBuf> {
         .map(|folder| folder.join(MARKER_FILE))
 }
 
+/// A sign-out that a later start still retries. Its start asks for an email instead of
+/// signing in: a sign-in now would be removed by that retry. A marker that cannot be read
+/// does not hold the prompt, or one that stays unreadable would hold it at every start.
+pub fn retry_pending(account: &Account) -> bool {
+    marker_path(account)
+        .and_then(|marker| std::fs::read_to_string(marker).ok())
+        .is_some_and(|text| retried(&text))
+}
+
+fn retried(marker_text: &str) -> bool {
+    Pending::read(marker_text).attempts < MAX_ATTEMPTS
+}
+
 /// Runs at start, before the store, the orgs and the sign-in browser open: after a sign-out,
 /// removes the session and the account's files of both contexts, or of the work context alone
 /// when the marker says so. Linux and macOS find their sign-in browser profiles themselves,
@@ -1137,6 +1150,24 @@ mod tests {
             finished("2", &["cache.sqlite3"]),
             (Some("sign_out.given_up"), None, Some(false), None)
         );
+    }
+
+    #[test]
+    fn a_start_with_a_sign_out_left_to_retry_does_not_sign_in() {
+        use super::retried;
+        for marker in [
+            "1",
+            "2",
+            "work 1",
+            "work 2",
+            "work-email bob@contoso.example",
+        ] {
+            assert!(retried(marker), "{marker}");
+        }
+        // Given up: nothing removes a sign-in any more.
+        for marker in ["3", "work 3"] {
+            assert!(!retried(marker), "{marker}");
+        }
     }
 
     #[test]
