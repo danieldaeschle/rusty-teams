@@ -58,5 +58,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0041](0041-guest-orgs-switch-in-place.md) | Guest orgs switch in place and stay loaded |
 | [0042](0042-macos-parks-the-idle-teams-tab.md) | macOS parks the idle Teams tab too |
 | [0043](0043-opus-sends-in-band-fec.md) | Our Opus encoder sends in-band FEC |
+| [0043](0043-call-video-is-requested-at-the-drawn-tile-size.md) | Call video is requested at the size of the drawn tile |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
