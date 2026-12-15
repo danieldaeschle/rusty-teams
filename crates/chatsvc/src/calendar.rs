@@ -10,11 +10,16 @@ use crate::error::{Error, Result};
 
 mod availability;
 mod merge;
+mod other_calendars;
 mod reminders;
 mod schedule;
 
 pub use availability::{BusyTime, PersonSchedule, parse_schedules};
 pub use merge::{HomeCalendar, merge_calendar_events, normalize_join_url};
+pub use other_calendars::{
+    OtherCalendar, missing_permission, parse_graph_events, parse_group_calendars,
+    parse_mailbox_calendars,
+};
 pub use reminders::{Reminder, parse_reminders};
 pub use schedule::{
     Attendee, CreatedEvent, NewEvent, Repeat, Reply, new_event_body, new_event_body_with_join,
@@ -52,6 +57,9 @@ pub enum CalendarSource {
     CalDav,
     /// Read-only ICS subscription (holidays, shared links).
     Ics,
+    /// Read-only: another calendar of the mailbox (holidays, shared) or a Microsoft 365 group
+    /// calendar, read through Graph.
+    OutlookOther,
 }
 
 impl CalendarSource {
@@ -61,7 +69,13 @@ impl CalendarSource {
             CalendarSource::Google => "Google",
             CalendarSource::CalDav => "CalDAV",
             CalendarSource::Ics => "ICS",
+            CalendarSource::OutlookOther => "Outlook calendars",
         }
+    }
+
+    /// Events the app can show but not answer, change or delete.
+    pub fn is_read_only(self) -> bool {
+        matches!(self, CalendarSource::Ics | CalendarSource::OutlookOther)
     }
 
     pub fn is_outlook(self) -> bool {
