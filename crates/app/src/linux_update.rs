@@ -408,14 +408,16 @@ fn percent(progress: &AtomicU64, size: u64) -> u64 {
 
 fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
     let running = app_base::version::release_tag().unwrap_or_default();
-    let (title, body, footer) = match stage(cx) {
+    let (title, body, notes, footer) = match stage(cx) {
         Stage::Offer(update) => {
             let mut text_args = args("version", update.tag.clone());
             text_args.insert("current".to_owned(), running.to_owned());
             let tag = update.tag.clone();
+            let notes = update.notes.clone();
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_available_body", &text_args),
+                notes,
                 DialogFooter::new()
                     .child(
                         Button::new("update-not-now")
@@ -443,6 +445,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_downloading", &text_args),
+                None,
                 DialogFooter::new().child(
                     Button::new("update-hide")
                         .label(tr("install.hide"))
@@ -457,6 +460,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
             (
                 tr("install.update_available_title"),
                 tr_args("install.update_available_body", &text_args),
+                None,
                 DialogFooter::new()
                     .child(
                         Button::new("update-not-now")
@@ -484,6 +488,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
         Stage::Ready(tag) => (
             tr("install.update_ready_title"),
             tr_args("install.update_ready_body", &args("version", tag)),
+            None,
             DialogFooter::new()
                 .child(
                     Button::new("update-later")
@@ -500,6 +505,7 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
         Stage::Failed(error) => (
             tr("install.update_available_title"),
             tr_args("install.update_failed", &args("detail", error)),
+            None,
             DialogFooter::new().child(
                 Button::new("update-close")
                     .label(tr("common.close"))
@@ -509,16 +515,30 @@ fn build_dialog(dialog: Dialog, cx: &App) -> Dialog {
                     }),
             ),
         ),
-        Stage::Idle => (String::new(), String::new(), DialogFooter::new()),
+        Stage::Idle => (String::new(), String::new(), None, DialogFooter::new()),
     };
     // Only the buttons close it, so the stage and the open flag stay in step.
+    let notes_el = notes.map(|text| {
+        div()
+            .mt(px(4.))
+            .p(px(10.))
+            .rounded(px(6.))
+            .bg(theme::surface())
+            .text_sm()
+            .child(text)
+    });
+    let content = v_flex()
+        .gap(px(8.))
+        .text_color(theme::text())
+        .child(body)
+        .children(notes_el);
     dialog
         .title(title)
         .w(px(DIALOG_WIDTH))
         .keyboard(false)
         .overlay_closable(false)
         .close_button(false)
-        .child(v_flex().gap(px(8.)).text_color(theme::text()).child(body))
+        .child(content)
         .footer(footer)
 }
 

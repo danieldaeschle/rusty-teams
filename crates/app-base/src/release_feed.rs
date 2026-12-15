@@ -60,6 +60,8 @@ pub struct Release {
     pub prerelease: bool,
     #[serde(default)]
     pub assets: Vec<ReleaseAsset>,
+    /// GitHub release notes markdown, used to show a changelog before installing.
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -293,6 +295,8 @@ pub struct AvailableUpdate {
     pub tag: String,
     pub asset: ReleaseAsset,
     pub signature_url: Option<String>,
+    /// Release notes from GitHub, shown in the update dialog before installing.
+    pub notes: Option<String>,
 }
 
 type HttpClient = std::sync::Arc<dyn gpui_kit::http_client::HttpClient>;
@@ -361,6 +365,7 @@ pub fn find_update(
                 tag: release.tag_name.clone(),
                 asset: asset.clone(),
                 signature_url: signature_asset(release, asset),
+                notes: release.body.clone(),
             }),
         )
     })
@@ -573,6 +578,7 @@ mod tests {
             tag: "v0.2.0".to_owned(),
             asset: release("v0.2.0", false).assets.remove(0),
             signature_url: None,
+            notes: None,
         };
         let client = cx.update(|cx| cx.http_client());
         let error = download_verified(&client, &update, None).await.unwrap_err();
