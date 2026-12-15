@@ -143,12 +143,33 @@ fn wk_cookie(params: &Value) -> Option<Retained<NSHTTPCookie>> {
     if name.is_empty() {
         return None;
     }
-    let domain = params["domain"].as_str()?;
-    if domain.is_empty() {
-        return None;
-    }
+    let (domain, url_path) = match params["domain"].as_str().filter(|d| !d.is_empty()) {
+        Some(domain) => (domain.to_owned(), "/".to_owned()),
+        None => {
+            // Host-only cookies arrive as a `url` instead of a domain (the form
+            // session::msal_key emits for the MSAL cache key): the authority is
+            // the host and the URL path the default path. A domain without a
+            // leading dot keeps the cookie host-only in the store.
+            let url = params["url"].as_str()?;
+            let rest = url.split("://").nth(1)?;
+            let authority = rest.split('/').next()?;
+            let host = authority.rsplit('@').next()?.split(':').next()?;
+            if host.is_empty() {
+                return None;
+            }
+            let path = rest
+                .split_once('/')
+                .map(|(_, tail)| format!("/{tail}"))
+                .unwrap_or_else(|| "/".to_owned());
+            let path = path.split(['?', '#']).next().unwrap_or("/").to_owned();
+            (host.to_owned(), path)
+        }
+    };
     let value = params["value"].as_str().unwrap_or_default();
-    let path = params["path"].as_str().unwrap_or("/");
+    let path = params["path"]
+        .as_str()
+        .map(ToOwned::to_owned)
+        .unwrap_or(url_path);
     let properties = NSMutableDictionary::<NSString, AnyObject>::new();
     let set = |key: &str, object: &AnyObject| {
         let key = NSString::from_str(key);
@@ -158,8 +179,8 @@ fn wk_cookie(params: &Value) -> Option<Retained<NSHTTPCookie>> {
     };
     set("Name", &NSString::from_str(name));
     set("Value", &NSString::from_str(value));
-    set("Domain", &NSString::from_str(domain));
-    set("Path", &NSString::from_str(path));
+    set("Domain", &NSString::from_str(&domain));
+    set("Path", &NSString::from_str(&path));
     if let Some(expires) = params["expires"].as_f64().filter(|seconds| *seconds > 0.0) {
         set("Expires", &NSDate::dateWithTimeIntervalSince1970(expires));
     }
@@ -527,7 +548,16 @@ fn set_cookies(app: App, params: Vec<Value>, events: mpsc::Sender<MainEvent>, id
         .filter_map(|cookie| wk_cookie(cookie))
         .collect();
     if cookies.is_empty() {
-        let _ = events.send(MainEvent::Done { id });
+        // Reporting success here would let the MSAL key persistence loop believe
+        // the key landed when nothing was stored at all.
+        if params.is_empty() {
+            let _ = events.send(MainEvent::Done { id });
+        } else {
+            let _ = events.send(MainEvent::Failed {
+                id,
+                error: "no cookie could be built from the parameters".to_owned(),
+            });
+        }
         return;
     }
     let stored = with_page(app, |page| unsafe {
@@ -995,5 +1025,17 @@ mod tests {
     fn cookieless_params_do_not_build() {
         assert!(wk_cookie(&json!({"value": "x"})).is_none());
         assert!(wk_cookie(&json!({"name": "", "domain": "a.b"})).is_none());
+    }
+
+    #[test]
+    fn url_form_cookies_build_as_host_only() {
+        // The shape session::msal_key emits for the MSAL cache key cookie.
+        let params = json!({"name": "msal.cache.encryption", "value": "k", "url": "https://teams.cloud.microsoft/", "path": "/", "secure": true, "expires": 2000000000.0});
+        let cookie = wk_cookie(&params).expect("url cookie builds");
+        let cdp = cdp_cookie(&cookie);
+        assert_eq!(cdp["name"], "msal.cache.encryption");
+        assert_eq!(cdp["domain"], "teams.cloud.microsoft");
+        assert_eq!(cdp["path"], "/");
+        assert!(wk_cookie(&json!({"name": "x", "url": "https://"})).is_none());
     }
 }

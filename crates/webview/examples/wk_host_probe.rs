@@ -61,7 +61,7 @@ fn main() {
                 other => println!("[probe] binding event missing: {other:?}"),
             }
             let set = control
-                .call("Storage.setCookies", json!({"cookies": [{"name": "probe", "value": "1", "domain": "example.com", "path": "/"}]}))
+                .call("Storage.setCookies", json!({"cookies": [{"name": "probe", "value": "1", "domain": "example.com", "path": "/"}, {"name": "msal.cache.encryption", "value": "k", "url": "https://teams.cloud.microsoft/", "path": "/", "secure": true, "expires": 2000000000.0}]}))
                 .await;
             println!("[probe] setCookies: {set:?}");
             let got = control.call("Storage.getCookies", json!({})).await;
