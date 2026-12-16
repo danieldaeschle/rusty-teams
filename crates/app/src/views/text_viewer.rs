@@ -170,7 +170,7 @@ fn append_capped(buffer: &mut Vec<u8>, chunk: &[u8]) -> std::io::Result<()> {
 
 /// Cuts `text` into lines, with the `highlights` that fall inside each, rebased to the line.
 /// Highlights must be in order, as the highlighter returns them.
-fn split_lines<T: Clone>(
+pub(super) fn split_lines<T: Clone>(
     text: &str,
     highlights: &[(Range<usize>, T)],
 ) -> Vec<(String, Vec<(Range<usize>, T)>)> {
