@@ -4686,15 +4686,16 @@ mod frames {
     }
 
     fn open_channel(cx: &mut TestAppContext, awaited: &'static str) -> VisualTestContext {
-        let (handle, state) = mount(cx);
+        let (handle, state) = mount_prepared(cx, false, |state, cx| {
+            state.update(cx, |state, _| {
+                state.channel_post_order =
+                    crate::chat_settings_actions::ChannelPostOrder::NewestFirst;
+            });
+        });
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(1280.), px(800.)));
         visual.update(|_, cx| {
             state.update(cx, |state, cx| {
-                state.set_channel_post_order(
-                    crate::chat_settings_actions::ChannelPostOrder::NewestFirst,
-                    cx,
-                );
                 state.select(Selection::Channel(PINNED_CHANNEL.to_owned()), cx)
             })
         });
