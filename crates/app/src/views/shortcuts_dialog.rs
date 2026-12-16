@@ -129,7 +129,8 @@ fn group_block(group: Group, query: &str, keys: &str) -> Option<Div> {
             let display = shortcut.display_keys();
             if !label.to_lowercase().contains(query)
                 && !normalize_keys(&display).contains(keys)
-                && !normalize_keys(&english_display_keys(shortcut.keys_for_platform())).contains(keys)
+                && !normalize_keys(&english_display_keys(shortcut.keys_for_platform()))
+                    .contains(keys)
             {
                 return None;
             }

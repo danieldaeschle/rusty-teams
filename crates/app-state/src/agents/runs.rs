@@ -217,7 +217,10 @@ fn api_retry_text(message: &str, retry_in: Option<Duration>) -> String {
             &[("count", &seconds.div_ceil(60).to_string())],
         )
     } else {
-        tr_with("agent_run.api_retry_seconds", &[("count", &seconds.to_string())])
+        tr_with(
+            "agent_run.api_retry_seconds",
+            &[("count", &seconds.to_string())],
+        )
     }
 }
 

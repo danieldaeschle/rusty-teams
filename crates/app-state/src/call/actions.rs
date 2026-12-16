@@ -835,9 +835,10 @@ impl AppState {
         ));
         let consult = call.consult.take();
         let notice = match &consult {
-            Some(consult) if consult.transfer == ConsultTransfer::Done => {
-                tr_with("calls.notice.call_transferred_to", &[("name", &consult.target.1)])
-            }
+            Some(consult) if consult.transfer == ConsultTransfer::Done => tr_with(
+                "calls.notice.call_transferred_to",
+                &[("name", &consult.target.1)],
+            ),
             Some(_) if self.held_call.is_some() => {
                 app_base::ui_locale::tr("calls.notice.consult_ended")
             }

@@ -687,8 +687,7 @@ impl ConversationView {
                 };
                 this.update(cx, |this, cx| {
                     this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
-                    let failure =
-                        tr_with("conversation.shared.not_uploaded", &[("name", &name)]);
+                    let failure = tr_with("conversation.shared.not_uploaded", &[("name", &name)]);
                     if this.shared.uploads_running == 0 || outcome.is_err() {
                         this.finish_change(&folder, outcome, &failure, cx);
                     } else {

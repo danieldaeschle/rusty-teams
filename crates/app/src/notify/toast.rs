@@ -435,7 +435,10 @@ impl ToastView {
                     .text_size(px(11.))
                     .text_color(theme::text_muted())
                     .child(hint(display_keys("enter"), tr("notify.hint_send")))
-                    .child(hint(display_keys("shift-enter"), tr("notify.hint_new_line")))
+                    .child(hint(
+                        display_keys("shift-enter"),
+                        tr("notify.hint_new_line"),
+                    ))
                     .child(hint(display_keys("escape"), tr("notify.hint_close"))),
             )
     }
