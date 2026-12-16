@@ -209,6 +209,9 @@ class FakeGitHub:
         self.calls.append((method, path, payload))
         return self.responses.get(path)
 
+    def paged(self, url):
+        return self.responses.get(url, [])
+
 
 class LabelTests(unittest.TestCase):
     def test_a_failing_gate_replaces_needs_review_with_needs_info(self):
@@ -232,6 +235,30 @@ class LabelTests(unittest.TestCase):
                 ("POST", "/issues/5/labels", {"labels": [pr_gate.LABEL_NEEDS_REVIEW]}),
             ],
         )
+
+
+class AuthorTests(unittest.TestCase):
+    COMMENTS = "/issues/7/comments"
+
+    def comments(self, *comments):
+        return FakeGitHub({self.COMMENTS: list(comments)})
+
+    def test_a_comment_with_no_author_does_not_stop_the_search(self):
+        github = self.comments({"id": 1, "body": f"> {pr_gate.COMMENT_MARKER}\nquoting the gate", "user": None})
+        pr_gate.upsert_comment(github, 7, "fresh")
+        self.assertEqual(github.calls, [("POST", self.COMMENTS, {"body": "fresh"})])
+
+    def test_the_gate_still_edits_its_own_comment(self):
+        github = self.comments({"id": 1, "body": f"{pr_gate.COMMENT_MARKER}\nold", "user": {"type": "Bot"}})
+        pr_gate.upsert_comment(github, 7, "new")
+        self.assertEqual(github.calls, [("PATCH", "/issues/comments/1", {"body": "new"})])
+
+    def test_an_author_that_is_not_sent_is_not_exempt(self):
+        self.assertFalse(pr_gate.is_exempt({"user": None, "author_association": "CONTRIBUTOR"}, []))
+
+    def test_a_bot_author_is_still_exempt(self):
+        self.assertTrue(pr_gate.is_exempt({"user": {"type": "Bot"}}, []))
+        self.assertFalse(pr_gate.is_exempt({"user": {"type": "User"}}, []))
 
 
 class RerunTests(unittest.TestCase):
