@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use graph::{Tag, User};
 
-use crate::engine::{Conversation, META_USER_ID, SyncEngine};
+use crate::engine::{Conversation, MEETING_CHAT_KIND, META_USER_ID, SyncEngine};
 use crate::error::Result;
 use crate::remote::Remote;
 
@@ -209,26 +209,31 @@ impl<R: Remote> SyncEngine<R> {
             job_title: None,
             source: PersonSource::Member,
         };
-        if let Some(chat) = self.store.chat(conversation_id)? {
-            return Ok(chat
-                .members
-                .iter()
-                .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
-                .collect());
+        let chat = self.store.chat(conversation_id)?;
+        let mut people: Vec<PersonCandidate> = chat
+            .iter()
+            .flat_map(|chat| &chat.members)
+            .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
+            .collect();
+        // People who join a meeting from outside write in its chat without being on the member
+        // list, so a meeting chat also offers who wrote in it. Channels have no member list here.
+        let lists_everyone = chat
+            .as_ref()
+            .is_some_and(|chat| chat.kind != MEETING_CHAT_KIND);
+        if lists_everyone {
+            return Ok(people);
         }
         let mut recent = self
             .store
             .messages(conversation_id, None, RECENT_SENDERS_SCANNED)?;
         recent.reverse();
-        Ok(recent
-            .iter()
-            .filter_map(|record| {
-                Some(member(
-                    record.sender_id.as_deref()?,
-                    record.sender_name.as_deref()?,
-                ))
-            })
-            .collect())
+        people.extend(recent.iter().filter_map(|record| {
+            Some(member(
+                record.sender_id.as_deref()?,
+                record.sender_name.as_deref()?,
+            ))
+        }));
+        Ok(people)
     }
 
     fn everyone_entry(&self, conversation_id: &str) -> Result<Option<MentionCandidate>> {
