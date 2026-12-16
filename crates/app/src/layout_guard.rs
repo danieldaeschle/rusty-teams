@@ -5991,7 +5991,7 @@ const STATE_RING_COLORS: &[&str] = &[
 const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
     (
         "views/reaction_pills.rs",
-        "theme::accent()",
+        "theme::accent().opacity(MINE_RING_ALPHA)",
         "state signal (own reaction), a tinted ring that keeps the emoji readable on the pill",
     ),
     (

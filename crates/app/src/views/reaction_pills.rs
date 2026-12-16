@@ -156,6 +156,7 @@ fn pill(
     } else {
         (theme::border_strong(), theme::text_soft())
     };
+    let ring = if chip.mine { MINE_RING } else { 0. };
     let glyph = chip.click_glyph.clone();
     let tooltip_text = chip_tooltip(chip);
     let toggle = controls.map(|controls| {
@@ -176,11 +177,11 @@ fn pill(
         ))
         .h(px(PILL_HEIGHT))
         .flex_none()
-        .pl(px(5.))
+        .pl(px(5. - ring))
         .pr(px(if shows_faces(chip.reactors.len()) {
-            2.
+            2. - ring
         } else {
-            8.
+            8. - ring
         }))
         .items_center()
         .rounded(px(PILL_HEIGHT / 2.))
