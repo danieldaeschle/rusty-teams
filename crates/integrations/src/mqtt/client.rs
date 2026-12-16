@@ -335,12 +335,22 @@ fn options_for(settings: &MqttSettings, node_id: &str, topics: &MqttTopics) -> M
         true,
     ));
     if settings.use_tls {
+        ensure_crypto_provider();
         options.set_transport(Transport::Tls(TlsConfiguration::default()));
     }
     if !settings.username.trim().is_empty() {
         options.set_credentials(settings.username.trim(), settings.password.clone());
     }
     options
+}
+
+/// Both rustls providers end up compiled in through other crates, and then rustls refuses
+/// to pick one on its own; the first TLS setup selects ring. Same rule as
+/// `session::native::ensure_crypto_provider`.
+fn ensure_crypto_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
 }
 
 fn announce(
