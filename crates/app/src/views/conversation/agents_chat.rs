@@ -39,6 +39,7 @@ const PANE_PADDING: f32 = 16.;
 const HEADER_HEIGHT: f32 = 48.;
 const BUTTON_SIZE: f32 = 32.;
 const BUBBLE_RADIUS: f32 = 8.;
+const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
 #[derive(Default)]
 pub(super) struct AgentsChatPane {
@@ -47,6 +48,7 @@ pub(super) struct AgentsChatPane {
     input: Option<Entity<InputState>>,
     scroll: ScrollHandle,
     generation: u64,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
     _input_events: Option<Subscription>,
 }
 
@@ -74,6 +76,7 @@ async fn run_cli_question(
     prompt: String,
     endpoint: Option<agents::McpEndpoint>,
     config_directory: Option<std::path::PathBuf>,
+    mut stop: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<String, String> {
     let session_id = agents::new_session_id();
     let plan = agents::build_invocation(
@@ -88,8 +91,34 @@ async fn run_cli_question(
     let (updates_sender, updates) = tokio::sync::mpsc::unbounded_channel();
     // The panel only needs the final text; drop the event queue so a long answer cannot pile up.
     drop(updates);
-    let (_stop_sender, stop_receiver) = tokio::sync::oneshot::channel();
-    let outcome = agents::run(plan, profile.output, updates_sender, stop_receiver).await;
+    let (stop_sender, run_stop) = tokio::sync::oneshot::channel();
+    let mut stop_sender = Some(stop_sender);
+    let run = agents::run(plan, profile.output, updates_sender, run_stop);
+    tokio::pin!(run);
+    let timeout = tokio::time::sleep(ANSWER_TIMEOUT);
+    tokio::pin!(timeout);
+    let mut stopping = false;
+    let mut timed_out = false;
+    let outcome = loop {
+        tokio::select! {
+            outcome = &mut run => break outcome,
+            _ = &mut stop, if !stopping => {
+                if let Some(sender) = stop_sender.take() {
+                    let _ = sender.send(());
+                }
+                stopping = true;
+            }
+            _ = &mut timeout, if !timed_out => {
+                if let Some(sender) = stop_sender.take() {
+                    let _ = sender.send(());
+                }
+                timed_out = true;
+            }
+        }
+    };
+    if timed_out {
+        return Err(tr("conversation.agents.timed_out"));
+    }
     match outcome.status {
         agents::RunStatus::Completed { final_text } => Ok(final_text),
         agents::RunStatus::Failed { message, .. } => Err(localize_agent_message(&message)),
@@ -99,7 +128,11 @@ async fn run_cli_question(
 
 impl ConversationView {
     fn ensure_agents_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.agents_chat.input.is_some() {
+        if let Some(input) = &self.agents_chat.input {
+            let placeholder = input_placeholder(cx);
+            input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
             return;
         }
         let placeholder = input_placeholder(cx);
@@ -157,15 +190,25 @@ impl ConversationView {
             if let Some(input) = &self.agents_chat.input {
                 input.update(cx, |input, cx| input.focus(window, cx));
             }
+        } else {
+            self.stop_agents_chat();
         }
         cx.notify();
     }
 
     pub(super) fn close_agents_chat(&mut self) {
         self.agents_chat.open = false;
+        self.stop_agents_chat();
+    }
+
+    fn stop_agents_chat(&mut self) {
+        if let Some(stop) = self.agents_chat.stop.take() {
+            let _ = stop.send(());
+        }
     }
 
     pub(super) fn reset_agents_chat(&mut self) {
+        self.stop_agents_chat();
         let input = self.agents_chat.input.take();
         let events = self.agents_chat._input_events.take();
         self.agents_chat = AgentsChatPane {
@@ -182,8 +225,10 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = crate::agents::chat_agent_profile(cx).map(|profile| profile.id);
-        if current.as_deref() == Some(agent_id.as_str()) {
+        let current = crate::agents::runs_handle(cx)
+            .map(|runs| runs.read(cx).settings().chat_agent_id.clone())
+            .unwrap_or_default();
+        if current == agent_id {
             return;
         }
         if let Some(runs) = crate::agents::runs_handle(cx) {
@@ -191,6 +236,7 @@ impl ConversationView {
                 runs.update_settings(|settings| settings.chat_agent_id = agent_id.clone(), cx)
             });
         }
+        self.stop_agents_chat();
         self.agents_chat.turns.clear();
         self.agents_chat.generation += 1;
         if let Some(input) = &self.agents_chat.input {
@@ -235,8 +281,17 @@ impl ConversationView {
         let user_prompt = agents::build_chat_prompt(&chat, &thread, &history, &prompt);
         let endpoint = crate::agents::mcp_bridge::endpoint(cx);
         if profile.is_chat() {
+            self.agents_chat.stop = None;
             let receiver = runtime::spawn(async move {
-                state::agents::ask_chat(profile, user_prompt, endpoint).await
+                match tokio::time::timeout(
+                    ANSWER_TIMEOUT,
+                    state::agents::ask_chat(profile, user_prompt, endpoint),
+                )
+                .await
+                {
+                    Ok(answer) => answer,
+                    Err(_) => Err(tr("conversation.agents.timed_out")),
+                }
             });
             cx.spawn(async move |this, cx| {
                 let answer = match receiver.await {
@@ -259,9 +314,19 @@ impl ConversationView {
         }
         let config_directory = crate::agents::mcp_config_directory();
         let cli_prompt = format!("{}\n\n{user_prompt}", agents::CHAT_ASK_SYSTEM);
-        let action = agents::AgentAction::answer_this(&profile.id);
+        let action = agents::AgentAction::ask_chat(&profile.id);
+        let (stop_sender, stop_receiver) = tokio::sync::oneshot::channel();
+        self.agents_chat.stop = Some(stop_sender);
         let receiver = runtime::spawn(async move {
-            run_cli_question(profile, action, cli_prompt, endpoint, config_directory).await
+            run_cli_question(
+                profile,
+                action,
+                cli_prompt,
+                endpoint,
+                config_directory,
+                stop_receiver,
+            )
+            .await
         });
         cx.spawn(async move |this, cx| {
             let answer = match receiver.await {
@@ -621,13 +686,15 @@ mod tests {
             output: agents::OutputFormat::Text,
             ..agents::AgentProfile::default()
         };
+        let (_stop_sender, stop_receiver) = tokio::sync::oneshot::channel();
         let answer = app_base::runtime::handle()
             .block_on(run_cli_question(
                 profile,
-                agents::AgentAction::answer_this("echo"),
+                agents::AgentAction::ask_chat("echo"),
                 "hello from the panel".to_owned(),
                 None,
                 None,
+                stop_receiver,
             ))
             .unwrap();
         assert_eq!(answer, "hello from the panel");
