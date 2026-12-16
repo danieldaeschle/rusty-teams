@@ -25,6 +25,9 @@ const TAB_EMOJI_SIZE: f32 = 12.5;
 const ENTRY_EMOJI_SIZE: f32 = 17.;
 const PILL_TEXT_SIZE: f32 = 12.;
 const PILL_GAP: f32 = 3.;
+const MINE_TINT: f32 = 0.35;
+const MINE_RING: f32 = 1.5;
+const MINE_RING_ALPHA: f32 = 0.7;
 // Emoji fonts draw their glyphs below the centre of the line box: measured 0.5-1 px (Noto Color
 // Emoji) and 1-2 px (Segoe UI Emoji) at 14 px. A line box shorter by twice the lift raises the
 // baseline by the lift.
@@ -139,7 +142,15 @@ fn pill(
     controls: Option<&ReactionControls>,
 ) -> Stateful<Div> {
     let (background, foreground) = if chip.mine {
-        (theme::accent(), theme::white())
+        let surface = if own {
+            theme::bubble_own()
+        } else {
+            theme::bubble_other()
+        };
+        (
+            surface.blend(theme::accent().opacity(MINE_TINT)),
+            theme::text(),
+        )
     } else if own {
         (theme::reaction_on_own(), theme::text_soft())
     } else {
@@ -174,6 +185,10 @@ fn pill(
         .items_center()
         .rounded(px(PILL_HEIGHT / 2.))
         .bg(background)
+        .when(chip.mine, |pill| {
+            pill.border(px(MINE_RING))
+                .border_color(theme::accent().opacity(MINE_RING_ALPHA))
+        })
         .text_size(px(PILL_TEXT_SIZE))
         .line_height(px(PILL_HEIGHT))
         .text_color(foreground)
