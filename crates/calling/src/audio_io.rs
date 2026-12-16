@@ -10,7 +10,6 @@ use tokio::time::interval;
 
 use crate::audio::{ClipGenerator, FRAME_SAMPLES, SAMPLE_RATE, SineGenerator};
 use crate::devices::{self, DeviceChoice};
-use crate::mic_processing::{DeviceTrackOptions, MicSettings};
 
 const TONE_AMPLITUDE: f32 = 0.3;
 const SOURCE_QUEUE_MS: u32 = 100;
@@ -45,9 +44,6 @@ impl AudioMode {
 pub struct AudioSetup {
     factory: PeerConnectionFactory,
     pub track: RtcAudioTrack,
-    /// One platform device track per distinct set of WebRTC options; the call swaps between
-    /// them when the mic switches change.
-    device_tracks: Vec<(DeviceTrackOptions, RtcAudioTrack)>,
     pub listen_only: bool,
     /// The call still has to switch the microphone on (`call::mic_start`).
     pub microphone_pending: bool,
@@ -69,6 +65,10 @@ impl AudioSetup {
         output: &DeviceChoice,
     ) -> Self {
         let platform_acquired = mode == AudioMode::Platform && factory.acquire_platform_adm();
+        if platform_acquired && factory.platform_adm_ref_count() <= 1 {
+            // A device listing at the last hangup can have kept `stop` from doing this.
+            crate::noise_stage::clear();
+        }
         let (recording_devices, playout_devices) = if platform_acquired {
             (
                 Some(factory.recording_devices()),
@@ -111,38 +111,13 @@ impl AudioSetup {
             }
         }
         if has_input {
-            // One device track per distinct WebRTC option set from `device_track_option_sets`:
-            // four on Linux and macOS, two on Windows. The track for the default settings starts
-            // outgoing. WebRTC AGC follows the auto gain switch on every OS. With noise suppression
-            // on, Linux and macOS keep WebRTC NS on the track and add the DeepFilterNet capture hook;
-            // Windows leaves WebRTC NS off so DeepFilterNet runs alone on 48 kHz mics (with WebRTC NS
-            // fallback inside the capture hook for 16 kHz input, warm-up and overload).
-            let device_tracks: Vec<(DeviceTrackOptions, RtcAudioTrack)> =
-                device_track_option_sets()
-                    .into_iter()
-                    .map(|options| {
-                        let label = format!(
-                            "microphone-ns{}-agc{}",
-                            u8::from(options.noise_suppression),
-                            u8::from(options.auto_gain_control)
-                        );
-                        let track = factory.create_device_audio_track_with_options(
-                            &label,
-                            options.noise_suppression,
-                            options.auto_gain_control,
-                        );
-                        (options, track)
-                    })
-                    .collect();
-            let track = device_tracks
-                .iter()
-                .find(|(options, _)| *options == MicSettings::default().device_track_options())
-                .map(|(_, track)| track.clone())
-                .expect("the default options are in the set");
+            // WebRTC cancels the echo; its own noise suppression and gain control stay off, because
+            // the capture hook (`noise_stage`) runs both. Two noise suppressors in a row take the
+            // treble and consonants out of speech.
+            let track = factory.create_device_audio_track_with_options("microphone", false, false);
             return AudioSetup {
                 factory: factory.clone(),
                 track,
-                device_tracks,
                 listen_only: false,
                 microphone_pending: !microphone_in_use,
                 platform_acquired,
@@ -175,7 +150,6 @@ impl AudioSetup {
         AudioSetup {
             factory: factory.clone(),
             track,
-            device_tracks: Vec::new(),
             listen_only: mode == AudioMode::Platform,
             microphone_pending: false,
             platform_acquired,
@@ -184,19 +158,8 @@ impl AudioSetup {
         }
     }
 
-    pub fn device_track(&self, settings: MicSettings) -> &RtcAudioTrack {
-        let wanted = settings.device_track_options();
-        self.device_tracks
-            .iter()
-            .find(|(options, _)| *options == wanted)
-            .map_or(&self.track, |(_, track)| track)
-    }
-
-    pub fn set_device_tracks_enabled(&self, enabled: bool) {
+    pub fn set_track_enabled(&self, enabled: bool) {
         self.track.set_enabled(enabled);
-        for (_, track) in &self.device_tracks {
-            track.set_enabled(enabled);
-        }
     }
 
     /// Opens the speaker before the answer arrives, so applying the answer does not wait for it.
@@ -216,39 +179,24 @@ impl AudioSetup {
     pub async fn stop(self) {
         // Another call may keep the shared device recording, and this call's connection stays open
         // until the leave is through. Nothing more may go out on it.
-        self.set_device_tracks_enabled(false);
+        self.set_track_enabled(false);
         if let Some((task, running)) = self.feeder {
             running.store(false, Ordering::SeqCst);
             let _ = task.await;
         }
+        // A held call next to a consult call goes on with the same devices and capture hook.
         if self.platform_acquired {
-            // A held call next to a consult call goes on with the same devices.
             if self.factory.platform_adm_ref_count() <= 1 {
                 self.factory.set_adm_recording_enabled(false);
                 self.factory.set_adm_playout_enabled(false);
             }
             self.factory.release_platform_adm();
         }
-    }
-}
-
-/// Every option set the mic switches can ask for, without duplicates (Windows has two).
-pub(crate) fn device_track_option_sets() -> Vec<DeviceTrackOptions> {
-    let mut sets = Vec::new();
-    for noise_suppression in [true, false] {
-        for auto_gain in [true, false] {
-            let options = MicSettings {
-                noise_suppression,
-                auto_gain,
-                ..MicSettings::default()
-            }
-            .device_track_options();
-            if !sets.contains(&options) {
-                sets.push(options);
-            }
+        // Counted after the release, so of two calls that end together the last one clears it.
+        if self.factory.platform_adm_ref_count() <= 0 {
+            crate::noise_stage::clear();
         }
     }
-    sets
 }
 
 enum FrameGenerator {
@@ -296,22 +244,5 @@ mod tests {
         assert_eq!(AudioMode::parse(Some("SILENCE")), AudioMode::Silence);
         assert_eq!(AudioMode::parse(Some("file")), AudioMode::File);
         assert_eq!(AudioMode::parse(Some("whatever")), AudioMode::Platform);
-    }
-
-    #[test]
-    fn one_device_track_exists_per_distinct_option_set() {
-        let options = device_track_option_sets();
-        let expected = if cfg!(windows) { 2 } else { 4 };
-        assert_eq!(options.len(), expected);
-        for auto_gain in [false, true] {
-            for noise_suppression in [false, true] {
-                let settings = MicSettings {
-                    auto_gain,
-                    noise_suppression,
-                    ..MicSettings::default()
-                };
-                assert!(options.contains(&settings.device_track_options()));
-            }
-        }
     }
 }

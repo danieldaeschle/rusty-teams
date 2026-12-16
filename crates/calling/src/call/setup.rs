@@ -227,7 +227,7 @@ pub(super) async fn prepare(
     let mut input = options.input.clone();
     let mut output = options.output.clone();
     let audio = AudioSetup::start(&factory, options.audio, options.tone_hz, &input, &output);
-    audio.set_device_tracks_enabled(false);
+    audio.set_track_enabled(false);
     let mic = match warm_microphone {
         _ if !audio.microphone_pending => MicStart::settled(),
         Some(warm) => MicStart::opening(warm),
@@ -277,7 +277,7 @@ pub(super) async fn prepare(
         output: output.clone(),
     });
     let mut mic_settings = options.mic;
-    let mut track = audio.device_track(mic_settings).clone();
+    let track = audio.track.clone();
     live.audio = Some(audio);
     let mut local_video = LocalVideo::new(
         &factory,
@@ -607,7 +607,7 @@ pub(super) async fn prepare(
     live.audio
         .as_ref()
         .expect("audio set above")
-        .set_device_tracks_enabled(initial.track_enabled && !silence_waits);
+        .set_track_enabled(initial.track_enabled && !silence_waits);
     if muted {
         control.send(CallUpdate::Muted(true));
     }

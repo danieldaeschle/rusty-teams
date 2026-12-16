@@ -7,6 +7,7 @@ use libwebrtc::native::apm::AudioProcessingModule;
 use ndarray::{ArrayView2, ArrayViewMut2};
 
 use crate::audio::{FRAME_SAMPLES, SAMPLE_RATE};
+use crate::gain_stage::{GainStage, frame_sample_rate};
 use crate::mic_processing::MicSettings;
 
 const PCM_SCALE: f32 = 32768.0;
@@ -20,8 +21,10 @@ const SLOW_FRAME_LIMIT: u32 = 5;
 
 static PROTOTYPE: Mutex<Option<DfTract>> = Mutex::new(None);
 static PREPARE: Once = Once::new();
-static HOOK_STAGE: Mutex<NoiseStage> = Mutex::new(NoiseStage::new());
-static HOOK_ARMED: AtomicBool = AtomicBool::new(false);
+static HOOK_STAGE: Mutex<HookStage> = Mutex::new(HookStage::new());
+static HOOK_INSTALL: Mutex<()> = Mutex::new(());
+static HOOK_GAIN: AtomicBool = AtomicBool::new(false);
+static HOOK_NOISE: AtomicBool = AtomicBool::new(false);
 static OVERLOADED: AtomicBool = AtomicBool::new(false);
 
 fn load_model() -> Option<DfTract> {
@@ -105,45 +108,128 @@ fn ready_model() -> Option<DfTract> {
         .map(DfTract::fork)
 }
 
-fn should_arm_hook(settings: MicSettings, device_track_outgoing: bool) -> bool {
-    settings.ml_noise_suppression() && settings.uses_device_track() && device_track_outgoing
+/// What the capture hook does to the platform device track. WebRTC's own gain control and noise
+/// suppression stay off there (`AudioSetup::start`), so each runs once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct HookWork {
+    gain: bool,
+    noise: bool,
+}
+
+impl HookWork {
+    fn wanted(settings: MicSettings, device_track_outgoing: bool) -> HookWork {
+        let on_device_track = settings.uses_device_track() && device_track_outgoing;
+        HookWork {
+            gain: on_device_track && settings.auto_gain,
+            noise: on_device_track && settings.ml_noise_suppression(),
+        }
+    }
+
+    fn armed() -> HookWork {
+        HookWork {
+            gain: HOOK_GAIN.load(Ordering::Relaxed),
+            noise: HOOK_NOISE.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// The gain runs first: DeepFilterNet drops the speech of a quiet microphone as noise.
+struct HookStage {
+    gain: Vec<GainStage>,
+    noise: NoiseStage,
+    pcm: Vec<i16>,
+}
+
+impl HookStage {
+    const fn new() -> Self {
+        HookStage {
+            gain: Vec::new(),
+            noise: NoiseStage::new(),
+            pcm: Vec::new(),
+        }
+    }
+
+    fn process(
+        &mut self,
+        channel_index: usize,
+        samples: &mut [f32],
+        work: HookWork,
+        overloaded: bool,
+    ) {
+        if work.gain {
+            while self.gain.len() <= channel_index {
+                self.gain.push(GainStage::new(work.noise));
+            }
+            let gain = &mut self.gain[channel_index];
+            gain.set_before_noise_suppression(work.noise);
+            with_pcm(&mut self.pcm, samples, |pcm| {
+                gain.process(pcm);
+                true
+            });
+        }
+        if !work.noise {
+            return;
+        }
+        let started = Instant::now();
+        let used_ml = !overloaded && self.noise.process_ml_only(channel_index, samples);
+        if used_ml {
+            let _ = self.noise.over_budget(started.elapsed());
+        } else {
+            // 16/32 kHz headset, DeepFilterNet still loading, or CPU budget exceeded:
+            // run single-stage WebRTC NS instead of leaving the track unfiltered.
+            self.noise.process_fallback_ns(channel_index, samples);
+        }
+    }
+}
+
+/// Runs a 16-bit stage on the hook's float samples; they change only when the stage returns true.
+fn with_pcm(pcm: &mut Vec<i16>, samples: &mut [f32], stage: impl FnOnce(&mut [i16]) -> bool) {
+    pcm.clear();
+    pcm.extend(samples.iter().map(|sample| {
+        sample
+            .round()
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
+    }));
+    if stage(pcm) {
+        for (sample, processed) in samples.iter_mut().zip(pcm.iter()) {
+            *sample = f32::from(*processed);
+        }
+    }
 }
 
 fn capture_hook(channel_index: usize, samples: &mut [f32]) {
-    if !HOOK_ARMED.load(Ordering::Relaxed) {
+    let work = HookWork::armed();
+    if work == HookWork::default() {
         return;
     }
     let Ok(mut stage) = HOOK_STAGE.try_lock() else {
         return;
     };
-    let overloaded = OVERLOADED.load(Ordering::Relaxed);
-    let started = Instant::now();
-    let used_ml = !overloaded && stage.process_ml_only(channel_index, samples);
-    if used_ml {
-        let _ = stage.over_budget(started.elapsed());
-    } else {
-        // 16/32 kHz headset, DeepFilterNet still loading, or CPU budget exceeded:
-        // run single-stage WebRTC NS instead of leaving the track unfiltered or double-stacking.
-        stage.process_fallback_ns(channel_index, samples);
-    }
+    stage.process(channel_index, samples, work, overloaded());
 }
 
-fn install_hook(armed: bool) {
-    HOOK_ARMED.store(armed, Ordering::Relaxed);
+fn install_hook(work: HookWork) {
+    // Two calls can do this at once, and the flags must match the hook.
+    let _guard = HOOK_INSTALL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if work == HookWork::armed() {
+        return;
+    }
+    HOOK_GAIN.store(work.gain, Ordering::Relaxed);
+    HOOK_NOISE.store(work.noise, Ordering::Relaxed);
+    let armed = work != HookWork::default();
     webrtc_sys::noise_hook::set_capture_hook(armed.then_some(capture_hook));
 }
 
-/// Arms the capture hook while the platform ADM device track is outgoing with noise suppression on.
-/// On Windows that device track has WebRTC's built-in NS off, so DeepFilterNet runs alone on
-/// 48 kHz microphones. On Linux and macOS the track keeps WebRTC NS on, and DeepFilterNet runs
-/// in addition (`MicSettings::device_track_options`). On every OS, 16 kHz headsets, warm-up
-/// frames and overloaded CPUs fall back to WebRTC NS inside the hook.
+/// Arms the capture hook while the platform ADM device track is outgoing, with the stages the two
+/// mic switches ask for. 16 kHz headsets, DeepFilterNet's warm-up and overloaded CPUs fall back to
+/// WebRTC noise suppression inside the hook.
 pub fn apply_for_outgoing(settings: MicSettings, device_track_outgoing: bool) {
     if settings.ml_noise_suppression() {
         prepare();
     }
-    let armed = should_arm_hook(settings, device_track_outgoing);
-    install_hook(armed);
+    install_hook(HookWork::wanted(settings, device_track_outgoing));
 }
 
 /// True once the hook ran over its frame budget and switched itself off for this call.
@@ -152,10 +238,10 @@ pub fn overloaded() -> bool {
 }
 
 pub fn clear() {
-    install_hook(false);
+    install_hook(HookWork::default());
     OVERLOADED.store(false, Ordering::Relaxed);
     if let Ok(mut stage) = HOOK_STAGE.lock() {
-        *stage = NoiseStage::new();
+        *stage = HookStage::new();
     }
 }
 
@@ -240,32 +326,17 @@ impl NoiseStage {
     /// Single-stage WebRTC NS fallback for non-48 kHz headsets (e.g. 16 kHz Bluetooth/wireless HFP),
     /// while DeepFilterNet is warming up, or after CPU budget overload.
     fn process_fallback_ns(&mut self, channel_index: usize, samples: &mut [f32]) {
-        let sample_rate = match samples.len() {
-            80 => 8_000,
-            160 => 16_000,
-            320 => 32_000,
-            480 => 48_000,
-            _ => return,
+        let Some(sample_rate) = frame_sample_rate(samples.len()) else {
+            return;
         };
         while self.fallback_ns.len() <= channel_index {
             self.fallback_ns.push(None);
         }
         let apm = self.fallback_ns[channel_index]
             .get_or_insert_with(|| AudioProcessingModule::new(false, false, false, true));
-        self.fallback_pcm.clear();
-        self.fallback_pcm.extend(samples.iter().map(|sample| {
-            sample
-                .round()
-                .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
-        }));
-        if apm
-            .process_stream(&mut self.fallback_pcm, sample_rate, 1)
-            .is_ok()
-        {
-            for (sample, cleaned) in samples.iter_mut().zip(&self.fallback_pcm) {
-                *sample = f32::from(*cleaned);
-            }
-        }
+        with_pcm(&mut self.fallback_pcm, samples, |pcm| {
+            apm.process_stream(pcm, sample_rate, 1).is_ok()
+        });
     }
 
     pub fn process(&mut self, channel_index: usize, samples: &mut [f32]) {
@@ -300,8 +371,9 @@ impl Default for NoiseStage {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::gain_stage::tests::{expects_noise_suppression, speech};
 
     fn white_noise(frame_len: usize, amplitude: f32, state: &mut u32) -> Vec<f32> {
         (0..frame_len)
@@ -318,7 +390,10 @@ mod tests {
         samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32
     }
 
-    fn stage_with_model() -> NoiseStage {
+    /// Fewer frames than the overload limit: debug builds run DeepFilterNet over its budget.
+    pub(crate) const FRAMES_BEFORE_OVERLOAD: usize = SLOW_FRAME_LIMIT as usize - 1;
+
+    pub(crate) fn stage_with_model() -> NoiseStage {
         let model = load_model().expect("DeepFilterNet3 loads with a 10 ms hop at 48 kHz");
         NoiseStage {
             channels: vec![Some(model)],
@@ -413,40 +488,106 @@ mod tests {
     }
 
     #[test]
-    fn auto_arms_the_hook_on_all_platforms_and_overload_falls_back_until_hangup() {
-        let auto = MicSettings::default();
-        let off = MicSettings {
-            noise_suppression: false,
-            ..auto
+    fn the_hook_follows_the_two_mic_switches_on_the_outgoing_device_track() {
+        let work = |auto_gain, noise_suppression, music_mode, outgoing| {
+            let settings = MicSettings {
+                auto_gain,
+                noise_suppression,
+                music_mode,
+                ..MicSettings::default()
+            };
+            let work = HookWork::wanted(settings, outgoing);
+            (work.gain, work.noise)
         };
-        let fixed_gain = MicSettings {
-            auto_gain: false,
-            ..auto
-        };
-        let music = MicSettings {
-            music_mode: true,
-            ..auto
-        };
-        assert!(!should_arm_hook(auto, false));
-        assert!(!should_arm_hook(off, true));
-        assert!(should_arm_hook(fixed_gain, fixed_gain.uses_device_track()));
-        assert!(!should_arm_hook(music, true));
-        assert!(should_arm_hook(auto, auto.uses_device_track()));
+        assert_eq!(work(true, true, false, true), (true, true));
+        assert_eq!(work(true, false, false, true), (true, false));
+        assert_eq!(work(false, true, false, true), (false, true));
+        assert_eq!(work(false, false, false, true), (false, false));
+        assert_eq!(work(true, true, true, true), (false, false), "music mode");
+        assert_eq!(
+            work(true, true, false, false),
+            (false, false),
+            "the software chain has its own stages"
+        );
+    }
 
+    #[test]
+    fn the_hook_lifts_a_quiet_microphone_with_gain_alone_and_leaves_it_with_both_off() {
+        for frame_len in [160, FRAME_SAMPLES] {
+            let gain_only = HookWork {
+                gain: true,
+                noise: false,
+            };
+            let mut stage = HookStage {
+                gain: vec![GainStage::starting_at(0.0, true)],
+                ..HookStage::new()
+            };
+            let (mut before, mut after) = (0.0, 0.0);
+            for frame_index in 0..800 {
+                let original: Vec<f32> = speech(frame_index, frame_len, -42.0)
+                    .into_iter()
+                    .map(f32::from)
+                    .collect();
+                let mut frame = original.clone();
+                stage.process(0, &mut frame, HookWork::default(), false);
+                assert_eq!(frame, original);
+                stage.process(0, &mut frame, gain_only, false);
+                assert!(!expects_noise_suppression(&stage.gain[0]));
+                if frame_index >= 700 {
+                    before += energy(&original);
+                    after += energy(&frame);
+                }
+            }
+            let lifted_db = 10.0 * (after / before).log10();
+            assert!(lifted_db > 10.0, "{frame_len} samples: {lifted_db:.1} dB");
+        }
+    }
+
+    #[test]
+    fn with_both_switches_on_the_hook_lifts_the_voice_before_deep_filter() {
+        let both = HookWork {
+            gain: true,
+            noise: true,
+        };
+        let mut hook = HookStage {
+            gain: vec![GainStage::starting_at(12.0, false)],
+            noise: stage_with_model(),
+            pcm: Vec::new(),
+        };
+        let (mut gain, mut noise) = (GainStage::starting_at(12.0, true), stage_with_model());
+        for frame_index in 0..FRAMES_BEFORE_OVERLOAD {
+            let mut expected = speech(frame_index, FRAME_SAMPLES, -42.0);
+            let mut frame: Vec<f32> = expected.iter().copied().map(f32::from).collect();
+            gain.process(&mut expected);
+            let mut expected: Vec<f32> = expected.into_iter().map(f32::from).collect();
+            noise.process(0, &mut expected);
+            hook.process(0, &mut frame, both, false);
+            assert!(expects_noise_suppression(&hook.gain[0]));
+            assert_eq!(frame, expected, "frame {frame_index}");
+        }
+    }
+
+    #[test]
+    fn the_hook_is_armed_again_after_another_call_and_on_overload_until_hangup() {
+        let auto = MicSettings::default();
         clear();
         apply_for_outgoing(auto, true);
-        assert!(HOOK_ARMED.load(Ordering::Relaxed));
+        assert_eq!(HookWork::armed(), HookWork::wanted(auto, true));
+
+        // A consult call shares computer sound, then the held call resumes.
+        apply_for_outgoing(auto, false);
+        assert_eq!(HookWork::armed(), HookWork::default());
+        apply_for_outgoing(auto, true);
+        assert_eq!(HookWork::armed(), HookWork::wanted(auto, true));
 
         OVERLOADED.store(true, Ordering::Relaxed);
         apply_for_outgoing(auto, true);
-        // Hook stays armed so fallback WebRTC NS keeps protecting the Windows device track (built-in NS off).
-        assert!(HOOK_ARMED.load(Ordering::Relaxed));
+        // The fallback WebRTC noise suppression runs inside the hook.
+        assert!(HookWork::armed().noise);
         assert!(overloaded());
 
         clear();
         assert!(!overloaded());
-        apply_for_outgoing(off, true);
-        assert!(!HOOK_ARMED.load(Ordering::Relaxed));
-        clear();
+        assert_eq!(HookWork::armed(), HookWork::default());
     }
 }

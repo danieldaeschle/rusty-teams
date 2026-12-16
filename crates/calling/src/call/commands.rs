@@ -180,19 +180,10 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::SetMicSettings(settings)) if !s.audio_disabled => {
-            let device_track_changed = s.mic_settings.ml_noise_suppression()
-                != settings.ml_noise_suppression()
-                || s.mic_settings.device_track_options() != settings.device_track_options();
             s.mic_settings = settings;
-            if let Some(audio) = live.audio.as_ref() {
-                s.track = audio.device_track(s.mic_settings).clone();
-            }
             if s.mic.pending() && s.software_audio.is_none() {
                 // The call below would open the microphone now; `settle_microphone` does it later
                 // with these settings.
-                if let Err(error) = swap_audio_track(&s.current.peer, &s.track) {
-                    timeline.record("microphone track not swapped", error.to_string());
-                }
                 crate::noise_stage::apply_for_outgoing(s.mic_settings, true);
                 return Ok(DriveStep::Stay);
             }
@@ -210,7 +201,7 @@ pub(super) async fn on_command(
                     &s.local_video,
                     live.audio.as_ref(),
                 ),
-                device_track_changed,
+                false,
                 &mut s.software_audio,
                 s.mic_settings,
                 control,

@@ -141,7 +141,7 @@ pub(super) fn apply_mute(
     control: &CallControl,
 ) -> bool {
     let effect = MuteEffect::for_muted(command.target(currently_muted));
-    audio.set_device_tracks_enabled(effect.track_enabled);
+    audio.set_track_enabled(effect.track_enabled);
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(effect.muted);
     }
@@ -166,7 +166,7 @@ pub(super) fn silence_for_server_mute(
     control: &CallControl,
 ) {
     let effect = MuteEffect::for_muted(true);
-    audio.set_device_tracks_enabled(effect.track_enabled);
+    audio.set_track_enabled(effect.track_enabled);
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(true);
     }
@@ -181,7 +181,7 @@ pub(super) fn silence_for_hold(
 ) {
     let silent = on_hold || muted;
     if let Some(audio) = audio {
-        audio.set_device_tracks_enabled(MuteEffect::for_muted(silent).track_enabled);
+        audio.set_track_enabled(MuteEffect::for_muted(silent).track_enabled);
     }
     if let Some(software_audio) = software_audio {
         software_audio.set_microphone_muted(silent);
