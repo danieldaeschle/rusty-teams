@@ -27,12 +27,12 @@ pub const BUILD_WORKING_DIR: &str = "~/.rusty-teams/build";
 const ANSWER_ARGS: &str = "--allowedTools mcp__teams";
 const BUILD_ARGS: &str = "--permission-mode acceptEdits";
 /// The chat Agents panel is read-only: never offer the write, reaction, meeting or wakeup tools.
-const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
+const PANEL_ANSWER_ARGS: &str = "--allowedTools mcp__teams__list_chats,mcp__teams__list_channels,mcp__teams__read_messages,mcp__teams__recent_messages,mcp__teams__get_image,mcp__teams__search_messages,mcp__teams__find_availability,mcp__teams__list_meetings,mcp__teams__get_transcript --disallowedTools Write,Edit,MultiEdit,NotebookEdit,Bash,BashOutput,KillShell,WebFetch,WebSearch,Task,mcp__teams__write_message,mcp__teams__add_reaction,mcp__teams__create_meeting,mcp__teams__wait_for_event,mcp__teams__schedule_wakeup";
 /// Copilot CLI rejects the Claude Code flags above. These give the same rights:
 /// the `teams` MCP server's tools, or file edits without asking (#518).
 const COPILOT_ANSWER_ARGS: &str = "--allow-tool=teams";
 const COPILOT_BUILD_ARGS: &str = "--allow-tool=write";
-const COPILOT_PANEL_ARGS: &str = "--allow-tool=teams --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)";
+const COPILOT_PANEL_ARGS: &str = "--allow-tool=teams --deny-tool=write --deny-tool=shell --deny-tool=url --deny-tool=teams(write_message) --deny-tool=teams(add_reaction) --deny-tool=teams(create_meeting) --deny-tool=teams(wait_for_event) --deny-tool=teams(schedule_wakeup)";
 const LEGACY_ANSWER_ARGS: &str = "--allowedTools WebSearch,WebFetch,Read,Grep,Glob,mcp__teams";
 const LEGACY_BUILD_ARGS: &str = "--permission-mode auto";
 const LEGACY_WORKING_DIR: &str = "~";
@@ -256,6 +256,20 @@ mod tests {
         let claude_action = AgentAction::ask_chat("claude");
         let claude = claude_action.extra_args_for(&AgentProfile::claude_host());
         assert!(claude.contains("--disallowedTools"));
+        for built_in in [
+            "Write",
+            "Edit",
+            "MultiEdit",
+            "NotebookEdit",
+            "Bash",
+            "BashOutput",
+            "KillShell",
+            "WebFetch",
+            "WebSearch",
+            "Task",
+        ] {
+            assert!(claude.contains(built_in), "{built_in}");
+        }
         for tool in [
             "list_chats",
             "list_channels",
@@ -280,6 +294,9 @@ mod tests {
         }
         let copilot_action = AgentAction::ask_chat("copilot");
         let copilot = copilot_action.extra_args_for(&AgentProfile::copilot_host());
+        for rule in ["--deny-tool=write", "--deny-tool=shell", "--deny-tool=url"] {
+            assert!(copilot.contains(rule), "{rule}");
+        }
         for tool in [
             "write_message",
             "add_reaction",
