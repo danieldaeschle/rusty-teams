@@ -246,7 +246,7 @@ pub fn set_app_sessions(sessions: HashMap<String, Option<String>>, cx: &App) {
 
 pub fn policy(cx: &App) -> AgentPolicy {
     handle(cx)
-        .map(|api| api.read(cx).hub.policy())
+        .map(|api| api.read(cx).hub.saved_policy())
         .unwrap_or_default()
 }
 
@@ -308,8 +308,12 @@ pub fn free_writing(conversation_id: &str, cx: &App) -> Option<mcp::FreeWriting>
     handle(cx)?.read(cx).hub.free_writing(conversation_id)
 }
 
+pub fn grant_holder(proposal: &Proposal, cx: &App) -> Option<String> {
+    handle(cx)?.read(cx).hub.grant_holder(proposal)
+}
+
 pub fn allow_free_writing(conversation_id: &str, minutes: u32, proposal: &Proposal, cx: &mut App) {
-    let Some(writer) = proposal.writer.clone() else {
+    let Some(writer) = grant_holder(proposal, cx) else {
         return;
     };
     let until = chrono::Utc::now() + chrono::Duration::minutes(i64::from(minutes));
@@ -523,6 +527,14 @@ pub fn revision(conversation_id: &str, cx: &App) -> Option<mcp::Revision> {
     handle(cx)?.read(cx).hub.revision(conversation_id)
 }
 
+pub fn mark_revision_delivered(conversation_id: &str, proposal_id: &str, cx: &App) {
+    if let Some(api) = handle(cx) {
+        api.read(cx)
+            .hub
+            .mark_revision_delivered(conversation_id, proposal_id);
+    }
+}
+
 pub fn dismiss_revision(conversation_id: &str, cx: &mut App) {
     if let Some(api) = handle(cx) {
         api.update(cx, |api, cx| {
@@ -695,7 +707,7 @@ impl AgentApi {
     }
 
     pub fn update_policy(&mut self, change: impl FnOnce(&mut AgentPolicy), cx: &mut Context<Self>) {
-        let mut policy = self.hub.policy();
+        let mut policy = self.hub.saved_policy();
         let previous_port = policy.port;
         change(&mut policy);
         let port_changed = policy.port != previous_port;

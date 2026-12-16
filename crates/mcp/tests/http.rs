@@ -685,6 +685,34 @@ async fn an_agent_asks_for_a_window_and_writes_freely_once_it_is_granted() {
     .await;
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["state"], "pending");
+    harness
+        .hub
+        .set_app_sessions(std::collections::HashMap::from([(
+            "app-run".to_owned(),
+            None,
+        )]));
+    harness.hub.grant_free_writing(
+        ALLOWED_CHAT,
+        chrono::Utc::now() + chrono::Duration::minutes(30),
+        Some("session:app-run".to_owned()),
+        None,
+        false,
+    );
+    let reconnected = harness.client().await;
+    let free_until = |body: String| {
+        let body: Value = serde_json::from_str(&body).unwrap();
+        body["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|chat| chat["id"] == ALLOWED_CHAT)
+            .unwrap()["free_until"]
+            .clone()
+    };
+    let (_, body) = call(&reconnected, "list_chats", json!({})).await;
+    assert!(free_until(body).is_null());
+    let (_, body) = call(&reconnected, "list_chats", json!({"session_id": "app-run"})).await;
+    assert!(free_until(body).is_string());
 }
 
 #[tokio::test]

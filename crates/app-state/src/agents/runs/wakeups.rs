@@ -192,6 +192,13 @@ impl AgentRuns {
             .map(|revision| revision.prompt.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
+        for revision in &outstanding {
+            crate::agent_api::mark_revision_delivered(
+                &revision.conversation_id,
+                &revision.proposal_id,
+                cx,
+            );
+        }
         self.resume_session(session_id, prompt, step, cx);
     }
 

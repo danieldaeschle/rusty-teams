@@ -1596,6 +1596,9 @@ conversation:
   no_posts: "In diesem Kanal gibt es noch keine Beiträge"
 proposal:
   send_and_allow: Senden und erlauben für
+  duration_minutes: "%{minutes} Min."
+  duration_hours: "%{hours} Std."
+  duration_hours_minutes: "%{hours} Std. %{minutes} Min."
   free_writing: "%{agent} schreibt hier bis %{time} ohne Prüfung"
   just_now: gerade eben
   minutes_ago: "vor %{count} Min."

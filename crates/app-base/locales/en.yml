@@ -1596,6 +1596,9 @@ conversation:
   no_posts: "No posts in this channel yet"
 proposal:
   send_and_allow: Send and allow for
+  duration_minutes: "%{minutes} min"
+  duration_hours: "%{hours} h"
+  duration_hours_minutes: "%{hours} h %{minutes} min"
   free_writing: "%{agent} writes here without review until %{time}"
   just_now: just now
   minutes_ago: "%{count} min ago"

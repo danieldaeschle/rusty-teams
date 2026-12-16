@@ -2041,7 +2041,7 @@ impl Render for ConversationView {
         }
         let recap_active = self.recap_active();
         let empty_channel = in_feed && self.rows.borrow().is_empty();
-        let new_post = self.render_new_post(cx);
+        let new_post = self.render_new_post(window, cx);
         let (top_new_post, bottom_new_post) = if newest_on_top {
             (new_post, None)
         } else {
@@ -2131,7 +2131,7 @@ impl Render for ConversationView {
                             v_flex()
                                 .w_full()
                                 .children(self.render_absence_notice(cx))
-                                .children(self.render_proposal_card(cx).map(|card| {
+                                .children(self.render_proposal_card(window, cx).map(|card| {
                                     div().w_full().pb(px(COMPOSER_TOP_GAP)).child(card)
                                 }))
                                 .child(self.composer.clone()),

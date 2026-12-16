@@ -24,7 +24,11 @@ pub(super) struct Feedback {
 }
 
 impl ConversationView {
-    pub(super) fn render_proposal_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_proposal_card(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if self.draft_active {
             return None;
         }
@@ -72,7 +76,9 @@ impl ConversationView {
                 submit: action(Self::submit_feedback),
                 cancel: action(Self::close_feedback),
             });
-        let card = proposal_card::render(&entry, quote, actions, field.as_ref(), Utc::now(), cx);
+        let max_height = window.viewport_size().height * proposal_card::MAX_HEIGHT_SHARE;
+        let card = proposal_card::render(&entry, quote, actions, field.as_ref(), Utc::now(), cx)
+            .max_h(max_height);
         let stop_bar = self.render_free_writing_bar(&conversation_id, cx);
         Some(
             div()

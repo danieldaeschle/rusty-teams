@@ -61,6 +61,9 @@ pub struct FeedbackField {
 pub const FREE_WRITING_CHOICES: [u32; 3] = [15, 60, 240];
 pub const FREE_WRITING_BAR: &str = "shell/islands/main/free-writing-bar";
 pub const REVISION_BAR: &str = "shell/islands/main/revision-bar";
+const REVISION_ORIGINAL_MAX_HEIGHT: f32 = 120.;
+/// Share of the window a draft card may take; the draft text is clipped first.
+pub const MAX_HEIGHT_SHARE: f32 = 0.4;
 
 pub fn free_writing_choices(asked: u32) -> Vec<u32> {
     let mut choices: Vec<u32> = FREE_WRITING_CHOICES.to_vec();
@@ -72,65 +75,78 @@ pub fn free_writing_choices(asked: u32) -> Vec<u32> {
 }
 
 pub fn duration_label(minutes: u32) -> String {
+    let (hours, rest) = ((minutes / 60).to_string(), (minutes % 60).to_string());
     match (minutes / 60, minutes % 60) {
-        (0, rest) => format!("{rest} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, rest) => format!("{hours} h {rest} min"),
+        (0, _) => tr_with("proposal.duration_minutes", &[("minutes", &rest)]),
+        (_, 0) => tr_with("proposal.duration_hours", &[("hours", &hours)]),
+        _ => tr_with(
+            "proposal.duration_hours_minutes",
+            &[("hours", &hours), ("minutes", &rest)],
+        ),
     }
 }
 
-fn free_writing_row(entry: &ProposalEntry, allow: AllowAction) -> Option<Div> {
-    let ask = entry.proposal.free_writing_ask.as_ref()?;
+struct FreeWritingOffer {
+    asked: Option<Div>,
+    chips: Div,
+}
+
+fn free_writing_offer(
+    entry: &ProposalEntry,
+    allow: AllowAction,
+    cx: &App,
+) -> Option<FreeWritingOffer> {
+    let ask = entry.proposal.free_writing_ask.as_ref();
+    if ask.is_none() && crate::agent_api::grant_holder(&entry.proposal, cx).is_none() {
+        return None;
+    }
     let agent = agent_label(entry.proposal.agent.as_deref());
-    let chips = free_writing_choices(ask.minutes)
-        .into_iter()
-        .map(|minutes| {
-            let allow = allow.clone();
-            div()
-                .id(ElementId::Name(format!("proposal-allow-{minutes}").into()))
-                .h(px(BUTTON_HEIGHT))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .rounded(px(BUTTON_RADIUS))
-                .cursor_pointer()
-                .text_size(px(12.))
-                .bg(theme::surface_raised())
-                .text_color(theme::text())
-                .hover(|chip| chip.opacity(0.85))
-                .child(duration_label(minutes))
-                .on_click(move |_, window, cx| allow(minutes, window, cx))
-        });
-    let reason = (!ask.reason.is_empty())
-        .then(|| format!(": {}", ask.reason))
-        .unwrap_or_default();
-    Some(
-        v_flex()
-            .w_full()
+    let choices = ask.map_or(FREE_WRITING_CHOICES.to_vec(), |ask| {
+        free_writing_choices(ask.minutes)
+    });
+    let chips = choices.into_iter().map(|minutes| {
+        let allow = allow.clone();
+        div()
+            .id(ElementId::Name(format!("proposal-allow-{minutes}").into()))
+            .h(px(BUTTON_HEIGHT))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(BUTTON_RADIUS))
+            .cursor_pointer()
+            .text_size(px(12.))
+            .bg(theme::surface_raised())
+            .text_color(theme::text())
+            .hover(|chip| chip.opacity(0.85))
+            .child(duration_label(minutes))
+            .on_click(move |_, window, cx| allow(minutes, window, cx))
+    });
+    let asked = ask.map(|ask| {
+        let reason = (!ask.reason.is_empty())
+            .then(|| format!(": {}", ask.reason))
+            .unwrap_or_default();
+        div()
+            .text_size(px(12.))
+            .text_color(theme::text_muted())
+            .child(format!(
+                "{agent} asks to keep writing here without review for {}{reason}",
+                duration_label(ask.minutes)
+            ))
+    });
+    Some(FreeWritingOffer {
+        asked,
+        chips: h_flex()
+            .ml_auto()
+            .items_center()
             .gap(px(6.))
             .child(
                 div()
                     .text_size(px(12.))
-                    .text_color(theme::text_muted())
-                    .child(format!(
-                        "{agent} asks to keep writing here without review for {}{reason}",
-                        duration_label(ask.minutes)
-                    )),
+                    .text_color(theme::text_soft())
+                    .child(tr("proposal.send_and_allow")),
             )
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme::text_soft())
-                            .child(tr("proposal.send_and_allow")),
-                    )
-                    .children(chips),
-            ),
-    )
+            .children(chips),
+    })
 }
 
 fn slim_bar(selector: &'static str, text: String) -> Div {
@@ -177,7 +193,7 @@ pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> 
 }
 
 pub fn revision_bar(agent: &str, original: &str, feedback: &str, dismiss: CardAction) -> Div {
-    let original: String = original.lines().next().unwrap_or_default().to_owned();
+    let original = original.to_owned();
     v_flex()
         .flex_none()
         .mx(px(CARD_MARGIN_X))
@@ -209,7 +225,8 @@ pub fn revision_bar(agent: &str, original: &str, feedback: &str, dismiss: CardAc
         .child(
             div()
                 .w_full()
-                .truncate()
+                .max_h(px(REVISION_ORIGINAL_MAX_HEIGHT))
+                .overflow_hidden()
                 .text_size(px(14.))
                 .text_color(theme::text())
                 .opacity(0.6)
@@ -536,16 +553,23 @@ pub fn render(
             })
         });
     let images = (!entry.images.is_empty()).then(|| thumbnails(&entry.images));
-    let free_writing = (!stale && !failed)
-        .then(|| free_writing_row(entry, actions.allow.clone()))
-        .flatten();
+    let (asked, allow_chips) = match (!stale && !failed)
+        .then(|| free_writing_offer(entry, actions.allow.clone(), cx))
+        .flatten()
+    {
+        Some(offer) => (offer.asked, Some(offer.chips)),
+        None => (None, None),
+    };
+    let chips_shown = allow_chips.is_some();
     let session = entry
         .proposal
         .session_id
         .clone()
         .filter(|session_id| open_session_available(session_id, cx));
     let buttons = h_flex()
+        .flex_none()
         .w_full()
+        .flex_wrap()
         .items_center()
         .gap(px(8.))
         .debug_selector(|| PROPOSAL_BUTTONS.into())
@@ -585,10 +609,11 @@ pub fn render(
                 actions.request_changes.clone(),
             ))
         })
+        .children(allow_chips)
         .children(session.map(|session_id| {
             div()
                 .id("proposal-open-session")
-                .ml_auto()
+                .when(!chips_shown, |link| link.ml_auto())
                 .cursor_pointer()
                 .text_size(px(12.))
                 .text_color(theme::accent_text())
@@ -604,17 +629,24 @@ pub fn render(
         .rounded(px(CARD_RADIUS))
         .bg(theme::row_hover())
         .debug_selector(|| PROPOSAL_CARD.into())
-        .child(header)
-        .children(quote)
-        .children(subject)
-        .child(body)
-        .children(images)
+        .child(header.flex_none())
+        .child(
+            v_flex()
+                .gap(px(CARD_GAP))
+                .flex_shrink(1.)
+                .min_h_0()
+                .overflow_hidden()
+                .children(quote)
+                .children(subject)
+                .child(body)
+                .children(images),
+        )
         .map(|card| match feedback {
             Some(field) => card.child(feedback_row(
                 field,
                 agent_label(entry.proposal.agent.as_deref()),
             )),
-            None => card.child(buttons).children(free_writing),
+            None => card.children(asked).child(buttons),
         })
 }
 

@@ -1170,7 +1170,7 @@ fn seed_agent_access(store: &Store) {
             height: Some(PHOTO_SIZE as u32),
         }],
         agent: Some("claude".to_owned()),
-        session_id: None,
+        session_id: Some("demo-session-1".to_owned()),
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,

@@ -1594,6 +1594,9 @@ conversation:
   no_posts: "Aucune publication dans ce canal pour le moment"
 proposal:
   send_and_allow: Envoyer et autoriser pendant
+  duration_minutes: "%{minutes} min"
+  duration_hours: "%{hours} h"
+  duration_hours_minutes: "%{hours} h %{minutes} min"
   free_writing: "%{agent} écrit ici sans relecture jusqu'à %{time}"
   just_now: à l'instant
   minutes_ago: "il y a %{count} min"

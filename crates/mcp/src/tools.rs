@@ -80,6 +80,14 @@ pub struct TeamsTools {
 pub struct ListChatsParams {
     /// Maximum number of chats to return, newest first. Default 50, max 200.
     pub limit: Option<usize>,
+    /// The session_id from your task prompt, so free_until also counts a window granted to your session.
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListChannelsParams {
+    /// The session_id from your task prompt, so free_until also counts a window granted to your session.
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -337,6 +345,7 @@ impl TeamsTools {
         &self,
         Parameters(params): Parameters<ListChatsParams>,
     ) -> Result<String, String> {
+        self.writer(params.session_id.as_deref());
         let policy = self.hub.policy();
         let store = self.store()?;
         let limit = params
@@ -364,7 +373,11 @@ impl TeamsTools {
         annotations(read_only_hint = true),
         description = "List the Teams channels the user allowed for agents. Returns id, team, channel name, last_message_at, unread, free_until (until when you may write there without review, else null). Use the id with read_messages and write_message."
     )]
-    async fn list_channels(&self) -> Result<String, String> {
+    async fn list_channels(
+        &self,
+        Parameters(params): Parameters<ListChannelsParams>,
+    ) -> Result<String, String> {
+        self.writer(params.session_id.as_deref());
         let policy = self.hub.policy();
         let store = self.store()?;
         let mut channels = Vec::new();
