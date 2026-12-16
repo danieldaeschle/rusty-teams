@@ -115,6 +115,12 @@ pub fn find_app_tab(targets: &[Target], app: App) -> Option<&Target> {
 
 pub fn is_login_url(url: &str) -> bool {
     LOGIN_ORIGINS.iter().any(|origin| is_on_origin(url, origin))
+        || url::Url::parse(url).is_ok_and(|parsed| {
+            parsed.scheme() == "https"
+                && parsed.host_str() == Some("login.microsoft.com")
+                && parsed.port().is_none()
+                && parsed.path() == "/common/bridge/fido"
+        })
 }
 
 pub(crate) fn is_on_origin(url: &str, origin: &str) -> bool {
@@ -234,6 +240,21 @@ mod tests {
         )
         .unwrap();
         assert!(find_app_tab(&look_alike, App::Teams).is_none());
+    }
+
+    #[test]
+    fn the_microsoft_passkey_bridge_is_a_login_page() {
+        assert!(is_login_url(
+            "https://login.microsoft.com/common/bridge/fido?iiv=1"
+        ));
+        for other_url in [
+            "http://login.microsoft.com/common/bridge/fido",
+            "https://login.microsoft.com.example.org/common/bridge/fido",
+            "https://login.microsoft.com:8443/common/bridge/fido",
+            "https://login.microsoft.com/common/bridge/other",
+        ] {
+            assert!(!is_login_url(other_url), "{other_url}");
+        }
     }
 
     #[test]
