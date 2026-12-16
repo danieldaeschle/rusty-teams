@@ -1612,6 +1612,7 @@ pub(super) async fn on_peer_event(
                 PeerConnectionState::Disconnected => {
                     if advance(state, CallSignal::MediaDisconnected, control) {
                         s.reconnect_deadline = Some(Instant::now() + options.reconnect_window);
+                        inner.probe_callback_socket();
                     }
                     if s.reconnect_deadline.is_some() && !s.restart_attempted {
                         s.restart_at
@@ -1619,6 +1620,9 @@ pub(super) async fn on_peer_event(
                     }
                 }
                 PeerConnectionState::Failed => {
+                    if state.started_at().is_some() {
+                        inner.probe_callback_socket();
+                    }
                     return Ok(on_peer_failed(
                         &mut s.restart_requested,
                         s.restart_attempted,
@@ -1760,7 +1764,7 @@ mod tests {
         let first_deadline = reconnect_deadline.expect("first failure starts reconnect window");
         assert_eq!(first_deadline, first_failure + reconnect_window);
 
-        // restart_ice consumes the request and marks its one attempt before a later failure.
+        // restart_ice consumes the request and marks the attempt before a later failure.
         restart_requested = false;
         restart_attempted = true;
         let second_failure = first_failure + Duration::from_secs(5);

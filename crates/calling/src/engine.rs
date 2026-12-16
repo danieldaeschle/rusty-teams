@@ -205,6 +205,16 @@ impl Inner {
         format!("{label} in {} ms", started.elapsed().as_millis())
     }
 
+    /// Asks the callback socket for proof without waiting for it. A socket that died with the
+    /// route of a running call then reconnects in seconds, in time for the ICE restart answer,
+    /// instead of at its next silence check.
+    pub(crate) fn probe_callback_socket(&self) {
+        let liveness = self.liveness.clone();
+        tokio::spawn(async move {
+            liveness.confirm(CALLBACK_SOCKET_WAIT).await;
+        });
+    }
+
     pub(crate) fn register_route(
         &self,
         links: &CallbackLinks,
