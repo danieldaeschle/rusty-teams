@@ -118,6 +118,56 @@ impl Media {
     }
 }
 
+/// Teams accepts audio RED only under payload type 97, the number Teams clients and Teams web
+/// use; libwebrtc numbers it 63. Renumbers RED in the audio section of a local offer before it is
+/// set, so the RTP packets carry the payload type Teams answered with.
+pub fn with_teams_red_payload(sdp: &str) -> String {
+    let newline = if sdp.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = sdp.split(newline).map(str::to_owned).collect();
+    let taken = format!("a=rtpmap:{TEAMS_RED_PAYLOAD} ");
+    if lines.iter().any(|line| line.starts_with(&taken)) {
+        return sdp.to_owned();
+    }
+    let Some(start) = lines.iter().position(|line| line.starts_with("m=audio ")) else {
+        return sdp.to_owned();
+    };
+    let end = lines[start + 1..]
+        .iter()
+        .position(|line| line.starts_with("m="))
+        .map_or(lines.len(), |offset| start + 1 + offset);
+    let Some(red) = lines[start..end].iter().find_map(|line| {
+        let (payload, encoding) = line.strip_prefix("a=rtpmap:")?.split_once(' ')?;
+        encoding
+            .eq_ignore_ascii_case("red/48000/2")
+            .then(|| payload.to_owned())
+    }) else {
+        return sdp.to_owned();
+    };
+    let media_line: Vec<&str> = lines[start].split(' ').collect();
+    lines[start] = media_line
+        .iter()
+        .enumerate()
+        .map(|(index, part)| {
+            if index >= 3 && *part == red {
+                TEAMS_RED_PAYLOAD
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    for line in &mut lines[start + 1..end] {
+        for attribute in ["a=rtpmap:", "a=fmtp:", "a=rtcp-fb:"] {
+            if let Some(rest) = line.strip_prefix(&format!("{attribute}{red} ")) {
+                *line = format!("{attribute}{TEAMS_RED_PAYLOAD} {rest}");
+            }
+        }
+    }
+    lines.join(newline)
+}
+
+const TEAMS_RED_PAYLOAD: &str = "97";
+
 pub fn parse(text: &str) -> Result<SessionDescription> {
     let mut session = Session::default();
     let mut media: Vec<Media> = Vec::new();
@@ -866,15 +916,19 @@ fn transport_attributes(teams_line: &Media, session: &Session) -> Vec<Attribute>
         .collect()
 }
 
-const OPUS_SEND_QUALITY: [(&str, &str); 2] =
-    [("maxaveragebitrate", "40000"), ("maxplaybackrate", "48000")];
+const OPUS_SEND_QUALITY: [(&str, &str); 3] = [
+    ("maxaveragebitrate", "40000"),
+    ("maxplaybackrate", "48000"),
+    ("useinbandfec", "1"),
+];
 
 const OPUS_RECEIVE_FULLBAND: [(&str, &str); 2] = [
     ("maxplaybackrate", "48000"),
     ("sprop-maxcapturerate", "48000"),
 ];
 
-/// libwebrtc sizes its Opus encoder from these remote fmtp parameters; without them it picks its own bitrate.
+/// libwebrtc sizes its Opus encoder from these remote fmtp parameters; without them it picks its own
+/// bitrate and sends no in-band FEC. Teams answers Opus with `usedtx=1` at most.
 fn with_opus_send_quality(fmtp: &str) -> String {
     with_fmtp_parameters(fmtp, &OPUS_SEND_QUALITY)
 }
@@ -1729,9 +1783,9 @@ mod tests {
             "{browser}"
         );
         assert!(browser.contains("a=rtpmap:97 RED/48000/2\n"));
-        assert!(
-            browser.contains("a=fmtp:111 usedtx=1;maxaveragebitrate=40000;maxplaybackrate=48000\n")
-        );
+        assert!(browser.contains(
+            "a=fmtp:111 usedtx=1;maxaveragebitrate=40000;maxplaybackrate=48000;useinbandfec=1\n"
+        ));
         assert!(browser.contains("a=fmtp:97 111/111\n"));
         assert!(browser.contains("a=rtcp-fb:111 transport-cc\n"));
         assert!(browser.contains("a=ssrc:1000 msid:mainAudio-1000 mainAudio-1000\n"));
@@ -2021,6 +2075,23 @@ mod tests {
     }
 
     #[test]
+    fn red_takes_the_payload_type_teams_web_offers() {
+        let offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111 63 9\r\na=rtpmap:111 opus/48000/2\r\na=rtpmap:63 red/48000/2\r\na=fmtp:63 111/111\r\nm=video 9 UDP/TLS/RTP/SAVPF 63\r\na=rtpmap:63 H264/90000\r\n";
+        let renumbered = with_teams_red_payload(offer);
+        assert!(renumbered.contains("m=audio 9 UDP/TLS/RTP/SAVPF 111 97 9\r\n"));
+        assert!(renumbered.contains("a=rtpmap:97 red/48000/2\r\na=fmtp:97 111/111\r\n"));
+        assert!(renumbered.contains("m=video 9 UDP/TLS/RTP/SAVPF 63\r\na=rtpmap:63 H264/90000"));
+    }
+
+    #[test]
+    fn red_keeps_its_payload_when_97_is_taken_or_red_is_missing() {
+        let taken = "m=audio 9 RTP 111 63\na=rtpmap:63 red/48000/2\nm=video 9 RTP 97\na=rtpmap:97 rtx/90000\n";
+        assert_eq!(with_teams_red_payload(taken), taken);
+        let without = "m=audio 9 RTP 111\na=rtpmap:111 opus/48000/2\n";
+        assert_eq!(with_teams_red_payload(without), without);
+    }
+
+    #[test]
     fn opus_fmtp_gets_the_send_quality_without_overriding_teams() {
         assert_eq!(
             with_opus_send_quality("111 minptime=10;useinbandfec=1"),
@@ -2028,11 +2099,15 @@ mod tests {
         );
         assert_eq!(
             with_opus_send_quality("111 maxplaybackrate=16000"),
-            "111 maxplaybackrate=16000;maxaveragebitrate=40000"
+            "111 maxplaybackrate=16000;maxaveragebitrate=40000;useinbandfec=1"
         );
         assert_eq!(
             with_opus_send_quality("111"),
-            "111 maxaveragebitrate=40000;maxplaybackrate=48000"
+            "111 maxaveragebitrate=40000;maxplaybackrate=48000;useinbandfec=1"
+        );
+        assert_eq!(
+            with_opus_send_quality("111 useinbandfec=0"),
+            "111 useinbandfec=0;maxaveragebitrate=40000;maxplaybackrate=48000"
         );
     }
 }
