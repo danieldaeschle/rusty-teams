@@ -73,6 +73,10 @@ mkdir -p "$outputDirectory"
 # Wrap the binary in a .app so Finder and the Dock treat it as an application:
 # double-clickable, with the icon, and with the camera / microphone / screen
 # permission prompts (macOS keys those off the bundle, not a bare binary).
+# The Bluetooth key is for the sign-in browser: it runs as our child process
+# (detach() only sets a process group, which does not change that), so macOS
+# charges its privacy requests to this bundle. Without the key, a passkey
+# sign-in (phone over Bluetooth) makes TCC abort the browser.
 app="$outputDirectory/Rusty Teams.app"
 binary="$(basename "$output")"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$repoRoot/Cargo.toml" | head -1)"
@@ -110,6 +114,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <string>Rusty Teams uses your camera for video calls.</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>Rusty Teams shares your screen in meetings.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Rusty Teams' sign-in browser uses Bluetooth to reach your phone when you sign in with a passkey.</string>
 </dict>
 </plist>
 PLIST

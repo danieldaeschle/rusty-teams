@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::draft::{Draft, Mark};
+use crate::draft::{CUSTOM_EMOJI_MARK, Draft, Mark};
 use crate::markdown::escape_html;
 
 pub const TABLE_MARK: char = '\u{FFFB}';
@@ -303,7 +303,17 @@ impl Table {
     pub fn plain_text(&self) -> String {
         self.rows
             .iter()
-            .map(|row| row.join("\t").replace('\n', " "))
+            .enumerate()
+            .map(|(index, row)| {
+                let mut row = std::borrow::Cow::Borrowed(row);
+                for column in 0..row.len() {
+                    if row[column].contains(CUSTOM_EMOJI_MARK) {
+                        row.to_mut()[column] =
+                            self.cell_draft(Cell::new(index, column)).plain_text();
+                    }
+                }
+                row.join("\t").replace('\n', " ")
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }

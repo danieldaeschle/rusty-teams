@@ -20,7 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app_state::AppState;
-use crate::call::week_grid::is_effective_all_day;
+use crate::call::week_grid::{all_day_dates, is_effective_all_day};
 use crate::i18n::{tr, tr_args};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::person_avatar;
@@ -1228,7 +1228,7 @@ fn peek_when_label(event: &CalendarEvent) -> String {
                 app_base::format::date_label(date)
             )
         };
-        let (start, end) = (start.date_naive(), end.date_naive());
+        let (start, end) = all_day_dates(event, *start.offset());
         if end > start + chrono::Duration::days(1) {
             return format!(
                 "{} · {} - {}",

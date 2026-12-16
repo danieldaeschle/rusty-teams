@@ -1852,13 +1852,69 @@ mod re_offer_tests {
             mixer_share_description(&call.local_video),
             MediaDescription::share_line(&mid, true)
         );
+        assert_eq!(
+            mixer_share_update(&call.local_video),
+            Some(MediaDescription::share_line(&mid, true))
+        );
         call.assert_sharing("mixer answer");
         call.local_video.stop_share();
         assert_eq!(
             mixer_share_description(&call.local_video),
-            MediaDescription::share_line(mid, false)
+            MediaDescription::share_line(&mid, false)
+        );
+        assert_eq!(
+            mixer_share_update(&call.local_video),
+            Some(MediaDescription::share_line(mid, false))
         );
         call.peer.close();
+    }
+
+    #[tokio::test]
+    async fn a_share_on_the_mixers_receive_only_share_line_is_not_described() {
+        let factory = devices::shared_factory();
+        let peer = factory
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+        let answered = answer_offer_with(
+            &peer,
+            None,
+            &with_second_video_line(OFFER),
+            AnswerVideo::Receive,
+            None,
+            None,
+            false,
+            None,
+            true,
+            true,
+            false,
+        )
+        .await
+        .unwrap();
+        let lines = video_lines_from_answer(&peer, &answered).unwrap();
+        let mixer_share = lines
+            .share
+            .as_ref()
+            .expect("the offered share line is bound");
+        assert!(!crate::video_send::line_sends(mixer_share));
+        let (handle, control) = crate::control::call_channel();
+        let mut local_video = crate::video_send::LocalVideo::new(
+            &factory,
+            crate::video_send::VideoMode::Pattern,
+            handle.video.clone(),
+            control.updates(),
+        );
+        local_video.set_lines(lines).unwrap();
+        local_video
+            .start_share(&crate::screen::ShareSource {
+                id: 1,
+                kind: crate::screen::ShareKind::Screen,
+                title: "Synthetic screen".into(),
+            })
+            .unwrap();
+        assert!(local_video.share_live());
+        assert!(!local_video.share_sending());
+        assert_eq!(mixer_share_update(&local_video), None);
+        peer.close();
     }
 
     #[tokio::test]

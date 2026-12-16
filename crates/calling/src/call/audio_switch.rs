@@ -234,7 +234,11 @@ pub(super) fn restore_device_track(
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
     if !factory.adm_recording_enabled() {
         factory.set_adm_recording_enabled(true);
-        devices::select_input(factory, input);
+        if !devices::select_input(factory, input) {
+            // `settle_microphone` sees the flag, tries again and tells the user.
+            factory.stop_recording();
+            factory.set_adm_recording_enabled(false);
+        }
     }
     if let Err(error) = swap_audio_track(peer, device_track) {
         timeline.record("microphone track not restored", error.to_string());

@@ -14,6 +14,7 @@ pub mod chat_settings;
 pub mod compose_copilot;
 pub mod conversations;
 pub mod copilot;
+pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
 mod error;
@@ -53,6 +54,8 @@ pub mod transcripts;
 pub mod translate;
 pub mod user_profiles;
 pub mod window;
+
+const CLIENT_VERSION: &str = "1415/26091712213";
 
 pub use activity_feed::{
     ACTIVITY_FEED_ID, ActivityFeed, ActivityHorizons, ActivityItem, ActivitySnapshot,

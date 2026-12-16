@@ -6,10 +6,10 @@ use super::setup::{DriveState, DriveStep};
 use super::*;
 
 pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
-    tell_media_descriptions(
+    tell_share_update(
         &s.remote,
         &s.media_links,
-        mixer_share_description(&s.local_video),
+        &s.local_video,
         &mut s.media_description_request,
         timeline,
     );
@@ -83,7 +83,7 @@ pub(super) async fn on_command(
                     control,
                 );
                 silence_for_hold(
-                    s.local_hold,
+                    s.local_hold || s.hold_asked(),
                     s.muted,
                     live.audio.as_ref(),
                     s.software_audio.as_ref(),
@@ -101,6 +101,7 @@ pub(super) async fn on_command(
                 control,
             );
             s.audio_disabled = true;
+            s.mic.cancel();
             sync_software_audio(
                 &s.factory,
                 options,
@@ -133,13 +134,9 @@ pub(super) async fn on_command(
                 if let Some(target) =
                     devices::input_switch(&s.device_lists.inputs, &s.input, &choice)
                 {
-                    timeline.record(
-                        "input device",
-                        format!(
-                            "{choice:?} applied={}",
-                            devices::select_input(&s.factory, &target)
-                        ),
-                    );
+                    let applied = devices::select_input(&s.factory, &target);
+                    timeline.record("input device", format!("{choice:?} applied={applied}"));
+                    super::mic_start::note_input_switch(s, applied);
                     s.applied_input = devices::applied_device(
                         &s.device_lists.inputs,
                         &target,
@@ -154,6 +151,7 @@ pub(super) async fn on_command(
                 }
             }
             s.input = choice;
+            s.mic.reopen(&s.input);
             control.send(CallUpdate::Selected {
                 input: s.input.clone(),
                 output: s.output.clone(),
@@ -188,6 +186,15 @@ pub(super) async fn on_command(
             s.mic_settings = settings;
             if let Some(audio) = live.audio.as_ref() {
                 s.track = audio.device_track(s.mic_settings).clone();
+            }
+            if s.mic.pending() && s.software_audio.is_none() {
+                // The call below would open the microphone now; `settle_microphone` does it later
+                // with these settings.
+                if let Err(error) = swap_audio_track(&s.current.peer, &s.track) {
+                    timeline.record("microphone track not swapped", error.to_string());
+                }
+                crate::noise_stage::apply_for_outgoing(s.mic_settings, true);
+                return Ok(DriveStep::Stay);
             }
             sync_software_audio(
                 &s.factory,
@@ -1347,6 +1354,16 @@ pub(super) async fn on_command(
             {
                 return Ok(DriveStep::Next);
             }
+            if hold {
+                // Before the request below, which can take a while. `settle_microphone` undoes it
+                // for a hold that fails.
+                silence_for_hold(
+                    true,
+                    s.muted,
+                    live.audio.as_ref(),
+                    s.software_audio.as_ref(),
+                );
+            }
             if hold && s.local_video.camera_on() {
                 s.local_video.stop_camera();
                 control.send(CallUpdate::Camera(false));
@@ -1433,7 +1450,7 @@ pub(super) async fn on_command(
             });
         }
         Some(CallCommand::SetBackground(choice)) => {
-            apply_background(choice, &s.local_video, control, timeline).await
+            apply_background(choice, &s.local_video, control, timeline)
         }
         Some(CallCommand::SetIncomingVideo(enabled)) => {
             s.video.set_incoming_enabled(enabled);
@@ -1465,6 +1482,12 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::EndMeeting) => {
+            silence_for_hold(
+                true,
+                s.muted,
+                live.audio.as_ref(),
+                s.software_audio.as_ref(),
+            );
             stop_local_publish(
                 &mut s.local_video,
                 &s.remote,
@@ -1492,6 +1515,13 @@ pub(super) async fn on_command(
             return Ok(DriveStep::Stop);
         }
         Some(CallCommand::Hangup) | None => {
+            // The window closes now, so nobody may hear the user during the steps below.
+            silence_for_hold(
+                true,
+                s.muted,
+                live.audio.as_ref(),
+                s.software_audio.as_ref(),
+            );
             // Stop publishing before leave so remotes do not keep a frozen camera tile.
             let control = &*control;
             leave_then(

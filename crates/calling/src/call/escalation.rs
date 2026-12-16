@@ -385,13 +385,32 @@ pub(super) fn tell_bound_share(
     if !local_video.share_live() {
         return;
     }
-    tell_media_descriptions(
-        remote,
-        links,
-        mixer_share_description(local_video),
-        request_id,
-        timeline,
-    );
+    tell_share_update(remote, links, local_video, request_id, timeline);
+}
+
+/// Only a line we send on: Teams ends the call for a receive-only one.
+pub(super) fn tell_share_update(
+    remote: &RemoteCall,
+    links: &BTreeMap<String, String>,
+    local_video: &LocalVideo,
+    request_id: &mut u32,
+    timeline: &Timeline,
+) {
+    match mixer_share_update(local_video) {
+        Some(description) => {
+            tell_media_descriptions(remote, links, description, request_id, timeline)
+        }
+        None => timeline.record(
+            "updateMediaDescriptions skipped",
+            "the share line only receives",
+        ),
+    }
+}
+
+pub(super) fn mixer_share_update(video: &LocalVideo) -> Option<MediaDescription> {
+    video
+        .share_sending()
+        .then(|| mixer_share_description(video))
 }
 
 pub(super) fn mixer_share_description(video: &LocalVideo) -> MediaDescription {
@@ -850,7 +869,7 @@ pub(super) fn undo_change(change: Change, local_video: &mut LocalVideo, control:
     }
 }
 
-pub(super) async fn apply_background(
+pub(super) fn apply_background(
     choice: BackgroundChoice,
     local_video: &LocalVideo,
     control: &CallControl,
@@ -858,16 +877,24 @@ pub(super) async fn apply_background(
 ) {
     match choice {
         BackgroundChoice::None => local_video.set_background(false, None),
+        BackgroundChoice::Pending => local_video.wait_for_background(),
         BackgroundChoice::Blur => local_video.set_background(true, None),
         BackgroundChoice::Image(path) => {
-            match tokio::task::spawn_blocking(move || BackgroundPicture::load(&path)).await {
-                Ok(Ok(picture)) => local_video.set_background(true, Some(Arc::new(picture))),
-                Ok(Err(error)) => {
+            let request = local_video.begin_picture_load();
+            let updates = control.updates().downgrade();
+            let timeline = timeline.clone();
+            tokio::spawn(async move {
+                let loaded = tokio::task::spawn_blocking(move || BackgroundPicture::load(&path))
+                    .await
+                    .map_err(|error| Error::Webrtc(error.to_string()))
+                    .and_then(|picture| picture);
+                if let Err(error) = request.finish(loaded)
+                    && let Some(updates) = updates.upgrade()
+                {
                     timeline.record("background image failed", error.to_string());
-                    control.send(CallUpdate::Notice(BACKGROUND_IMAGE_FAILED_NOTICE.into()));
+                    let _ = updates.send(CallUpdate::Notice(BACKGROUND_IMAGE_FAILED_NOTICE.into()));
                 }
-                Err(_) => {}
-            }
+            });
         }
     }
 }

@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
+use super::mic_start::MicStart;
 use super::*;
+use crate::mic_warm::WarmMicrophone;
 
 pub(super) enum DriveStep {
     Stay,
@@ -25,6 +27,8 @@ pub(super) struct DriveState {
     pub(super) device_debounce: Debounce,
     pub(super) mic_settings: MicSettings,
     pub(super) track: RtcAudioTrack,
+    pub(super) mic: MicStart,
+    pub(super) remote_audio_received: bool,
     pub(super) local_video: LocalVideo,
     pub(super) camera_choice: DeviceChoice,
     pub(super) media_description_request: u32,
@@ -106,12 +110,27 @@ pub(super) struct DriveState {
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
+    pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
     pub(super) sent_replacement: Option<Replacement>,
     pub(super) echo_add_tx: mpsc::UnboundedSender<Result<()>>,
     pub(super) echo_add_rx: mpsc::UnboundedReceiver<Result<()>>,
     pub(super) echo_add_pending: bool,
+}
+
+impl DriveState {
+    /// A hold is on its way to the other side.
+    pub(super) fn hold_asked(&self) -> bool {
+        let is_hold = |change: &Change| matches!(change, Change::Hold { .. });
+        self.same_peer
+            .as_ref()
+            .is_some_and(|pending| is_hold(&pending.change))
+            || self
+                .glare_resend
+                .as_ref()
+                .is_some_and(|resend| is_hold(&resend.change))
+    }
 }
 
 #[allow(clippy::too_many_arguments, unused_mut)]
@@ -165,6 +184,12 @@ pub(super) async fn prepare(
         timeline.record("Trouter connected", "callback socket ready");
     }
 
+    // The user has accepted or placed the call by now. Nothing below waits for this. A meeting
+    // starts muted, so it opens no microphone unless the user already asked to be heard.
+    let starts_muted = spec.as_ref().is_some_and(CallSpec::is_meeting) && !control.unmute_waits();
+    let warm_microphone = (options.audio == AudioMode::Platform && !starts_muted)
+        .then(|| WarmMicrophone::start(&options.input));
+
     let thread_id = if matches!(spec, Some(CallSpec::Echo)) {
         let thread_id = control
             .until_hangup(ensure_echo_bot_thread(
@@ -198,6 +223,11 @@ pub(super) async fn prepare(
     let mut output = options.output.clone();
     let audio = AudioSetup::start(&factory, options.audio, options.tone_hz, &input, &output);
     audio.set_device_tracks_enabled(false);
+    let mic = match warm_microphone {
+        _ if !audio.microphone_pending => MicStart::settled(),
+        Some(warm) => MicStart::opening(warm),
+        None => MicStart::released(),
+    };
     control.send(CallUpdate::ListenOnly(audio.listen_only));
     let mut device_lists = devices::list_devices(&factory);
     let mut applied_input = devices::applied_device(
@@ -250,6 +280,14 @@ pub(super) async fn prepare(
     );
     local_video.attach_timeline(timeline.clone());
     local_video.attach_commands(control.command_sender());
+    if inner.config.wait_for_background
+        && (options.start_camera || accept_mode == AcceptMode::Video)
+    {
+        let background = control
+            .take_background()?
+            .unwrap_or(BackgroundChoice::Pending);
+        apply_background(background, &local_video, control, timeline);
+    }
     let mut camera_choice = options.camera.clone();
     if options.start_camera {
         match local_video.preview_camera(&camera_choice) {
@@ -258,9 +296,6 @@ pub(super) async fn prepare(
         }
     }
     let mut media_description_request = 1u32;
-    refresh_cameras(control.updates(), options.video, timeline.clone());
-    control.send(CallUpdate::SharePicker(current_share_picker()));
-    refresh_share_sources(control.updates(), options.video, false);
 
     let wants_data_channel =
         options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
@@ -375,6 +410,9 @@ pub(super) async fn prepare(
             // People and the Echo test call share outgoing ringback while connecting.
             if spec.is_people() || matches!(spec, CallSpec::Echo) {
                 control.send(CallUpdate::Progress(Progress::Calling));
+            }
+            if let Some(audio) = live.audio.as_ref() {
+                audio.open_playout();
             }
             if spec.is_people() {
                 if threadless {
@@ -512,6 +550,11 @@ pub(super) async fn prepare(
             match lines {
                 Some(Ok(lines)) => match local_video.set_lines(lines) {
                     Ok(()) if matches!(video_answer, AnswerVideo::Send(_)) => {
+                        // Acceptance can take seconds. Keep the preview choice unless
+                        // another one arrived while we were answering the offer.
+                        if let Some(background) = control.take_background()? {
+                            apply_background(background, &local_video, control, timeline);
+                        }
                         match local_video.start_camera(&camera_choice) {
                             Ok(()) => sending_camera = true,
                             Err(error) => control.send(CallUpdate::Notice(notice_with_detail(
@@ -545,13 +588,19 @@ pub(super) async fn prepare(
         live.broker_running.clone(),
     )));
 
+    if mic.pending() {
+        // Opens nothing yet. WebRTC clears a mute set in Windows on the selected device when the
+        // track is enabled, so that has to be the user's device, not the default one.
+        devices::select_input(&factory, &input);
+    }
     let initial = MuteEffect::initial(is_meeting);
+    let silence_waits = control.silence_waits(initial.muted);
     let mut muted = initial.muted;
     let mut server_mute_cleared = false;
     live.audio
         .as_ref()
         .expect("audio set above")
-        .set_device_tracks_enabled(initial.track_enabled);
+        .set_device_tracks_enabled(initial.track_enabled && !silence_waits);
     if muted {
         control.send(CallUpdate::Muted(true));
     }
@@ -565,6 +614,11 @@ pub(super) async fn prepare(
         Err(error) => timeline.record("updateEndpointState failed", error.to_string()),
         Ok(()) => {}
     }
+
+    // Only the menus need these lists, so they wait until the voice is signaled.
+    refresh_cameras(control.updates(), options.video, timeline.clone());
+    control.send(CallUpdate::SharePicker(current_share_picker()));
+    refresh_share_sources(control.updates(), options.video, false);
 
     let mut stats_tick = interval(STATS_PERIOD);
     let mut speaking_sources: Vec<u32> = Vec::new();
@@ -628,26 +682,31 @@ pub(super) async fn prepare(
     let mut share_sound_wanted = false;
     let mut audio_disabled = false;
     let mut remote_audio: Option<RtcAudioTrack> = None;
-    sync_software_audio(
-        &factory,
-        options,
-        &input,
-        muted,
-        None,
-        &current.peer,
-        &track,
-        software_wanted(
+    if mic.pending() {
+        // Music mode opens its own capture once the device is open, see `settle_microphone`.
+        crate::noise_stage::apply_for_outgoing(mic_settings, true);
+    } else {
+        sync_software_audio(
+            &factory,
+            options,
+            &input,
+            muted,
+            None,
+            &current.peer,
+            &track,
+            software_wanted(
+                mic_settings,
+                share_sound_wanted,
+                &local_video,
+                live.audio.as_ref(),
+            ),
+            false,
+            &mut software_audio,
             mic_settings,
-            share_sound_wanted,
-            &local_video,
-            live.audio.as_ref(),
-        ),
-        false,
-        &mut software_audio,
-        mic_settings,
-        control,
-        timeline,
-    );
+            control,
+            timeline,
+        );
+    }
     let mut own_hand: Option<String> = None;
     let mut depacketizer = Depacketizer::default();
     let mut caption_flow = CaptionFlow::default();
@@ -708,6 +767,8 @@ pub(super) async fn prepare(
         device_debounce,
         mic_settings,
         track,
+        mic,
+        remote_audio_received: false,
         local_video,
         camera_choice,
         media_description_request,
@@ -789,6 +850,7 @@ pub(super) async fn prepare(
         share_pending,
         portal_pending,
         glare_resend,
+        share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,
         sent_replacement,

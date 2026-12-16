@@ -592,8 +592,10 @@ calls:
     hold_change_failed: The hold did not go through
     recording_stop_failed: The recording could not be stopped
     background_image_failed: That background image could not be used
+    camera_effects_failed: Camera effects couldn’t start. Your video stays hidden while a background is selected.
     camera_stopped: "Camera stopped: %{detail}"
     screen_share_stopped: "Screen share stopped: %{detail}"
+    share_stopped_group_call: "Screen sharing stopped when the call became a group call"
     admit_failed: Could not admit that person
     admit_all_failed: Could not admit everyone
     deny_failed: Could not deny that person
@@ -619,6 +621,8 @@ calls:
     mic_unavailable_sharing: "The microphone could not be captured while sharing sound, others cannot hear you"
     computer_sound_failed: "Computer sound could not start, sharing without it"
     mic_processing_failed: "Microphone processing could not start, using the standard microphone"
+    mic_starting: "Your microphone is still starting, others cannot hear you yet"
+    mic_start_failed: "Your microphone could not start, others cannot hear you. Mute and unmute to try again, or pick another microphone."
     device_disconnected: "%{detail} disconnected."
     device_disconnected_using: "%{detail} disconnected. Using %{detail2}."
     stop_reason_macos: "macOS stopped the capture"
@@ -1347,6 +1351,8 @@ sidebar:
     user_added: "User added"
     user_joined: "User joined"
 shortcuts:
+  search: "Search by action or keys"
+  empty: "No matching shortcuts"
   title: Keyboard shortcuts
   group:
     general: General
@@ -1815,6 +1821,7 @@ composer:
 fun_picker:
   popular: Popular
   recent: Recently used
+  custom: Custom
   all_emojis: All emojis
   search_emoji: Search emoji
   search_gifs: Search GIFs

@@ -121,31 +121,25 @@ impl Session {
         config: SessionConfig,
     ) -> Result<Self> {
         transport.check().await?;
-        let tabs = Arc::new(
-            config
-                .apps
-                .iter()
-                .copied()
-                .map(|app| (app, Mutex::new(None)))
-                .collect(),
-        );
         Ok(Session {
             native: native_http(&config),
             tenant: None,
             transport,
+            tabs: Self::page_connections(&config),
             config,
-            // The personal path runs a narrower app set, so the queue follows the config.
-            tabs,
             force_refresh: Arc::new(AtomicUsize::new(0)),
             no_token_until: Arc::default(),
             token_waits: Arc::default(),
         })
     }
 
-    fn page_connections() -> Arc<HashMap<App, Mutex<Option<TabControl>>>> {
+    /// The personal path runs its own app set, so the queue follows the config.
+    fn page_connections(config: &SessionConfig) -> Arc<HashMap<App, Mutex<Option<TabControl>>>> {
         Arc::new(
-            App::ALL
-                .into_iter()
+            config
+                .apps
+                .iter()
+                .copied()
                 .map(|app| (app, Mutex::new(None)))
                 .collect(),
         )
@@ -155,7 +149,7 @@ impl Session {
     /// Clones of the returned session share its queue and still serialize with each other.
     pub fn with_independent_page_queue(&self) -> Session {
         Session {
-            tabs: Self::page_connections(),
+            tabs: Self::page_connections(&self.config),
             ..self.clone()
         }
     }

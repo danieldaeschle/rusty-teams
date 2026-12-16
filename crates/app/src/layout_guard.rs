@@ -3763,13 +3763,13 @@ mod frames {
     }
 
     #[gpui_kit::test]
-    fn text_viewer_copies_everything_after_ctrl_a_ctrl_c(cx: &mut TestAppContext) {
+    fn text_viewer_copies_everything_after_select_all(cx: &mut TestAppContext) {
         let (handle, _state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual
             .update(|window, cx| open_with_text_for_test(b"one\ntwo\nthree".to_vec(), window, cx));
         visual.run_until_parked();
-        visual.simulate_keystrokes("ctrl-a ctrl-c");
+        visual.simulate_keystrokes("secondary-a secondary-c");
         let copied = visual.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some("one\ntwo\nthree"));
     }
@@ -3793,7 +3793,7 @@ mod frames {
         visual.simulate_mouse_down(row(0.), MouseButton::Left, Default::default());
         visual.simulate_mouse_move(row(1.), MouseButton::Left, Default::default());
         visual.simulate_mouse_up(row(1.), MouseButton::Left, Default::default());
-        visual.simulate_keystrokes("ctrl-c");
+        visual.simulate_keystrokes("secondary-c");
         let copied = visual
             .read_from_clipboard()
             .and_then(|item| item.text())

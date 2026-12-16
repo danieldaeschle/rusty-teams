@@ -84,6 +84,7 @@ pub enum AppEvent {
     Selection,
     Messages(String),
     Images(Vec<String>),
+    CustomEmoji,
     Jump,
     Status,
     Directory,
@@ -164,6 +165,10 @@ pub struct AppState {
     relaunching: bool,
     pub store: Arc<Store>,
     pub engine: Option<Arc<Engine>>,
+    pub custom_emoji: Vec<String>,
+    custom_emoji_next_request: Option<Instant>,
+    custom_emoji_task: Option<Task<()>>,
+    custom_emoji_deferred: bool,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
     /// File cache for inline images downloaded on the personal path (no Graph SyncEngine).
@@ -308,6 +313,7 @@ pub struct AppState {
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
+    pub(crate) preview_backgrounds_pending: bool,
     pub transfer_picker: Option<AnyView>,
     pub transcript_panel: Option<AnyView>,
     pub rings: Rings,
@@ -428,6 +434,14 @@ impl AppState {
             relaunching: false,
             store,
             engine: None,
+            custom_emoji: if mode.demo {
+                crate::demo::CUSTOM_REACTIONS.map(str::to_owned).to_vec()
+            } else {
+                Vec::new()
+            },
+            custom_emoji_next_request: None,
+            custom_emoji_task: None,
+            custom_emoji_deferred: false,
             personal_session: None,
             personal_image_cache: None,
             personal_realtime_started: false,
@@ -559,6 +573,7 @@ impl AppState {
             } else {
                 crate::call::BackgroundLibrary::new(crate::call::default_cache_directory())
             },
+            preview_backgrounds_pending: false,
             transfer_picker: None,
             transcript_panel: None,
             rings: Rings::default(),
@@ -935,7 +950,7 @@ impl AppState {
                             let _ = store.upsert_avatar(&store::AvatarRecord {
                                 user_id: key.clone(),
                                 bytes: None,
-                                content_type: "not-found".to_owned(),
+                                content_type: NO_PERSONAL_PICTURE.to_owned(),
                                 fetched_at: chrono::Utc::now(),
                             });
                         }
@@ -996,6 +1011,57 @@ impl AppState {
 
     pub fn request_images(&mut self, images: Vec<ImageRef>, cx: &mut Context<Self>) {
         self.request_images_by(images, data::fetch_image, cx);
+    }
+
+    pub fn custom_emoji_loading(&self) -> bool {
+        self.custom_emoji_deferred || self.custom_emoji_task.is_some()
+    }
+
+    fn custom_emoji_engine(&mut self, now: Instant) -> Option<Arc<Engine>> {
+        // A cached chat can accept input before we know the account type.
+        // Teams Free never supplies a Graph engine or an organization catalog.
+        if self.mode.demo
+            || self.personal_session.is_some()
+            || self.custom_emoji_task.is_some()
+            || self
+                .custom_emoji_next_request
+                .is_some_and(|next| now < next)
+        {
+            return None;
+        }
+        self.custom_emoji_deferred = self.engine.is_none();
+        self.engine.clone()
+    }
+
+    fn finish_custom_emoji(&mut self, keys: Option<Vec<String>>, now: Instant) {
+        use std::time::Duration;
+        self.custom_emoji_task = None;
+        let delay = if let Some(keys) = keys {
+            self.custom_emoji = keys;
+            Duration::from_secs(300)
+        } else {
+            // Keep a previous catalog and avoid retrying on every colon or picker open.
+            Duration::from_secs(30)
+        };
+        self.custom_emoji_next_request = Some(now + delay);
+    }
+
+    /// All composers and reaction pickers in this account share one catalog and request.
+    pub fn load_custom_emoji(&mut self, cx: &mut Context<Self>) {
+        let Some(engine) = self.custom_emoji_engine(Instant::now()) else {
+            return;
+        };
+        let receiver = crate::runtime::spawn(async move {
+            chatsvc::custom_emojis::reaction_keys(engine.remote().session()).await
+        });
+        self.custom_emoji_task = Some(cx.spawn(async move |this, cx| {
+            let keys = receiver.await.ok().and_then(Result::ok);
+            this.update(cx, |this, cx| {
+                this.finish_custom_emoji(keys, Instant::now());
+                cx.emit(AppEvent::CustomEmoji);
+            })
+            .ok();
+        }));
     }
 
     /// Whether public card pictures come from the engine: only with an image folder, as the view draws
@@ -1271,7 +1337,11 @@ impl AppState {
                         bytes,
                         store::is_bot_id(user_id),
                     )),
-                    None if record.content_type == "not-found" => Some(data::AvatarState::Missing),
+                    None if record.content_type == NO_PERSONAL_PICTURE
+                        && chrono::Utc::now() - record.fetched_at < NO_PICTURE_LIFETIME =>
+                    {
+                        Some(data::AvatarState::Missing)
+                    }
                     _ => None,
                 })
         } else {
@@ -1933,6 +2003,9 @@ impl AppState {
                 launcher.set_default_camera(self.call_camera.clone());
                 launcher.set_default_mic(self.call_mic);
                 self.call_launcher = Some(launcher);
+                if self.preview_backgrounds_pending {
+                    self.prepare_preview_backgrounds(cx);
+                }
                 self.load_own_time_zone(cx);
                 // A conversation reopened at start asked before calls were ready.
                 if let Some(selection) = self.selection.clone() {
@@ -1952,6 +2025,9 @@ impl AppState {
             BackendEvent::Engine(engine) => {
                 crate::agent_api::engine_ready(engine.clone(), cx);
                 self.engine = Some(engine);
+                if self.custom_emoji_deferred {
+                    self.load_custom_emoji(cx);
+                }
                 self.run_pending_calendar_load(cx);
                 self.load_work_hours(cx);
                 self.resend_outbox(cx);
@@ -2090,6 +2166,10 @@ impl AppState {
             }
             BackendEvent::PersonalSession(session) => {
                 self.personal_session = Some(session.clone());
+                if std::mem::take(&mut self.custom_emoji_deferred) {
+                    // Release any pending shortcode and the picker's loading indicator.
+                    cx.emit(AppEvent::CustomEmoji);
+                }
                 self.resend_pending_receipts(&session);
                 self.start_personal_realtime(session, cx);
                 self.resend_outbox(cx);
@@ -2185,6 +2265,10 @@ impl AppState {
     }
 }
 
+/// Marks a person without a picture. Rows saved as `not-found` came from a lookup without the
+/// profile's picture address, so they are asked again.
+const NO_PERSONAL_PICTURE: &str = "no-picture";
+const NO_PICTURE_LIFETIME: chrono::TimeDelta = chrono::TimeDelta::days(3);
 const MAX_PERSONAL_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
 fn personal_public_http_client() -> Result<&'static reqwest::Client, String> {
@@ -2296,6 +2380,34 @@ mod tests {
     use crate::data::Person;
     use store::Sidebar;
 
+    /// Rows saved by a lookup that could not find pictures must not hide them for good.
+    #[gpui_kit::test]
+    fn only_a_recent_answer_says_a_person_has_no_picture(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let save = |user_id: &str, marker: &str, days: i64| {
+            let row = store::AvatarRecord {
+                user_id: user_id.into(),
+                bytes: None,
+                content_type: marker.into(),
+                fetched_at: Utc::now() - Duration::days(days),
+            };
+            store.upsert_avatar(&row).unwrap();
+        };
+        save("old-lookup", "not-found", 0);
+        save("recent", super::NO_PERSONAL_PICTURE, 1);
+        save("expired", super::NO_PERSONAL_PICTURE, 4);
+        let mode = Mode {
+            context: app_base::account_context::TeamsContext::Personal,
+            ..Mode::default()
+        };
+        let app = cx.new(|_| AppState::new(store.clone(), mode));
+        app.read_with(cx, |state, _| {
+            assert!(state.cached_avatar_for_mode("old-lookup").is_none());
+            assert!(state.cached_avatar_for_mode("recent").is_some());
+            assert!(state.cached_avatar_for_mode("expired").is_none());
+        });
+    }
+
     fn chat(id: &str, title: &str, unread: bool) -> ChatRecord {
         ChatRecord {
             id: id.into(),
@@ -2398,10 +2510,7 @@ mod tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn sidebar_reload_that_picks_up_presence_repaints_the_chat(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let store = Arc::new(Store::open_in_memory().unwrap());
+    fn offline_engine(store: Arc<Store>) -> Arc<super::Engine> {
         let session = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()
@@ -2410,10 +2519,60 @@ mod tests {
                 session::SessionConfig::default(),
             ))
             .unwrap();
-        let engine = Arc::new(teams_core::SyncEngine::new(
+        Arc::new(teams_core::SyncEngine::new(
             graph::Graph::new(session),
-            store.clone(),
-        ));
+            store,
+        ))
+    }
+
+    #[test]
+    fn custom_emoji_request_resumes_when_the_engine_arrives() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = offline_engine(store.clone());
+        let mut state = AppState::new(store, Mode::default());
+        let now = Instant::now();
+        assert!(!state.custom_emoji_loading());
+        assert!(state.custom_emoji_engine(now).is_none());
+        assert!(state.custom_emoji_loading());
+        state.engine = Some(engine.clone());
+        let handed_off = state.custom_emoji_engine(now).unwrap();
+        assert!(Arc::ptr_eq(&handed_off, &engine));
+        assert!(!state.custom_emoji_deferred);
+    }
+
+    #[test]
+    fn custom_emoji_personal_session_never_waits_for_a_graph_engine() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = offline_engine(store.clone());
+        let mut state = AppState::new(store, Mode::default());
+        state.personal_session = Some(engine.remote().session().clone());
+        assert!(state.custom_emoji_engine(Instant::now()).is_none());
+        assert!(!state.custom_emoji_loading());
+    }
+
+    #[test]
+    fn custom_emoji_failed_refresh_keeps_the_catalog_and_backs_off() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store.clone(), Mode::default());
+        state.engine = Some(offline_engine(store));
+        let now = Instant::now();
+        let minute = std::time::Duration::from_secs(60);
+        state.finish_custom_emoji(Some(vec!["party;0-demo".into()]), now);
+        assert!(state.custom_emoji_engine(now + minute).is_none());
+        let refresh = now + 5 * minute;
+        assert!(state.custom_emoji_engine(refresh).is_some());
+        state.finish_custom_emoji(None, refresh);
+        assert_eq!(state.custom_emoji, ["party;0-demo"]);
+        assert!(!state.custom_emoji_loading());
+        assert!(state.custom_emoji_engine(refresh + minute / 4).is_none());
+        assert!(state.custom_emoji_engine(refresh + minute / 2).is_some());
+    }
+
+    #[gpui_kit::test]
+    fn sidebar_reload_that_picks_up_presence_repaints_the_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let engine = offline_engine(store.clone());
         engine.apply_presence(&[chatsvc::PresenceUpdate {
             user_id: "alice".into(),
             availability: "Available".into(),

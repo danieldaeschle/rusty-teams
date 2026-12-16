@@ -13,6 +13,7 @@ use gpui_kit::*;
 use store::Sidebar;
 
 use super::avatar::person_avatar;
+use super::image_memory::bounded;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::sidebar::SIDEBAR_SCROLL_DIVIDER;
 use super::widgets::{Corner, corner_badge, dot, icon, symbol};
@@ -23,10 +24,11 @@ use crate::agent_api::{
 };
 use crate::app_state::{AppEvent, AppState, chat_title};
 use crate::chat_filter::{fewer_filters, more_filters};
-use crate::data::is_one_on_one;
+use crate::data::{Directory, ImageEntry, is_one_on_one};
 use crate::emoticons::emoji_presentation;
 use crate::format;
 use crate::people::resolve_names;
+use crate::rows::{custom_emoji_image, reaction_text};
 use crate::theme;
 use crate::views::shell::chat_list_resize::LiveChatListWidth;
 
@@ -64,6 +66,7 @@ pub struct ActivityPanel {
     scroll: ScrollHandle,
     resolved_names: HashMap<String, String>,
     looked_up: HashSet<String>,
+    waiting_images: HashSet<String>,
     _observations: [Subscription; 3],
 }
 
@@ -93,8 +96,16 @@ impl ActivityPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let observations = [
-            cx.subscribe(&app, |_, _, event: &AppEvent, cx| {
-                if activity_event(event) {
+            cx.subscribe(&app, |this, _, event: &AppEvent, cx| {
+                let retry = match event {
+                    AppEvent::Images(keys) => {
+                        keys.iter().any(|key| this.waiting_images.contains(key))
+                    }
+                    // Cached activity can be visible before the account connects.
+                    AppEvent::Status => !this.waiting_images.is_empty(),
+                    _ => false,
+                };
+                if activity_event(event) || retry {
                     cx.notify();
                 }
             }),
@@ -118,6 +129,7 @@ impl ActivityPanel {
             scroll: ScrollHandle::new(),
             resolved_names: HashMap::new(),
             looked_up: HashSet::new(),
+            waiting_images: HashSet::new(),
             _observations: observations,
         }
     }
@@ -290,7 +302,7 @@ impl ActivityPanel {
         entry: &Entry,
         text: &RowText,
         sidebar: &Sidebar,
-        directory: &crate::data::Directory,
+        images: &mut ReactionImages<'_>,
         today: NaiveDate,
         offset: app_base::format::Zone,
         panel: Entity<ActivityPanel>,
@@ -302,21 +314,28 @@ impl ActivityPanel {
             recap_tile().into_any_element()
         } else {
             person_avatar(
-                directory,
+                images.directory,
                 actor.and_then(|actor| actor.user_id.as_deref()),
                 actor.map_or("", |actor| actor.display_name(&self.resolved_names)),
                 AVATAR_SIZE,
             )
         };
         let group = SharedString::from(format!("activity-row-group-{id}"));
+        let (marker, detail) = match (entry.kind, entry.glyphs.first()) {
+            (Kind::Reaction, Some(glyph)) => images.render(glyph, detail(entry), group.clone()),
+            _ => (
+                kind_marker(entry, group.clone()),
+                detail_text(detail(entry)),
+            ),
+        };
         row_frame(RowParts {
             element_id: format!("activity-row-{id}"),
             avatar: avatar.into_any_element(),
-            marker: kind_marker(entry, group.clone()),
+            marker,
             group,
             headline: headline(entry, sidebar, &self.resolved_names),
             headline_wraps: text.headline_wraps,
-            detail: detail(entry),
+            detail,
             lines: text.lines.clone(),
             unread: !entry.read,
             time: format::list_time_label(entry.updated_at, today, offset),
@@ -333,6 +352,7 @@ impl ActivityPanel {
         &self,
         pending: &PendingProposal,
         sidebar: &Sidebar,
+        images: &mut ReactionImages<'_>,
         today: NaiveDate,
         offset: app_base::format::Zone,
         panel: Entity<ActivityPanel>,
@@ -341,14 +361,27 @@ impl ActivityPanel {
         let label = proposal_conversation_label(sidebar, &pending.conversation_id);
         let proposal_id = pending.id.clone();
         let opened = pending.clone();
+        let (marker, detail) = match &pending.kind {
+            PendingKind::Reaction { glyph, .. } => {
+                images.render(glyph, pending.detail(), group.clone())
+            }
+            PendingKind::Reply { .. } => (
+                marker_frame(group.clone()).child(icon(
+                    IconName::MessageCircle,
+                    10.,
+                    theme::text_muted(),
+                )),
+                detail_text(pending.detail()),
+            ),
+        };
         row_frame(RowParts {
             element_id: format!("activity-proposal-{}", pending.id),
             avatar: agent_avatar().into_any_element(),
-            marker: proposal_marker(pending, group.clone()),
+            marker,
             group,
             headline: pending.headline(label.as_deref()),
             headline_wraps: false,
-            detail: pending.detail(),
+            detail,
             lines: Vec::new(),
             unread: !pending.seen,
             time: format::list_time_label(pending.created_at, today, offset),
@@ -375,7 +408,7 @@ struct RowParts {
     marker: Div,
     headline: String,
     headline_wraps: bool,
-    detail: String,
+    detail: Div,
     lines: Vec<String>,
     unread: bool,
     time: String,
@@ -447,17 +480,11 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                         })
                         .child(headline),
                 )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(if unread {
-                            theme::text_soft()
-                        } else {
-                            theme::text_muted()
-                        })
-                        .child(detail),
-                )
+                .child(detail.text_size(px(12.)).text_color(if unread {
+                    theme::text_soft()
+                } else {
+                    theme::text_muted()
+                }))
                 .children(lines.into_iter().map(|line| {
                     div()
                         .truncate()
@@ -558,15 +585,72 @@ fn marker_frame(row_group: SharedString) -> Div {
         .text_size(px(10.))
 }
 
-fn proposal_marker(pending: &PendingProposal, row_group: SharedString) -> Div {
-    let marker = marker_frame(row_group);
-    match &pending.kind {
-        PendingKind::Reply { .. } => {
-            marker.child(icon(IconName::MessageCircle, 10., theme::text_muted()))
+fn detail_text(text: String) -> Div {
+    div().truncate().child(text)
+}
+
+struct ReactionImages<'a> {
+    directory: &'a Directory,
+    missing: HashMap<String, teams_core::ImageRef>,
+}
+
+impl<'a> ReactionImages<'a> {
+    fn lookup(&mut self, image: teams_core::ImageRef) -> Option<&'a ImageEntry> {
+        if let Some(entry) = self.directory.image(&image.url) {
+            return Some(entry);
         }
-        PendingKind::Reaction { glyph, .. } => marker
-            .font_family(theme::EMOJI_FONT_FAMILY)
-            .child(emoji_presentation(glyph)),
+        self.missing.entry(image.url.clone()).or_insert(image);
+        None
+    }
+
+    fn render(&mut self, glyph: &str, text: String, group: SharedString) -> (Div, Div) {
+        let marker = marker_frame(group).overflow_hidden();
+        let Some(image) = custom_emoji_image(glyph) else {
+            return (
+                marker
+                    .font_family(theme::EMOJI_FONT_FAMILY)
+                    .child(emoji_presentation(glyph)),
+                detail_text(text),
+            );
+        };
+        let heart = || icon(IconName::Heart, 10., theme::text_muted()).into_any_element();
+        let Some(entry) = self.lookup(image) else {
+            return (marker.child(heart()), detail_text(text));
+        };
+        let source = bounded(entry.path.clone());
+        let label = reaction_text(glyph);
+        // Replace only the leading reaction, never a matching shortcode in the message.
+        let line = match text.strip_prefix(&label) {
+            Some(rest) => h_flex()
+                .min_w_0()
+                .overflow_hidden()
+                .items_center()
+                .child(
+                    img(source.clone())
+                        .h(px(14.))
+                        .min_w(px(14.))
+                        .max_w(px(96.))
+                        .object_fit(ObjectFit::Contain)
+                        .with_fallback(move || {
+                            detail_text(label.clone())
+                                .debug_selector(|| "activity-reaction-name".into())
+                                .into_any_element()
+                        })
+                        .debug_selector(|| "activity-reaction-preview".into()),
+                )
+                .child(detail_text(rest.to_owned()).min_w_0().flex_1()),
+            None => detail_text(text),
+        };
+        (
+            marker.child(
+                img(source)
+                    .size(px(KIND_MARKER_SIZE - 4.))
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(heart)
+                    .debug_selector(|| "activity-reaction-badge".into()),
+            ),
+            line,
+        )
     }
 }
 
@@ -578,12 +662,7 @@ fn kind_marker(entry: &Entry, row_group: SharedString) -> Div {
             .text_color(theme::accent_text())
             .font_weight(FontWeight::BOLD)
             .child("@"),
-        Kind::Reaction => match entry.glyphs.first() {
-            Some(glyph) => marker
-                .font_family(theme::EMOJI_FONT_FAMILY)
-                .child(emoji_presentation(glyph)),
-            None => marker.child(muted_icon(IconName::Heart)),
-        },
+        Kind::Reaction => marker.child(muted_icon(IconName::Heart)),
         Kind::MissedCall => marker.child(icon(IconName::PhoneOff, 10., theme::red())),
         Kind::Reply => marker.child(muted_icon(IconName::Reply)),
         Kind::Call => marker.child(muted_icon(IconName::Phone)),
@@ -703,7 +782,15 @@ fn detail(entry: &Entry) -> String {
         Kind::Reaction if !entry.glyphs.is_empty() => tr_with(
             "activity.reaction_to",
             &[
-                ("glyphs", &entry.glyphs.join(" ")),
+                (
+                    "glyphs",
+                    &entry
+                        .glyphs
+                        .iter()
+                        .map(|glyph| reaction_text(glyph))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
                 ("preview", &entry.preview),
             ],
         ),
@@ -966,6 +1053,10 @@ impl Render for ActivityPanel {
                 .extend(resolve_names(state, &unresolved));
         }
         let mut rows: Vec<AnyElement> = Vec::new();
+        let mut images = ReactionImages {
+            directory: &state.directory,
+            missing: HashMap::new(),
+        };
         if visible.before > 0. {
             rows.push(div().h(px(visible.before)).flex_none().into_any_element());
         }
@@ -975,7 +1066,14 @@ impl Render for ActivityPanel {
                     .debug_selector(|| ACTIVITY_PROPOSALS_TAG.into())
                     .child(group_header(tr("activity.agent_proposals")))
                     .children(proposals.iter().map(|pending| {
-                        self.proposal_row(pending, &state.sidebar, today, offset, panel.clone())
+                        self.proposal_row(
+                            pending,
+                            &state.sidebar,
+                            &mut images,
+                            today,
+                            offset,
+                            panel.clone(),
+                        )
                     }))
                     .into_any_element(),
                 Slot::Header(label) => group_header(label).into_any_element(),
@@ -983,7 +1081,7 @@ impl Render for ActivityPanel {
                     entry,
                     text,
                     &state.sidebar,
-                    &state.directory,
+                    &mut images,
                     today,
                     offset,
                     panel.clone(),
@@ -999,6 +1097,11 @@ impl Render for ActivityPanel {
                     .child(self.filter.empty_label())
                     .into_any_element(),
             });
+        }
+        self.waiting_images = images.missing.keys().cloned().collect();
+        if !images.missing.is_empty() {
+            let requests = images.missing.into_values().collect();
+            cx.defer(move |cx| app.update(cx, |state, cx| state.request_images(requests, cx)));
         }
         if visible.after > 0. {
             rows.push(div().h(px(visible.after)).flex_none().into_any_element());
@@ -1033,7 +1136,7 @@ mod tests {
         visible_slots,
     };
     use crate::activity::{ActivityCenter, Actor, Entry, Filter, Kind};
-    use crate::app_state::{AppState, Mode};
+    use crate::app_state::{AppEvent, AppState, Mode};
 
     fn entry(kind: Kind, count: u32) -> Entry {
         Entry {
@@ -1094,6 +1197,14 @@ mod tests {
         assert_eq!(detail(&entry(Kind::Reaction, 1)), "A B to: hello");
         assert_eq!(detail(&entry(Kind::MissedCall, 3)), "3 missed calls");
         assert_eq!(detail(&entry(Kind::Reply, 2)), "hello");
+    }
+
+    #[test]
+    fn custom_reaction_fallback_keeps_the_name_and_message_without_the_object_id() {
+        let mut reaction = entry(Kind::Reaction, 2);
+        reaction.glyphs = vec!["party;0-demo-party".into(), "👍".into()];
+        reaction.preview = "Try :party:".into();
+        assert_eq!(detail(&reaction), ":party: 👍 to: Try :party:");
     }
 
     #[test]
@@ -1228,8 +1339,7 @@ mod tests {
         );
     }
 
-    #[gpui_kit::test]
-    fn row_sliding_under_a_resting_mouse_draws(cx: &mut TestAppContext) {
+    fn demo_app(cx: &mut TestAppContext) -> gpui_kit::Entity<AppState> {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
@@ -1239,13 +1349,80 @@ mod tests {
             demo_sync: None,
             ..Default::default()
         };
-        let app = cx.update(|cx| {
+        cx.update(|cx| {
             cx.new(|_| {
                 let mut state = AppState::new(store, mode);
                 crate::demo::seed_directory(&mut state);
                 state
             })
+        })
+    }
+
+    #[gpui_kit::test]
+    fn custom_reaction_appears_in_the_badge_and_preview_when_its_image_arrives(
+        cx: &mut TestAppContext,
+    ) {
+        let app = demo_app(cx);
+        let url = chatsvc::custom_emoji(crate::demo::CUSTOM_REACTIONS[1])
+            .unwrap()
+            .image_url();
+        let image = app.update(cx, |state, _| state.directory.images.remove(&url).unwrap());
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let mut panel = ActivityPanel::new(app.clone(), activity, cx);
+            panel.filter = Filter::Reactions;
+            panel
         });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("activity-row-demo-activity-2").is_some());
+        assert!(cx.debug_bounds("activity-reaction-preview").is_none());
+        assert!(cx.update(|_, cx| panel.read(cx).waiting_images.contains(&url)));
+        let notified = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&panel, move |_, _| notified.set(true))
+        });
+        cx.update(|_, cx| app.update(cx, |_, cx| cx.emit(AppEvent::Images(vec!["other".into()]))));
+        assert!(!notified.get());
+        cx.update(|_, cx| {
+            app.update(cx, |state, cx| {
+                state.directory.images.insert(url.clone(), image);
+                cx.emit(AppEvent::Images(vec![url]));
+            })
+        });
+        assert!(notified.get());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("activity-reaction-badge").is_some());
+        assert!(cx.debug_bounds("activity-reaction-preview").is_some());
+        assert!(cx.update(|_, cx| panel.read(cx).waiting_images.is_empty()));
+    }
+
+    #[gpui_kit::test]
+    fn unreadable_cached_reaction_shows_its_name(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        let url = chatsvc::custom_emoji(crate::demo::CUSTOM_REACTIONS[1])
+            .unwrap()
+            .image_url();
+        let broken = tempfile::NamedTempFile::new().unwrap();
+        app.update(cx, |state, _| {
+            state.directory.set_image(&url, broken.path())
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let mut panel = ActivityPanel::new(app, activity, cx);
+            panel.filter = Filter::Reactions;
+            panel
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let name = cx.debug_bounds("activity-reaction-name").unwrap();
+        assert!(name.size.width > gpui_kit::px(14.));
+    }
+
+    #[gpui_kit::test]
+    fn row_sliding_under_a_resting_mouse_draws(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
         let (panel, cx) = cx.add_window_view(|window, cx| {
             let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
             let mut panel = ActivityPanel::new(app.clone(), activity, cx);

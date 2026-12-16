@@ -51,10 +51,35 @@ class SectionTests(unittest.TestCase):
     def test_test_plan_counts_as_tests(self):
         self.assertEqual(check(make(body=GOOD_BODY.replace("## Tests", "## Test plan"))), [])
 
-    def test_issue_reference_only_with_closing_keyword(self):
-        self.assertEqual(linked_issue_numbers("Closes #12, fixes #3, see #99"), [3, 12])
+    def test_collapsed_sections_count(self):
+        body = (
+            "### Summary\n\nA sent image no longer blinks.\n\n---\n\n"
+            "<details><summary><h3>Review</h3></summary>\n\n- first review\n- second review\n\n</details>\n\n"
+            "<details><summary>AI model</summary>\n\nNone\n\n</details>\n"
+        )
+        sections = parse_sections(body)
+        self.assertEqual(sections["summary"], "A sent image no longer blinks.")
+        self.assertEqual(sections["review"], "- first review\n- second review")
+        self.assertEqual(sections["ai model"], "None")
+
+    def test_nested_details_and_subheadings_stay_in_their_section(self):
+        body = (
+            "<details><summary><h3>Tests</h3></summary>\n\n### Linux\n- [ ] Windows not run\n"
+            "<details><summary>Output</summary>\n\nok\n\n</details>\n\n</details>\n"
+        )
+        self.assertEqual(parse_sections(body)["tests"], "### Linux\n- [ ] Windows not run\n<details><summary>Output</summary>\n\nok")
+
+    def test_untouched_template_is_empty(self):
+        template = (Path(__file__).resolve().parents[1] / "pull_request_template.md").read_text()
+        sections = parse_sections(template)
+        for name in ("summary", "review", "tests", "problem", "ai model"):
+            self.assertEqual(sections[name], "", name)
+
+    def test_any_issue_reference_counts(self):
+        self.assertEqual(linked_issue_numbers("Closes #12, part of #3, see #99"), [3, 12, 99])
         self.assertEqual(linked_issue_numbers("<!-- Closes #123 -->"), [])
-        self.assertEqual(linked_issue_numbers("Fixes: https://github.com/danieldaeschle/rusty-teams/issues/42"), [42])
+        self.assertEqual(linked_issue_numbers("Refs https://github.com/danieldaeschle/rusty-teams/issues/42"), [42])
+        self.assertEqual(linked_issue_numbers("it&#39;s https://example.com/page#5 a/#6"), [])
 
 
 class GateTests(unittest.TestCase):
@@ -71,13 +96,17 @@ class GateTests(unittest.TestCase):
             self.assertIn(name, keys)
 
     def test_issue_link_replaces_problem(self):
-        body = GOOD_BODY.replace("## Problem", "Closes #5\n\n## Notes")
-        self.assertEqual(check(make(body=body)), [])
+        body = GOOD_BODY.replace("## Problem", "Part of #5\n\n## Notes")
+        self.assertEqual(check(make(body=body, issue_labels={5: []})), [])
+
+    def test_pull_request_reference_does_not_replace_problem(self):
+        body = GOOD_BODY.replace("## Problem", "Builds on #5\n\n## Notes")
+        self.assertIn("Problem", missing_keys(make(body=body)))
 
     def test_feature_needs_accepted_issue(self):
         title = "feat(chat): pin a message"
         self.assertIn("Issue first", missing_keys(make(title=title)))
-        body = GOOD_BODY + "\nCloses #7\n"
+        body = GOOD_BODY + "\nPart of #7\n"
         self.assertIn("Issue first", missing_keys(make(title=title, body=body, issue_labels={7: ["enhancement"]})))
         self.assertEqual(check(make(title=title, body=body, issue_labels={7: [LABEL_ACCEPTED]})), [])
 

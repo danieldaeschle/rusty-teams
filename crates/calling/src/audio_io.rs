@@ -49,6 +49,8 @@ pub struct AudioSetup {
     /// them when the mic switches change.
     device_tracks: Vec<(DeviceTrackOptions, RtcAudioTrack)>,
     pub listen_only: bool,
+    /// The call still has to switch the microphone on (`call::mic_start`).
+    pub microphone_pending: bool,
     platform_acquired: bool,
     pub adm_state: String,
     feeder: Option<(JoinHandle<()>, Arc<AtomicBool>)>,
@@ -77,6 +79,15 @@ impl AudioSetup {
         };
         let has_input = recording_devices.is_some_and(|count| count > 0);
         let has_output = playout_devices.is_some_and(|count| count > 0);
+        // Another call (a held one next to a consult call) already records.
+        let mut microphone_in_use = has_input
+            && factory.platform_adm_ref_count() > 1
+            && factory.adm_recording_enabled()
+            && factory.recording_is_initialized();
+        if platform_acquired && !microphone_in_use {
+            // A held call finds it switched off when it resumes, and opens its microphone again.
+            factory.set_adm_recording_enabled(false);
+        }
         let adm_state = format!(
             "acquired {platform_acquired}, recording devices {}, playout devices {}, adm refs {}",
             device_count_text(recording_devices),
@@ -84,12 +95,16 @@ impl AudioSetup {
             factory.platform_adm_ref_count()
         );
         if platform_acquired {
-            factory.set_adm_recording_enabled(has_input);
             factory.set_adm_playout_enabled(has_output);
-            // The ADM keeps the index picked in an earlier call and indexes shift when devices
-            // come and go, so the input is selected every time, the system default included.
-            if has_input {
-                devices::select_input(factory, input);
+            // Opening the microphone here would block WebRTC's worker thread, and with it the
+            // offer or answer. Only a call that already records (a consult call runs next to it)
+            // has the device open, so there it is selected at once.
+            if microphone_in_use {
+                microphone_in_use = devices::select_input(factory, input);
+                if !microphone_in_use {
+                    factory.stop_recording();
+                    factory.set_adm_recording_enabled(false);
+                }
             }
             if has_output && *output != DeviceChoice::SystemDefault {
                 devices::select_output(factory, output);
@@ -129,6 +144,7 @@ impl AudioSetup {
                 track,
                 device_tracks,
                 listen_only: false,
+                microphone_pending: !microphone_in_use,
                 platform_acquired,
                 adm_state,
                 feeder: None,
@@ -161,6 +177,7 @@ impl AudioSetup {
             track,
             device_tracks: Vec::new(),
             listen_only: mode == AudioMode::Platform,
+            microphone_pending: false,
             platform_acquired,
             adm_state,
             feeder: Some((task, running)),
@@ -182,18 +199,34 @@ impl AudioSetup {
         }
     }
 
+    /// Opens the speaker before the answer arrives, so applying the answer does not wait for it.
+    pub fn open_playout(&self) {
+        if self.platform_acquired
+            && self.factory.adm_playout_enabled()
+            && !self.factory.playout_is_initialized()
+        {
+            let _ = self.factory.init_playout() && self.factory.start_playout();
+        }
+    }
+
     pub fn uses_devices(&self) -> bool {
         self.platform_acquired && self.feeder.is_none()
     }
 
     pub async fn stop(self) {
+        // Another call may keep the shared device recording, and this call's connection stays open
+        // until the leave is through. Nothing more may go out on it.
+        self.set_device_tracks_enabled(false);
         if let Some((task, running)) = self.feeder {
             running.store(false, Ordering::SeqCst);
             let _ = task.await;
         }
         if self.platform_acquired {
-            self.factory.set_adm_recording_enabled(false);
-            self.factory.set_adm_playout_enabled(false);
+            // A held call next to a consult call goes on with the same devices.
+            if self.factory.platform_adm_ref_count() <= 1 {
+                self.factory.set_adm_recording_enabled(false);
+                self.factory.set_adm_playout_enabled(false);
+            }
             self.factory.release_platform_adm();
         }
     }

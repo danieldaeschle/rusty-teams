@@ -31,6 +31,8 @@ uuid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# Ubuntu ships ONNX Runtime 1.23. Newer libraries also support this API.
+ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-23"] }
 # GPU compositing of camera backgrounds (gpu_effects); the same wgpu the UI renders with.
 pollster = "0.2"
 wgpu = "29.0.4"
@@ -41,7 +43,7 @@ libc = "0.2"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSProcessInfo"] }
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(not(any(windows, target_os = "linux")))'.dependencies]
 ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
 
 [target.'cfg(windows)'.dependencies]

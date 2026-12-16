@@ -34,6 +34,56 @@ pub struct Match {
     pub recent: bool,
 }
 
+pub enum Suggestion {
+    BuiltIn(Match),
+    Custom {
+        key: String,
+        highlight: Range<usize>,
+        recent: bool,
+    },
+}
+
+/// Match the visible name, retaining the full Teams key for insertion. Keep
+/// partial custom matches within reach even on a full page of built-ins.
+pub fn suggestions(
+    query: &str,
+    recent: &[String],
+    custom: &[String],
+    limit: usize,
+    first_row: usize,
+) -> Vec<Suggestion> {
+    let query = query.to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut matches = custom
+        .iter()
+        .filter_map(|key| {
+            let name = chatsvc::custom_emoji(key)?.name.to_lowercase();
+            let start = name.find(&query)?;
+            let rank = recent.iter().position(|item| item == key);
+            Some((
+                (name != query, start != 0, rank.unwrap_or(usize::MAX)),
+                Suggestion::Custom {
+                    key: key.clone(),
+                    highlight: start..start + query.len(),
+                    recent: rank.is_some(),
+                },
+            ))
+        })
+        .collect::<Vec<_>>();
+    matches.sort_by_key(|(rank, _)| *rank);
+    let split = matches.partition_point(|((partial, ..), _)| !partial);
+    let mut results: Vec<_> = search(&query, recent, limit)
+        .into_iter()
+        .map(Suggestion::BuiltIn)
+        .collect();
+    let at = results.len().min(first_row);
+    results.splice(at..at, matches.drain(split..).map(|(_, found)| found));
+    results.splice(0..0, matches.into_iter().map(|(_, found)| found));
+    results
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tier {
     Exact,

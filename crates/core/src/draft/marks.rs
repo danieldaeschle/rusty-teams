@@ -6,6 +6,21 @@ use super::shortcuts::autolink_prefix;
 use std::ops::Range;
 
 impl Draft {
+    pub fn replace_with_custom_emoji(&mut self, range: Range<usize>, key: &str) -> usize {
+        let start = range.start;
+        let end = start + CUSTOM_EMOJI_MARK.len_utf8();
+        self.replace(range, &CUSTOM_EMOJI_MARK.to_string());
+        self.add_mark(start..end, MarkKind::CustomEmoji(key.to_owned()));
+        end
+    }
+
+    pub fn custom_emojis(&self) -> impl Iterator<Item = (Range<usize>, &str)> {
+        self.marks.iter().filter_map(|mark| match &mark.kind {
+            MarkKind::CustomEmoji(key) => Some((mark.range.clone(), key.as_str())),
+            _ => None,
+        })
+    }
+
     /// Formats that text typed at `offset` takes on.
     pub fn style_at(&self, offset: usize) -> Vec<MarkKind> {
         self.style_for_insertion(offset, offset)
@@ -107,7 +122,10 @@ impl Draft {
         let kinds: Vec<MarkKind> = self
             .marks
             .iter()
-            .filter(|mark| !matches!(mark.kind, MarkKind::Link(_)) && overlaps(&mark.range, &range))
+            .filter(|mark| {
+                !matches!(mark.kind, MarkKind::Link(_) | MarkKind::CustomEmoji(_))
+                    && overlaps(&mark.range, &range)
+            })
             .map(|mark| mark.kind.clone())
             .collect();
         for kind in kinds {
@@ -165,6 +183,9 @@ impl Draft {
             .marks
             .iter()
             .filter(|mark| {
+                if matches!(mark.kind, MarkKind::CustomEmoji(_)) {
+                    return false;
+                }
                 let range = &mark.range;
                 if old_end > start {
                     range.start <= start && start < range.end
@@ -283,7 +304,11 @@ impl Draft {
         let mut merged: Vec<Mark> = Vec::with_capacity(marks.len());
         for mark in marks {
             match merged.last_mut() {
-                Some(last) if last.kind == mark.kind && mark.range.start <= last.range.end => {
+                Some(last)
+                    if last.kind == mark.kind
+                        && mark.range.start <= last.range.end
+                        && !matches!(mark.kind, MarkKind::CustomEmoji(_)) =>
+                {
                     last.range.end = last.range.end.max(mark.range.end);
                 }
                 _ => merged.push(mark),

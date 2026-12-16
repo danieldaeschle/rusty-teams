@@ -23,6 +23,86 @@ fn object_marks_stay_in_the_html_and_leave_the_plain_text() {
 }
 
 #[test]
+fn custom_emoji_survive_edits_and_round_trip_as_inline_objects() {
+    let mut draft = Draft::plain("Hi ");
+    let key = "team-party;demo-party";
+    let end = draft.replace_with_custom_emoji(3..3, key);
+    draft.replace_with_custom_emoji(end..end, key);
+    draft.clear_formatting(0..draft.text().len());
+    assert_eq!(draft.plain_text(), "Hi :team-party::team-party:");
+    let html = draft.to_html();
+    assert_eq!(html.matches("itemid=\"team-party;demo-party\"").count(), 2);
+    assert_eq!(Draft::from_spans(&html_to_spans(&html)).to_html(), html);
+    draft.replace(3..end, "there");
+    assert_eq!(draft.plain_text(), "Hi there:team-party:");
+    assert_eq!(draft.to_html().matches("<img ").count(), 1);
+}
+
+#[test]
+fn custom_emoji_edits_recover_the_hosted_ams_object_but_never_guess_an_id() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
+    let ams = "https://eu-api.asm.skype.com/v1/objects/0-demo-cat/views/imgt2_anim";
+    let encoded = STANDARD.encode(format!("id=x_0-demo-cat,type=1,url={ams}"));
+    let graph = "https://graph.microsoft.com/v1.0/chats/c/messages/m/hostedContents";
+    let edit = |source: &str| {
+        Draft::from_spans(&html_to_spans(&format!(
+            r#"hi <customemoji id="MC13" alt="crying_cat" source="{source}"></customemoji>"#
+        )))
+    };
+    let mut draft = edit(&format!("{graph}/{encoded}/$value"));
+    draft.replace(0..2, "hello");
+    assert_eq!(draft.plain_text(), "hello :crying_cat:");
+    assert!(
+        draft
+            .to_html()
+            .contains(r#"itemid="crying_cat;0-demo-cat""#)
+    );
+    assert_eq!(
+        edit(&format!("{graph}/aWQ9/$value")).to_html(),
+        "hi :crying_cat:"
+    );
+    let id = STANDARD.encode("0-weu-d3-demo");
+    let by_id = Draft::from_spans(&html_to_spans(&format!(
+        r#"<customemoji id="{id}" alt="cat" source="{graph}/aWQ9/$value"></customemoji>"#
+    )));
+    assert!(by_id.to_html().contains(r#"itemid="cat;0-weu-d3-demo""#));
+    assert_eq!(
+        edit("https://example.com/v1/objects/unrelated/views/imgo").to_html(),
+        "hi :crying_cat:"
+    );
+    let explicit = Draft::from_spans(&html_to_spans(
+        r#"<img itemtype="http://schema.skype.com/CustomEmoji" itemid="cat;demo-cat" alt="different" src="https://example.com/image">"#,
+    ));
+    assert!(explicit.to_html().contains(r#"itemid="cat;demo-cat""#));
+}
+
+#[test]
+fn custom_emoji_in_inline_code_are_escaped_shortcodes() {
+    let mut draft = Draft::plain("type ");
+    let end = draft.replace_with_custom_emoji(5..5, "a&b;demo-code");
+    draft.toggle(0..end, MarkKind::Code);
+    assert_eq!(draft.to_html(), "<code>type :a&amp;b:</code>");
+    assert_eq!(draft.plain_text(), "type :a&b:");
+}
+
+#[test]
+fn markdown_custom_emoji_keep_reading_order_across_blocks_and_table_cells() {
+    let mut draft = Draft::plain("**hi X**\n| icon |\n| --- |\n| X |\n`X`");
+    for key in ["wave;demo-wave", "cat;demo-cat", "bird;demo-bird"] {
+        let start = draft.text().find('X').unwrap();
+        draft.replace_with_custom_emoji(start..start + 1, key);
+    }
+    let draft = draft.into_markdown();
+    let html = draft.to_html();
+    assert!(html.starts_with("<b>hi <span"));
+    assert!(html.find("wave;demo-wave").unwrap() < html.find("cat;demo-cat").unwrap());
+    assert!(html.contains("<code>:bird:</code>"));
+    assert_eq!(draft.plain_text(), "hi :wave:\nicon\n:cat:\n:bird:");
+}
+
+#[test]
 fn slices_without_objects_keep_the_formatting_of_the_rest() {
     let mut draft = Draft::plain("ab\u{FFFC}cd");
     draft.toggle(0..draft.text().len(), MarkKind::Bold);

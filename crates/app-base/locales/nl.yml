@@ -429,8 +429,10 @@ calls:
     hold_change_failed: De wachtstand is niet doorgekomen
     recording_stop_failed: De opname kon niet worden gestopt
     background_image_failed: Die achtergrondafbeelding kon niet worden gebruikt
+    camera_effects_failed: De camera-effecten konden niet worden gestart. Je video blijft verborgen zolang er een achtergrond is geselecteerd.
     camera_stopped: "Camera gestopt: %{detail}"
     screen_share_stopped: "Scherm delen gestopt: %{detail}"
+    share_stopped_group_call: "Scherm delen is gestopt toen het gesprek een groepsgesprek werd"
     admit_failed: Die persoon kon niet worden toegelaten
     admit_all_failed: Niet iedereen kon worden toegelaten
     deny_failed: Die persoon kon niet worden geweigerd
@@ -778,6 +780,8 @@ sidebar:
     drafts_empty: Geen concepten. Berichten die je begint en niet verzendt, verschijnen hier.
     saved_empty: Geen opgeslagen berichten. Gebruik Bericht opslaan in het menu ... van een bericht.
 shortcuts:
+  search: "Zoeken op actie of toetsen"
+  empty: "Geen overeenkomende sneltoetsen"
   title: Sneltoetsen
   group:
     general: Algemeen

@@ -60,7 +60,10 @@ impl ConversationView {
         let title = selection_title(&self.app.read(cx).sidebar, &selection);
         let mode = match selection {
             Selection::Chat(_) => ViewMode::Flat,
-            Selection::Channel(_) => ViewMode::ThreadList,
+            Selection::Channel(_) => self
+                .pinned_thread
+                .clone()
+                .map_or(ViewMode::ThreadList, ViewMode::Thread),
         };
         let first_unread = self.first_unread_id(&selection, cx);
         let posts_new_after = self.channel_read_until(&selection, cx);
@@ -124,7 +127,10 @@ impl ConversationView {
         }
         self.hovered_message = None;
         self.pointer_on = PointerOn::default();
-        self.apply_pending_jump(cx);
+        // A meeting panel must not consume navigation meant for the main window.
+        if self.pinned_thread.is_none() {
+            self.apply_pending_jump(cx);
+        }
     }
     pub(super) fn enter_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.draft_active {
@@ -335,6 +341,10 @@ impl ConversationView {
         refresh_replies: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.pinned_thread.is_some() {
+            self.reveal_row(message_id.to_owned(), message_id.to_owned(), cx);
+            return;
+        }
         let store = self.app.read(cx).store.clone();
         let mut ids = vec![message_id.to_owned()];
         ids.extend(reply_id.iter().cloned());
@@ -775,7 +785,8 @@ impl ConversationView {
             is_chat: matches!(current.selection, Selection::Chat(_)),
             mode: current.mode.clone(),
             limit,
-            loading_post: thread_root.is_some() && thread_root == self.loading_post,
+            loading_post: thread_root.is_some() && thread_root == self.loading_post
+                || self.pinned_thread.is_some() && current.sync.messages,
             thread_root,
             window: current.detached.as_ref().map(|detached| {
                 (
@@ -1017,8 +1028,14 @@ impl ConversationView {
         let conversation_id = current.selection.conversation_id().to_owned();
         match (engine, demo_sync) {
             (Some(engine), _) => {
-                let receiver =
-                    runtime::spawn(async move { engine.fetch_newer(&conversation_id).await });
+                let pinned_thread = self.pinned_thread.clone();
+                let receiver = runtime::spawn(async move {
+                    if let Some(root) = pinned_thread {
+                        engine.open_channel_thread(&conversation_id, &root).await
+                    } else {
+                        engine.fetch_newer(&conversation_id).await.map(|_| ())
+                    }
+                });
                 cx.spawn(async move |this, cx| {
                     let result = receiver.await;
                     this.update(cx, |this, cx| this.finish_fetch(generation, result, cx))
@@ -1046,7 +1063,7 @@ impl ConversationView {
                 if let Some(sync) = this.sync_of(generation) {
                     sync.receipts = false;
                 }
-                this.finish_fetch(generation, Ok(Ok(teams_core::Delta::default())), cx)
+                this.finish_fetch(generation, Ok(Ok(())), cx)
             })
             .ok();
         })
@@ -1098,10 +1115,7 @@ impl ConversationView {
     pub(super) fn finish_fetch(
         &mut self,
         generation: u64,
-        result: Result<
-            teams_core::Result<teams_core::Delta>,
-            tokio::sync::oneshot::error::RecvError,
-        >,
+        result: Result<teams_core::Result<()>, tokio::sync::oneshot::error::RecvError>,
         cx: &mut Context<Self>,
     ) {
         let Some(sync) = self.sync_of(generation) else {
@@ -1371,7 +1385,8 @@ impl ConversationView {
         .detach();
     }
     pub(super) fn mark_read(&mut self, trigger: ReadTrigger, cx: &mut Context<Self>) {
-        if self.draft_active {
+        // Viewing one meeting must not mark the whole channel read.
+        if self.draft_active || self.pinned_thread.is_some() {
             return;
         }
         let state = self.app.read(cx);

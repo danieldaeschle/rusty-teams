@@ -44,6 +44,9 @@ bool ContainsIdrNal(const uint8_t* data, size_t size) {
 // 16-column blocks and read past a buffer sized to the exact frame.
 constexpr uint32_t kEncoderBlock = 16;
 
+// Inputs after which the output timing of an async MFT is logged.
+constexpr uint32_t kOutputTimingInputs = 60;
+
 uint32_t EvenSize(int size) {
   return size > 0 ? static_cast<uint32_t>(size) & ~1u : 0;
 }
@@ -93,6 +96,10 @@ bool MFH264EncoderImpl::ConfigureMft(uint32_t width,
                                      uint32_t height,
                                      uint32_t fps,
                                      uint32_t bitrate_bps) {
+  async_inputs_ = 0;
+  outputs_ = 0;
+  outputs_ready_before_input_ = 0;
+
   MFT_REGISTER_TYPE_INFO output_filter = {MFMediaType_Video,
                                           MFVideoFormat_H264};
   IMFActivate** activates = nullptr;
@@ -338,6 +345,7 @@ void MFH264EncoderImpl::EmitEncodedBuffer(const uint8_t* data,
     pending_meta_.erase(pending_meta_.begin(), end);
   }
 
+  ++outputs_;
   const bool is_key = clean_point || ContainsIdrNal(data, size);
 
   encoded_image_.SetEncodedData(EncodedImageBuffer::Create(data, size));
@@ -548,6 +556,21 @@ bool MFH264EncoderImpl::DrainAsyncReadyOutputs() {
   return true;
 }
 
+// The reported encode time of an async MFT runs until its output is fetched,
+// and outputs are fetched only during Encode. An output that is ready before
+// the next input waited for that fetch for part of its time. This runs right
+// after an input, so one output less than inputs means the encoder kept no
+// frame. Two or more less means it held, delayed or dropped frames.
+void MFH264EncoderImpl::NoteAsyncInput(uint32_t outputs_ready) {
+  outputs_ready_before_input_ += outputs_ready;
+  if (++async_inputs_ == kOutputTimingInputs) {
+    RTC_LOG(LS_INFO) << "MFH264: " << width_ << "x" << height_ << " after "
+                     << async_inputs_ << " inputs: " << outputs_
+                     << " outputs, " << outputs_ready_before_input_
+                     << " of them already waiting at the next Encode";
+  }
+}
+
 int32_t MFH264EncoderImpl::Encode(
     const VideoFrame& input_frame,
     const std::vector<VideoFrameType>* frame_types) {
@@ -632,6 +655,20 @@ int32_t MFH264EncoderImpl::Encode(
   in_sample->SetSampleDuration(duration_100ns);
   ++frame_index_;
 
+  uint32_t outputs_ready = 0;
+  if (is_async_) {
+    const uint32_t outputs_before = outputs_;
+    if (!DrainAsyncReadyOutputs()) {
+      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+    }
+    outputs_ready = outputs_ - outputs_before;
+    if (!PumpAsyncUntilInputNeeded()) {
+      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
+    }
+  }
+
+  // Only now: an output fetched above erases every timing up to its own time,
+  // which can include this frame's after a frame rate change.
   pending_meta_[sample_time] = PendingFrameMeta{
       input_frame.rtp_timestamp(),
       input_frame.render_time_ms(),
@@ -639,10 +676,6 @@ int32_t MFH264EncoderImpl::Encode(
   };
 
   if (is_async_) {
-    if (!PumpAsyncUntilInputNeeded()) {
-      pending_meta_.erase(sample_time);
-      return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
-    }
     --async_need_input_;
     HRESULT hr = mft_->ProcessInput(in_stream_id_, in_sample.Get(), 0);
     if (FAILED(hr)) {
@@ -651,6 +684,7 @@ int32_t MFH264EncoderImpl::Encode(
                           << hr;
       return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
     }
+    NoteAsyncInput(outputs_ready);
     if (!DrainAsyncReadyOutputs()) {
       return WEBRTC_VIDEO_CODEC_FALLBACK_SOFTWARE;
     }

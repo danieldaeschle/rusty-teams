@@ -213,11 +213,11 @@ fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
     let spawned = agents::open_session_invocation(profile, &action, &run.session_id)
         .map_err(|error| crate::notice::errors::describe_invocation(&error))
         .and_then(|invocation| {
-            std::process::Command::new(&invocation.program)
-                .args(&invocation.args)
-                .spawn()
-                .map(drop)
-                .map_err(|error| error.to_string())
+            let mut command = std::process::Command::new(&invocation.program);
+            command.args(&invocation.args);
+            #[cfg(target_os = "linux")]
+            app_base::linux_gpu::keep_from(&mut command);
+            command.spawn().map(drop).map_err(|error| error.to_string())
         });
     if let Err(error) = spawned {
         raise_notice(
