@@ -1104,6 +1104,7 @@ calendar:
     to: To
     note_placeholder: Add a note (optional)
     err_no_people: Add at least one person.
+    err_read_only: "Read-only mode: meeting not forwarded"
 agents:
   start:
     new_session: New session
