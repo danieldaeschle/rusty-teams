@@ -177,6 +177,7 @@ impl AccountSession {
         user_input: &Arc<user_activity::UserInput>,
         #[cfg(windows)] sign_in_title: String,
     ) {
+        user_input.set_away_after(user_activity::load_away_after(&self.store));
         if self.mode.demo || self.mode.needs_email_prompt {
             return;
         }

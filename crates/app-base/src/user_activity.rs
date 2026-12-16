@@ -10,20 +10,40 @@ use tokio::sync::watch;
 
 pub const IDLE_AFTER: Duration = Duration::from_secs(5 * 60);
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(15);
+/// The choices for "Show me as Away after", in minutes (#774). Five is Teams' fixed time.
+pub const AWAY_AFTER_MINUTES: [u64; 5] = [5, 15, 30, 60, 120];
+const AWAY_AFTER_KEY: &str = "away_after_minutes";
+const NEVER: &str = "never";
 
 pub struct UserInput {
     origin: Instant,
     last_input_millis: AtomicU64,
+    away_after_secs: AtomicU64,
 }
 
 const NO_INPUT: u64 = u64::MAX;
+const NEVER_AWAY: u64 = 0;
 
 impl UserInput {
     pub fn new() -> Arc<Self> {
         Arc::new(UserInput {
             origin: Instant::now(),
             last_input_millis: AtomicU64::new(NO_INPUT),
+            away_after_secs: AtomicU64::new(IDLE_AFTER.as_secs()),
         })
+    }
+
+    /// `None` never shows the user as Away for lack of input. Takes effect at the next sample.
+    pub fn set_away_after(&self, away_after: Option<Duration>) {
+        let secs = away_after.map_or(NEVER_AWAY, |after| after.as_secs().max(1));
+        self.away_after_secs.store(secs, Ordering::Relaxed);
+    }
+
+    pub fn away_after(&self) -> Option<Duration> {
+        match self.away_after_secs.load(Ordering::Relaxed) {
+            NEVER_AWAY => None,
+            secs => Some(Duration::from_secs(secs)),
+        }
     }
 
     pub fn touch(&self) {
@@ -104,12 +124,43 @@ pub fn track(input: Arc<UserInput>) -> watch::Receiver<bool> {
             let now = Instant::now();
             let last_input = latest_input(input.last_input(), system_idle(), now);
             let previous = *sender.borrow();
-            if let Some(current) = activity_change(previous, last_input, now, IDLE_AFTER) {
+            let idle_after = input.away_after().unwrap_or(Duration::MAX);
+            if let Some(current) = activity_change(previous, last_input, now, idle_after) {
                 sender.send_replace(current);
             }
         }
     });
     receiver
+}
+
+/// Local database, one value per account for every org: there is one input tracker per app.
+/// Teams has no such setting; its time is the default (ADR 0043).
+pub fn load_away_after(store: &store::Store) -> Option<Duration> {
+    let value = store.meta(AWAY_AFTER_KEY).ok().flatten();
+    parse_away_after(value.as_deref())
+}
+
+pub fn save_away_after(store: &store::Store, away_after: Option<Duration>) {
+    let value = away_after.map_or_else(
+        || NEVER.to_owned(),
+        |after| (after.as_secs() / 60).to_string(),
+    );
+    if let Err(error) = store.set_meta(AWAY_AFTER_KEY, &value) {
+        log::warn!("saving {AWAY_AFTER_KEY} failed: {error}");
+    }
+}
+
+fn parse_away_after(value: Option<&str>) -> Option<Duration> {
+    match value {
+        Some(NEVER) => None,
+        Some(minutes) => match minutes.parse::<u64>() {
+            Ok(minutes) if AWAY_AFTER_MINUTES.contains(&minutes) => {
+                Some(Duration::from_secs(minutes * 60))
+            }
+            _ => Some(IDLE_AFTER),
+        },
+        None => Some(IDLE_AFTER),
+    }
 }
 
 #[cfg(windows)]
@@ -223,6 +274,39 @@ mod tests {
             activity_change(false, last_input, at(10), IDLE_AFTER),
             Some(true)
         );
+    }
+
+    #[test]
+    fn never_away_keeps_a_user_with_input_active() {
+        let last_input = Instant::now();
+        let later = last_input + seconds(24 * 60 * 60);
+        assert!(is_active(Some(last_input), later, Duration::MAX));
+        assert!(!is_active(None, later, Duration::MAX));
+    }
+
+    #[test]
+    fn the_away_time_is_shared_and_never_is_kept_apart() {
+        let input = UserInput::new();
+        assert_eq!(input.away_after(), Some(IDLE_AFTER));
+        input.set_away_after(Some(seconds(30 * 60)));
+        assert_eq!(input.away_after(), Some(seconds(30 * 60)));
+        input.set_away_after(None);
+        assert_eq!(input.away_after(), None);
+    }
+
+    #[test]
+    fn a_saved_away_time_reads_back_and_odd_values_fall_back() {
+        assert_eq!(parse_away_after(None), Some(IDLE_AFTER));
+        assert_eq!(parse_away_after(Some("never")), None);
+        assert_eq!(parse_away_after(Some("60")), Some(seconds(60 * 60)));
+        assert_eq!(parse_away_after(Some("7")), Some(IDLE_AFTER));
+        assert_eq!(parse_away_after(Some("soon")), Some(IDLE_AFTER));
+        let store = store::Store::open_in_memory().unwrap();
+        assert_eq!(load_away_after(&store), Some(IDLE_AFTER));
+        save_away_after(&store, Some(seconds(120 * 60)));
+        assert_eq!(load_away_after(&store), Some(seconds(120 * 60)));
+        save_away_after(&store, None);
+        assert_eq!(load_away_after(&store), None);
     }
 
     #[test]
