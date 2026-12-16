@@ -112,11 +112,7 @@ static ANCHOR_SELECTOR: LazyLock<Selector> =
     LazyLock::new(|| Selector::parse("a[href]").expect("anchor selector"));
 
 pub fn link_preview(record: &MessageRecord) -> Option<LinkPreview> {
-    if record.deleted || !has_stored_links(&record.links_json) || has_link_unfurl_card(record) {
-        return None;
-    }
-    let first_link = first_link(&record.body_html)?;
-    select_preview(&record.links_json).filter(|preview| same_link(&preview.url, &first_link))
+    link_preview_with_attachments(record, &attachments(record))
 }
 
 pub fn link_preview_with_attachments(
@@ -138,12 +134,6 @@ pub fn link_preview_with_attachments(
 pub fn select_preview(links_json: &str) -> Option<LinkPreview> {
     let entries: Vec<Value> = serde_json::from_str(links_json).ok()?;
     entries.iter().find_map(entry_preview)
-}
-
-fn has_link_unfurl_card(record: &MessageRecord) -> bool {
-    attachments(record)
-        .iter()
-        .any(AttachmentInfo::is_link_unfurl_card)
 }
 
 fn first_link(html: &str) -> Option<String> {

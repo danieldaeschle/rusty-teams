@@ -658,24 +658,23 @@ impl AppState {
     }
 
     pub fn mark_all_chats_read(&mut self, cx: &mut Context<Self>) {
-        if self.mode.read_only {
-            return;
-        }
-        let unread: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = self
+        let ids: Vec<String> = self
             .sidebar
             .chats
             .iter()
             .filter(|chat| chat.unread)
-            .map(|chat| (chat.id.clone(), chat.last_message_at))
+            .map(|chat| chat.id.clone())
             .collect();
-        if unread.is_empty() {
+        if ids.is_empty() {
             return;
         }
         if let Some(keep) = self.keep_unread.as_deref()
-            && unread.iter().any(|(id, _)| id == keep)
+            && ids.iter().any(|id| id == keep)
         {
             self.keep_unread = None;
         }
+        // Demo clears badges locally, including `--demo --read-only`. A read-only
+        // signed-in session still sends nothing.
         if self.mode.demo {
             let mut updated: Vec<store::ChatRecord> = self
                 .sidebar
@@ -691,14 +690,32 @@ impl AppState {
             self.reload_sidebar(cx);
             return;
         }
+        if self.mode.read_only {
+            return;
+        }
         let now = chrono::Utc::now();
-        let ids: Vec<String> = unread.iter().map(|(id, _)| id.clone()).collect();
+        let sidebar_times: HashMap<String, Option<chrono::DateTime<chrono::Utc>>> = self
+            .sidebar
+            .chats
+            .iter()
+            .filter(|chat| chat.unread)
+            .map(|chat| (chat.id.clone(), chat.last_message_at))
+            .collect();
+        let stored_times = self.store.chat_last_message_times(&ids).ok();
+        let last_message_at = |id: &str| {
+            stored_times
+                .as_ref()
+                .and_then(|times| times.get(id).copied().flatten())
+                .or_else(|| sidebar_times.get(id).copied().flatten())
+        };
         let _ = self.store.mark_chats_read(&ids, now);
         self.reload_sidebar(cx);
         if let Some(session) = self.personal_session.clone() {
-            for (conversation_id, last_message_at) in unread {
-                let horizon =
-                    chatsvc::read_horizon::read_up_to(last_message_at.unwrap_or(now), now);
+            for conversation_id in ids {
+                let horizon = chatsvc::read_horizon::read_up_to(
+                    last_message_at(&conversation_id).unwrap_or(now),
+                    now,
+                );
                 let session = session.clone();
                 let pending = self.pending_receipts.clone();
                 pending
@@ -732,11 +749,12 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             return;
         };
-        drop(crate::runtime::spawn(async move {
-            for conversation_id in ids {
+        for conversation_id in ids {
+            let engine = engine.clone();
+            drop(crate::runtime::spawn(async move {
                 let _ = engine.mark_read(&conversation_id).await;
-            }
-        }));
+            }));
+        }
     }
 
     pub fn older_chats(&self) -> (bool, bool) {

@@ -366,11 +366,14 @@ fn load_members(connection: &rusqlite::Connection, chats: &mut [ChatRecord]) -> 
         return Ok(());
     }
     let chat_ids: Vec<String> = chats.iter().map(|chat| chat.id.clone()).collect();
+    // A repeated id keeps the last slot. Sidebar ids are unique, and `members` starts empty,
+    // so `push` fills that one slot.
     let index: HashMap<&str, usize> = chat_ids
         .iter()
         .enumerate()
         .map(|(position, id)| (id.as_str(), position))
         .collect();
+    debug_assert_eq!(index.len(), chat_ids.len());
     let mut statement = connection.prepare_cached(
         "SELECT chat_id, user_id, display_name FROM chat_members
          WHERE chat_id IN (SELECT value FROM json_each(?1))

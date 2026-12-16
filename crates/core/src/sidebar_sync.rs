@@ -157,6 +157,7 @@ impl<R: Remote> SyncEngine<R> {
             .filter(|state| state.hidden_at_ms.is_some())
             .map(|state| state.id.clone())
             .collect();
+        // A store error stops this refresh. Swallowing it used to leave a hidden chat visible.
         let last_times = if timed_ids.is_empty() {
             HashMap::new()
         } else {
