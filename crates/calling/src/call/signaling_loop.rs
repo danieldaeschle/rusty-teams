@@ -570,7 +570,11 @@ pub(super) async fn on_callback(
                                     s.remote_hold,
                                 )));
                             }
-                            Change::Camera(on) => control.send(CallUpdate::Camera(on)),
+                            Change::Camera(on) => {
+                                // It can have gone off while this offer waited for its answer.
+                                let on = on && s.local_video.camera_on();
+                                control.send(CallUpdate::Camera(on));
+                            }
                             Change::Share(_) | Change::IceRestart => {}
                         }
                         if share_stopped && !answer.from_mixer && s.local_video.share_sending() {

@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,29 @@ static PREPARE: Once = Once::new();
 static HOOK_STAGE: Mutex<NoiseStage> = Mutex::new(NoiseStage::new());
 static HOOK_ARMED: AtomicBool = AtomicBool::new(false);
 static OVERLOADED: AtomicBool = AtomicBool::new(false);
+static SILENCES: AtomicUsize = AtomicUsize::new(0);
+
+/// Keeps the microphone silent while it lives, without waiting for a libwebrtc thread. Every
+/// call shares the microphone, so a call next to this one is silent for that moment too.
+pub(crate) struct MicrophoneSilence(());
+
+impl MicrophoneSilence {
+    pub(crate) fn start() -> Self {
+        SILENCES.fetch_add(1, Ordering::SeqCst);
+        webrtc_sys::noise_hook::set_capture_hook(Some(capture_hook));
+        MicrophoneSilence(())
+    }
+}
+
+impl Drop for MicrophoneSilence {
+    fn drop(&mut self) {
+        SILENCES.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn microphone_silenced() -> bool {
+    SILENCES.load(Ordering::SeqCst) > 0
+}
 
 fn load_model() -> Option<DfTract> {
     let mut model = DfTract::new(DfParams::default(), &runtime_params(ATTENUATION_LIMIT_DB))
@@ -110,6 +133,10 @@ fn should_arm_hook(settings: MicSettings, device_track_outgoing: bool) -> bool {
 }
 
 fn capture_hook(channel_index: usize, samples: &mut [f32]) {
+    if microphone_silenced() {
+        samples.fill(0.0);
+        return;
+    }
     if !HOOK_ARMED.load(Ordering::Relaxed) {
         return;
     }
@@ -130,7 +157,8 @@ fn capture_hook(channel_index: usize, samples: &mut [f32]) {
 
 fn install_hook(armed: bool) {
     HOOK_ARMED.store(armed, Ordering::Relaxed);
-    webrtc_sys::noise_hook::set_capture_hook(armed.then_some(capture_hook));
+    // Stays installed when not armed: `MicrophoneSilence` may need it at any moment.
+    webrtc_sys::noise_hook::set_capture_hook(Some(capture_hook));
 }
 
 /// Arms the capture hook while the platform ADM device track is outgoing with noise suppression on.
@@ -324,6 +352,16 @@ mod tests {
             channels: vec![Some(model)],
             ..NoiseStage::new()
         }
+    }
+
+    #[test]
+    fn a_silenced_microphone_stays_silent_until_the_last_one_lets_go() {
+        let mut samples = vec![100.0; FRAME_SAMPLES];
+        let (first, second) = (MicrophoneSilence::start(), MicrophoneSilence::start());
+        drop(first);
+        capture_hook(0, &mut samples);
+        assert!(samples.iter().all(|sample| *sample == 0.0));
+        drop(second);
     }
 
     #[test]
