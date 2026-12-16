@@ -200,7 +200,16 @@ fn failed(message: String) -> RunOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::is_read_only_tool;
+    use super::{is_read_only_tool, with_warning};
+
+    #[test]
+    fn mcp_warning_sits_above_the_answer() {
+        assert_eq!(
+            with_warning("answer".to_owned(), Some("warning".to_owned())),
+            "warning\n\nanswer"
+        );
+        assert_eq!(with_warning("answer".to_owned(), None), "answer");
+    }
 
     #[test]
     fn the_agents_panel_exposes_only_read_tools() {
