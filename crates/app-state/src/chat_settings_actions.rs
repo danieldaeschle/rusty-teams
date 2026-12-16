@@ -15,8 +15,8 @@ const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelPostOrder {
-    #[default]
     NewestFirst,
+    #[default]
     OldestFirst,
 }
 
@@ -30,8 +30,9 @@ impl ChannelPostOrder {
 
     fn from_meta(value: Option<&str>) -> Self {
         match value {
+            Some("newest_first") => Self::NewestFirst,
             Some("oldest_first") => Self::OldestFirst,
-            _ => Self::NewestFirst,
+            _ => Self::default(),
         }
     }
 }
@@ -230,8 +231,15 @@ mod tests {
     }
 
     #[test]
-    fn channel_post_order_is_a_local_setting_that_defaults_to_newest_first() {
+    fn channel_post_order_defaults_to_oldest_first_and_preserves_a_saved_choice() {
         let store = Store::open_in_memory().unwrap();
+        assert_eq!(
+            stored_channel_post_order(&store),
+            ChannelPostOrder::OldestFirst
+        );
+        store
+            .set_meta(META_CHANNEL_POST_ORDER, "newest_first")
+            .unwrap();
         assert_eq!(
             stored_channel_post_order(&store),
             ChannelPostOrder::NewestFirst
@@ -246,7 +254,7 @@ mod tests {
         store.set_meta(META_CHANNEL_POST_ORDER, "unknown").unwrap();
         assert_eq!(
             stored_channel_post_order(&store),
-            ChannelPostOrder::NewestFirst
+            ChannelPostOrder::OldestFirst
         );
     }
 }

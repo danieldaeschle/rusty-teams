@@ -3184,12 +3184,28 @@ mod tests {
             (view, app)
         });
 
-        // Default: newest activity first, loader at the bottom.
+        // Default: older posts first, loader at the top.
+        let (oldest, newest) = cx.update(|cx| {
+            let rows = view.read(cx).rows.borrow();
+            assert!(matches!(rows.first(), Some(Row::LoadOlder)));
+            (
+                rows[1].key().to_owned(),
+                rows.last().unwrap().key().to_owned(),
+            )
+        });
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_channel_post_order(ChannelPostOrder::NewestFirst, cx)
+            });
+        });
         let (first_key_newest, last_post_key_newest) = cx.update(|cx| {
             let rows = view.read(cx).rows.borrow();
             assert!(matches!(rows.last(), Some(Row::LoadOlder)));
             let first = rows.first().unwrap().key().to_owned();
             let last_post = rows[rows.len() - 2].key().to_owned();
+            assert_eq!(first, newest);
+            assert_eq!(last_post, oldest);
             (first, last_post)
         });
 
