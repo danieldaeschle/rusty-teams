@@ -55,6 +55,15 @@ const CELL_SIZE: f32 = 32.;
 const GRID_COLUMNS: usize = 8;
 const GRID_LIMIT: usize = 32;
 const ROW_HEIGHT: f32 = CELL_SIZE + 2.;
+/// Rows shown while browsing every emoji by category.
+const BROWSE_ROWS: usize = 7;
+const CATEGORY_TAB_SIZE: f32 = 28.;
+
+/// One line of the grid: a category name, or up to a row of emoji with their cell index.
+enum GridRow {
+    Header(&'static str),
+    Cells(Vec<(usize, String)>),
+}
 
 pub type PickHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub type DoneHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -72,6 +81,9 @@ pub struct ReactionPicker {
     query: String,
     custom_tab: bool,
     results: Vec<String>,
+    rows: Vec<GridRow>,
+    /// Row of each category header, for the category tabs.
+    category_rows: Vec<(&'static str, &'static str, usize)>,
     scroll: UniformListScrollHandle,
     recent: Entity<emoji::Recent>,
     selected: HashSet<String>,
@@ -96,7 +108,7 @@ impl ReactionPicker {
                 match event {
                     AppEvent::CustomEmoji => {
                         this.custom_tab &= !this.custom(cx).is_empty();
-                        this.refresh_results(cx);
+                        this.refresh_results(false, cx);
                     }
                     AppEvent::Images(_) if !this.custom(cx).is_empty() => cx.notify(),
                     _ => {}
@@ -109,6 +121,8 @@ impl ReactionPicker {
             query: String::new(),
             custom_tab: false,
             results: Vec::new(),
+            rows: Vec::new(),
+            category_rows: Vec::new(),
             scroll: UniformListScrollHandle::new(),
             recent,
             selected: HashSet::new(),
@@ -156,7 +170,7 @@ impl ReactionPicker {
         if !self.customizing {
             self.app.update(cx, AppState::load_custom_emoji);
         }
-        self.refresh_results(cx);
+        self.refresh_results(true, cx);
         self.input.update(cx, |state, cx| {
             state.set_value("", window, cx);
             state.set_placeholder(tr("fun_picker.search_emoji"), window, cx);
@@ -182,7 +196,7 @@ impl ReactionPicker {
         match event {
             InputEvent::Change => {
                 self.query = input.read(cx).value().trim().to_owned();
-                self.refresh_results(cx);
+                self.refresh_results(true, cx);
             }
             InputEvent::PressEnter { .. } => {
                 if let Some(first) = self.results.first().cloned() {
@@ -193,10 +207,35 @@ impl ReactionPicker {
         }
     }
 
-    fn refresh_results(&mut self, cx: &mut Context<Self>) {
+    /// `to_top` for a new search or tab; custom emoji that load later keep the scroll position.
+    fn refresh_results(&mut self, to_top: bool, cx: &mut Context<Self>) {
         self.results = self.results(cx);
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        let mut rows = grid_cells(self.results.iter().cloned().enumerate());
+        self.category_rows.clear();
+        if self.browsing() {
+            // The quick reactions take the indices right after the results.
+            let mut next = self.results.len() + PICKER_QUICK.len();
+            for category in emoji::categories() {
+                let count = category.glyphs.len();
+                self.category_rows
+                    .push((category.label, category.glyphs[0], rows.len()));
+                rows.push(GridRow::Header(category.label));
+                rows.extend(grid_cells(
+                    (next..).zip(category.glyphs.into_iter().map(str::to_owned)),
+                ));
+                next += count;
+            }
+        }
+        self.rows = rows;
+        if to_top {
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
         cx.notify();
+    }
+
+    /// No search and not the custom tab: every emoji shows below the recent ones.
+    fn browsing(&self) -> bool {
+        self.query.is_empty() && !self.custom_tab
     }
 
     fn results(&self, cx: &App) -> Vec<String> {
@@ -381,20 +420,32 @@ impl ReactionPicker {
 
     fn grid_rows(&self, range: std::ops::Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
         let mut images = Vec::new();
-        let rows = range
-            .map(|row| {
-                let start = row * GRID_COLUMNS;
-                let end = (start + GRID_COLUMNS).min(self.results.len());
-                let cells = (start..end).map(|index| {
-                    let glyph = &self.results[index];
-                    if let Some(image) = custom_emoji_image(glyph)
-                        && self.app.read(cx).directory.image(&image.url).is_none()
-                    {
-                        images.push(image);
-                    }
-                    self.cell(glyph.clone(), index, true, cx)
-                });
-                h_flex().h(px(ROW_HEIGHT)).gap(px(2.)).children(cells)
+        let rows = self.rows[range]
+            .iter()
+            .map(|row| match row {
+                GridRow::Header(label) => h_flex()
+                    .h(px(ROW_HEIGHT))
+                    .flex_none()
+                    .items_end()
+                    .pb(px(4.))
+                    .text_size(px(11.))
+                    .text_color(theme::text_muted())
+                    .child(tr(label)),
+                GridRow::Cells(cells) => {
+                    let cells = cells.iter().map(|(index, glyph)| {
+                        if let Some(image) = custom_emoji_image(glyph)
+                            && self.app.read(cx).directory.image(&image.url).is_none()
+                        {
+                            images.push(image);
+                        }
+                        self.cell(glyph.clone(), *index, true, cx)
+                    });
+                    h_flex()
+                        .h(px(ROW_HEIGHT))
+                        .flex_none()
+                        .gap(px(2.))
+                        .children(cells.collect::<Vec<_>>())
+                }
             })
             .collect();
         if !images.is_empty() {
@@ -402,6 +453,41 @@ impl ReactionPicker {
             cx.defer(move |cx| app.update(cx, |state, cx| state.request_images(images, cx)));
         }
         rows
+    }
+
+    /// Empty but as tall during a search, so the popup keeps its size.
+    fn category_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let row = h_flex().h(px(CATEGORY_TAB_SIZE)).justify_between();
+        if !self.browsing() {
+            return row;
+        }
+        let tabs = self
+            .category_rows
+            .iter()
+            .enumerate()
+            .map(|(position, (label, glyph, row))| {
+                let (label, row) = (*label, *row);
+                div()
+                    .id(("reaction-picker-category", position))
+                    .size(px(CATEGORY_TAB_SIZE))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .text_size(px(16.))
+                    .font_family(theme::EMOJI_FONT_FAMILY)
+                    .cursor_pointer()
+                    .hover(|tab| tab.bg(theme::popup_hover()))
+                    .child(emoticons::emoji_presentation(glyph))
+                    .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.scroll.scroll_to_item_strict(row, ScrollStrategy::Top);
+                        cx.notify();
+                    }))
+            })
+            .collect::<Vec<_>>();
+        row.children(tabs)
     }
 
     fn category(&self, custom: bool, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -423,9 +509,18 @@ impl ReactionPicker {
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.custom_tab = custom;
-                this.refresh_results(cx);
+                this.refresh_results(true, cx);
             }))
     }
+}
+
+/// Rows of up to GRID_COLUMNS cells.
+fn grid_cells(glyphs: impl Iterator<Item = (usize, String)>) -> Vec<GridRow> {
+    let cells: Vec<_> = glyphs.collect();
+    cells
+        .chunks(GRID_COLUMNS)
+        .map(|chunk| GridRow::Cells(chunk.to_vec()))
+        .collect()
 }
 
 fn search_reactions(query: &str, recent: &[String], custom: &[String]) -> Vec<String> {
@@ -475,7 +570,7 @@ impl Render for ReactionPicker {
                 self.cell((*glyph).to_owned(), self.results.len() + index, false, cx)
             })
             .collect::<Vec<_>>();
-        let row_count = self.results.len().div_ceil(GRID_COLUMNS);
+
         v_flex()
             .w(px(PICKER_WIDTH))
             .gap(px(8.))
@@ -499,20 +594,18 @@ impl Render for ReactionPicker {
                     .children(self.customize_button(cx)),
             )
             .child(header)
-            .when(row_count > 0, |picker| {
-                picker.child(
-                    uniform_list(
-                        "reaction-grid",
-                        row_count,
-                        cx.processor(|this, range, _, cx| this.grid_rows(range, cx)),
-                    )
-                    .track_scroll(&self.scroll)
-                    .w_full()
-                    .h(px(
-                        ROW_HEIGHT * row_count.min(GRID_LIMIT / GRID_COLUMNS) as f32
-                    )),
+            // One height for browsing and search, so the popup does not jump while typing.
+            .child(
+                uniform_list(
+                    "reaction-grid",
+                    self.rows.len(),
+                    cx.processor(|this, range, _, cx| this.grid_rows(range, cx)),
                 )
-            })
+                .track_scroll(&self.scroll)
+                .w_full()
+                .h(px(ROW_HEIGHT * BROWSE_ROWS as f32)),
+            )
+            .child(self.category_tabs(cx))
             .children(self.tone_menu(cx))
     }
 }
