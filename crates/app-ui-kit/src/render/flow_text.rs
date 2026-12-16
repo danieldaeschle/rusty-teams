@@ -1217,12 +1217,18 @@ mod tests {
         });
     }
 
-    /// Without glue before it, a slash or a question mark is still a place to break, so
-    /// paths and URLs keep wrapping.
+    /// Without glue before it, a slash is still a place to break, so paths and URLs keep
+    /// wrapping.
     #[gpui_kit::test]
-    fn a_mark_without_glue_before_it_still_breaks(cx: &mut TestAppContext) {
+    fn a_slash_without_glue_before_it_still_breaks(cx: &mut TestAppContext) {
         assert_eq!(breaks_when_a_hair_too_narrow(cx, "aa bbbb/c"), [7]);
-        assert_eq!(breaks_when_a_hair_too_narrow(cx, "aa bbbb?c"), [7]);
+    }
+
+    /// A question mark never starts a line (UAX #14 LB13), also right after a word.
+    #[gpui_kit::test]
+    fn a_question_mark_wraps_with_its_word(cx: &mut TestAppContext) {
+        assert_eq!(breaks_when_a_hair_too_narrow(cx, "aa bbbb?"), [3]);
+        assert_eq!(breaks_when_a_hair_too_narrow(cx, "aa bbbb?c"), [3]);
     }
 
     /// The same rule in the layout path that shapes wrapped text on screen.
