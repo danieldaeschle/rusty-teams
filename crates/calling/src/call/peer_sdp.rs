@@ -356,7 +356,7 @@ pub(super) async fn create_offer(
         CAMERA_MID,
         Some(ONE_TO_ONE_SHARE_MID),
         RemoteSends::default(),
-        &offer.to_string(),
+        &crate::sdp::with_teams_red_payload(&offer.to_string()),
     );
     let description = parse_sdp(&browser_offer, SdpType::Offer)?;
     peer.set_local_description(description)
@@ -731,7 +731,7 @@ pub(super) async fn build_same_peer_offer(
         })
         .await
         .map_err(|error| Error::Webrtc(error.to_string()))?;
-    let offer_text = offer.to_string();
+    let offer_text = crate::sdp::with_teams_red_payload(&offer.to_string());
     let share_mid = own_share_mid.or_else(|| share_mid_in(&offer_text));
     let remote = RemoteSends::of(peer, camera_mid, share_mid.as_deref(), held_camera_mid);
     let text = directions_for(
