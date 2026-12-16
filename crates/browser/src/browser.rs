@@ -43,6 +43,15 @@ pub struct Status {
     pub sign_in_host: Option<String>,
 }
 
+impl Status {
+    /// The Teams Free tab when the window has no usable work Teams tab: a sign-in that ended on
+    /// a personal Microsoft account (ADR 0031). Its token is checked with
+    /// [`Browser::personal_sign_in_ready`].
+    pub fn personal_only_tab(&self) -> Option<&Tab> {
+        targets::personal_only_tab(&self.tabs)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RendererState {
     Ok,
@@ -685,7 +694,7 @@ impl Browser {
 
     /// Personal (`teams.live.com`) ready check: a fresh auth.fl.teams access token in page
     /// storage (used by consumer authz inside the page). Bearers never leave the page (ADR 0031).
-    async fn personal_sign_in_ready(&self, tab: &Tab) -> bool {
+    pub async fn personal_sign_in_ready(&self, tab: &Tab) -> bool {
         let expression = PERSONAL_READY_EXPRESSION;
         if let Some(bidi) = &self.inner.bidi {
             let evaluate = tokio::time::timeout(
