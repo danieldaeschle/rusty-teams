@@ -124,6 +124,8 @@ pub struct CalendarEvent {
     pub ical_uid: Option<String>,
     /// Graph/Teams event `type`: singleInstance, occurrence, exception or seriesMaster.
     pub event_type: Option<String>,
+    /// The event is the master of a recurring series, from `type` or `isSeriesMaster`.
+    pub is_series_master: bool,
     pub last_modified: Option<DateTime<Utc>>,
     pub time_zone: Option<String>,
     /// Graph `sensitivity`: normal, personal, private or confidential.
@@ -189,6 +191,7 @@ impl Default for CalendarEvent {
             organizer_address: None,
             ical_uid: None,
             event_type: None,
+            is_series_master: false,
             last_modified: None,
             time_zone: None,
             sensitivity: None,
@@ -460,6 +463,13 @@ fn thread_id(entry: &Value) -> Option<String> {
 
 fn event_type(entry: &Value) -> Option<String> {
     text(entry, "eventType").or_else(|| text(entry, "type"))
+}
+
+fn is_series_master(entry: &Value) -> bool {
+    event_type(entry)
+        .as_deref()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("seriesMaster"))
+        || flag(entry, "isSeriesMaster")
 }
 
 fn last_modified(entry: &Value) -> Option<DateTime<Utc>> {
@@ -766,6 +776,9 @@ pub fn apply_event_details(event: &mut CalendarEvent, entry: &Value) {
     if series_flag(entry) {
         event.series = true;
     }
+    if is_series_master(entry) {
+        event.is_series_master = true;
+    }
     if let Some(master) = series_master_id(entry) {
         event.series_master_id = Some(master);
         event.series = true;
@@ -821,6 +834,7 @@ fn parse_event(entry: &Value) -> Option<CalendarEvent> {
             .or_else(|| text(entry, "iCalUId"))
             .or_else(|| text(entry, "iCalUID")),
         event_type: event_type(entry),
+        is_series_master: is_series_master(entry),
         last_modified: last_modified(entry),
         time_zone: time_zone(entry),
         sensitivity: sensitivity(entry),
@@ -1177,6 +1191,31 @@ mod tests {
     }
 
     #[test]
+    fn series_master_is_read_from_the_flag_or_the_type() {
+        let body = serde_json::json!({"value": [
+            {
+                "objectId": "a",
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "isSeriesMaster": true
+            },
+            {
+                "objectId": "b",
+                "startTime": "2026-10-12T08:30:00Z",
+                "endTime": "2026-10-12T09:00:00Z",
+                "eventType": "SeriesMaster"
+            }
+        ]});
+        let events = parse_calendar_events(&body);
+        assert!(events[0].series);
+        assert!(events[0].is_series_master);
+        assert_eq!(events[0].event_type, None);
+        assert!(events[1].series);
+        assert!(events[1].is_series_master);
+        assert_eq!(events[1].event_type.as_deref(), Some("SeriesMaster"));
+    }
+
+    #[test]
     fn calendar_details_parse_and_merge_into_events() {
         let mut event = CalendarEvent::default();
         apply_event_details(
@@ -1197,6 +1236,7 @@ mod tests {
         assert_eq!(event.ical_uid.as_deref(), Some("uid-details"));
         assert_eq!(event.event_type.as_deref(), Some("seriesMaster"));
         assert!(event.series);
+        assert!(event.is_series_master);
         assert_eq!(
             event.last_modified,
             Some(Utc.with_ymd_and_hms(2026, 10, 12, 7, 15, 0).unwrap())

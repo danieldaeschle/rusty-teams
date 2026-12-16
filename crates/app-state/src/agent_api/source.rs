@@ -2,7 +2,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chatsvc::{
-    Attendee, Calendar, NewEvent, Repeat, ResponseType, ShowAs, Transcripts, apply_event_details,
+    Attendee, Calendar, CalendarEvent, NewEvent, Repeat, ResponseType, ShowAs, Transcripts,
+    apply_event_details, strip_html, truncate_preview,
 };
 use chrono::{DateTime, Utc};
 use mcp::{
@@ -175,10 +176,9 @@ impl TeamsSource for AppSource {
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
             if include_details {
+                // Cancelled events also get details: a list payload can omit the iCal UID that
+                // a sync needs to match the deletion.
                 for event in &mut events {
-                    if event.cancelled {
-                        continue;
-                    }
                     if let Ok(details) = calendar
                         .event_details(&event.object_id, event.ical_uid.as_deref())
                         .await
@@ -191,62 +191,7 @@ impl TeamsSource for AppSource {
             }
             Ok(events
                 .into_iter()
-                .map(|event| {
-                    let description = if include_details {
-                        event
-                            .body_html
-                            .as_deref()
-                            .and_then(teams_core::preview_text)
-                            .or_else(|| event.body_preview.clone())
-                    } else {
-                        None
-                    };
-                    let attendees = if include_details {
-                        event
-                            .attendees
-                            .iter()
-                            .map(|attendee| MeetingAttendee {
-                                name: attendee.name.clone(),
-                                address: attendee.address.clone(),
-                                response: attendee_response(attendee.response).to_owned(),
-                                required: attendee.required,
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    let is_series_master = include_details.then(|| {
-                        event
-                            .event_type
-                            .as_deref()
-                            .is_some_and(|kind| kind.eq_ignore_ascii_case("seriesMaster"))
-                    });
-                    Meeting {
-                        title: event.subject,
-                        start: event.start,
-                        end: event.end,
-                        all_day: event.all_day,
-                        organizer: event.organizer_name,
-                        join_url: event.join_url,
-                        meeting_chat_id: event.thread_id,
-                        id: include_details.then_some(event.object_id),
-                        ical_uid: include_details.then_some(event.ical_uid).flatten(),
-                        event_type: include_details.then_some(event.event_type).flatten(),
-                        series: include_details.then_some(event.series),
-                        series_master_id: include_details
-                            .then_some(event.series_master_id)
-                            .flatten(),
-                        is_series_master,
-                        cancelled: include_details.then_some(event.cancelled),
-                        last_modified: include_details.then_some(event.last_modified).flatten(),
-                        time_zone: include_details.then_some(event.time_zone).flatten(),
-                        show_as: include_details.then(|| event.show_as.graph_value().to_owned()),
-                        sensitivity: include_details.then_some(event.sensitivity).flatten(),
-                        location: include_details.then_some(event.location).flatten(),
-                        description,
-                        attendees,
-                    }
-                })
+                .map(|event| meeting_from_event(event, include_details))
                 .collect())
         })
     }
@@ -348,7 +293,7 @@ mod tests {
     use mcp::TeamsSource;
     use store::Store;
 
-    use super::{AppSource, new_event};
+    use super::{AppSource, meeting_from_event, new_event};
 
     #[test]
     fn invitees_carry_their_name_or_fall_back_to_the_address() {
@@ -397,6 +342,42 @@ mod tests {
     }
 
     #[test]
+    fn meeting_details_keep_the_whole_description_and_series_master() {
+        let mut event = chatsvc::CalendarEvent {
+            object_id: "event-1".into(),
+            subject: "Standup".into(),
+            body_html: Some(format!("<p>{}</p>", "agenda ".repeat(50))),
+            body_preview: Some("short preview".into()),
+            ical_uid: Some("uid-1".into()),
+            is_series_master: true,
+            cancelled: true,
+            ..chatsvc::CalendarEvent::default()
+        };
+        event.attendees.push(chatsvc::EventAttendee {
+            name: "Ada".into(),
+            address: Some("ada@example.com".into()),
+            response: chatsvc::ResponseType::Accepted,
+            required: true,
+        });
+        let detailed = meeting_from_event(event.clone(), true);
+        let description = detailed.description.expect("description");
+        assert!(description.starts_with("agenda agenda"));
+        assert!(description.chars().count() > 200);
+        assert_eq!(detailed.id.as_deref(), Some("event-1"));
+        assert_eq!(detailed.ical_uid.as_deref(), Some("uid-1"));
+        assert_eq!(detailed.is_series_master, Some(true));
+        assert_eq!(detailed.cancelled, Some(true));
+        assert_eq!(detailed.attendees.len(), 1);
+        assert_eq!(detailed.attendees[0].response, "accepted");
+        let bare = meeting_from_event(event, false);
+        assert_eq!(bare.description, None);
+        assert_eq!(bare.id, None);
+        assert_eq!(bare.is_series_master, None);
+        assert_eq!(bare.cancelled, None);
+        assert!(bare.attendees.is_empty());
+    }
+
+    #[test]
     fn the_other_trait_methods_do_real_work() {
         let source = source();
         assert_eq!(source.rendered_text("**bold** @Ada"), "bold @Ada");
@@ -408,6 +389,57 @@ mod tests {
             .unwrap();
         assert_eq!(source.image_dimensions(&png), Some((3, 2)));
         assert_eq!(source.image_dimensions(b"nope"), None);
+    }
+}
+
+fn meeting_from_event(event: CalendarEvent, include_details: bool) -> Meeting {
+    let description = if include_details {
+        event
+            .body_html
+            .as_deref()
+            .map(strip_html)
+            .filter(|text| !text.is_empty())
+            .map(|text| truncate_preview(&text))
+            .or_else(|| event.body_preview.clone())
+    } else {
+        None
+    };
+    let attendees = if include_details {
+        event
+            .attendees
+            .iter()
+            .map(|attendee| MeetingAttendee {
+                name: attendee.name.clone(),
+                address: attendee.address.clone(),
+                response: attendee_response(attendee.response).to_owned(),
+                required: attendee.required,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Meeting {
+        title: event.subject,
+        start: event.start,
+        end: event.end,
+        all_day: event.all_day,
+        organizer: event.organizer_name,
+        join_url: event.join_url,
+        meeting_chat_id: event.thread_id,
+        id: include_details.then_some(event.object_id),
+        ical_uid: include_details.then_some(event.ical_uid).flatten(),
+        event_type: include_details.then_some(event.event_type).flatten(),
+        series: include_details.then_some(event.series),
+        series_master_id: include_details.then_some(event.series_master_id).flatten(),
+        is_series_master: include_details.then_some(event.is_series_master),
+        cancelled: include_details.then_some(event.cancelled),
+        last_modified: include_details.then_some(event.last_modified).flatten(),
+        time_zone: include_details.then_some(event.time_zone).flatten(),
+        show_as: include_details.then(|| event.show_as.graph_value().to_owned()),
+        sensitivity: include_details.then_some(event.sensitivity).flatten(),
+        location: include_details.then_some(event.location).flatten(),
+        description,
+        attendees,
     }
 }
 

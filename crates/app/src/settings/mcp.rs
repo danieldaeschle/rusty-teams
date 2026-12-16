@@ -13,7 +13,7 @@ use gpui_kit::*;
 use mcp::install::{InstallReport, InstallState, Location, Target};
 use mcp::{Access, AgentPolicy};
 
-use super::rows::{ROW_INSET, caption, control_row, toggle_row};
+use super::rows::{ROW_INSET, caption, control_row, locked_toggle_row, toggle_row};
 use crate::agent_api::{self, ServerStatus};
 use crate::app_state::AppState;
 use crate::data::is_one_on_one;
@@ -33,6 +33,7 @@ const PICKER_MAX_ROWS: usize = 6;
 const PICKER_RESULTS: usize = 40;
 const TOKEN_TAIL: usize = 4;
 const CHIP_MAX_WIDTH: f32 = 180.;
+const DISABLED_OPACITY: f32 = 0.4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -927,7 +928,12 @@ impl McpView {
                 tr("settings.mcp.calendar_detail"),
                 theme::text_muted(),
                 policy.calendar,
-                |policy| policy.calendar = !policy.calendar,
+                |policy| {
+                    policy.calendar = !policy.calendar;
+                    if !policy.calendar {
+                        policy.calendar_details = false;
+                    }
+                },
             ),
             (
                 "mcp-calendar-details",
@@ -967,8 +973,20 @@ impl McpView {
             .child(self.scope_block(Scope::Chats, &policy, &titles, cx))
             .child(self.scope_block(Scope::Channels, &policy, &titles, cx))
             .children(toggles.map(|(id, title, detail, color, on, flip)| {
+                if id == "mcp-calendar-details" && !policy.calendar {
+                    return locked_toggle_row(
+                        id,
+                        title,
+                        tr("settings.mcp.calendar_details_needs_calendar"),
+                        color,
+                        false,
+                    )
+                    .opacity(DISABLED_OPACITY)
+                    .into_any_element();
+                }
                 toggle_row(id, title, detail, color, on)
                     .on_click(cx.listener(move |_, _, _, cx| agent_api::update_policy(cx, flip)))
+                    .into_any_element()
             }))
             .child(note_box(
                 if policy.review {
