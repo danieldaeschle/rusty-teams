@@ -92,6 +92,19 @@ pub(super) async fn promote_escalation(
         // while the camera/share capture threads still feed the old track.
         s.local_video.clear_lines();
         replace_leg_media_links(&mut s.media_links, &pending.leg_links);
+        if let (Some(sdp), Some(media)) = (&pending.recovery_answer, &pending.offered) {
+            negotiate_video(
+                &mut s.video,
+                &s.signaling,
+                control,
+                timeline,
+                sdp,
+                media,
+                true,
+                &s.media_links,
+                &s.roster,
+            );
+        }
         let leg_names = pending
             .leg_links
             .keys()
@@ -651,9 +664,17 @@ pub(super) async fn on_callback(
                     Ok(()) => {
                         if let Some(pending) = s.next.as_mut() {
                             pending.leg_links.extend(answer.links.clone());
+                            // Until promotion the original can still recover. Keep its
+                            // video subscriptions and renegotiation URL intact.
+                            if pending.recovery {
+                                pending.recovery_answer = Some(answer.sdp.clone());
+                            }
                         }
-                        if let Some(media) =
-                            s.next.as_ref().and_then(|pending| pending.offered.as_ref())
+                        if let Some(media) = s
+                            .next
+                            .as_ref()
+                            .filter(|pending| !pending.recovery)
+                            .and_then(|pending| pending.offered.as_ref())
                         {
                             s.media_links.extend(answer.links.clone());
                             negotiate_video(
@@ -795,6 +816,7 @@ pub(super) async fn on_callback(
                                 reply_tags: Vec::new(),
                                 deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
                                 recovery: false,
+                                recovery_answer: None,
                                 connected: false,
                                 retargeted: false,
                             });

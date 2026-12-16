@@ -9,6 +9,7 @@ pub(super) struct NextPeer {
     pub(super) reply_tags: Vec<String>,
     pub(super) deadline: Option<Instant>,
     pub(super) recovery: bool,
+    pub(super) recovery_answer: Option<String>,
     pub(super) connected: bool,
     pub(super) retargeted: bool,
 }
@@ -152,6 +153,7 @@ pub(super) async fn start_escalation(
         reply_tags,
         deadline: Some(Instant::now() + NEXT_PEER_LIMIT),
         recovery: false,
+        recovery_answer: None,
         connected: false,
         retargeted: false,
     })
