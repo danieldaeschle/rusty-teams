@@ -128,6 +128,7 @@ pub(crate) struct Fake {
     pub(crate) thread_activities: Mutex<Vec<chatsvc::ThreadActivity>>,
     pub(crate) apps: Mutex<Vec<chatsvc::ChatApp>>,
     pub(crate) app_calls: Mutex<usize>,
+    pub(crate) bot_profiles: Mutex<Vec<chatsvc::BotProfile>>,
     pub(crate) invokes: Mutex<Vec<chatsvc::InvokeRequest>>,
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
     pub(crate) muted_states: Mutex<Vec<(String, bool)>>,
@@ -1131,6 +1132,10 @@ impl Remote for Handle {
     async fn chat_apps(&self, _chat_id: &str) -> Result<Vec<chatsvc::ChatApp>> {
         *self.app_calls.lock().unwrap() += 1;
         Ok(self.apps.lock().unwrap().clone())
+    }
+
+    async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<chatsvc::BotProfile>> {
+        Ok(self.bot_profiles.lock().unwrap().clone())
     }
 
     async fn create_scheduled(
