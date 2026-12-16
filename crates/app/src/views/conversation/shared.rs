@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
@@ -36,6 +37,7 @@ pub(super) struct SharedState {
     filter: MessageFilter,
     path: Option<LibraryPath>,
     listing: Listing,
+    selected: BTreeSet<usize>,
     generation: u64,
     new_folder_open: bool,
     uploads_running: usize,
@@ -50,12 +52,53 @@ impl Default for SharedState {
             filter: MessageFilter::All,
             path: None,
             listing: Listing::Loading,
+            selected: BTreeSet::new(),
             generation: 0,
             new_folder_open: false,
             uploads_running: 0,
             items: Vec::new(),
             listed_at: None,
         }
+    }
+}
+
+impl SharedState {
+    fn select_file(&mut self, index: usize, checked: bool) {
+        let Listing::Ready(entries) = &self.listing else {
+            return;
+        };
+        if checked && entries.get(index).is_some_and(|entry| !entry.is_folder()) {
+            self.selected.insert(index);
+        } else {
+            self.selected.remove(&index);
+        }
+    }
+
+    fn select_all_files(&mut self, checked: bool) {
+        self.selected.clear();
+        if checked && let Listing::Ready(entries) = &self.listing {
+            self.selected.extend(
+                entries
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, entry)| (!entry.is_folder()).then_some(index)),
+            );
+        }
+    }
+
+    fn selected_links(&self) -> Option<String> {
+        let Listing::Ready(entries) = &self.listing else {
+            return None;
+        };
+        let links = self
+            .selected
+            .iter()
+            .map(|&index| {
+                let url = entries.get(index)?.web_url.trim();
+                (!url.is_empty()).then_some(url)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!links.is_empty()).then(|| links.join("\n"))
     }
 }
 
@@ -192,6 +235,7 @@ impl ConversationView {
             return;
         }
         self.pane = pane;
+        self.shared.selected.clear();
         if pane == ChannelPane::Shared {
             self.refresh_shared_items(cx);
             if self.in_chat() {
@@ -282,6 +326,7 @@ impl ConversationView {
                     LibraryView {
                         path: self.shared.path.as_ref(),
                         listing: &self.shared.listing,
+                        selected: &self.shared.selected,
                         new_folder: self
                             .new_folder_input
                             .as_ref()
@@ -313,6 +358,9 @@ impl ConversationView {
         let conversation_id = self.conversation_id().unwrap_or_default();
         match command {
             SharedCommand::Scope(scope) => {
+                if self.shared.scope != scope {
+                    self.shared.selected.clear();
+                }
                 self.shared.scope = scope;
                 if scope == SharedScope::Messages {
                     self.refresh_shared_items(cx);
@@ -329,6 +377,22 @@ impl ConversationView {
                 }
                 self.shared.new_folder_open = false;
                 self.load_library(cx);
+            }
+            SharedCommand::SelectFile(index, checked) => {
+                self.shared.select_file(index, checked);
+                cx.notify();
+            }
+            SharedCommand::SelectAllFiles(checked) => {
+                self.shared.select_all_files(checked);
+                cx.notify();
+            }
+            SharedCommand::CopySelectedLinks => {
+                if let Some(links) = self.shared.selected_links() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(links));
+                    self.app.update(cx, |state, cx| {
+                        state.raise_notice(tr("common.copied"), None, cx)
+                    });
+                }
             }
             SharedCommand::Open(index) => {
                 let Some(entry) = self.library_entry(index) else {
@@ -426,6 +490,7 @@ impl ConversationView {
             return;
         };
         self.shared.generation += 1;
+        self.shared.selected.clear();
         let generation = self.shared.generation;
         self.shared.listing = Listing::Loading;
         cx.notify();
@@ -699,5 +764,59 @@ impl ConversationView {
             .detach();
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DriveEntry, Listing, SharedState, sorted_entries};
+    use crate::demo_library::DemoLibrary;
+
+    fn library() -> SharedState {
+        let mut demo = DemoLibrary::default();
+        let root = demo.root("channel", "General");
+        SharedState {
+            listing: Listing::Ready(sorted_entries(demo.children(&root.id))),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn select_all_skips_folders_and_clears_the_selection() {
+        let mut state = library();
+        let Listing::Ready(entries) = &state.listing else {
+            unreachable!()
+        };
+        let folder = entries.iter().position(DriveEntry::is_folder).unwrap();
+        let files = entries.iter().filter(|entry| !entry.is_folder()).count();
+        state.select_file(folder, true);
+        state.select_file(usize::MAX, true);
+        assert!(state.selected.is_empty());
+        state.select_all_files(true);
+        assert_eq!(state.selected.len(), files);
+        assert!(!state.selected.contains(&folder));
+        state.select_all_files(false);
+        assert_eq!(state.selected_links(), None);
+    }
+
+    #[test]
+    fn links_follow_display_order_and_exclude_unchecked_files() {
+        let mut state = library();
+        let Listing::Ready(entries) = &state.listing else {
+            unreachable!()
+        };
+        let mut files = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.is_folder());
+        let (first, a) = files.next().unwrap();
+        let (second, b) = files.next().unwrap();
+        let expected = format!("{}\n{}", a.web_url, b.web_url);
+        let remaining = b.web_url.clone();
+        state.select_file(second, true);
+        state.select_file(first, true);
+        assert_eq!(state.selected_links(), Some(expected));
+        state.select_file(first, false);
+        assert_eq!(state.selected_links(), Some(remaining));
     }
 }

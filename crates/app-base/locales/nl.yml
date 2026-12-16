@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Nederlands
 common:
+  copied: Gekopieerd
   cancel: Annuleren
   save: Opslaan
   close: Sluiten
@@ -822,3 +823,5 @@ regional:
     pl: Polen
     se: Zweden
     us: Verenigde Staten
+shared_tab:
+  copy_links: "Koppelingen kopiëren (%{count})"

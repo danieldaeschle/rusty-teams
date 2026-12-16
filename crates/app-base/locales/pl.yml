@@ -2,6 +2,7 @@ _version: 1
 meta:
   native_name: Polski
 common:
+  copied: Skopiowano
   cancel: Anuluj
   save: Zapisz
   upload: Przekaż
@@ -955,3 +956,5 @@ typing:
   tooltip_two: "%{first} i %{second} piszą"
   tooltip_many: Piszą
   many: "Liczba piszących osób: %{count}..."
+shared_tab:
+  copy_links: "Kopiuj linki (%{count})"
