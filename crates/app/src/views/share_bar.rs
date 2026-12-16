@@ -12,6 +12,8 @@ const BUTTON_SIZE: f32 = 26.;
 const BAR_RADIUS: f32 = 10.;
 const HANDLE_RADIUS: f32 = 3.;
 const STOP_HEIGHT: f32 = 26.;
+#[cfg(target_os = "linux")]
+const DRAG_STEP: std::time::Duration = std::time::Duration::from_millis(16);
 
 pub struct ShareBarView {
     windows: Entity<CallWindows>,
@@ -90,6 +92,25 @@ fn pin_button(windows: &Entity<CallWindows>, pinned: bool) -> Stateful<Div> {
         .on_click(move |_, _, cx| windows.update(cx, |windows, cx| windows.toggle_pin(cx)))
 }
 
+/// Drags the bar from its grip. On X11 the bar is an override-redirect popup that window
+/// managers will not move, so the app follows the pointer itself until the button is up.
+fn start_bar_drag(windows: &Entity<CallWindows>, window: &mut Window, cx: &mut App) {
+    windows.update(cx, |windows, cx| windows.begin_bar_drag(cx));
+    #[cfg(target_os = "linux")]
+    if let Some(drag) = crate::notify::platform::x11_pointer_drag(window) {
+        let windows = windows.clone();
+        cx.spawn(async move |cx| {
+            while drag.step() {
+                cx.background_executor().timer(DRAG_STEP).await;
+            }
+            let _ = windows.update(cx, |windows, _| windows.end_bar_drag());
+        })
+        .detach();
+        return;
+    }
+    window.start_window_move();
+}
+
 impl Render for ShareBarView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let windows = self.windows.read(cx);
@@ -140,7 +161,10 @@ impl Render for ShareBarView {
                     .gap(px(6.))
                     .items_center()
                     .window_control_area(WindowControlArea::Drag)
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                    .on_mouse_down(MouseButton::Left, {
+                        let windows = self.windows.clone();
+                        move |_, window, cx| start_bar_drag(&windows, window, cx)
+                    })
                     .child(
                         div()
                             .size(px(8.))

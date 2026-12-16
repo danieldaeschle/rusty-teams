@@ -4,7 +4,7 @@
 use calling::ShareKind;
 use x11rb::connection::Connection as _;
 use x11rb::protocol::randr::ConnectionExt as _;
-use x11rb::protocol::xproto::ConnectionExt as _;
+use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, KeyButMask};
 use x11rb::rust_connection::RustConnection;
 
 use super::{ScreenRect, ShareGeometry, WorkArea};
@@ -17,19 +17,13 @@ pub(crate) struct Monitor {
     pub primary: bool,
 }
 
-/// What RandR says about the X screen: its monitors and its size, all in physical pixels.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Screen {
-    pub monitors: Vec<Monitor>,
-    pub width: i32,
-}
-
 fn connect() -> Option<(RustConnection, usize)> {
     std::env::var_os("DISPLAY")?;
     RustConnection::connect(None).ok()
 }
 
-fn screen_of(connection: &RustConnection, screen_number: usize) -> Option<Screen> {
+/// The X screen's monitors as RandR reports them, in physical pixels.
+fn monitors_of(connection: &RustConnection, screen_number: usize) -> Option<Vec<Monitor>> {
     let root = connection.setup().roots.get(screen_number)?;
     let reply = connection
         .randr_get_monitors(root.root, true)
@@ -50,10 +44,7 @@ fn screen_of(connection: &RustConnection, screen_number: usize) -> Option<Screen
             primary: monitor.primary,
         })
         .collect();
-    Some(Screen {
-        monitors,
-        width: i32::from(root.width_in_pixels),
-    })
+    Some(monitors)
 }
 
 /// The frame of X window `id` in root coordinates.
@@ -107,17 +98,17 @@ pub(crate) fn shared_monitor(
 }
 
 /// Physical pixels: `scale` stays 1 because GPUI's own scale is not known here. Callers that
-/// place GPUI windows convert with [`Screen::width`] against GPUI's logical display width.
-pub(crate) fn share_geometry(kind: ShareKind, id: u64) -> Option<(ShareGeometry, i32)> {
+/// place GPUI windows divide by GPUI's scale factor.
+pub(crate) fn share_geometry(kind: ShareKind, id: u64) -> Option<ShareGeometry> {
     let (connection, screen_number) = connect()?;
-    let screen = screen_of(&connection, screen_number)?;
+    let monitors = monitors_of(&connection, screen_number)?;
     let window = match kind {
         ShareKind::Window => u32::try_from(id)
             .ok()
             .and_then(|id| window_rect(&connection, screen_number, id)),
         ShareKind::Screen => None,
     };
-    let monitor = shared_monitor(&screen.monitors, kind, id, window)?;
+    let monitor = shared_monitor(&monitors, kind, id, window)?;
     let target = match kind {
         ShareKind::Window => window.unwrap_or(monitor.rect),
         ShareKind::Screen => monitor.rect,
@@ -128,19 +119,84 @@ pub(crate) fn share_geometry(kind: ShareKind, id: u64) -> Option<(ShareGeometry,
         right,
         bottom,
     } = monitor.rect;
-    Some((
-        ShareGeometry {
-            target,
-            work: WorkArea {
-                left,
-                top,
-                right,
-                bottom,
-                scale: 1.,
-            },
+    Some(ShareGeometry {
+        target,
+        work: WorkArea {
+            left,
+            top,
+            right,
+            bottom,
+            scale: 1.,
         },
-        screen.width,
-    ))
+    })
+}
+
+/// Moves an X11 window with the pointer while the left button stays down. Overlay popups are
+/// override-redirect on X11, so the window manager ignores `_NET_WM_MOVERESIZE` for them and
+/// the app has to move them itself.
+pub struct PointerDrag {
+    connection: RustConnection,
+    root: u32,
+    window: u32,
+    pointer_start: (i32, i32),
+    window_start: (i32, i32),
+}
+
+impl PointerDrag {
+    pub(crate) fn start(window: u32) -> Option<PointerDrag> {
+        let (connection, screen_number) = connect()?;
+        let root = connection.setup().roots.get(screen_number)?.root;
+        let pointer = connection.query_pointer(root).ok()?.reply().ok()?;
+        let origin = connection
+            .translate_coordinates(window, root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(PointerDrag {
+            connection,
+            root,
+            window,
+            pointer_start: (i32::from(pointer.root_x), i32::from(pointer.root_y)),
+            window_start: (i32::from(origin.dst_x), i32::from(origin.dst_y)),
+        })
+    }
+
+    /// Follows the pointer once. `false` when the button is up or X11 is gone: the drag is over.
+    pub fn step(&self) -> bool {
+        let Some(pointer) = self
+            .connection
+            .query_pointer(self.root)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+        else {
+            return false;
+        };
+        if !pointer.mask.contains(KeyButMask::BUTTON1) {
+            return false;
+        }
+        let (x, y) = dragged_origin(
+            self.window_start,
+            self.pointer_start,
+            (i32::from(pointer.root_x), i32::from(pointer.root_y)),
+        );
+        let moved = self
+            .connection
+            .configure_window(self.window, &ConfigureWindowAux::new().x(x).y(y))
+            .is_ok();
+        moved && self.connection.flush().is_ok()
+    }
+}
+
+/// Where the window goes when the pointer moved from `pointer_start` to `pointer`.
+fn dragged_origin(
+    window_start: (i32, i32),
+    pointer_start: (i32, i32),
+    pointer: (i32, i32),
+) -> (i32, i32) {
+    (
+        window_start.0 + pointer.0 - pointer_start.0,
+        window_start.1 + pointer.1 - pointer_start.1,
+    )
 }
 
 #[cfg(test)]
@@ -170,6 +226,15 @@ mod tests {
                 primary: false,
             },
         ]
+    }
+
+    #[test]
+    fn a_dragged_window_moves_by_the_pointer_delta() {
+        assert_eq!(
+            dragged_origin((800, 0), (900, 20), (1700, 320)),
+            (1600, 300)
+        );
+        assert_eq!(dragged_origin((100, 50), (120, 60), (20, 10)), (0, 0));
     }
 
     #[test]

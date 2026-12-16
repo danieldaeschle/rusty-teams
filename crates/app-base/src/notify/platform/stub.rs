@@ -76,10 +76,17 @@ pub fn share_geometry(_kind: ShareKind, _id: u64) -> Option<ShareGeometry> {
     None
 }
 
-/// The shared monitor and target on X11, in physical pixels with `scale` 1, plus the X screen
-/// width in pixels so the caller can convert to GPUI's logical units.
+/// Starts moving `window` with the pointer on X11, where overlay popups cannot ask the
+/// window manager to move them. Call [`PointerDrag::step`] until it returns `false`.
 #[cfg(target_os = "linux")]
-pub fn x11_share_geometry(kind: ShareKind, id: u64) -> Option<(ShareGeometry, i32)> {
+pub fn x11_pointer_drag(window: &Window) -> Option<super::x11_monitors::PointerDrag> {
+    super::x11_monitors::PointerDrag::start(super::x11_input::x11_window_id(window)?)
+}
+
+/// The shared monitor and target on X11, in physical pixels with `scale` 1: divide by GPUI's
+/// scale factor for window positions.
+#[cfg(target_os = "linux")]
+pub fn x11_share_geometry(kind: ShareKind, id: u64) -> Option<ShareGeometry> {
     super::x11_monitors::share_geometry(kind, id)
 }
 

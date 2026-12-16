@@ -10,7 +10,7 @@ use x11rb::wrapper::ConnectionExt as _;
 
 const WINDOW_ICON_SIZES: [u32; 3] = [32, 64, 128];
 
-fn x11_window_id(window: &Window) -> Option<u32> {
+pub(crate) fn x11_window_id(window: &Window) -> Option<u32> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
         RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok(),

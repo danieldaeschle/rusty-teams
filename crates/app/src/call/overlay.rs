@@ -8,9 +8,9 @@ use super::model::format_elapsed;
 #[cfg(target_os = "linux")]
 use super::overlay_layout::logical_work;
 use super::overlay_layout::{
-    BAR_POSITION_KEY, BorderVisibility, MINI_POSITION_KEY, bar_collapsed, bar_offset, bar_rect,
-    border_rects, border_thickness, border_visibility, format_position, mini_rect, mini_work_area,
-    parse_position,
+    BAR_POSITION_KEY, BorderVisibility, MINI_POSITION_KEY, bar_collapsed, bar_rect, border_rects,
+    border_thickness, border_visibility, dropped_bar_offset, format_position, mini_rect,
+    mini_work_area, parse_position,
 };
 use super::share_overlay::{
     GALLERY_POSITION_KEY, GalleryLayout, LocalShare, Monitor, Surface, excluded_from_capture,
@@ -114,6 +114,16 @@ impl Placed {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct BarDrag {
+    ended: bool,
+    seen: Option<(i32, i32)>,
+    still_ticks: u32,
+}
+
+/// A platform-driven move (`start_window_move`) has ended once the bar stood still this long.
+const BAR_DRAG_STILL_TICKS: u32 = 5;
+
 struct ShareSession {
     started: Instant,
     source: Option<ShareSource>,
@@ -144,12 +154,13 @@ pub struct CallWindows {
     bar_idle_since: Instant,
     bar_collapsed: bool,
     shown_second: u64,
-    /// Where the user dragged the bar, from the top-left of its work area.
+    /// Where the user dropped the bar: its centre from the work area's top centre, logical px.
     bar_offset: Option<(i32, i32)>,
-    bar_saved: Option<(i32, i32)>,
-    /// The bar position the last tick saw, and the rect this controller last asked for.
-    bar_seen: Option<(i32, i32)>,
-    bar_wanted: Option<ScreenRect>,
+    /// A drag of the bar is under way: started on its grip, ended by `end_bar_drag` or, where
+    /// the platform moves the window itself, by the bar standing still.
+    bar_drag: Option<BarDrag>,
+    /// GPUI's scale on the main window, to turn X11 pixels into logical ones.
+    display_scale: f32,
     mini_saved: Option<(i32, i32)>,
     mini_seen: Option<(i32, i32)>,
     gallery_saved: Option<(i32, i32)>,
@@ -176,14 +187,13 @@ fn display_work_area(cx: &App) -> Option<WorkArea> {
 /// The monitor a share shows, in GPUI's logical units, where the platform has no share
 /// geometry of its own: X11, whose single GPUI display spans every monitor.
 #[cfg(target_os = "linux")]
-fn monitor_work_area(kind: ShareKind, id: u64, cx: &App) -> Option<WorkArea> {
-    let (geometry, screen_pixels) = platform::x11_share_geometry(kind, id)?;
-    let logical_width = f32::from(cx.primary_display()?.bounds().size.width);
-    Some(logical_work(geometry.work, screen_pixels, logical_width))
+fn monitor_work_area(kind: ShareKind, id: u64, scale: f32) -> Option<WorkArea> {
+    let geometry = platform::x11_share_geometry(kind, id)?;
+    Some(logical_work(geometry.work, scale))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn monitor_work_area(_kind: ShareKind, _id: u64, _cx: &App) -> Option<WorkArea> {
+fn monitor_work_area(_kind: ShareKind, _id: u64, _scale: f32) -> Option<WorkArea> {
     None
 }
 
@@ -219,6 +229,7 @@ impl CallWindows {
     /// Points at a main window reopened from the tray.
     pub fn attach_main_window(&mut self, window: &Window) {
         self.main_native = platform::native_handle(window);
+        self.display_scale = window.scale_factor();
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -254,9 +265,8 @@ impl CallWindows {
             bar_collapsed: false,
             shown_second: 0,
             bar_offset: bar_saved,
-            bar_saved,
-            bar_seen: None,
-            bar_wanted: None,
+            bar_drag: None,
+            display_scale: window.scale_factor(),
             mini_saved,
             mini_seen: None,
             gallery_saved,
@@ -540,7 +550,8 @@ impl CallWindows {
         let Some(session) = self.share.as_mut() else {
             return;
         };
-        refresh_geometry |= session.source.as_ref() != Some(&source);
+        let new_source = session.source.as_ref() != Some(&source);
+        refresh_geometry |= new_source;
         session.source = Some(source);
         let shared_window = session
             .source
@@ -553,11 +564,13 @@ impl CallWindows {
                 .as_ref()
                 .and_then(|source| platform::share_geometry(source.kind, source.id));
         }
-        if refresh_geometry && session.geometry.is_none() {
+        // Once per source: an open bar does not follow on Linux, where this is used.
+        if new_source && session.geometry.is_none() {
+            let scale = self.display_scale;
             session.bar_work = session
                 .source
                 .as_ref()
-                .and_then(|source| monitor_work_area(source.kind, source.id, cx));
+                .and_then(|source| monitor_work_area(source.kind, source.id, scale));
         }
         let geometry = session.geometry;
         let bar_work = session.bar_work;
@@ -578,25 +591,19 @@ impl CallWindows {
             .windows
             .get(&Role::Bar)
             .is_some_and(|placed| placed.native.is_some());
-        let collapsed = can_collapse && bar_collapsed(self.pinned, self.bar_idle_since.elapsed());
+        let collapsed = can_collapse
+            && self.bar_drag.is_none()
+            && bar_collapsed(self.pinned, self.bar_idle_since.elapsed());
         if collapsed != self.bar_collapsed || elapsed_seconds != self.shown_second {
             self.bar_collapsed = collapsed;
             self.shown_second = elapsed_seconds;
             cx.notify();
         }
-        if !collapsed {
-            self.follow_dragged_bar(work, cx);
+        // While the user drags the bar nothing places it; the drop decides where it stays.
+        if !self.follow_bar_drag(work, cx) {
+            let rect = bar_rect(work, collapsed, self.bar_offset);
+            self.ensure_window(Role::Bar, rect, work.scale, true, cx);
         }
-        let rect = bar_rect(work, collapsed, self.bar_offset);
-        // Without a native handle (Linux) an open bar cannot be moved, so it stays where it opened.
-        let can_move = self
-            .windows
-            .get(&Role::Bar)
-            .is_none_or(|placed| placed.native.is_some());
-        if can_move || self.bar_wanted.is_none() {
-            self.bar_wanted = Some(rect);
-        }
-        self.ensure_window(Role::Bar, rect, work.scale, true, cx);
         match border_visibility(shared_window.is_some(), geometry.is_some()) {
             BorderVisibility::Show => {
                 let thickness = border_thickness(work.scale);
@@ -621,6 +628,19 @@ impl CallWindows {
         }
     }
 
+    /// The grip of the bar was pressed: a drag starts, and the bar stays expanded during it.
+    pub fn begin_bar_drag(&mut self, cx: &mut Context<Self>) {
+        self.bar_drag = Some(BarDrag::default());
+        self.wake_bar(cx);
+    }
+
+    /// The app moved the bar itself (X11) and the button is up: the next tick takes the drop.
+    pub fn end_bar_drag(&mut self) {
+        if let Some(drag) = self.bar_drag.as_mut() {
+            drag.ended = true;
+        }
+    }
+
     /// The bar window's top-left as the platform sees it, in the units of `work`.
     fn bar_position(&self, work: WorkArea, cx: &mut Context<Self>) -> Option<(i32, i32)> {
         let placed = self.windows.get(&Role::Bar)?;
@@ -637,38 +657,32 @@ impl CallWindows {
         ))
     }
 
-    /// A bar the user dragged stays where it was dropped: its position becomes the offset the
-    /// next placement uses, and is saved once it has stopped moving.
-    fn follow_dragged_bar(&mut self, work: WorkArea, cx: &mut Context<Self>) {
-        let Some(wanted) = self.bar_wanted else {
-            self.bar_seen = None;
-            return;
+    /// `true` while a drag of the bar is under way. When it ends, the drop becomes the offset of
+    /// later placements (kept on the monitor) and is saved for the next share.
+    fn follow_bar_drag(&mut self, work: WorkArea, cx: &mut Context<Self>) -> bool {
+        let Some(mut drag) = self.bar_drag else {
+            return false;
         };
-        let Some(position) = self.bar_position(work, cx) else {
-            return;
-        };
-        let settled = self.bar_seen == Some(position);
-        self.bar_seen = Some(position);
-        if position == (wanted.left, wanted.top) {
-            return;
+        let position = self.bar_position(work, cx);
+        let still = position.is_some() && drag.seen == position;
+        drag.seen = position;
+        drag.still_ticks = if still { drag.still_ticks + 1 } else { 0 };
+        if !drag.ended && drag.still_ticks < BAR_DRAG_STILL_TICKS {
+            self.bar_drag = Some(drag);
+            return true;
         }
-        let moved = ScreenRect {
-            left: position.0,
-            top: position.1,
-            right: position.0 + wanted.width(),
-            bottom: position.1 + wanted.height(),
+        self.bar_drag = None;
+        let Some(position) = position else {
+            return false;
         };
-        let offset = bar_offset(work, moved);
+        let offset = dropped_bar_offset(work, position);
         self.bar_offset = Some(offset);
-        self.bar_wanted = Some(bar_rect(work, false, Some(offset)));
-        if settled && self.bar_saved != Some(offset) {
-            self.bar_saved = Some(offset);
-            let _ = self
-                .app
-                .read(cx)
-                .store
-                .set_meta(BAR_POSITION_KEY, &format_position(offset.0, offset.1));
-        }
+        let _ = self
+            .app
+            .read(cx)
+            .store
+            .set_meta(BAR_POSITION_KEY, &format_position(offset.0, offset.1));
+        false
     }
 
     fn local_share_mode(&self) -> LocalShare {
@@ -713,8 +727,7 @@ impl CallWindows {
             self.raise_stage(cx);
         }
         self.bar_collapsed = false;
-        self.bar_wanted = None;
-        self.bar_seen = None;
+        self.bar_drag = None;
         self.close(Role::Bar, cx);
         self.close_borders(cx);
     }
