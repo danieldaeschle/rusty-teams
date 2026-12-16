@@ -313,12 +313,15 @@ impl PrejoinView {
     fn join(&mut self, cx: &mut Context<Self>) {
         self.preview.stop(cx);
         let options = self.options.clone();
-        self.app
-            .update(cx, |state, cx| state.confirm_prejoin(self.pending_id, options, cx));
+        self.app.update(cx, |state, cx| {
+            state.confirm_prejoin(self.pending_id, options, cx)
+        });
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.app.update(cx, |state, cx| state.cancel_pending_join(self.pending_id, cx));
+        self.app.update(cx, |state, cx| {
+            state.cancel_pending_join(self.pending_id, cx)
+        });
     }
 
     fn preview_status(&self) -> String {

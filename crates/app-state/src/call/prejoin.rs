@@ -141,7 +141,11 @@ impl AppState {
     }
 
     pub fn cancel_pending_join(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
-        if self.prejoin.as_ref().is_some_and(|pending| pending.id == id) {
+        if self
+            .prejoin
+            .as_ref()
+            .is_some_and(|pending| pending.id == id)
+        {
             self.cancel_prejoin(cx);
             return true;
         }

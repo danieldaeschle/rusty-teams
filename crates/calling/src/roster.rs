@@ -784,7 +784,7 @@ mod tests {
         assert!(roster.apply(&delta(json!({"ana": person}))));
         assert!(roster.entries()[0].on_hold);
         assert!(!roster.entries()[0].has_video);
-        assert!(roster.members()[0].joined);
+        assert_eq!(roster.members()[0].mri, "ana");
         roster.apply(&delta(json!({"ana": {"version": 3, "state": "active"}})));
         assert!(roster.entries()[0].on_hold);
 
