@@ -589,8 +589,10 @@ pub(super) async fn prepare(
     )));
 
     if mic.pending() {
-        // Opens nothing yet. WebRTC clears a mute set in Windows on the selected device when the
-        // track is enabled, so that has to be the user's device, not the default one.
+        // Records nothing yet: recording is still off, so this only remembers the device.
+        // Starting the stream here and again when the call goes live is PulseAudio's 9s timeout.
+        // WebRTC clears a mute set in Windows on the selected device when the track is enabled,
+        // so that has to be the user's device, not the default one.
         devices::select_input(&factory, &input);
     }
     let initial = MuteEffect::initial(is_meeting);

@@ -106,9 +106,6 @@ impl AudioSetup {
                     factory.set_adm_recording_enabled(false);
                 }
             }
-            if has_output && *output != DeviceChoice::SystemDefault {
-                devices::select_output(factory, output);
-            }
         }
         if has_input {
             // One device track per distinct WebRTC option set from `device_track_option_sets`:
@@ -139,6 +136,11 @@ impl AudioSetup {
                 .find(|(options, _)| *options == MicSettings::default().device_track_options())
                 .map(|(_, track)| track.clone())
                 .expect("the default options are in the set");
+            // After the voice engine exists. Selecting the speakers before that
+            // is undone by its init, which then opens them a second time.
+            if has_output && *output != DeviceChoice::SystemDefault {
+                devices::select_output(factory, output);
+            }
             return AudioSetup {
                 factory: factory.clone(),
                 track,
