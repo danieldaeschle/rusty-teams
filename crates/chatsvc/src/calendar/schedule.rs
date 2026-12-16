@@ -84,6 +84,9 @@ pub struct NewEvent {
     pub local_start: NaiveDateTime,
     pub local_end: NaiveDateTime,
     pub time_zone_name: Option<String>,
+    /// Days the mailbox-zone date is ahead of the date the user picked (-1, 0 or 1). A
+    /// meeting on weekdays keeps the user's weekdays when the zones fall on other dates.
+    pub day_shift: i64,
     pub attendees: Vec<Attendee>,
     pub repeat: Repeat,
     pub details: String,
@@ -111,6 +114,11 @@ impl Reply {
             Reply::Decline => "decline",
         }
     }
+}
+
+fn shift_weekday(day: Weekday, days: i64) -> Weekday {
+    let index = (i64::from(day.num_days_from_monday()) + days).rem_euclid(7);
+    Weekday::try_from(index as u8).unwrap_or(day)
 }
 
 fn day_name(weekday: Weekday) -> &'static str {
@@ -145,11 +153,17 @@ fn graph_time(event: &NewEvent, local: NaiveDateTime, utc: DateTime<Utc>) -> Val
     }
 }
 
-fn recurrence(repeat: Repeat, start: NaiveDateTime) -> Option<Value> {
+fn recurrence(repeat: Repeat, start: NaiveDateTime, day_shift: i64) -> Option<Value> {
     let (pattern_type, days): (&str, Vec<Weekday>) = match repeat {
         Repeat::Never => return None,
         Repeat::Daily => ("daily", Vec::new()),
-        Repeat::Weekdays => ("weekly", WORK_WEEK.to_vec()),
+        Repeat::Weekdays => (
+            "weekly",
+            WORK_WEEK
+                .iter()
+                .map(|day| shift_weekday(*day, day_shift))
+                .collect(),
+        ),
         Repeat::Weekly => ("weekly", vec![start.weekday()]),
     };
     let mut pattern = json!({"type": pattern_type, "interval": 1});
@@ -182,7 +196,7 @@ pub fn new_event_body(event: &NewEvent) -> Value {
     if !event.details.trim().is_empty() {
         body["body"] = json!({"contentType": "text", "content": event.details});
     }
-    if let Some(recurrence) = recurrence(event.repeat, event.local_start) {
+    if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
         body["recurrence"] = recurrence;
     }
     body
@@ -208,7 +222,7 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
         "isOnlineMeeting": false,
         "showAs": event.show_as.graph_value(),
     });
-    if let Some(recurrence) = recurrence(event.repeat, event.local_start) {
+    if let Some(recurrence) = recurrence(event.repeat, event.local_start, event.day_shift) {
         body["recurrence"] = recurrence;
     }
     body
@@ -586,6 +600,7 @@ mod tests {
             local_start: local(2026, 10, 14, 11, 30),
             local_end: local(2026, 10, 14, 12, 0),
             time_zone_name: None,
+            day_shift: 0,
             attendees: vec![Attendee {
                 name: "Mara Lindqvist".into(),
                 address: "mara@example.invalid".into(),

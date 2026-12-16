@@ -27,6 +27,8 @@ pub struct MeetingDraft {
     pub local_start: NaiveDateTime,
     pub local_end: NaiveDateTime,
     pub time_zone_name: Option<String>,
+    /// Days the mailbox-zone date is ahead of the picked date, see `chatsvc::NewEvent`.
+    pub day_shift: i64,
     pub repeat: Repeat,
     pub details: String,
     pub show_as: ShowAs,
@@ -82,12 +84,28 @@ pub fn draft_from_form(
     if end <= start {
         return Err(app_base::ui_locale::tr("calls.meeting.err_order"));
     }
+    // The event goes out as wall-clock time in the mailbox zone. When the computer is in
+    // another zone, the typed time has to be moved into that zone first, or the meeting
+    // lands hours off (#882).
+    let in_mailbox_zone = |moment: DateTime<Utc>| {
+        let name = time_zone_name.as_deref()?;
+        teams_core::local_time(name, moment)
+            .map(|local| local.naive_local())
+            // IANA names and Windows zones the table above does not list.
+            .or_else(|| {
+                chatsvc::ical::resolve_tzid(name)
+                    .map(|zone| moment.with_timezone(&zone).naive_local())
+            })
+    };
+    let local_start = in_mailbox_zone(start).unwrap_or(date.and_time(values.start));
+    let local_end = in_mailbox_zone(end).unwrap_or(date.and_time(values.end));
     Ok(MeetingDraft {
         subject: subject.to_owned(),
         start,
         end,
-        local_start: date.and_time(values.start),
-        local_end: date.and_time(values.end),
+        local_start,
+        local_end,
+        day_shift: (local_start.date() - date).num_days(),
         time_zone_name,
         repeat: values.repeat,
         details: values.details.trim().to_owned(),
@@ -784,6 +802,157 @@ mod tests {
             draft.time_zone_name.as_deref(),
             Some("W. Europe Standard Time")
         );
+    }
+
+    #[test]
+    fn a_computer_in_another_zone_than_the_mailbox_keeps_the_typed_moment() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Never,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(
+            draft.start,
+            Utc.with_ymd_and_hms(2026, 10, 14, 18, 0, 0).unwrap()
+        );
+        // 18:00 UTC is 20:00 in Berlin summer time, the wall-clock time sent with that zone.
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(draft.local_end.to_string(), "2026-10-14 20:30:00");
+    }
+
+    #[test]
+    fn a_weekly_meeting_from_another_zone_repeats_on_the_mailbox_day() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(20, 0),
+                end: time(20, 30),
+                repeat: Repeat::Weekly,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        let body = chatsvc::new_event_body(&chatsvc::NewEvent {
+            subject: draft.subject,
+            start: draft.start,
+            end: draft.end,
+            local_start: draft.local_start,
+            local_end: draft.local_end,
+            time_zone_name: draft.time_zone_name,
+            day_shift: draft.day_shift,
+            attendees: Vec::new(),
+            repeat: draft.repeat,
+            details: draft.details,
+            show_as: draft.show_as,
+        });
+        // Wednesday 20:00 in Pacific time is Thursday 05:00 in Berlin.
+        assert_eq!(body["start"]["dateTime"], "2026-10-15T05:00:00");
+        assert_eq!(body["start"]["timeZone"], "W. Europe Standard Time");
+        assert_eq!(body["recurrence"]["range"]["startDate"], "2026-10-15");
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            serde_json::json!(["thursday"])
+        );
+    }
+
+    #[test]
+    fn a_weekday_meeting_keeps_the_typed_weekdays_when_the_mailbox_date_is_ahead() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Standup".into(),
+                date: NaiveDate::from_ymd_opt(2026, 10, 16),
+                start: time(20, 0),
+                end: time(20, 15),
+                repeat: Repeat::Weekdays,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("W. Europe Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.day_shift, 1);
+        let body = chatsvc::new_event_body(&chatsvc::NewEvent {
+            subject: draft.subject,
+            start: draft.start,
+            end: draft.end,
+            local_start: draft.local_start,
+            local_end: draft.local_end,
+            time_zone_name: draft.time_zone_name,
+            day_shift: draft.day_shift,
+            attendees: Vec::new(),
+            repeat: draft.repeat,
+            details: draft.details,
+            show_as: draft.show_as,
+        });
+        // Friday 20:00 in Pacific time is Saturday 05:00 in Berlin: Monday to Friday there
+        // are Tuesday to Saturday in Berlin.
+        assert_eq!(body["start"]["dateTime"], "2026-10-17T05:00:00");
+        assert_eq!(
+            body["recurrence"]["pattern"]["daysOfWeek"],
+            serde_json::json!(["tuesday", "wednesday", "thursday", "friday", "saturday"])
+        );
+    }
+
+    #[test]
+    fn an_iana_mailbox_zone_is_converted_too() {
+        let pacific = FixedOffset::west_opt(7 * 3600).unwrap();
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Weekly,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &pacific,
+            Some("Europe/Berlin".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 20:00:00");
+        assert_eq!(draft.day_shift, 0);
+    }
+
+    #[test]
+    fn an_unknown_mailbox_zone_keeps_the_typed_wall_clock_time() {
+        let draft = draft_from_form(
+            FormValues {
+                subject: "Planning".into(),
+                date: day(),
+                start: time(11, 0),
+                end: time(11, 30),
+                repeat: Repeat::Never,
+                details: String::new(),
+                show_as: ShowAs::Busy,
+                people: Vec::new(),
+            },
+            &plus_two(),
+            Some("Somewhere Standard Time".into()),
+        )
+        .unwrap();
+        assert_eq!(draft.local_start.to_string(), "2026-10-14 11:00:00");
     }
 
     #[test]

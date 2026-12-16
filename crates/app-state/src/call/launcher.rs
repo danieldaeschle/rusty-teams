@@ -200,6 +200,7 @@ impl CallLauncher {
             local_start: draft.local_start,
             local_end: draft.local_end,
             time_zone_name: draft.time_zone_name,
+            day_shift: draft.day_shift,
             attendees,
             repeat: draft.repeat,
             details: draft.details,
