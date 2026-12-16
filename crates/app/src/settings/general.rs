@@ -91,7 +91,9 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         })
         .child(confirm_quit_row(app, cx))
         .child(ask_where_row(app, cx))
-        .child(away_after_row(app, cx))
+        .when(app.read(cx).mode.capabilities().work_presence, |rows| {
+            rows.child(away_after_row(app, cx))
+        })
         .children(external_browser_rows(app, cx))
         .children(install_rows(cx))
         .children(update_rows(cx))
@@ -180,8 +182,8 @@ fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
     })
 }
 
-/// Local database, per account and org. Teams has no such setting; it always uses five
-/// minutes, the default here (#774). Applied to the running presence at its next sample.
+/// Local database, one value per account for every org (ADR 0043). Teams has no such setting;
+/// it always uses five minutes, the default here (#774). Applied at the next sample.
 fn away_after_row(app: &Entity<AppState>, cx: &App) -> Div {
     let store = app.read(cx).store.clone();
     let current = user_activity::load_away_after(&store);
@@ -192,7 +194,9 @@ fn away_after_row(app: &Entity<AppState>, cx: &App) -> Div {
             away_after == current,
             move |cx| {
                 user_activity::save_away_after(&store, away_after);
-                cx.global::<UserInputHandle>().0.set_away_after(away_after);
+                if let Some(input) = cx.try_global::<UserInputHandle>() {
+                    input.0.set_away_after(away_after);
+                }
                 cx.refresh_windows();
             },
         )
@@ -215,10 +219,12 @@ fn away_after_row(app: &Entity<AppState>, cx: &App) -> Div {
 }
 
 fn away_after_label(away_after: Option<Duration>) -> String {
-    match away_after {
-        Some(after) => tr_with(
-            "settings.general.away_after_minutes",
-            &[("count", &(after.as_secs() / 60).to_string())],
+    match away_after.map(|after| after.as_secs() / 60) {
+        Some(60) => tr("status.duration_1_hour"),
+        Some(120) => tr("status.duration_2_hours"),
+        Some(minutes) => tr_with(
+            "settings.calendar.minutes",
+            &[("count", &minutes.to_string())],
         ),
         None => tr("settings.general.away_after_never"),
     }

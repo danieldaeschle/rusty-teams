@@ -133,8 +133,8 @@ pub fn track(input: Arc<UserInput>) -> watch::Receiver<bool> {
     receiver
 }
 
-/// Local database, per account and org, like the other app-only settings. Teams has no such
-/// setting; its time is the default.
+/// Local database, one value per account for every org: there is one input tracker per app.
+/// Teams has no such setting; its time is the default (ADR 0043).
 pub fn load_away_after(store: &store::Store) -> Option<Duration> {
     let value = store.meta(AWAY_AFTER_KEY).ok().flatten();
     parse_away_after(value.as_deref())
