@@ -131,13 +131,25 @@ impl Render for ShareBarView {
             .font_weight(FontWeight::SEMIBOLD)
             .on_mouse_move(wake_on_move)
             .child(
-                div()
-                    .size(px(8.))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(theme::red()),
+                // The status dot and label are the grip: drag them to move the bar.
+                h_flex()
+                    .id("share-bar-drag")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(6.))
+                    .items_center()
+                    .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                    .child(
+                        div()
+                            .size(px(8.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(theme::red()),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(text)),
             )
-            .child(div().flex_1().min_w_0().truncate().child(text))
             .child(mute_button(
                 &self.app,
                 &call.model,

@@ -47,7 +47,7 @@ core-foundation-sys = "0.8"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wl-clipboard-rs = "0.9"
-x11rb = { version = "0.13", features = ["shape"] }
+x11rb = { version = "0.13", features = ["shape", "randr"] }
 ksni = { version = "0.3", features = ["blocking"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 libpulse-binding = "2.30.1"

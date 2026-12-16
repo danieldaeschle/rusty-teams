@@ -21,19 +21,92 @@ pub fn border_thickness(scale: f32) -> i32 {
     scaled(BORDER_THICKNESS, scale).max(1)
 }
 
-pub fn bar_rect(work: WorkArea, collapsed: bool) -> ScreenRect {
-    let (width, height) = if collapsed {
-        (HANDLE_WIDTH, HANDLE_HEIGHT)
-    } else {
-        (BAR_WIDTH, BAR_HEIGHT)
+pub const BAR_POSITION_KEY: &str = "share_bar_position";
+
+/// The bar at the top centre of `work`, or where the user dragged it: `offset` is the expanded
+/// bar's top-left from the work area's top-left, kept inside the work area. The collapsed
+/// handle sits centred under where the expanded bar is.
+pub fn bar_rect(work: WorkArea, collapsed: bool, offset: Option<(i32, i32)>) -> ScreenRect {
+    let bar_width = scaled(BAR_WIDTH, work.scale);
+    let bar_height = scaled(BAR_HEIGHT, work.scale);
+    let (left, top) = match offset {
+        Some((dx, dy)) => (
+            (work.left + dx).clamp(work.left, (work.right - bar_width).max(work.left)),
+            (work.top + dy).clamp(work.top, (work.bottom - bar_height).max(work.top)),
+        ),
+        None => (
+            work.left + ((work.right - work.left) - bar_width) / 2,
+            work.top,
+        ),
     };
-    let width = scaled(width, work.scale);
-    let left = work.left + ((work.right - work.left) - width) / 2;
+    if !collapsed {
+        return ScreenRect {
+            left,
+            top,
+            right: left + bar_width,
+            bottom: top + bar_height,
+        };
+    }
+    let width = scaled(HANDLE_WIDTH, work.scale);
+    let left = left + (bar_width - width) / 2;
     ScreenRect {
         left,
-        top: work.top,
+        top,
         right: left + width,
-        bottom: work.top + scaled(height, work.scale),
+        bottom: top + scaled(HANDLE_HEIGHT, work.scale),
+    }
+}
+
+/// Where an expanded bar at `rect` sits in `work`, as stored for the next share.
+pub fn bar_offset(work: WorkArea, rect: ScreenRect) -> (i32, i32) {
+    (rect.left - work.left, rect.top - work.top)
+}
+
+/// `screen_pixels / logical_width`: how many physical pixels one GPUI logical pixel spans.
+fn pixel_ratio(screen_pixels: i32, logical_width: f32) -> Option<f32> {
+    let ratio = screen_pixels as f32 / logical_width;
+    (logical_width > 0. && ratio.is_finite() && ratio > 0.).then_some(ratio)
+}
+
+fn to_logical(value: i32, ratio: f32) -> i32 {
+    (value as f32 / ratio).round() as i32
+}
+
+/// An X11 rectangle in physical pixels, in GPUI's logical units. GPUI on X11 sizes its one
+/// display as the X screen divided by its scale, so the two widths give that scale.
+pub fn logical_rect(rect: ScreenRect, screen_pixels: i32, logical_width: f32) -> ScreenRect {
+    let Some(ratio) = pixel_ratio(screen_pixels, logical_width) else {
+        return rect;
+    };
+    ScreenRect {
+        left: to_logical(rect.left, ratio),
+        top: to_logical(rect.top, ratio),
+        right: to_logical(rect.right, ratio),
+        bottom: to_logical(rect.bottom, ratio),
+    }
+}
+
+/// Like [`logical_rect`] for a work area, which then has scale 1 as GPUI's display does.
+pub fn logical_work(work: WorkArea, screen_pixels: i32, logical_width: f32) -> WorkArea {
+    if pixel_ratio(screen_pixels, logical_width).is_none() {
+        return work;
+    }
+    let rect = logical_rect(
+        ScreenRect {
+            left: work.left,
+            top: work.top,
+            right: work.right,
+            bottom: work.bottom,
+        },
+        screen_pixels,
+        logical_width,
+    );
+    WorkArea {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        scale: 1.,
     }
 }
 
@@ -142,7 +215,7 @@ mod tests {
 
     #[test]
     fn bar_is_centred_at_the_top() {
-        let rect = bar_rect(work(1.), false);
+        let rect = bar_rect(work(1.), false, None);
         assert_eq!(
             (rect.left, rect.top, rect.right, rect.bottom),
             (770, 0, 1150, 40)
@@ -158,7 +231,7 @@ mod tests {
             bottom: 1140,
             scale: 1.5,
         };
-        let rect = bar_rect(second, false);
+        let rect = bar_rect(second, false, None);
         assert_eq!(rect.width(), 570);
         assert_eq!(rect.height(), 60);
         assert_eq!(rect.top, 100);
@@ -167,8 +240,78 @@ mod tests {
 
     #[test]
     fn collapsed_bar_is_a_thin_handle() {
-        let rect = bar_rect(work(1.), true);
+        let rect = bar_rect(work(1.), true, None);
         assert_eq!((rect.width(), rect.height(), rect.top), (120, 6, 0));
+    }
+
+    #[test]
+    fn a_dragged_bar_keeps_its_place_on_the_monitor() {
+        let second = WorkArea {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1080,
+            scale: 1.,
+        };
+        let rect = bar_rect(second, false, Some((100, 300)));
+        assert_eq!(
+            (rect.left, rect.top, rect.width(), rect.height()),
+            (2020, 300, 380, 40)
+        );
+        assert_eq!(bar_offset(second, rect), (100, 300));
+    }
+
+    #[test]
+    fn a_dragged_bar_stays_on_its_monitor() {
+        let rect = bar_rect(work(1.), false, Some((5000, -50)));
+        assert_eq!((rect.left, rect.top), (1920 - 380, 0));
+        let rect = bar_rect(work(1.), false, Some((-10, 5000)));
+        assert_eq!((rect.left, rect.top), (0, 1040 - 40));
+    }
+
+    #[test]
+    fn the_collapsed_handle_sits_centred_under_where_the_bar_was() {
+        let bar = bar_rect(work(1.), false, Some((100, 300)));
+        let handle = bar_rect(work(1.), true, Some((100, 300)));
+        assert_eq!(handle.top, bar.top);
+        assert_eq!(handle.left + handle.width() / 2, bar.left + bar.width() / 2);
+        assert_eq!((handle.width(), handle.height()), (120, 6));
+    }
+
+    #[test]
+    fn physical_x11_pixels_become_gpui_logical_units() {
+        let physical = WorkArea {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1080,
+            scale: 1.,
+        };
+        // A 3840 px X screen that GPUI reports as 1920 logical px wide: scale 2.
+        let logical = logical_work(physical, 3840, 1920.);
+        assert_eq!(
+            (logical.left, logical.top, logical.right, logical.bottom),
+            (960, 0, 1920, 540)
+        );
+        assert_eq!(logical.scale, 1.);
+        let target = ScreenRect {
+            left: 1920,
+            top: 100,
+            right: 2920,
+            bottom: 600,
+        };
+        assert_eq!(
+            logical_rect(target, 3840, 1920.),
+            ScreenRect {
+                left: 960,
+                top: 50,
+                right: 1460,
+                bottom: 300
+            }
+        );
+        // Scale 1, or an unknown GPUI width: unchanged.
+        assert_eq!(logical_work(physical, 3840, 3840.), physical);
+        assert_eq!(logical_work(physical, 3840, 0.), physical);
     }
 
     #[test]

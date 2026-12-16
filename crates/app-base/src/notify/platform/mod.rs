@@ -23,6 +23,8 @@ mod stub;
 #[cfg(target_os = "linux")]
 mod x11_input;
 #[cfg(target_os = "linux")]
+mod x11_monitors;
+#[cfg(target_os = "linux")]
 pub use linux_badge::LauncherBadge;
 #[cfg(target_os = "linux")]
 pub use linux_notifications::{

@@ -76,6 +76,13 @@ pub fn share_geometry(_kind: ShareKind, _id: u64) -> Option<ShareGeometry> {
     None
 }
 
+/// The shared monitor and target on X11, in physical pixels with `scale` 1, plus the X screen
+/// width in pixels so the caller can convert to GPUI's logical units.
+#[cfg(target_os = "linux")]
+pub fn x11_share_geometry(kind: ShareKind, id: u64) -> Option<(ShareGeometry, i32)> {
+    super::x11_monitors::share_geometry(kind, id)
+}
+
 pub fn system_quiet() -> bool {
     #[cfg(target_os = "linux")]
     {

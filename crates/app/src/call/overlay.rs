@@ -5,9 +5,12 @@ use calling::{ShareKind, ShareSource};
 use gpui_kit::*;
 
 use super::model::format_elapsed;
+#[cfg(target_os = "linux")]
+use super::overlay_layout::logical_work;
 use super::overlay_layout::{
-    BorderVisibility, MINI_POSITION_KEY, bar_collapsed, bar_rect, border_rects, border_thickness,
-    border_visibility, format_position, mini_rect, mini_work_area, parse_position,
+    BAR_POSITION_KEY, BorderVisibility, MINI_POSITION_KEY, bar_collapsed, bar_offset, bar_rect,
+    border_rects, border_thickness, border_visibility, format_position, mini_rect, mini_work_area,
+    parse_position,
 };
 use super::share_overlay::{
     GALLERY_POSITION_KEY, GalleryLayout, LocalShare, Monitor, Surface, excluded_from_capture,
@@ -115,6 +118,9 @@ struct ShareSession {
     started: Instant,
     source: Option<ShareSource>,
     geometry: Option<ShareGeometry>,
+    /// Where the bar goes when the platform has no share geometry: the shared X11 monitor.
+    /// Kept apart from `geometry` so Linux draws no share border it cannot keep out of capture.
+    bar_work: Option<WorkArea>,
     minimize_checked: bool,
 }
 
@@ -138,6 +144,12 @@ pub struct CallWindows {
     bar_idle_since: Instant,
     bar_collapsed: bool,
     shown_second: u64,
+    /// Where the user dragged the bar, from the top-left of its work area.
+    bar_offset: Option<(i32, i32)>,
+    bar_saved: Option<(i32, i32)>,
+    /// The bar position the last tick saw, and the rect this controller last asked for.
+    bar_seen: Option<(i32, i32)>,
+    bar_wanted: Option<ScreenRect>,
     mini_saved: Option<(i32, i32)>,
     mini_seen: Option<(i32, i32)>,
     gallery_saved: Option<(i32, i32)>,
@@ -161,6 +173,20 @@ fn display_work_area(cx: &App) -> Option<WorkArea> {
     })
 }
 
+/// The monitor a share shows, in GPUI's logical units, where the platform has no share
+/// geometry of its own: X11, whose single GPUI display spans every monitor.
+#[cfg(target_os = "linux")]
+fn monitor_work_area(kind: ShareKind, id: u64, cx: &App) -> Option<WorkArea> {
+    let (geometry, screen_pixels) = platform::x11_share_geometry(kind, id)?;
+    let logical_width = f32::from(cx.primary_display()?.bounds().size.width);
+    Some(logical_work(geometry.work, screen_pixels, logical_width))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn monitor_work_area(_kind: ShareKind, _id: u64, _cx: &App) -> Option<WorkArea> {
+    None
+}
+
 fn overlay_options(role: Role, rect: ScreenRect, scale: f32) -> WindowOptions {
     let bounds = Bounds::new(
         point(px(rect.left as f32 / scale), px(rect.top as f32 / scale)),
@@ -178,7 +204,7 @@ fn overlay_options(role: Role, rect: ScreenRect, scale: f32) -> WindowOptions {
         // Linux: asked for server decorations (GPUI's default), KWin puts a title bar on the
         // popup. The window grows by the client frame instead (`Root::content_sized`).
         window_decorations: Some(WindowDecorations::Client),
-        is_movable: matches!(role, Role::Mini | Role::Gallery),
+        is_movable: matches!(role, Role::Bar | Role::Mini | Role::Gallery),
         is_resizable: false,
         is_minimizable: false,
         window_background: match role {
@@ -206,6 +232,7 @@ impl CallWindows {
         };
         let mini_saved = saved_position(MINI_POSITION_KEY, cx);
         let gallery_saved = saved_position(GALLERY_POSITION_KEY, cx);
+        let bar_saved = saved_position(BAR_POSITION_KEY, cx);
         let windows = CallWindows {
             app,
             main_native: platform::native_handle(window),
@@ -226,6 +253,10 @@ impl CallWindows {
             bar_idle_since: Instant::now(),
             bar_collapsed: false,
             shown_second: 0,
+            bar_offset: bar_saved,
+            bar_saved,
+            bar_seen: None,
+            bar_wanted: None,
             mini_saved,
             mini_seen: None,
             gallery_saved,
@@ -501,6 +532,7 @@ impl CallWindows {
                 started: Instant::now(),
                 source: None,
                 geometry: None,
+                bar_work: None,
                 minimize_checked: false,
             });
             refresh_geometry = true;
@@ -521,7 +553,14 @@ impl CallWindows {
                 .as_ref()
                 .and_then(|source| platform::share_geometry(source.kind, source.id));
         }
+        if refresh_geometry && session.geometry.is_none() {
+            session.bar_work = session
+                .source
+                .as_ref()
+                .and_then(|source| monitor_work_area(source.kind, source.id, cx));
+        }
         let geometry = session.geometry;
+        let bar_work = session.bar_work;
         let elapsed_seconds = session.started.elapsed().as_secs();
         let check_minimize = !std::mem::replace(&mut session.minimize_checked, true);
         if check_minimize {
@@ -529,6 +568,7 @@ impl CallWindows {
         }
         let Some(work) = geometry
             .map(|geometry| geometry.work)
+            .or(bar_work)
             .or(self.work_area)
             .or_else(|| display_work_area(cx))
         else {
@@ -544,7 +584,19 @@ impl CallWindows {
             self.shown_second = elapsed_seconds;
             cx.notify();
         }
-        self.ensure_window(Role::Bar, bar_rect(work, collapsed), work.scale, true, cx);
+        if !collapsed {
+            self.follow_dragged_bar(work, cx);
+        }
+        let rect = bar_rect(work, collapsed, self.bar_offset);
+        // Without a native handle (Linux) an open bar cannot be moved, so it stays where it opened.
+        let can_move = self
+            .windows
+            .get(&Role::Bar)
+            .is_none_or(|placed| placed.native.is_some());
+        if can_move || self.bar_wanted.is_none() {
+            self.bar_wanted = Some(rect);
+        }
+        self.ensure_window(Role::Bar, rect, work.scale, true, cx);
         match border_visibility(shared_window.is_some(), geometry.is_some()) {
             BorderVisibility::Show => {
                 let thickness = border_thickness(work.scale);
@@ -566,6 +618,56 @@ impl CallWindows {
                 }
             }
             BorderVisibility::Close => self.close_borders(cx),
+        }
+    }
+
+    /// The bar window's top-left as the platform sees it, in the units of `work`.
+    fn bar_position(&self, work: WorkArea, cx: &mut Context<Self>) -> Option<(i32, i32)> {
+        let placed = self.windows.get(&Role::Bar)?;
+        if let Some(rect) = placed.native.and_then(platform::window_rect) {
+            return Some((rect.left, rect.top));
+        }
+        let origin = placed
+            .handle
+            .update(cx, |_, window, _| window.bounds().origin)
+            .ok()?;
+        Some((
+            (f32::from(origin.x) * work.scale).round() as i32,
+            (f32::from(origin.y) * work.scale).round() as i32,
+        ))
+    }
+
+    /// A bar the user dragged stays where it was dropped: its position becomes the offset the
+    /// next placement uses, and is saved once it has stopped moving.
+    fn follow_dragged_bar(&mut self, work: WorkArea, cx: &mut Context<Self>) {
+        let Some(wanted) = self.bar_wanted else {
+            self.bar_seen = None;
+            return;
+        };
+        let Some(position) = self.bar_position(work, cx) else {
+            return;
+        };
+        let settled = self.bar_seen == Some(position);
+        self.bar_seen = Some(position);
+        if position == (wanted.left, wanted.top) {
+            return;
+        }
+        let moved = ScreenRect {
+            left: position.0,
+            top: position.1,
+            right: position.0 + wanted.width(),
+            bottom: position.1 + wanted.height(),
+        };
+        let offset = bar_offset(work, moved);
+        self.bar_offset = Some(offset);
+        self.bar_wanted = Some(bar_rect(work, false, Some(offset)));
+        if settled && self.bar_saved != Some(offset) {
+            self.bar_saved = Some(offset);
+            let _ = self
+                .app
+                .read(cx)
+                .store
+                .set_meta(BAR_POSITION_KEY, &format_position(offset.0, offset.1));
         }
     }
 
@@ -611,6 +713,8 @@ impl CallWindows {
             self.raise_stage(cx);
         }
         self.bar_collapsed = false;
+        self.bar_wanted = None;
+        self.bar_seen = None;
         self.close(Role::Bar, cx);
         self.close_borders(cx);
     }
