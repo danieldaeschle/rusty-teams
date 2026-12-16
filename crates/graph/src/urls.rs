@@ -66,6 +66,10 @@ pub fn mailbox_settings() -> String {
     format!("{GRAPH}/v1.0/me/mailboxSettings")
 }
 
+pub fn master_categories() -> String {
+    format!("{GRAPH}/v1.0/me/outlook/masterCategories")
+}
+
 pub fn get_schedule() -> String {
     format!("{GRAPH}/v1.0/me/calendar/getSchedule")
 }
