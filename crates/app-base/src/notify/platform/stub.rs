@@ -125,7 +125,7 @@ impl Tray {
         None
     }
 
-    pub fn set_app_icon(&mut self, _icon_png: &[u8], _mention: bool) {}
+    pub fn set_app_icon(&mut self, _icon_png: &[u8], _dot: super::TrayDot) {}
 
     pub fn poll(&self) -> Vec<TrayCommand> {
         Vec::new()

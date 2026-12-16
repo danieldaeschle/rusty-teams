@@ -10,19 +10,19 @@ use ksni::blocking::{Handle, TrayMethods as _};
 use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{Category, Icon, MenuItem, ToolTip};
 
-use super::{TrayCommand, TrayPresence};
+use super::{TrayCommand, TrayDot, TrayPresence};
 use crate::linux_desktop::{DESKTOP_ID, Layout, TRAY_GLYPH_NAMES, refresh_desktop_caches};
 use crate::notify::tray_status;
 use crate::notify::wake::Waker;
 
 const TRAY_ICON_SIZES: [u32; 3] = [22, 32, 64];
-const DOT_COLOR: [u8; 4] = [0xef, 0x44, 0x44, 0xff];
 /// One-colour glyphs the tray host paints in the panel's text colour: Plasma through the
-/// `ColorScheme-Text` class, GTK hosts through the `-symbolic` name (the dot keeps a red
-/// through the `error` class). An icon theme without `FollowsColorScheme` shows the colour in
+/// `ColorScheme-Text` class, GTK hosts through the `-symbolic` name (the dot keeps its colour
+/// through the `warning` and `error` classes). An icon theme without `FollowsColorScheme` shows the colour in
 /// the file, which is light for the dark panel most desktops have.
-const SYMBOLIC_GLYPHS: [&str; 2] = [
+const SYMBOLIC_GLYPHS: [&str; 3] = [
     include_str!("tray-symbolic.svg"),
+    include_str!("tray-activity-symbolic.svg"),
     include_str!("tray-unread-symbolic.svg"),
 ];
 
@@ -55,9 +55,9 @@ struct Item {
     labels: Labels,
     title: String,
     forced: Option<ForcedKind>,
-    mention: bool,
-    plain: Vec<Icon>,
-    dotted: Vec<Icon>,
+    dot: TrayDot,
+    /// Per `TrayDot`, the icon in every tray size.
+    icons: [Vec<Icon>; 3],
     /// The host gets the name of a symbolic glyph. False when the glyphs could not be written
     /// or the user chose another app icon: the host then shows the coloured pixmap.
     symbolic: bool,
@@ -147,16 +147,12 @@ impl ksni::Tray for Item {
         if !self.symbolic {
             return String::new();
         }
-        TRAY_GLYPH_NAMES[usize::from(self.mention)].to_owned()
+        TRAY_GLYPH_NAMES[self.dot as usize].to_owned()
     }
 
     /// What a host shows when it cannot load the named glyph.
     fn icon_pixmap(&self) -> Vec<Icon> {
-        if self.mention {
-            self.dotted.clone()
-        } else {
-            self.plain.clone()
-        }
+        self.icons[self.dot as usize].clone()
     }
 
     fn tool_tip(&self) -> ToolTip {
@@ -207,7 +203,7 @@ impl Tray {
     /// `None` when there is no session bus or no tray host (no StatusNotifierWatcher).
     /// Menu clicks wake `waker`'s loop, which then polls them.
     pub fn new(presence: TrayPresence, icon_png: &[u8], waker: Waker) -> Option<Self> {
-        let (plain, dotted) = tray_icons(icon_png)?;
+        let icons = tray_icons(icon_png)?;
         let (sender, receiver) = channel();
         let item = Item {
             commands: sender,
@@ -215,9 +211,8 @@ impl Tray {
             labels: Labels::current(),
             title: presence.title,
             forced: presence.forced,
-            mention: presence.mention,
-            plain,
-            dotted,
+            dot: presence.dot,
+            icons,
             symbolic: is_default_icon(icon_png) && install_symbolic_icons(),
         };
         // Flatpak's bus proxy does not let the app own `org.kde.StatusNotifierItem-*`, so there the
@@ -247,16 +242,15 @@ impl Tray {
         receiver.try_iter().collect()
     }
 
-    pub fn set_app_icon(&mut self, icon_png: &[u8], mention: bool) {
-        let Some((plain, dotted)) = tray_icons(icon_png) else {
+    pub fn set_app_icon(&mut self, icon_png: &[u8], dot: TrayDot) {
+        let Some(icons) = tray_icons(icon_png) else {
             return;
         };
         // The app icon chosen in Settings shows as it is; only the default one has a glyph.
         let symbolic = is_default_icon(icon_png) && install_symbolic_icons();
         self.handle.update(move |item| {
-            item.plain = plain;
-            item.dotted = dotted;
-            item.mention = mention;
+            item.icons = icons;
+            item.dot = dot;
             item.symbolic = symbolic;
         });
     }
@@ -267,7 +261,7 @@ impl Tray {
             item.labels = labels;
             item.title = presence.title;
             item.forced = presence.forced;
-            item.mention = presence.mention;
+            item.dot = presence.dot;
         });
     }
 }
@@ -329,30 +323,27 @@ fn write_symbolic_icons(layout: &Layout) -> io::Result<bool> {
     Ok(written)
 }
 
-/// The icon in every tray size, plain and with the unread dot, as ARGB32 big endian.
-fn tray_icons(icon_png: &[u8]) -> Option<(Vec<Icon>, Vec<Icon>)> {
+/// Per `TrayDot`, the icon in every tray size as ARGB32 big endian.
+fn tray_icons(icon_png: &[u8]) -> Option<[Vec<Icon>; 3]> {
     let decoded = image::load_from_memory(icon_png).ok()?;
-    let mut plain = Vec::new();
-    let mut dotted = Vec::new();
-    for size in TRAY_ICON_SIZES {
-        let resized = decoded
-            .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
-            .to_rgba8();
-        let mut with_dot = resized.clone();
-        let radius = size as f32 * 0.22;
-        let center = size as f32 - radius - 0.5;
-        for (column, row, pixel) in with_dot.enumerate_pixels_mut() {
-            let distance = ((column as f32 + 0.5 - center).powi(2)
-                + (row as f32 + 0.5 - center).powi(2))
-            .sqrt();
-            if distance <= radius {
-                *pixel = image::Rgba(DOT_COLOR);
-            }
-        }
-        plain.push(argb_icon(size, resized.as_raw()));
-        dotted.push(argb_icon(size, with_dot.as_raw()));
-    }
-    Some((plain, dotted))
+    let resized: Vec<_> = TRAY_ICON_SIZES
+        .into_iter()
+        .map(|size| {
+            decoded
+                .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+                .to_rgba8()
+        })
+        .collect();
+    Some(TrayDot::ALL.map(|dot| {
+        resized
+            .iter()
+            .map(|image| {
+                let mut image = image.clone();
+                dot.paint(&mut image);
+                argb_icon(image.width(), image.as_raw())
+            })
+            .collect()
+    }))
 }
 
 fn argb_icon(size: u32, rgba: &[u8]) -> Icon {
@@ -389,16 +380,15 @@ mod tests {
         fs::remove_dir_all(data).unwrap();
     }
 
-    fn item(symbolic: bool, mention: bool) -> Item {
+    fn item(symbolic: bool, dot: TrayDot) -> Item {
         Item {
             commands: channel().0,
             waker: crate::notify::wake::channel().0,
             labels: Labels::current(),
             title: String::new(),
             forced: None,
-            mention,
-            plain: Vec::new(),
-            dotted: Vec::new(),
+            dot,
+            icons: Default::default(),
             symbolic,
         }
     }
@@ -407,12 +397,19 @@ mod tests {
     fn the_host_gets_the_glyph_name_or_none_for_the_pixmap() {
         use ksni::Tray as _;
 
-        assert_eq!(item(true, false).icon_name(), "rusty-teams-tray-symbolic");
         assert_eq!(
-            item(true, true).icon_name(),
+            item(true, TrayDot::None).icon_name(),
+            "rusty-teams-tray-symbolic"
+        );
+        assert_eq!(
+            item(true, TrayDot::Activity).icon_name(),
+            "rusty-teams-tray-activity-symbolic"
+        );
+        assert_eq!(
+            item(true, TrayDot::Alert).icon_name(),
             "rusty-teams-tray-unread-symbolic"
         );
-        assert!(item(false, true).icon_name().is_empty());
+        assert!(item(false, TrayDot::Alert).icon_name().is_empty());
         assert!(is_default_icon(
             crate::appearance::AppIcon::RustyTeams.png()
         ));
@@ -422,17 +419,22 @@ mod tests {
     #[test]
     fn icons_come_in_every_size_as_argb() {
         let png = crate::appearance::AppIcon::RustyTeams.png();
-        let (plain, dotted) = tray_icons(png).unwrap();
+        let [plain, amber, red] = tray_icons(png).unwrap();
         assert_eq!(plain.len(), TRAY_ICON_SIZES.len());
         for (icon, size) in plain.iter().zip(TRAY_ICON_SIZES) {
             assert_eq!((icon.width, icon.height), (size as i32, size as i32));
             assert_eq!(icon.data.len(), (size * size * 4) as usize);
         }
-        let last = dotted.last().unwrap();
-        let bottom_right = last.data.len() - 4 * (last.width as usize * 12 + 12);
-        assert_eq!(
-            &last.data[bottom_right..bottom_right + 4],
-            &[0xff, 0xef, 0x44, 0x44]
+        let dot_pixel = |icons: &[Icon]| {
+            let last = icons.last().unwrap();
+            let bottom_right = last.data.len() - 4 * (last.width as usize * 12 + 12);
+            last.data[bottom_right..bottom_right + 4].to_vec()
+        };
+        assert_eq!(dot_pixel(&amber), [0xff, 0xf5, 0x9e, 0x0b]);
+        assert_eq!(dot_pixel(&red), [0xff, 0xef, 0x44, 0x44]);
+        assert!(
+            ![[0xff, 0xf5, 0x9e, 0x0b], [0xff, 0xef, 0x44, 0x44]]
+                .contains(&dot_pixel(&plain).try_into().unwrap())
         );
         assert!(tray_icons(b"not a png").is_none());
     }
@@ -457,9 +459,8 @@ mod tests {
             labels: Labels::current(),
             title: "Available".into(),
             forced: Some(ForcedKind::Busy),
-            mention: false,
-            plain: Vec::new(),
-            dotted: Vec::new(),
+            dot: TrayDot::None,
+            icons: Default::default(),
             symbolic: false,
         };
         let MenuItem::SubMenu(menu) = status_submenu(&item) else {

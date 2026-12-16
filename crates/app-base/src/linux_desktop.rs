@@ -126,9 +126,10 @@ pub fn ask_again(store: &store::Store) {
     let _ = store.set_meta(DONT_ASK_META_KEY, "0");
 }
 
-/// The tray's one-colour glyphs in the user's `hicolor`: plain, and with the unread dot.
-pub const TRAY_GLYPH_NAMES: [&str; 2] = [
+/// The tray's one-colour glyphs in the user's `hicolor`, one per `TrayDot`: plain, amber dot, red dot.
+pub const TRAY_GLYPH_NAMES: [&str; 3] = [
     "rusty-teams-tray-symbolic",
+    "rusty-teams-tray-activity-symbolic",
     "rusty-teams-tray-unread-symbolic",
 ];
 
