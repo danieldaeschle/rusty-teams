@@ -81,7 +81,7 @@ After each call, a pseudonymized call report is saved to the app data folder `ca
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Download | `.exe` (x64, ARM64) | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | `.app` (Apple Silicon, macOS 14+) |
+| Download | `.exe` (x64, ARM64) | `.tar.gz`, AppImage, deb, rpm, Arch package, Flatpak | Apple Silicon `.app` ZIP or Intel `.dmg` (macOS 14+) |
 | Sign-in | Embedded WebView2 | Your browser, headless | Your browser, headless |
 | Tray | Yes | StatusNotifierItem | Menu bar |
 | Updates | Download in the background, restart when idle | Asks, when installed under `~/.local`. Flatpak does not check | Opens the release page |

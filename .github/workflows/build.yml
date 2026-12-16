@@ -1,5 +1,5 @@
-# Builds per README "Quick start": `cargo build -p app`, plus the Apple Silicon
-# macOS .app from scripts/build-macos.sh and the Linux packages from
+# Builds per README "Quick start": `cargo build -p app`, plus separate Apple Silicon
+# and Intel macOS packages from scripts/build-macos.sh and the Linux packages from
 # packaging/linux/package.sh. Tests live in test.yml; this file only packages the
 # artifacts.
 name: Build
@@ -212,6 +212,47 @@ jobs:
           name: teams-macos
           path: target/aarch64-apple-darwin/release/teams-macos.zip
 
+      # Cross-compile on the same Apple Silicon runner. Upload the ARM ZIP first
+      # so that an Intel failure does not prevent it from being released.
+      - name: Build Intel app
+        env:
+          MACOS_TARGET: x86_64-apple-darwin
+        run: scripts/build-macos.sh crates/app teams
+
+      - name: Package and verify Intel DMG
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          mount="$work/mounted"
+          mkdir "$work/staging" "$mount"
+          attached=0
+          cleanup() {
+            if [[ "$attached" == 1 ]]; then
+              hdiutil detach "$mount" >/dev/null 2>&1 || return
+            fi
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          ditto 'target/x86_64-apple-darwin/release/Rusty Teams.app' "$work/staging/Rusty Teams.app"
+          ln -s /Applications "$work/staging/Applications"
+          hdiutil create -fs HFS+ -format UDZO -volname 'Rusty Teams' -srcfolder "$work/staging" teams-macos-x86_64.dmg
+          hdiutil verify teams-macos-x86_64.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" teams-macos-x86_64.dmg
+          attached=1
+          app="$mount/Rusty Teams.app"
+          test "$(lipo -archs "$app/Contents/MacOS/teams")" = x86_64
+          test "$(readlink "$mount/Applications")" = /Applications
+          codesign --verify --deep --strict "$app"
+          hdiutil detach "$mount"
+          attached=0
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: teams-macos-x86_64
+          path: teams-macos-x86_64.dmg
+          if-no-files-found: error
+          compression-level: 0
+
   release:
     name: Release
     needs: [linux, windows, windows-arm, macos]
@@ -281,7 +322,8 @@ jobs:
           fi
           take dist/teams-windows-amd64/teams.exe "release/rusty-teams-$ver-windows-amd64.exe" "windows-amd64"
           take dist/teams-windows-arm64/teams.exe "release/rusty-teams-$ver-windows-arm64.exe" "windows-arm64"
-          take dist/teams-macos/teams-macos.zip "release/rusty-teams-$ver-macos-arm64.zip" "macos"
+          take dist/teams-macos/teams-macos.zip "release/rusty-teams-$ver-macos-arm64.zip" "macos-arm64"
+          take dist/teams-macos-x86_64/teams-macos-x86_64.dmg "release/rusty-teams-$ver-macos-x86_64.dmg" "macos-x86_64"
           shopt -s nullglob
           packages=(dist/teams-linux-packages/*)
           if (( ${#packages[@]} )); then
