@@ -289,6 +289,7 @@ dependencies = [
  "directories",
  "embed-resource",
  "gpui-kit",
+ "gpui-pre-linux",
  "gpui-pre-reqwest-client",
  "graph",
  "image",
