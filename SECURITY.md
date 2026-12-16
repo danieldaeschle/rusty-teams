@@ -29,7 +29,7 @@ Check that a file came from this repository's workflow, unchanged:
 gh attestation verify rusty-teams-<version>-windows-amd64.exe --repo danieldaeschle/rusty-teams
 ```
 
-The output names the workflow, the tag and the commit. The same works on an installed `teams.exe`, which is the release file as downloaded or as the self-update installed it. Files unpacked from a package (deb, rpm, Flatpak, AUR, Nix) are not release assets; verify the package file instead.
+The output names the workflow, the tag and the commit. The same works on an installed `teams.exe`, which is the release file as downloaded or as the self-update installed it. For the release packages (AppImage, deb, rpm, `.flatpak`, `.pkg.tar.zst`), verify the downloaded package file; files unpacked from it are not release assets. Builds from source, such as the Nix flake or a distribution repository, are not release assets and cannot be verified this way.
 
 Check against the checksum list, from the folder with the downloaded files:
 
