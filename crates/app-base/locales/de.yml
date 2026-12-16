@@ -261,6 +261,15 @@ settings:
     spellcheck_download_failed: "Download fehlgeschlagen: %{languages}"
     spellcheck_downloading: "%{language} (wird geladen...)"
   notifications:
+    weekly_pause: "Wöchentliche Pause"
+    pause_detail: "Benachrichtigungen auf diesem Gerät zu den gewählten Ortszeiten pausieren."
+    pause_days: "Tage, an denen die Pause beginnt"
+    pause_start: "Startzeit"
+    pause_end: "Endzeit"
+    next_day: "Endet am nächsten Tag"
+    scheduled_now: "Nach Zeitplan pausiert"
+    end_manual: "Manuelle Pause beenden"
+    schedule_error: "Die wöchentliche Pause konnte nicht gespeichert werden."
     flash_taskbar: Taskleiste bei Benachrichtigungen blinken lassen
     flash_taskbar_detail: "Bei neuen Nachrichten, bis Sie das Fenster öffnen"
     play_sounds: Töne bei Benachrichtigungen abspielen

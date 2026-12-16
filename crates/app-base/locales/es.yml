@@ -210,6 +210,15 @@ settings:
     behavior_never: No traducir nunca
     never_translate: No traducir nunca los mensajes en estos idiomas
   notifications:
+    weekly_pause: "Pausa semanal"
+    pause_detail: "Pausar las notificaciones en este dispositivo a las horas locales seleccionadas."
+    pause_days: "Días en que empieza la pausa"
+    pause_start: "Hora de inicio"
+    pause_end: "Hora de fin"
+    next_day: "Termina al día siguiente"
+    scheduled_now: "Pausa programada activa"
+    end_manual: "Finalizar pausa manual"
+    schedule_error: "No se pudo guardar la pausa semanal."
     flash_taskbar: Hacer parpadear la barra de tareas al recibir notificaciones
     flash_taskbar_detail: Con mensajes nuevos, hasta que abras la ventana
     play_sounds: Reproducir sonidos con las notificaciones
