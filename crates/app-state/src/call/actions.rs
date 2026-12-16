@@ -2689,7 +2689,13 @@ mod tests {
                 mri: "8:orgid:a".into()
             })
         );
-        assert_eq!(control.try_recv_command(), None);
+        // Pinning only changes the size the own client receives.
+        while let Some(command) = control.try_recv_command() {
+            assert!(
+                matches!(command, CallCommand::SetVideoWants(_)),
+                "{command:?}"
+            );
+        }
     }
 
     #[gpui_kit::test]
