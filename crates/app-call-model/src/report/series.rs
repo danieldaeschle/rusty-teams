@@ -93,25 +93,29 @@ impl StatsSeries {
             self.stalled_audio_out += 1;
         }
         let audio = &sample.audio;
-        let interval_kbps = |values: &BTreeMap<&'static str, Series>, name: &str, bytes: u64| {
-            values.get(name).map_or(0., |before| {
-                (bytes as f64 - before.last).max(0.) * 8. / f64::from(STATS_SAMPLE_SECONDS) / 1000.
-            })
+        let growth = |name: &str, now: u64| {
+            self.values
+                .get(name)
+                .map(|before| now as f64 - before.last)
+                .filter(|grown| *grown >= 0.)
         };
-        let audio_in_kbps = interval_kbps(&self.values, "audio_in_bytes", audio.in_bytes);
-        let audio_out_kbps = interval_kbps(&self.values, "audio_out_bytes", audio.out_bytes);
-        let concealed_percent = if audio.in_samples == 0 {
-            0.
-        } else {
-            100. * audio.in_concealed_samples as f64 / audio.in_samples as f64
-        };
+        let kbps = |bytes: f64| bytes * 8. / f64::from(STATS_SAMPLE_SECONDS) / 1000.;
+        let audio_in_kbps = growth("audio_in_bytes", audio.in_bytes).map(kbps);
+        let audio_out_kbps = growth("audio_out_bytes", audio.out_bytes).map(kbps);
+        let concealed_percent = growth("audio_in_samples", audio.in_samples)
+            .filter(|samples| *samples > 0.)
+            .zip(growth(
+                "audio_in_concealed_samples",
+                audio.in_concealed_samples,
+            ))
+            .map(|(samples, concealed)| 100. * concealed / samples);
         if !audio.in_codec.is_empty() {
             self.audio_receive_codec.clone_from(&audio.in_codec);
         }
         if !audio.out_codec.is_empty() {
             self.audio_send_codec.clone_from(&audio.out_codec);
         }
-        let readings: [(&'static str, f64); 23] = [
+        let readings: [(&'static str, f64); 22] = [
             ("audio_in_packets", sample.audio_in_packets as f64),
             ("audio_out_packets", sample.audio_out_packets as f64),
             ("audio_in_level", sample.audio_in_level),
@@ -136,14 +140,25 @@ impl StatsSeries {
             ("video_frames_published", video.frames_published as f64),
             ("audio_in_bytes", audio.in_bytes as f64),
             ("audio_out_bytes", audio.out_bytes as f64),
-            ("audio_in_kbps", audio_in_kbps),
-            ("audio_out_kbps", audio_out_kbps),
+            ("audio_in_samples", audio.in_samples as f64),
+            (
+                "audio_in_concealed_samples",
+                audio.in_concealed_samples as f64,
+            ),
             ("audio_in_lost", audio.in_lost as f64),
-            ("audio_in_concealed_percent", concealed_percent),
             ("audio_in_fec_packets", audio.in_fec_packets as f64),
         ];
         for (name, value) in readings {
             self.observe(name, value);
+        }
+        for (name, value) in [
+            ("audio_in_kbps", audio_in_kbps),
+            ("audio_out_kbps", audio_out_kbps),
+            ("audio_in_concealed_percent", concealed_percent),
+        ] {
+            if let Some(value) = value {
+                self.observe(name, value);
+            }
         }
     }
 
@@ -237,7 +252,7 @@ mod tests {
             audio: calling::diagnostics::AudioCounters {
                 in_bytes,
                 out_bytes: in_bytes / 2,
-                in_samples: 96_000,
+                in_samples: in_bytes * 10,
                 in_concealed_samples: concealed,
                 in_codec: codec.to_owned(),
                 out_codec: codec.to_owned(),
@@ -246,9 +261,11 @@ mod tests {
             ..StatsSample::default()
         };
         series.observe_sample(&audio(0, 0, "audio/opus 111 usedtx=1"), true, true);
-        series.observe_sample(&audio(10_000, 960, ""), true, true);
+        assert!(!series.values().contains_key("audio_in_kbps"));
+        series.observe_sample(&audio(10_000, 1_000, ""), true, true);
+        series.observe_sample(&audio(5_000, 1_000, ""), true, true);
         let values = series.values();
-        assert_eq!(values["audio_in_kbps"].last, 40.);
+        assert_eq!(values["audio_in_kbps"].min, 40.);
         assert_eq!(values["audio_out_kbps"].last, 20.);
         assert_eq!(values["audio_in_concealed_percent"].last, 1.);
         assert_eq!(series.audio_receive_codec, "audio/opus 111 usedtx=1");
