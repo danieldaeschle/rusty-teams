@@ -57,7 +57,9 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 </details>
 
 <details>
-<summary><b>Calls and meetings</b></summary>
+<summary><b>Calls and meetings</b> <i>(still unstable)</i></summary>
+
+Expect dropped audio or video, failed joins and crashes. For an important call, keep Teams web or the official app at hand.
 
 - 1:1 and group calls, incoming call toast, missed calls in Activity
 - Join meetings from their chat: lobby, roster, speaking indicator
@@ -141,25 +143,35 @@ Release builds include an OAuth client. To use your own, paste its client ID and
 
 Rusty Teams signs you in through a hidden Teams web page and borrows that page's tokens for its API calls.
 
-```
-+--------------------------- Rusty Teams (Rust) ---------------------------+
-|  app        window: sidebar, conversation, composer, calls               |
-|  app-state  session that window reads and writes                         |
-|  core       sync engine and the draft model                              |
-|  store      SQLite cache and search                                      |
-|  calling    signaling and libwebrtc                                      |
-|  graph      Microsoft Graph                                              |
-|  chatsvc    realtime, pins, folders, receipts                            |
-|  session    requests inside the Teams page                               |
-|  mcp        local MCP server                                             |
-+------------------------------------|-------------------------------------+
-                                     | DevTools protocol (CDP)
-+------------------------------------v-------------------------------------+
-|  Hidden browser page on teams.cloud.microsoft, own profile               |
-|  webview: WebView2 (Windows)   or   browser: Chrome with a debug port    |
-+------------------------------------|-------------------------------------+
-                                     | HTTPS with the page's own MSAL tokens
-               Graph  |  chat service (ic3)  |  presence  |  Trouter socket
+```text
+┌─ Rusty Teams (Rust) ─────────────────────────────────────────────┐
+│                                                                  │
+│  app        window: sidebar, conversation, composer, calls       │
+│  app-state  session that the window reads and writes             │
+│  core       sync engine and the draft model                      │
+│  store      SQLite cache and search                              │
+│  calling    signaling and libwebrtc                              │
+│  graph      Microsoft Graph                                      │
+│  chatsvc    realtime, pins, folders, receipts                    │
+│  session    requests inside the Teams page                       │
+│  mcp        local MCP server                                     │
+│                                                                  │
+└─────────────────────────────────┬────────────────────────────────┘
+                                  │
+                                  │  DevTools protocol (CDP)
+                                  ▼
+┌─ Hidden browser page on teams.cloud.microsoft, own profile ──────┐
+│                                                                  │
+│  Windows        embedded WebView2 (crate webview)                │
+│  Linux, macOS   your browser, headless (crate browser)           │
+│                                                                  │
+└─────────────────────────────────┬────────────────────────────────┘
+                                  │
+                                  │  HTTPS, sent from Rust with the page's MSAL tokens
+                                  ▼
+┌───────┐  ┌────────────────────┐  ┌──────────┐  ┌────────────────┐
+│ Graph │  │ Chat service (ic3) │  │ Presence │  │ Trouter socket │
+└───────┘  └────────────────────┘  └──────────┘  └────────────────┘
 ```
 
 <details>
