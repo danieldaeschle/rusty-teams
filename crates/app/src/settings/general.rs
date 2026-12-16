@@ -1,3 +1,6 @@
+use std::time::Duration;
+
+use app_base::user_activity;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::Button,
@@ -12,10 +15,11 @@ use teams_core::{ChatSettingChange, TranslationBehavior};
 use super::account::{UP_ARROW, account_select};
 use super::rows::{Choice, caption, control_row, select, toggle_row};
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notify::NotificationCenter;
 use crate::notify::rules::Settings;
 use crate::theme;
+use crate::views::shell::UserInputHandle;
 use crate::views::widgets::icon;
 
 const CHIP_HEIGHT: f32 = 24.;
@@ -87,6 +91,7 @@ pub fn render(center: &Entity<NotificationCenter>, app: &Entity<AppState>, cx: &
         })
         .child(confirm_quit_row(app, cx))
         .child(ask_where_row(app, cx))
+        .child(away_after_row(app, cx))
         .children(external_browser_rows(app, cx))
         .children(install_rows(cx))
         .children(update_rows(cx))
@@ -173,6 +178,50 @@ fn ask_where_row(app: &Entity<AppState>, cx: &App) -> Stateful<Div> {
         app_base::downloads::save_ask_where(&store, !enabled);
         window.refresh();
     })
+}
+
+/// Local database, per account and org. Teams has no such setting; it always uses five
+/// minutes, the default here (#774). Applied to the running presence at its next sample.
+fn away_after_row(app: &Entity<AppState>, cx: &App) -> Div {
+    let store = app.read(cx).store.clone();
+    let current = user_activity::load_away_after(&store);
+    let choice = |away_after: Option<Duration>| {
+        let store = store.clone();
+        Choice::new(
+            away_after_label(away_after),
+            away_after == current,
+            move |cx| {
+                user_activity::save_away_after(&store, away_after);
+                cx.global::<UserInputHandle>().0.set_away_after(away_after);
+                cx.refresh_windows();
+            },
+        )
+    };
+    let choices = user_activity::AWAY_AFTER_MINUTES
+        .iter()
+        .map(|minutes| choice(Some(Duration::from_secs(minutes * 60))))
+        .chain([choice(None)])
+        .collect();
+    control_row(
+        tr("settings.general.away_after"),
+        tr("settings.general.away_after_detail"),
+        select(
+            "settings-away-after",
+            away_after_label(current),
+            false,
+            choices,
+        ),
+    )
+}
+
+fn away_after_label(away_after: Option<Duration>) -> String {
+    match away_after {
+        Some(after) => tr_with(
+            "settings.general.away_after_minutes",
+            &[("count", &(after.as_secs() / 60).to_string())],
+        ),
+        None => tr("settings.general.away_after_never"),
+    }
 }
 
 /// Linux only: the application menu install and the install question. A packaged app only gets

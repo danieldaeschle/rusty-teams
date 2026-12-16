@@ -62,6 +62,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.general.close_to_tray"),
             tr("settings.general.confirm_quit_in_call"),
             tr("settings.general.ask_where_to_save"),
+            tr("settings.general.away_after"),
             tr("settings.general.external_browser"),
             tr("settings.general.up_arrow"),
             tr("settings.general.translate_into"),
@@ -402,6 +403,7 @@ mod tests {
         assert!(matches(SettingsSection::Chats, "read receipts"));
         assert!(matches(SettingsSection::General, "quitting during a call"));
         assert!(matches(SettingsSection::Devices, "MICRO"));
+        assert!(matches(SettingsSection::General, "away"));
         assert!(matches(SettingsSection::Calls, "calls"));
         assert!(matches(SettingsSection::Calendar, "full view"));
         assert!(!matches(SettingsSection::Appearance, "receipts"));
@@ -421,6 +423,7 @@ mod tests {
                 "settings.general.close_to_tray",
                 "settings.general.confirm_quit_in_call",
                 "settings.general.ask_where_to_save",
+                "settings.general.away_after",
                 "settings.general.up_arrow",
                 "settings.general.translate_into",
                 "settings.general.behavior_title",
