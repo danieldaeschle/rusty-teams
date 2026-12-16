@@ -206,6 +206,7 @@ pub struct MenuActions {
     forward_multiple: Option<Action>,
     copy_link: Option<Action>,
     copy: Action,
+    copy_label: String,
     translate: Option<Action>,
     translate_label: SharedString,
     save: Option<Action>,
@@ -231,6 +232,7 @@ impl MenuActions {
             forward_multiple: menu.forward_multiple.clone(),
             copy_link: menu.copy_link.clone(),
             copy: menu.copy.clone(),
+            copy_label: tr("message_menu.copy_text"),
             translate: menu.translate.clone(),
             translate_label: menu.translate_label.clone(),
             save: menu.save.clone(),
@@ -247,6 +249,19 @@ impl MenuActions {
             delegate: menu.delegate.clone(),
             manage_agents: menu.manage_agents.clone(),
         }
+    }
+
+    pub fn for_context_menu(menu: &MessageMenu, selection: Option<&str>) -> Self {
+        let mut actions = Self::of(menu);
+        if let Some(selection) = selection {
+            let text = selection.to_owned();
+            actions.copy = Rc::new(move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            });
+        } else {
+            actions.copy_label = tr("message_menu.copy_message");
+        }
+        actions
     }
 
     /// The right-click menu adds Reply on top and the agent actions as a submenu; the toolbar has its own buttons for both.
@@ -323,7 +338,7 @@ impl MenuActions {
             popup = popup.item(item(tr("common.copy_link"), IconName::Link, copy_link));
         }
         popup = popup.item(item(
-            tr("message_menu.copy_text"),
+            self.copy_label.clone(),
             IconName::Copy,
             self.copy.clone(),
         ));

@@ -2335,6 +2335,7 @@ members:
 message_menu:
   agents: "Agents"
   copy_text: "Copy text"
+  copy_message: "Copy message"
   edit: "Edit"
   manage_actions: "Manage actions..."
   mark_unread: "Mark as unread"

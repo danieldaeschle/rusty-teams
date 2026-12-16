@@ -31,17 +31,19 @@ pub struct OpenContextMenu {
     pub key: String,
     pub position: Point<Pixels>,
     pub serial: u64,
+    selection: Option<String>,
     popup: Rc<RefCell<Option<(Entity<PopupMenu>, Subscription)>>>,
     bar_pressed: Rc<Cell<bool>>,
     list_height: Rc<Cell<Option<f32>>>,
 }
 
 impl OpenContextMenu {
-    pub fn new(key: &str, position: Point<Pixels>, serial: u64) -> Self {
+    pub fn new(key: &str, position: Point<Pixels>, serial: u64, selection: Option<String>) -> Self {
         OpenContextMenu {
             key: key.to_owned(),
             position,
             serial,
+            selection,
             popup: Rc::default(),
             bar_pressed: Rc::default(),
             list_height: Rc::default(),
@@ -58,7 +60,7 @@ impl OpenContextMenu {
         if let Some((popup, _)) = self.popup.borrow().as_ref() {
             return popup.clone();
         }
-        let actions = MenuActions::of(menu);
+        let actions = MenuActions::for_context_menu(menu, self.selection.as_deref());
         let popup = PopupMenu::build(window, cx, move |popup, window, cx| {
             actions.fill(popup, true, window, cx)
         });
