@@ -1252,7 +1252,7 @@ agents:
     rewrite_hint: Umschreiben im Editor und im Chat-Assistenten-Insel. Microsoft Copilot benötigt die Lizenz.
     rewrite_hint_composer: Umschreiben nur im Editor. Microsoft Copilot benötigt die Lizenz.
     show_agents: Agenten statt Copilot in Chats anzeigen
-    show_agents_detail: "Öffnet im Chat-Kopf ein Agenten-Panel. Schreiben mit ändert dann nur die Schaltfläche im Editor."
+    show_agents_detail: "Öffnet über die Kopfzeile des Chats ein Agenten-Panel. Schreiben mit ändert dann nur die Schaltfläche im Editor."
     answer_with: "Antworten mit %{name}"
     new_action: Neue Aktion
     custom_agent: Eigener Agent
@@ -1719,8 +1719,9 @@ conversation:
     choose_agent: "Agent auswählen"
     failed: "%{name} konnte nicht antworten:"
     greeting: "Fragen Sie einen Agenten zu diesem Chat"
+    mcp_unavailable: "Die Teams-Werkzeuge sind nicht verfügbar; daher nutzt diese Antwort nur die Chatnachrichten: %{error}"
     message_to: "Fragen Sie %{name} zu diesem Chat"
-    no_agents: "Noch keine Agenten eingerichtet. Fügen Sie in Einstellungen > Agenten einen hinzu."
+    no_agents: "Noch keine Agenten eingerichtet. Fügen Sie in Einstellungen > Agents einen hinzu."
     note: "Antworten bleiben in diesem Panel. Nichts wird an den Chat gesendet."
     open: "Agenten öffnen"
     reading: "%{name} liest den Chat ..."
@@ -1728,6 +1729,7 @@ conversation:
     suggest_decisions: "Welche Entscheidungen wurden getroffen?"
     suggest_open: "Was sind offene Punkte?"
     suggest_summary: "Diesen Chat zusammenfassen"
+    timed_out: "Der Agent hat zu lange gebraucht und wurde gestoppt."
     title: "Agenten"
   notes:
     text: "Dieser Chat ist nur für Sie ... mit Ihnen. Nutzen Sie ihn für Entwürfe, senden Sie sich Dateien oder lernen Sie die Chatfunktionen besser kennen."

@@ -134,11 +134,21 @@ pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessa
             })
             .unwrap_or_else(|| UNKNOWN_SENDER.to_owned())
     };
-    let mut records = state
-        .store
-        .messages(conversation_id, None, THREAD_LIMIT)
-        .unwrap_or_default();
-    records.retain(|entry| !entry.deleted);
+    // Deleted rows still count toward the SQL limit, so widen the query until enough live
+    // messages are found (or the conversation is exhausted).
+    let mut fetch = THREAD_LIMIT;
+    let mut records = loop {
+        let mut page = state
+            .store
+            .messages(conversation_id, None, fetch)
+            .unwrap_or_default();
+        let fetched = page.len();
+        page.retain(|entry| !entry.deleted);
+        if page.len() >= THREAD_LIMIT || fetched < fetch || fetch >= 2_000 {
+            break page;
+        }
+        fetch = fetch.saturating_mul(2).min(2_000);
+    };
     let skipped = records.len().saturating_sub(THREAD_LIMIT);
     records
         .into_iter()
@@ -320,5 +330,18 @@ mod tests {
         assert!(prompt.contains("Chat \"Ops\""));
         assert!(prompt.contains("text m5"));
         assert!(prompt.contains("Question: Summarize this chat"));
+    }
+
+    #[test]
+    fn recent_thread_reaches_past_deleted_newest_messages() {
+        let mut records: Vec<MessageRecord> = (0..25)
+            .map(|minute| message(&format!("m{minute}"), None, minute, "Ada"))
+            .collect();
+        records[24].deleted = true;
+        let state = state_with(&records);
+        let thread = recent_thread(&state, "19:chat");
+        assert_eq!(thread.len(), 20);
+        assert_eq!(thread[0].text, "text m4");
+        assert_eq!(thread[19].text, "text m23");
     }
 }

@@ -33,30 +33,40 @@ pub async fn ask_chat(
     prompt: String,
     endpoint: Option<McpEndpoint>,
 ) -> Result<String, String> {
+    let mut warning: Option<String> = None;
     let session = match endpoint {
-        Some(endpoint) => ToolSession::connect(&mcp::McpEndpoint {
+        Some(endpoint) => match ToolSession::connect(&mcp::McpEndpoint {
             url: endpoint.url,
             token: endpoint.token,
         })
         .await
-        .ok(),
+        {
+            Ok(session) => Some(session),
+            Err(error) => {
+                warning = Some(mcp_warning(&error));
+                None
+            }
+        },
         None => None,
     };
     let specs = match &session {
-        Some(session) => session
-            .tools()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|tool| is_read_only_tool(&tool.name))
-            .map(spec)
-            .collect(),
+        Some(session) => match session.tools().await {
+            Ok(tools) => tools
+                .into_iter()
+                .filter(|tool| is_read_only_tool(&tool.name))
+                .map(spec)
+                .collect(),
+            Err(error) => {
+                warning = Some(mcp_warning(&error));
+                Vec::new()
+            }
+        },
         None => Vec::new(),
     };
     let mut messages = vec![ChatMessage::user(prompt)];
     for _ in 0..ASK_ROUNDS {
         match next_turn(&profile, agents::CHAT_ASK_SYSTEM, &messages, &specs).await? {
-            ChatReply::Text(text) => return Ok(text),
+            ChatReply::Text(text) => return Ok(with_warning(text, warning)),
             ChatReply::Tools { text, calls } => {
                 messages.push(ChatMessage::assistant(text, calls.clone()));
                 for call in calls {
@@ -157,6 +167,17 @@ pub async fn run_chat(
         }
     }
     failed("stopped after too many tool calls".to_owned())
+}
+
+fn mcp_warning(error: &str) -> String {
+    tr_with("conversation.agents.mcp_unavailable", &[("error", error)])
+}
+
+fn with_warning(text: String, warning: Option<String>) -> String {
+    match warning {
+        Some(warning) => format!("{warning}\n\n{text}"),
+        None => text,
+    }
 }
 
 fn spec(tool: ListedTool) -> ToolSpec {

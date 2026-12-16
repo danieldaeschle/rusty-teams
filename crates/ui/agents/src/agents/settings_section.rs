@@ -474,7 +474,17 @@ impl AgentsSettings {
     ) {
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
-                |settings| settings.show_agents_instead_of_copilot = show,
+                |settings| {
+                    settings.show_agents_instead_of_copilot = show;
+                    if show && settings.chat_agent_id.is_empty() {
+                        if let Some(agent_id) = settings
+                            .write_with_profile()
+                            .map(|profile| profile.id.clone())
+                        {
+                            settings.chat_agent_id = agent_id;
+                        }
+                    }
+                },
                 cx,
             )
         });

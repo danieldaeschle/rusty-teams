@@ -1719,6 +1719,7 @@ conversation:
     choose_agent: "Choose an agent"
     failed: "%{name} could not answer:"
     greeting: "Ask an agent about this chat"
+    mcp_unavailable: "Teams tools are not available, so this answer uses only the chat messages: %{error}"
     message_to: "Ask %{name} about this chat"
     no_agents: "No agents are set up yet. Add one in Settings > Agents."
     note: "Answers stay in this panel. Nothing is sent to the chat."
@@ -1728,6 +1729,7 @@ conversation:
     suggest_decisions: "What decisions were made?"
     suggest_open: "What are open items?"
     suggest_summary: "Summarize this chat"
+    timed_out: "The agent took too long and was stopped."
     title: "Agents"
   notes:
     text: "This chat is just for you...with you. Use it for drafts, send files to yourself, or get to know chat features a little better."
