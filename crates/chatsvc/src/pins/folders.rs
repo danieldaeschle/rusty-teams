@@ -23,6 +23,8 @@ pub struct Folder {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: bool,
+    /// Teams `sortType` as sent, empty when the folder has none.
+    pub sort_type: String,
     pub conversation_ids: Vec<String>,
 }
 
@@ -120,6 +122,11 @@ fn parse_folder(folder: &Value) -> Option<Folder> {
             .get("isExpanded")
             .and_then(Value::as_bool)
             .unwrap_or(true),
+        sort_type: folder
+            .get("sortType")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         conversation_ids: folder
             .get("conversationFolderItems")
             .and_then(Value::as_array)
@@ -329,6 +336,20 @@ impl<T: CsaTransport> Pins<T> {
         .await
     }
 
+    pub async fn sort_folder(&self, folder_id: &str, sort_type: &str) -> Result<Folders> {
+        self.write(|state| {
+            if state.find(folder_id)?.sort_type == sort_type {
+                return Ok(None);
+            }
+            Ok(Some(FolderWrite::reread(
+                Method::Put,
+                Some(folder_id),
+                json!({"sortType": sort_type}),
+            )))
+        })
+        .await
+    }
+
     pub async fn delete_folder(&self, folder_id: &str) -> Result<Folders> {
         self.write(|state| {
             let Some(folder) = state.folders.iter().find(|folder| folder.id == folder_id) else {
@@ -455,7 +476,7 @@ mod tests {
             "folderHierarchyVersion": 5,
             "conversationFolderOrder": ["b", "a", "r"],
             "conversationFolders": [
-                {"id": "a", "name": "A", "folderType": "UserCreated", "conversationFolderItems": [{"conversationId": "c1"}, {"conversationId": "c2"}]},
+                {"id": "a", "name": "A", "folderType": "UserCreated", "sortType": "MostRecent", "conversationFolderItems": [{"conversationId": "c1"}, {"conversationId": "c2"}]},
                 {"id": "r", "folderType": "RecentChats", "conversationFolderItems": []},
                 {"id": "b", "name": "Pins", "folderType": "Favorites", "conversationFolderItems": []},
                 {"id": "x", "folderType": "UserCreated", "isDeleted": true}
@@ -470,6 +491,8 @@ mod tests {
         assert_eq!(ids, ["b", "a", "r"]);
         assert_eq!(parsed.folders[1].conversation_ids, ["c1", "c2"]);
         assert_eq!(parsed.folders[0].kind, FolderKind::Favorites);
+        assert_eq!(parsed.folders[1].sort_type, "MostRecent");
+        assert_eq!(parsed.folders[0].sort_type, "");
     }
 
     #[test]
@@ -542,6 +565,7 @@ mod tests {
                     name: (*id).to_owned(),
                     kind: *kind,
                     expanded: true,
+                    sort_type: String::new(),
                     conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
                 })
                 .collect(),

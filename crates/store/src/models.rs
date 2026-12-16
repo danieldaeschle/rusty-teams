@@ -72,6 +72,8 @@ pub struct FolderRecord {
     pub name: String,
     pub kind: String,
     pub expanded: bool,
+    /// Teams `sortType` (`UserDefinedCustomOrder`, `MostRecent`, ...).
+    pub sort_type: String,
     pub conversation_ids: Vec<String>,
 }
 

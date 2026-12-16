@@ -14,7 +14,7 @@ use store::{
     ChannelNotificationLevel, ChannelNotifications, ChannelRecord, MessageImportance, SidebarTeam,
     Store,
 };
-use teams_core::{ChatSection, team_avatar_key};
+use teams_core::{ChatSection, FolderSort, team_avatar_key};
 
 use super::activity_panel::ActivityPanel;
 use super::avatar::{spec_avatar, team_avatar, with_presence};
@@ -194,6 +194,7 @@ struct SectionMenuTarget {
     next_id: Option<String>,
     movable: bool,
     read_only: bool,
+    sort: Option<FolderSort>,
 }
 
 fn section_menu_targets(
@@ -226,6 +227,7 @@ fn section_menu_targets(
                 .map(|other| other.id.clone()),
             movable: movable(section),
             read_only,
+            sort: section.sort.filter(|_| movable(section)),
         })
         .collect()
 }
@@ -273,12 +275,53 @@ fn move_section_item(
         })
 }
 
+/// Teams' sort choices for Favorites and own sections; Most recent shows only while set by another client.
+fn sort_choices(current: FolderSort) -> Vec<(FolderSort, &'static str)> {
+    let mut choices = vec![
+        (FolderSort::UnreadFirst, "sidebar.sort_unread_first"),
+        (FolderSort::Custom, "sidebar.sort_custom"),
+    ];
+    if current == FolderSort::MostRecent {
+        choices.insert(0, (FolderSort::MostRecent, "sidebar.sort_most_recent"));
+    }
+    choices
+}
+
 fn section_menu(
     popup: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
     state: &Entity<AppState>,
     target: &SectionMenuTarget,
 ) -> PopupMenu {
     let mut popup = popup;
+    if let Some(current) = target.sort {
+        let (sort_state, folder_id, read_only) =
+            (state.clone(), target.id.clone(), target.read_only);
+        popup = popup.submenu_with_icon(
+            Some(menu_icon(IconName::ArrowUpDown)),
+            tr("sidebar.sort_section"),
+            window,
+            cx,
+            move |menu, _, _| {
+                sort_choices(current)
+                    .into_iter()
+                    .fold(menu, |menu, (sort, key)| {
+                        let (state, folder_id) = (sort_state.clone(), folder_id.clone());
+                        menu.item(
+                            PopupMenuItem::new(tr(key))
+                                .checked(sort == current)
+                                .disabled(read_only)
+                                .on_click(move |_, _, cx| {
+                                    state.update(cx, |state, cx| {
+                                        state.sort_section(&folder_id, sort, cx)
+                                    });
+                                }),
+                        )
+                    })
+            },
+        );
+    }
     if target.user_created {
         let rename_state = state.clone();
         let rename_target = SectionNameTarget::Rename {
@@ -944,7 +987,9 @@ impl SidebarView {
                 this.state
                     .update(cx, |state, cx| state.toggle_collapsed(&id, cx));
             }))
-            .context_menu(move |popup, _, _| section_menu(popup, &menu_state, &menu))
+            .context_menu(move |popup, window, cx| {
+                section_menu(popup, window, cx, &menu_state, &menu)
+            })
     }
 
     fn quick_views_section(&self, cx: &mut Context<Self>) -> (Div, f32) {
@@ -1236,10 +1281,18 @@ impl SidebarView {
             title: item.title.clone(),
         };
         let menu_context = menu.clone();
-        let reorder_folder = item
+        // Teams reorders by drag only in a section sorted by Custom; a sorted one only takes chats in.
+        let drop_folder = item
             .folder_id
             .clone()
-            .filter(|folder_id| !is_pending_folder(folder_id));
+            .filter(|folder_id| !is_pending_folder(folder_id))
+            .map(|folder_id| {
+                let custom = directory
+                    .folders
+                    .iter()
+                    .any(|folder| folder.id == folder_id && folder.sort == FolderSort::Custom);
+                (folder_id, custom)
+            });
         let target = ChatMenuTarget {
             id: item.id.clone(),
             title: item.title.clone(),
@@ -1287,12 +1340,16 @@ impl SidebarView {
                 let title = dragged.title.clone();
                 cx.new(|_| DragGhost { title })
             })
-            .when_some(reorder_folder, |row, folder_id| {
+            .when_some(drop_folder, |row, (folder_id, custom)| {
                 let (drop_state, target_id) = (self.state.clone(), item.id.clone());
                 row.drag_over::<DraggedChat>(|style, _, _, _| style.bg(theme::drop_background()))
                     .on_drop(move |dragged: &DraggedChat, _, cx| {
                         drop_state.update(cx, |state, cx| {
-                            state.drop_chat_on(&dragged.id, &target_id, &folder_id, cx)
+                            if custom {
+                                state.drop_chat_on(&dragged.id, &target_id, &folder_id, cx)
+                            } else {
+                                state.move_chat(&dragged.id, Some(&folder_id), cx)
+                            }
                         });
                     })
             })
@@ -2427,10 +2484,11 @@ mod tests {
 
     use super::{
         QUICK_VIEWS, QuickView, drop_target, parse_collapsed_teams, quick_view_button_id,
-        quick_view_selector, serialize_collapsed_teams, team_expanded,
+        quick_view_selector, serialize_collapsed_teams, sort_choices, team_expanded,
     };
     use crate::data::PENDING_FOLDER_PREFIX;
     use crate::sidebar_model::{Section, SectionKind};
+    use teams_core::FolderSort;
 
     fn section(id: &str, kind: SectionKind) -> Section {
         Section {
@@ -2441,10 +2499,33 @@ mod tests {
             count: 0,
             unread_chats: 0,
             items: Vec::new(),
+            sort: None,
             hidden_count: 0,
             list_expanded: false,
             show_empty_hint: false,
         }
+    }
+
+    #[test]
+    fn sort_offers_teams_choices_and_most_recent_only_while_set() {
+        let sorts = |current| -> Vec<FolderSort> {
+            sort_choices(current)
+                .into_iter()
+                .map(|(sort, _)| sort)
+                .collect()
+        };
+        assert_eq!(
+            sorts(FolderSort::Custom),
+            [FolderSort::UnreadFirst, FolderSort::Custom]
+        );
+        assert_eq!(
+            sorts(FolderSort::MostRecent),
+            [
+                FolderSort::MostRecent,
+                FolderSort::UnreadFirst,
+                FolderSort::Custom
+            ]
+        );
     }
 
     #[test]

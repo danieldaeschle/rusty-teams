@@ -1294,6 +1294,10 @@ sidebar:
   see_less: See less
   new_section: New section
   rename_section: Rename section
+  sort_section: Sort
+  sort_most_recent: Most recent
+  sort_unread_first: Unread first
+  sort_custom: Custom
   move_up: Move up
   move_down: Move down
   delete_section: Delete section
@@ -1938,6 +1942,7 @@ state:
     pin: "Pin"
     unpin: "Unpin"
     move_section: "Move section"
+    sort_section: "Sort section"
     translation_language: "Translation language"
     translation_setting: "Translation setting"
     default_reactions: "Customising default reactions"

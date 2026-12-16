@@ -7,7 +7,7 @@ use store::{
     ChannelNotificationLevel, ChannelRecord, ChatRecord, MessageImportance, Sidebar, SidebarTeam,
     is_bot_id,
 };
-use teams_core::{ChatSection, chat_picture_key, is_event_preview};
+use teams_core::{ChatSection, FolderSort, chat_picture_key, is_event_preview};
 
 use crate::app_state::chat_title;
 use crate::data::{
@@ -99,6 +99,8 @@ pub struct Section {
     pub count: usize,
     pub unread_chats: u32,
     pub items: Vec<ChatItem>,
+    /// The sort of a Favorites or own section; None for the system sections.
+    pub sort: Option<FolderSort>,
     pub hidden_count: usize,
     pub list_expanded: bool,
     pub show_empty_hint: bool,
@@ -440,10 +442,12 @@ pub fn any_unread_channel(sidebar: &Sidebar) -> bool {
 }
 
 pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
-    let by_id: HashMap<&str, &ChatRecord> = input
+    // input.chats is newest first: the index is the recency rank.
+    let by_id: HashMap<&str, (usize, &ChatRecord)> = input
         .chats
         .iter()
-        .map(|chat| (chat.id.as_str(), chat))
+        .enumerate()
+        .map(|(rank, chat)| (chat.id.as_str(), (rank, chat)))
         .collect();
     let mut placed: HashSet<&str> = HashSet::new();
     let mut built: Vec<Option<Section>> = input
@@ -463,14 +467,26 @@ pub fn build_sections(input: &SectionInput<'_>) -> Vec<Section> {
                 FolderKind::UserCreated => (SectionKind::Folder, folder.name.clone()),
                 FolderKind::Recent | FolderKind::Meeting | FolderKind::Muted => return None,
             };
-            let items: Vec<ChatItem> = folder
+            let mut chats: Vec<(usize, &ChatRecord)> = folder
                 .conversation_ids
                 .iter()
                 .filter_map(|id| by_id.get(id.as_str()).copied())
-                .filter(|chat| placed.insert(chat.id.as_str()))
-                .map(|chat| chat_item(chat, input, Some(&folder.id)))
+                .filter(|(_, chat)| placed.insert(chat.id.as_str()))
                 .collect();
-            Some(section(folder.id.clone(), name, kind, items, input))
+            match folder.sort {
+                FolderSort::Custom => {}
+                FolderSort::MostRecent => chats.sort_by_key(|(rank, _)| *rank),
+                FolderSort::UnreadFirst => {
+                    chats.sort_by_key(|(rank, chat)| (!(chat.unread && !chat.muted), *rank))
+                }
+            }
+            let items = chats
+                .into_iter()
+                .map(|(_, chat)| chat_item(chat, input, Some(&folder.id)))
+                .collect();
+            let mut section = section(folder.id.clone(), name, kind, items, input);
+            section.sort = Some(folder.sort);
+            Some(section)
         })
         .collect();
     let settings = &input.directory.section_settings;
@@ -757,6 +773,7 @@ fn section(
         name,
         kind,
         items,
+        sort: None,
     }
 }
 
@@ -806,6 +823,7 @@ mod tests {
             name: format!("name-{id}"),
             kind,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
         }
     }
@@ -1349,6 +1367,33 @@ mod tests {
             .collect();
         assert_eq!(others, vec!["d"]);
         assert!(!sections[3].show_empty_hint);
+    }
+
+    #[test]
+    fn a_section_follows_its_sort() {
+        let chats = vec![
+            chat("a", "group", false),
+            chat("b", "group", true),
+            chat("c", "group", false),
+        ];
+        let collapsed = HashSet::new();
+        for (sort, expected) in [
+            (FolderSort::Custom, ["c", "b", "a"]),
+            (FolderSort::MostRecent, ["a", "b", "c"]),
+            (FolderSort::UnreadFirst, ["b", "a", "c"]),
+        ] {
+            let directory = Directory {
+                me: Some(me()),
+                folders: vec![FolderInfo {
+                    sort,
+                    ..folder("work", FolderKind::UserCreated, &["c", "b", "a"])
+                }],
+                ..Default::default()
+            };
+            let sections = build_sections(&input(&chats, &directory, &collapsed));
+            assert_eq!(item_ids(&sections[0]), expected, "{sort:?}");
+            assert_eq!(sections[0].sort, Some(sort));
+        }
     }
 
     #[test]

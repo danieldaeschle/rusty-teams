@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use store::{ChannelLayoutRecord, ChannelRecord, ChannelTabRecord, TeamLayoutRecord, TeamRecord};
 use teams_core::{
     BoxFuture, ChatFolder, ChatSection, ChatSectionSettings, CoreEvent, Error, FolderChange,
-    FolderKind, FolderSource, Result, SyncConfig, SyncEngine,
+    FolderKind, FolderSort, FolderSource, Result, SyncConfig, SyncEngine,
 };
 
 use super::common::*;
@@ -29,6 +29,7 @@ impl FakeFolders {
             name: id.to_owned(),
             kind,
             expanded: true,
+            sort: FolderSort::Custom,
             conversation_ids: ids(items),
         };
         Arc::new(FakeFolders {
@@ -176,6 +177,7 @@ impl FolderSource for FakeFolders {
                     name,
                     kind: FolderKind::UserCreated,
                     expanded: true,
+                    sort: FolderSort::Custom,
                     conversation_ids: Vec::new(),
                 }),
                 FolderChange::Rename { folder_id, name } => {
@@ -199,6 +201,13 @@ impl FolderSource for FakeFolders {
                         .position(|folder| folder.id == target_folder_id)
                         .unwrap();
                     state.swap(source, target);
+                }
+                FolderChange::Sort { folder_id, sort } => {
+                    state
+                        .iter_mut()
+                        .find(|folder| folder.id == folder_id)
+                        .unwrap()
+                        .sort = sort;
                 }
             }
             Ok(state.clone())
@@ -404,13 +413,35 @@ async fn folder_create_rename_move_and_delete_update_the_cache() {
     assert_eq!(names(&engine), ["fav", "later", "work"]);
 
     engine
+        .change_folders(FolderChange::Sort {
+            folder_id: "todo".into(),
+            sort: FolderSort::UnreadFirst,
+        })
+        .await
+        .unwrap();
+    let sorts: Vec<FolderSort> = engine
+        .chat_folders()
+        .unwrap()
+        .into_iter()
+        .map(|folder| folder.sort)
+        .collect();
+    assert_eq!(
+        sorts,
+        [
+            FolderSort::Custom,
+            FolderSort::UnreadFirst,
+            FolderSort::Custom
+        ]
+    );
+
+    engine
         .change_folders(FolderChange::Delete {
             folder_id: "work".into(),
         })
         .await
         .unwrap();
     assert_eq!(names(&engine), ["fav", "later"]);
-    assert_eq!(source.calls.lock().unwrap().len(), 4);
+    assert_eq!(source.calls.lock().unwrap().len(), 5);
 }
 #[tokio::test]
 async fn a_section_created_during_a_slow_folder_read_survives_it() {

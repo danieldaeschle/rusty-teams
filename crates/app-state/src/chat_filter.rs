@@ -233,7 +233,7 @@ mod tests {
     use super::*;
     use crate::data::{Directory, FolderInfo, FolderKind};
     use crate::typing::TypingState;
-    use teams_core::ChatSection;
+    use teams_core::{ChatSection, FolderSort};
 
     fn chat(id: &str, title: &str, kind: &str) -> ChatRecord {
         ChatRecord {
@@ -351,6 +351,7 @@ mod tests {
                     name: "Favorites".into(),
                     kind: FolderKind::Favorites,
                     expanded: None,
+                    sort: FolderSort::Custom,
                     conversation_ids: vec!["fav".into()],
                 },
                 FolderInfo {
@@ -358,6 +359,7 @@ mod tests {
                     name: "Empty".into(),
                     kind: FolderKind::UserCreated,
                     expanded: None,
+                    sort: FolderSort::Custom,
                     conversation_ids: Vec::new(),
                 },
             ],

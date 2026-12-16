@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Image, ImageFormat};
 use store::{ChatRecord, MessageImportance, Store, is_bot_id};
 
-use teams_core::{Activity, Availability, ChatSectionSettings, FolderChange, is_notes_chat};
+use teams_core::{
+    Activity, Availability, ChatSectionSettings, FolderChange, FolderSort, is_notes_chat,
+};
 use tokio::sync::oneshot;
 
 use crate::avatar_image::AvatarPhoto;
@@ -42,6 +44,7 @@ pub struct FolderInfo {
     pub name: String,
     pub kind: FolderKind,
     pub expanded: Option<bool>,
+    pub sort: FolderSort,
     pub conversation_ids: Vec<String>,
 }
 
@@ -506,6 +509,7 @@ impl Directory {
                         name: name.clone(),
                         kind: FolderKind::UserCreated,
                         expanded: None,
+                        sort: FolderSort::Custom,
                         conversation_ids: Vec::new(),
                     },
                 );
@@ -528,6 +532,11 @@ impl Directory {
                 ) {
                     let moved = self.folders.remove(source);
                     self.folders.insert(target, moved);
+                }
+            }
+            FolderChange::Sort { folder_id, sort } => {
+                if let Some(index) = position(&self.folders, folder_id) {
+                    self.folders[index].sort = *sort;
                 }
             }
         }
@@ -643,6 +652,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         .map(|record| FolderInfo {
             kind: folder_kind(&record.kind),
             expanded: Some(record.expanded),
+            sort: FolderSort::from_wire(&record.sort_type),
             id: record.id,
             name: record.name,
             conversation_ids: record.conversation_ids,
@@ -656,6 +666,7 @@ pub fn folders(store: &Store) -> Vec<FolderInfo> {
         name: String::new(),
         kind: FolderKind::Favorites,
         expanded: None,
+        sort: FolderSort::Custom,
         conversation_ids: Vec::new(),
     }]
 }
@@ -1026,6 +1037,7 @@ mod tests {
             name: id.into(),
             kind,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
         }
     }
@@ -1101,6 +1113,12 @@ mod tests {
         };
         directory.apply_folder_change(&rename, "");
         assert_eq!(directory.folders[2].name, "Job");
+        let sort = FolderChange::Sort {
+            folder_id: "work".into(),
+            sort: FolderSort::UnreadFirst,
+        };
+        directory.apply_folder_change(&sort, "");
+        assert_eq!(directory.folders[2].sort, FolderSort::UnreadFirst);
         let delete = FolderChange::Delete {
             folder_id: "work".into(),
         };

@@ -1294,6 +1294,10 @@ sidebar:
   see_less: Weniger anzeigen
   new_section: Neuer Abschnitt
   rename_section: Abschnitt umbenennen
+  sort_section: Sortieren
+  sort_most_recent: Neueste zuerst
+  sort_unread_first: Ungelesene zuerst
+  sort_custom: Benutzerdefiniert
   move_up: Nach oben
   move_down: Nach unten
   delete_section: Abschnitt löschen
@@ -1938,6 +1942,7 @@ state:
     pin: "Anheften"
     unpin: "Loslösen"
     move_section: "Abschnitt verschieben"
+    sort_section: "Abschnitt sortieren"
     translation_language: "Übersetzungssprache"
     translation_setting: "Übersetzungseinstellung"
     default_reactions: "Anpassen der Standardreaktionen"

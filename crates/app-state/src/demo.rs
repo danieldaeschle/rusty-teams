@@ -12,9 +12,10 @@ use store::{
 };
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
-    CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, Gif, Language, LanguageSettings,
-    LinkPreview, MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource, PinnedMessage,
-    SavedMessage, TaskDialog, TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
+    CallEvent, CallPhase, CallType, CardActionOutcome, ChatApp, FolderSort, Gif, Language,
+    LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID, PersonCandidate, PersonSource,
+    PinnedMessage, SavedMessage, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
+    TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -1232,6 +1233,7 @@ pub fn seed_directory(state: &mut AppState) {
             name: String::new(),
             kind: FolderKind::Favorites,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: ids(&["demo-chat-mara", RELEASE_CHAT]),
         },
         FolderInfo {
@@ -1239,6 +1241,7 @@ pub fn seed_directory(state: &mut AppState) {
             name: "Customers".to_owned(),
             kind: FolderKind::UserCreated,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: ids(&[
                 "demo-chat-customer-1",
                 "demo-chat-customer-2",
@@ -1251,6 +1254,7 @@ pub fn seed_directory(state: &mut AppState) {
             name: "Project Atlas".to_owned(),
             kind: FolderKind::UserCreated,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: ids(&["demo-chat-atlas", "demo-chat-jonas"]),
         },
         FolderInfo {
@@ -1258,6 +1262,7 @@ pub fn seed_directory(state: &mut AppState) {
             name: "To do".to_owned(),
             kind: FolderKind::UserCreated,
             expanded: None,
+            sort: FolderSort::Custom,
             conversation_ids: Vec::new(),
         },
     ];

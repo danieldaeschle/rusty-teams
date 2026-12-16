@@ -33,12 +33,44 @@ pub enum FolderKind {
     Muted,
 }
 
+/// Order of a section's chats, the folder `sortType` of Teams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FolderSort {
+    /// `UserDefinedCustomOrder`, the saved drag-and-drop order. Teams' default for Favorites and own sections.
+    #[default]
+    Custom,
+    MostRecent,
+    /// `UnreadThenMostRecent`.
+    UnreadFirst,
+}
+
+impl FolderSort {
+    pub fn from_wire(sort_type: &str) -> Self {
+        match sort_type {
+            "MostRecent" => FolderSort::MostRecent,
+            "UnreadThenMostRecent" => FolderSort::UnreadFirst,
+            // `UnreadOnly` is a view filter in Teams (only unread chats, in the default order), not
+            // a sort; the filter is not supported, so it reads as the default like a missing value.
+            _ => FolderSort::Custom,
+        }
+    }
+
+    pub fn wire(self) -> &'static str {
+        match self {
+            FolderSort::Custom => "UserDefinedCustomOrder",
+            FolderSort::MostRecent => "MostRecent",
+            FolderSort::UnreadFirst => "UnreadThenMostRecent",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatFolder {
     pub id: String,
     pub name: String,
     pub kind: FolderKind,
     pub expanded: bool,
+    pub sort: FolderSort,
     pub conversation_ids: Vec<String>,
 }
 
@@ -57,6 +89,10 @@ pub enum FolderChange {
     Move {
         folder_id: String,
         target_folder_id: String,
+    },
+    Sort {
+        folder_id: String,
+        sort: FolderSort,
     },
 }
 
@@ -391,6 +427,9 @@ impl FolderSource for ChatsvcFolderSource {
                     folder_id,
                     target_folder_id,
                 } => self.pins.move_folder(folder_id, target_folder_id).await?,
+                FolderChange::Sort { folder_id, sort } => {
+                    self.pins.sort_folder(folder_id, sort.wire()).await?
+                }
             };
             Ok(convert(folders))
         })
@@ -412,6 +451,7 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
                 chatsvc::FolderKind::Muted => FolderKind::Muted,
             },
             expanded: folder.expanded,
+            sort: FolderSort::from_wire(&folder.sort_type),
             conversation_ids: folder.conversation_ids,
         })
         .collect()
@@ -558,6 +598,7 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         }
         .to_owned(),
         expanded: folder.expanded,
+        sort_type: folder.sort.wire().to_owned(),
         conversation_ids: folder.conversation_ids.clone(),
     }
 }
@@ -574,6 +615,7 @@ fn from_record(record: FolderRecord) -> ChatFolder {
             _ => FolderKind::UserCreated,
         },
         expanded: record.expanded,
+        sort: FolderSort::from_wire(&record.sort_type),
         conversation_ids: record.conversation_ids,
     }
 }
@@ -797,6 +839,20 @@ impl<R: Remote> SyncEngine<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_sort_reads_and_writes_the_teams_sort_types() {
+        for (wire, sort) in [
+            ("UserDefinedCustomOrder", FolderSort::Custom),
+            ("MostRecent", FolderSort::MostRecent),
+            ("UnreadThenMostRecent", FolderSort::UnreadFirst),
+        ] {
+            assert_eq!(FolderSort::from_wire(wire), sort);
+            assert_eq!(sort.wire(), wire);
+        }
+        assert_eq!(FolderSort::from_wire(""), FolderSort::Custom);
+        assert_eq!(FolderSort::from_wire("UnreadOnly"), FolderSort::Custom);
+    }
 
     fn channel(
         notifications: Option<ChannelNotifications>,
