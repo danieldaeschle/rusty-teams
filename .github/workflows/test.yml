@@ -56,7 +56,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: test
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'perf/ci-speed' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Tests
         run: cargo test
@@ -78,7 +78,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: test
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'perf/ci-speed' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # After the toolchain: staging runs `cargo metadata`.
       - uses: ./.github/actions/setup-windows
@@ -98,7 +98,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: test-run
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'perf/ci-speed' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
         run: cargo check -p app --all-targets

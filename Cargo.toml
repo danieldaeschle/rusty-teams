@@ -65,7 +65,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
-opt-level = 2
 
 [profile.release]
 incremental = true
