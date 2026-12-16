@@ -1,7 +1,7 @@
 use chatsvc::{
     CalendarEvent, CalendarSource, Repeat, ResponseType, apply_event_details, split_event_body,
 };
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, NaiveDateTime, TimeZone, Timelike, Utc};
 use gpui_kit::Context;
 use tokio::sync::oneshot;
 
@@ -43,12 +43,33 @@ impl MeetingEdit {
             people: values.people.clone(),
         }
     }
+
+    /// The form has minutes only and reads a repeated hour (clocks going back) as the first one,
+    /// so an untouched time would come back as another instant. Untouched times stay as they were.
+    fn keep_untouched_times(&self, edited: &mut MeetingDraft) {
+        let opened = self.original_draft(None);
+        if to_minute(edited.local_start) == to_minute(opened.local_start)
+            && to_minute(edited.local_end) == to_minute(opened.local_end)
+        {
+            edited.start = self.original_start;
+            edited.end = self.original_end;
+        }
+    }
+}
+
+fn to_minute(time: NaiveDateTime) -> Option<NaiveDateTime> {
+    time.with_second(0)?.with_nanosecond(0)
 }
 
 /// The form shows one day with a start and an end time, so all-day and multi-day meetings stay
-/// read-only here.
+/// read-only here. So does a meeting that also sits in a Google or CalDAV calendar: the edit would
+/// move only the Outlook copy, and the calendar would show the meeting twice.
 pub fn can_edit(event: &CalendarEvent, zone: &impl TimeZone) -> bool {
     event.source == CalendarSource::Outlook
+        && !event
+            .sources
+            .iter()
+            .any(|source| matches!(source, CalendarSource::Google | CalendarSource::CalDav))
         && event.response == ResponseType::Organizer
         && !event.cancelled
         && !event.all_day
@@ -148,9 +169,10 @@ impl AppState {
     pub fn update_meeting(
         &mut self,
         edit: MeetingEdit,
-        edited: MeetingDraft,
+        mut edited: MeetingDraft,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<Result<(), String>> {
+        edit.keep_untouched_times(&mut edited);
         if self.mode.demo {
             let (sender, receiver) = oneshot::channel();
             let created_here = self
@@ -244,6 +266,11 @@ mod tests {
             ..own_meeting()
         };
         assert!(!can_edit(&google, &plus_one()));
+        let copied = CalendarEvent {
+            sources: vec![CalendarSource::Outlook, CalendarSource::CalDav],
+            ..own_meeting()
+        };
+        assert!(!can_edit(&copied, &plus_one()));
         let all_day = CalendarEvent {
             all_day: true,
             ..own_meeting()
@@ -283,6 +310,27 @@ mod tests {
         let edit = edit_for(&occurrence, &plus_one());
         assert!(edit.occurrence);
         assert!(edit.lookup_uid.is_none());
+    }
+
+    #[test]
+    fn untouched_times_stay_the_same_instant() {
+        let seconds = CalendarEvent {
+            start: Utc.with_ymd_and_hms(2026, 12, 14, 14, 0, 45).unwrap(),
+            ..own_meeting()
+        };
+        let edit = edit_for(&seconds, &plus_one());
+        let from_form = |start: &str| MeetingDraft {
+            start: Utc.with_ymd_and_hms(2026, 12, 14, 13, 0, 0).unwrap(),
+            local_start: format!("2026-12-14T{start}").parse().unwrap(),
+            ..edit.original_draft(None)
+        };
+        let mut untouched = from_form("15:00:00");
+        edit.keep_untouched_times(&mut untouched);
+        assert_eq!(untouched.start, seconds.start);
+        let mut moved = from_form("14:00:00");
+        let start = moved.start;
+        edit.keep_untouched_times(&mut moved);
+        assert_eq!(moved.start, start);
     }
 
     #[test]

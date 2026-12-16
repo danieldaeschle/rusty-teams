@@ -763,6 +763,7 @@ calls:
     send_update: Send update
     err_read_only: "Meetings cannot be scheduled in read-only mode."
     err_edit_read_only: "Meetings cannot be edited in read-only mode."
+    err_edit_outdated: "This meeting was changed elsewhere or could not be read completely. Open it again to change its details or people."
     err_title: "Add a title."
     err_date: "Pick a date."
     err_start: "That start time does not exist."

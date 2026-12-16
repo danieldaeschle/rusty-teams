@@ -694,8 +694,9 @@ impl EventPeek {
                         });
                         this.update_in(cx, |peek, window, cx| match outcome {
                             Ok(event) => {
-                                open_edit_meeting(state.clone(), &event, window, cx);
+                                // First, because closing gives the focus back to the shell.
                                 peek.close(cx);
+                                open_edit_meeting(state.clone(), &event, window, cx);
                             }
                             Err(message) => {
                                 state.update(cx, |state, cx| state.raise_notice(message, None, cx))

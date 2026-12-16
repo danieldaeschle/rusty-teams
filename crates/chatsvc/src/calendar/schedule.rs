@@ -2,7 +2,7 @@ use chrono::{DateTime, Datelike, NaiveDateTime, Utc, Weekday};
 use serde_json::{Value, json};
 use session::{GRAPH, Method, Request, Scope};
 
-use super::{Calendar, ShowAs};
+use super::{Calendar, ShowAs, body_html_text};
 use crate::cards::CardTransport;
 use crate::error::{Error, Result};
 use crate::messages::encode;
@@ -231,16 +231,31 @@ pub fn new_event_body_with_join(event: &NewEvent, join_url: &str) -> Value {
 /// Teams opens the join block of a meeting body with a line of underscores.
 const JOIN_BLOCK_MARKER: &str = "________________";
 
-/// The organizer's own text of an event body, and the HTML from the Teams join block on, which an
-/// edit puts back unchanged so the join link, meeting ID and dial-in stay in the invitation.
+/// The organizer's own text of an event body, and the HTML with the join information, which an
+/// edit puts back so the join link, meeting ID and dial-in stay in the invitation. That is Teams'
+/// join block, or the bare link [`new_event_body_with_join`] ends the body with.
 pub fn split_event_body(html: &str) -> (String, Option<String>) {
     match html.find(JOIN_BLOCK_MARKER) {
         Some(marker) => {
             let start = html[..marker].rfind("<div").unwrap_or(marker);
             (html_to_text(&html[..start]), Some(html[start..].to_owned()))
         }
-        None => (html_to_text(html), None),
+        None => split_bare_join_link(html_to_text(html)),
     }
+}
+
+fn split_bare_join_link(text: String) -> (String, Option<String>) {
+    let (own, last) = text.rsplit_once('\n').unwrap_or(("", &text));
+    let link = last.trim();
+    let is_join_link = !link.contains(char::is_whitespace)
+        && ["https://teams.microsoft.com/", "https://teams.live.com/"]
+            .iter()
+            .any(|host| link.starts_with(host));
+    if !is_join_link {
+        return (text, None);
+    }
+    let tail = format!("<br>{}", text_to_html(link));
+    (own.trim_end().to_owned(), Some(tail))
 }
 
 fn html_to_text(html: &str) -> String {
@@ -327,15 +342,11 @@ fn graph_attendee_address(attendee: &Value) -> Option<String> {
 
 /// The server's attendee list with the form's changes applied: people the form never showed
 /// (rooms, entries without an address) and everyone kept stay exactly as they were, including
-/// optional ones; removed people go, added people come in as required.
-fn merged_attendees(original: &NewEvent, edited: &NewEvent, current: &Value) -> Value {
+/// optional ones; removed people go, added people come in as required. Someone the form opened with
+/// who is gone from the server was removed elsewhere and stays removed.
+fn merged_attendees(original: &NewEvent, edited: &NewEvent, server: &[Value]) -> Value {
     let shown = attendee_addresses(original);
     let kept = attendee_addresses(edited);
-    let server = current
-        .get("attendees")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
     let mut merged: Vec<Value> = server
         .iter()
         .filter(|attendee| match graph_attendee_address(attendee) {
@@ -351,7 +362,8 @@ fn merged_attendees(original: &NewEvent, edited: &NewEvent, current: &Value) -> 
         .collect();
     let on_server: Vec<String> = server.iter().filter_map(graph_attendee_address).collect();
     for attendee in &edited.attendees {
-        if !on_server.contains(&attendee.address.to_lowercase()) {
+        let address = attendee.address.to_lowercase();
+        if !shown.contains(&address) && !on_server.contains(&address) {
             merged.push(json!({
                 "type": "required",
                 "emailAddress": {"address": attendee.address, "name": attendee.name},
@@ -368,10 +380,22 @@ fn utc_time(moment: DateTime<Utc>) -> Value {
     })
 }
 
-/// Graph PATCH body with only what the edit changed. `current` is the event as the server has it
-/// right now (body and attendees), so the join block and attendee roles come from there.
+/// The HTML to put after edited details. None when replacing the body could lose something: its
+/// text is no longer what the form opened with, or an online meeting came without any body.
+fn join_tail(original: &NewEvent, current: &Value) -> Option<String> {
+    let (text, tail) = body_html_text(current)
+        .map(|html| split_event_body(&html))
+        .unwrap_or_default();
+    let online = current.get("isOnlineMeeting").and_then(Value::as_bool) == Some(true);
+    let unread = online && text.is_empty() && tail.is_none();
+    (text == original.details.trim() && !unread).then(|| tail.unwrap_or_default())
+}
+
+/// Graph PATCH body with only what the edit changed. `current` is the event from
+/// [`Calendar::event_for_update`], so the join block and attendee roles are the server's own.
+/// None when `current` is not enough to replace the edited details or people without losing data.
 /// Times go as UTC: the form's local time and the mailbox time zone can differ.
-pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value) -> Value {
+pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value) -> Option<Value> {
     let mut patch = json!({});
     if edited.subject != original.subject {
         patch["subject"] = json!(edited.subject);
@@ -386,21 +410,21 @@ pub fn event_update_body(original: &NewEvent, edited: &NewEvent, current: &Value
         patch["showAs"] = json!(edited.show_as.graph_value());
     }
     if attendee_addresses(edited) != attendee_addresses(original) {
-        patch["attendees"] = merged_attendees(original, edited, current);
+        let on_server = current.get("attendees").and_then(Value::as_array)?;
+        if on_server.is_empty() && !original.attendees.is_empty() {
+            return None;
+        }
+        patch["attendees"] = merged_attendees(original, edited, on_server);
     }
     if edited.details.trim() != original.details.trim() {
-        let tail = current
-            .pointer("/body/content")
-            .and_then(Value::as_str)
-            .and_then(|html| split_event_body(html).1);
-        let mut content = text_to_html(edited.details.trim());
-        content.push_str(tail.as_deref().unwrap_or(""));
+        let tail = join_tail(original, current)?;
+        let content = text_to_html(edited.details.trim()) + &tail;
         patch["body"] = json!({"contentType": "html", "content": content});
     }
     if edited.repeat != original.repeat {
         patch["recurrence"] = recurrence(edited.repeat, edited.local_start).unwrap_or(Value::Null);
     }
-    patch
+    Some(patch)
 }
 
 pub fn parse_created_event(body: &Value) -> Option<CreatedEvent> {
@@ -627,37 +651,56 @@ impl<T: CardTransport> Calendar<T> {
         Err(api_error(retried, &event_item_url(&graph_id)))
     }
 
-    pub async fn update_event(
+    /// The event an edit changes, with the Graph id the PATCH goes to. Read from Graph, because
+    /// the attendees are written back in Graph's shape; only a body Graph leaves empty (it does
+    /// for some occurrences) comes from Teams.
+    pub async fn event_for_update(
         &self,
         event_id: &str,
         ical_uid: Option<&str>,
-        patch: Value,
-    ) -> Result<()> {
+    ) -> Result<(String, Value)> {
+        let mut graph_id = event_id.to_owned();
+        let mut answer = self.fetch_event(&graph_id).await?;
+        if let Some(ical_uid) = ical_uid.filter(|_| answer.status == NOT_FOUND) {
+            graph_id = self.graph_event_id(ical_uid).await?;
+            answer = self.fetch_event(&graph_id).await?;
+        }
+        if !answer.is_success() {
+            return Err(api_error(answer, &event_details_url(&graph_id)));
+        }
+        let mut current = answer.body;
+        let blank = body_html_text(&current)
+            .is_none_or(|html| split_event_body(&html) == (String::new(), None));
+        if blank
+            && let Ok(teams) = self.fetch_teams_event(event_id).await
+            && teams.is_success()
+        {
+            for field in ["bodyContent", "bodyContentType"] {
+                if let Some(value) = teams.body.get(field) {
+                    current[field] = value.clone();
+                }
+            }
+        }
+        Ok((graph_id, current))
+    }
+
+    /// `event_id` is the id from [`Calendar::event_for_update`].
+    pub async fn update_event(&self, event_id: &str, patch: Value) -> Result<()> {
         if patch.as_object().is_some_and(|fields| fields.is_empty()) {
             return Ok(());
         }
-        let answer = self.send_update(event_id, patch.clone()).await?;
+        let url = event_item_url(event_id);
+        let answer = self
+            .transport
+            .send(
+                Request::with_body(Method::Patch, &url, patch),
+                Scope::graph(CALENDARS_SCOPE),
+            )
+            .await?;
         if answer.is_success() {
             return Ok(());
         }
-        let Some(ical_uid) = ical_uid.filter(|_| answer.status == NOT_FOUND) else {
-            return Err(api_error(answer, &event_item_url(event_id)));
-        };
-        let graph_id = self.graph_event_id(ical_uid).await?;
-        let retried = self.send_update(&graph_id, patch).await?;
-        if retried.is_success() {
-            return Ok(());
-        }
-        Err(api_error(retried, &event_item_url(&graph_id)))
-    }
-
-    async fn send_update(&self, event_id: &str, patch: Value) -> Result<session::ApiResponse> {
-        self.transport
-            .send(
-                Request::with_body(Method::Patch, &event_item_url(event_id), patch),
-                Scope::graph(CALENDARS_SCOPE),
-            )
-            .await
+        Err(api_error(answer, &url))
     }
 
     async fn send_delete(&self, event_id: &str) -> Result<session::ApiResponse> {
@@ -1191,7 +1234,7 @@ mod tests {
         let original = event(Repeat::Never);
         assert_eq!(
             event_update_body(&original, &original.clone(), &json!({})),
-            json!({})
+            Some(json!({}))
         );
     }
 
@@ -1207,7 +1250,7 @@ mod tests {
             show_as: ShowAs::Tentative,
             ..original.clone()
         };
-        let patch = event_update_body(&original, &edited, &json!({}));
+        let patch = event_update_body(&original, &edited, &json!({})).unwrap();
         assert_eq!(patch["subject"], "Planning, moved");
         assert_eq!(
             patch["start"],
@@ -1222,7 +1265,7 @@ mod tests {
 
     #[test]
     fn edited_details_keep_the_join_block_and_new_people_replace_the_list() {
-        let original = event(Repeat::Never);
+        let original = with_teams_body();
         let edited = NewEvent {
             details: "New agenda <draft>".into(),
             attendees: vec![Attendee {
@@ -1239,7 +1282,7 @@ mod tests {
                 {"type": "resource", "emailAddress": {"name": "Room 4", "address": "room4@example.invalid"}},
             ],
         });
-        let patch = event_update_body(&original, &edited, &server);
+        let patch = event_update_body(&original, &edited, &server).unwrap();
         let content = patch["body"]["content"].as_str().unwrap();
         assert!(content.starts_with("<div>New agenda &lt;draft&gt;</div>"));
         assert!(content.contains("https://example.invalid/join"));
@@ -1252,21 +1295,139 @@ mod tests {
             ])
         );
         assert_eq!(patch["recurrence"]["pattern"]["type"], "weekly");
-        let back = event_update_body(&edited, &original, &server);
-        assert_eq!(back["recurrence"], Value::Null);
-        assert_eq!(back["attendees"][0]["type"], "optional");
+        let once = NewEvent {
+            repeat: Repeat::Never,
+            ..edited.clone()
+        };
+        let back = event_update_body(&edited, &once, &server).unwrap();
+        assert_eq!(back, json!({"recurrence": null}));
+    }
+
+    fn with_teams_body() -> NewEvent {
+        NewEvent {
+            details: split_event_body(TEAMS_BODY).0,
+            ..event(Repeat::Never)
+        }
+    }
+
+    fn with_people(original: &NewEvent, addresses: &[&str]) -> NewEvent {
+        NewEvent {
+            attendees: addresses
+                .iter()
+                .map(|address| Attendee {
+                    name: (*address).into(),
+                    address: (*address).into(),
+                })
+                .collect(),
+            ..original.clone()
+        }
+    }
+
+    #[test]
+    fn someone_removed_elsewhere_is_not_invited_again() {
+        let original = with_people(
+            &event(Repeat::Never),
+            &["mara@example.invalid", "gone@example.invalid"],
+        );
+        let edited = with_people(
+            &original,
+            &[
+                "mara@example.invalid",
+                "gone@example.invalid",
+                "new@example.invalid",
+            ],
+        );
+        let server = json!({"attendees": [
+            {"type": "optional", "emailAddress": {"address": "mara@example.invalid"}},
+        ]});
+        let patch = event_update_body(&original, &edited, &server).unwrap();
+        let sent: Vec<_> = patch["attendees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(graph_attendee_address)
+            .collect();
+        assert_eq!(sent, ["mara@example.invalid", "new@example.invalid"]);
+        assert_eq!(patch["attendees"][0]["type"], "optional");
+    }
+
+    #[test]
+    fn people_are_not_replaced_without_the_servers_list() {
+        let original = event(Repeat::Never);
+        let edited = with_people(&original, &["new@example.invalid"]);
+        for server in [json!({}), json!({"attendees": []})] {
+            assert_eq!(event_update_body(&original, &edited, &server), None);
+        }
+        let alone = with_people(&original, &[]);
+        assert!(event_update_body(&alone, &edited, &json!({"attendees": []})).is_some());
+    }
+
+    #[test]
+    fn details_keep_the_join_block_of_a_teams_body() {
+        let original = with_teams_body();
+        let edited = NewEvent {
+            details: "New".into(),
+            ..original.clone()
+        };
+        let server = json!({
+            "isOnlineMeeting": true,
+            "body": {"contentType": "html", "content": ""},
+            "bodyContent": TEAMS_BODY,
+        });
+        let patch = event_update_body(&original, &edited, &server).unwrap();
+        let content = patch["body"]["content"].as_str().unwrap();
+        assert!(content.starts_with("<div>New</div>"));
+        assert!(content.contains("https://example.invalid/join"));
+    }
+
+    #[test]
+    fn details_are_not_replaced_when_the_body_is_missing_or_changed_elsewhere() {
+        let blank = event(Repeat::Never);
+        let edited = NewEvent {
+            details: "New".into(),
+            ..blank.clone()
+        };
+        let unread = json!({"isOnlineMeeting": true, "body": {"content": ""}});
+        assert_eq!(event_update_body(&blank, &edited, &unread), None);
+        let offline = json!({"isOnlineMeeting": false, "body": {"content": ""}});
+        assert!(event_update_body(&blank, &edited, &offline).is_some());
+        let changed = json!({"body": {"contentType": "html", "content": "<p>Other text</p>"}});
+        assert_eq!(
+            event_update_body(&with_teams_body(), &edited, &changed),
+            None
+        );
+    }
+
+    #[test]
+    fn a_bare_join_link_stays_out_of_the_text_and_in_the_invitation() {
+        let url = "https://teams.microsoft.com/l/meetup-join/x?a=1&b=2";
+        let created = new_event_body_with_join(
+            &NewEvent {
+                details: "Agenda".into(),
+                ..event(Repeat::Never)
+            },
+            url,
+        );
+        let html = body_html_text(&created).unwrap();
+        let (text, tail) = split_event_body(&html);
+        assert_eq!(text, "Agenda");
+        let edited = text_to_html("New agenda") + &tail.unwrap();
+        assert!(edited.contains("x?a=1&amp;b=2"));
+        let again = split_event_body(&edited);
+        assert_eq!(again.0, "New agenda");
+        assert!(again.1.is_some());
+        assert_eq!(split_event_body(url).0, "");
+        let mentioned = format!("<p>See {url}</p>");
+        assert_eq!(split_event_body(&mentioned).1, None);
     }
 
     #[tokio::test]
     async fn update_event_sends_a_graph_patch_and_skips_an_empty_one() {
         let calendar = Calendar::with_transport(Scripted::new(vec![(200, json!({}))]), "emea");
-        calendar
-            .update_event("AAMk=", None, json!({}))
-            .await
-            .unwrap();
+        calendar.update_event("AAMk=", json!({})).await.unwrap();
         assert!(calendar.transport.sent.lock().unwrap().is_empty());
         calendar
-            .update_event("AAMk=", None, json!({"subject": "New"}))
+            .update_event("AAMk=", json!({"subject": "New"}))
             .await
             .unwrap();
         let sent = calendar.transport.sent.lock().unwrap();
@@ -1279,22 +1440,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unknown_id_is_looked_up_before_the_patch() {
+    async fn an_unknown_id_is_looked_up_and_read_from_graph_before_an_edit() {
+        let found = json!({"id": "graph-id", "body": {"content": "<p>Agenda</p>"}});
         let calendar = Calendar::with_transport(
             Scripted::new(vec![
                 (404, json!({"error": {"message": "not found"}})),
                 (200, json!({"value": [{"id": "graph-id"}]})),
-                (200, json!({})),
+                (200, found.clone()),
             ]),
             "emea",
         );
-        calendar
-            .update_event("mt-id", Some("uid-1"), json!({"subject": "New"}))
+        let read = calendar
+            .event_for_update("mt-id", Some("uid-1"))
             .await
             .unwrap();
+        assert_eq!(read, ("graph-id".to_owned(), found));
         let sent = calendar.transport.sent.lock().unwrap();
-        assert_eq!(sent[2].0, Method::Patch);
-        assert!(sent[2].1.ends_with("/graph-id"));
+        assert_eq!(sent.len(), 3);
+        assert!(sent[2].1.contains("graph.microsoft.com"));
+        assert!(sent[2].1.contains("/graph-id?"));
+    }
+
+    #[tokio::test]
+    async fn an_edit_takes_only_a_missing_body_from_teams() {
+        let graph = json!({"id": "AAMk=", "body": {"content": "<html><body></body></html>"}, "attendees": []});
+        let calendar = Calendar::with_transport(
+            Scripted::new(vec![
+                (200, graph),
+                (
+                    200,
+                    json!({"bodyContent": TEAMS_BODY, "attendees": [{"address": "mara@example.invalid"}]}),
+                ),
+            ]),
+            "emea",
+        );
+        let (_, current) = calendar.event_for_update("AAMk=", None).await.unwrap();
+        assert_eq!(current["bodyContent"], TEAMS_BODY);
+        assert_eq!(current["attendees"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn an_edit_does_not_start_from_teams_when_graph_fails() {
+        let calendar = Calendar::with_transport(Scripted::new(vec![(503, json!({}))]), "emea");
+        assert!(calendar.event_for_update("AAMk=", None).await.is_err());
     }
 
     #[tokio::test]
