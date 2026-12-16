@@ -106,6 +106,9 @@ async fn main() {
                 EngineEvent::CallbackSocket(status) => {
                     println!("# evt: trouter {:?} {}", status.kind, status.detail)
                 }
+                EngineEvent::CallbackRecovery(detail) => {
+                    println!("# evt: trouter recovery: {detail}")
+                }
             }
         }
     })

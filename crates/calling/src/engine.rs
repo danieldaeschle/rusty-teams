@@ -139,6 +139,8 @@ pub enum EngineEvent {
     /// The calling Trouter socket changed state, with the reason it gave, for the diagnostics
     /// log: a dead callback socket leaves a join on "Joining" (#363).
     CallbackSocket(StatusEvent),
+    /// Fixed diagnostic text only; never include callback URLs or meeting data.
+    CallbackRecovery(&'static str),
 }
 
 enum RingCommand {
@@ -319,7 +321,7 @@ impl Inner {
         seen.insert(notification.dedupe_key(), now).is_some()
     }
 
-    fn emit(&self, event: EngineEvent) {
+    pub(crate) fn emit(&self, event: EngineEvent) {
         let _ = self.events.send(event);
     }
 }

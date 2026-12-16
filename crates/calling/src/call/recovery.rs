@@ -70,25 +70,26 @@ impl Recovery {
         }));
     }
 
-    pub(super) fn finish(&mut self, result: Refresh, timeline: &Timeline) -> Option<Value> {
+    pub(super) fn finish(
+        &mut self,
+        result: Refresh,
+        mut record: impl FnMut(&'static str),
+    ) -> Option<Value> {
         if self.due.is_some() {
             return None; // another reconnect superseded this response
         }
         if result.failed {
-            timeline.record("callback recovery", "link refresh failed");
+            record("link refresh failed");
             if let Some(delay) = [2, 5, 15, 30].get(self.retries) {
                 self.retries += 1;
                 self.due = Some(Instant::now() + Duration::from_secs(*delay));
             }
         }
-        timeline.record(
-            "callback recovery",
-            if result.snapshot.is_some() {
-                "received roster snapshot"
-            } else {
-                "no roster snapshot"
-            },
-        );
+        record(if result.snapshot.is_some() {
+            "received roster snapshot"
+        } else {
+            "no roster snapshot"
+        });
         result.snapshot
     }
 }
@@ -113,7 +114,11 @@ mod tests {
             .is_ok()
         );
         let old = recovery.next().await.unwrap();
-        assert!(recovery.finish(old, &Timeline::new(false)).is_none());
+        assert!(
+            recovery
+                .finish(old, |_| panic!("obsolete result"))
+                .is_none()
+        );
         assert!(recovery.due.is_some());
     }
 
@@ -135,7 +140,9 @@ mod tests {
                 }}),
             ),
         };
-        let snapshot = recovery.finish(result, &Timeline::new(false)).unwrap();
+        let mut events = Vec::new();
+        let snapshot = recovery.finish(result, |event| events.push(event)).unwrap();
+        assert_eq!(events, ["link refresh failed", "received roster snapshot"]);
         assert!(recovery.due.is_some());
         assert!(roster.apply_snapshot(&snapshot));
         let mut ids: Vec<_> = roster.members().iter().map(|m| m.mri.as_str()).collect();

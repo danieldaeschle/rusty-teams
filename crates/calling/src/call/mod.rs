@@ -572,6 +572,10 @@ async fn drive(
     let mut endpoints = inner.endpoint.subscribe();
     let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
     let mut recovery = recovery::Recovery::default();
+    let record_recovery = |detail: &'static str| {
+        timeline.record("callback recovery", detail);
+        inner.emit(crate::engine::EngineEvent::CallbackRecovery(detail));
+    };
     let options = &resolved;
     loop {
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
@@ -623,7 +627,7 @@ async fn drive(
                 }
                 let Some(result) = result else {
                     let links = inner.refresh_route(session.links.call_id());
-                    timeline.record("callback recovery", if links == session.links {
+                    record_recovery(if links == session.links {
                         "refreshing links, address unchanged"
                     } else {
                         "refreshing links, address changed"
@@ -632,7 +636,7 @@ async fn drive(
                     recovery.start(&session.remote, &session.links, session.keep_alive_link.clone());
                     continue;
                 };
-                let Some(snapshot) = recovery.finish(result, timeline) else { continue };
+                let Some(snapshot) = recovery.finish(result, record_recovery) else { continue };
                 DriveWake::Callback(Incoming::Snapshot(snapshot))
             }
             Some(result) = session.echo_add_rx.recv(), if echo_add_pending => DriveWake::EchoAdd(result),
