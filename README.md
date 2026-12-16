@@ -225,7 +225,36 @@ sudo apt install clang mold sccache pkg-config libclang-dev libglib2.0-dev libfo
 
 </details>
 
-Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) maps each area to its files.
+## Contributors
+
+Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) maps each area to its files.
+
+### Maintainers
+
+<table>
+  <tr>
+    <td align="center" width="140">
+      <a href="https://github.com/danieldaeschle">
+        <img src="https://github.com/danieldaeschle.png?size=200" width="100" alt="Daniel Däschle"><br>
+        <b>Daniel Däschle</b>
+      </a><br>
+      <sub>Creator, maintainer</sub>
+    </td>
+    <td align="center" width="140">
+      <a href="https://github.com/d0dg3r">
+        <img src="https://github.com/d0dg3r.png?size=200" width="100" alt="Joe Mild"><br>
+        <b>Joe Mild</b>
+      </a><br>
+      <sub>Maintainer</sub>
+    </td>
+  </tr>
+</table>
+
+### Everyone who contributed
+
+<a href="https://github.com/danieldaeschle/rusty-teams/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=danieldaeschle/rusty-teams" alt="Contributors to Rusty Teams">
+</a>
 
 ## License
 
