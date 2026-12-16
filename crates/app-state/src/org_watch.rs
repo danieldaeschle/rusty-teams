@@ -41,12 +41,18 @@ pub(crate) async fn watch(
     session: Session,
     org: Org,
     me: Option<String>,
+    own_elsewhere: Vec<String>,
     events: mpsc::UnboundedSender<BackendEvent>,
 ) {
     let me = match me {
         Some(me) => Some(me),
         None => own_object_id(&session).await,
     };
+    let own_ids: Vec<String> = me
+        .into_iter()
+        .chain(own_elsewhere)
+        .filter(|user_id| !user_id.is_empty())
+        .collect();
     let listing = ChatListing::new(&session);
     let conversations = Conversations::new(&session);
     let mut muted: HashMap<String, bool> = HashMap::new();
@@ -103,7 +109,7 @@ pub(crate) async fn watch(
                     let conversation = listing.conversation(&conversation_id).await.ok();
                     let parsed = org_message(
                         &org,
-                        me.as_deref(),
+                        &own_ids,
                         &conversation_id,
                         &message_id,
                         &message,
@@ -194,6 +200,22 @@ impl Failures {
     }
 }
 
+/// My user id in every org of the account. A chat that a guest org lists can carry what I wrote
+/// under my home id, so a watch needs more than my id in its own org.
+pub(crate) async fn own_ids(home: &Session, tenants: &[chatsvc::Tenant]) -> Vec<String> {
+    let mut user_ids: Vec<String> = tenants
+        .iter()
+        .filter_map(|tenant| tenant.user_id.clone())
+        .collect();
+    let home_is_known = tenants
+        .iter()
+        .any(|tenant| !tenant.guest && tenant.user_id.is_some());
+    if !home_is_known && let Some(home_id) = own_object_id(home).await {
+        user_ids.push(home_id);
+    }
+    user_ids
+}
+
 async fn own_object_id(session: &Session) -> Option<String> {
     match graph::Graph::new(session.clone()).me().await {
         Ok(user) => Some(user.id.to_ascii_lowercase()),
@@ -210,7 +232,7 @@ fn is_chat(conversation_id: &str) -> bool {
 
 fn org_message(
     org: &Org,
-    me: Option<&str>,
+    own_ids: &[String],
     conversation_id: &str,
     message_id: &str,
     message: &Value,
@@ -224,7 +246,7 @@ fn org_message(
         .as_str()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if me.is_some_and(|me| from.ends_with(me)) {
+    if own_ids.iter().any(|mine| from.ends_with(mine.as_str())) {
         return None;
     }
     let sender_name = message["imdisplayname"]
@@ -329,6 +351,10 @@ mod tests {
         }
     }
 
+    fn own_ids() -> Vec<String> {
+        vec!["me-1".to_owned(), "me-at-home".to_owned()]
+    }
+
     fn message(from: &str, kind: &str, content: &str) -> Value {
         json!({"messagetype": kind, "from": format!("https://x/v1/users/ME/contacts/8:orgid:{from}"), "imdisplayname": "Ann Example", "content": content})
     }
@@ -337,7 +363,7 @@ mod tests {
     fn a_chat_message_from_someone_else_becomes_a_toast_with_the_topic() {
         let parsed = org_message(
             &org(),
-            Some("me-1"),
+            &own_ids(),
             "19:abc@thread.v2",
             "1",
             &message("ann-2", "RichText/Html", "<p>Hello <b>there</b></p>"),
@@ -354,12 +380,36 @@ mod tests {
     fn own_messages_control_messages_and_channels_stay_quiet() {
         let own = message("ME-1", "RichText/Html", "hi");
         assert_eq!(
-            org_message(&org(), Some("me-1"), "19:a@thread.v2", "1", &own, None),
+            org_message(&org(), &own_ids(), "19:a@thread.v2", "1", &own, None),
             None
+        );
+        let own_under_my_home_id = message("me-at-home", "RichText/Html", "hi");
+        assert_eq!(
+            org_message(
+                &org(),
+                &own_ids(),
+                "19:a@thread.v2",
+                "1",
+                &own_under_my_home_id,
+                None
+            ),
+            None
+        );
+        assert!(
+            org_message(
+                &org(),
+                &["me-1".to_owned()],
+                "19:a@thread.v2",
+                "1",
+                &own_under_my_home_id,
+                None
+            )
+            .is_some(),
+            "the id in the watched org alone does not cover it"
         );
         let control = message("ann-2", "ThreadActivity/AddMember", "x");
         assert_eq!(
-            org_message(&org(), Some("me-1"), "19:a@thread.v2", "1", &control, None),
+            org_message(&org(), &own_ids(), "19:a@thread.v2", "1", &control, None),
             None
         );
         assert!(!is_chat("19:general@thread.tacv2"));

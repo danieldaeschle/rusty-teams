@@ -626,6 +626,13 @@ impl NotificationCenter {
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) {
+        let own_elsewhere = self
+            .sources
+            .iter()
+            .filter(|known| known.state != *source)
+            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
+            .map(|me| me.user_id.clone())
+            .collect();
         let Some(tracker) = self
             .sources
             .iter_mut()
@@ -634,6 +641,7 @@ impl NotificationCenter {
         else {
             return;
         };
+        tracker.set_own_elsewhere(own_elsewhere);
         let state = source.read(cx);
         let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.clone());
         let found = tracker.collect(
