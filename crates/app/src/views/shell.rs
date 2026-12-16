@@ -811,6 +811,9 @@ impl AppShell {
         conversation_covered: bool,
         cx: &mut Context<Self>,
     ) {
+        self.state.update(cx, |state, _| {
+            state.conversation_covered = conversation_covered
+        });
         self.conversation.update(cx, |conversation, cx| {
             conversation.set_covered(conversation_covered, cx)
         });
