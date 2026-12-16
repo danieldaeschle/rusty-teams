@@ -137,7 +137,7 @@ pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessa
     // Deleted rows still count toward the SQL limit, so widen the query until enough live
     // messages are found, the conversation is exhausted, or the safety cap is reached.
     let mut fetch = THREAD_LIMIT;
-    let mut records = loop {
+    let records = loop {
         let mut page = state
             .store
             .messages(conversation_id, None, fetch)
