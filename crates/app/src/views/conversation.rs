@@ -1873,6 +1873,7 @@ impl Render for ConversationView {
         } else {
             0.
         };
+        let free_writing_floats = floating_free_writing.is_some();
         let rows = self.rows.clone();
         let rows_seen = self.feed_rows_seen.clone();
         let env = RenderEnv {
@@ -2190,11 +2191,7 @@ impl Render for ConversationView {
                         v_flex()
                             .w_full()
                             .children(self.render_absence_notice(cx))
-                            .children(self.render_proposal_card(
-                                floating_free_writing.is_some(),
-                                window,
-                                cx,
-                            ))
+                            .children(self.render_proposal_card(free_writing_floats, window, cx))
                             .child(self.composer.clone()),
                         comfy,
                     )),
