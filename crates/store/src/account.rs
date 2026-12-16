@@ -1,9 +1,8 @@
-//! A named account runs as its own instance beside the default one: own data, own sign-in
-//! browser, own ports. Without an account every name, path and port stays the default.
+//! A named account has its own data, sign-in browser and ports beside the default one, in the
+//! same process. Without a name every name, path and port stays the default.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use directories::ProjectDirs;
@@ -15,39 +14,7 @@ const MAX_NAME_LENGTH: usize = 32;
 const PORT_SPAN: u32 = 1000;
 const PORT_PROBES: u32 = 8;
 
-static SELECTION: Selection = Selection::new();
 static PROCESS: OnceLock<Account> = OnceLock::new();
-
-/// Once anything has read the account, selecting one would leave names already derived from
-/// the default behind, so `select` refuses.
-struct Selection {
-    name: OnceLock<String>,
-    read: AtomicBool,
-}
-
-impl Selection {
-    const fn new() -> Selection {
-        Selection {
-            name: OnceLock::new(),
-            read: AtomicBool::new(false),
-        }
-    }
-
-    fn select(&self, name: &str) -> Result<(), String> {
-        validate(name)?;
-        if self.read.load(Ordering::SeqCst) {
-            return Err("the account was read before it was selected".to_owned());
-        }
-        self.name
-            .set(name.to_owned())
-            .map_err(|_| "the account is already set".to_owned())
-    }
-
-    fn current(&self) -> Option<&str> {
-        self.read.store(true, Ordering::SeqCst);
-        self.name.get().map(String::as_str)
-    }
-}
 
 fn validate(name: &str) -> Result<(), String> {
     if is_valid_name(name) {
@@ -68,16 +35,11 @@ fn is_valid_name(name: &str) -> bool {
         })
 }
 
-/// Set once at start, before anything resolves a path.
-pub fn select(name: &str) -> Result<(), String> {
-    SELECTION.select(name)
-}
-
-/// The account this process was started for. Names that belong to the process (the single
-/// instance socket, the window class, the tray, autostart, logs) derive from it. A session uses
-/// its own [`Account`].
+/// The default account, which the process belongs to. Names that belong to the process (the
+/// single instance socket, the window class, the tray, autostart, logs) derive from it. Every
+/// loaded account uses its own [`Account`].
 pub fn process() -> &'static Account {
-    PROCESS.get_or_init(|| Account::unchecked(SELECTION.current()))
+    PROCESS.get_or_init(Account::default)
 }
 
 /// The default account (no name) or a named one. Clones share the folder name, which is
@@ -139,11 +101,6 @@ impl Account {
     /// Ports the sign-in browser falls back to when another browser holds every candidate.
     pub fn fallback_ports(&self, base: u16) -> Vec<u16> {
         fallback_ports_for(base, self.name())
-    }
-
-    /// The flags that start this same account again.
-    pub fn arguments(&self) -> Vec<String> {
-        arguments_for(self.name())
     }
 
     /// Moves this account's folders from the old product name (`ms-teams-linux`) to
@@ -239,12 +196,6 @@ fn move_folders(pairs: &[(PathBuf, PathBuf)]) -> Result<bool, String> {
     } else {
         Err(failures.join("; "))
     }
-}
-
-fn arguments_for(account: Option<&str>) -> Vec<String> {
-    account
-        .map(|name| vec![ACCOUNT_FLAG.to_owned(), name.to_owned()])
-        .unwrap_or_default()
 }
 
 fn named_dirs(base: &str, account: Option<&str>) -> Option<ProjectDirs> {
@@ -411,24 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn an_account_is_selected_once_and_only_before_it_is_read() {
-        let selection = Selection::new();
-        assert!(selection.select("Work").is_err());
-        selection.select("work").unwrap();
-        assert!(selection.select("other").is_err());
-        assert_eq!(selection.current(), Some("work"));
-
-        let late = Selection::new();
-        assert_eq!(late.current(), None);
-        assert_eq!(
-            late.select("work"),
-            Err("the account was read before it was selected".to_owned())
-        );
-        assert_eq!(late.current(), None);
-    }
-
-    #[test]
-    fn an_account_gets_a_sibling_data_folder_and_restart_flags() {
+    fn an_account_gets_a_sibling_data_folder() {
         let default = named_dirs(DATA_DIR_NAME, None).expect("home directory");
         let work = named_dirs(DATA_DIR_NAME, Some("work")).expect("home directory");
         let as_default = |path: &std::path::Path| {
@@ -444,8 +378,6 @@ mod tests {
             assert_ne!(work, default);
             assert_eq!(as_default(work), default.to_string_lossy());
         }
-        assert!(arguments_for(None).is_empty());
-        assert_eq!(arguments_for(Some("work")), ["--account", "work"]);
     }
 
     #[test]
@@ -456,7 +388,6 @@ mod tests {
         assert_eq!(work.scoped("rusty-teams"), "rusty-teams-work");
         assert_eq!(work.port_candidates(9222), ports_for(9222, Some("work")));
         assert!(work.fallback_ports(9222).is_empty());
-        assert_eq!(work.arguments(), ["--account", "work"]);
         assert_eq!(work, work.clone());
         assert_ne!(work, Account::default());
 
@@ -465,7 +396,6 @@ mod tests {
         assert_eq!(default.scoped("rusty-teams"), "rusty-teams");
         assert_eq!(default.port_candidates(9222), [9222]);
         assert_eq!(default.fallback_ports(9222), fallback_ports_for(9222, None));
-        assert!(default.arguments().is_empty());
     }
 
     #[test]

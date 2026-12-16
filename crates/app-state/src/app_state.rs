@@ -2353,8 +2353,8 @@ impl AppState {
 
     /// Stops the managed browser, then re-execs this binary. The next process reads whatever
     /// [`app_base::account_context::AccountContext`] is on disk now (already updated by the
-    /// caller before this runs). Argv keeps only the account flag instead of threading the
-    /// target context through it.
+    /// caller before this runs) and opens every listed account, instead of threading the
+    /// target context through argv.
     fn relaunch_process(&self, cx: &mut Context<Self>, reason: &'static str) {
         let Ok(executable) = std::env::current_exe() else {
             return;
@@ -2363,7 +2363,6 @@ impl AppState {
             browser.stop();
         }
         let mut command = std::process::Command::new(executable);
-        command.args(store::account::process().arguments());
         if let Some(link) = self.pending_link_to_keep() {
             command.arg(app_base::orgs::OPEN_LINK_FLAG).arg(link);
         }

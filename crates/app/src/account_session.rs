@@ -194,12 +194,7 @@ impl AccountSession {
     /// Starts the sign-in browser and the backend. Not while the demo runs or the cold-start
     /// email prompt is up: nothing is known yet about which path (work/personal) to even try
     /// (ADR 0031).
-    pub fn start(
-        &mut self,
-        arguments: &Arguments,
-        user_input: &Arc<user_activity::UserInput>,
-        #[cfg(windows)] sign_in_title: String,
-    ) {
+    pub fn start(&mut self, arguments: &Arguments, user_input: &Arc<user_activity::UserInput>) {
         if self.mode.demo || self.mode.needs_email_prompt {
             return;
         }
@@ -225,9 +220,6 @@ impl AccountSession {
                 self.diagnostics.clone(),
             ));
         }
-        #[cfg(windows)]
-        let transport = self.transport(arguments, sign_in_title);
-        #[cfg(not(windows))]
         let transport = self.transport(arguments);
         let mut backend_events = backend::start_with_context(
             self.account.clone(),
@@ -250,11 +242,7 @@ impl AccountSession {
     }
 
     #[cfg(windows)]
-    fn transport(
-        &mut self,
-        arguments: &Arguments,
-        sign_in_title: String,
-    ) -> Arc<dyn session::Transport> {
+    fn transport(&mut self, arguments: &Arguments) -> Arc<dyn session::Transport> {
         let Some(endpoint) = arguments.endpoint.as_deref() else {
             let webview_folder = match self.context {
                 TeamsContext::Work => WEBVIEW_FOLDER,
@@ -271,7 +259,11 @@ impl AccountSession {
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,
-                window_title: sign_in_title,
+                window_title: format!(
+                    "{} - {}",
+                    app_base::app_name(),
+                    app_base::ui_locale::tr("auth.sign_in")
+                ),
                 log: |line| app_base::diagnostics::record(line),
                 apps: match self.context {
                     TeamsContext::Work => &session::App::ALL,
@@ -410,6 +402,21 @@ pub(crate) fn data_path(account: &Account, name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(name))
 }
 
+/// Readies an account's folder before its session opens: a named account's folders move from
+/// the old product name, and a pending sign-out finishes. Returns the notice that sign-out leaves.
+pub fn prepare_folder(account: &Account, arguments: &Arguments) -> Option<&'static str> {
+    if arguments.demo || arguments.database.is_some() {
+        return None;
+    }
+    if account.name().is_some()
+        && !app_base::single_instance::is_running(&account.scoped(crate::SINGLE_INSTANCE_NAME))
+        && let Err(error) = account.move_legacy_folders()
+    {
+        app_base::diagnostics::record(format!("data folder: {error}"));
+    }
+    crate::sign_out::finish_pending(account)
+}
+
 pub(crate) fn open_store(path: &Path, account: &Account) -> Store {
     for _ in 1..STORE_OPEN_ATTEMPTS {
         match Store::open_in_account(path, account) {
@@ -452,9 +459,6 @@ mod tests {
         };
         let account = Account::named("session-test-demo").unwrap();
         let mut session = AccountSession::open(account.clone(), &arguments, Default::default());
-        #[cfg(windows)]
-        session.start(&arguments, &user_activity::UserInput::new(), String::new());
-        #[cfg(not(windows))]
         session.start(&arguments, &user_activity::UserInput::new());
         assert_eq!(session.account, account);
         assert!(session.mode.demo && !session.mode.needs_email_prompt);

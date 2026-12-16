@@ -2,13 +2,18 @@
 //! that span accounts live here: one call at a time, the call windows and call sounds following
 //! the org that holds the call, and which org the app-wide parts point at.
 
+use std::path::PathBuf;
+use std::sync::Arc;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
+use app_base::accounts::{Accounts, Slot};
 use app_base::presence_link;
+use app_base::user_activity::UserInput;
 use gpui_kit::*;
 
-use crate::account_session::AccountSession;
+use crate::Arguments;
+use crate::account_session::{self, AccountSession};
 use crate::app_state::{AppHandle, AppState};
 use crate::loaded_orgs::{LoadedOrgs, LoadedOrgsEvent};
 use crate::views::shell::{AppShell, OpenTarget, Startup};
@@ -36,6 +41,7 @@ impl OnExit {
 }
 
 struct LoadedAccount {
+    slot: Slot,
     orgs: Entity<LoadedOrgs>,
     /// Chats with new messages across the account's orgs, for the account menu.
     unread: usize,
@@ -48,6 +54,17 @@ pub struct LoadedAccounts {
     /// The org the window shows: the shown account's shown org.
     window: Option<Entity<AppState>>,
     on_exit: OnExit,
+    list: Accounts,
+    /// Where the list is kept; `None` for a demo or a custom session, which keep none.
+    list_path: Option<PathBuf>,
+    opener: Option<Opener>,
+}
+
+/// What opening another account while the app runs needs.
+pub struct Opener {
+    /// The start flags that apply to every account, see [`Arguments::for_another_account`].
+    pub arguments: Arguments,
+    pub user_input: Arc<UserInput>,
 }
 
 pub enum LoadedAccountsEvent {
@@ -69,6 +86,9 @@ pub fn install(on_exit: OnExit, cx: &mut App) -> Entity<LoadedAccounts> {
         shown: 0,
         window: None,
         on_exit,
+        list: Accounts::default(),
+        list_path: None,
+        opener: None,
     });
     cx.set_global(LoadedAccountsHandle(accounts.clone()));
     accounts
@@ -87,6 +107,14 @@ pub fn all_states(cx: &App) -> Vec<Entity<AppState>> {
 /// Every loaded account's home org: rings and meeting reminders come from these.
 pub fn homes(cx: &App) -> Vec<Entity<AppState>> {
     handle(cx).map_or_else(Vec::new, |accounts| accounts.read(cx).homes(cx))
+}
+
+/// `--account`: shows that account, after opening it when it is not loaded yet.
+pub fn open_account(name: &str, cx: &mut App) {
+    if let Some(accounts) = handle(cx) {
+        let slot = Some(name.to_owned());
+        accounts.update(cx, |accounts, cx| accounts.open_slot(slot, cx));
+    }
 }
 
 /// The loaded org that holds the call, if one does.
@@ -112,6 +140,7 @@ impl LoadedAccounts {
     ) -> Entity<AppState> {
         let mode = session.mode;
         let first = self.accounts.is_empty();
+        let slot = app_base::accounts::slot_of(&session.account);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(browser) = session.browser()
             && let Ok(mut browsers) = self.on_exit.browsers.lock()
@@ -130,12 +159,17 @@ impl LoadedAccounts {
         });
         if mode.demo {
             crate::demo::start_session(&home, cx);
+            if let Some(name) = slot.as_deref() {
+                let email = crate::demo::account_email(name);
+                home.update(cx, |state, _| state.own_email = email);
+            }
         }
         if let Some(events) = events {
             events.forward(home.clone(), cx);
         }
         let orgs = cx.new(|cx| LoadedOrgs::new(home.clone(), setup, cx));
         self.accounts.push(LoadedAccount {
+            slot,
             orgs: orgs.clone(),
             unread: 0,
             _subscription: cx.subscribe(&orgs, Self::on_orgs_event),
@@ -151,14 +185,71 @@ impl LoadedAccounts {
         home
     }
 
+    /// Keeps `list` at `path` from now on, and opens the accounts added to it with `opener`.
+    pub fn keep_list(&mut self, list: Accounts, path: Option<PathBuf>, opener: Opener) {
+        self.list = list;
+        self.list_path = path;
+        self.opener = Some(opener);
+    }
+
     /// Shows the account at `index`, in the org it showed last.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn show(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.accounts.len() {
             return;
         }
-        self.shown = index;
+        self.set_shown(index);
         self.show_window(None, cx);
+    }
+
+    /// Shows the account of `slot`, after opening it and adding it to the list when it is new.
+    pub fn open_slot(&mut self, slot: Slot, cx: &mut Context<Self>) {
+        if let Some(index) = self.accounts.iter().position(|loaded| loaded.slot == slot) {
+            self.show(index, cx);
+            return;
+        }
+        let Some(opener) = &self.opener else {
+            return;
+        };
+        let account = match app_base::accounts::account(&slot) {
+            Ok(account) => account,
+            Err(error) => {
+                app_base::diagnostics::record(format!("open account: {error}"));
+                return;
+            }
+        };
+        let notice = account_session::prepare_folder(&account, &opener.arguments);
+        let mut session =
+            AccountSession::open(account, &opener.arguments, self.on_exit.presence.clone());
+        session.start(&opener.arguments, &opener.user_input);
+        if self.list.add(&slot) {
+            self.save_list();
+        }
+        let home = self.open(session, |_| {}, cx);
+        if let Some(key) = notice {
+            home.update(cx, |state, cx| {
+                state.raise_notice(app_base::ui_locale::tr(key), None, cx)
+            });
+        }
+        self.show(self.accounts.len() - 1, cx);
+    }
+
+    fn set_shown(&mut self, index: usize) {
+        self.shown = index;
+        let Some(loaded) = self.accounts.get(index) else {
+            return;
+        };
+        if self.list.shown != loaded.slot {
+            self.list.shown = loaded.slot.clone();
+            self.save_list();
+        }
+    }
+
+    fn save_list(&self) {
+        if let Some(path) = &self.list_path
+            && let Err(error) = self.list.save(path)
+        {
+            app_base::diagnostics::record(format!("accounts: not saved: {error}"));
+        }
     }
 
     /// Chats with new messages across the orgs of the account at `index`.
@@ -199,7 +290,7 @@ impl LoadedAccounts {
                     return;
                 };
                 if *asked {
-                    self.shown = index;
+                    self.set_shown(index);
                 }
                 if index == self.shown {
                     self.show_window(open.clone(), cx);
@@ -412,7 +503,10 @@ mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::account::Account;
 
-    use super::{LoadedAccounts, OnExit, install};
+    use app_base::accounts::{ACCOUNTS_FILE, Accounts};
+    use app_base::user_activity::UserInput;
+
+    use super::{LoadedAccounts, OnExit, Opener, install};
     use crate::Arguments;
     use crate::account_session::AccountSession;
     use crate::app_state::{AppEvent, AppHandle, AppState};
@@ -492,6 +586,60 @@ mod tests {
             assert!(!first.read(cx).shown && second.read(cx).shown);
             assert_eq!(cx.global::<AppHandle>().0, second);
         });
+    }
+
+    #[gpui_kit::test]
+    fn an_account_asked_for_while_running_opens_beside_the_others_and_is_shown(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let accounts = cx.update(|cx| install(OnExit::default(), cx));
+        let first = open(&accounts, "loaded-accounts-running", cx);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(ACCOUNTS_FILE);
+        let (running, added) = (
+            Some("loaded-accounts-running".to_owned()),
+            Some("loaded-accounts-added".to_owned()),
+        );
+        let opener = Opener {
+            arguments: Arguments {
+                demo: true,
+                ..Arguments::default()
+            },
+            user_input: UserInput::new(),
+        };
+        let list = Accounts {
+            slots: vec![running.clone()],
+            shown: running.clone(),
+        };
+        cx.update(|cx| {
+            accounts.update(cx, |accounts, _| {
+                accounts.keep_list(list, Some(path.clone()), opener)
+            })
+        });
+        cx.update(|cx| super::open_account("loaded-accounts-added", cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).homes(cx).len(), 2);
+            let shown = accounts.read(cx).shown(cx).unwrap();
+            assert_ne!(shown, first);
+            assert!(shown.read(cx).shown && !first.read(cx).shown);
+            assert_eq!(
+                shown.read(cx).own_email,
+                crate::demo::account_email("loaded-accounts-added")
+            );
+        });
+        let saved = Accounts::load(&path).unwrap();
+        assert_eq!(saved.slots, [running.clone(), added.clone()]);
+        assert_eq!(saved.shown, added);
+
+        cx.update(|cx| super::open_account("loaded-accounts-running", cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(accounts.read(cx).homes(cx).len(), 2);
+            assert_eq!(accounts.read(cx).shown(cx), Some(first.clone()));
+        });
+        assert_eq!(Accounts::load(&path).unwrap().shown, running);
     }
 
     #[gpui_kit::test]

@@ -1,0 +1,179 @@
+//! The accounts the app loads, in the order of the account menu, and the one the window showed
+//! last. Lives in the default account's data folder, beside its own caches.
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use store::account::Account;
+
+pub const ACCOUNTS_FILE: &str = "accounts.json";
+
+/// An account's folder: `None` is the default account, a name a named account (ADR 0030).
+pub type Slot = Option<String>;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Accounts {
+    pub slots: Vec<Slot>,
+    /// The slot the window showed last.
+    #[serde(default)]
+    pub shown: Slot,
+}
+
+impl Accounts {
+    pub fn path() -> Option<PathBuf> {
+        store::account::process()
+            .data_local_dir()
+            .map(|folder| folder.join(ACCOUNTS_FILE))
+    }
+
+    /// `None` without a readable file. Invalid account names and repeated slots are dropped.
+    pub fn load(path: &Path) -> Option<Accounts> {
+        let saved: Accounts = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let mut accounts = Accounts {
+            slots: Vec::new(),
+            shown: saved.shown,
+        };
+        for slot in saved.slots {
+            if account(&slot).is_ok() {
+                accounts.add(&slot);
+            }
+        }
+        Some(accounts)
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let bytes = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        std::fs::write(path, bytes)
+    }
+
+    /// Adds `slot` at the end. False when it is listed already.
+    pub fn add(&mut self, slot: &Slot) -> bool {
+        if self.slots.contains(slot) {
+            return false;
+        }
+        self.slots.push(slot.clone());
+        true
+    }
+
+    /// The slot to show at start: the one shown last, else the first.
+    pub fn shown_index(&self) -> usize {
+        self.slots
+            .iter()
+            .position(|slot| *slot == self.shown)
+            .unwrap_or(0)
+    }
+}
+
+pub fn account(slot: &Slot) -> Result<Account, String> {
+    match slot {
+        None => Ok(Account::default()),
+        Some(name) => Account::named(name),
+    }
+}
+
+pub fn slot_of(account: &Account) -> Slot {
+    account.name().map(str::to_owned)
+}
+
+/// The accounts to load at start. Without a saved list the default account is in it when it
+/// was used before or no account was asked for, so a named account alone gets no empty sign-in
+/// beside it. An asked account joins the list and is shown.
+pub fn start_list(saved: Option<Accounts>, asked: Option<&str>, default_used: bool) -> Accounts {
+    let mut accounts = saved.unwrap_or_else(|| Accounts {
+        slots: (asked.is_none() || default_used)
+            .then_some(None)
+            .into_iter()
+            .collect(),
+        shown: None,
+    });
+    if let Some(name) = asked {
+        let slot = Some(name.to_owned());
+        accounts.add(&slot);
+        accounts.shown = slot;
+    }
+    if accounts.slots.is_empty() {
+        accounts.slots.push(None);
+        accounts.shown = None;
+    }
+    accounts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(name: &str) -> Slot {
+        Some(name.to_owned())
+    }
+
+    #[test]
+    fn a_missing_file_is_no_list_and_a_saved_one_comes_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("nested").join(ACCOUNTS_FILE);
+        assert_eq!(Accounts::load(&path), None);
+        let accounts = Accounts {
+            slots: vec![None, named("work")],
+            shown: named("work"),
+        };
+        accounts.save(&path).unwrap();
+        assert_eq!(Accounts::load(&path), Some(accounts.clone()));
+        assert_eq!(accounts.shown_index(), 1);
+    }
+
+    #[test]
+    fn invalid_names_and_repeats_are_dropped() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(ACCOUNTS_FILE);
+        std::fs::write(
+            &path,
+            r#"{"slots":[null,"../evil","Work","work","work",null],"shown":"gone"}"#,
+        )
+        .unwrap();
+        let accounts = Accounts::load(&path).unwrap();
+        assert_eq!(accounts.slots, [None, named("work")]);
+        assert_eq!(accounts.shown_index(), 0);
+        std::fs::write(&path, b"not json").unwrap();
+        assert_eq!(Accounts::load(&path), None);
+    }
+
+    #[test]
+    fn without_a_list_the_default_account_joins_only_when_used_or_nothing_was_asked() {
+        assert_eq!(start_list(None, None, false).slots, [None]);
+        assert_eq!(start_list(None, None, true).slots, [None]);
+        let alone = start_list(None, Some("work"), false);
+        assert_eq!(alone.slots, [named("work")]);
+        assert_eq!(alone.shown_index(), 0);
+        let beside = start_list(None, Some("work"), true);
+        assert_eq!(beside.slots, [None, named("work")]);
+        assert_eq!(beside.shown_index(), 1);
+    }
+
+    #[test]
+    fn a_saved_list_keeps_its_order_and_an_asked_account_joins_it() {
+        let saved = Accounts {
+            slots: vec![named("work")],
+            shown: named("work"),
+        };
+        assert_eq!(start_list(Some(saved.clone()), None, true), saved);
+        let asked = start_list(Some(saved), Some("home"), true);
+        assert_eq!(asked.slots, [named("work"), named("home")]);
+        assert_eq!(asked.shown, named("home"));
+        let again = start_list(Some(asked.clone()), Some("work"), false);
+        assert_eq!(again.slots, asked.slots);
+        assert_eq!(again.shown_index(), 0);
+        assert_eq!(
+            start_list(Some(Accounts::default()), None, false).slots,
+            [None]
+        );
+    }
+
+    #[test]
+    fn a_slot_is_its_account() {
+        assert_eq!(account(&None).unwrap(), Account::default());
+        let work = account(&named("work")).unwrap();
+        assert_eq!(slot_of(&work), named("work"));
+        assert!(account(&named("Work")).is_err());
+    }
+}

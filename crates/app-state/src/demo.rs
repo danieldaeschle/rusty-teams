@@ -746,6 +746,14 @@ pub fn start_session(state: &Entity<AppState>, cx: &mut App) {
     });
 }
 
+/// The demo user's address in a named demo account, so two demo accounts can be told apart.
+pub fn account_email(name: &str) -> String {
+    match DEMO_USER_EMAIL.split_once('@') {
+        Some((user, domain)) => format!("{user}+{name}@{domain}"),
+        None => DEMO_USER_EMAIL.to_owned(),
+    }
+}
+
 /// Three orgs for the account menu: the home org, a guest org with a new chat message and
 /// one that asks to sign in again.
 fn seed_orgs(state: &mut AppState) {

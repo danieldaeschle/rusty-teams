@@ -28,6 +28,7 @@ const RESUME_COMMAND: &str = "resume";
 const OPEN_LINK_COMMAND: &str = "open-link ";
 /// How long a message link waits for its conversation to sync before it is dropped.
 const LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const ACCOUNT_COMMAND: &str = "account ";
 const DEFAULT_DEVICE: &str = "default";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,8 @@ pub enum RemoteCommand {
     Hold(bool),
     /// A Teams message link to open at that message (`--open-link` of a second process).
     OpenLink(String),
+    /// `--account`: opens and shows that account in the running app.
+    OpenAccount(String),
 }
 
 impl RemoteCommand {
@@ -68,6 +71,7 @@ impl RemoteCommand {
             RemoteCommand::Hold(true) => HOLD_COMMAND.to_owned(),
             RemoteCommand::Hold(false) => RESUME_COMMAND.to_owned(),
             RemoteCommand::OpenLink(link) => format!("{OPEN_LINK_COMMAND}{link}"),
+            RemoteCommand::OpenAccount(name) => format!("{ACCOUNT_COMMAND}{name}"),
         }
     }
 
@@ -86,6 +90,9 @@ impl RemoteCommand {
             HOLD_COMMAND => return Some(RemoteCommand::Hold(true)),
             RESUME_COMMAND => return Some(RemoteCommand::Hold(false)),
             _ => {}
+        }
+        if let Some(name) = text.strip_prefix(ACCOUNT_COMMAND).map(str::trim) {
+            return (!name.is_empty()).then(|| RemoteCommand::OpenAccount(name.to_owned()));
         }
         if let Some(name) = text.strip_prefix(INPUT_COMMAND).map(str::trim) {
             return (!name.is_empty()).then(|| RemoteCommand::Input(name.to_owned()));
@@ -159,7 +166,7 @@ impl AppState {
             Some(RemoteCommand::Stats(path)) => {
                 let _ = std::fs::write(path, self.call_stats().to_string());
             }
-            None => {}
+            Some(RemoteCommand::OpenAccount(_)) | None => {}
         }
     }
 
@@ -346,10 +353,12 @@ mod tests {
             RemoteCommand::OpenLink(
                 "msteams:/l/message/19%3Aa%40thread.v2/1?context=%7B%7D".to_owned(),
             ),
+            RemoteCommand::OpenAccount("work".to_owned()),
         ] {
             assert_eq!(RemoteCommand::decode(&command.encode()), Some(command));
         }
         assert_eq!(RemoteCommand::decode("join  "), None);
+        assert_eq!(RemoteCommand::decode("account "), None);
         assert_eq!(RemoteCommand::decode("reboot"), None);
         assert_eq!(RemoteCommand::decode("open-link  "), None);
     }

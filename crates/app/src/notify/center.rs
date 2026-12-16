@@ -54,6 +54,7 @@ use crate::app_state::{AppEvent, AppState, selection_for_or_store};
 use crate::appearance::AppIcon;
 use crate::autostart::{self, StartupSettings};
 use crate::call::DemoScene;
+use crate::call::remote_command::RemoteCommand;
 use crate::data::{self, Directory, PresenceKind};
 use crate::i18n::{tr, tr_with};
 use crate::org_watch::OrgMessage;
@@ -1645,6 +1646,10 @@ impl NotificationCenter {
             self.raise_main_window_for_launch(token, cx);
         }
         for command in single_instance::take_commands() {
+            if let Some(RemoteCommand::OpenAccount(name)) = RemoteCommand::decode(&command) {
+                crate::loaded_accounts::open_account(&name, cx);
+                continue;
+            }
             self.calls
                 .update(cx, |state, cx| state.run_remote_command(&command, cx));
         }
