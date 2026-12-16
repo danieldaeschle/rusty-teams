@@ -1277,6 +1277,7 @@ impl AppState {
     pub fn toggle_call_pin(&mut self, mri: &str, cx: &mut Context<Self>) {
         if let Some(call) = self.call.as_mut() {
             call.model.toggle_pin(mri);
+            self.sync_video_wants();
             cx.notify();
         }
     }
@@ -1284,6 +1285,7 @@ impl AppState {
     pub fn toggle_call_fit(&mut self, mri: &str, cx: &mut Context<Self>) {
         if let Some(call) = self.call.as_mut() {
             call.model.toggle_fit(mri);
+            self.sync_video_wants();
             cx.notify();
         }
     }

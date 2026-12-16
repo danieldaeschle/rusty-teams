@@ -478,7 +478,7 @@ mod tests {
         let detail =
             |picture| super::video_wants(&model, STAGE, Some(1.), &[], |_| Some(picture))[0].detail;
         assert_eq!(detail((640, 360)), TileDetail::Medium);
-        // Up to the height of the stage: about 340 to 420 px wide.
+        // Up to the height of the stage: about 340 px wide.
         assert_eq!(detail((360, 640)), TileDetail::Small);
     }
 

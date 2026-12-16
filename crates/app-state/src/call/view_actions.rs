@@ -37,6 +37,7 @@ impl AppState {
             call.model.view.hide_me = hide_me;
             call.model.refresh_layout(Instant::now());
         }
+        self.sync_video_wants();
         cx.notify();
     }
 
@@ -107,6 +108,7 @@ impl AppState {
         if let Some(call) = self.call.as_mut() {
             call.model.view.hide_me = hidden;
             call.model.refresh_layout(Instant::now());
+            self.sync_video_wants();
             cx.notify();
         }
     }
@@ -122,7 +124,7 @@ impl AppState {
         }
     }
 
-    fn sync_video_wants(&mut self) {
+    pub(super) fn sync_video_wants(&mut self) {
         let Some(call) = self.call.as_mut() else {
             return;
         };

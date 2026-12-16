@@ -62,6 +62,10 @@ impl VideoReceiveLog {
         seconds: f64,
         display_width: impl Fn(&str) -> Option<u32>,
     ) -> Option<String> {
+        // A failed stats read has no lines at all: keep the numbers for the next one.
+        if streams.is_empty() {
+            return None;
+        }
         let before = std::mem::take(&mut self.last);
         let mut parts = Vec::new();
         for stream in streams {
@@ -559,6 +563,8 @@ mod tests {
         let mut log = VideoReceiveLog::default();
         let none = |_: &str| None;
         log.line(&[inbound("2", 640, 300, 1.)], 30., none);
+        assert_eq!(log.line(&[inbound("2", 640, 300, 1.)], 30., none), None);
+        assert_eq!(log.line(&[], 30., none), None, "a failed read");
         assert_eq!(log.line(&[inbound("2", 640, 300, 1.)], 30., none), None);
         let restarted = log
             .line(&[inbound("2", 640, 30, 0.1)], 30., none)
