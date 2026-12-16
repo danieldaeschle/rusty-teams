@@ -13,7 +13,6 @@ const DIRECTORY_MIN_QUERY_CHARS: usize = 2;
 const RECENT_SENDERS_SCANNED: usize = 200;
 const TAG_CACHE_TTL: Duration = Duration::from_secs(300);
 const GROUP_CHAT_KIND: &str = "group";
-const ONE_ON_ONE_CHAT_KIND: &str = "oneOnOne";
 pub const EVERYONE_MENTION_TEXT: &str = "Everyone";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,19 +215,18 @@ impl<R: Remote> SyncEngine<R> {
                 .iter()
                 .filter_map(|record| Some(member(record.user_id.as_deref()?, &record.display_name)))
                 .collect();
-            // In a 1:1 the one the member list leaves out is a bot.
-            if !chat.kind.eq_ignore_ascii_case(ONE_ON_ONE_CHAT_KIND) {
-                let unlisted = unlisted_ids(
-                    crate::native::roster_user_ids(conversation_id),
-                    &chat.members,
-                );
-                let names = self.store.display_names(&unlisted).unwrap_or_default();
-                people.extend(
-                    unlisted
-                        .iter()
-                        .filter_map(|user_id| Some(member(user_id, names.get(user_id)?))),
-                );
-            }
+            // The chat list leaves out a member the directory has no profile for, such as a
+            // person of another organization. The roster has them, their messages have the name.
+            let unlisted = unlisted_ids(
+                crate::native::roster_user_ids(conversation_id),
+                &chat.members,
+            );
+            let names = self.store.display_names(&unlisted).unwrap_or_default();
+            people.extend(
+                unlisted
+                    .iter()
+                    .filter_map(|user_id| Some(member(user_id, names.get(user_id)?))),
+            );
             return Ok(people);
         }
         let mut recent = self
@@ -289,8 +287,7 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
-/// The roster ids that are not among the stored members: people the directory has no profile
-/// for, such as those of another organization. The picker names them from their messages.
+/// The roster ids that are not among the stored members.
 fn unlisted_ids(roster_user_ids: Vec<String>, members: &[store::MemberRecord]) -> Vec<String> {
     roster_user_ids
         .into_iter()

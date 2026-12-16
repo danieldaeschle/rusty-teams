@@ -348,8 +348,7 @@ pub fn remember_external(profiles: Vec<UserProfile>) -> Vec<graph::User> {
         .collect()
 }
 
-/// Who is on the chat's roster as last read from the chat service. The chat list leaves out a
-/// member the directory has no profile for, such as a person of another organization.
+/// Who is on the chat's roster as last read from the chat service; empty for a 1:1.
 pub fn roster_user_ids(chat_id: &str) -> Vec<String> {
     ROSTERS
         .lock()
