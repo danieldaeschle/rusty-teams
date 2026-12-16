@@ -3,15 +3,15 @@ use gpui_kit::Context;
 
 use super::actions::drop_stopped_media;
 use super::consult::send_to;
-use super::prejoin::{JoinOptions, MeetingJoin};
+use super::prejoin::{JoinOptions, PendingJoin};
 use super::{ActiveCall, CallKind};
 use crate::app_state::AppState;
 
 /// The destination must not open its microphone until the current media loop
 /// has acknowledged the hold. There is at most one switch in flight.
 pub(crate) enum MeetingSwitch {
-    Join(MeetingJoin, Option<JoinOptions>),
-    Resume(u64),
+    Join(PendingJoin, JoinOptions),
+    Resume { id: u64, was_active: bool },
 }
 
 fn switchable(call: &ActiveCall) -> bool {
@@ -43,8 +43,8 @@ impl AppState {
 
     pub(super) fn hold_for_meeting(
         &mut self,
-        join: MeetingJoin,
-        options: Option<JoinOptions>,
+        join: PendingJoin,
+        options: JoinOptions,
         cx: &mut Context<Self>,
     ) {
         self.switch_meeting(MeetingSwitch::Join(join, options), cx);
@@ -60,7 +60,11 @@ impl AppState {
 
     pub fn resume_meeting(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.can_resume_meeting(id) {
-            self.switch_meeting(MeetingSwitch::Resume(id), cx);
+            let was_active = self
+                .call
+                .as_ref()
+                .is_some_and(|call| call.model.hold == HoldState::Active);
+            self.switch_meeting(MeetingSwitch::Resume { id, was_active }, cx);
         }
     }
 
@@ -100,6 +104,8 @@ impl AppState {
         let meeting = call.model.kind == CallKind::Meeting;
         if meeting {
             call.viewing = true;
+            self.call_background = call.model.background.clone();
+            self.call_video_quality = call.model.video_quality;
         }
         self.call = Some(call);
         if meeting {
@@ -119,9 +125,14 @@ impl AppState {
             return;
         }
         match destination {
-            MeetingSwitch::Join(join, options) => self.connect_meeting(join, options.as_ref(), cx),
-            MeetingSwitch::Resume(id) => {
+            MeetingSwitch::Join(pending, options) => self.connect_pending(pending, &options, cx),
+            MeetingSwitch::Resume { id, was_active } => {
                 let Some(next) = self.held_call.take_if(|held| held.id == id) else {
+                    // The destination ended while the source was silencing its media.
+                    // Consume this hold acknowledgement before allowing another switch.
+                    if was_active {
+                        self.send_call_command(CallCommand::Hold(false));
+                    }
                     return;
                 };
                 self.park_meeting();
@@ -137,11 +148,14 @@ mod tests {
     use std::sync::Arc;
     use std::time::Instant;
 
-    use calling::{CallControl, CallState, CallUpdate, EndReason, call_channel};
+    use calling::{
+        BackgroundChoice, CallControl, CallState, CallUpdate, EndReason, VideoQuality, call_channel,
+    };
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
     use super::*;
     use crate::app_state::Mode;
+    use crate::call::BackgroundPick;
 
     fn connected() -> CallUpdate {
         CallUpdate::State(CallState::Connected {
@@ -193,12 +207,90 @@ mod tests {
             let camera = state.call.as_ref().unwrap().model.camera.clone();
             state.save_call_camera(calling::DeviceChoice::Device("preview-camera".into()));
             state.save_call_input(calling::DeviceChoice::Device("preview-mic".into()));
+            state.pick_camera_background(Some(id), BackgroundPick::Blur, cx);
+            state.pick_camera_quality(Some(id), VideoQuality::P1080, cx);
             assert!(state.cancel_pending_join(id, cx));
+            state.pick_camera_background(Some(id), BackgroundPick::Custom("late.jpg".into()), cx);
+            assert_eq!(state.call_background, BackgroundPick::None);
+            assert_eq!(state.call_video_quality, VideoQuality::Auto);
             assert_eq!(state.call.as_ref().unwrap().model.camera, camera);
             assert_eq!(state.call.as_ref().unwrap().id, 1);
             assert!(state.held_call.is_none());
             assert_eq!(first.try_recv_command(), None);
         });
+    }
+
+    #[gpui_kit::test]
+    fn removing_a_mask_in_preview_only_changes_the_new_meeting(cx: &mut TestAppContext) {
+        let (app, mut first) = in_meeting(cx);
+        let (handle, mut second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.set_call_background(BackgroundPick::Blur, cx);
+            assert_eq!(
+                first.try_recv_command(),
+                Some(CallCommand::SetBackground(BackgroundChoice::Blur))
+            );
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            let id = state.prejoin.as_ref().unwrap().id;
+            state.pick_camera_background(Some(id), BackgroundPick::None, cx);
+            state.pick_camera_quality(Some(id), VideoQuality::P1080, cx);
+            join_preview(state, cx);
+            assert_eq!(state.call_background, BackgroundPick::Blur);
+            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(true)));
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            assert_eq!(first.try_recv_command(), None);
+            let commands: Vec<_> = std::iter::from_fn(|| second.try_recv_command()).collect();
+            assert!(commands.contains(&CallCommand::SetBackground(BackgroundChoice::None)));
+            assert!(commands.contains(&CallCommand::SetVideoQuality(VideoQuality::P1080)));
+            state.apply_call_update(2, connected(), cx);
+            state.resume_meeting(1, cx);
+            state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
+            assert_eq!(state.call_background, BackgroundPick::Blur);
+            assert_eq!(state.call_video_quality, VideoQuality::Auto);
+            assert_eq!(first.try_recv_command(), Some(CallCommand::Hold(false)));
+        });
+    }
+
+    fn destination_ends_during_resume(cx: &mut TestAppContext, prior: HoldState) {
+        let (app, _first) = in_meeting(cx);
+        let (handle, mut second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            join_preview(state, cx);
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            state.apply_call_update(2, connected(), cx);
+            state.apply_call_update(2, CallUpdate::Hold(prior), cx);
+            while second.try_recv_command().is_some() {}
+            state.resume_meeting(1, cx);
+            assert_eq!(second.try_recv_command(), Some(CallCommand::Hold(true)));
+            state.apply_call_update(
+                1,
+                CallUpdate::State(CallState::Ended {
+                    reason: EndReason::Dropped,
+                }),
+                cx,
+            );
+            assert_eq!(second.try_recv_command(), None);
+            state.apply_call_update(2, CallUpdate::Hold(HoldState::Local), cx);
+            assert_eq!(state.call.as_ref().unwrap().id, 2);
+            assert!(state.meeting_switch.is_none());
+            assert_eq!(
+                second.try_recv_command(),
+                (prior == HoldState::Active).then_some(CallCommand::Hold(false))
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn losing_the_resume_destination_reactivates_the_source(cx: &mut TestAppContext) {
+        destination_ends_during_resume(cx, HoldState::Active);
+    }
+
+    #[gpui_kit::test]
+    fn losing_the_resume_destination_preserves_an_existing_hold(cx: &mut TestAppContext) {
+        destination_ends_during_resume(cx, HoldState::Local);
     }
 
     #[gpui_kit::test]

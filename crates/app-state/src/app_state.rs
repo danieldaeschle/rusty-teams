@@ -278,6 +278,8 @@ pub struct AppState {
     /// row observes it, so the call window does not redraw with the level.
     pub call_mic_level: Option<Entity<CallMedia>>,
     pub call_launcher: Option<Arc<CallLauncher>>,
+    #[cfg(test)]
+    pub(crate) next_demo_call: Option<calling::CallHandle>,
     pub system_mic: crate::call::system_mic::SystemMic,
     pub call_count: u64,
     pub call_share_sound: bool,
@@ -550,6 +552,8 @@ impl AppState {
             call_media: None,
             call_mic_level: None,
             call_launcher: None,
+            #[cfg(test)]
+            next_demo_call: None,
             system_mic: Default::default(),
             call_count: 0,
             call_share_sound: false,

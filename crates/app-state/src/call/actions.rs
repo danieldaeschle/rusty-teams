@@ -416,6 +416,11 @@ impl AppState {
             return None;
         }
         if self.mode.demo {
+            // Let GPUI tests drive Hold acknowledgements on the test thread.
+            #[cfg(test)]
+            if let Some(handle) = self.next_demo_call.take() {
+                return Some(handle);
+            }
             return Some(start_demo_call(demo));
         }
         if self.mode.read_only {
@@ -486,6 +491,7 @@ impl AppState {
         self.send_call_command(CallCommand::SetVideoQuality(self.call_video_quality));
         if let Some(call) = self.call.as_mut() {
             call.model.background = self.call_background.clone();
+            call.model.video_quality = self.call_video_quality;
             call.model.camera = self.call_camera.clone();
             call.model.view = self.call_view;
             call.model.refresh_layout(Instant::now());
@@ -963,12 +969,31 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn pick_camera_quality(
+        &mut self,
+        preview_id: Option<u64>,
+        quality: calling::VideoQuality,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = preview_id else {
+            self.set_call_video_quality(quality, cx);
+            return;
+        };
+        if let Some(pending) = self.prejoin.as_mut().filter(|pending| pending.id == id) {
+            pending.quality = quality;
+            cx.notify();
+        }
+    }
+
     pub fn set_call_video_quality(
         &mut self,
         quality: calling::VideoQuality,
         cx: &mut Context<Self>,
     ) {
         self.call_video_quality = quality;
+        if let Some(call) = self.call.as_mut() {
+            call.model.video_quality = quality;
+        }
         save_video_quality(&self.store, quality);
         self.send_call_command(CallCommand::SetVideoQuality(quality));
         cx.notify();
@@ -1355,11 +1380,15 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn set_call_background(&mut self, pick: BackgroundPick, cx: &mut Context<Self>) {
+    pub(super) fn save_call_background(&mut self, pick: BackgroundPick) {
         let _ = self.store.set_meta(BACKGROUND_META_KEY, &pick.to_meta());
         // Reselecting the same picture retries a failed preview decode.
         self.call_backgrounds.selection_revision += 1;
-        self.call_background = pick.clone();
+        self.call_background = pick;
+    }
+
+    pub fn set_call_background(&mut self, pick: BackgroundPick, cx: &mut Context<Self>) {
+        self.save_call_background(pick.clone());
         if let Some(call) = self.call.as_mut() {
             call.model.background = pick;
         }
@@ -1404,10 +1433,32 @@ impl AppState {
     }
 
     fn download_selected_background(&mut self, cx: &mut Context<Self>) {
+        self.download_background(self.call_background.clone(), cx);
+    }
+
+    pub fn pick_camera_background(
+        &mut self,
+        preview_id: Option<u64>,
+        pick: BackgroundPick,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = preview_id else {
+            self.set_call_background(pick, cx);
+            return;
+        };
+        if let Some(pending) = self.prejoin.as_mut().filter(|pending| pending.id == id) {
+            pending.background = pick.clone();
+            self.call_backgrounds.selection_revision += 1;
+            self.download_background(pick, cx);
+            cx.notify();
+        }
+    }
+
+    fn download_background(&mut self, pick: BackgroundPick, cx: &mut Context<Self>) {
         let Some(launcher) = self.call_launcher.clone() else {
             return;
         };
-        let Some(image) = self.call_backgrounds.begin_download(&self.call_background) else {
+        let Some(image) = self.call_backgrounds.begin_download(&pick) else {
             return;
         };
         let id = image.id.clone();
@@ -1420,7 +1471,29 @@ impl AppState {
             let path = receiver.await.ok().flatten();
             this.update(cx, |state, cx| {
                 state.call_backgrounds.finish_download(&id);
-                if state.call_background != BackgroundPick::Default(id) {
+                // The meeting waiting for this image may now be parked.
+                if let Some(held) = state
+                    .held_call
+                    .as_ref()
+                    .filter(|call| call.model.background == pick)
+                    && let Some(path) = &path
+                {
+                    super::consult::send_to(
+                        held,
+                        CallCommand::SetBackground(calling::BackgroundChoice::Image(path.clone())),
+                    );
+                }
+                if state.call_background != pick {
+                    if state
+                        .prejoin
+                        .as_ref()
+                        .is_some_and(|pending| pending.background == pick)
+                    {
+                        if path.is_none() {
+                            state.background_image_failed(cx);
+                        }
+                        cx.notify();
+                    }
                     return;
                 }
                 if let Some(path) = path {
@@ -1483,7 +1556,7 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn add_call_background(&mut self, cx: &mut Context<Self>) {
+    pub fn add_call_background(&mut self, preview_id: Option<u64>, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -1501,13 +1574,21 @@ impl AppState {
                 return;
             };
             this.update(cx, |state, cx| {
+                if let Some(id) = preview_id
+                    && state
+                        .prejoin
+                        .as_ref()
+                        .is_none_or(|pending| pending.id != id)
+                {
+                    return;
+                }
                 if !is_image_file(&path) {
                     state.raise_notice(tr("calls.notice.pick_background_picture"), None, cx);
                     return;
                 }
                 state.call_backgrounds.add_custom(path.clone());
                 save_custom_backgrounds(&state.store, &state.call_backgrounds.customs);
-                state.set_call_background(BackgroundPick::Custom(path), cx);
+                state.pick_camera_background(preview_id, BackgroundPick::Custom(path), cx);
             })
             .ok();
         })

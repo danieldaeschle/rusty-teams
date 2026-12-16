@@ -400,6 +400,7 @@ pub fn open_invite_picker(app: &Entity<AppState>, window: &mut Window, cx: &mut 
 
 #[derive(Clone)]
 pub struct CameraMenu {
+    pub preview_id: Option<u64>,
     pub pick: BackgroundPick,
     pub images: Vec<(String, String, Option<PathBuf>)>,
     pub customs: Vec<PathBuf>,
@@ -429,6 +430,7 @@ impl CameraMenu {
     pub fn of(state: &AppState) -> Self {
         let library = &state.call_backgrounds;
         CameraMenu {
+            preview_id: None,
             pick: state.call_background.clone(),
             images: library
                 .shown()
@@ -453,11 +455,8 @@ impl CameraMenu {
     }
 }
 
-pub fn quality_items(
-    popup: PopupMenu,
-    app: &Entity<AppState>,
-    current: calling::VideoQuality,
-) -> PopupMenu {
+pub fn quality_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraMenu) -> PopupMenu {
+    let preview_id = menu.preview_id;
     let choices = [
         (calling::VideoQuality::Auto, "Auto"),
         (calling::VideoQuality::P720, "720p"),
@@ -475,9 +474,11 @@ pub fn quality_items(
         };
         popup = popup.item(
             PopupMenuItem::new(menu_label)
-                .checked(current == quality)
+                .checked(menu.quality == quality)
                 .on_click(move |_, _, cx| {
-                    app.update(cx, |state, cx| state.set_call_video_quality(quality, cx))
+                    app.update(cx, |state, cx| {
+                        state.pick_camera_quality(preview_id, quality, cx)
+                    })
                 }),
         );
     }
@@ -486,6 +487,7 @@ pub fn quality_items(
 
 fn thumbnail(
     app: &Entity<AppState>,
+    preview_id: Option<u64>,
     index: usize,
     label: String,
     path: Option<PathBuf>,
@@ -518,7 +520,9 @@ fn thumbnail(
             None => div().size_full().into_any_element(),
         })
         .on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| state.set_call_background(pick.clone(), cx))
+            app.update(cx, |state, cx| {
+                state.pick_camera_background(preview_id, pick.clone(), cx)
+            })
         })
         .into_any_element()
 }
@@ -578,6 +582,7 @@ pub fn effect_items(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
 }
 
 pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraMenu) -> PopupMenu {
+    let preview_id = menu.preview_id;
     let (none_app, blur_app, add_app, grid_app) =
         (app.clone(), app.clone(), app.clone(), app.clone());
     let grid_menu = menu.clone();
@@ -589,7 +594,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                 .checked(menu.pick == BackgroundPick::None)
                 .on_click(move |_, _, cx| {
                     none_app.update(cx, |state, cx| {
-                        state.set_call_background(BackgroundPick::None, cx)
+                        state.pick_camera_background(preview_id, BackgroundPick::None, cx)
                     })
                 }),
         )
@@ -598,7 +603,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                 .checked(menu.pick.is_blur())
                 .on_click(move |_, _, cx| {
                     blur_app.update(cx, |state, cx| {
-                        state.set_call_background(BackgroundPick::Blur, cx)
+                        state.pick_camera_background(preview_id, BackgroundPick::Blur, cx)
                     })
                 }),
         );
@@ -612,6 +617,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                     let pick = BackgroundPick::Default(id.clone());
                     thumbnail(
                         &grid_app,
+                        preview_id,
                         index,
                         name.clone(),
                         path.clone(),
@@ -626,6 +632,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
                     .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
                 thumbnail(
                     &grid_app,
+                    preview_id,
                     grid_menu.images.len() + index,
                     name,
                     Some(path.clone()),
@@ -644,7 +651,7 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
         PopupMenuItem::new(tr("calls.chrome.add_image"))
             .icon(IconName::Plus)
             .on_click(move |_, _, cx| {
-                add_app.update(cx, |state, cx| state.add_call_background(cx))
+                add_app.update(cx, |state, cx| state.add_call_background(preview_id, cx))
             }),
     )
 }

@@ -1,6 +1,7 @@
 use calling::{CallCommand, CallSpec, MeetingTarget, MuteCommand};
 use gpui_kit::Context;
 
+use super::BackgroundPick;
 use super::demo::{DemoCall, demo_guests};
 use super::end_screen::join_tone;
 use super::model::CallModel;
@@ -104,6 +105,8 @@ pub struct PendingJoin {
     pub id: u64,
     pub join: MeetingJoin,
     pub separate_window: bool,
+    pub background: BackgroundPick,
+    pub quality: calling::VideoQuality,
 }
 
 impl AppState {
@@ -126,6 +129,8 @@ impl AppState {
             id: self.prejoin_count,
             join,
             separate_window: self.call.is_some(),
+            background: self.call_background.clone(),
+            quality: self.call_video_quality,
         });
         self.new_chat = false;
         cx.notify();
@@ -137,7 +142,15 @@ impl AppState {
         };
         let _ = self.store.set_meta(OPTIONS_META_KEY, &options.to_meta());
         self.join_options = options.clone();
-        self.start_meeting(pending.join, Some(&options), cx);
+        if self.call.is_some() {
+            if self.can_join_target(&pending.join.target) {
+                self.hold_for_meeting(pending, options, cx);
+            } else {
+                self.show_call(true, cx);
+            }
+        } else {
+            self.connect_pending(pending, &options, cx);
+        }
     }
 
     pub fn cancel_pending_join(&mut self, id: u64, cx: &mut Context<Self>) -> bool {
@@ -158,27 +171,23 @@ impl AppState {
         }
     }
 
-    pub(super) fn start_meeting(
+    pub(super) fn connect_pending(
         &mut self,
-        join: MeetingJoin,
-        options: Option<&JoinOptions>,
+        pending: PendingJoin,
+        options: &JoinOptions,
         cx: &mut Context<Self>,
     ) {
-        if self.call.is_some() {
-            if self.can_join_target(&join.target) {
-                self.hold_for_meeting(join, options.cloned(), cx);
-            } else {
-                self.show_call(true, cx);
-            }
-            return;
-        }
-        self.connect_meeting(join, options, cx);
+        let video = pending
+            .separate_window
+            .then_some((pending.background, pending.quality));
+        self.connect_meeting(pending.join, options, video, cx);
     }
 
     pub(super) fn connect_meeting(
         &mut self,
         join: MeetingJoin,
-        options: Option<&JoinOptions>,
+        options: &JoinOptions,
+        video: Option<(BackgroundPick, calling::VideoQuality)>,
         cx: &mut Context<Self>,
     ) {
         let demo = DemoCall::Meeting {
@@ -186,7 +195,7 @@ impl AppState {
             lobby: join.demo.lobby,
             organizer: join.demo.organizer,
         };
-        let with_video = options.is_some_and(|options| options.camera_on);
+        let with_video = options.camera_on;
         let Some(handle) =
             self.place_call(CallSpec::Meeting(join.target.clone()), demo, with_video, cx)
         else {
@@ -199,16 +208,17 @@ impl AppState {
         if self.call.is_some() {
             self.park_meeting();
         }
+        if let Some((background, quality)) = video {
+            self.save_call_background(background);
+            self.call_video_quality = quality;
+            super::actions::save_video_quality(&self.store, quality);
+        }
         self.begin_call(handle, model, join.conversation_id, cx);
         if let Some(call) = self.call.as_mut() {
             call.meeting_target = Some(join.target);
-            call.model.audio_off =
-                options.is_some_and(|options| options.audio == AudioChoice::NoAudio);
+            call.model.audio_off = options.audio == AudioChoice::NoAudio;
         }
-        for command in options
-            .map(JoinOptions::commands_after_join)
-            .unwrap_or_default()
-        {
+        for command in options.commands_after_join() {
             self.send_call_command(command);
         }
     }

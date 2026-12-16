@@ -63,7 +63,7 @@ impl AppState {
             JoinMode::Prejoin => self.stage_meeting_join(join, cx),
             JoinMode::Direct => {
                 let options = self.join_options.clone();
-                self.start_meeting(join, Some(&options), cx)
+                self.connect_meeting(join, &options, None, cx)
             }
         }
     }

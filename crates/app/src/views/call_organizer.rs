@@ -689,7 +689,7 @@ fn camera_menu(
     }
     background_items(
         effect_items(
-            super::call_extras::quality_items(popup, app, backgrounds.quality),
+            super::call_extras::quality_items(popup, app, backgrounds),
             app,
         ),
         app,
