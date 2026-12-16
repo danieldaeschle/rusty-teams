@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use gpui_kit::*;
-use integrations::mqtt::{MqttDevice, MqttPublisher, MqttSettings};
+use integrations::mqtt::{MqttDevice, MqttPublisher, MqttSettings, stores_password};
 use integrations::status::{
     CameraStatus, MicrophoneStatus, PublisherStatus, StatusCommand, StatusPublisher,
     StatusSnapshot, UserPresence,
@@ -105,9 +105,46 @@ fn snapshot_for(
     }
 }
 
+/// The saved settings with the password the keyring holds. The keyring is read only when
+/// a server is configured, so a user without MQTT never sees a prompt. The flag says
+/// whether the keyring actually owns the password; `false` means the stored document is
+/// the fallback.
+fn load_settings(store: &Store) -> (MqttSettings, bool) {
+    let mut settings = MqttSettings::load(store);
+    if !settings.has_server() {
+        return (settings, false);
+    }
+    match crate::mqtt_credentials::load_password(settings.credential_key()) {
+        Ok(password) => {
+            settings.password = password;
+            // A document written before the keyring rule still carries the same
+            // password in the database; drop it now that the keyring owns it.
+            if stores_password(store) {
+                settings.save_without_password(store);
+            }
+            (settings, true)
+        }
+        // No keyring entry: move a password from the stored document across so the next
+        // save no longer leaves it in the database.
+        Err(_) if !settings.password.is_empty() => {
+            let stored = crate::mqtt_credentials::store_password(
+                settings.credential_key(),
+                &settings.password,
+            )
+            .is_ok();
+            if stored {
+                settings.save_without_password(store);
+            }
+            (settings, stored)
+        }
+        Err(_) => (settings, false),
+    }
+}
+
 /// The saved settings, the live publisher and its last state.
 pub struct StatusBridge {
     settings: MqttSettings,
+    password_in_keyring: bool,
     publisher: Option<Box<dyn StatusPublisher>>,
     last: Option<StatusSnapshot>,
     status: PublisherStatus,
@@ -117,8 +154,10 @@ pub struct StatusBridge {
 
 impl StatusBridge {
     pub fn load(store: &Store) -> Self {
+        let (settings, password_in_keyring) = load_settings(store);
         StatusBridge {
-            settings: MqttSettings::load(store),
+            settings,
+            password_in_keyring,
             publisher: None,
             last: None,
             status: PublisherStatus::default(),
@@ -167,10 +206,46 @@ impl StatusBridge {
         runtime: tokio::runtime::Handle,
     ) {
         let changed = settings != self.settings;
+        let password_changed = settings.password != self.settings.password;
         self.settings = settings;
-        self.settings.save(store);
+        // Only touch the keyring when the password changed, or while the fallback is in
+        // use and might work now: every other field edit must not unlock it again.
+        if password_changed || (!self.password_in_keyring && !self.settings.password.is_empty()) {
+            self.password_in_keyring = self.persist_password();
+        }
+        if self.password_in_keyring {
+            self.settings.save_without_password(store);
+        } else {
+            self.settings.save(store);
+        }
         if changed && self.started {
             self.reconnect(account, runtime);
+        }
+    }
+
+    /// Writes the password to the OS keyring. Returns whether the keyring now owns it; an
+    /// empty password removes the entry and counts as owned, so the document stays clean.
+    /// When the keyring is unavailable (no Secret Service, a failed unlock) the same
+    /// document keeps it as the fallback that [`load_settings`] reads.
+    fn persist_password(&self) -> bool {
+        if self.settings.password.is_empty() {
+            if let Err(error) =
+                crate::mqtt_credentials::delete_password(self.settings.credential_key())
+            {
+                log::warn!("could not remove the MQTT password from the keyring: {error}");
+                return false;
+            }
+            return true;
+        }
+        match crate::mqtt_credentials::store_password(
+            self.settings.credential_key(),
+            &self.settings.password,
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("MQTT password kept in the local settings, keyring failed: {error}");
+                false
+            }
         }
     }
 
@@ -379,6 +454,7 @@ mod tests {
     fn bridge(publisher: FakePublisher) -> StatusBridge {
         StatusBridge {
             settings: MqttSettings::default(),
+            password_in_keyring: false,
             publisher: Some(Box::new(publisher)),
             last: None,
             status: PublisherStatus::default(),

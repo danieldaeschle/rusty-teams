@@ -46,13 +46,14 @@ The connection settings (host, port, TLS, credentials, topic prefix, Home Assist
 discovery) are stored as JSON in the local database under `mqtt.settings`, like the MCP
 settings. A random install id is created once and kept with them: it separates two
 installations on one broker and is the MQTT client id, so two people never take each
-other's session or merge their Home Assistant devices. The password stays in that
-document, which deviates from the keyring rule for CalDAV credentials (ADR 0019): a
-keyring that is locked or missing at launch would leave the broker password empty without
-telling the user, and the connection has to start on its own. The page masks it, it is
-never written to a log, and `MqttSettings` masks it in `Debug`, so `{:?}` on the whole
-document cannot leak it. A per-user password entry in the keyring with a fallback is the
-next step if that is not enough.
+other's session or merge their Home Assistant devices. The password follows the keyring
+rule for CalDAV credentials (ADR 0019): it lives in the OS keyring under
+`rusty-teams.mqtt`, keyed by the install id, and the settings document keeps it only as
+the fallback when the keyring is unavailable (no Secret Service, a failed unlock, a failed
+write). A document from before that rule is moved into the keyring on the next launch,
+and the keyring is read only when a server is configured. The page masks the password, it
+is never written to a log, and `MqttSettings` masks it in `Debug`, so `{:?}` on the whole
+document cannot leak it.
 
 One retained document holds every value:
 
@@ -61,6 +62,11 @@ One retained document holds every value:
 - `{prefix}/{node}/camera/set` — `ON` or `OFF` from the Home Assistant camera switch.
 - `{prefix}/{node}/microphone/set` — `ON` or `OFF` from the microphone switch.
 - `{prefix}/{node}/raise_hand/set` — `ON` or `OFF` from the raise-hand switch.
+
+A `/set` payload is an event, not state. A retained `ON` would come back on every
+subscribe after a reconnect and could switch the camera on again after the user turned it
+off, so payloads with the retain flag set are ignored; only the state document and the
+discovery documents are retained.
 
 The node is `rusty_teams` plus the install id, plus the account when the app knows one,
 so two accounts on one broker do not overwrite each other. A prefix with `+`, `#` or a
@@ -81,6 +87,11 @@ where the process dies without publishing. The off document is published once mo
 the connection is up, because a will from a superseded session can land just after it. A
 clean disconnect is only sent when that off document was accepted, so a full request
 queue lets the will fire instead of leaving a live retained state.
+
+When the broker is unreachable the app retries with a 2 to 60 second backoff. Presence or
+call changes keep the latest snapshot in the watch channel for the next connection instead
+of shortening the wait, so a busy call during an outage does not turn the backoff into a
+reconnect loop.
 
 ## Consequences
 

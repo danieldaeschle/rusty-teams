@@ -7,4 +7,6 @@ mod state;
 
 pub use client::MqttPublisher;
 pub use discovery::MqttDevice;
-pub use settings::{MqttSettings, MqttTopics, normalize_host, topic_prefix_is_valid};
+pub use settings::{
+    MqttSettings, MqttTopics, normalize_host, stores_password, topic_prefix_is_valid,
+};

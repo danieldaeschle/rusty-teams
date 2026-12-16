@@ -6,7 +6,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rumqttc::{
-    AsyncClient, Event, EventLoop, LastWill, MqttOptions, Packet, QoS, TlsConfiguration, Transport,
+    AsyncClient, Event, EventLoop, LastWill, MqttOptions, Packet, Publish, QoS, TlsConfiguration,
+    Transport,
 };
 use tokio::runtime::Handle;
 use tokio::sync::watch;
@@ -212,15 +213,10 @@ async fn run(
                 if connected {
                     backoff = RECONNECT_MIN;
                 }
-                let sleep = tokio::time::sleep(backoff);
-                tokio::pin!(sleep);
-                tokio::select! {
-                    _ = &mut sleep => {}
-                    changed = updates.changed() => {
-                        if changed.is_err() {
-                            break;
-                        }
-                    }
+                // A status change while the broker is down is no reason to connect
+                // sooner; the snapshot waits in the watch channel for the next session.
+                if !wait_backoff(&mut updates, backoff).await {
+                    break;
                 }
                 backoff = (backoff * 2).min(RECONNECT_MAX);
             }
@@ -228,6 +224,25 @@ async fn run(
     }
     session.release();
     set_status(&status, false, None);
+}
+
+/// Waits the whole backoff before the next attempt. Status changes keep the latest
+/// snapshot in the watch channel, which the next connection publishes; they must not
+/// shorten the wait, or a busy call during an outage turns the backoff into a tight
+/// reconnect loop. Returns false when the publisher was dropped.
+async fn wait_backoff(updates: &mut watch::Receiver<StatusSnapshot>, backoff: Duration) -> bool {
+    let sleep = tokio::time::sleep(backoff);
+    tokio::pin!(sleep);
+    loop {
+        tokio::select! {
+            _ = &mut sleep => return true,
+            changed = updates.changed() => {
+                if changed.is_err() {
+                    return false;
+                }
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -281,7 +296,7 @@ async fn connect(
                     pending = true;
                 }
                 Ok(Event::Incoming(Packet::Publish(publish))) => {
-                    if let Some(command) = command_from(topics, &publish.topic, &publish.payload) {
+                    if let Some(command) = switch_command(topics, &publish) {
                         session.while_current(|| {
                             let mut queue = lock_commands(commands);
                             if queue.len() >= MAX_PENDING_COMMANDS {
@@ -322,6 +337,17 @@ async fn connect(
             }
         }
     }
+}
+
+/// A switch is an event, not a state. A retained `ON` on a `/set` topic comes back on
+/// every subscribe after a reconnect and would switch the camera on again after the user
+/// turned it off, so only payloads the broker did not keep are a command. The state we
+/// publish is the retained document under `/state`.
+fn switch_command(topics: &MqttTopics, publish: &Publish) -> Option<StatusCommand> {
+    if publish.retain {
+        return None;
+    }
+    command_from(topics, &publish.topic, &publish.payload)
 }
 
 fn options_for(settings: &MqttSettings, node_id: &str, topics: &MqttTopics) -> MqttOptions {
@@ -518,5 +544,62 @@ mod tests {
         let topics = settings.topics(None);
         let options = options_for(&settings, &settings.node_id(None), &topics);
         assert_eq!(options.client_id(), "rusty_teams_a1b2c3");
+    }
+
+    #[test]
+    fn a_retained_switch_payload_is_ignored() {
+        let topics = settings().topics(None);
+        for topic in [
+            topics.camera_set.clone(),
+            topics.microphone_set.clone(),
+            topics.raise_hand_set.clone(),
+        ] {
+            let mut publish = Publish::new(topic.clone(), QoS::AtLeastOnce, b"ON".to_vec());
+            publish.retain = true;
+            assert_eq!(switch_command(&topics, &publish), None, "{topic}");
+
+            publish.retain = false;
+            assert!(
+                switch_command(&topics, &publish).is_some(),
+                "a live payload on {topic} must still switch"
+            );
+        }
+    }
+
+    #[test]
+    fn a_live_switch_payload_still_reaches_the_queue() {
+        let topics = settings().topics(None);
+        let publish = Publish::new(
+            topics.microphone_set.clone(),
+            QoS::AtLeastOnce,
+            b"OFF".to_vec(),
+        );
+        assert_eq!(
+            switch_command(&topics, &publish),
+            Some(StatusCommand::SetMicrophone { on: false })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_status_change_never_shortens_the_reconnect_wait() {
+        let (updates, mut receiver) = watch::channel(StatusSnapshot::default());
+        // A change that landed just before the backoff starts, as a call would during an
+        // outage, must be consumed without ending the wait.
+        updates
+            .send(StatusSnapshot {
+                in_call: true,
+                ..StatusSnapshot::default()
+            })
+            .unwrap();
+        let start = tokio::time::Instant::now();
+        assert!(wait_backoff(&mut receiver, RECONNECT_MIN).await);
+        assert!(start.elapsed() >= RECONNECT_MIN);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_the_publisher_ends_the_reconnect_wait() {
+        let (updates, mut receiver) = watch::channel(StatusSnapshot::default());
+        drop(updates);
+        assert!(!wait_backoff(&mut receiver, RECONNECT_MAX).await);
     }
 }

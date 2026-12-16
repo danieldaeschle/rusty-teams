@@ -44,6 +44,7 @@ mod live_backoff;
 pub mod local_previews;
 pub mod manage_team;
 pub mod message_actions;
+pub mod mqtt_credentials;
 pub mod notice;
 pub mod notify;
 pub mod org_actions;

@@ -1,4 +1,6 @@
 //! MQTT settings, kept in the local database like the other own settings (ADR 0046).
+//! The password lives in the OS keyring; the database only keeps it as the fallback for a
+//! machine without a usable keyring.
 
 use std::fmt;
 use std::hash::{BuildHasher, Hasher};
@@ -85,6 +87,13 @@ impl MqttSettings {
         let _ = store.set_meta(SETTINGS_KEY, &text);
     }
 
+    /// Writes the document with an empty password, for when the keyring took it.
+    pub fn save_without_password(&self, store: &Store) {
+        let mut document = self.clone();
+        document.password.clear();
+        document.save(store);
+    }
+
     /// A host is all a connection needs besides the defaults. `enabled` is checked by the
     /// caller so a saved server can be edited while publishing is off.
     pub fn has_server(&self) -> bool {
@@ -93,6 +102,16 @@ impl MqttSettings {
 
     pub fn is_live(&self) -> bool {
         self.enabled && self.has_server()
+    }
+
+    /// The keyring entry that holds the password. The install id is stable while the
+    /// account or the broker changes, so a saved password survives both.
+    pub fn credential_key(&self) -> &str {
+        if self.install_id.is_empty() {
+            "default"
+        } else {
+            &self.install_id
+        }
     }
 
     /// The topic segment that keeps accounts, devices and installations apart. The
@@ -130,6 +149,23 @@ pub fn topic_prefix_is_valid(prefix: &str) -> bool {
         || !prefix
             .chars()
             .any(|character| matches!(character, '+' | '#' | '\0'))
+}
+
+/// Whether the saved JSON still carries the password. Only a document written before the
+/// keyring rule, or after a keyring failure, does.
+pub fn stores_password(store: &Store) -> bool {
+    store
+        .meta(SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|document| {
+            document
+                .get("password")
+                .and_then(serde_json::Value::as_str)
+                .map(|password| !password.is_empty())
+        })
+        .unwrap_or(false)
 }
 
 /// A pasted `mqtt://broker.local:1883/` would be looked up with the scheme and the path
@@ -230,6 +266,32 @@ mod tests {
         };
         settings.save(&store);
         assert_eq!(MqttSettings::load(&store), settings);
+    }
+
+    #[test]
+    fn the_keyring_entry_is_stable_across_accounts() {
+        let settings = MqttSettings {
+            install_id: "a1b2c3".to_owned(),
+            ..MqttSettings::default()
+        };
+        assert_eq!(settings.credential_key(), "a1b2c3");
+        assert_eq!(MqttSettings::default().credential_key(), "default");
+    }
+
+    #[test]
+    fn a_document_written_without_the_password_stays_without_it() {
+        let store = Store::open_in_memory().unwrap();
+        let settings = MqttSettings {
+            password: "s3cret".to_owned(),
+            install_id: "a1b2c3".to_owned(),
+            ..MqttSettings::default()
+        };
+        settings.save(&store);
+        assert!(stores_password(&store));
+
+        settings.save_without_password(&store);
+        assert!(!stores_password(&store));
+        assert!(MqttSettings::load(&store).password.is_empty());
     }
 
     #[test]
