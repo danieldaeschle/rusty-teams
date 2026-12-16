@@ -106,10 +106,13 @@ pub struct CallLauncher {
 }
 
 impl CallLauncher {
+    /// `on_consumer_refusal` runs when Microsoft refuses the account as a personal one: the
+    /// engine never starts, and the backend may be the only one to hear of it (issue #924).
     pub fn start(
         transport: Arc<dyn Transport>,
         ringable: bool,
         on_event: impl Fn(EngineEvent) + Send + 'static,
+        on_consumer_refusal: impl Future<Output = ()> + Send + 'static,
     ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
@@ -121,14 +124,18 @@ impl CallLauncher {
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
         let sessions = Arc::new(OnceCell::new());
         crate::runtime::handle().spawn(async move {
-            let (engine, mut events) = start_with_retry(
+            let Some((engine, mut events)) = start_with_retry(
                 || start_engine(transport.clone(), sessions.clone(), ringable),
                 &running.starts,
                 start_refused,
                 &START_RETRY_STEPS,
                 START_RETRY_STEADY,
             )
-            .await;
+            .await
+            else {
+                on_consumer_refusal.await;
+                return;
+            };
             crate::diagnostics::record("calls: engine ready, registered with the registrar");
             engine.set_default_camera(running.default_camera.lock().expect("camera lock").clone());
             engine.set_default_mic(*running.default_mic.lock().expect("mic lock"));
@@ -461,13 +468,15 @@ fn start_refused(error: &calling::Error) -> Option<Refused> {
     })
 }
 
+/// Retries until the engine starts. `None` when Microsoft refuses the account as a personal one:
+/// that refusal is permanent, so retrying would only spin.
 async fn start_with_retry<T, E, F, S>(
     mut start: S,
     starts: &Starts,
     refused: impl Fn(&E) -> Option<Refused>,
     steps: &[Duration],
     steady: Duration,
-) -> T
+) -> Option<T>
 where
     T: Send + 'static,
     E: std::fmt::Display + Send + 'static,
@@ -479,14 +488,14 @@ where
     loop {
         starts.begin();
         let (failure, refusal) = match tokio::spawn(start()).await {
-            Ok(Ok(started)) => return started,
+            Ok(Ok(started)) => return Some(started),
             Ok(Err(error)) => (error.to_string(), refused(&error)),
             Err(join_error) => (format!("start task panicked: {join_error}"), None),
         };
         starts.failed(refusal);
         if session::is_consumer_token_refused(&failure) {
             crate::diagnostics::record("calls: engine not started: personal account");
-            std::future::pending::<()>().await;
+            return None;
         }
         let delay = steps.get(failures).copied().unwrap_or(steady);
         failures += 1;
@@ -629,8 +638,33 @@ mod tests {
             &[Duration::ZERO],
             Duration::ZERO,
         ));
-        assert_eq!(started, 2);
+        assert_eq!(started, Some(2));
         assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_personal_account_refusal_stops_the_retries() {
+        let attempts = Arc::new(AtomicU32::new(0));
+        let counter = attempts.clone();
+        let started = start_with_retry(
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Err::<u32, _>(
+                        "no fresh token (token refresh failed in teams: invalid_request: \
+                         AADSTS9002332: Application is configured for use by Azure Active \
+                         Directory users only. Please do not use the /consumers endpoint)",
+                    )
+                }
+            },
+            &Starts::default(),
+            |_| None,
+            &[Duration::ZERO],
+            Duration::ZERO,
+        )
+        .await;
+        assert_eq!(started, None);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -758,7 +792,7 @@ mod tests {
                 START_RETRY_STEADY,
             )
             .await;
-            engine.send_replace(Some(started));
+            engine.send_replace(started);
             engine.closed().await;
         });
         tokio::time::sleep(pause).await;

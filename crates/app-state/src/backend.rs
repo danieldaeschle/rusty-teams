@@ -253,8 +253,9 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     std::future::pending::<()>().await;
 }
 
-/// One decision per session: the sync and realtime loops can refuse at the same time, and a
-/// second look at the marker (already written) would wrongly adopt the personal context.
+/// One decision per session: the sync and realtime loops and the call engine can refuse at the
+/// same time, and a second look at the marker (already written) would wrongly adopt the personal
+/// context.
 #[derive(Clone)]
 struct RefusalOnce {
     account: Account,
@@ -273,8 +274,8 @@ enum ConsumerRefusal {
 }
 
 fn consumer_refusal(os_sso_refused: bool) -> ConsumerRefusal {
-    // Only Windows reads the marker: the Linux/macOS browser sign-in already follows the
-    // account, so a retry would change nothing there.
+    // Only Windows reads the marker: Linux/macOS sign in through the browser, where no OS
+    // single sign-on picks the account, so a retry would change nothing there.
     if cfg!(windows) && !os_sso_refused {
         ConsumerRefusal::RetryWithoutOsSso
     } else {
@@ -403,9 +404,18 @@ async fn supervise(
     let org = OrgBackend::open(&home, None, store, &events);
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
-    let launcher = CallLauncher::start(home.transport.clone(), ringable, move |event| {
-        let _ = ring_events.send(BackendEvent::Ring(event));
-    });
+    // The engine may be the only one to see the refusal: once the tab follows a personal
+    // account to teams.live.com, sync and live only find no Teams tab (issue #924).
+    let refusal = home.refusal.clone();
+    let refusal_events = events.clone();
+    let launcher = CallLauncher::start(
+        home.transport.clone(),
+        ringable,
+        move |event| {
+            let _ = ring_events.send(BackendEvent::Ring(event));
+        },
+        async move { refuse_consumer_token(&refusal, &refusal_events).await },
+    );
     let _ = events.send(BackendEvent::Calls(
         launcher.clone(),
         Arc::new(org.session.clone()),
