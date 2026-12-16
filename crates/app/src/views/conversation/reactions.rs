@@ -131,13 +131,13 @@ impl ConversationView {
         glyph: &str,
         cx: &mut Context<Self>,
     ) {
-        self.change_reaction(message_id, glyph, false, None, cx);
+        self.change_reaction(message_id, glyph, ReactionChange::Toggle, None, cx);
     }
     pub(super) fn change_reaction(
         &mut self,
         message_id: &str,
         glyph: &str,
-        only_add: bool,
+        change: ReactionChange,
         accepted_proposal: Option<String>,
         cx: &mut Context<Self>,
     ) -> ReactionAttempt {
@@ -174,7 +174,12 @@ impl ConversationView {
             Utc::now(),
         );
         let added = !has_own_reaction(&visible, glyph, my_user_id.as_deref());
-        if only_add && !added {
+        let unchanged = match change {
+            ReactionChange::Toggle => false,
+            ReactionChange::Add => !added,
+            ReactionChange::Remove => added,
+        };
+        if unchanged {
             return ReactionAttempt::AlreadyThere;
         }
         let skin_tone = teams_core::skin_tone(&store);

@@ -1206,6 +1206,25 @@ fn seed_agent_access(store: &Store) {
         created_at: Utc::now() - Duration::minutes(1),
         state: "pending".to_owned(),
         resolved_at: None,
+        action: "react".to_owned(),
+        text: None,
+        mentions: Vec::new(),
+    });
+    let _ = store.insert_agent_reaction(&store::AgentReactionRecord {
+        id: "demo-edit".to_owned(),
+        conversation_id: PRIORITY_CHAT.to_owned(),
+        message_id: "p1".to_owned(),
+        emoji: String::new(),
+        agent: Some("claude".to_owned()),
+        session_id: None,
+        created_at: Utc::now() - Duration::minutes(1),
+        state: "pending".to_owned(),
+        resolved_at: None,
+        action: "edit".to_owned(),
+        text: Some(
+            "Have you seen the error on staging yet? It started after the 10:30 deploy.".to_owned(),
+        ),
+        mentions: Vec::new(),
     });
 }
 

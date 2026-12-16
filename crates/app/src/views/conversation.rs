@@ -245,6 +245,13 @@ struct ReactionDetails {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum ReactionChange {
+    Toggle,
+    Add,
+    Remove,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ReactionAttempt {
     Acted,
     Started,
@@ -1745,7 +1752,11 @@ impl ConversationView {
                 .map(|_| action(|this, key, _, cx| this.toggle_post_follow(key, cx))),
             followed: post_followed.unwrap_or_default(),
             edit: own.then(|| action(|this, key, window, cx| this.begin_edit(key, window, cx))),
-            delete: own.then(|| action(|this, key, _, cx| this.delete(key, cx))),
+            delete: own.then(|| {
+                action(|this, key, _, cx| {
+                    this.delete(key, cx);
+                })
+            }),
             mark_unread: (in_chat && !own)
                 .then(|| action(|this, key, _, cx| this.mark_unread_from(key, cx))),
             refresh_card,

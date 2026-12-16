@@ -7,9 +7,9 @@ use crate::restorable_deletes::restore_failed_notice;
 use crate::runtime;
 
 impl ConversationView {
-    pub(super) fn delete(&mut self, message_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn delete(&mut self, message_id: &str, cx: &mut Context<Self>) -> bool {
         let Some(record) = self.own_record(message_id, cx) else {
-            return;
+            return false;
         };
         let state = self.app.read(cx);
         let (mode, engine) = (state.mode, state.engine.clone());
@@ -18,7 +18,7 @@ impl ConversationView {
         if mode.demo {
             self.remember_delete(&record, cx);
             self.store_deleted(record, true, cx);
-            return;
+            return true;
         }
         if engine.is_none() && personal_session.is_none() {
             let message = if mode.context == app_base::account_context::TeamsContext::Personal {
@@ -27,7 +27,7 @@ impl ConversationView {
                 crate::i18n::tr("conversation.notice.read_only_not_deleted")
             };
             self.show_notice(&message, cx);
-            return;
+            return false;
         }
         self.remember_delete(&record, cx);
         let (conversation_id, message_id) = (record.conversation_id, record.message_id);
@@ -69,6 +69,7 @@ impl ConversationView {
             .ok();
         })
         .detach();
+        true
     }
 
     pub(super) fn undo_delete(&mut self, message_id: &str, cx: &mut Context<Self>) {

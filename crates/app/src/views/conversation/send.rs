@@ -34,7 +34,9 @@ impl ConversationView {
             Some(edit) if edit.scheduled.is_some() => {
                 self.send_scheduled_edit(outgoing, window, cx)
             }
-            Some(_) => self.send_edit(outgoing, window, cx),
+            Some(_) => {
+                self.send_edit(outgoing, window, cx);
+            }
             None => self.send(outgoing, window, cx),
         }
     }
@@ -710,6 +712,42 @@ impl ConversationView {
         self.composer
             .update(cx, |composer, cx| composer.begin_edit(draft, window, cx));
     }
+    /// An agent's edit as the composer would send it: same post subject and preserved parts as a manual edit.
+    pub(super) fn agent_edit(
+        &self,
+        message_id: &str,
+        text: &str,
+        mentions: &[mcp::ProposalMention],
+        cx: &App,
+    ) -> Option<Outgoing> {
+        let record = self.own_record(message_id, cx)?;
+        let in_chat = matches!(
+            self.current.as_ref().map(|current| &current.selection),
+            Some(Selection::Chat(_))
+        );
+        let post = !in_chat && self.in_feed() && record.reply_to_id.is_none();
+        Some(Outgoing {
+            banner: None,
+            draft: teams_core::Draft::from_markdown(text),
+            subject: record.subject.clone().filter(|_| post),
+            mentions: mentions
+                .iter()
+                .map(|mention| teams_core::MentionInput::user(&mention.user_id, &mention.name))
+                .collect(),
+            reply: None,
+            edit: Some(EditPreview {
+                message_id: record.message_id.clone(),
+                excerpt: reply_excerpt(&record),
+                scheduled: None,
+                post,
+            }),
+            images: Vec::new(),
+            files: Vec::new(),
+            link_preview: None,
+            importance: Default::default(),
+        })
+    }
+
     pub(super) fn edit_last_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft_active {
             return;
@@ -733,12 +771,12 @@ impl ConversationView {
         outgoing: Outgoing,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(edit) = outgoing.edit.clone() else {
-            return;
+            return false;
         };
         let Some(conversation_id) = self.conversation_id() else {
-            return;
+            return false;
         };
         let state = self.app.read(cx);
         let (mode, engine, store) = (state.mode, state.engine.clone(), state.store.clone());
@@ -753,7 +791,7 @@ impl ConversationView {
             self.composer
                 .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
             cx.notify();
-            return;
+            return false;
         }
         let original = self.own_record(&edit.message_id, cx);
         let preserved = original
@@ -772,7 +810,7 @@ impl ConversationView {
         }
         if mode.demo {
             self.rebuild(false, cx);
-            return;
+            return true;
         }
         let message_id = edit.message_id.clone();
         self.saving_edits.insert(message_id.clone());
@@ -839,7 +877,9 @@ impl ConversationView {
             .ok();
         })
         .detach();
+        true
     }
+
     pub(super) fn retry(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(outgoing) = self.pending_outgoing.remove(key) else {
             return;
