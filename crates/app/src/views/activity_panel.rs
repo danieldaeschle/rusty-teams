@@ -168,7 +168,7 @@ impl ActivityPanel {
             .items_center()
             .rounded_full()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .when(selected, |pill| {
                 pill.bg(theme::accent()).text_color(theme::on_accent())
             })
@@ -247,7 +247,7 @@ impl ActivityPanel {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(16.))
+                            .text_size(theme::text_heading())
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text())
                             .child(tr("rail.activity")),
@@ -261,7 +261,7 @@ impl ActivityPanel {
                             .items_center()
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::accent_text())
                             .hover(|button| button.bg(theme::surface_raised()))
                             .child(tr("sidebar.mark_all_read"))
@@ -466,7 +466,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                             headline.line_clamp(2).text_ellipsis()
                         })
                         .when(!headline_wraps, |headline| headline.truncate())
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .line_height(px(HEADLINE_LINE_HEIGHT))
                         .font_weight(if unread {
                             FontWeight::SEMIBOLD
@@ -480,7 +480,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                         })
                         .child(headline),
                 )
-                .child(detail.text_size(px(12.)).text_color(if unread {
+                .child(detail.text_size(theme::text_small()).text_color(if unread {
                     theme::text_soft()
                 } else {
                     theme::text_muted()
@@ -488,7 +488,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                 .children(lines.into_iter().map(|line| {
                     div()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(line)
                 })),
@@ -499,7 +499,7 @@ fn row_frame(parts: RowParts) -> Stateful<Div> {
                 .items_end()
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                         .child(time),
                 )
@@ -829,7 +829,7 @@ fn group_header(label: impl Into<SharedString>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
         .child(label.into())
@@ -881,19 +881,23 @@ fn recap_tile() -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(symbol("recap", RECAP_GLYPH_SIZE, theme::white()))
+        .child(symbol("recap", RECAP_GLYPH_SIZE, theme::on_accent()))
 }
 
 fn headline_wraps(headline: String, text_width: f32, window: &mut Window) -> bool {
     if text_width <= 0. {
         return false;
     }
-    let key = (text_hash(&headline), text_width.to_bits());
+    let mut run = window.text_style().to_run(headline.len());
+    run.font.weight = FontWeight::SEMIBOLD;
+    let key = (
+        text_hash(&headline),
+        text_hash(&run.font.family),
+        text_width.to_bits(),
+    );
     if let Some(cached) = HEADLINE_WRAPS.with(|cache| cache.borrow().get(&key).copied()) {
         return cached;
     }
-    let mut run = window.text_style().to_run(headline.len());
-    run.font.weight = FontWeight::SEMIBOLD;
     let text = headline.clone();
     let width = window
         .text_system()
@@ -920,7 +924,7 @@ fn text_hash(text: &str) -> u64 {
 }
 
 thread_local! {
-    static HEADLINE_WRAPS: RefCell<HashMap<(u64, u32), bool>> = RefCell::new(HashMap::new());
+    static HEADLINE_WRAPS: RefCell<HashMap<(u64, u64, u32), bool>> = RefCell::new(HashMap::new());
 }
 
 fn location_line(entry: &Entry, sidebar: &Sidebar) -> Option<String> {
@@ -1092,7 +1096,7 @@ impl Render for ActivityPanel {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text_muted())
                     .child(self.filter.empty_label())
                     .into_any_element(),
