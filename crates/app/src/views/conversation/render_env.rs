@@ -90,6 +90,11 @@ impl RenderEnv {
                     .iter()
                     .filter_map(ReactionChip::custom_emoji_image),
             )
+            .chain(message.jumbo.iter().flatten().filter_map(|emoji| {
+                let key = emoji.id.as_deref()?;
+                chatsvc::custom_emoji(key)?;
+                crate::rows::custom_emoji_image(key)
+            }))
             .chain(
                 // A jumbo row draws its emoji big and animated, not its text blocks.
                 (message.jumbo.is_none())

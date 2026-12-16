@@ -81,6 +81,7 @@ fn mark_style(kind: &MarkKind) -> HighlightStyle {
         }
         MarkKind::Superscript
         | MarkKind::Subscript
+        | MarkKind::CustomEmoji(_)
         | MarkKind::Size(_)
         | MarkKind::Highlight(_) => {}
         MarkKind::Code => style.color = Some(theme::text_strong()),

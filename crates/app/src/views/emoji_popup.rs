@@ -6,8 +6,10 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::image_memory::bounded;
 use super::widgets::symbol;
-use crate::emoji::Match;
+use crate::data::Directory;
+use crate::emoji::Suggestion;
 use crate::emoticons;
 use crate::theme::{self, ElevatedSurface as _};
 
@@ -21,39 +23,64 @@ const ALIAS_MAX_WIDTH: f32 = 120.;
 pub struct EmojiPopup {
     pub range: Range<usize>,
     pub query: String,
-    pub matches: Vec<Match>,
+    pub matches: Vec<Suggestion>,
     pub highlighted: usize,
     pub skin_tone: u8,
+    navigated: bool,
     scroll: ScrollHandle,
 }
 
 impl EmojiPopup {
-    pub fn new(range: Range<usize>, query: String, matches: Vec<Match>, skin_tone: u8) -> Self {
+    pub fn new(
+        range: Range<usize>,
+        query: String,
+        mut matches: Vec<Suggestion>,
+        skin_tone: u8,
+        previous: Option<&Self>,
+    ) -> Self {
+        let selection = previous
+            .filter(|popup| popup.navigated && popup.range == range && popup.query == query)
+            .and_then(Self::selected)
+            .and_then(|selected| {
+                matches.iter().position(|found| match (selected, found) {
+                    (Suggestion::BuiltIn(a), Suggestion::BuiltIn(b)) => a.glyph == b.glyph,
+                    (Suggestion::Custom { key: a, .. }, Suggestion::Custom { key: b, .. }) => {
+                        a == b
+                    }
+                    _ => false,
+                })
+            });
+        let scroll = ScrollHandle::new();
+        let highlighted = selection.map_or(0, |index| {
+            // A new page of custom matches can push the user's choice past the limit.
+            let target = index.min(LIMIT - 1);
+            matches.swap(index, target);
+            scroll.scroll_to_item(target);
+            target
+        });
+        matches.truncate(LIMIT);
         EmojiPopup {
             range,
             query,
             matches,
-            highlighted: 0,
+            highlighted,
             skin_tone,
-            scroll: ScrollHandle::new(),
+            navigated: selection.is_some(),
+            scroll,
         }
     }
 
     pub fn move_highlight(&mut self, delta: isize) {
         let count = self.matches.len() as isize;
         if count > 0 {
+            self.navigated = true;
             self.highlighted = (self.highlighted as isize + delta).rem_euclid(count) as usize;
             self.scroll.scroll_to_item(self.highlighted);
         }
     }
 
-    pub fn selected(&self) -> Option<&Match> {
+    pub fn selected(&self) -> Option<&Suggestion> {
         self.matches.get(self.highlighted)
-    }
-
-    pub fn selected_glyph(&self) -> Option<String> {
-        self.selected()
-            .map(|found| emoticons::with_tone(found.glyph, self.skin_tone))
     }
 }
 
@@ -79,10 +106,61 @@ fn highlighted_text(text: String, highlight: Range<usize>, size: f32, color: Hsl
         .child(StyledText::new(text).with_highlights(marks))
 }
 
-fn row(index: usize, found: &Match, selected: bool, skin_tone: u8) -> Stateful<Div> {
-    let code = format!(":{}:", found.code);
-    let code_highlight = if found.alias.is_none() {
-        found.highlight.start + 1..found.highlight.end + 1
+pub(super) fn custom_image(key: &str, directory: &Directory, size: f32) -> AnyElement {
+    let Some(emoji) = chatsvc::custom_emoji(key) else {
+        return div().into_any_element();
+    };
+    match directory.image(&emoji.image_url()) {
+        Some(image) => img(bounded(image.path.clone()))
+            .size(px(size))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element(),
+        None => div()
+            .truncate()
+            .text_size(px(12.))
+            .child(format!(":{}:", emoji.name))
+            .into_any_element(),
+    }
+}
+
+fn row(
+    index: usize,
+    found: &Suggestion,
+    selected: bool,
+    skin_tone: u8,
+    directory: &Directory,
+) -> Stateful<Div> {
+    let (name, alias, highlight, recent, picture) = match found {
+        Suggestion::BuiltIn(found) => (
+            found.code,
+            found.alias,
+            &found.highlight,
+            found.recent,
+            div()
+                .text_size(px(20.))
+                .line_height(px(ROW_HEIGHT))
+                .font_family(theme::EMOJI_FONT_FAMILY)
+                .child(emoticons::emoji_presentation(&emoticons::with_tone(
+                    found.glyph,
+                    skin_tone,
+                )))
+                .into_any_element(),
+        ),
+        Suggestion::Custom {
+            key,
+            highlight,
+            recent,
+        } => (
+            chatsvc::custom_emoji(key).unwrap().name,
+            None,
+            highlight,
+            *recent,
+            custom_image(key, directory, 20.),
+        ),
+    };
+    let code = format!(":{name}:");
+    let code_highlight = if alias.is_none() {
+        highlight.start + 1..highlight.end + 1
     } else {
         0..0
     };
@@ -111,28 +189,22 @@ fn row(index: usize, found: &Match, selected: bool, skin_tone: u8) -> Stateful<D
         })
         .when(!selected, |row| row.hover(|row| row.bg(theme::row_hover())))
         .child(
-            div()
+            h_flex()
                 .w(px(28.))
                 .flex_none()
-                .text_center()
-                .text_size(px(20.))
-                .line_height(px(ROW_HEIGHT))
-                .font_family(theme::EMOJI_FONT_FAMILY)
-                .child(emoticons::emoji_presentation(&emoticons::with_tone(
-                    found.glyph,
-                    skin_tone,
-                ))),
+                .justify_center()
+                .child(picture),
         )
         .child(highlighted_text(code, code_highlight, 13., theme::text()))
-        .when(found.recent, |row| {
+        .when(recent, |row| {
             row.child(symbol("schedule", 12., theme::text_muted()))
         })
         .child(div().flex_1())
-        .when_some(found.alias, |row, alias| {
+        .when_some(alias, |row, alias| {
             row.child(
                 highlighted_text(
                     alias.to_owned(),
-                    found.highlight.clone(),
+                    highlight.clone(),
                     11.5,
                     theme::text_muted(),
                 )
@@ -174,14 +246,21 @@ fn hint() -> Div {
 /// Bottom-left corner sits above `anchor`, the colon's top-left in window coordinates.
 pub fn render(
     popup: &EmojiPopup,
+    directory: &Directory,
     anchor: Option<Point<Pixels>>,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let on_pick = std::rc::Rc::new(on_pick);
     let rows = popup.matches.iter().enumerate().map(|(index, found)| {
         let on_pick = on_pick.clone();
-        row(index, found, index == popup.highlighted, popup.skin_tone)
-            .on_click(move |_, window, cx| on_pick(index, window, cx))
+        row(
+            index,
+            found,
+            index == popup.highlighted,
+            popup.skin_tone,
+            directory,
+        )
+        .on_click(move |_, window, cx| on_pick(index, window, cx))
     });
     let visible = popup.matches.len().min(VISIBLE_ROWS) as f32;
     let panel = v_flex()

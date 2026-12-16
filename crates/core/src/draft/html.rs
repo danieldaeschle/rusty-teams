@@ -175,6 +175,15 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
             .filter(|mark| mark.range.start <= segment.start && segment.end <= mark.range.end)
             .map(|mark| &mark.kind)
             .collect();
+        // An emoji is an object, not a continuing format, even next to an identical one.
+        let mut custom = None;
+        active.retain(|kind| match kind {
+            MarkKind::CustomEmoji(key) => {
+                custom = Some(key.as_str());
+                false
+            }
+            _ => true,
+        });
         active.sort();
         active.dedup();
         let common = open
@@ -195,7 +204,16 @@ pub(super) fn inline_html_exact(content: &str, marks: &[Mark], titled: &[String]
             }
         }
         open.extend(active[common..].iter().copied());
-        html.push_str(&escape_html(&content[segment]));
+        if let Some(key) = custom
+            && active.contains(&&MarkKind::Code)
+            && let Some(emoji) = chatsvc::custom_emoji(key)
+        {
+            html.push_str(&escape_html(&format!(":{}:", emoji.name)));
+        } else if let Some(key) = custom {
+            html.push_str(&crate::emoticon_tags::custom_span(key));
+        } else {
+            html.push_str(&escape_html(&content[segment]));
+        }
     }
     for kind in open.into_iter().rev() {
         html.push_str(kind.close_tag());
@@ -277,7 +295,16 @@ fn formats(draft: &Draft) -> bool {
     !draft.marks.is_empty() || draft.lines.iter().any(|kind| *kind != LineKind::Text)
 }
 
-pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
+fn markdown_lines<'a>(text: &str, emoji: &mut impl Iterator<Item = &'a str>) -> Vec<DraftLine> {
+    // Parsing removes delimiters, but keeps object markers in reading order.
+    let mut restore_emoji = |content: &str, marks: &mut Vec<Mark>| {
+        for ((start, marker), key) in content.match_indices(CUSTOM_EMOJI_MARK).zip(&mut *emoji) {
+            marks.push(Mark {
+                range: start..start + marker.len(),
+                kind: MarkKind::CustomEmoji(key.to_owned()),
+            });
+        }
+    };
     let sources: Vec<&str> = text
         .split('\n')
         .map(|raw| raw.strip_suffix('\r').unwrap_or(raw))
@@ -293,11 +320,13 @@ pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
             if trimmed.starts_with(FENCE) && trimmed.trim_end() == FENCE {
                 code = None;
             } else {
+                let mut marks = Vec::new();
+                restore_emoji(raw, &mut marks);
                 lines.push(DraftLine {
                     kind: LineKind::Code(language.clone()),
                     number: None,
                     content: raw.to_owned(),
-                    marks: Vec::new(),
+                    marks,
                 });
             }
             continue;
@@ -312,7 +341,15 @@ pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
         if let Some((rows, consumed)) = markdown_table(&sources[position - 1..]) {
             let rows = rows
                 .into_iter()
-                .map(|row| row.iter().map(|cell| parse_inline(cell)).collect())
+                .map(|row| {
+                    row.iter()
+                        .map(|cell| {
+                            let (content, mut marks) = parse_inline(cell);
+                            restore_emoji(&content, &mut marks);
+                            (content, marks)
+                        })
+                        .collect()
+                })
                 .collect();
             lines.push(table_line(Table::from_rich_rows(rows).with_header_rows(1)));
             position += consumed - 1;
@@ -340,7 +377,8 @@ pub(super) fn markdown_lines(text: &str) -> Vec<DraftLine> {
         } else {
             (LineKind::Text, None, raw)
         };
-        let (content, marks) = parse_inline(content);
+        let (content, mut marks) = parse_inline(content);
+        restore_emoji(&content, &mut marks);
         lines.push(DraftLine {
             kind,
             number,
@@ -466,6 +504,24 @@ pub(super) fn inline_at(rest: &str, previous: Option<char>) -> Option<(&str, usi
         return valid_inner(inner).then_some((inner, end + 2, MarkKind::Italic));
     }
     None
+}
+
+fn custom_emoji_key(name: &str, source: &str) -> Option<String> {
+    let hosted = source
+        .strip_prefix("https://graph.microsoft.com/")
+        .and_then(chatsvc::hosted_content_image_url);
+    let source = hosted.as_deref().unwrap_or(source);
+    if !chatsvc::is_ams_object_url(source) {
+        return None;
+    }
+    let url = url::Url::parse(source).ok()?;
+    let (id, _) = url
+        .path()
+        .strip_prefix("/v1/objects/")?
+        .split_once("/views/")?;
+    let key = format!("{name};{id}");
+    chatsvc::custom_emoji(&key)?;
+    Some(key)
 }
 
 fn cell_content(spans: &[Span]) -> (String, Vec<Mark>) {
@@ -689,7 +745,18 @@ impl SpanLines {
                         .get_or_insert_default()
                         .push(hosted_content_url.trim().to_owned());
                 }
-                Span::Image { .. } | Span::Quote { .. } | Span::CustomEmoji { .. } => {}
+                Span::CustomEmoji { name, url } => {
+                    if let Some(key) = custom_emoji_key(name, url) {
+                        self.append(
+                            &CUSTOM_EMOJI_MARK.to_string(),
+                            kind,
+                            &with(MarkKind::CustomEmoji(key)),
+                        );
+                    } else {
+                        self.append(&format!(":{name}:"), kind, marks);
+                    }
+                }
+                Span::Image { .. } | Span::Quote { .. } => {}
             }
         }
     }
@@ -736,7 +803,29 @@ fn fetchable_image(src: &str) -> bool {
 
 impl Draft {
     pub fn from_markdown(text: &str) -> Draft {
-        Draft::from_lines(&markdown_lines(text))
+        Draft::from_lines(&markdown_lines(text, &mut std::iter::empty()))
+    }
+
+    pub fn into_markdown(self) -> Draft {
+        let mut emoji: Vec<_> = self.custom_emojis().collect();
+        if emoji.is_empty() {
+            return Self::from_markdown(self.text());
+        }
+        // Marks are normalized by kind (including the key), not by position.
+        emoji.sort_by_key(|(range, _)| range.start);
+        if !emoji.iter().map(|(range, _)| range.start).eq(self
+            .text
+            .match_indices(CUSTOM_EMOJI_MARK)
+            .map(|(start, _)| start))
+        {
+            return self;
+        }
+        let mut keys = emoji.into_iter().map(|(_, key)| key);
+        let lines = markdown_lines(self.text(), &mut keys);
+        if keys.next().is_some() {
+            return self;
+        }
+        Draft::from_lines(&lines)
     }
 
     /// The HTML a browser or Office puts on the clipboard, when it has more than colors: an
@@ -834,7 +923,7 @@ impl Draft {
                     ));
                     let code = run
                         .iter()
-                        .map(|line| escape_html(&line.content))
+                        .map(|line| escape_html(&line.clone().visible_content()))
                         .collect::<Vec<_>>()
                         .join("<br>");
                     html.push_str(&code);
@@ -853,11 +942,29 @@ impl Draft {
             .map(|line| match &line.kind {
                 LineKind::Table(table) => table.plain_text(),
                 LineKind::Rule => String::new(),
-                _ => line.content,
+                _ => line.visible_content(),
             })
             .collect::<Vec<_>>()
             .join("\n")
             .replace(&format!(" {OBJECT_MARK} "), " ")
             .replace(OBJECT_MARK, "")
+    }
+}
+
+impl DraftLine {
+    fn visible_content(mut self) -> String {
+        if self.content.contains(CUSTOM_EMOJI_MARK) {
+            self.marks
+                .sort_by_key(|mark| std::cmp::Reverse(mark.range.start));
+            for mark in self.marks {
+                if let MarkKind::CustomEmoji(key) = mark.kind
+                    && let Some(emoji) = chatsvc::custom_emoji(&key)
+                {
+                    self.content
+                        .replace_range(mark.range, &format!(":{}:", emoji.name));
+                }
+            }
+        }
+        self.content
     }
 }

@@ -84,6 +84,7 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
+| `/customemoji/metadata` | GET | `crates/chatsvc/src/custom_emojis.rs` | organization emoji keys for reactions and composer shortcodes | R | partly - beta `/teamwork/messaging/customEmojis` lacks the chat service reaction key |
 | `/teams/users/me/conversationFolders?...` | GET | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pinned chats and folder tree | R | no |
 | `/teams/users/me/conversationFolders?...` | POST | `crates/chatsvc/src/pins/chats.rs`, `crates/chatsvc/src/pins/folders.rs` | pin, unpin, reorder, create and move folder | W | no |
 | `/teams/users/me/conversationFolders/{folderId}?...` | PUT, DELETE | `crates/chatsvc/src/pins/folders.rs` | rename, expand, delete folder | W | no |

@@ -1,6 +1,7 @@
 use serde_json::{Map, Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
 
+use crate::CLIENT_VERSION;
 use crate::error::{Error, Result};
 use crate::messages::ensure_success;
 use crate::messaging_policy::{
@@ -11,7 +12,6 @@ use crate::recording_policy::{RecordingPolicy, parse_recording_policy, recording
 use crate::translate::language_code;
 
 const SKYPE_SCOPE: &str = "user_impersonation";
-const CLIENT_VERSION: &str = "1415/26091712213";
 const CLIENT_TYPE: &str = "TeamsV2Web";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
