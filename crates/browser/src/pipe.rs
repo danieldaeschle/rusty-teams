@@ -207,6 +207,15 @@ pub(crate) fn spawn_with_pipe(
     tokio::runtime::Handle::try_current().map_err(std::io::Error::other)?;
     let (browser_reads, app_writes) = std::io::pipe()?;
     let (app_reads, browser_writes) = std::io::pipe()?;
+    // Other pipes in this process must not leak into the browser child on exec.
+    for fd in [
+        browser_reads.as_raw_fd(),
+        app_writes.as_raw_fd(),
+        app_reads.as_raw_fd(),
+        browser_writes.as_raw_fd(),
+    ] {
+        cvt(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) })?;
+    }
     let (commands_end, answers_end) = (browser_reads.as_raw_fd(), browser_writes.as_raw_fd());
     // SAFETY: the closure runs in the child between fork and exec and calls only `fcntl` and
     // `dup2`, which are async-signal-safe; it allocates nothing and touches no lock.
