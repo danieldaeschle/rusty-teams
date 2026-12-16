@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use calling::diagnostics::STATS_SAMPLE_SECONDS;
 use calling::{CallHealth, Limitation, NetworkLevel, StatsSample};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,6 +40,7 @@ pub struct StatsSeries {
     pub last_level: Option<NetworkLevel>,
     pub audio_send_codec: String,
     pub audio_receive_codec: String,
+    audio_baseline: Option<calling::diagnostics::AudioCounters>,
 }
 
 pub fn level_name(level: NetworkLevel) -> &'static str {
@@ -93,29 +93,41 @@ impl StatsSeries {
             self.stalled_audio_out += 1;
         }
         let audio = &sample.audio;
-        let growth = |name: &str, now: u64| {
-            self.values
-                .get(name)
-                .map(|before| now as f64 - before.last)
-                .filter(|grown| *grown >= 0.)
-        };
-        let kbps = |bytes: f64| bytes * 8. / f64::from(STATS_SAMPLE_SECONDS) / 1000.;
-        let audio_in_kbps = growth("audio_in_bytes", audio.in_bytes).map(kbps);
-        let audio_out_kbps = growth("audio_out_bytes", audio.out_bytes).map(kbps);
-        let concealed_percent = growth("audio_in_samples", audio.in_samples)
-            .filter(|samples| *samples > 0.)
-            .zip(growth(
-                "audio_in_concealed_samples",
-                audio.in_concealed_samples,
-            ))
+        let interval = audio
+            .collected_ms
+            .zip(self.audio_baseline.as_ref())
+            .and_then(|(now_ms, before)| {
+                let elapsed_ms = now_ms.checked_sub(before.collected_ms?)?;
+                let grown = |now: u64, then: u64| now.checked_sub(then).map(|value| value as f64);
+                Some((
+                    elapsed_ms,
+                    grown(audio.in_bytes, before.in_bytes),
+                    grown(audio.out_bytes, before.out_bytes),
+                    grown(audio.in_samples, before.in_samples).zip(grown(
+                        audio.in_concealed_samples,
+                        before.in_concealed_samples,
+                    )),
+                ))
+            })
+            .filter(|(elapsed_ms, ..)| *elapsed_ms > 0);
+        let kbps = |bytes: f64, elapsed_ms: u128| bytes * 8. / elapsed_ms as f64;
+        let audio_in_kbps = interval.and_then(|(elapsed, bytes, ..)| Some(kbps(bytes?, elapsed)));
+        let audio_out_kbps =
+            interval.and_then(|(elapsed, _, bytes, _)| Some(kbps(bytes?, elapsed)));
+        let concealed_percent = interval
+            .and_then(|(.., concealment)| concealment)
+            .filter(|(samples, _)| *samples > 0.)
             .map(|(samples, concealed)| 100. * concealed / samples);
+        if audio.collected_ms.is_some() {
+            self.audio_baseline = Some(audio.clone());
+        }
         if !audio.in_codec.is_empty() {
             self.audio_receive_codec.clone_from(&audio.in_codec);
         }
         if !audio.out_codec.is_empty() {
             self.audio_send_codec.clone_from(&audio.out_codec);
         }
-        let readings: [(&'static str, f64); 22] = [
+        let readings: [(&'static str, f64); 16] = [
             ("audio_in_packets", sample.audio_in_packets as f64),
             ("audio_out_packets", sample.audio_out_packets as f64),
             ("audio_in_level", sample.audio_in_level),
@@ -138,18 +150,19 @@ impl StatsSeries {
             ("share_in_packets", sample.share_in_packets as f64),
             ("share_out_packets", sample.share_out_packets as f64),
             ("video_frames_published", video.frames_published as f64),
-            ("audio_in_bytes", audio.in_bytes as f64),
-            ("audio_out_bytes", audio.out_bytes as f64),
-            ("audio_in_samples", audio.in_samples as f64),
-            (
-                "audio_in_concealed_samples",
-                audio.in_concealed_samples as f64,
-            ),
-            ("audio_in_lost", audio.in_lost as f64),
-            ("audio_in_fec_packets", audio.in_fec_packets as f64),
         ];
         for (name, value) in readings {
             self.observe(name, value);
+        }
+        if audio.collected_ms.is_some() {
+            for (name, value) in [
+                ("audio_in_bytes", audio.in_bytes),
+                ("audio_out_bytes", audio.out_bytes),
+                ("audio_in_lost", audio.in_lost),
+                ("audio_in_fec_packets", audio.in_fec_packets),
+            ] {
+                self.observe(name, value as f64);
+            }
         }
         for (name, value) in [
             ("audio_in_kbps", audio_in_kbps),
@@ -250,6 +263,7 @@ mod tests {
         let mut series = StatsSeries::default();
         let audio = |in_bytes, concealed, codec: &str| StatsSample {
             audio: calling::diagnostics::AudioCounters {
+                collected_ms: Some(u128::from(in_bytes / 5)),
                 in_bytes,
                 out_bytes: in_bytes / 2,
                 in_samples: in_bytes * 10,
@@ -270,6 +284,26 @@ mod tests {
         assert_eq!(values["audio_in_concealed_percent"].last, 1.);
         assert_eq!(series.audio_receive_codec, "audio/opus 111 usedtx=1");
         assert_eq!(series.audio_send_codec, "audio/opus 111 usedtx=1");
+    }
+
+    #[test]
+    fn a_failed_stats_read_leaves_the_audio_baseline_and_the_clock_sets_the_rate() {
+        let mut series = StatsSeries::default();
+        let read = |collected_ms: Option<u128>, in_bytes| StatsSample {
+            audio: calling::diagnostics::AudioCounters {
+                collected_ms,
+                in_bytes,
+                ..Default::default()
+            },
+            ..StatsSample::default()
+        };
+        series.observe_sample(&read(Some(1_000), 5_000), true, true);
+        series.observe_sample(&read(None, 0), true, true);
+        series.observe_sample(&read(Some(6_000), 30_000), true, true);
+        let values = series.values();
+        assert_eq!(values["audio_in_kbps"].samples, 1);
+        assert_eq!(values["audio_in_kbps"].last, 40.);
+        assert_eq!(values["audio_in_bytes"].min, 5_000.);
     }
 
     #[test]

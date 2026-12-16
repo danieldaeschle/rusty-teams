@@ -35,6 +35,7 @@ pub(super) struct StatsSnapshot {
     /// All packets the transport received (RTP, RTCP, DTLS), before any stream demux.
     pub(super) transport_packets_received: u64,
     pub(super) audio: AudioCounters,
+    pub(super) collected: bool,
 }
 
 impl StatsSnapshot {
@@ -160,7 +161,10 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
     let Ok(stats) = peer.get_stats().await else {
         return StatsSnapshot::default();
     };
-    let mut snapshot = StatsSnapshot::default();
+    let mut snapshot = StatsSnapshot {
+        collected: true,
+        ..StatsSnapshot::default()
+    };
     (snapshot.health, snapshot.transport) = health_from_stats(&stats);
     let mut selected_pair_id = None;
     for entry in &stats {

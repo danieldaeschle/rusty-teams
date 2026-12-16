@@ -45,6 +45,8 @@ pub struct StatsSample {
 /// Running totals of the audio RTP streams, summed over all inbound streams of a meeting.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AudioCounters {
+    /// Engine time the counters were read at; `None` when reading the stats failed.
+    pub collected_ms: Option<u128>,
     pub in_bytes: u64,
     pub out_bytes: u64,
     pub in_lost: u64,
