@@ -32,6 +32,7 @@ pub(crate) const META_USER_ID: &str = "me_user_id";
 const META_TENANT_ID: &str = "me_tenant_id";
 const META_DISPLAY_NAME: &str = "me_display_name";
 const META_EMAIL: &str = "me_email";
+const META_UPN: &str = "me_upn";
 
 #[derive(Debug, Clone)]
 pub struct SyncConfig {
@@ -439,7 +440,10 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub(crate) async fn ensure_display_name(&self) -> Result<()> {
-        if self.store.meta(META_DISPLAY_NAME)?.is_none() || self.store.meta(META_EMAIL)?.is_none() {
+        if self.store.meta(META_DISPLAY_NAME)?.is_none()
+            || self.store.meta(META_EMAIL)?.is_none()
+            || self.store.meta(META_UPN)?.is_none()
+        {
             self.remember_me().await?;
         }
         Ok(())
@@ -453,6 +457,9 @@ impl<R: Remote> SyncEngine<R> {
         }
         let email = user.mail.as_deref().or(user.user_principal_name.as_deref());
         self.store.set_meta(META_EMAIL, email.unwrap_or_default())?;
+        // Microsoft sign-in matches the UPN (userPrincipalName), which can differ from SMTP mail.
+        let upn = user.user_principal_name.as_deref().or(user.mail.as_deref());
+        self.store.set_meta(META_UPN, upn.unwrap_or_default())?;
         Ok(user.id)
     }
 

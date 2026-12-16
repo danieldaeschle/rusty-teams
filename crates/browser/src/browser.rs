@@ -713,20 +713,80 @@ impl Browser {
     pub async fn login_window(&self) -> Result<(), BrowserError> {
         // the window starts on the plain host, behind MCAS the sign-in redirects to the proxy
         // by itself. So a user who is not behind MCAS anymore gets the plain origin back.
-        self.login_window_at(start_urls(self.inner.apps, false))
+        self.login_window_impl(start_urls(self.inner.apps, false), true)
             .await
     }
 
     /// The visible window, opened on `urls` unless it is already showing.
     /// A guest sign-in passes that tenant's Teams URL.
     pub async fn login_window_at(&self, urls: Vec<String>) -> Result<(), BrowserError> {
+        self.login_window_impl(urls, false).await
+    }
+
+    async fn login_window_impl(
+        &self,
+        urls: Vec<String>,
+        clear_stale_auth: bool,
+    ) -> Result<(), BrowserError> {
         let _guard = self.inner.operation.lock().await;
         if self.is_visible_managed() && self.is_running().await && !self.port_taken().await {
             return Ok(());
         }
+        if clear_stale_auth {
+            self.clear_stale_teams_auth_locked().await;
+        }
         self.inner.wanted.store(true, Ordering::SeqCst);
         self.stop_locked(false).await?;
         self.launch_with_urls_locked(false, urls).await
+    }
+
+    /// Clears stale MSAL and `tmp.auth.v1.*` entries from the Teams tab's `localStorage` before
+    /// reopening the visible sign-in window, so Teams performs a top-level OAuth navigation
+    /// instead of showing cached chats with no login form. No-op when a fresh IC3 token exists.
+    async fn clear_stale_teams_auth_locked(&self) {
+        if self.primary_app() != App::Teams || self.port_taken().await {
+            return;
+        }
+        let Ok(tabs) = self.tabs().await else {
+            return;
+        };
+        let Some(tab) = targets::app_tab(&tabs, App::Teams) else {
+            return;
+        };
+        if self.page_tokens_of(tab).await == crate::sign_in_ready::PageTokens::Ic3 {
+            return;
+        }
+        let expression = crate::sign_in_ready::CLEAR_STALE_AUTH_EXPRESSION;
+        let removed = if let Some(bidi) = &self.inner.bidi {
+            tokio::time::timeout(
+                self.inner.timeouts.probe,
+                bidi.evaluate(&tab.id, expression),
+            )
+            .await
+            .ok()
+            .and_then(|outcome| outcome.ok())
+            .and_then(|value| value.as_u64())
+        } else {
+            let url = format!(
+                "ws://127.0.0.1:{}/devtools/page/{}",
+                self.inner.config.port, tab.id
+            );
+            let params = json!({
+                "expression": expression,
+                "returnByValue": true,
+            });
+            cdp_call(&url, "Runtime.evaluate", params, self.inner.timeouts.probe)
+                .await
+                .ok()
+                .and_then(|value| value.pointer("/result/value")?.as_u64())
+        };
+        if let Some(count) = removed
+            && count > 0
+        {
+            log::info!(
+                "Cleared {count} stale Teams auth entries before opening the sign-in window"
+            );
+        }
     }
 
     pub async fn headless(&self) -> Result<(), BrowserError> {

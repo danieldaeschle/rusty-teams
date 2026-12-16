@@ -311,6 +311,12 @@ struct PendingReply {
     deadline: tokio::time::Instant,
 }
 
+enum ConnectStop {
+    Retry,
+    AuthRefused,
+    Stopped(Option<oneshot::Sender<()>>),
+}
+
 enum Ended {
     Stopped(Option<oneshot::Sender<()>>),
     Lost {
@@ -402,12 +408,13 @@ impl NativeTrouter {
         loop {
             let connected = tokio::select! {
                 connected = self.connect() => connected,
-                done = &mut stop => Err(done.ok()),
+                done = &mut stop => Err(ConnectStop::Stopped(done.ok())),
             };
             let ended = match connected {
                 Ok(connection) => self.drive(connection, &mut stop).await,
-                Err(Some(done)) => Ended::Stopped(Some(done)),
-                Err(None) => Ended::Lost {
+                Err(ConnectStop::Stopped(done)) => Ended::Stopped(done),
+                Err(ConnectStop::AuthRefused) => return,
+                Err(ConnectStop::Retry) => Ended::Lost {
                     was_ready: false,
                     reason: "not_connected",
                 },
@@ -455,15 +462,21 @@ impl NativeTrouter {
         }
     }
 
-    async fn connect(&mut self) -> Result<Connection, Option<oneshot::Sender<()>>> {
+    async fn connect(&mut self) -> Result<Connection, ConnectStop> {
         let token = match self.token().await {
             Ok(token) => token,
             Err(error) => {
+                let auth_refused =
+                    error.refresh_refused() || matches!(error, session::Error::LoginRequired(_));
                 self.forward(&status_payload(
                     "disconnected",
                     &format!("token_failed: {}", short(&error.to_string())),
                 ));
-                return Err(None);
+                return Err(if auth_refused {
+                    ConnectStop::AuthRefused
+                } else {
+                    ConnectStop::Retry
+                });
             }
         };
         session::ensure_crypto_provider();
@@ -480,11 +493,11 @@ impl NativeTrouter {
                     "disconnected",
                     &format!("connect_failed: {}", short(&error.to_string())),
                 ));
-                return Err(None);
+                return Err(ConnectStop::Retry);
             }
             Err(_) => {
                 self.forward(&status_payload("disconnected", "connect_failed: timed out"));
-                return Err(None);
+                return Err(ConnectStop::Retry);
             }
         };
         Ok(Connection {
