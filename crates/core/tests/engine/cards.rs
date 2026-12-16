@@ -95,6 +95,11 @@ async fn card_action_from_an_unmatched_sender_never_reaches_the_only_bot_app() {
         chat_app("app-tabs", "Tabs", &[]),
         chat_app("app-wiki", "Wiki", &[BOT_GUID]),
     ];
+    *fake.user_apps.lock().unwrap() = vec![chat_app(
+        "app-notices",
+        "Notices",
+        &["0000cccc-0000-0000-0000-000000000003"],
+    )];
     let engine = card_engine(&fake, "unrelated-id").await;
     let outcome = engine
         .card_action(CHAT, "m0001", &submit_action(json!({})))
