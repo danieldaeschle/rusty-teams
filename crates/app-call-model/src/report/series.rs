@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use calling::diagnostics::STATS_SAMPLE_SECONDS;
 use calling::{CallHealth, Limitation, NetworkLevel, StatsSample};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,6 +39,8 @@ pub struct StatsSeries {
     pub cpu_limited_samples: u32,
     pub level_changes: Vec<(u128, &'static str)>,
     pub last_level: Option<NetworkLevel>,
+    pub audio_send_codec: String,
+    pub audio_receive_codec: String,
 }
 
 pub fn level_name(level: NetworkLevel) -> &'static str {
@@ -89,7 +92,26 @@ impl StatsSeries {
         {
             self.stalled_audio_out += 1;
         }
-        let readings: [(&'static str, f64); 16] = [
+        let audio = &sample.audio;
+        let interval_kbps = |values: &BTreeMap<&'static str, Series>, name: &str, bytes: u64| {
+            values.get(name).map_or(0., |before| {
+                (bytes as f64 - before.last).max(0.) * 8. / f64::from(STATS_SAMPLE_SECONDS) / 1000.
+            })
+        };
+        let audio_in_kbps = interval_kbps(&self.values, "audio_in_bytes", audio.in_bytes);
+        let audio_out_kbps = interval_kbps(&self.values, "audio_out_bytes", audio.out_bytes);
+        let concealed_percent = if audio.in_samples == 0 {
+            0.
+        } else {
+            100. * audio.in_concealed_samples as f64 / audio.in_samples as f64
+        };
+        if !audio.in_codec.is_empty() {
+            self.audio_receive_codec.clone_from(&audio.in_codec);
+        }
+        if !audio.out_codec.is_empty() {
+            self.audio_send_codec.clone_from(&audio.out_codec);
+        }
+        let readings: [(&'static str, f64); 23] = [
             ("audio_in_packets", sample.audio_in_packets as f64),
             ("audio_out_packets", sample.audio_out_packets as f64),
             ("audio_in_level", sample.audio_in_level),
@@ -112,6 +134,13 @@ impl StatsSeries {
             ("share_in_packets", sample.share_in_packets as f64),
             ("share_out_packets", sample.share_out_packets as f64),
             ("video_frames_published", video.frames_published as f64),
+            ("audio_in_bytes", audio.in_bytes as f64),
+            ("audio_out_bytes", audio.out_bytes as f64),
+            ("audio_in_kbps", audio_in_kbps),
+            ("audio_out_kbps", audio_out_kbps),
+            ("audio_in_lost", audio.in_lost as f64),
+            ("audio_in_concealed_percent", concealed_percent),
+            ("audio_in_fec_packets", audio.in_fec_packets as f64),
         ];
         for (name, value) in readings {
             self.observe(name, value);
@@ -199,6 +228,31 @@ mod tests {
         assert_eq!((series.stalled_audio_in, series.stalled_audio_out), (1, 0));
         series.observe_sample(&sample(10), false, true);
         assert_eq!((series.stalled_audio_in, series.stalled_audio_out), (1, 1));
+    }
+
+    #[test]
+    fn audio_counters_give_interval_bitrate_concealment_and_codecs() {
+        let mut series = StatsSeries::default();
+        let audio = |in_bytes, concealed, codec: &str| StatsSample {
+            audio: calling::diagnostics::AudioCounters {
+                in_bytes,
+                out_bytes: in_bytes / 2,
+                in_samples: 96_000,
+                in_concealed_samples: concealed,
+                in_codec: codec.to_owned(),
+                out_codec: codec.to_owned(),
+                ..Default::default()
+            },
+            ..StatsSample::default()
+        };
+        series.observe_sample(&audio(0, 0, "audio/opus 111 usedtx=1"), true, true);
+        series.observe_sample(&audio(10_000, 960, ""), true, true);
+        let values = series.values();
+        assert_eq!(values["audio_in_kbps"].last, 40.);
+        assert_eq!(values["audio_out_kbps"].last, 20.);
+        assert_eq!(values["audio_in_concealed_percent"].last, 1.);
+        assert_eq!(series.audio_receive_codec, "audio/opus 111 usedtx=1");
+        assert_eq!(series.audio_send_codec, "audio/opus 111 usedtx=1");
     }
 
     #[test]

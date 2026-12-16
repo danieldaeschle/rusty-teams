@@ -131,7 +131,8 @@ fn with_local_opus_send_quality(mut expected: Vec<Vec<String>>) -> Vec<Vec<Strin
         .iter_mut()
         .find(|line| *line == "a=fmtp:111 usedtx=1")
         .expect("captured Opus fmtp");
-    *opus = "a=fmtp:111 usedtx=1;maxaveragebitrate=40000;maxplaybackrate=48000;useinbandfec=1".into();
+    *opus =
+        "a=fmtp:111 usedtx=1;maxaveragebitrate=40000;maxplaybackrate=48000;useinbandfec=1".into();
     expected
 }
 

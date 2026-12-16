@@ -157,6 +157,7 @@ pub(super) async fn on_stats(
             },
             share_in_packets: snapshot.share_inbound_packets,
             share_out_packets: snapshot.share_outbound_packets,
+            audio: snapshot.audio.clone(),
         }));
     }
     if s.ticks.is_multiple_of(HEALTH_EVERY_TICKS)

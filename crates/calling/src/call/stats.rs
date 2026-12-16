@@ -1,4 +1,5 @@
 use super::*;
+use crate::diagnostics::AudioCounters;
 
 #[derive(Debug, Default)]
 pub(super) struct StatsSnapshot {
@@ -33,6 +34,7 @@ pub(super) struct StatsSnapshot {
     pub(super) inbound_audio_streams: Vec<u64>,
     /// All packets the transport received (RTP, RTCP, DTLS), before any stream demux.
     pub(super) transport_packets_received: u64,
+    pub(super) audio: AudioCounters,
 }
 
 impl StatsSnapshot {
@@ -169,6 +171,18 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
                     .inbound_audio_streams
                     .push(inbound.received.packets_received);
                 snapshot.inbound_bytes += inbound.inbound.bytes_received;
+                let audio = &mut snapshot.audio;
+                audio.in_bytes += inbound.inbound.bytes_received;
+                audio.in_lost += inbound.received.packets_lost.max(0) as u64;
+                audio.in_samples += inbound.inbound.total_samples_received;
+                audio.in_concealed_samples += inbound
+                    .inbound
+                    .concealed_samples
+                    .saturating_sub(inbound.inbound.silent_concealed_samples);
+                audio.in_fec_packets += inbound.inbound.fec_packets_received;
+                if audio.in_codec.is_empty() {
+                    audio.in_codec = codec_text(&stats, &inbound.stream.codec_id);
+                }
                 snapshot.audio_level = snapshot.audio_level.max(inbound.inbound.audio_level);
                 snapshot.inbound_energy.push((
                     inbound.rtc.id.clone(),
@@ -196,6 +210,10 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
             RtcStats::OutboundRtp(outbound) if outbound.stream.kind == "audio" => {
                 snapshot.outbound_packets += outbound.sent.packets_sent;
                 snapshot.outbound_bytes += outbound.sent.bytes_sent;
+                snapshot.audio.out_bytes += outbound.sent.bytes_sent;
+                if snapshot.audio.out_codec.is_empty() {
+                    snapshot.audio.out_codec = codec_text(&stats, &outbound.stream.codec_id);
+                }
             }
             RtcStats::InboundRtp(inbound) if inbound.stream.kind == "video" => {
                 snapshot.video.inbound_packets += inbound.received.packets_received;
@@ -315,6 +333,23 @@ pub(super) async fn collect_stats(peer: &PeerConnection, share_mids: &[String]) 
         }
     }
     snapshot
+}
+
+fn codec_text(stats: &[RtcStats], codec_id: &str) -> String {
+    stats
+        .iter()
+        .find_map(|entry| match entry {
+            RtcStats::Codec(codec) if !codec_id.is_empty() && codec.rtc.id == codec_id => Some(
+                format!(
+                    "{} {} {}",
+                    codec.codec.mime_type, codec.codec.payload_type, codec.codec.sdp_fmtp_line
+                )
+                .trim_end()
+                .to_owned(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
