@@ -12,7 +12,7 @@ use gpui_kit::*;
 use super::environment_label;
 use super::runs::AgentRuns;
 use super::settings_controls::{Choice, MenuEntry, PAGE_PADDING, dropdown, section_header};
-use super::settings_forms::{link_dropdown, resume_toggle};
+use super::settings_forms::{agents_chat_toggle, link_dropdown, resume_toggle};
 use crate::i18n::{tr, tr_args, tr_with};
 use crate::runtime;
 use crate::theme;
@@ -454,6 +454,19 @@ impl AgentsSettings {
     pub(super) fn set_write_with(&mut self, agent_id: String, cx: &mut Context<Self>) {
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(|settings| settings.write_with = agent_id, cx)
+        });
+    }
+
+    pub(super) fn set_show_agents_instead_of_copilot(
+        &mut self,
+        show: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.runs.update(cx, |runs, cx| {
+            runs.update_settings(
+                |settings| settings.show_agents_instead_of_copilot = show,
+                cx,
+            )
         });
     }
 
@@ -914,6 +927,11 @@ impl AgentsSettings {
         });
         let write_entries = write_with_entries(&settings, &this);
         let write_label = write_with_label(&settings);
+        let rewrite_hint = if settings.show_agents_instead_of_copilot {
+            tr("agents.settings.rewrite_hint_composer")
+        } else {
+            tr("agents.settings.rewrite_hint")
+        };
         let rescan = this.clone();
         let found_rows = found.iter().enumerate().map(|(index, hit)| {
             let (this, profile) = (this.clone(), hit.profile.clone());
@@ -975,6 +993,10 @@ impl AgentsSettings {
                 Some(add_action.into_any_element()),
             ))
             .child(v_flex().w_full().px(px(8.)).children(action_rows))
+            .child(agents_chat_toggle(
+                settings.show_agents_instead_of_copilot,
+                this.clone(),
+            ))
             .child(
                 v_flex()
                     .w_full()
@@ -991,7 +1013,7 @@ impl AgentsSettings {
                         div()
                             .text_size(px(12.))
                             .text_color(theme::text_muted())
-                            .child(tr("agents.settings.rewrite_hint")),
+                            .child(rewrite_hint),
                     )
                     .child(dropdown("write-with", write_label, write_entries)),
             )
