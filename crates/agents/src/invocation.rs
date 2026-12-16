@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::action::AgentAction;
-use crate::profile::{AgentProfile, Environment};
+use crate::panel_session::policy::AcpPermissionPolicy;
+use crate::profile::{AgentProfile, Environment, OutputFormat};
 use crate::template::{UnknownPlaceholder, Values, placeholders_in, render, split_command};
 
 pub(crate) const WSL_PROGRAM: &str = "wsl.exe";
@@ -25,10 +26,19 @@ pub struct McpEndpoint {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcpActionConfig {
+    pub mcp: Option<McpEndpoint>,
+    pub policy: AcpPermissionPolicy,
+    pub environment: Environment,
+    pub working_dir: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunPlan {
     pub run: Invocation,
     pub stop: Option<Invocation>,
     pub cleanup: Vec<PathBuf>,
+    pub acp: Option<AcpActionConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -200,6 +210,16 @@ pub fn build_invocation(
         cleanup.push(path);
     }
     let stdin = (!uses_prompt_placeholder).then(|| prompt.to_string());
+    let acp = (profile.output == OutputFormat::Acp).then(|| AcpActionConfig {
+        mcp: mcp.cloned(),
+        policy: if action.id == "build-this" {
+            AcpPermissionPolicy::ActionBuild
+        } else {
+            AcpPermissionPolicy::ActionAnswer
+        },
+        environment: profile.environment.clone(),
+        working_dir: working_dir.clone(),
+    });
 
     match &profile.environment {
         Environment::Host => {
@@ -214,6 +234,7 @@ pub fn build_invocation(
                 },
                 stop: None,
                 cleanup,
+                acp,
             })
         }
         Environment::Wsl { .. } => {
@@ -234,6 +255,7 @@ pub fn build_invocation(
                 },
                 stop: Some(app_stop_invocation(&profile.environment, session_id)),
                 cleanup,
+                acp,
             })
         }
     }

@@ -1571,11 +1571,12 @@ impl ConversationView {
             if agents_in_chat {
                 self.close_copilot();
             } else {
-                self.reset_agents_chat();
+                self.reset_agents_chat(cx);
             }
         }
+        let panel_changed = agents_in_chat && self.sync_agents_chat_selection(cx);
         self.remeasure_rows_of(&changed, cx);
-        if snapshot_changed || any_running || mode_changed {
+        if snapshot_changed || any_running || mode_changed || panel_changed {
             cx.notify();
         }
     }

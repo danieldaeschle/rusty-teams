@@ -578,4 +578,17 @@ mod tests {
         settings.agents.clear();
         assert!(settings.chat_agent_profile().is_none());
     }
+
+    #[test]
+    fn legacy_agy_preset_migrates_to_acp_and_unknown_output_falls_back_to_text() {
+        let legacy = r#"{"agents":[{"id":"agy","name":"Antigravity CLI","command":"agy -p {prompt}","output":"Text"},{"id":"custom-agy","name":"Custom","command":"agy -p --custom {prompt}","output":"Text"},{"id":"future","name":"Future","command":"tool","output":"FutureFormat"}]}"#;
+        let loaded = AgentSettings::from_json(legacy).unwrap();
+        assert_eq!(loaded.agents[0].command, "agy acp");
+        assert_eq!(loaded.agents[0].output, crate::OutputFormat::Acp);
+        // User-customized commands stay untouched.
+        assert_eq!(loaded.agents[1].command, "agy -p --custom {prompt}");
+        assert_eq!(loaded.agents[1].output, crate::OutputFormat::Text);
+        // Unknown future output formats deserialize as Text instead of failing the whole settings file.
+        assert_eq!(loaded.agents[2].output, crate::OutputFormat::Text);
+    }
 }

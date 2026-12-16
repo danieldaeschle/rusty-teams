@@ -49,7 +49,7 @@ impl ConversationView {
         self.restore_subject(None, window, cx);
         self.toolbar_hovered = None;
         self.reset_copilot();
-        self.reset_agents_chat();
+        self.reset_agents_chat(cx);
         crate::inline_video::stop(cx);
         self.toolbar_pinned = None;
         self.toolbar_suppressed = None;

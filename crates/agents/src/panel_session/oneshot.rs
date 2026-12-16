@@ -18,25 +18,32 @@ pub(crate) async fn run_actor(
         .clone()
         .filter(|id| !id.trim().is_empty());
     let mut session_established = active_session_id.is_some();
+    let mut completed_any_turn = false;
 
     while let Some(command) = commands.recv().await {
         match command {
             SessionCommand::Ask {
                 prompt,
+                fresh_prompt,
                 events,
                 done,
             } => {
-                let outcome = execute_turn(
+                let (outcome, should_exit) = execute_turn(
                     &config,
                     resumable,
                     &mut active_session_id,
                     &mut session_established,
+                    &mut completed_any_turn,
                     &prompt,
+                    &fresh_prompt,
                     &events,
                     &mut commands,
                 )
                 .await;
                 let _ = done.send(outcome);
+                if should_exit {
+                    break;
+                }
             }
             SessionCommand::Interrupt => {}
             SessionCommand::Shutdown => break,
@@ -44,15 +51,18 @@ pub(crate) async fn run_actor(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_turn(
     config: &PanelSessionConfig,
     resumable: bool,
     active_session_id: &mut Option<String>,
     session_established: &mut bool,
+    completed_any_turn: &mut bool,
     prompt: &str,
+    fresh_prompt: &str,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
-) -> PanelTurnOutcome {
+) -> (PanelTurnOutcome, bool) {
     let action = AgentAction::ask_chat(&config.profile.id);
     let mut retried_fresh = false;
 
@@ -64,10 +74,11 @@ async fn execute_turn(
             crate::new_session_id()
         };
 
+        let body = if should_resume { prompt } else { fresh_prompt };
         let full_prompt = if !should_resume && !config.system_prompt.is_empty() {
-            format!("{}\n\n{prompt}", config.system_prompt)
+            format!("{}\n\n{body}", config.system_prompt)
         } else {
-            prompt.to_owned()
+            body.to_owned()
         };
 
         let plan = if should_resume {
@@ -93,10 +104,13 @@ async fn execute_turn(
         let plan = match plan {
             Ok(plan) => plan,
             Err(error) => {
-                return PanelTurnOutcome::Failed {
-                    message: error.to_string(),
-                    session_id: active_session_id.clone(),
-                };
+                return (
+                    PanelTurnOutcome::Failed {
+                        message: error.to_string(),
+                        session_id: active_session_id.clone(),
+                    },
+                    false,
+                );
             }
         };
 
@@ -110,6 +124,7 @@ async fn execute_turn(
         let mut observed_session_id = session_id.clone();
         let mut partial_text = String::new();
         let mut had_output = false;
+        let mut shutdown_requested = false;
 
         let outcome = loop {
             tokio::select! {
@@ -135,7 +150,13 @@ async fn execute_turn(
                 }
                 command = commands.recv() => {
                     match command {
-                        Some(SessionCommand::Interrupt | SessionCommand::Shutdown) | None => {
+                        Some(SessionCommand::Interrupt) => {
+                            if let Some(sender) = stop_tx.take() {
+                                let _ = sender.send(());
+                            }
+                        }
+                        Some(SessionCommand::Shutdown) | None => {
+                            shutdown_requested = true;
                             if let Some(sender) = stop_tx.take() {
                                 let _ = sender.send(());
                             }
@@ -151,7 +172,6 @@ async fn execute_turn(
             }
         };
 
-        // Drain any trailing events emitted right before `run_future` completed.
         while let Ok(update) = update_rx.try_recv() {
             if let RunUpdate::Event(RunEvent::SessionId(id)) = update {
                 observed_session_id = id.clone();
@@ -161,6 +181,7 @@ async fn execute_turn(
 
         match outcome.status {
             RunStatus::Completed { final_text } => {
+                *completed_any_turn = true;
                 if resumable {
                     *active_session_id = Some(observed_session_id.clone());
                     *session_established = true;
@@ -169,30 +190,47 @@ async fn execute_turn(
                 let _ = events.send(PanelSessionEvent::TurnCompleted {
                     final_text: final_text.clone(),
                 });
-                return PanelTurnOutcome::Completed {
-                    final_text,
-                    session_id: active_session_id.clone(),
-                };
+                return (
+                    PanelTurnOutcome::Completed {
+                        final_text,
+                        session_id: active_session_id.clone(),
+                    },
+                    shutdown_requested,
+                );
             }
             RunStatus::Stopped => {
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
-                return PanelTurnOutcome::Interrupted {
-                    partial_text,
-                    session_id: active_session_id.clone(),
-                };
+                return (
+                    PanelTurnOutcome::Interrupted {
+                        partial_text,
+                        session_id: active_session_id.clone(),
+                    },
+                    shutdown_requested,
+                );
             }
             RunStatus::Failed { message, .. } => {
-                if should_resume && !had_output && !retried_fresh {
+                // Only fall back when the very first attempt to resume a persisted session fails
+                // before producing any output.
+                if should_resume
+                    && !*completed_any_turn
+                    && !had_output
+                    && !retried_fresh
+                    && !shutdown_requested
+                {
                     retried_fresh = true;
                     *active_session_id = None;
                     *session_established = false;
+                    let _ = events.send(PanelSessionEvent::SessionReset);
                     continue;
                 }
                 let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
-                return PanelTurnOutcome::Failed {
-                    message,
-                    session_id: active_session_id.clone(),
-                };
+                return (
+                    PanelTurnOutcome::Failed {
+                        message,
+                        session_id: active_session_id.clone(),
+                    },
+                    shutdown_requested,
+                );
             }
         }
     }

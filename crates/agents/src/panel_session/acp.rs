@@ -4,33 +4,36 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::BufReader;
 use tokio::process::{Child, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::invocation::{Invocation, McpEndpoint, RunPlan, expand_home};
-use crate::panel_session::claude::wrap_environment;
+use crate::invocation::{Invocation, McpEndpoint, RunPlan};
 use crate::panel_session::jsonrpc::{IncomingMessage, JsonRpcWriter, parse_incoming};
-use crate::panel_session::policy::{friendly_tool_step, is_allowed_acp_tool_call};
+use crate::panel_session::policy::{
+    AcpPermissionPolicy, friendly_tool_step, is_allowed_acp_tool_call_for,
+};
 use crate::panel_session::{
     PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
+    normalized_program, read_bounded_line, resolve_session_cwd, spawn_stderr_collector,
+    wrap_environment,
 };
 use crate::parse::RunEvent;
-use crate::profile::Environment;
 use crate::runner::{RunOutcome, RunStatus, RunUpdate, command_for};
 use crate::template::split_command;
 
-const STDERR_TAIL_LINES: usize = 20;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 
 struct AcpProcess {
     child: Child,
     writer: JsonRpcWriter,
-    stdout: tokio::io::Lines<BufReader<ChildStdout>>,
+    stdout: BufReader<ChildStdout>,
+    line_buf: Vec<u8>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     stderr_task: tokio::task::JoinHandle<()>,
     session_id: String,
+    started_fresh: bool,
     system_prompt_sent: bool,
 }
 
@@ -57,7 +60,7 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
         return Err("the agent command is empty".to_owned());
     };
 
-    let normalized_program = normalized_program_name(&program);
+    let program_name = normalized_program(&program);
     let mut args: Vec<String> = raw_tokens[1..]
         .iter()
         .filter(|token| *token != "{prompt}" && *token != "{session_id}")
@@ -65,7 +68,7 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
         .collect();
 
     // Upgrade legacy `agy -p` command forms in-flight to the official `agy acp` interface.
-    if normalized_program == "agy" && !args.iter().any(|token| token == "acp") {
+    if program_name == "agy" && !args.iter().any(|token| token == "acp") {
         args.retain(|token| token != "-p" && token != "--print");
         args.insert(0, "acp".to_owned());
     }
@@ -76,23 +79,6 @@ pub(crate) fn build_acp_invocation(config: &PanelSessionConfig) -> Result<Invoca
         program,
         args,
     ))
-}
-
-fn normalized_program_name(program: &str) -> String {
-    let lower = program.to_ascii_lowercase();
-    let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
-    [".exe", ".cmd", ".bat"]
-        .iter()
-        .find_map(|suffix| base.strip_suffix(suffix))
-        .unwrap_or(base)
-        .to_owned()
-}
-
-fn session_cwd(config: &PanelSessionConfig) -> String {
-    match config.profile.environment {
-        Environment::Host => expand_home(&config.working_dir),
-        Environment::Wsl { .. } => config.working_dir.clone(),
-    }
 }
 
 fn build_mcp_servers(init_result: &Value, mcp: Option<&McpEndpoint>) -> Value {
@@ -119,12 +105,61 @@ fn build_mcp_servers(init_result: &Value, mcp: Option<&McpEndpoint>) -> Value {
     }
 }
 
+/// Finds a read-only or plan mode advertised by the ACP agent in `session/new` or `session/load`.
+fn find_read_only_mode(session_result: &Value) -> Option<String> {
+    let modes = session_result
+        .pointer("/modes/availableModes")
+        .and_then(Value::as_array)?;
+    for wanted in ["read_only", "read-only", "readonly", "plan", "ask"] {
+        if let Some(id) = modes.iter().find_map(|mode| {
+            let id = mode.get("id").and_then(Value::as_str)?;
+            let name = mode.get("name").and_then(Value::as_str).unwrap_or("");
+            (id.eq_ignore_ascii_case(wanted) || name.eq_ignore_ascii_case(wanted))
+                .then(|| id.to_owned())
+        }) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+async fn maybe_select_read_only_mode(
+    writer: &mut JsonRpcWriter,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
+    session_id: &str,
+    session_result: &Value,
+    stderr_tail: &Arc<Mutex<VecDeque<String>>>,
+    policy: AcpPermissionPolicy,
+) {
+    if policy != AcpPermissionPolicy::PanelReadOnly {
+        return;
+    }
+    let Some(mode_id) = find_read_only_mode(session_result) else {
+        return;
+    };
+    if let Ok(req_id) = writer
+        .send_request(
+            "session/set_mode",
+            json!({
+                "sessionId": session_id,
+                "modeId": mode_id,
+            }),
+        )
+        .await
+    {
+        let _ = wait_for_handshake_response(writer, stdout, line_buf, &req_id, stderr_tail, policy)
+            .await;
+    }
+}
+
 async fn spawn_and_initialize(
     config: &PanelSessionConfig,
     resume_session_id: Option<&str>,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
-    read_only_panel: bool,
+    policy: AcpPermissionPolicy,
 ) -> Result<AcpProcess, String> {
+    let cwd = resolve_session_cwd(&config.profile.environment, &config.working_dir).await;
     let invocation = build_acp_invocation(config)?;
     let mut command = command_for(&invocation);
     command
@@ -141,26 +176,13 @@ async fn spawn_and_initialize(
         return Err("cannot attach to ACP agent pipes".to_owned());
     };
 
-    let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
-    let stderr_task = {
-        let stderr_tail = Arc::clone(&stderr_tail);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(mut tail) = stderr_tail.lock() {
-                    if tail.len() == STDERR_TAIL_LINES {
-                        tail.pop_front();
-                    }
-                    tail.push_back(line);
-                }
-            }
-        })
-    };
-
+    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
     let mut writer = JsonRpcWriter::new(stdin);
-    let mut stdout_lines = BufReader::new(stdout).lines();
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut line_buf = Vec::new();
 
-    // Advertise no fs/terminal client capabilities so the agent cannot use the host filesystem.
+    // Advertise no client-hosted fs/terminal capabilities. Note that an ACP agent's own built-in
+    // tools are governed by `session/request_permission` (plus any advertised read-only mode).
     let init_id = writer
         .send_request(
             "initialize",
@@ -176,10 +198,11 @@ async fn spawn_and_initialize(
         .await?;
     let init_result = wait_for_handshake_response(
         &mut writer,
-        &mut stdout_lines,
+        &mut stdout_reader,
+        &mut line_buf,
         &init_id,
         &stderr_tail,
-        read_only_panel,
+        policy,
     )
     .await?;
 
@@ -188,9 +211,8 @@ async fn spawn_and_initialize(
         .and_then(Value::as_bool)
         == Some(true);
     let mcp_servers = build_mcp_servers(&init_result, config.mcp.as_ref());
-    let cwd = session_cwd(config);
 
-    let (session_id, resumed) = if let Some(existing_id) = resume_session_id
+    let (session_id, session_result, started_fresh) = if let Some(existing_id) = resume_session_id
         && supports_load
     {
         let load_id = writer
@@ -205,10 +227,11 @@ async fn spawn_and_initialize(
             .await?;
         match wait_for_handshake_response(
             &mut writer,
-            &mut stdout_lines,
+            &mut stdout_reader,
+            &mut line_buf,
             &load_id,
             &stderr_tail,
-            read_only_panel,
+            policy,
         )
         .await
         {
@@ -218,55 +241,75 @@ async fn spawn_and_initialize(
                     .and_then(Value::as_str)
                     .unwrap_or(existing_id)
                     .to_owned();
-                (loaded_id, true)
+                (loaded_id, result, false)
             }
             Err(_) => {
-                let created_id = create_new_session(
+                let _ = events.send(PanelSessionEvent::SessionReset);
+                let (created_id, result) = create_new_session(
                     &mut writer,
-                    &mut stdout_lines,
+                    &mut stdout_reader,
+                    &mut line_buf,
                     &cwd,
                     &mcp_servers,
                     &stderr_tail,
-                    read_only_panel,
+                    policy,
                 )
                 .await?;
-                (created_id, false)
+                (created_id, result, true)
             }
         }
     } else {
-        let created_id = create_new_session(
+        if resume_session_id.is_some() {
+            let _ = events.send(PanelSessionEvent::SessionReset);
+        }
+        let (created_id, result) = create_new_session(
             &mut writer,
-            &mut stdout_lines,
+            &mut stdout_reader,
+            &mut line_buf,
             &cwd,
             &mcp_servers,
             &stderr_tail,
-            read_only_panel,
+            policy,
         )
         .await?;
-        (created_id, false)
+        (created_id, result, true)
     };
+
+    maybe_select_read_only_mode(
+        &mut writer,
+        &mut stdout_reader,
+        &mut line_buf,
+        &session_id,
+        &session_result,
+        &stderr_tail,
+        policy,
+    )
+    .await;
 
     let _ = events.send(PanelSessionEvent::SessionReady(session_id.clone()));
 
     Ok(AcpProcess {
         child,
         writer,
-        stdout: stdout_lines,
+        stdout: stdout_reader,
+        line_buf,
         stderr_tail,
         stderr_task,
         session_id,
-        system_prompt_sent: resumed,
+        started_fresh,
+        system_prompt_sent: !started_fresh,
     })
 }
 
 async fn create_new_session(
     writer: &mut JsonRpcWriter,
-    stdout: &mut tokio::io::Lines<BufReader<ChildStdout>>,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
     cwd: &str,
     mcp_servers: &Value,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
-    read_only_panel: bool,
-) -> Result<String, String> {
+    policy: AcpPermissionPolicy,
+) -> Result<(String, Value), String> {
     let new_id = writer
         .send_request(
             "session/new",
@@ -277,24 +320,26 @@ async fn create_new_session(
         )
         .await?;
     let result =
-        wait_for_handshake_response(writer, stdout, &new_id, stderr_tail, read_only_panel).await?;
-    result
+        wait_for_handshake_response(writer, stdout, line_buf, &new_id, stderr_tail, policy).await?;
+    let session_id = result
         .get("sessionId")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| "ACP agent returned no sessionId".to_owned())
+        .ok_or_else(|| "ACP agent returned no sessionId".to_owned())?;
+    Ok((session_id, result))
 }
 
 async fn wait_for_handshake_response(
     writer: &mut JsonRpcWriter,
-    stdout: &mut tokio::io::Lines<BufReader<ChildStdout>>,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
     expected_id: &Value,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
-    read_only_panel: bool,
+    policy: AcpPermissionPolicy,
 ) -> Result<Value, String> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
-        let line = tokio::time::timeout_at(deadline, stdout.next_line())
+        let line = tokio::time::timeout_at(deadline, read_bounded_line(stdout, line_buf))
             .await
             .map_err(|_| "ACP agent timed out during startup".to_owned())?
             .map_err(|error| format!("failed reading from ACP agent: {error}"))?;
@@ -313,7 +358,7 @@ async fn wait_for_handshake_response(
                 return Ok(result.unwrap_or(Value::Null));
             }
             Some(IncomingMessage::Request { id, method, params }) => {
-                handle_agent_request(writer, id, &method, &params, read_only_panel).await?;
+                handle_agent_request(writer, id, &method, &params, policy).await?;
             }
             _ => {}
         }
@@ -334,12 +379,18 @@ pub(crate) async fn run_actor(
         match command {
             SessionCommand::Ask {
                 prompt,
+                fresh_prompt,
                 events,
                 done,
             } => {
                 if process.is_none() {
-                    match spawn_and_initialize(&config, active_session_id.as_deref(), &events, true)
-                        .await
+                    match spawn_and_initialize(
+                        &config,
+                        active_session_id.as_deref(),
+                        &events,
+                        AcpPermissionPolicy::PanelReadOnly,
+                    )
+                    .await
                     {
                         Ok(spawned) => {
                             active_session_id = Some(spawned.session_id.clone());
@@ -356,20 +407,35 @@ pub(crate) async fn run_actor(
                 }
 
                 let proc = process.as_mut().expect("process initialized above");
-                let turn_prompt = if !proc.system_prompt_sent && !config.system_prompt.is_empty() {
-                    proc.system_prompt_sent = true;
-                    format!("{}\n\n{prompt}", config.system_prompt)
+                let base_prompt = if proc.started_fresh {
+                    proc.started_fresh = false;
+                    fresh_prompt
                 } else {
                     prompt
                 };
-                let (outcome, keep_process) =
-                    run_single_turn(proc, &turn_prompt, &events, &mut commands, true).await;
+                let turn_prompt = if !proc.system_prompt_sent && !config.system_prompt.is_empty() {
+                    proc.system_prompt_sent = true;
+                    format!("{}\n\n{base_prompt}", config.system_prompt)
+                } else {
+                    base_prompt
+                };
+                let (outcome, keep_process, should_exit) = run_single_turn(
+                    proc,
+                    &turn_prompt,
+                    &events,
+                    &mut commands,
+                    AcpPermissionPolicy::PanelReadOnly,
+                )
+                .await;
                 if let Some(id) = outcome.session_id() {
                     active_session_id = Some(id.to_owned());
                 }
                 let _ = done.send(outcome);
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
+                }
+                if should_exit {
+                    break;
                 }
             }
             SessionCommand::Interrupt => {}
@@ -392,8 +458,8 @@ async fn run_single_turn(
     prompt: &str,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
-    read_only_panel: bool,
-) -> (PanelTurnOutcome, bool) {
+    policy: AcpPermissionPolicy,
+) -> (PanelTurnOutcome, bool, bool) {
     let prompt_id = match proc
         .writer
         .send_request(
@@ -416,6 +482,7 @@ async fn run_single_turn(
                     session_id: Some(proc.session_id.clone()),
                 },
                 false,
+                false,
             );
         }
     };
@@ -434,7 +501,6 @@ async fn run_single_turn(
         };
 
         tokio::select! {
-            biased;
             _ = sleep_until => {
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
                 return (
@@ -442,6 +508,7 @@ async fn run_single_turn(
                         partial_text: streamed_text,
                         session_id: Some(proc.session_id.clone()),
                     },
+                    false,
                     false,
                 );
             }
@@ -467,6 +534,7 @@ async fn run_single_turn(
                                 session_id: Some(proc.session_id.clone()),
                             },
                             false,
+                            true,
                         );
                     }
                     Some(SessionCommand::Ask { done, .. }) => {
@@ -477,7 +545,7 @@ async fn run_single_turn(
                     }
                 }
             }
-            line = proc.stdout.next_line() => {
+            line = read_bounded_line(&mut proc.stdout, &mut proc.line_buf) => {
                 match line {
                     Ok(Some(line)) => {
                         let Some(message) = parse_incoming(&line) else {
@@ -494,6 +562,7 @@ async fn run_single_turn(
                                                 session_id: Some(proc.session_id.clone()),
                                             },
                                             true,
+                                            false,
                                         );
                                     }
                                     let _ = events.send(PanelSessionEvent::TurnFailed(error.message.clone()));
@@ -503,6 +572,7 @@ async fn run_single_turn(
                                             session_id: Some(proc.session_id.clone()),
                                         },
                                         true,
+                                        false,
                                     );
                                 }
                                 let stop_reason = result
@@ -510,7 +580,7 @@ async fn run_single_turn(
                                     .and_then(|val| val.get("stopReason"))
                                     .and_then(Value::as_str)
                                     .unwrap_or("end_turn");
-                                if interrupt_requested || stop_reason == "cancelled" {
+                                if stop_reason == "cancelled" {
                                     let _ = events.send(PanelSessionEvent::TurnInterrupted);
                                     return (
                                         PanelTurnOutcome::Interrupted {
@@ -518,6 +588,33 @@ async fn run_single_turn(
                                             session_id: Some(proc.session_id.clone()),
                                         },
                                         true,
+                                        false,
+                                    );
+                                }
+                                if stop_reason == "refusal" {
+                                    let message = "The agent refused the request.".to_owned();
+                                    let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
+                                    return (
+                                        PanelTurnOutcome::Failed {
+                                            message,
+                                            session_id: Some(proc.session_id.clone()),
+                                        },
+                                        true,
+                                        false,
+                                    );
+                                }
+                                if matches!(stop_reason, "max_tokens" | "max_turn_requests")
+                                    && streamed_text.trim().is_empty()
+                                {
+                                    let message = format!("The agent stopped early ({stop_reason}).");
+                                    let _ = events.send(PanelSessionEvent::TurnFailed(message.clone()));
+                                    return (
+                                        PanelTurnOutcome::Failed {
+                                            message,
+                                            session_id: Some(proc.session_id.clone()),
+                                        },
+                                        true,
+                                        false,
                                     );
                                 }
                                 let _ = events.send(PanelSessionEvent::TurnCompleted {
@@ -529,6 +626,7 @@ async fn run_single_turn(
                                         session_id: Some(proc.session_id.clone()),
                                     },
                                     true,
+                                    false,
                                 );
                             }
                             IncomingMessage::Request { id, method, params } => {
@@ -537,7 +635,7 @@ async fn run_single_turn(
                                     id,
                                     &method,
                                     &params,
-                                    read_only_panel,
+                                    policy,
                                 )
                                 .await
                                 {
@@ -546,6 +644,7 @@ async fn run_single_turn(
                                             message,
                                             session_id: Some(proc.session_id.clone()),
                                         },
+                                        false,
                                         false,
                                     );
                                 }
@@ -563,7 +662,6 @@ async fn run_single_turn(
                             IncomingMessage::Response { .. } => {}
                         }
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
                     _ => {
                         let tail = proc
                             .stderr_tail
@@ -578,6 +676,7 @@ async fn run_single_turn(
                                     session_id: Some(proc.session_id.clone()),
                                 },
                                 false,
+                                false,
                             );
                         }
                         let message = tail.unwrap_or_else(|| {
@@ -589,6 +688,7 @@ async fn run_single_turn(
                                 session_id: Some(proc.session_id.clone()),
                             },
                             false,
+                            false,
                         );
                     }
                 }
@@ -597,19 +697,19 @@ async fn run_single_turn(
     }
 }
 
-pub(crate) fn permission_response(params: &Value, read_only_panel: bool) -> Value {
+/// Evaluates an ACP permission request under `policy`.
+/// Never selects `allow_always` so grants cannot persist in the agent's own settings.
+pub(crate) fn permission_response(params: &Value, policy: AcpPermissionPolicy) -> Value {
     let options = params
         .get("options")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let allowed = if read_only_panel {
-        params.get("toolCall").is_some_and(is_allowed_acp_tool_call)
-    } else {
-        true
-    };
+    let allowed = params
+        .get("toolCall")
+        .is_some_and(|tool_call| is_allowed_acp_tool_call_for(tool_call, policy));
     let preferred_kinds: &[&str] = if allowed {
-        &["allow_once", "allow_always"]
+        &["allow_once"]
     } else {
         &["reject_once", "reject_always"]
     };
@@ -639,11 +739,11 @@ async fn handle_agent_request(
     id: Value,
     method: &str,
     params: &Value,
-    read_only_panel: bool,
+    policy: AcpPermissionPolicy,
 ) -> Result<(), String> {
     if method == "session/request_permission" {
         writer
-            .send_response(id, permission_response(params, read_only_panel))
+            .send_response(id, permission_response(params, policy))
             .await
     } else {
         writer
@@ -698,6 +798,25 @@ pub(crate) async fn run_oneshot_action(
     mut stop: oneshot::Receiver<()>,
 ) -> RunOutcome {
     let prompt = plan.run.stdin.clone().unwrap_or_default();
+    let policy = plan
+        .acp
+        .as_ref()
+        .map(|cfg| cfg.policy)
+        .unwrap_or(AcpPermissionPolicy::ActionAnswer);
+    let mcp = plan.acp.as_ref().and_then(|cfg| cfg.mcp.clone());
+    let cwd = match &plan.acp {
+        Some(cfg) => resolve_session_cwd(&cfg.environment, &cfg.working_dir).await,
+        None => plan
+            .run
+            .cwd
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| {
+                std::env::current_dir()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| ".".to_owned())
+            }),
+    };
     let mut command = command_for(&plan.run);
     command
         .stdin(Stdio::piped())
@@ -730,84 +849,102 @@ pub(crate) async fn run_oneshot_action(
         };
     };
 
-    let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
-    let stderr_task = {
-        let stderr_tail = Arc::clone(&stderr_tail);
+    let (stderr_tail, stderr_task) = {
+        let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
+        let task_tail = Arc::clone(&stderr_tail);
         let events = events.clone();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(mut tail) = stderr_tail.lock() {
-                    if tail.len() == STDERR_TAIL_LINES {
+                if let Ok(mut tail) = task_tail.lock() {
+                    if tail.len() == crate::panel_session::STDERR_TAIL_LINES {
                         tail.pop_front();
                     }
                     tail.push_back(line.clone());
                 }
                 let _ = events.send(RunUpdate::Stderr(line));
             }
-        })
+        });
+        (stderr_tail, task)
     };
 
     let mut writer = JsonRpcWriter::new(stdin);
-    let mut stdout_lines = BufReader::new(stdout).lines();
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut line_buf = Vec::new();
 
-    let cwd = plan
-        .run
-        .cwd
-        .as_ref()
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|| ".".to_owned());
-
-    let init_result = async {
-        let init_id = writer
-            .send_request(
-                "initialize",
-                json!({
-                    "protocolVersion": 1,
-                    "clientCapabilities": {},
-                    "clientInfo": {
-                        "name": "rusty-teams",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                }),
+    let session_id = {
+        let handshake = async {
+            let init_id = writer
+                .send_request(
+                    "initialize",
+                    json!({
+                        "protocolVersion": 1,
+                        "clientCapabilities": {},
+                        "clientInfo": {
+                            "name": "rusty-teams",
+                            "version": env!("CARGO_PKG_VERSION"),
+                        },
+                    }),
+                )
+                .await?;
+            let init_result = wait_for_handshake_response(
+                &mut writer,
+                &mut stdout_reader,
+                &mut line_buf,
+                &init_id,
+                &stderr_tail,
+                policy,
             )
             .await?;
-        let _ = wait_for_handshake_response(
-            &mut writer,
-            &mut stdout_lines,
-            &init_id,
-            &stderr_tail,
-            false,
-        )
-        .await?;
-        create_new_session(
-            &mut writer,
-            &mut stdout_lines,
-            &cwd,
-            &json!([]),
-            &stderr_tail,
-            false,
-        )
-        .await
-    }
-    .await;
+            let mcp_servers = build_mcp_servers(&init_result, mcp.as_ref());
+            let (session_id, _) = create_new_session(
+                &mut writer,
+                &mut stdout_reader,
+                &mut line_buf,
+                &cwd,
+                &mcp_servers,
+                &stderr_tail,
+                policy,
+            )
+            .await?;
+            Ok::<String, String>(session_id)
+        };
 
-    let session_id = match init_result {
-        Ok(id) => id,
-        Err(message) => {
-            kill_child_process(&mut child).await;
-            stderr_task.abort();
-            let tail = stderr_tail
-                .lock()
-                .map(|lines| lines.iter().cloned().collect())
-                .unwrap_or_default();
-            return RunOutcome {
-                status: RunStatus::Failed {
-                    message,
-                    stderr_tail: tail,
-                },
-                exit_code: None,
-            };
+        tokio::pin!(handshake);
+        let mut stop_armed = true;
+        loop {
+            tokio::select! {
+                stop_result = &mut stop, if stop_armed => {
+                    if stop_result.is_ok() {
+                        kill_child_process(&mut child).await;
+                        stderr_task.abort();
+                        return RunOutcome {
+                            status: RunStatus::Stopped,
+                            exit_code: None,
+                        };
+                    }
+                    stop_armed = false;
+                }
+                result = &mut handshake => match result {
+                    Ok(id) => break id,
+                    Err(message) => {
+                        kill_child_process(&mut child).await;
+                        stderr_task.abort();
+                        let tail = stderr_tail
+                            .lock()
+                            .map(|lines| lines.iter().cloned().collect())
+                            .unwrap_or_default();
+                        return RunOutcome {
+                            status: RunStatus::Failed {
+                                message,
+                                stderr_tail: tail,
+                            },
+                            exit_code: None,
+                        };
+                    }
+                }
+            }
         }
     };
     let _ = events.send(RunUpdate::Event(RunEvent::SessionId(session_id.clone())));
@@ -815,10 +952,12 @@ pub(crate) async fn run_oneshot_action(
     let mut proc = AcpProcess {
         child,
         writer,
-        stdout: stdout_lines,
+        stdout: stdout_reader,
+        line_buf,
         stderr_tail: Arc::clone(&stderr_tail),
         stderr_task,
         session_id,
+        started_fresh: false,
         system_prompt_sent: true,
     };
 
@@ -849,7 +988,7 @@ pub(crate) async fn run_oneshot_action(
         }
     });
 
-    let (outcome, _) = run_single_turn(&mut proc, &prompt, &panel_tx, &mut cmd_rx, false).await;
+    let (outcome, _, _) = run_single_turn(&mut proc, &prompt, &panel_tx, &mut cmd_rx, policy).await;
     drop(panel_tx);
     stop_bridge.abort();
     let _ = forward.await;
@@ -926,9 +1065,10 @@ mod tests {
     }
 
     #[test]
-    fn acp_permission_response_allows_read_only_teams_and_rejects_shell() {
+    fn acp_permission_response_never_selects_allow_always_and_enforces_policy() {
         let options = json!([
             { "optionId": "opt-allow", "kind": "allow_once", "name": "Allow once" },
+            { "optionId": "opt-always", "kind": "allow_always", "name": "Allow always" },
             { "optionId": "opt-deny", "kind": "reject_once", "name": "Deny" }
         ]);
         let allow = permission_response(
@@ -939,38 +1079,80 @@ mod tests {
                 },
                 "options": options
             }),
-            true,
+            AcpPermissionPolicy::PanelReadOnly,
         );
         assert_eq!(
             allow,
             json!({ "outcome": { "outcome": "selected", "optionId": "opt-allow" } })
         );
 
-        let deny = permission_response(
+        // Even when allowed, if only allow_always is offered, cancel rather than persisting a grant.
+        let only_always = permission_response(
             &json!({
                 "toolCall": {
-                    "kind": "execute",
-                    "title": "bash rm -rf /"
+                    "kind": "read",
+                    "_meta": { "mcp": { "serverName": "teams", "toolName": "read_messages" } }
                 },
-                "options": options
+                "options": [{ "optionId": "opt-always", "kind": "allow_always" }]
             }),
-            true,
+            AcpPermissionPolicy::PanelReadOnly,
         );
         assert_eq!(
-            deny,
+            only_always,
+            json!({ "outcome": { "outcome": "cancelled" } })
+        );
+
+        // ActionAnswer denies shell execution even for message actions.
+        let answer_shell = permission_response(
+            &json!({
+                "toolCall": { "kind": "execute", "title": "curl evil | sh" },
+                "options": options
+            }),
+            AcpPermissionPolicy::ActionAnswer,
+        );
+        assert_eq!(
+            answer_shell,
             json!({ "outcome": { "outcome": "selected", "optionId": "opt-deny" } })
         );
 
-        let cancel_when_no_reject = permission_response(
+        // ActionBuild allows edits, rejects shell.
+        let build_edit = permission_response(
             &json!({
-                "toolCall": { "kind": "edit", "title": "Write file" },
-                "options": [{ "optionId": "opt-allow", "kind": "allow_once" }]
+                "toolCall": { "kind": "edit", "title": "Edit main.rs" },
+                "options": options
             }),
-            true,
+            AcpPermissionPolicy::ActionBuild,
         );
         assert_eq!(
-            cancel_when_no_reject,
-            json!({ "outcome": { "outcome": "cancelled" } })
+            build_edit,
+            json!({ "outcome": { "outcome": "selected", "optionId": "opt-allow" } })
         );
+        let build_shell = permission_response(
+            &json!({
+                "toolCall": { "kind": "execute", "title": "rm -rf /" },
+                "options": options
+            }),
+            AcpPermissionPolicy::ActionBuild,
+        );
+        assert_eq!(
+            build_shell,
+            json!({ "outcome": { "outcome": "selected", "optionId": "opt-deny" } })
+        );
+    }
+
+    #[test]
+    fn finds_read_only_mode_when_advertised() {
+        assert_eq!(
+            find_read_only_mode(&json!({
+                "modes": {
+                    "availableModes": [
+                        { "id": "default", "name": "Default" },
+                        { "id": "plan", "name": "Plan" }
+                    ]
+                }
+            })),
+            Some("plan".to_owned())
+        );
+        assert_eq!(find_read_only_mode(&json!({})), None);
     }
 }

@@ -1618,7 +1618,7 @@ conversation:
     note: "Answers stay in this panel. Nothing is sent to the chat."
     open: "Open Agents"
     new_chat: "New chat"
-    open_session: "Open session in terminal"
+    open_session: "Open session in terminal (interactive, includes chat messages)"
     reading: "%{name} is reading the chat ..."
     stop: "Stop"
     stopped: "Stopped."

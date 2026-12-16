@@ -66,6 +66,7 @@ pub struct AgentApi {
     source: Arc<AppSource>,
     store: Arc<Store>,
     token: String,
+    read_only_token: String,
     proposals: HashMap<String, ProposalEntry>,
     reactions: HashMap<(String, String), ReactionProposal>,
     reaction_excerpts: HashMap<String, String>,
@@ -172,6 +173,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
     }
     let hub = AgentHub::new(store.clone(), policy, ui);
     let token = mcp::load_or_create_token(&store).unwrap_or_default();
+    let read_only_token = uuid::Uuid::new_v4().simple().to_string();
     let source = Arc::new(AppSource::new(store.clone()));
     let seen_proposals = pending::decode_seen(store.meta(SEEN_PROPOSALS_KEY).ok().flatten());
     let api = cx.new(|_| AgentApi {
@@ -179,6 +181,7 @@ pub fn init(store: Arc<Store>, demo: bool, cx: &mut App) {
         source,
         store,
         token,
+        read_only_token,
         proposals: HashMap::new(),
         reactions: HashMap::new(),
         reaction_excerpts: HashMap::new(),
@@ -239,7 +242,7 @@ pub fn read_only_mcp_endpoint(cx: &App) -> Option<McpEndpoint> {
     match api.status {
         ServerStatus::Running(port) => Some(McpEndpoint {
             url: read_only_endpoint_url(port),
-            token: api.token.clone(),
+            token: api.read_only_token.clone(),
         }),
         _ => None,
     }
@@ -835,14 +838,19 @@ impl AgentApi {
         self.generation += 1;
         let generation = self.generation;
         let previous = self.server.take();
-        let (hub, source, token) = (self.hub.clone(), self.source.clone(), self.token.clone());
+        let (hub, source, token, read_only_token) = (
+            self.hub.clone(),
+            self.source.clone(),
+            self.token.clone(),
+            self.read_only_token.clone(),
+        );
         let port = self.hub.policy().port;
         self.status = ServerStatus::Starting;
         let receiver = runtime::spawn(async move {
             if let Some(previous) = previous {
                 previous.shutdown().await;
             }
-            mcp::start(hub, source, port, token).await
+            mcp::start(hub, source, port, token, read_only_token).await
         });
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else {

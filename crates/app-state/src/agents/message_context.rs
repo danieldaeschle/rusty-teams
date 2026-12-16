@@ -120,6 +120,17 @@ pub fn preview_prompt(
 
 /// Newest non-deleted messages of a chat, oldest-first, capped at [`THREAD_LIMIT`].
 pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessage> {
+    recent_thread_with_ids(state, conversation_id)
+        .into_iter()
+        .map(|(_, message)| message)
+        .collect()
+}
+
+/// Same as [`recent_thread`], paired with each message's stable `message_id` for delta tracking.
+pub fn recent_thread_with_ids(
+    state: &AppState,
+    conversation_id: &str,
+) -> Vec<(String, ThreadMessage)> {
     let names = local_names(state);
     let sender_of = |entry: &MessageRecord| {
         entry
@@ -153,14 +164,18 @@ pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessa
     records
         .into_iter()
         .skip(skipped)
-        .map(|entry| ThreadMessage {
-            sender: sender_of(&entry),
-            text: message_text(&entry),
-            time: entry
-                .created_at
-                .with_timezone(&Local)
-                .format(TIME_FORMAT)
-                .to_string(),
+        .map(|entry| {
+            let message_id = entry.message_id.clone();
+            let message = ThreadMessage {
+                sender: sender_of(&entry),
+                text: message_text(&entry),
+                time: entry
+                    .created_at
+                    .with_timezone(&Local)
+                    .format(TIME_FORMAT)
+                    .to_string(),
+            };
+            (message_id, message)
         })
         .collect()
 }

@@ -1618,7 +1618,7 @@ conversation:
     note: "Antworten bleiben in diesem Panel. Nichts wird an den Chat gesendet."
     open: "Agenten öffnen"
     new_chat: "Neuer Chat"
-    open_session: "Sitzung im Terminal öffnen"
+    open_session: "Sitzung im Terminal öffnen (interaktiv, enthält Chatnachrichten)"
     reading: "%{name} liest den Chat ..."
     stop: "Stoppen"
     stopped: "Gestoppt."

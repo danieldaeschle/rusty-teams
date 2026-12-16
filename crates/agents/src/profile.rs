@@ -27,6 +27,7 @@ pub enum OutputFormat {
     ClaudeStreamJson,
     CopilotJsonl,
     Acp,
+    #[serde(other)]
     Text,
 }
 

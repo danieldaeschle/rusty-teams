@@ -1166,6 +1166,7 @@ agents:
     open_session_hint: "Доступно: {cwd} і {session_id}."
     output: "Вивід"
     output_claude: "Claude stream-json — кроки наживо"
+    output_acp: "ACP — кроки наживо та сесії"
     output_copilot: "Copilot JSON — кроки наживо"
     output_hint: "Звичайний текст показує лише час і останній рядок."
     output_text: "Звичайний текст — час і останній рядок"

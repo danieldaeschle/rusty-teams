@@ -10,20 +10,9 @@ use mcp::{ListedTool, ToolSession};
 const SYSTEM: &str = "You help with one Teams message. Use the tools to read what you need and to propose a reply or a reaction. You never send anything yourself.";
 const ROUNDS: usize = 8;
 const ASK_ROUNDS: usize = 8;
-const READ_ONLY_TOOLS: [&str; 9] = [
-    "list_chats",
-    "list_channels",
-    "read_messages",
-    "recent_messages",
-    "get_image",
-    "search_messages",
-    "find_availability",
-    "list_meetings",
-    "get_transcript",
-];
 
 fn is_read_only_tool(name: &str) -> bool {
-    READ_ONLY_TOOLS.contains(&name)
+    mcp::PANEL_READ_ONLY_TOOLS.contains(&name)
 }
 
 /// Answers a question about a chat for an API agent, reporting tool steps live as they run.
@@ -233,5 +222,6 @@ mod tests {
         for name in ["write_message", "add_reaction", "create_meeting"] {
             assert!(!is_read_only_tool(name), "{name}");
         }
+        assert_eq!(agents::READ_ONLY_TEAMS_TOOLS, mcp::PANEL_READ_ONLY_TOOLS);
     }
 }

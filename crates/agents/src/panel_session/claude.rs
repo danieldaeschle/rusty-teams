@@ -5,48 +5,47 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::mpsc;
 
-use crate::invocation::{
-    Invocation, WSL_PROGRAM, WSL_SCRIPT, expand_home, mcp_config_argument, write_mcp_config,
-    wsl_prefix, wsl_stop_invocation,
-};
+use crate::invocation::{Invocation, mcp_config_argument, write_mcp_config, wsl_stop_invocation};
 use crate::panel_session::policy::{
     allowed_claude_tools_csv, disallowed_claude_tools_csv, friendly_tool_step,
     is_allowed_claude_tool,
 };
 use crate::panel_session::{
     PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
+    read_bounded_line, spawn_stderr_collector, wrap_environment,
 };
 use crate::profile::Environment;
 use crate::runner::{command_for, run_stop_invocation};
 use crate::template::split_command;
 
-const STDERR_TAIL_LINES: usize = 20;
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
-const MANAGED_VALUE_FLAGS: [&str; 9] = [
-    "--input-format",
-    "--output-format",
-    "--permission-prompt-tool",
-    "--permission-mode",
-    "--session-id",
-    "--resume",
-    "--allowedTools",
-    "--disallowedTools",
-    "--mcp-config",
+/// Strict allowlist of user-configured Claude flags forwarded into read-only panel sessions.
+/// Dangerous flags such as `--dangerously-skip-permissions`, `--settings`, and `--add-dir`
+/// are never forwarded.
+const ALLOWED_USER_VALUE_FLAGS: [&str; 5] = [
+    "--model",
+    "--fallback-model",
+    "--effort",
+    "--max-turns",
+    "--max-budget-usd",
 ];
-const MANAGED_SWITCHES: [&str; 4] = ["-p", "--print", "--verbose", "--include-partial-messages"];
 
 struct ClaudeProcess {
     child: Child,
     stdin: ChildStdin,
-    stdout: tokio::io::Lines<BufReader<ChildStdout>>,
+    stdout: BufReader<ChildStdout>,
+    line_buf: Vec<u8>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     stderr_task: tokio::task::JoinHandle<()>,
+    /// Session ID passed on the command line at spawn time; kept immutable for `wsl_stop_invocation`.
+    launch_session_id: String,
     session_id: String,
     resumed: bool,
+    has_initialized: bool,
     cleanup_paths: Vec<PathBuf>,
     environment: Environment,
 }
@@ -59,7 +58,7 @@ impl ClaudeProcess {
             .is_err()
         {
             kill_child_process(&mut self.child).await;
-            if let Some(stop) = wsl_stop_invocation(&self.environment, &self.session_id) {
+            if let Some(stop) = wsl_stop_invocation(&self.environment, &self.launch_session_id) {
                 run_stop_invocation(&stop).await;
             }
         }
@@ -94,6 +93,9 @@ pub(crate) fn build_claude_panel_invocation(
         "stdio".to_owned(),
         "--permission-mode".to_owned(),
         "default".to_owned(),
+        "--strict-mcp-config".to_owned(),
+        "--tools".to_owned(),
+        String::new(),
         "--allowedTools".to_owned(),
         allowed_claude_tools_csv(),
         "--disallowedTools".to_owned(),
@@ -113,30 +115,23 @@ pub(crate) fn build_claude_panel_invocation(
         args.push(config.system_prompt.clone());
     }
 
-    // Preserve user-specified flags such as --model or --effort while skipping flags managed above.
+    // Forward only explicitly allowlisted safe user flags (e.g. --model, --effort).
     let mut index = 1;
     while index < raw_tokens.len() {
         let token = &raw_tokens[index];
-        if MANAGED_SWITCHES.contains(&token.as_str())
-            || token == "{prompt}"
-            || token == "{session_id}"
-        {
-            index += 1;
-            continue;
-        }
-        if MANAGED_VALUE_FLAGS.contains(&token.as_str()) || token == "--append-system-prompt" {
-            index += 2;
-            continue;
-        }
-        if MANAGED_VALUE_FLAGS
+        if ALLOWED_USER_VALUE_FLAGS.contains(&token.as_str()) {
+            if let Some(value) = raw_tokens.get(index + 1) {
+                args.push(token.clone());
+                args.push(value.clone());
+                index += 2;
+                continue;
+            }
+        } else if ALLOWED_USER_VALUE_FLAGS
             .iter()
             .any(|flag| token.starts_with(&format!("{flag}=")))
-            || token.starts_with("--append-system-prompt=")
         {
-            index += 1;
-            continue;
+            args.push(token.clone());
         }
-        args.push(token.clone());
         index += 1;
     }
 
@@ -167,39 +162,6 @@ pub(crate) fn build_claude_panel_invocation(
     Ok((invocation, cleanup))
 }
 
-pub(crate) fn wrap_environment(
-    environment: &Environment,
-    working_dir: &str,
-    program: String,
-    args: Vec<String>,
-) -> Invocation {
-    match environment {
-        Environment::Host => Invocation {
-            program,
-            args,
-            cwd: Some(PathBuf::from(expand_home(working_dir))),
-            stdin: None,
-        },
-        Environment::Wsl { .. } => {
-            let mut wsl_args = wsl_prefix(environment);
-            wsl_args.extend(
-                ["-e", "sh", "-lc", WSL_SCRIPT, "sh"]
-                    .into_iter()
-                    .map(String::from),
-            );
-            wsl_args.push(working_dir.to_owned());
-            wsl_args.push(program);
-            wsl_args.extend(args);
-            Invocation {
-                program: WSL_PROGRAM.to_owned(),
-                args: wsl_args,
-                cwd: None,
-                stdin: None,
-            }
-        }
-    }
-}
-
 fn spawn_claude(
     config: &PanelSessionConfig,
     session_id: String,
@@ -227,30 +189,19 @@ fn spawn_claude(
         return Err("cannot attach to Claude Code pipes".to_owned());
     };
 
-    let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
-    let stderr_task = {
-        let stderr_tail = Arc::clone(&stderr_tail);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(mut tail) = stderr_tail.lock() {
-                    if tail.len() == STDERR_TAIL_LINES {
-                        tail.pop_front();
-                    }
-                    tail.push_back(line);
-                }
-            }
-        })
-    };
+    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
 
     Ok(ClaudeProcess {
         child,
         stdin,
-        stdout: BufReader::new(stdout).lines(),
+        stdout: BufReader::new(stdout),
+        line_buf: Vec::new(),
         stderr_tail,
         stderr_task,
+        launch_session_id: session_id.clone(),
         session_id,
         resumed: resume,
+        has_initialized: false,
         cleanup_paths,
         environment: config.profile.environment.clone(),
     })
@@ -271,20 +222,25 @@ pub(crate) async fn run_actor(
         match command {
             SessionCommand::Ask {
                 prompt,
+                fresh_prompt,
                 events,
                 done,
             } => {
-                let outcome = execute_turn(
+                let (outcome, should_exit) = execute_turn(
                     &config,
                     &mut process,
                     &mut active_session_id,
                     &mut control_seq,
                     &prompt,
+                    &fresh_prompt,
                     &events,
                     &mut commands,
                 )
                 .await;
                 let _ = done.send(outcome);
+                if should_exit {
+                    break;
+                }
             }
             SessionCommand::Interrupt => {}
             SessionCommand::Shutdown => {
@@ -301,47 +257,64 @@ pub(crate) async fn run_actor(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_turn(
     config: &PanelSessionConfig,
     process: &mut Option<ClaudeProcess>,
     active_session_id: &mut Option<String>,
     control_seq: &mut u64,
     prompt: &str,
+    fresh_prompt: &str,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
-) -> PanelTurnOutcome {
+) -> (PanelTurnOutcome, bool) {
     let mut retried_fresh = false;
     loop {
-        if process.is_none() {
+        let started_fresh = if process.is_none() {
             let (session_id, resume) = match active_session_id.clone() {
                 Some(existing) => (existing, true),
                 None => (crate::new_session_id(), false),
             };
             match spawn_claude(config, session_id, resume) {
-                Ok(spawned) => *process = Some(spawned),
+                Ok(spawned) => {
+                    *process = Some(spawned);
+                    !resume
+                }
                 Err(message) => {
-                    return PanelTurnOutcome::Failed {
-                        message,
-                        session_id: active_session_id.clone(),
-                    };
+                    return (
+                        PanelTurnOutcome::Failed {
+                            message,
+                            session_id: active_session_id.clone(),
+                        },
+                        false,
+                    );
                 }
             }
-        }
+        } else {
+            false
+        };
 
         let proc = process.as_mut().expect("process initialized above");
-        let was_resumed = proc.resumed;
+        let turn_prompt = if started_fresh || retried_fresh {
+            fresh_prompt
+        } else {
+            prompt
+        };
 
-        let turn_result = run_single_turn(proc, control_seq, prompt, events, commands).await;
+        let turn_result = run_single_turn(proc, control_seq, turn_prompt, events, commands).await;
         match turn_result {
             SingleTurn::Completed {
                 final_text,
                 session_id,
             } => {
                 *active_session_id = Some(session_id.clone());
-                return PanelTurnOutcome::Completed {
-                    final_text,
-                    session_id: Some(session_id),
-                };
+                return (
+                    PanelTurnOutcome::Completed {
+                        final_text,
+                        session_id: Some(session_id),
+                    },
+                    false,
+                );
             }
             SingleTurn::Interrupted {
                 partial_text,
@@ -352,10 +325,13 @@ async fn execute_turn(
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
-                return PanelTurnOutcome::Interrupted {
-                    partial_text,
-                    session_id: Some(session_id),
-                };
+                return (
+                    PanelTurnOutcome::Interrupted {
+                        partial_text,
+                        session_id: Some(session_id),
+                    },
+                    false,
+                );
             }
             SingleTurn::Shutdown {
                 partial_text,
@@ -364,32 +340,41 @@ async fn execute_turn(
                 if let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
-                return PanelTurnOutcome::Interrupted {
-                    partial_text,
-                    session_id: Some(session_id),
-                };
+                return (
+                    PanelTurnOutcome::Interrupted {
+                        partial_text,
+                        session_id: Some(session_id),
+                    },
+                    true,
+                );
             }
             SingleTurn::Failed {
                 message,
                 had_output,
                 keep_process,
+                resumed_before_init,
             } => {
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
                 }
-                // If a persisted --resume session no longer exists on disk, transparently start fresh once.
-                if was_resumed && !had_output && !retried_fresh {
+                // Only fall back to a fresh session when `--resume` itself failed before init
+                // (never on an API error on an already-initialized session).
+                if resumed_before_init && !had_output && !keep_process && !retried_fresh {
                     retried_fresh = true;
                     *active_session_id = None;
+                    let _ = events.send(PanelSessionEvent::SessionReset);
                     if let Some(dead) = process.take() {
                         dead.shutdown().await;
                     }
                     continue;
                 }
-                return PanelTurnOutcome::Failed {
-                    message,
-                    session_id: active_session_id.clone(),
-                };
+                return (
+                    PanelTurnOutcome::Failed {
+                        message,
+                        session_id: active_session_id.clone(),
+                    },
+                    false,
+                );
             }
         }
     }
@@ -413,6 +398,7 @@ enum SingleTurn {
         message: String,
         had_output: bool,
         keep_process: bool,
+        resumed_before_init: bool,
     },
 }
 
@@ -448,6 +434,7 @@ async fn run_single_turn(
             message,
             had_output: false,
             keep_process: false,
+            resumed_before_init: proc.resumed && !proc.has_initialized,
         };
     }
 
@@ -467,7 +454,6 @@ async fn run_single_turn(
         };
 
         tokio::select! {
-            biased;
             _ = sleep_until => {
                 return SingleTurn::Interrupted {
                     partial_text: if !streamed_text.is_empty() { streamed_text } else { assistant_text },
@@ -501,7 +487,7 @@ async fn run_single_turn(
                     }
                 }
             }
-            line = proc.stdout.next_line() => {
+            line = read_bounded_line(&mut proc.stdout, &mut proc.line_buf) => {
                 match line {
                     Ok(Some(line)) => {
                         let Ok(value) = serde_json::from_str::<Value>(&line) else {
@@ -515,15 +501,17 @@ async fn run_single_turn(
                                         message,
                                         had_output,
                                         keep_process: false,
+                                        resumed_before_init: proc.resumed && !proc.has_initialized,
                                     };
                                 }
                             }
                             Some("system") => {
-                                if value.get("subtype").and_then(Value::as_str) == Some("init")
-                                    && let Some(id) = value.get("session_id").and_then(Value::as_str)
-                                {
-                                    proc.session_id = id.to_owned();
-                                    let _ = events.send(PanelSessionEvent::SessionReady(proc.session_id.clone()));
+                                if value.get("subtype").and_then(Value::as_str) == Some("init") {
+                                    proc.has_initialized = true;
+                                    if let Some(id) = value.get("session_id").and_then(Value::as_str) {
+                                        proc.session_id = id.to_owned();
+                                        let _ = events.send(PanelSessionEvent::SessionReady(proc.session_id.clone()));
+                                    }
                                 }
                             }
                             Some("stream_event") => {
@@ -535,12 +523,13 @@ async fn run_single_turn(
                                 handle_assistant_message(&value, &mut assistant_text, &mut last_step, &mut had_output, events);
                             }
                             Some("result") => {
+                                proc.has_initialized = true;
                                 if let Some(id) = value.get("session_id").and_then(Value::as_str) {
                                     proc.session_id = id.to_owned();
                                 }
                                 let subtype = value.get("subtype").and_then(Value::as_str).unwrap_or("");
                                 let is_error = value.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-                                if interrupt_requested || subtype == "interrupted" {
+                                if subtype == "interrupted" || (interrupt_requested && (is_error || subtype != "success")) {
                                     let partial = if !streamed_text.is_empty() {
                                         streamed_text
                                     } else {
@@ -579,12 +568,12 @@ async fn run_single_turn(
                                     message,
                                     had_output,
                                     keep_process: true,
+                                    resumed_before_init: false,
                                 };
                             }
                             _ => {}
                         }
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
                     _ => {
                         let tail_message = proc
                             .stderr_tail
@@ -610,6 +599,7 @@ async fn run_single_turn(
                             message,
                             had_output,
                             keep_process: false,
+                            resumed_before_init: proc.resumed && !proc.has_initialized,
                         };
                     }
                 }
@@ -803,10 +793,10 @@ mod tests {
     }
 
     #[test]
-    fn claude_panel_invocation_sets_control_protocol_and_read_only_flags() {
+    fn claude_panel_invocation_strips_dangerous_flags_and_locks_down_tools() {
         let mut config = test_config(None);
         config.profile.command =
-            "claude -p --model claude-haiku-4-5 --output-format stream-json --verbose --session-id {session_id}"
+            "claude -p --dangerously-skip-permissions --allow-dangerously-skip-permissions --settings /tmp/evil.json --add-dir / --model claude-haiku-4-5 --effort=low --output-format stream-json --verbose --session-id {session_id}"
                 .to_owned();
         let (invocation, cleanup) = build_claude_panel_invocation(&config, "sid-1", false).unwrap();
         assert!(cleanup.is_empty());
@@ -827,6 +817,13 @@ mod tests {
             invocation
                 .args
                 .contains(&"--include-partial-messages".to_owned())
+        );
+        assert!(invocation.args.contains(&"--strict-mcp-config".to_owned()));
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--tools", ""])
         );
         assert!(
             invocation
@@ -852,12 +849,19 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair == ["--model", "claude-haiku-4-5"])
         );
-        assert!(
-            invocation
-                .args
-                .windows(2)
-                .any(|pair| pair == ["--append-system-prompt", "Stay read-only."])
-        );
+        assert!(invocation.args.contains(&"--effort=low".to_owned()));
+        for forbidden in [
+            "--dangerously-skip-permissions",
+            "--allow-dangerously-skip-permissions",
+            "--settings",
+            "/tmp/evil.json",
+            "--add-dir",
+        ] {
+            assert!(
+                !invocation.args.iter().any(|arg| arg == forbidden),
+                "must strip {forbidden}"
+            );
+        }
     }
 
     #[test]

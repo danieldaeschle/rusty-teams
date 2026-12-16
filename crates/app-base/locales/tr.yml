@@ -1167,6 +1167,7 @@ agents:
     open_session_hint: "Kullanılabilir: {cwd} ve {session_id}."
     output: Çıktı
     output_claude: Claude stream-json - canlı adımlar
+    output_acp: ACP - canlı adımlar ve oturumlar
     output_copilot: Copilot JSON - canlı adımlar
     output_hint: Düz metin yalnızca zamanı ve son satırı gösterir.
     output_text: Düz metin - zaman ve son satır

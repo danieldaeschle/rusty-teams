@@ -50,6 +50,7 @@ pub async fn start(
     source: Arc<dyn TeamsSource>,
     port: u16,
     token: String,
+    read_only_token: String,
 ) -> Result<ServerHandle, ServerError> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
@@ -63,6 +64,7 @@ pub async fn start(
     let auth = AuthState {
         port: addr.port(),
         token,
+        read_only_token,
     };
     let shutdown = CancellationToken::new();
     let service: StreamableHttpService<TeamsTools, LocalSessionManager> =
@@ -173,14 +175,20 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let (ui_tx, _ui_rx) = tokio::sync::mpsc::unbounded_channel();
         let hub = AgentHub::new(store.clone(), AgentPolicy::default(), ui_tx);
-        let handle = start(hub, Arc::new(EmptySource(store)), 0, "secret".to_owned())
-            .await
-            .unwrap();
+        let handle = start(
+            hub,
+            Arc::new(EmptySource(store)),
+            0,
+            "full-secret".to_owned(),
+            "readonly-secret".to_owned(),
+        )
+        .await
+        .unwrap();
         let port = handle.addr.port();
 
         let readonly = ToolSession::connect(&McpEndpoint {
             url: format!("http://127.0.0.1:{port}/mcp-readonly"),
-            token: "secret".to_owned(),
+            token: "readonly-secret".to_owned(),
         })
         .await
         .unwrap();
@@ -200,9 +208,23 @@ mod tests {
         let write_attempt = readonly.call("write_message", "{}").await;
         assert!(write_attempt.is_err());
 
+        // The read-only token must be rejected with 401 on the full /mcp endpoint.
+        let full_with_readonly_token = reqwest::Client::new()
+            .post(format!("http://127.0.0.1:{port}/mcp"))
+            .header("Authorization", "Bearer readonly-secret")
+            .header("Content-Type", "application/json")
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            full_with_readonly_token.status(),
+            reqwest::StatusCode::UNAUTHORIZED
+        );
+
         let full = ToolSession::connect(&McpEndpoint {
             url: format!("http://127.0.0.1:{port}/mcp"),
-            token: "secret".to_owned(),
+            token: "full-secret".to_owned(),
         })
         .await
         .unwrap();

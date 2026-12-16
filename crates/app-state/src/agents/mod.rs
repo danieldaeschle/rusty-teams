@@ -220,10 +220,37 @@ pub fn can_open_panel_session(agent_id: &str, session_id: Option<&str>, cx: &App
 }
 
 pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) {
-    let settings = runs_handle(cx).map(|runs| runs.read(cx).settings().clone());
-    let Some(settings) = settings else {
+    let Some(settings) = runs_handle(cx).map(|runs| runs.read(cx).settings().clone()) else {
         return;
     };
+    spawn_open_session(
+        agent_id,
+        agents::ANSWER_WORKING_DIR,
+        session_id,
+        &settings,
+        cx,
+    );
+}
+
+/// `settings` are the ones `AgentRuns` holds, as `can_open_session` reads them, so the button
+/// and the click agree. They are passed in: `AgentRuns` may be updating when this runs.
+fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
+    spawn_open_session(
+        &run.agent_id,
+        &run.working_dir,
+        &run.session_id,
+        settings,
+        cx,
+    );
+}
+
+fn spawn_open_session(
+    agent_id: &str,
+    working_dir: &str,
+    session_id: &str,
+    settings: &AgentSettings,
+    cx: &mut App,
+) {
     let Some(profile) = settings
         .agents
         .iter()
@@ -233,42 +260,10 @@ pub fn open_panel_session(agent_id: &str, session_id: &str, cx: &mut App) {
         return;
     };
     let action = AgentAction {
-        working_dir: agents::ANSWER_WORKING_DIR.to_owned(),
+        working_dir: working_dir.to_owned(),
         ..AgentAction::default()
     };
     let spawned = agents::open_session_invocation(profile, &action, session_id)
-        .map_err(|error| crate::notice::errors::describe_invocation(&error))
-        .and_then(|invocation| {
-            let mut command = std::process::Command::new(&invocation.program);
-            command.args(&invocation.args);
-            #[cfg(target_os = "linux")]
-            app_base::linux_gpu::keep_from(&mut command);
-            command.spawn().map(drop).map_err(|error| error.to_string())
-        });
-    if let Err(error) = spawned {
-        raise_notice(
-            tr_with("agent_run.could_not_open", &[("error", error.as_str())]),
-            cx,
-        );
-    }
-}
-
-/// `settings` are the ones `AgentRuns` holds, as `can_open_session` reads them, so the button
-/// and the click agree. They are passed in: `AgentRuns` may be updating when this runs.
-fn open_run_session(run: &AgentRun, settings: &AgentSettings, cx: &mut App) {
-    let Some(profile) = settings
-        .agents
-        .iter()
-        .find(|profile| profile.id == run.agent_id)
-    else {
-        raise_notice(tr("agent_run.agent_gone"), cx);
-        return;
-    };
-    let action = AgentAction {
-        working_dir: run.working_dir.clone(),
-        ..AgentAction::default()
-    };
-    let spawned = agents::open_session_invocation(profile, &action, &run.session_id)
         .map_err(|error| crate::notice::errors::describe_invocation(&error))
         .and_then(|invocation| {
             let mut command = std::process::Command::new(&invocation.program);

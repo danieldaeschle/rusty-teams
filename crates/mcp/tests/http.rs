@@ -283,6 +283,7 @@ impl Harness {
             }),
             0,
             TOKEN.to_owned(),
+            "readonly-test-token".to_owned(),
         )
         .await
         .unwrap();
@@ -750,6 +751,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
         Arc::new(FakeSource { store }),
         harness.server.addr.port(),
         TOKEN.to_owned(),
+        "readonly-test-token".to_owned(),
     )
     .await;
     let error = result.err().expect("port is taken");

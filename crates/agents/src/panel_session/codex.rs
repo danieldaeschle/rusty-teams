@@ -4,33 +4,43 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::BufReader;
 use tokio::process::{Child, ChildStdout};
 use tokio::sync::mpsc;
 
-use crate::invocation::{Invocation, expand_home};
-use crate::panel_session::claude::wrap_environment;
+use crate::invocation::Invocation;
 use crate::panel_session::jsonrpc::{IncomingMessage, JsonRpcWriter, parse_incoming};
 use crate::panel_session::policy::friendly_tool_step;
 use crate::panel_session::{
     PanelSessionConfig, PanelSessionEvent, PanelTurnOutcome, SessionCommand, kill_child_process,
+    read_bounded_line, resolve_session_cwd, spawn_stderr_collector, wrap_environment,
 };
 use crate::profile::Environment;
 use crate::runner::command_for;
 use crate::template::split_command;
 
-const STDERR_TAIL_LINES: usize = 20;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 const MCP_TOKEN_ENV: &str = "RUSTY_TEAMS_MCP_TOKEN";
+/// Codex features disabled inside the read-only chat Agents panel so prompt-injected messages
+/// cannot execute shell commands, access local apps, or fetch arbitrary URLs.
+const DISABLED_PANEL_FEATURES: [&str; 5] = [
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "browser_use",
+    "computer_use",
+];
 
 struct CodexProcess {
     child: Child,
     writer: JsonRpcWriter,
-    stdout: tokio::io::Lines<BufReader<ChildStdout>>,
+    stdout: BufReader<ChildStdout>,
+    line_buf: Vec<u8>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     stderr_task: tokio::task::JoinHandle<()>,
     thread_id: String,
+    started_fresh: bool,
 }
 
 impl CodexProcess {
@@ -63,39 +73,39 @@ pub(crate) fn build_codex_app_server_invocation(
     let mut args = vec![
         "app-server".to_owned(),
         "--stdio".to_owned(),
+        // Release thread locks promptly when the panel shuts down so a reopened session can resume immediately.
         "-c".to_owned(),
         "thread_unload_delay_secs=0".to_owned(),
+        "-c".to_owned(),
+        "web_search=\"disabled\"".to_owned(),
     ];
 
+    for feature in DISABLED_PANEL_FEATURES {
+        args.push("--disable".to_owned());
+        args.push(feature.to_owned());
+    }
+
+    // Replace the entire `mcp_servers` table so user `~/.codex/config.toml` servers are not loaded.
     let mut mcp_env: Option<(String, String)> = None;
     if let Some(endpoint) = &config.mcp {
         args.push("-c".to_owned());
         args.push(format!(
-            "mcp_servers.teams.url={}",
-            toml_string_literal(&endpoint.url)
-        ));
-        args.push("-c".to_owned());
-        args.push(format!(
-            "mcp_servers.teams.bearer_token_env_var={}",
-            toml_string_literal(MCP_TOKEN_ENV)
+            "mcp_servers={{teams={{url={},bearer_token_env_var={}}}}}",
+            toml_string_literal(&endpoint.url),
+            toml_string_literal(MCP_TOKEN_ENV),
         ));
         mcp_env = Some((MCP_TOKEN_ENV.to_owned(), endpoint.token.clone()));
+    } else {
+        args.push("-c".to_owned());
+        args.push("mcp_servers={}".to_owned());
     }
 
-    // Preserve user -c / --config / --enable / --disable / --profile flags if configured.
+    // Preserve safe user model/profile flags while ignoring exec-only or security-weakening flags.
     let mut index = 1;
     while index < raw_tokens.len() {
         let token = &raw_tokens[index];
         match token.as_str() {
-            "exec"
-            | "app-server"
-            | "--skip-git-repo-check"
-            | "--stdio"
-            | "{prompt}"
-            | "{session_id}" => {
-                index += 1;
-            }
-            "-c" | "--config" | "--enable" | "--disable" | "-p" | "--profile" => {
+            "-m" | "--model" | "-p" | "--profile" => {
                 if let Some(value) = raw_tokens.get(index + 1) {
                     args.push(token.clone());
                     args.push(value.clone());
@@ -104,12 +114,7 @@ pub(crate) fn build_codex_app_server_invocation(
                     index += 1;
                 }
             }
-            _ if token.starts_with("-c=")
-                || token.starts_with("--config=")
-                || token.starts_with("--enable=")
-                || token.starts_with("--disable=")
-                || token.starts_with("--profile=") =>
-            {
+            _ if token.starts_with("--model=") || token.starts_with("--profile=") => {
                 args.push(token.clone());
                 index += 1;
             }
@@ -128,18 +133,12 @@ pub(crate) fn build_codex_app_server_invocation(
     (invocation, mcp_env)
 }
 
-fn thread_cwd(config: &PanelSessionConfig) -> String {
-    match config.profile.environment {
-        Environment::Host => expand_home(&config.working_dir),
-        Environment::Wsl { .. } => config.working_dir.clone(),
-    }
-}
-
 async fn spawn_and_initialize(
     config: &PanelSessionConfig,
     resume_thread_id: Option<&str>,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
 ) -> Result<CodexProcess, String> {
+    let cwd = resolve_session_cwd(&config.profile.environment, &config.working_dir).await;
     let (invocation, mcp_env) = build_codex_app_server_invocation(config);
     let mut command = command_for(&invocation);
     if let Some((key, value)) = mcp_env {
@@ -166,24 +165,10 @@ async fn spawn_and_initialize(
         return Err("cannot attach to Codex app-server pipes".to_owned());
     };
 
-    let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
-    let stderr_task = {
-        let stderr_tail = Arc::clone(&stderr_tail);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(mut tail) = stderr_tail.lock() {
-                    if tail.len() == STDERR_TAIL_LINES {
-                        tail.pop_front();
-                    }
-                    tail.push_back(line);
-                }
-            }
-        })
-    };
-
+    let (stderr_tail, stderr_task) = spawn_stderr_collector(stderr);
     let mut writer = JsonRpcWriter::new(stdin);
-    let mut stdout_lines = BufReader::new(stdout).lines();
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut line_buf = Vec::new();
 
     let init_id = writer
         .send_request(
@@ -198,41 +183,64 @@ async fn spawn_and_initialize(
             }),
         )
         .await?;
-    wait_for_response(&mut writer, &mut stdout_lines, &init_id, &stderr_tail).await?;
+    wait_for_response(
+        &mut writer,
+        &mut stdout_reader,
+        &mut line_buf,
+        &init_id,
+        &stderr_tail,
+    )
+    .await?;
     writer.send_notification("initialized", Value::Null).await?;
 
-    let cwd = thread_cwd(config);
     let developer_instructions =
         (!config.system_prompt.is_empty()).then_some(&config.system_prompt);
 
-    let thread_response = if let Some(existing_id) = resume_thread_id {
+    let (thread_response, started_fresh) = if let Some(existing_id) = resume_thread_id {
         let resume_id = writer
             .send_request(
                 "thread/resume",
                 json!({
                     "threadId": existing_id,
                     "cwd": cwd,
-                    "approvalPolicy": "on-request",
+                    "approvalPolicy": "untrusted",
                     "sandbox": "read-only",
                     "developerInstructions": developer_instructions,
                 }),
             )
             .await?;
-        match wait_for_response(&mut writer, &mut stdout_lines, &resume_id, &stderr_tail).await {
-            Ok(result) => result,
+        match wait_for_response(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &resume_id,
+            &stderr_tail,
+        )
+        .await
+        {
+            Ok(result) => (result, false),
             Err(_) => {
+                let _ = events.send(PanelSessionEvent::SessionReset);
                 let start_id = writer
                     .send_request(
                         "thread/start",
                         json!({
                             "cwd": cwd,
-                            "approvalPolicy": "on-request",
+                            "approvalPolicy": "untrusted",
                             "sandbox": "read-only",
                             "developerInstructions": developer_instructions,
                         }),
                     )
                     .await?;
-                wait_for_response(&mut writer, &mut stdout_lines, &start_id, &stderr_tail).await?
+                let result = wait_for_response(
+                    &mut writer,
+                    &mut stdout_reader,
+                    &mut line_buf,
+                    &start_id,
+                    &stderr_tail,
+                )
+                .await?;
+                (result, true)
             }
         }
     } else {
@@ -241,13 +249,21 @@ async fn spawn_and_initialize(
                 "thread/start",
                 json!({
                     "cwd": cwd,
-                    "approvalPolicy": "on-request",
+                    "approvalPolicy": "untrusted",
                     "sandbox": "read-only",
                     "developerInstructions": developer_instructions,
                 }),
             )
             .await?;
-        wait_for_response(&mut writer, &mut stdout_lines, &start_id, &stderr_tail).await?
+        let result = wait_for_response(
+            &mut writer,
+            &mut stdout_reader,
+            &mut line_buf,
+            &start_id,
+            &stderr_tail,
+        )
+        .await?;
+        (result, true)
     };
 
     let thread_id = thread_response
@@ -261,22 +277,25 @@ async fn spawn_and_initialize(
     Ok(CodexProcess {
         child,
         writer,
-        stdout: stdout_lines,
+        stdout: stdout_reader,
+        line_buf,
         stderr_tail,
         stderr_task,
         thread_id,
+        started_fresh,
     })
 }
 
 async fn wait_for_response(
     writer: &mut JsonRpcWriter,
-    stdout: &mut tokio::io::Lines<BufReader<ChildStdout>>,
+    stdout: &mut BufReader<ChildStdout>,
+    line_buf: &mut Vec<u8>,
     expected_id: &Value,
     stderr_tail: &Arc<Mutex<VecDeque<String>>>,
 ) -> Result<Value, String> {
     let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
-        let line = tokio::time::timeout_at(deadline, stdout.next_line())
+        let line = tokio::time::timeout_at(deadline, read_bounded_line(stdout, line_buf))
             .await
             .map_err(|_| "Codex app-server timed out during startup".to_owned())?
             .map_err(|error| format!("failed reading from Codex app-server: {error}"))?;
@@ -316,6 +335,7 @@ pub(crate) async fn run_actor(
         match command {
             SessionCommand::Ask {
                 prompt,
+                fresh_prompt,
                 events,
                 done,
             } => {
@@ -337,14 +357,23 @@ pub(crate) async fn run_actor(
                 }
 
                 let proc = process.as_mut().expect("process initialized above");
-                let (outcome, keep_process) =
-                    run_single_turn(proc, &prompt, &events, &mut commands).await;
+                let turn_prompt = if proc.started_fresh {
+                    proc.started_fresh = false;
+                    &fresh_prompt
+                } else {
+                    &prompt
+                };
+                let (outcome, keep_process, should_exit) =
+                    run_single_turn(proc, turn_prompt, &events, &mut commands).await;
                 if let Some(id) = outcome.session_id() {
                     active_thread_id = Some(id.to_owned());
                 }
                 let _ = done.send(outcome);
                 if !keep_process && let Some(dead) = process.take() {
                     dead.shutdown().await;
+                }
+                if should_exit {
+                    break;
                 }
             }
             SessionCommand::Interrupt => {}
@@ -367,7 +396,7 @@ async fn run_single_turn(
     prompt: &str,
     events: &mpsc::UnboundedSender<PanelSessionEvent>,
     commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
-) -> (PanelTurnOutcome, bool) {
+) -> (PanelTurnOutcome, bool, bool) {
     let start_id = match proc
         .writer
         .send_request(
@@ -379,7 +408,7 @@ async fn run_single_turn(
                     "text": prompt,
                     "text_elements": [],
                 }],
-                "approvalPolicy": "on-request",
+                "approvalPolicy": "untrusted",
                 "sandboxPolicy": {
                     "type": "readOnly",
                 },
@@ -394,6 +423,7 @@ async fn run_single_turn(
                     message,
                     session_id: Some(proc.thread_id.clone()),
                 },
+                false,
                 false,
             );
         }
@@ -415,7 +445,6 @@ async fn run_single_turn(
         };
 
         tokio::select! {
-            biased;
             _ = sleep_until => {
                 let partial = if !streamed_text.is_empty() { streamed_text } else { completed_item_text };
                 let _ = events.send(PanelSessionEvent::TurnInterrupted);
@@ -424,6 +453,7 @@ async fn run_single_turn(
                         partial_text: partial,
                         session_id: Some(proc.thread_id.clone()),
                     },
+                    false,
                     false,
                 );
             }
@@ -458,6 +488,7 @@ async fn run_single_turn(
                                 session_id: Some(proc.thread_id.clone()),
                             },
                             false,
+                            true,
                         );
                     }
                     Some(SessionCommand::Ask { done, .. }) => {
@@ -468,7 +499,7 @@ async fn run_single_turn(
                     }
                 }
             }
-            line = proc.stdout.next_line() => {
+            line = read_bounded_line(&mut proc.stdout, &mut proc.line_buf) => {
                 match line {
                     Ok(Some(line)) => {
                         let Some(message) = parse_incoming(&line) else {
@@ -485,6 +516,7 @@ async fn run_single_turn(
                                                 session_id: Some(proc.thread_id.clone()),
                                             },
                                             true,
+                                            false,
                                         );
                                     }
                                     if let Some(id) = result
@@ -518,6 +550,7 @@ async fn run_single_turn(
                                             message,
                                             session_id: Some(proc.thread_id.clone()),
                                         },
+                                        false,
                                         false,
                                     );
                                 }
@@ -558,7 +591,7 @@ async fn run_single_turn(
                                             .pointer("/turn/status")
                                             .and_then(Value::as_str)
                                             .unwrap_or("completed");
-                                        if interrupt_requested || status == "interrupted" {
+                                        if status == "interrupted" || (interrupt_requested && status != "completed") {
                                             let partial = if !streamed_text.is_empty() {
                                                 streamed_text
                                             } else {
@@ -571,6 +604,7 @@ async fn run_single_turn(
                                                     session_id: Some(proc.thread_id.clone()),
                                                 },
                                                 true,
+                                                false,
                                             );
                                         }
                                         if status == "failed" {
@@ -586,6 +620,7 @@ async fn run_single_turn(
                                                     session_id: Some(proc.thread_id.clone()),
                                                 },
                                                 true,
+                                                false,
                                             );
                                         }
                                         let final_text = if !streamed_text.is_empty() {
@@ -602,6 +637,7 @@ async fn run_single_turn(
                                                 session_id: Some(proc.thread_id.clone()),
                                             },
                                             true,
+                                            false,
                                         );
                                     }
                                     _ => {}
@@ -609,7 +645,6 @@ async fn run_single_turn(
                             }
                         }
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => continue,
                     _ => {
                         let tail = proc
                             .stderr_tail
@@ -629,6 +664,7 @@ async fn run_single_turn(
                                     session_id: Some(proc.thread_id.clone()),
                                 },
                                 false,
+                                false,
                             );
                         }
                         let message = tail.unwrap_or_else(|| {
@@ -639,6 +675,7 @@ async fn run_single_turn(
                                 message,
                                 session_id: Some(proc.thread_id.clone()),
                             },
+                            false,
                             false,
                         );
                     }
@@ -704,9 +741,13 @@ mod tests {
     use crate::profile::AgentProfile;
 
     #[test]
-    fn codex_invocation_uses_app_server_and_keeps_token_out_of_argv() {
+    fn codex_invocation_hardens_tools_replaces_mcp_table_and_preserves_model() {
+        let mut profile = AgentProfile::codex_host();
+        profile.command =
+            "codex exec --skip-git-repo-check -m gpt-5 --profile work --dangerously-bypass-approvals-and-sandbox {prompt}"
+                .to_owned();
         let config = PanelSessionConfig {
-            profile: AgentProfile::codex_host(),
+            profile,
             working_dir: "~/.rusty-teams/answer".to_owned(),
             system_prompt: "Stay read-only.".to_owned(),
             resume_session_id: None,
@@ -725,24 +766,50 @@ mod tests {
             "thread_unload_delay_secs=0".to_owned(),
         ]));
         assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--disable", "shell_tool"])
+        );
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--disable", "unified_exec"])
+        );
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["-c", "web_search=\"disabled\""])
+        );
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["-m", "gpt-5"])
+        );
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["--profile", "work"])
+        );
+        assert!(
+            !invocation
+                .args
+                .iter()
+                .any(|arg| arg.contains("dangerously-bypass"))
+        );
+        assert!(
             !invocation
                 .args
                 .iter()
                 .any(|arg| arg.contains("super-secret-token"))
         );
-        assert!(
-            invocation
-                .args
-                .iter()
-                .any(|arg| arg == r#"mcp_servers.teams.url="http://127.0.0.1:41234/mcp-readonly""#)
-        );
-        assert!(
-            invocation
-                .args
-                .iter()
-                .any(|arg| arg
-                    == r#"mcp_servers.teams.bearer_token_env_var="RUSTY_TEAMS_MCP_TOKEN""#)
-        );
+        assert!(invocation.args.iter().any(|arg| {
+            arg == r#"mcp_servers={teams={url="http://127.0.0.1:41234/mcp-readonly",bearer_token_env_var="RUSTY_TEAMS_MCP_TOKEN"}}"#
+        }));
         assert_eq!(
             env,
             Some((
@@ -750,6 +817,37 @@ mod tests {
                 "super-secret-token".to_owned()
             ))
         );
+    }
+
+    #[test]
+    fn codex_without_mcp_clears_user_mcp_servers_and_wraps_wsl() {
+        let mut profile = AgentProfile::codex_host();
+        profile.environment = Environment::Wsl {
+            distro: Some("Ubuntu".to_owned()),
+        };
+        let config = PanelSessionConfig {
+            profile,
+            working_dir: "~/.rusty-teams/answer".to_owned(),
+            system_prompt: String::new(),
+            resume_session_id: None,
+            mcp: None,
+            mcp_config_directory: None,
+        };
+        let (invocation, env) = build_codex_app_server_invocation(&config);
+        assert_eq!(invocation.program, "wsl.exe");
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["-d", "Ubuntu"])
+        );
+        assert!(
+            invocation
+                .args
+                .windows(2)
+                .any(|pair| pair == ["-c", "mcp_servers={}"])
+        );
+        assert!(env.is_none());
     }
 
     #[test]

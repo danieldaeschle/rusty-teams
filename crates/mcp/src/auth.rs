@@ -14,6 +14,7 @@ const BEARER_PREFIX: &str = "Bearer ";
 pub struct AuthState {
     pub port: u16,
     pub token: String,
+    pub read_only_token: String,
 }
 
 impl AuthState {
@@ -47,11 +48,23 @@ impl AuthState {
         }
     }
 
-    fn token_valid(&self, headers: &HeaderMap) -> bool {
-        header_text(headers, AUTHORIZATION)
-            .and_then(|value| value.strip_prefix(BEARER_PREFIX))
-            .is_some_and(|presented| presented.as_bytes().ct_eq(self.token.as_bytes()).into())
+    fn matches_token(headers: &HeaderMap, expected: &str) -> bool {
+        !expected.is_empty()
+            && header_text(headers, AUTHORIZATION)
+                .and_then(|value| value.strip_prefix(BEARER_PREFIX))
+                .is_some_and(|presented| presented.as_bytes().ct_eq(expected.as_bytes()).into())
     }
+
+    fn token_valid_for_path(&self, headers: &HeaderMap, path: &str) -> bool {
+        if Self::matches_token(headers, &self.token) {
+            return true;
+        }
+        is_read_only_path(path) && Self::matches_token(headers, &self.read_only_token)
+    }
+}
+
+fn is_read_only_path(path: &str) -> bool {
+    path == "/mcp-readonly" || path.starts_with("/mcp-readonly/")
 }
 
 fn header_text(headers: &HeaderMap, name: axum::http::HeaderName) -> Option<&str> {
@@ -67,7 +80,7 @@ pub async fn require_auth(
     if !auth.host_allowed(headers) || !auth.origin_allowed(headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !auth.token_valid(headers) {
+    if !auth.token_valid_for_path(headers, request.uri().path()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     next.run(request).await
@@ -87,6 +100,7 @@ mod tests {
         AuthState {
             port: 47615,
             token: "secret".to_owned(),
+            read_only_token: "readonly-secret".to_owned(),
         }
     }
 
@@ -137,19 +151,25 @@ mod tests {
     #[test]
     fn token_needs_the_exact_bearer_value() {
         let cases = [
-            ("Bearer secret", true),
-            ("Bearer secre", false),
-            ("Bearer secrets", false),
-            ("bearer secret", false),
-            ("secret", false),
+            ("Bearer secret", "/mcp", true),
+            ("Bearer secret", "/mcp-readonly", true),
+            ("Bearer readonly-secret", "/mcp-readonly", true),
+            ("Bearer readonly-secret", "/mcp-readonly/stream", true),
+            ("Bearer readonly-secret", "/mcp", false),
+            ("Bearer readonly-secret", "/mcp/write", false),
+            ("Bearer secre", "/mcp", false),
+            ("Bearer secrets", "/mcp", false),
+            ("bearer secret", "/mcp", false),
+            ("secret", "/mcp", false),
         ];
-        for (value, valid) in cases {
+        for (value, path, valid) in cases {
             assert_eq!(
-                auth().token_valid(&headers(&[(AUTHORIZATION, value)])),
+                auth().token_valid_for_path(&headers(&[(AUTHORIZATION, value)]), path),
                 valid,
-                "{value}"
+                "{value} @ {path}"
             );
         }
-        assert!(!auth().token_valid(&HeaderMap::new()));
+        assert!(!auth().token_valid_for_path(&HeaderMap::new(), "/mcp"));
+        assert!(!auth().token_valid_for_path(&HeaderMap::new(), "/mcp-readonly"));
     }
 }

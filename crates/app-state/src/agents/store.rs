@@ -22,6 +22,8 @@ pub struct SavedPanelSession {
     pub conversation_id: String,
     pub agent_id: String,
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub context_sent: bool,
     pub turns: Vec<SavedPanelTurn>,
     pub updated_at: DateTime<Utc>,
 }
@@ -183,6 +185,7 @@ mod tests {
             conversation_id: "chat-1".to_owned(),
             agent_id: "claude".to_owned(),
             session_id: Some("sid-1".to_owned()),
+            context_sent: true,
             turns: vec![SavedPanelTurn {
                 prompt: "Summarize".to_owned(),
                 answer: "Done".to_owned(),

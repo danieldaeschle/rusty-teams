@@ -5,15 +5,27 @@ mod jsonrpc;
 mod oneshot;
 pub mod policy;
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use tokio::process::Child;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdout};
 use tokio::sync::{mpsc, oneshot as tokio_oneshot};
 
-use crate::invocation::{Invocation, McpEndpoint, supports_resume};
-use crate::profile::{AgentProfile, OutputFormat};
-use crate::runner::run_stop_invocation;
+use crate::invocation::{
+    Invocation, McpEndpoint, WSL_PROGRAM, WSL_SCRIPT, expand_home, supports_resume, wsl_prefix,
+};
+use crate::profile::{AgentProfile, Environment, OutputFormat};
+use crate::runner::{command_for, run_stop_invocation};
 use crate::template::split_command;
+
+pub(crate) const STDERR_TAIL_LINES: usize = 20;
+const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+const WSL_CWD_TIMEOUT: Duration = Duration::from_secs(5);
+const WSL_RESOLVE_CWD_SCRIPT: &str = r#"case "$1" in "~"*) d="$HOME${1#\~}";; *) d="$1";; esac; mkdir -p "$d" 2>/dev/null; cd "$d" 2>/dev/null && pwd || printf "%s" "$d""#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelProtocol {
@@ -36,9 +48,13 @@ pub struct PanelSessionConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PanelSessionEvent {
     SessionReady(String),
+    /// Emitted when a persisted session could not be resumed and the agent started fresh.
+    SessionReset,
     Step(String),
     TextDelta(String),
-    TurnCompleted { final_text: String },
+    TurnCompleted {
+        final_text: String,
+    },
     TurnInterrupted,
     TurnFailed(String),
 }
@@ -71,7 +87,11 @@ impl PanelTurnOutcome {
 
 pub(crate) enum SessionCommand {
     Ask {
+        /// Prompt to send when continuing an established or resumed session.
         prompt: String,
+        /// Full context prompt (chat snapshot + prior turns + question) used whenever
+        /// the session starts fresh or falls back from a failed resume/load.
+        fresh_prompt: String,
         events: mpsc::UnboundedSender<PanelSessionEvent>,
         done: tokio_oneshot::Sender<PanelTurnOutcome>,
     },
@@ -101,7 +121,7 @@ pub struct PanelSession {
     stateful: bool,
     commands: mpsc::UnboundedSender<SessionCommand>,
     session_id: Option<String>,
-    task: tokio::task::JoinHandle<()>,
+    _task: tokio::task::JoinHandle<()>,
 }
 
 impl PanelSession {
@@ -127,7 +147,7 @@ impl PanelSession {
             stateful,
             commands: commands_tx,
             session_id,
-            task,
+            _task: task,
         }
     }
 
@@ -150,13 +170,10 @@ impl PanelSession {
         }
     }
 
-    pub fn interrupt(&self) {
-        let _ = self.commands.send(SessionCommand::Interrupt);
-    }
-
     pub async fn ask(
         &mut self,
         prompt: String,
+        fresh_prompt: String,
         events: mpsc::UnboundedSender<PanelSessionEvent>,
     ) -> PanelTurnOutcome {
         let (done_tx, done_rx) = tokio_oneshot::channel();
@@ -164,6 +181,7 @@ impl PanelSession {
             .commands
             .send(SessionCommand::Ask {
                 prompt,
+                fresh_prompt,
                 events,
                 done: done_tx,
             })
@@ -196,10 +214,6 @@ impl PanelSession {
 impl Drop for PanelSession {
     fn drop(&mut self) {
         let _ = self.commands.send(SessionCommand::Shutdown);
-        if self.task.is_finished() {
-            return;
-        }
-        // Let the actor receive Shutdown and close child stdin cleanly; `kill_on_drop` is the backstop.
     }
 }
 
@@ -238,7 +252,7 @@ pub fn is_stateful_panel_profile(profile: &AgentProfile) -> bool {
     }
 }
 
-fn normalized_program(program: &str) -> String {
+pub(crate) fn normalized_program(program: &str) -> String {
     let lower = program.to_ascii_lowercase();
     let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
     [".exe", ".cmd", ".bat"]
@@ -246,6 +260,132 @@ fn normalized_program(program: &str) -> String {
         .find_map(|suffix| base.strip_suffix(suffix))
         .unwrap_or(base)
         .to_owned()
+}
+
+pub(crate) fn wrap_environment(
+    environment: &Environment,
+    working_dir: &str,
+    program: String,
+    args: Vec<String>,
+) -> Invocation {
+    match environment {
+        Environment::Host => Invocation {
+            program,
+            args,
+            cwd: Some(PathBuf::from(expand_home(working_dir))),
+            stdin: None,
+        },
+        Environment::Wsl { .. } => {
+            let mut wsl_args = wsl_prefix(environment);
+            wsl_args.extend(
+                ["-e", "sh", "-lc", WSL_SCRIPT, "sh"]
+                    .into_iter()
+                    .map(String::from),
+            );
+            wsl_args.push(working_dir.to_owned());
+            wsl_args.push(program);
+            wsl_args.extend(args);
+            Invocation {
+                program: WSL_PROGRAM.to_owned(),
+                args: wsl_args,
+                cwd: None,
+                stdin: None,
+            }
+        }
+    }
+}
+
+/// Resolves an absolute working directory suitable for JSON-RPC `cwd` fields.
+/// Under WSL, expands `~` inside the target distro so protocols like ACP receive a real Linux path.
+pub(crate) async fn resolve_session_cwd(environment: &Environment, working_dir: &str) -> String {
+    match environment {
+        Environment::Host => expand_home(working_dir),
+        Environment::Wsl { .. } => {
+            if working_dir.starts_with('/') {
+                return working_dir.to_owned();
+            }
+            let mut wsl_args = wsl_prefix(environment);
+            wsl_args.extend(
+                ["-e", "sh", "-lc", WSL_RESOLVE_CWD_SCRIPT, "sh", working_dir]
+                    .into_iter()
+                    .map(String::from),
+            );
+            let invocation = Invocation {
+                program: WSL_PROGRAM.to_owned(),
+                args: wsl_args,
+                cwd: None,
+                stdin: None,
+            };
+            let mut command = command_for(&invocation);
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            if let Ok(Ok(output)) = tokio::time::timeout(WSL_CWD_TIMEOUT, command.output()).await
+                && output.status.success()
+            {
+                let resolved = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                if !resolved.is_empty() {
+                    return resolved;
+                }
+            }
+            working_dir.to_owned()
+        }
+    }
+}
+
+pub(crate) fn spawn_stderr_collector(
+    stderr: ChildStderr,
+) -> (Arc<Mutex<VecDeque<String>>>, tokio::task::JoinHandle<()>) {
+    let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
+    let task_tail = Arc::clone(&stderr_tail);
+    let task = tokio::spawn(async move {
+        let mut lines = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if let Ok(mut tail) = task_tail.lock() {
+                if tail.len() == STDERR_TAIL_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(line);
+            }
+        }
+    });
+    (stderr_tail, task)
+}
+
+/// Reads a single `\n`-terminated line up to `MAX_LINE_BYTES` so a broken agent cannot OOM the app.
+pub(crate) async fn read_bounded_line(
+    reader: &mut BufReader<ChildStdout>,
+    buffer: &mut Vec<u8>,
+) -> std::io::Result<Option<String>> {
+    buffer.clear();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buffer.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(newline_pos) = available.iter().position(|byte| *byte == b'\n') {
+            let take = newline_pos + 1;
+            if buffer.len() + take <= MAX_LINE_BYTES {
+                buffer.extend_from_slice(&available[..newline_pos]);
+            }
+            reader.consume(take);
+            break;
+        }
+        let len = available.len();
+        if buffer.len() < MAX_LINE_BYTES {
+            let remaining = MAX_LINE_BYTES - buffer.len();
+            buffer.extend_from_slice(&available[..len.min(remaining)]);
+        }
+        reader.consume(len);
+    }
+    if buffer.last() == Some(&b'\r') {
+        buffer.pop();
+    }
+    Ok(Some(String::from_utf8_lossy(buffer).into_owned()))
 }
 
 pub(crate) async fn kill_child_process(child: &mut Child) {
