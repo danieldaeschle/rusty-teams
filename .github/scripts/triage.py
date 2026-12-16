@@ -26,7 +26,6 @@ from typing import Any
 
 COMMENT_MARKER = "<!-- triage -->"
 LABEL_NEEDS_INFO = "status: needs info"
-KEPT_STATUS = ("status: accepted", "status: backlog", "status: not planned")
 DEFAULT_REPOSITORY = "danieldaeschle/rusty-teams"
 
 SCOPE_AREA = {
@@ -75,7 +74,10 @@ DISTRO_NAME = (
     (r"(?i)\blinux mint\b", "mint"),
     (r"(?i)\bcachyos\b", "cachyos"),
     (r"(?i)\bnixos\b", "nixos"),
-    (r"(?i)\barch\b", "arch"),
+    (r"(?i)\bmanjaro\b", "manjaro"),
+    (r"(?i)\bomarchy\b", "omarchy"),
+    # "arch x86_64" names the CPU, not the distribution.
+    (r"(?i)\barch\b(?!\W{0,3}(?:x86|amd|arm|aarch))", "arch"),
 )
 TITLE_AREA = (
     (r"\b(chat|message|composer|sidebar)\b", "area: chat"),
@@ -87,6 +89,8 @@ TITLE_AREA = (
     (r"\bsharing\b", "area: sharing"),
     (r"\b(agent|mcp)\b", "area: agents"),
 )
+# Rolling releases have no version to ask for.
+ROLLING_DISTROS = {"arch", "cachyos", "manjaro", "omarchy"}
 DESKTOP_NAME = (
     (r"(?i)\bKubuntu\b", "kde"),
     (r"(?i)\bXubuntu\b", "xfce"),
@@ -100,20 +104,32 @@ DESKTOP_NAME = (
     (r"\bBudgie\b", "budgie"),
 )
 WM_NAME = (
-    (r"\bWayland\b", "wayland"),
-    (r"\bX11\b|\bXorg\b", "x11"),
-    (r"\bHyprland\b", "hyprland"),
+    (r"(?i)\bWayland\b", "wayland"),
+    (r"(?i)\bX11\b|\bXorg\b", "x11"),
+    (r"(?i)\bHyprland\b", "hyprland"),
     (r"\bSway\b", "sway"),
     (r"\bNiri\b", "niri"),
     (r"\bUmbriel\b", "umbriel"),
+    (r"(?<!Core )\bi3\b(?!-\d)", "i3"),
 )
 WAYLAND_COMPOSITORS = {"hyprland", "sway", "niri", "umbriel"}
+# These replace the desktop, so there is no desktop to ask for.
+WINDOW_MANAGERS = WAYLAND_COMPOSITORS | {"i3"}
+
+WINDOWS_VERSION = re.compile(r"(?i)\bwindows\W{0,3}1[01]\b")
+MACOS_VERSION = re.compile(r"(?i)\bmac\s?os\W{0,3}(?:[a-z]+\W{1,3})?\d+")
+ENVIRONMENT_LINE = re.compile(r"(?i)(os|operating system|distro|distribution|desktop|session|setup|environment)\W{0,3}:")
+LINUX_LINE = re.compile(
+    r"(?i)\b(ubuntu|kubuntu|xubuntu|fedora|debian|opensuse|cachyos|nixos|mint|zorin|manjaro|omarchy|arch linux"
+    r"|gnome|kde|plasma|xfce|cosmic|wayland|x11|xorg|hyprland|sway|niri|umbriel|i3)\b"
+)
+APP_VERSION = r"(?<![\d.])(\d\.\d{1,3}\.\d{1,3})(?![\d.]*\d)(-nightly)?"
 
 BULLETS = {
     "app": "App version from Settings → Help.",
     "os": "Operating system and its version: Windows 11, macOS 15, or a Linux distribution such as Ubuntu 26.04. On Linux, also the desktop (GNOME, KDE, XFCE, COSMIC) and the session (Wayland or X11).",
     "distro": "Distribution and its version, for example Ubuntu 26.04 or Fedora 43.",
-    "desktop": "Desktop: GNOME, KDE, XFCE, or COSMIC.",
+    "desktop": "Desktop or window manager, for example GNOME, KDE, XFCE, COSMIC, or Hyprland.",
     "wm": "Session: Wayland or X11.",
 }
 
@@ -135,49 +151,69 @@ class Decision:
 
 def strip_asides(text: str) -> str:
     text = re.sub(r"(?i)same on windows and macos", "", text)
-    text = re.sub(r"(?i)\blike\b[^\n]*\b(hyprland|sway|gnome|kde)\b", "", text)
+    text = re.sub(r"(?i)\bnot on (windows|macos|linux)\b", "", text)
+    text = re.sub(r"(?i)\blike\b[^\n]{0,80}\b(hyprland|sway|gnome|kde)\b", "", text)
     return text
 
 
-def environment_text(title: str, body: str, title_only: bool) -> str:
+def field_value(body: str, *names: str) -> str:
+    """The first line of text under a heading such as "### App version"."""
+    # Line by line, not one regex: a long run of blank lines must stay cheap.
+    in_field = False
+    for line in body.splitlines():
+        line = line.strip()
+        if in_field and line:
+            return line
+        if line.strip("#*: \t").lower() in names:
+            in_field = True
+    return ""
+
+
+@dataclass
+class Environment:
+    text: str  # every line that describes the reporter's system
+    stated: str = ""  # only the OS field and lines such as "Session: x11", where case does not matter
+    versions: str = ""  # every line that names a Windows or macOS version
+
+
+def environment_of(title: str, body: str, title_only: bool) -> Environment:
     if title_only:
-        return strip_asides(title)
-    parts = [title]
-    field_match = re.search(r"(?im)^#{0,3}\s*Operating system\s*\n+\s*([^\n]+)", body)
-    if field_match:
-        parts.append(field_match.group(1))
+        return Environment(strip_asides(title))
+    stated = [field_value(body, "operating system", "os", "environment")]
+    prose, versions = [title], []
     for line in body.splitlines():
         if re.search(r"wayland/|\.rs\b|crates/", line):
             continue
         if re.search(r"(?i)\b(gnome web|epiphany)\b", line):
             continue
-        if re.search(
-            r"(?i)(^\s*-?\s*(os|distro|desktop|session|setup)\s*:|\b(ubuntu|fedora|debian|opensuse|cachyos|nixos|mint|zorin|gnome|kde|plasma|xfce|cosmic|wayland|x11|xorg|hyprland|sway|niri|umbriel)\b)",
-            line,
-        ):
-            parts.append(line)
-    return strip_asides("\n".join(parts))
+        if ENVIRONMENT_LINE.match(line.strip().lstrip("-* ")):
+            stated.append(line)
+        elif LINUX_LINE.search(line):
+            prose.append(line)
+        if WINDOWS_VERSION.search(line) or MACOS_VERSION.search(line):
+            versions.append(line)
+    stated_text = strip_asides("\n".join(stated))
+    version_text = strip_asides("\n".join(versions))
+    text = strip_asides("\n".join(prose)) + "\n" + stated_text
+    # A line like "I use Windows 11" may be an aside, so it only names the platform when nothing else does.
+    if not platforms_from(text):
+        text += "\n" + version_text
+    return Environment(text, stated_text, version_text)
 
 
 def app_version(text: str) -> str | None:
+    stated = field_value(text, "app version", "version")
+    match = re.search(APP_VERSION, stated)
     patterns = (
-        r"(?im)^#{0,3}\s*App version\s*\n+\s*`?(v?(0\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?))",
-        r"(?im)^#{0,3}\s*Version\s*\n+\s*`?(v?(0\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?))",
-        r"(?i)\bVersion:\s*`?(v?(0\.\d+\.\d+(?:-nightly\.[0-9]+)?))",
-        r"(?i)\b(?:rusty-teams-|rusty teams version:?\s*)(v?(0\.\d+\.\d+(?:-nightly\.[0-9]+)?))",
-        r"(?i)\b(v?(0\.\d+\.\d+))\s*\((?:deb|rpm|linux|windows|macos|appimage)",
-        r"(?i)\b(?:tested:?|build)\s*`?(v?(0\.\d+\.\d+))\b",
+        r"(?im)^[-* ]{0,4}Version\b\W{0,5}v?" + APP_VERSION,
+        r"(?i)\bVersion:\W{0,5}v?" + APP_VERSION,
+        r"(?i)\brusty[- ]teams\b(?: version)?\W{0,5}v?" + APP_VERSION,
+        r"(?i)\bv?" + APP_VERSION + r"\s?\((?:deb|rpm|linux|windows|macos|appimage)",
+        r"(?i)\b(?:tested|build)\b\W{0,5}v?" + APP_VERSION,
     )
     for pattern in patterns:
-        match = re.search(pattern, text)
-        if not match:
-            continue
-        raw = match.group(1)
-        version = raw[1:] if raw.lower().startswith("v") else raw
-        base = re.match(r"(0\.\d+\.\d+)(-nightly)?", version)
-        if base:
-            return base.group(1) + ("-nightly" if base.group(2) else "")
-    return None
+        match = match or re.search(pattern, text)
+    return match.group(1) + (match.group(2) or "").lower() if match else None
 
 
 def issue_kind(title: str) -> str | None:
@@ -190,10 +226,6 @@ def issue_kind(title: str) -> str | None:
     if re.match(r"\[?(feat|feature|rfc)\b", head):
         return "Feature"
     if re.match(r"\[?(bug|fix)\b", head):
-        return "Bug"
-    if head.endswith("?") or re.match(r"(how|what|why|where|when|which|who|can|could|is|are|does|do|question)\b", head):
-        return None
-    if re.search(r"\b(crash|panic|fails|does not|doesn't|never)\b", head):
         return "Bug"
     return None
 
@@ -246,33 +278,26 @@ def platforms_from_paths(files: list[str]) -> list[str]:
     return unique if len(unique) == 1 else []
 
 
-def named(text: str, table) -> list[str]:
+def named(environment: Environment, table) -> list[str]:
     found = []
     for pattern, name in table:
-        if re.search(pattern, text) and name not in found:
-            found.append(name)
+        if re.search(pattern, environment.text) or re.search(pattern, environment.stated, re.IGNORECASE):
+            if name not in found:
+                found.append(name)
     return found
 
 
-def linux_facts(text: str) -> tuple[list[str], list[str], list[str]]:
-    distros = named(text, DISTRO_NAME)
-    desktops = named(text, DESKTOP_NAME)
-    sessions = named(text, WM_NAME)
-    if any(name in WAYLAND_COMPOSITORS for name in sessions) and "wayland" not in sessions:
+def linux_facts(environment: Environment) -> tuple[list[str], list[str], list[str]]:
+    distros = named(environment, DISTRO_NAME)
+    desktops = named(environment, DESKTOP_NAME)
+    sessions = named(environment, WM_NAME)
+    if WAYLAND_COMPOSITORS.intersection(sessions) and "wayland" not in sessions:
         sessions.append("wayland")
     return distros, desktops, sessions
 
 
-def has_os_version(family: str, text: str) -> bool:
-    if family == "windows":
-        return bool(re.search(r"(?i)\bwindows\s*(10|11)\b", text))
-    if family == "macos":
-        return bool(re.search(r"(?i)\bmacos\s*\d+|\bmac\s*os\s*\d+", text))
-    return bool(DISTRO_VERSION.search(text))
-
-
 def pr_kind_label(title: str) -> str | None:
-    kind = title.split("(", 1)[0].split(":", 1)[0].strip().lower()
+    kind = re.split(r"[(:!]", title, maxsplit=1)[0].strip().lower()
     return {"fix": "bug", "feat": "enhancement", "docs": "documentation"}.get(kind)
 
 
@@ -291,7 +316,7 @@ def decide(
     """`known` is every label in the repository. `asked` is true when this script's
     needs-info comment is already on the issue."""
     files = files or []
-    environment = environment_text(title, body or "", title_only=is_pull_request)
+    environment = environment_of(title, body or "", title_only=is_pull_request)
     decision = Decision()
     add: list[str] = []
 
@@ -308,7 +333,7 @@ def decide(
     if scope in ("linux", "windows", "macos"):
         add.append(f"platform: {scope}")
     add.extend(areas_for(title, files if is_pull_request else []))
-    for label in platforms_from(environment):
+    for label in platforms_from(environment.text):
         if label not in add:
             add.append(label)
     if is_pull_request:
@@ -317,23 +342,17 @@ def decide(
                 add.append(label)
 
     distros, desktops, sessions = linux_facts(environment)
-    linux = (
-        "platform: linux" in add
-        or bool(distros or desktops or sessions)
-        or (not is_pull_request and bool(re.search(r"(?i)\blinux\b", environment)))
-    )
+    linux = "platform: linux" in add or bool(distros or desktops or sessions)
     if linux:
-        if "platform: linux" not in add:
-            add.append("platform: linux")
-        if not is_pull_request or distros or desktops or sessions or "platform: linux" in add:
-            add.extend(f"distro: {name}" for name in distros)
-            add.extend(f"desktop: {name}" for name in desktops)
-            add.extend(f"wm: {name}" for name in sessions)
+        add.append("platform: linux")
+        add.extend(f"distro: {name}" for name in distros)
+        add.extend(f"desktop: {name}" for name in desktops)
+        add.extend(f"wm: {name}" for name in sessions)
 
     version = None if is_pull_request else app_version(title + "\n" + (body or ""))
 
-    # Without a type, the "bug" label from the bug report form says it is a bug.
-    issue_type = current_type or decision.issue_type
+    # When neither the type nor the title says, the "bug" label from the bug report form does.
+    issue_type = current_type or issue_kind(title)
     is_bug = not is_pull_request and (issue_type == "Bug" or (not issue_type and "bug" in labels))
     # An edit never starts a new request: the issue may have been triaged without one.
     if is_bug and (opened or asked):
@@ -341,17 +360,17 @@ def decide(
         if not version:
             missing.append("app")
         if linux:
-            if not has_os_version("linux", environment):
+            if not ROLLING_DISTROS.intersection(distros) and not DISTRO_VERSION.search(environment.text):
                 missing.append("distro")
-            if not desktops:
+            if not desktops and not WINDOW_MANAGERS.intersection(sessions):
                 missing.append("desktop")
             if not sessions:
                 missing.append("wm")
         elif "platform: windows" in add:
-            if not has_os_version("windows", environment):
+            if not WINDOWS_VERSION.search(environment.text + "\n" + environment.versions):
                 missing.append("os")
         elif "platform: macos" in add:
-            if not has_os_version("macos", environment):
+            if not MACOS_VERSION.search(environment.text + "\n" + environment.versions):
                 missing.append("os")
         else:
             missing.append("os")
@@ -359,17 +378,17 @@ def decide(
 
     if not opened:
         add = []
-        if asked and not decision.missing and LABEL_NEEDS_INFO in labels:
-            decision.remove.append(LABEL_NEEDS_INFO)
     elif decision.missing:
         add.append(LABEL_NEEDS_INFO)
+    if asked and not decision.missing and LABEL_NEEDS_INFO in labels:
+        decision.remove.append(LABEL_NEEDS_INFO)
 
-    version_label = f"version: {version}"
-    if version and version_label in known:
+    if version:
+        version_label = f"version: {version}"
         add.append(version_label)
+        # The old label is wrong even when the new version has no label yet.
         decision.remove.extend(label for label in labels if label.startswith("version:") and label != version_label)
 
-    decision.remove = [label for label in decision.remove if label not in KEPT_STATUS]
     decision.add = [label for label in dict.fromkeys(add) if label in known and label not in labels]
     return decision
 
@@ -428,17 +447,23 @@ class GitHub:
             self._types = {node["name"]: node["id"] for node in nodes}
         return self._types.get(name)
 
-    def set_issue_type(self, node_id: str, name: str) -> None:
+    def set_issue_type(self, node_id: str, name: str) -> bool:
         type_id = self.issue_type_id(name)
         if not type_id:
             print(f"::warning::issue type {name} is not in the repository")
-            return
+            return False
         query = """
         mutation($id: ID!, $type: ID) {
           updateIssue(input: {id: $id, issueTypeId: $type}) { clientMutationId }
         }
         """
-        self.request("POST", "https://api.github.com/graphql", {"query": query, "variables": {"id": node_id, "type": type_id}})
+        variables = {"id": node_id, "type": type_id}
+        payload = self.request("POST", "https://api.github.com/graphql", {"query": query, "variables": variables})
+        # GraphQL answers 200 even when it refuses the change.
+        errors = (payload or {}).get("errors")
+        if errors:
+            print(f"::warning::issue type {name} was not set: {errors[0].get('type', 'error')}")
+        return not errors
 
 
 def is_request(comment: dict) -> bool:
@@ -446,27 +471,29 @@ def is_request(comment: dict) -> bool:
 
 
 def apply(github: GitHub, number: int, node_id: str | None, comments: list[dict], decision: Decision) -> None:
-    if decision.issue_type and node_id:
-        github.set_issue_type(node_id, decision.issue_type)
+    remove = decision.remove
+    if decision.issue_type and not (node_id and github.set_issue_type(node_id, decision.issue_type)):
+        # Without the type, these labels are all that says what the issue is.
+        remove = [label for label in remove if label not in ("bug", "enhancement")]
+    requests = [comment for comment in comments if is_request(comment)]
+    # The comment is how a later edit knows the label is ours: write it before the label, delete it after.
+    if decision.missing:
+        text = decision.comment or ""
+        if not requests:
+            github.request("POST", f"/issues/{number}/comments", {"body": text})
+        elif requests[0]["body"] != text:
+            github.request("PATCH", f"/issues/comments/{requests[0]['id']}", {"body": text})
     if decision.add:
         github.request("POST", f"/issues/{number}/labels", {"labels": decision.add})
-    for label in decision.remove:
+    for label in remove:
         try:
             github.request("DELETE", f"/issues/{number}/labels/{urllib.parse.quote(label)}")
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
-    requests = [comment for comment in comments if is_request(comment)]
-    if decision.missing:
-        text = decision.comment or ""
-        if requests:
-            if requests[0]["body"] != text:
-                github.request("PATCH", f"/issues/comments/{requests[0]['id']}", {"body": text})
-            return
-        github.request("POST", f"/issues/{number}/comments", {"body": text})
-        return
-    for comment in requests:
-        github.request("DELETE", f"/issues/comments/{comment['id']}")
+    if not decision.missing:
+        for comment in requests:
+            github.request("DELETE", f"/issues/comments/{comment['id']}")
 
 
 def load(github: GitHub, number: int, is_pull_request: bool, opened: bool) -> tuple[dict, list[dict], Decision]:

@@ -1,3 +1,4 @@
+import time
 import unittest
 
 import triage
@@ -7,7 +8,7 @@ KNOWN = {
     "bug", "enhancement", "documentation", LABEL_NEEDS_INFO, "status: accepted", "status: backlog",
     "area: chat", "area: calls", "area: calendar", "area: search", "area: sharing", "area: sign-in",
     "platform: linux", "platform: windows", "platform: macos",
-    "distro: ubuntu", "distro: fedora", "distro: debian", "distro: arch", "distro: opensuse",
+    "distro: ubuntu", "distro: fedora", "distro: debian", "distro: arch", "distro: opensuse", "distro: cachyos",
     "desktop: gnome", "desktop: kde", "desktop: xfce", "desktop: cosmic", "wm: wayland", "wm: x11",
     "version: 0.8.0", "version: 0.9.0", "version: 0.9.0-nightly",
 }  # fmt: skip
@@ -115,11 +116,79 @@ class IssueTests(unittest.TestCase):
         self.assertNotIn("platform: windows", decision.add)
         self.assertIn("platform: linux", decision.add)
 
-    def test_arch_without_a_version_still_needs_info(self):
-        body = "## App version\n\n0.9.0\n\n## Operating system\n\nArch, KDE, Wayland\n"
+    def test_rolling_distro_needs_no_version(self):
+        for name in ("Arch Linux", "CachyOS", "Manjaro", "Omarchy"):
+            with self.subTest(name):
+                decision = decide("Bug: calls drop", LINUX_BUG.replace("Ubuntu 26.04", name), [], False)
+                self.assertEqual(decision.missing, [])
+
+    def test_window_manager_needs_no_desktop(self):
+        for system in ("Fedora 43, Hyprland", "Ubuntu 26.04, i3, X11"):
+            with self.subTest(system):
+                decision = decide("Bug: calls drop", LINUX_BUG.replace("Ubuntu 26.04, GNOME, Wayland", system), [], False)
+                self.assertEqual(decision.missing, [])
+
+    def test_client_block_from_help(self):
+        body = "### Operating system\n\nLinux\n\n### Client data\n\n- Version: 0.9.0\n- OS: Fedora 43\n- Desktop: gnome\n- Session: x11\n"
         decision = decide("Bug: calls drop", body, [], False)
-        self.assertIn("distro: arch", decision.add)
-        self.assertIn("distro", decision.missing)
+        self.assertEqual(decision.missing, [])
+        self.assertLessEqual({"desktop: gnome", "wm: x11", "version: 0.9.0"}, labels_of(decision))
+
+    def test_os_version_outside_the_form_field(self):
+        for system, text in (
+            ("Windows", "I use Windows 11 24H2"),
+            ("macOS", "On macOS Sequoia 15.2, M3"),
+            ("macOS", "macOS (27.3, Apple M4)"),
+        ):
+            with self.subTest(text):
+                body = f"### App version\n\n0.9.0\n\n### What happened\n\n{text}\n\n### Operating system\n\n{system}\n"
+                self.assertEqual(decide("Bug: calls drop", body, [], False).missing, [])
+
+    def test_os_heading_and_prose_name_the_platform(self):
+        for body in ("### OS\n\nWindows 11\n", "Windows 11, latest release.\n"):
+            with self.subTest(body):
+                decision = decide("Bug: calls drop", body, [], False)
+                self.assertIn("platform: windows", decision.add)
+                self.assertEqual(decision.missing, ["app"])
+
+    def test_windows_aside_in_a_linux_report(self):
+        for aside in ("Works on Windows 11.", "Not on Windows."):
+            with self.subTest(aside):
+                self.assertNotIn("platform: windows", decide("Bug: calls drop", LINUX_BUG + aside, [], False).add)
+
+    def test_cpu_arch_is_not_the_distro(self):
+        decision = decide("Bug: calls drop", LINUX_BUG.replace("Ubuntu 26.04", "Fedora 43 (arch x86_64)"), [], False)
+        self.assertNotIn("distro: arch", decision.add)
+
+    def test_app_version_forms(self):
+        for text, version in (
+            ("## App version\n\nRusty Teams 0.9.0\n", "0.9.0"),
+            ("Version 0.9.0, Windows 11", "0.9.0"),
+            ("## App version\n\n1.0.0\n", "1.0.0"),
+            ("Windows build 10.0.26100", None),
+            ("Firefox 128.0.1", None),
+        ):
+            with self.subTest(text):
+                self.assertEqual(triage.app_version(text), version)
+
+    def test_long_bodies_stay_fast(self):
+        for body in (
+            "Operating system" + "\n" * 60000,
+            "App version" + "\n" * 60000,
+            "App version" + " " * 60000,
+            "Version:" + " " * 60000,
+            " " * 60000,
+            "like " * 12000,
+            "ubuntu " * 9000,
+            "ubuntu a" + " " * 60000,
+            "macOS " * 10000,
+            "#" * 60000,
+            "1.1.1" * 12000,
+        ):
+            with self.subTest(body[:12]):
+                start = time.monotonic()
+                decide("Bug: x", body, [], False)
+                self.assertLess(time.monotonic() - start, 2)
 
     def test_replaces_an_old_version_label(self):
         decision = decide("Bug: calls drop", LINUX_BUG, ["version: 0.8.0"], False)
@@ -162,6 +231,10 @@ class IssueKindTests(unittest.TestCase):
             "Messages are not marked read",
             "Why does the app crash on startup",
             "Fixed layout for the sidebar",
+            "[Question] search fails",
+            "docs: search doesn't explain x",
+            "I want the app to never sleep",
+            "Add crash reporting",
         ):
             with self.subTest(title):
                 self.assertIsNone(issue_kind(title))
@@ -170,7 +243,6 @@ class IssueKindTests(unittest.TestCase):
         for title, kind in (
             ("Bug: why does search fail?", "Bug"),
             ("[Bug] calls drop", "Bug"),
-            ("Sending an image fails", "Bug"),
             ("feat(sidebar): sort a section", "Feature"),
             ("[Feature] pin a message", "Feature"),
             ("Feature: never show popups", "Feature"),
@@ -218,6 +290,10 @@ class EditTests(unittest.TestCase):
         self.assertEqual(decision.add, [])
         self.assertEqual(decision.missing, ["app", "distro", "desktop", "wm"])
 
+    def test_rerun_of_opened_clears_a_finished_request(self):
+        decision = decide("Bug: calls drop", LINUX_BUG, [LABEL_NEEDS_INFO], False, current_type="Bug", asked=True)
+        self.assertEqual(decision.remove, [LABEL_NEEDS_INFO])
+
     def test_request_ends_when_a_maintainer_says_feature(self):
         decision = decide("Bug: calls drop", ONLY_LINUX, [LABEL_NEEDS_INFO], False, opened=False, current_type="Feature", asked=True)
         self.assertEqual(decision.missing, [])
@@ -225,11 +301,14 @@ class EditTests(unittest.TestCase):
 
 
 class KnownLabelTests(unittest.TestCase):
+    def test_unknown_version_still_drops_the_old_label(self):
+        decision = decide("Bug: calls drop", LINUX_BUG.replace("0.9.0", "0.10.2"), ["version: 0.9.0"], False, opened=False)
+        self.assertEqual((decision.add, decision.remove), ([], ["version: 0.9.0"]))
+
     def test_unknown_version_adds_no_label_and_is_not_missing(self):
         body = LINUX_BUG.replace("0.9.0", "0.10.2-nightly.20261215")
-        decision = decide("Bug: calls drop", body, ["version: 0.9.0"], False)
+        decision = decide("Bug: calls drop", body, [], False)
         self.assertFalse([label for label in decision.add if label.startswith("version:")])
-        self.assertEqual(decision.remove, [])
         self.assertEqual(decision.missing, [])
 
     def test_unknown_session_adds_no_label_and_is_not_missing(self):
@@ -251,6 +330,9 @@ class PullRequestTests(unittest.TestCase):
     def test_perf_gets_area_only(self):
         decision = decide("perf(sidebar): skip a layout pass", "", [], True)
         self.assertEqual(decision.add, ["area: chat"])
+
+    def test_breaking_change_keeps_its_kind(self):
+        self.assertEqual(decide("feat!: new settings file", "", [], True).add, ["enhancement"])
 
     def test_docs_gets_documentation(self):
         decision = decide("docs: describe the review gate", "", [], True)
@@ -310,19 +392,34 @@ class ApplyTests(unittest.TestCase):
             [(call[0], call[1]) for call in github.calls],
             [
                 ("TYPE", "node"),
+                ("POST", "/issues/3/comments"),
                 ("POST", "/issues/3/labels"),
                 ("DELETE", "/issues/3/labels/bug"),
-                ("POST", "/issues/3/comments"),
             ],
         )
 
+    def test_bug_label_stays_when_the_type_is_refused(self):
+        github = FakeGitHub(type_works=False)
+        apply(github, 3, "node", [], decide("Bug: the window never opens", ONLY_LINUX, ["bug"], False))
+        self.assertNotIn("DELETE", [call[0] for call in github.calls])
+
+    def test_refused_type_is_reported(self):
+        github = triage.GitHub("owner/repo", "")
+        github._types = {"Bug": "id"}
+        github.request = lambda *_args: {"errors": [{"type": "FORBIDDEN"}]}
+        self.assertFalse(github.set_issue_type("node", "Bug"))
+        github.request = lambda *_args: {"data": {}}
+        self.assertTrue(github.set_issue_type("node", "Bug"))
+
 
 class FakeGitHub:
-    def __init__(self):
+    def __init__(self, type_works=True):
         self.calls = []
+        self.type_works = type_works
 
     def set_issue_type(self, node_id, name):
         self.calls.append(("TYPE", node_id, name))
+        return self.type_works
 
     def request(self, method, url, payload=None):
         self.calls.append((method, url, payload))
