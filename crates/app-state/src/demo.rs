@@ -810,7 +810,7 @@ pub fn activity_snapshot() -> ActivitySnapshot {
             ..item(
                 "demo-activity-2",
                 "reactionInChat",
-                "laugh",
+                CUSTOM_REACTIONS[1],
                 RELEASE_CHAT,
                 "chat",
                 "m3",
@@ -1933,8 +1933,8 @@ fn release_messages() -> Vec<MessageRecord> {
             (JONAS_ID, jonas_name, at(0, 10, 33)),
         ],
     )]);
-    let laughs = reactions_json(vec![reaction(
-        "laugh",
+    let party = reactions_json(vec![reaction(
+        CUSTOM_REACTIONS[1],
         &[
             (MARA_ID, mara_name, at(0, 9, 10)),
             (PRIYA_ID, priya_name, at(0, 13, 20)),
@@ -2029,7 +2029,7 @@ fn release_messages() -> Vec<MessageRecord> {
             me,
             at(0, 9, 2),
             "<p>I'll take the changelog.</p>",
-            &laughs,
+            &party,
             false,
         ),
         message(
