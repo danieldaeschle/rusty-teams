@@ -351,6 +351,33 @@ jobs:
           body_path: ${{ runner.temp }}/notes.md
           prerelease: ${{ contains(github.ref_name, '-') }}
 
+      # Points the Homebrew cask (Casks/rusty-teams.rb) at a stable release. Never moves it back.
+      - name: Update Homebrew cask
+        if: steps.package.outputs.publish == 'true' && !contains(github.ref_name, '-')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+          zip="release/rusty-teams-$ver-macos-arm64.zip"
+          if [[ ! -f "$zip" ]]; then
+            echo "No macOS zip, the cask stays as it is."
+            exit 0
+          fi
+          sha="$(sha256sum "$zip" | cut -d' ' -f1)"
+          git fetch origin main
+          git checkout --detach FETCH_HEAD
+          cask=Casks/rusty-teams.rb
+          current="$(sed -n -E 's/^  version "(.*)"$/\1/p' "$cask")"
+          if [[ "$(printf '%s\n%s\n' "$current" "$ver" | sort -V | tail -1)" != "$ver" || "$current" == "$ver" ]]; then
+            echo "The cask is already at $current."
+            exit 0
+          fi
+          sed -i -E "s/^  version \".*\"$/  version \"$ver\"/; s/^  sha256 \".*\"$/  sha256 \"$sha\"/" "$cask"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "chore(release): Homebrew cask $ver" -- "$cask"
+          git push origin HEAD:main
+
       - name: Fail when an asset is missing
         if: always() && !cancelled() && steps.package.outputs.complete != 'true'
         run: |

@@ -25,6 +25,13 @@
 
 Download the build for your platform from [Releases](https://github.com/danieldaeschle/rusty-teams/releases) and sign in with your work account.
 
+On macOS you can also install it with Homebrew. `brew upgrade` then picks up new releases:
+
+```sh
+brew tap danieldaeschle/rusty-teams https://github.com/danieldaeschle/rusty-teams
+brew install --cask danieldaeschle/rusty-teams/rusty-teams
+```
+
 - Works in company tenants: just sign in with your work account. Nothing to register, it uses the Teams web app your account may already use.
 - Starts from a local cache, then syncs live over the Teams realtime socket.
 - Never sees your password. The Microsoft session stays in the sign-in browser profile; Google Calendar refresh tokens go to the OS keyring.
