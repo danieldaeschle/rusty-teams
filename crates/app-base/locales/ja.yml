@@ -208,7 +208,7 @@ settings:
     time_scale: 時間の目盛り
     time_scale_detail: グリッドの 1 行の高さ
     minutes: "%{count} 分"
-    weekend: 勤務日以外の稼働日
+    weekend: 勤務日以外の日の稼働日ビュー
     weekend_detail: 今日が勤務日でないときに、稼働日ビューの [今日] で表示する週
     weekend_next: 来週を表示
     weekend_this: 今週を表示
@@ -307,12 +307,12 @@ settings:
       detail: "予定表の週・月と日付の選択はこの曜日から始まります"
       auto: "自動 (%{day})"
   chats:
-    channel_newest_first: "新しいアクティビティを先頭"
+    channel_newest_first: "新しいアクティビティ順"
     channel_oldest_first: "古い順"
     channel_posts: "チャネルの投稿"
     channel_posts_detail: "チャネルの [投稿] フィードでの投稿の並び順"
     density: メッセージの表示間隔
-    read_receipts: 開封確認
+    read_receipts: 開封確認メッセージ
     message_actions: 右クリックでメッセージ アクションを表示する
     muted_section: ミュートした項目を専用のセクションに表示する
     enter_to: "メッセージの入力中に Enter キーを押すと"
@@ -398,7 +398,7 @@ settings:
     transcripts_detail: "話した内容がエージェントのプロバイダーに送られます"
     update: "更新"
     updating: "更新中..."
-    write: "メッセージとリアクションを書き込む"
+    write: "メッセージとリアクションを送信する"
     write_detail: "エージェントは上のチャットとチャネルで返信できます"
     wsl_warning: "WSL のエージェントは Windows の 127.0.0.1 にアクセスできません。.wslconfig に networkingMode=mirrored を追加して wsl --shutdown を実行してください。"
   search_placeholder: "設定を検索"
@@ -439,7 +439,7 @@ app_menu:
   select_all: すべて選択
   minimize: しまう
   zoom: 拡大/縮小
-  paste_and_match_style: ペーストしてスタイルを合わせる
+  paste_and_match_style: 貼り付けてスタイルを合わせる
   delete: 削除
   actual_size: 実際のサイズ
   zoom_in: 拡大
@@ -493,8 +493,8 @@ notify:
   hide_all: すべて非表示
   more_waiting: "ほかに %{count} 件が待機中"
   agent_done: "完了"
-  agent_failed: "%{agent} が失敗しました: %{sender} の %{action}"
-  agent_finished: "%{agent} が完了しました: %{sender} の %{action}"
+  agent_failed: "%{agent} が失敗しました: %{action} (%{sender})"
+  agent_finished: "%{agent} が完了しました: %{action} (%{sender})"
   auto_start_failed: "自動起動を変更できませんでした: %{error}"
   sent_picture: "画像を送信しました"
   ends_current_call: "承諾すると現在の通話が終了します"
@@ -547,7 +547,7 @@ calls:
     delete_failed: 会議を削除できませんでした
     delete_read_only: 読み取り専用モードでは会議を削除できません。
     no_meeting_chat: この会議チャットは利用できません
-    invite_failed: その人を追加できませんでした
+    invite_failed: このユーザーを追加できませんでした
     no_peer: この通話は拡張できません
     missed: 不在着信
     not_found: その会議が見つかりませんでした
@@ -568,14 +568,14 @@ calls:
     transfer_failed: 転送できませんでした
     recording_join_failed: レコーディング サービスが参加できませんでした
     echo_test_failed: テスト通話を開始できませんでした
-    captions_join_failed: 字幕サービスが参加できませんでした
+    captions_join_failed: キャプション サービスが参加できませんでした
     caption_language_failed: 話す言語を変更できませんでした
     camera_start: "カメラを開始できませんでした: %{detail}"
     camera_restart: "カメラを再起動できませんでした: %{detail}"
     sharing_start: "共有を開始できませんでした: %{detail}"
     raise_hand_failed: 手を挙げられませんでした
     lower_hand_failed: 手を下ろせませんでした
-    lower_that_hand_failed: その手を下ろせませんでした
+    lower_that_hand_failed: このユーザーの手を下ろせませんでした
     lower_all_hands_failed: すべての手を下ろせませんでした
     confirm_recording_failed: レコーディングの通知を確認できませんでした
     hold_failed: 通話を保留にできませんでした
@@ -588,7 +588,7 @@ calls:
     reaction_failed: リアクションを送信できませんでした
     recording_not_started: レコーディングが開始されませんでした
     recording_start_failed: レコーディングを開始できませんでした
-    captions_start_failed: 字幕を開始できませんでした
+    captions_start_failed: キャプションを開始できませんでした
     hold_change_failed: 保留できませんでした
     recording_stop_failed: レコーディングを停止できませんでした
     background_image_failed: その背景画像は使用できません
@@ -596,30 +596,30 @@ calls:
     camera_stopped: "カメラが停止しました: %{detail}"
     screen_share_stopped: "画面共有が停止しました: %{detail}"
     share_stopped_group_call: "通話がグループ通話になったため、画面共有を停止しました"
-    admit_failed: その人の参加を許可できませんでした
+    admit_failed: このユーザーの参加を許可できませんでした
     admit_all_failed: 全員の参加を許可できませんでした
-    deny_failed: その人の参加を拒否できませんでした
-    remove_participant_failed: その人を削除できませんでした
-    mute_participant_failed: その人をミュートできませんでした
+    deny_failed: このユーザーの参加を拒否できませんでした
+    remove_participant_failed: このユーザーを削除できませんでした
+    mute_participant_failed: このユーザーをミュートできませんでした
     mute_all_failed: 全員をミュートできませんでした
     meeting_lock_failed: 会議のロックを変更できませんでした
     change_role_failed: その役割を変更できませんでした
     mic_setting_failed: そのマイクの設定を変更できませんでした
     camera_setting_failed: そのカメラの設定を変更できませんでした
     attendee_settings_failed: 出席者の設定を変更できませんでした
-    invite_person_failed: その人を招待できませんでした
-    spotlight_failed: その人をスポットライトできませんでした
-    stop_spotlight_failed: スポットライトを停止できませんでした
-    no_chat: "この人とのチャットはまだありません"
+    invite_person_failed: このユーザーを招待できませんでした
+    spotlight_failed: このユーザーにスポットライトを設定できませんでした
+    stop_spotlight_failed: スポットライトを終了できませんでした
+    no_chat: "このユーザーとのチャットはまだありません"
     bad_meeting_id: "招待状に記載されている会議 ID を入力してください。"
     consult_hung_up: "%{name} が通話を切りました"
-    moving_main: "メインの会議に戻しています"
+    moving_main: "メインの会議に戻っています"
     moving_room: "%{room} に移動しています"
     service_unreachable: "Teams の通話サービスに接続できませんでした。接続を確認してもう一度お試しください。"
-    captions_no_chat: "この通話には字幕とレコーディング用のチャットがありません"
+    captions_no_chat: "この通話にはキャプションとレコーディング用のチャットがありません"
     mic_default_fallback: "音声の共有中に選択したマイクを使用できなかったため、既定のマイクを使用しています"
     mic_unavailable_sharing: "音声の共有中にマイクを使用できなかったため、ほかの参加者にはあなたの声が聞こえません"
-    computer_sound_failed: "コンピューターの音声を開始できなかったため、音声なしで共有しています"
+    computer_sound_failed: "コンピューター サウンドを開始できなかったため、サウンドなしで共有しています"
     mic_processing_failed: "マイクの処理を開始できなかったため、標準のマイクを使用しています"
     mic_starting: "マイクを起動中のため、ほかの参加者にはまだあなたの声が聞こえません"
     mic_start_failed: "マイクを開始できなかったため、ほかの参加者にはあなたの声が聞こえません。ミュートとミュート解除で再試行するか、別のマイクを選んでください。"
@@ -653,8 +653,8 @@ calls:
     share_screen_n: "画面 %{n} を共有"
     share_window: ウィンドウを共有
     share_window_ellipsis: ウィンドウを共有...
-    computer_sound_on: コンピューターの音声オン
-    computer_sound_off: コンピューターの音声オフ
+    computer_sound_on: コンピューター サウンド オン
+    computer_sound_off: コンピューター サウンド オフ
     sharing_label: "共有中: %{label}"
     no_microphone: マイクが見つかりません
     audio_off_meeting: この会議では音声がオフです
@@ -662,7 +662,7 @@ calls:
     sharing_when_connected: 共有は通話の接続後に開始されます
     no_windows: ウィンドウが見つかりません
     lobby_waiting: ロビーで待機しています...
-    include_computer_sound: コンピューターの音声を含める
+    include_computer_sound: コンピューター サウンドを含める
     optimize_motion: 動きに合わせて最適化
     show_me_over_content: コンテンツの上に自分を表示
     camera_on_first: 先にカメラをオンにしてください
@@ -671,19 +671,19 @@ calls:
     mic_level: マイクのレベル
     push_to_talk: ミュート解除中 - Ctrl+Space を離すとミュートします
     hand_raised: 手を挙げています
-    hand_position: "手 %{position}"
+    hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
     microphone: マイク
     speaker: スピーカー
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
-    you_on_hold: "保留中です"
+    you_on_hold: "相手が通話を保留にしました"
     open_in_browser: ブラウザーで開く
     recording_notice: この会議はレコーディングされています
     recording_accept_hint: 承諾するまで、マイクとカメラはオフのままです。
     transfer: 転送
-    resume_person: "%{name} を再開"
+    resume_person: "%{name} との通話を再開"
     video_quality: ビデオ品質
     auto: 自動
     effects: 効果
@@ -753,7 +753,7 @@ calls:
     repeat_weekdays: "平日"
     repeat_weekly: "毎週"
   model:
-    respond: "返信"
+    respond: "出欠確認"
     size_small: "小"
     size_medium: "中"
     size_large: "大"
@@ -770,7 +770,7 @@ calls:
     role_presenter: "発表者"
     role_attendee: "出席者"
     level_good: "良好"
-    level_poor: "低い"
+    level_poor: "やや悪い"
     level_bad: "悪い"
     net_loss: "パケット損失"
     net_round_trip: "ラウンド トリップ"
@@ -827,7 +827,7 @@ calls:
     left: "退出"
     joining: "参加しています..."
     connecting: "接続しています..."
-    call_ended_after: "通話が終了しました %{elapsed}"
+    call_ended_after: "通話が終了しました (%{elapsed})"
     call_ended: "通話が終了しました"
     call_cancelled: "通話がキャンセルされました"
     call_failed: "通話に失敗しました: %{message}"
@@ -900,7 +900,7 @@ calls:
     saving: "保存しています..."
     title: "会議のオプション"
   organizer:
-    admit_all: "すべて参加を許可"
+    admit_all: "全員の参加を許可"
     allow_camera: "カメラを許可"
     allow_mic: "マイクを許可"
     captions_failed: "ライブ キャプションを開始できませんでした"
@@ -920,18 +920,18 @@ calls:
     more: "その他"
     mute: "ミュート"
     pin_for_me: "自分用にピン留め"
-    remove_detail: "通話から退出し、再び参加しない限り戻れません。"
+    remove_detail: "このユーザーは通話から退出し、再び参加しない限り戻れません。"
     remove_from_meeting: "会議から削除..."
     remove_title: "%{name} を会議から削除しますか?"
     spotlight: "スポットライト"
-    spotlight_all: "全員に対してスポットライト"
-    stop_spotlight: "スポットライトを停止"
+    spotlight_all: "全員に対してスポットライトを設定"
+    stop_spotlight: "スポットライトを終了"
     transfer_menu: "転送..."
     turn_on_incoming_video: "受信ビデオをオンにする"
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
   people:
-    admit_all: "すべて参加を許可"
+    admit_all: "全員の参加を許可"
     allow_attendee_camera: "出席者のカメラを許可"
     allow_attendee_mic: "出席者のマイクを許可"
     close_list: "参加者リストを閉じる"
@@ -942,7 +942,7 @@ calls:
     lock_meeting: "会議をロック"
     locked: "ロック済み"
     locked_detail: "会議はロックされています。新たに参加することはできません。"
-    lower_all: "すべて下ろす"
+    lower_all: "すべての手を下ろす"
     meeting_options_menu: "会議のオプション..."
     more: "その他"
     mute_all: "全員をミュート"
@@ -964,12 +964,12 @@ calls:
     expires_one: "1 日後に期限切れ"
     view: "要約を表示"
   record:
-    captions_settings: "字幕の設定"
+    captions_settings: "キャプションの設定"
     label: "レコーディングと文字起こし"
     position: "位置"
     show_transcript: "トランスクリプトを表示"
     size: "サイズ"
-    spoken_language: "話す言語"
+    spoken_language: "音声言語"
     stop_detail: "ファイルは開催者の OneDrive に保存され、リンクが会議チャットに届きます。"
   stage:
     bring_back: "元に戻す"
@@ -1545,7 +1545,7 @@ conversation:
   copilot:
     close: "%{name} を閉じる"
     failed: "%{name} は回答できませんでした:"
-    greeting: "こんにちは。どのようなご用件ですか?"
+    greeting: "何かお手伝いできることはありますか?"
     message_to: "%{name} にメッセージを送信"
     open: "%{name} を開く"
     reading: "%{name} がチャットを読み込んでいます..."
@@ -1663,13 +1663,13 @@ composer:
   format:
     automatic: "自動"
     color_eucalyptus: "ユーカリ"
-    color_faded_jade: "ジェイド"
-    color_fun_blue: "ブルー"
+    color_faded_jade: "くすんだジェイド"
+    color_fun_blue: "ファン ブルー"
     color_goldenrod: "ゴールデンロッド"
     color_kobi_red: "コビ レッド"
     color_mantis: "マンティス"
     color_pale_rose: "ペール ローズ"
-    color_pear: "ペア"
+    color_pear: "洋ナシ"
     color_periwinkle_grey: "ペリウィンクル グレー"
     color_primrose: "プリムローズ"
     color_red: "赤"
@@ -1725,8 +1725,8 @@ composer:
     title: "アクションとアプリ"
   post:
     announcement: "アナウンス"
-    audience_many: "%{count} 人があなたのメッセージを見ます。"
-    audience_one: "1 人があなたのメッセージを見ます。"
+    audience_many: "%{count} 人にメッセージが表示されます。"
+    audience_one: "1 人にメッセージが表示されます。"
     headline: "見出しを入力"
     post: "投稿"
     subheading: "小見出しを追加"
@@ -1869,7 +1869,7 @@ base:
   schedule:
     past: "その時刻は過ぎています。"
     too_far: "Teams でスケジュールできるのは 7 日先までです。"
-    later_today: "今日の後で"
+    later_today: "今日の後ほど"
     tomorrow_morning: "明日の朝"
     monday_morning: "月曜日の朝"
   taskbar:
@@ -1904,8 +1904,8 @@ state:
     recap_ready: "会議の要約の準備ができました"
     recap_ready_subject: "要約の準備完了: %{subject}"
   absence:
-    out_of_office: "%{name} は不在のため、返信できない可能性があります"
-  action_failed: "%{label} に失敗しました: %{reason}"
+    out_of_office: "%{name} は外出中のため、返信できない可能性があります"
+  action_failed: "「%{label}」に失敗しました: %{reason}"
   cancelled: "キャンセル済み"
   read_only:
     chat: "読み取り専用モード: チャットは変更されていません"
@@ -2035,7 +2035,7 @@ state:
     now_offline: "オフラインになりました"
     following: "%{name} のプレゼンスのフォローを開始しました"
     unfollowing: "%{name} のプレゼンスのフォローを解除しました"
-    out_of_office: "不在"
+    out_of_office: "外出中"
     in_call: "通話中"
     in_meeting: "会議中"
     presenting: "発表中"
@@ -2102,7 +2102,7 @@ state:
     fewer: "フィルターを減らす"
   profile:
     email_copied: "メール アドレスをコピーしました"
-    no_chat_yet: "この人とのチャットはまだありません"
+    no_chat_yet: "このユーザーとのチャットはまだありません"
     chat_open_failed: "チャットを開けませんでした: %{reason}"
     local_time: "現地時刻 %{time}"
     status_local_time: "%{availability} - 現地時刻 %{time}"
@@ -2187,7 +2187,7 @@ activity:
   a_team: "チーム"
   added_you: "%{actor} があなたを %{team} に追加しました"
   agent_proposals: "エージェントの提案"
-  asked_join_meeting: "%{actor} が会議への参加をリクエストしました"
+  asked_join_meeting: "%{actor} があなたに会議への参加を求めています"
   chat_with: "%{names} とのチャット"
   made_owner: "%{actor} があなたを %{team} の所有者にしました"
   mark_read: "既読にする"
@@ -2330,7 +2330,7 @@ meeting_proposal:
 members:
   add_people: "ユーザーを追加"
   people_count: "参加者 (%{count})"
-  remove_detail: "チャット履歴には引き続きアクセスできます。"
+  remove_detail: "このユーザーは引き続きチャット履歴にアクセスできます。"
   remove_from_chat: "チャットから削除"
   remove_title: "%{name} を会話から削除しますか?"
   view_and_add: "参加者を表示して追加"
@@ -2406,13 +2406,13 @@ recap:
   audio_only: "音声のみ"
   download_docx: ".docx をダウンロード"
   download_vtt: ".vtt をダウンロード"
-  duration: "期間"
+  duration: "出席時間"
   files: "ファイル"
-  joined: "参加"
-  left: "退出"
-  loading_attendance: "出席情報を読み込んでいます.."
-  loading_recording: "レコーディングを読み込んでいます.."
-  loading_transcript: "トランスクリプトを読み込んでいます.."
+  joined: "参加時刻"
+  left: "退出時刻"
+  loading_attendance: "出席情報を読み込んでいます..."
+  loading_recording: "レコーディングを読み込んでいます..."
+  loading_transcript: "トランスクリプトを読み込んでいます..."
   name: "名前"
   no_attendees: "出席者は記録されていません。"
   no_lines: "一致する行はありません。"
