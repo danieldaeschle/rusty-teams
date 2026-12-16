@@ -490,6 +490,7 @@ mod tests {
         );
         assert_eq!(plan.run.stdin.as_deref(), Some("hi there"));
         let resume = resume_invocation(&profile, &action, "go on", "sid-4", None, None).unwrap();
+        assert_eq!(resume.run.stdin.as_deref(), Some("go on"));
         assert!(!resume.run.args.contains(&"--session-id".to_string()));
         assert!(
             resume
