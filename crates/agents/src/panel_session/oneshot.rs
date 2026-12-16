@@ -148,7 +148,7 @@ async fn execute_turn(
                         }
                     }
                 }
-                command = commands.recv() => {
+                command = commands.recv(), if !shutdown_requested => {
                     match command {
                         Some(SessionCommand::Interrupt) => {
                             if let Some(sender) = stop_tx.take() {

@@ -353,27 +353,36 @@ pub(crate) fn spawn_stderr_collector(
     (stderr_tail, task)
 }
 
-/// Reads a single `\n`-terminated line up to `MAX_LINE_BYTES` so a broken agent cannot OOM the app.
+/// Cancel-safe bounded line reader (up to `MAX_LINE_BYTES`) so `tokio::select!` cannot lose
+/// partial data from lines larger than the `BufReader` buffer and a rogue agent cannot OOM the app.
 pub(crate) async fn read_bounded_line(
     reader: &mut BufReader<ChildStdout>,
     buffer: &mut Vec<u8>,
 ) -> std::io::Result<Option<String>> {
-    buffer.clear();
     loop {
         let available = reader.fill_buf().await?;
         if available.is_empty() {
             if buffer.is_empty() {
                 return Ok(None);
             }
-            break;
+            let mut completed = std::mem::take(buffer);
+            if completed.last() == Some(&b'\r') {
+                completed.pop();
+            }
+            return Ok(Some(String::from_utf8_lossy(&completed).into_owned()));
         }
         if let Some(newline_pos) = available.iter().position(|byte| *byte == b'\n') {
             let take = newline_pos + 1;
-            if buffer.len() + take <= MAX_LINE_BYTES {
-                buffer.extend_from_slice(&available[..newline_pos]);
+            if buffer.len() < MAX_LINE_BYTES {
+                let remaining = MAX_LINE_BYTES - buffer.len();
+                buffer.extend_from_slice(&available[..newline_pos.min(remaining)]);
             }
             reader.consume(take);
-            break;
+            let mut completed = std::mem::take(buffer);
+            if completed.last() == Some(&b'\r') {
+                completed.pop();
+            }
+            return Ok(Some(String::from_utf8_lossy(&completed).into_owned()));
         }
         let len = available.len();
         if buffer.len() < MAX_LINE_BYTES {
@@ -382,10 +391,6 @@ pub(crate) async fn read_bounded_line(
         }
         reader.consume(len);
     }
-    if buffer.last() == Some(&b'\r') {
-        buffer.pop();
-    }
-    Ok(Some(String::from_utf8_lossy(buffer).into_owned()))
 }
 
 pub(crate) async fn kill_child_process(child: &mut Child) {
@@ -459,5 +464,23 @@ mod tests {
         assert!(is_stateful_panel_profile(&AgentProfile::copilot_host()));
         assert!(!is_stateful_panel_profile(&AgentProfile::cursor_host()));
         assert!(!is_stateful_panel_profile(&AgentProfile::ollama()));
+    }
+
+    #[test]
+    fn custom_acp_action_invocation_drops_claude_flags_and_keeps_prompt_on_stdin() {
+        let profile = AgentProfile {
+            id: "kiro".to_owned(),
+            name: "Kiro".to_owned(),
+            command: "kiro-cli acp {prompt}".to_owned(),
+            output: OutputFormat::Acp,
+            ..AgentProfile::default()
+        };
+        let action = crate::AgentAction::answer_this("kiro");
+        let plan =
+            crate::build_invocation(&profile, &action, "hello acp", "sid-1", None, None).unwrap();
+        assert_eq!(plan.run.program, "kiro-cli");
+        assert_eq!(plan.run.args, vec!["acp"]);
+        assert_eq!(plan.run.stdin.as_deref(), Some("hello acp"));
+        assert!(plan.acp.is_some());
     }
 }

@@ -111,7 +111,7 @@ impl AgentAction {
     pub fn extra_args_for(&self, profile: &AgentProfile) -> &str {
         let (answer, build, panel) = if profile.output == OutputFormat::CopilotJsonl {
             (COPILOT_ANSWER_ARGS, COPILOT_BUILD_ARGS, COPILOT_PANEL_ARGS)
-        } else if rejects_claude_flags(&profile.command) {
+        } else if profile.output == OutputFormat::Acp || rejects_claude_flags(&profile.command) {
             ("", "", "")
         } else {
             return &self.extra_args;

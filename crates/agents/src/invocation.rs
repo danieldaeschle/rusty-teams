@@ -181,16 +181,19 @@ pub fn build_invocation(
         cwd: working_dir.clone(),
         ..Values::default()
     };
+    let is_acp = profile.output == OutputFormat::Acp;
     let raw_tokens: Vec<String> = split_command(&profile.command)
         .into_iter()
+        .filter(|token| !is_acp || (token != "{prompt}" && token != "{session_id}"))
         .chain(split_command(action.extra_args_for(profile)))
         .collect();
     if raw_tokens.is_empty() {
         return Err(InvocationError::EmptyCommand);
     }
-    let uses_prompt_placeholder = raw_tokens
-        .iter()
-        .any(|token| placeholders_in(token).iter().any(|name| name == "prompt"));
+    let uses_prompt_placeholder = !is_acp
+        && raw_tokens
+            .iter()
+            .any(|token| placeholders_in(token).iter().any(|name| name == "prompt"));
     let mut tokens = raw_tokens
         .iter()
         .map(|token| render(token, &values))

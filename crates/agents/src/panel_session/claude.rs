@@ -94,8 +94,8 @@ pub(crate) fn build_claude_panel_invocation(
         "--permission-mode".to_owned(),
         "default".to_owned(),
         "--strict-mcp-config".to_owned(),
-        "--tools".to_owned(),
-        String::new(),
+        // Use `--tools=` (single non-empty arg) so `wsl.exe` cannot drop an empty `""` argument.
+        "--tools=".to_owned(),
         "--allowedTools".to_owned(),
         allowed_claude_tools_csv(),
         "--disallowedTools".to_owned(),
@@ -819,12 +819,7 @@ mod tests {
                 .contains(&"--include-partial-messages".to_owned())
         );
         assert!(invocation.args.contains(&"--strict-mcp-config".to_owned()));
-        assert!(
-            invocation
-                .args
-                .windows(2)
-                .any(|pair| pair == ["--tools", ""])
-        );
+        assert!(invocation.args.contains(&"--tools=".to_owned()));
         assert!(
             invocation
                 .args

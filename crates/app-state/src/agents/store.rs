@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use agents::{AgentSettings, SETTINGS_KEY};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -10,6 +12,8 @@ const PANEL_SESSIONS_KEY: &str = "agents.panel_sessions";
 pub const RUNS_HISTORY_LIMIT: usize = 50;
 pub const PANEL_SESSIONS_LIMIT: usize = 50;
 pub const PANEL_TURNS_LIMIT: usize = 50;
+
+static PANEL_SESSIONS_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedPanelTurn {
@@ -67,6 +71,9 @@ pub fn find_panel_session(
 }
 
 pub fn upsert_panel_session(store: &Store, updated: SavedPanelSession) {
+    let _guard = PANEL_SESSIONS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut sessions = load_panel_sessions(store);
     sessions.retain(|session| {
         !(session.conversation_id == updated.conversation_id
@@ -77,6 +84,9 @@ pub fn upsert_panel_session(store: &Store, updated: SavedPanelSession) {
 }
 
 pub fn delete_panel_session(store: &Store, conversation_id: &str, agent_id: &str) {
+    let _guard = PANEL_SESSIONS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut sessions = load_panel_sessions(store);
     let before = sessions.len();
     sessions.retain(|session| {

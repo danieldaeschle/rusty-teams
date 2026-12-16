@@ -873,7 +873,7 @@ pub(crate) async fn run_oneshot_action(
     let mut stdout_reader = BufReader::new(stdout);
     let mut line_buf = Vec::new();
 
-    let session_id = {
+    let (session_id, stop_armed) = {
         let handshake = async {
             let init_id = writer
                 .send_request(
@@ -927,7 +927,7 @@ pub(crate) async fn run_oneshot_action(
                     stop_armed = false;
                 }
                 result = &mut handshake => match result {
-                    Ok(id) => break id,
+                    Ok(id) => break (id, stop_armed),
                     Err(message) => {
                         kill_child_process(&mut child).await;
                         stderr_task.abort();
@@ -982,15 +982,19 @@ pub(crate) async fn run_oneshot_action(
             }
         }
     });
-    let stop_bridge = tokio::spawn(async move {
-        if (&mut stop).await.is_ok() {
-            let _ = cmd_tx.send(SessionCommand::Interrupt);
-        }
+    let stop_bridge = stop_armed.then(|| {
+        tokio::spawn(async move {
+            if (&mut stop).await.is_ok() {
+                let _ = cmd_tx.send(SessionCommand::Interrupt);
+            }
+        })
     });
 
     let (outcome, _, _) = run_single_turn(&mut proc, &prompt, &panel_tx, &mut cmd_rx, policy).await;
     drop(panel_tx);
-    stop_bridge.abort();
+    if let Some(bridge) = stop_bridge {
+        bridge.abort();
+    }
     let _ = forward.await;
     let tail = stderr_tail
         .lock()

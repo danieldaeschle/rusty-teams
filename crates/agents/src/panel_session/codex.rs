@@ -70,37 +70,8 @@ pub(crate) fn build_codex_app_server_invocation(
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| "codex".to_owned());
 
-    let mut args = vec![
-        "app-server".to_owned(),
-        "--stdio".to_owned(),
-        // Release thread locks promptly when the panel shuts down so a reopened session can resume immediately.
-        "-c".to_owned(),
-        "thread_unload_delay_secs=0".to_owned(),
-        "-c".to_owned(),
-        "web_search=\"disabled\"".to_owned(),
-    ];
-
-    for feature in DISABLED_PANEL_FEATURES {
-        args.push("--disable".to_owned());
-        args.push(feature.to_owned());
-    }
-
-    // Replace the entire `mcp_servers` table so user `~/.codex/config.toml` servers are not loaded.
-    let mut mcp_env: Option<(String, String)> = None;
-    if let Some(endpoint) = &config.mcp {
-        args.push("-c".to_owned());
-        args.push(format!(
-            "mcp_servers={{teams={{url={},bearer_token_env_var={}}}}}",
-            toml_string_literal(&endpoint.url),
-            toml_string_literal(MCP_TOKEN_ENV),
-        ));
-        mcp_env = Some((MCP_TOKEN_ENV.to_owned(), endpoint.token.clone()));
-    } else {
-        args.push("-c".to_owned());
-        args.push("mcp_servers={}".to_owned());
-    }
-
-    // Preserve safe user model/profile flags while ignoring exec-only or security-weakening flags.
+    // Codex requires global flags such as `-m`/`--model` and `-p`/`--profile` BEFORE `app-server`.
+    let mut args = Vec::new();
     let mut index = 1;
     while index < raw_tokens.len() {
         let token = &raw_tokens[index];
@@ -122,6 +93,36 @@ pub(crate) fn build_codex_app_server_invocation(
                 index += 1;
             }
         }
+    }
+
+    args.extend([
+        "app-server".to_owned(),
+        "--stdio".to_owned(),
+        // Release thread locks promptly when the panel shuts down so a reopened session can resume immediately.
+        "-c".to_owned(),
+        "thread_unload_delay_secs=0".to_owned(),
+        "-c".to_owned(),
+        "web_search=\"disabled\"".to_owned(),
+    ]);
+
+    for feature in DISABLED_PANEL_FEATURES {
+        args.push("--disable".to_owned());
+        args.push(feature.to_owned());
+    }
+
+    // Replace the entire `mcp_servers` table so user `~/.codex/config.toml` servers are not loaded.
+    let mut mcp_env: Option<(String, String)> = None;
+    if let Some(endpoint) = &config.mcp {
+        args.push("-c".to_owned());
+        args.push(format!(
+            "mcp_servers={{teams={{url={},bearer_token_env_var={}}}}}",
+            toml_string_literal(&endpoint.url),
+            toml_string_literal(MCP_TOKEN_ENV),
+        ));
+        mcp_env = Some((MCP_TOKEN_ENV.to_owned(), endpoint.token.clone()));
+    } else {
+        args.push("-c".to_owned());
+        args.push("mcp_servers={}".to_owned());
     }
 
     let invocation = wrap_environment(
@@ -759,7 +760,12 @@ mod tests {
         };
         let (invocation, env) = build_codex_app_server_invocation(&config);
         assert_eq!(invocation.program, "codex");
+        // Global flags (-m, --profile) must precede `app-server`.
         assert!(invocation.args.starts_with(&[
+            "-m".to_owned(),
+            "gpt-5".to_owned(),
+            "--profile".to_owned(),
+            "work".to_owned(),
             "app-server".to_owned(),
             "--stdio".to_owned(),
             "-c".to_owned(),

@@ -1170,7 +1170,7 @@ impl ConversationView {
                     .child(dropdown("agents-chat-agent", label, entries)),
             )
         };
-        let open_session_button = can_open_terminal.then(|| {
+        let open_session_button = (can_open_terminal && !busy).then(|| {
             let agent_id = selected_id.clone().unwrap_or_default();
             let session_id = self.agents_chat.session_id.clone().unwrap_or_default();
             Button::new("agents-chat-open-session")
@@ -1180,9 +1180,19 @@ impl ConversationView {
                 .rounded(px(8.))
                 .tooltip(tr("conversation.agents.open_session"))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    // Shut down the panel's live CLI process first so two writers never attach to the same session.
+                    // Hand the session off cleanly to the interactive terminal: shut down the panel's
+                    // process and detach its session_id so any later panel question starts a fresh
+                    // session (carrying transcript history via `fresh_prompt`) instead of re-attaching
+                    // as a second writer on the terminal's session.
                     this.shutdown_live_session();
+                    this.agents_chat.session_id = None;
+                    this.agents_chat.sent_initial_context = false;
+                    this.agents_chat.seen_message_ids.clear();
+                    if let Some(chat_id) = this.copilot_chat_id() {
+                        this.persist_agents_chat(&chat_id, &agent_id, cx);
+                    }
                     crate::agents::open_panel_session(&agent_id, &session_id, cx);
+                    cx.notify();
                 }))
         });
         let new_chat_button = (!self.agents_chat.turns.is_empty()).then(|| {
