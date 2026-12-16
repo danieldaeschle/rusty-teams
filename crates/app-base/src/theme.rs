@@ -21,8 +21,6 @@ const FONT_FILES: [&[u8]; 4] = [
     include_bytes!("../../app/assets/fonts/GoogleSansFlex-Bold.ttf"),
     include_bytes!("../../app/assets/fonts/GoogleSansFlex-Italic.ttf"),
 ];
-#[cfg(target_os = "linux")]
-const EMOJI_FONT: &[u8] = include_bytes!("../../app/assets/fonts/NotoColorEmoji.ttf");
 
 /// Family used for emoji glyphs. On Linux this is the bundled CBDT face.
 #[cfg(target_os = "windows")]

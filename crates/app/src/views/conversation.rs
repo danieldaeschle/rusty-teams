@@ -20,6 +20,7 @@ use store::{ChannelTabRecord, MessageRecord, OutboxTarget, is_bot_id};
 use teams_core::{ExecuteAction, FileCard, FileKind, ImageRef, WindowDirection, without_islands};
 
 mod channel_details;
+#[cfg(test)]
 pub use channel_details::{
     CHANNEL_DETAILS_BUTTON, CHANNEL_DETAILS_PEOPLE_TAG, CHANNEL_DETAILS_PINNED_TAG,
     CHANNEL_DETAILS_SHARED_TAG, CHANNEL_DETAILS_TAG,

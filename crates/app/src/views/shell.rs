@@ -44,9 +44,7 @@ use super::title_bar::{mode_label, render_title_bar, update_button};
 use super::window_zoom::{WindowZoom, change_zoom};
 use crate::activity::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
-use crate::app_state::{
-    AppEvent, AppState, QuickView, Selection, selection_for, selection_for_or_store,
-};
+use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for_or_store};
 use crate::call::{CallMedia, CallWindows, ZoomStep};
 use crate::chat_filter::ChatFilterPill;
 use crate::notice::NoticeAction;
@@ -1047,7 +1045,6 @@ impl AppShell {
     ) -> bool {
         let state = self.state.read(cx);
         let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
-        drop(state);
         let Some(selection) = selection else {
             return false;
         };

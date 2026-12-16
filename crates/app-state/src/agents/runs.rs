@@ -1330,9 +1330,11 @@ pub(super) mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
     use super::super::fixtures::finished_run;
+    #[cfg(unix)]
+    use super::SessionTarget;
     use super::{
-        AgentRun, AgentRuns, RunState, SessionTarget, StartOptions, Utc, api_retry_text,
-        format_elapsed, needs_dialog, run_store,
+        AgentRun, AgentRuns, RunState, StartOptions, Utc, api_retry_text, format_elapsed,
+        needs_dialog, run_store,
     };
     use crate::app_state::{AppState, Mode};
 
