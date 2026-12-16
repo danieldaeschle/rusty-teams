@@ -705,6 +705,7 @@ auth:
     sign_in_page: "Aanmeldpagina: %{host}"
 shell:
   settings_and_more: Instellingen en meer
+  show_apps: Apps weergeven
 status_menu:
   guest_org: "%{name} (Gast)"
   view_account: Account bekijken

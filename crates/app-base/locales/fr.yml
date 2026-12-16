@@ -1238,6 +1238,7 @@ auth:
     checking: Vérification…
 shell:
   settings_and_more: Paramètres et plus
+  show_apps: Afficher les applications
   search_hint: Rechercher des conversations, des personnes et des canaux
   restart_to_update: Redémarrer pour mettre à jour
   restarting: Redémarrage…

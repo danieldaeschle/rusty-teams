@@ -705,6 +705,7 @@ auth:
     sign_in_page: "Página de inicio de sesión: %{host}"
 shell:
   settings_and_more: Configuración y más
+  show_apps: Mostrar aplicaciones
 status_menu:
   guest_org: "%{name} (Invitado)"
   view_account: Ver cuenta
