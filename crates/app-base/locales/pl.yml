@@ -338,7 +338,7 @@ settings:
     enter_detail: "To ustawienie nie działa, gdy formatowanie wiadomości jest aktywne."
     message_actions_detail: "Reakcje i Więcej opcji pojawiają się po kliknięciu wiadomości prawym przyciskiem, a nie po wskazaniu jej."
     read_from_account: "Odczytywane z Twojego konta Teams"
-    read_receipts_detail: "Pozwól innym wiedzieć, że Twoje wiadomości zostały przeczytane, i sprawdzaj, czy oni przeczytali Twoje. Zamknij i otwórz ponownie okna czatów, aby ustawienie zaczęło w nich działać."
+    read_receipts_detail: "Informuj innych, kiedy widzisz ich wiadomości, i sprawdzaj, kiedy oni zobaczą Twoje. Zamknij i otwórz ponownie okna czatów, aby ustawienie zaczęło w nich działać."
   calls:
     ringtones: Dzwonki
   about:
@@ -356,7 +356,7 @@ settings:
     meeting_mute_until_join: "Wycisz, dopóki nie dołączę lub nie wyślę wiadomości"
     meeting_unmute: "Wyłącz wyciszenie"
     meeting_unmute_detail: "Wysyłaj powiadomienia o wszystkich spotkaniach."
-    meeting_until_join_detail: "Wysyłaj powiadomienia tylko wtedy, gdy dołączyłem do spotkania lub wysłałem wiadomość."
+    meeting_until_join_detail: "Wysyłaj powiadomienia tylko po dołączeniu do spotkania lub wysłaniu wiadomości."
     preset_all: "Cała aktywność"
     preset_all_detail: "Nowe wiadomości, reakcje i wszystkie wzmianki"
     preset_custom: "Dostosowane"
@@ -801,7 +801,7 @@ calls:
     net_received: "Odebrane"
     transport: "Transport: DTLS-SRTP"
     transport_cipher: "Transport: DTLS-SRTP (%{cipher})"
-    media_direct: "Multimedia: bezpośrednio do %{name}"
+    media_direct: "Multimedia: połączenie bezpośrednie (%{name})"
     media_mixer: "Multimedia: przez serwer multimediów Microsoft"
     ring_video: "Przychodzące połączenie wideo"
     ring_group_audio: "Przychodzące grupowe połączenie audio"
@@ -840,7 +840,7 @@ calls:
     dismiss: "Odrzuć"
     test_call: "Połączenie testowe"
     consult_on_hold: "%{name}: połączenie wstrzymane"
-    consult_transferring: "Przekazywanie %{name} do %{target}..."
+    consult_transferring: "%{name}: przekazywanie do: %{target}..."
     someone: "Ktoś"
     is_sharing: "%{name} udostępnia"
     is_sharing_whiteboard: "%{name} udostępnia tablicę"
@@ -945,7 +945,7 @@ calls:
     pin_for_me: "Przypnij dla mnie"
     remove_detail: "Ta osoba opuści połączenie i wróci tylko wtedy, gdy dołączy ponownie."
     remove_from_meeting: "Usuń ze spotkania..."
-    remove_title: "Usunąć %{name} ze spotkania?"
+    remove_title: "Usunąć osobę %{name} ze spotkania?"
     spotlight: "Wyróżnij"
     spotlight_all: "Wyróżnij dla wszystkich"
     stop_spotlight: "Zakończ wyróżnianie"
@@ -965,7 +965,7 @@ calls:
     lock_meeting: "Zablokuj spotkanie"
     locked: "Zablokowane"
     locked_detail: "Spotkanie jest zablokowane. Nikt nowy nie może dołączyć."
-    lower_all: "Opuść wszystkie"
+    lower_all: "Opuść wszystkie ręce"
     meeting_options_menu: "Opcje spotkania..."
     more: "Więcej"
     mute_all: "Wycisz wszystkich"
@@ -997,7 +997,7 @@ calls:
   stage:
     bring_back: "Przywróć"
     full_window_hint: "Kliknij dwukrotnie lub naciśnij Esc, aby opuścić pełne okno"
-    pop_out: "Otwórz w osobnym oknie"
+    pop_out: "Nowe okno"
     popped: "Udostępniana zawartość jest otwarta w osobnym oknie"
     reset_zoom: "Resetuj powiększenie"
     shared_content: "Udostępniana zawartość"
@@ -1268,10 +1268,10 @@ status:
   busy: Zajęty
   do_not_disturb: Nie przeszkadzać
   be_right_back: Zaraz wracam
-  away: Z dala od komputera
+  away: Nieobecny
   offline: Offline
-  appear_away: Pokaż jako nieobecny
-  appear_offline: Pokaż jako offline
+  appear_away: Wyświetlaj jako nieobecny
+  appear_offline: Wyświetlaj jako offline
   duration_30_minutes: 30 minut
   duration_1_hour: 1 godzina
   duration_2_hours: 2 godziny
@@ -1465,7 +1465,7 @@ shortcuts:
     scroll_messages_to_the_bottom: "Przewiń wiadomości na koniec"
     send_expanded_compose_box: "Wyślij (rozwinięte pole tworzenia wiadomości)"
     set_presence_status_to_available: "Ustaw stan obecności na Dostępny"
-    set_presence_status_to_away: "Ustaw stan obecności na Z dala od komputera"
+    set_presence_status_to_away: "Ustaw stan obecności na Nieobecny"
     set_presence_status_to_be_right_back: "Ustaw stan obecności na Zaraz wracam"
     set_presence_status_to_busy: "Ustaw stan obecności na Zajęty"
     set_presence_status_to_do_not_disturb: "Ustaw stan obecności na Nie przeszkadzać"
@@ -1807,7 +1807,7 @@ composer:
     title: "Akcje i aplikacje"
   post:
     announcement: "Ogłoszenie"
-    audience_many: "Twoją wiadomość zobaczy tyle osób: %{count}."
+    audience_many: "Liczba osób, które zobaczą Twoją wiadomość: %{count}."
     audience_one: "Twoją wiadomość zobaczy 1 osoba."
     headline: "Wpisz nagłówek"
     post: "Opublikuj"
@@ -1832,7 +1832,7 @@ composer:
     custom: "Dostosowane"
     custom_placeholder: "Opisz, jak to zmienić, np. niech brzmi przyjaźniej"
     disclaimer: "Treść wygenerowana przez AI może być niepoprawna"
-    empty: "Najpierw wpisz wiadomość, a potem pozwól %{name} ją przepisać."
+    empty: "Najpierw wpisz wiadomość, którą %{name} ma przepisać."
     failed: "%{name} nie może tego przepisać:"
     proofread: "Popraw błędy"
     replace: "Zastąp"
@@ -1857,7 +1857,7 @@ composer:
     send: "Zaplanuj wysłanie"
   slash:
     desc_available: "Ustaw stan na Dostępny"
-    desc_away: "Ustaw stan na Z dala od komputera"
+    desc_away: "Ustaw stan na Nieobecny"
     desc_brb: "Ustaw stan na Zaraz wracam"
     desc_busy: "Ustaw stan na Zajęty"
     desc_dnd: "Ustaw stan na Nie przeszkadzać"
@@ -1871,7 +1871,7 @@ composer:
     desc_shortcuts: "Otwórz skróty klawiaturowe"
     desc_unmute: "Wyłącz wyciszenie czatu"
     done_available: "Ustawiono stan Dostępny."
-    done_away: "Ustawiono stan Z dala od komputera."
+    done_away: "Ustawiono stan Nieobecny."
     done_brb: "Ustawiono stan Zaraz wracam."
     done_busy: "Ustawiono stan Zajęty."
     done_dnd: "Ustawiono stan Nie przeszkadzać."
@@ -2274,16 +2274,16 @@ activity:
   chat_with: "Czat z: %{names}"
   made_owner: "%{actor} ustawia Cię jako właściciela: %{team}"
   mark_read: "Oznacz jako przeczytane"
-  mentioned_channel: "%{names} wspomina kanał"
-  mentioned_everyone: "%{names} wspomina Wszystkich"
-  mentioned_name: "%{names} wspomina: %{target}"
-  mentioned_team: "%{names} wspomina zespół"
+  mentioned_channel: "%{names} wspomina o kanale"
+  mentioned_everyone: "%{names} wspomina o wszystkich"
+  mentioned_name: "%{names} wspomina o: %{target}"
+  mentioned_team: "%{names} wspomina o zespole"
   mentioned_you: "%{names} wspomina o Tobie"
   missed_call_from: "Nieodebrane połączenie od: %{actor}"
   missed_calls: "Nieodebrane połączenia: %{count}"
   posted_new_message: "%{names} publikuje nową wiadomość"
   reacted: "%{names} reaguje na Twoją wiadomość"
-  reaction_to: "%{glyphs} do: %{preview}"
+  reaction_to: "%{glyphs} na: %{preview}"
   replied: "%{names} odpowiada"
   replied_to_message: "%{names} odpowiada na wiadomość"
   replied_to_post: "%{names} odpowiada na Twój wpis"
@@ -2291,7 +2291,7 @@ activity:
 add_people:
   all_history: "Dołącz całą historię czatu"
   no_history: "Nie dołączaj historii czatu"
-  some_history: "Dołącz historię z ostatniej liczby dni:"
+  some_history: "Dołącz historię z ostatnich dni (liczba dni):"
   title: "Dodaj osoby"
 announcement:
   indigo: "Indygo"
@@ -2312,7 +2312,7 @@ attachments:
   limit_many: "Najwyżej %{max} załączników na wiadomość. Nie dodano plików: %{dropped}."
   limit_one: "Najwyżej %{max} załączników na wiadomość. Nie dodano 1 pliku."
   loading_image: "Wczytywanie obrazu"
-  not_shared: "Twoja organizacja nie pozwala udostępniać plików w tym czacie. Osoby mogą musieć poprosić o dostęp."
+  not_shared: "Twoja organizacja nie pozwala udostępniać plików w tym czacie. Inne osoby mogą być zmuszone poprosić o dostęp."
   read_failed: "Nie udało się odczytać: %{name}."
   reading: "Odczytywanie..."
   sent_as_file: "%{size}, wysłano jako plik"
@@ -2420,7 +2420,7 @@ members:
   people_count: "Osoby (%{count})"
   remove_detail: "Ta osoba zachowa dostęp do historii czatu."
   remove_from_chat: "Usuń z czatu"
-  remove_title: "Usunąć %{name} z rozmowy?"
+  remove_title: "Usunąć osobę %{name} z rozmowy?"
   view_and_add: "Wyświetl i dodaj uczestników"
 message_menu:
   agents: "Agenci"
@@ -2633,7 +2633,7 @@ agent_api:
   proposes_reply: "%{agent} proponuje odpowiedź"
   proposes_reaction: "%{agent} proponuje reakcję"
   headline_in: "%{title} w: %{chat}"
-  reaction_to: "%{glyph} do: %{excerpt}"
+  reaction_to: "%{glyph} na: %{excerpt}"
   not_in_contacts: "%{name} (spoza Twoich kontaktów)"
 errors:
   gifs_disabled: "GIF-y są wyłączone przez organizację"
