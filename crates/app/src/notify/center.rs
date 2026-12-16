@@ -1483,7 +1483,8 @@ impl NotificationCenter {
         }
         self.poll_tray(cx);
         if single_instance::take_activation() {
-            self.raise_main_window(cx);
+            let token = single_instance::take_activation_token();
+            self.raise_main_window_for_launch(token, cx);
         }
         for command in single_instance::take_commands() {
             self.calls
@@ -1981,16 +1982,29 @@ impl NotificationCenter {
     }
 
     fn raise_main_window(&mut self, cx: &mut Context<Self>) {
+        self.raise_main_window_for_launch(None, cx);
+    }
+
+    /// `activation_token` is the one the desktop gave a second instance whose launch asked
+    /// for the window. Showing the window with it ends that launch (on GNOME, its busy cursor).
+    fn raise_main_window_for_launch(
+        &mut self,
+        activation_token: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if crate::main_window::is_hidden(cx) {
-            crate::main_window::show(cx);
+            crate::main_window::show_for_launch(activation_token, cx);
             return;
         }
         if let Some(native) = self.main_native {
             platform::restore_and_raise(native);
         }
         self.main_window
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |_, window, _| {
+                crate::main_window::hand_activation_token(activation_token);
+                window.activate_window();
+            })
             .ok();
         cx.activate(true);
     }

@@ -76,10 +76,19 @@ pub fn hide(cx: &mut App) {
 /// Brings the main window to the front, opening a new one if it was closed into the tray.
 /// Deferred: building the shell updates entities that may be on the stack.
 pub fn show(cx: &mut App) {
-    cx.defer(|cx| {
+    show_for_launch(None, cx);
+}
+
+/// [`show`] for a launch the desktop gave `activation_token`: the window uses it, which ends
+/// the launch (on GNOME, its busy cursor).
+pub fn show_for_launch(activation_token: Option<String>, cx: &mut App) {
+    cx.defer(move |cx| {
         if let Some(handle) = current(cx)
             && handle
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |_, window, _| {
+                    hand_activation_token(activation_token.clone());
+                    window.activate_window();
+                })
                 .is_ok()
         {
             return;
@@ -87,6 +96,7 @@ pub fn show(cx: &mut App) {
         let Some(open) = cx.try_global::<MainWindow>().map(|main| main.open.clone()) else {
             return;
         };
+        hand_activation_token(activation_token);
         let handle = open(cx);
         if let Some(main) = main_mut(cx) {
             main.handle = handle;
@@ -118,4 +128,15 @@ pub fn note_closed(window_id: WindowId, cx: &mut App) -> bool {
 pub fn is_hidden(cx: &App) -> bool {
     cx.try_global::<MainWindow>()
         .is_some_and(|main| main.handle.is_none())
+}
+
+/// Lets the main window, opened or activated next, use the activation token of the launch that
+/// asked for it. Wayland only: the app has no such token elsewhere.
+pub fn hand_activation_token(activation_token: Option<String>) {
+    #[cfg(target_os = "linux")]
+    if let Some(token) = activation_token {
+        gpui_linux::hand_activation_token(token);
+    }
+    #[cfg(not(target_os = "linux"))]
+    drop(activation_token);
 }
