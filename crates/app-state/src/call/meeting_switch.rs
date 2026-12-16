@@ -221,6 +221,30 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_second_meeting_uses_the_preview_devices_even_if_live_defaults_change(
+        cx: &mut TestAppContext,
+    ) {
+        let (app, _first) = in_meeting(cx);
+        let (handle, mut second) = call_channel();
+        app.update(cx, |state, cx| {
+            state.next_demo_call = Some(handle);
+            state.join_chat_meeting("demo-chat-meeting-retro", cx);
+            let id = state.prejoin.as_ref().unwrap().id;
+            let device = |name: &str| calling::DeviceChoice::Device(name.into());
+            state.set_preview_devices(id, device("camera-b"), device("mic-b"), device("speaker-b"));
+            join_preview(state, cx);
+            state.save_call_camera(device("camera-a"));
+            state.save_call_input(device("mic-a"));
+            state.save_call_output(device("speaker-a"));
+            state.apply_call_update(1, CallUpdate::Hold(HoldState::Local), cx);
+            let commands: Vec<_> = std::iter::from_fn(|| second.try_recv_command()).collect();
+            assert!(commands.contains(&CallCommand::SelectCamera(device("camera-b"))));
+            assert!(commands.contains(&CallCommand::SelectInput(device("mic-b"))));
+            assert!(commands.contains(&CallCommand::SelectOutput(device("speaker-b"))));
+        });
+    }
+
+    #[gpui_kit::test]
     fn removing_a_mask_in_preview_only_changes_the_new_meeting(cx: &mut TestAppContext) {
         let (app, mut first) = in_meeting(cx);
         let (handle, mut second) = call_channel();

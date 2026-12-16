@@ -135,8 +135,9 @@ pub(super) struct MeetingHold {
 
 impl MeetingHold {
     pub(super) fn on_new_peer(&mut self) {
-        self.mixer_held = false;
-        self.uncertain = false;
+        // A follow-up answer on the replacement may already have set its
+        // streams inactive. Renegotiate even when Resume was queued first.
+        self.uncertain = true;
         self.requested.get_or_insert(true);
     }
 
@@ -979,6 +980,16 @@ mod meeting_hold_tests {
         assert_eq!(hold.take_offer(), Some(false));
         assert!(hold.answered(false));
         assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn queued_resume_needs_a_fresh_answer_after_peer_replacement() {
+        let mut hold = MeetingHold::default();
+        hold.answered(true);
+        hold.requested = Some(false);
+        hold.on_new_peer();
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
     }
 
     #[test]

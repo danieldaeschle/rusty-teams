@@ -68,12 +68,13 @@ pub(super) fn set_meeting_media_hold(
     s: &mut DriveState,
     hold: bool,
     options: &CallOptions,
-    live: &Live,
+    live: &mut Live,
     control: &mut CallControl,
     timeline: &Timeline,
 ) {
     // The user's mute (including a server mute) survives Resume.
     s.local_hold = hold;
+    live.meeting_parked = hold;
     if !hold && !s.audio_disabled {
         super::media_ticks::refresh_devices(s, options, live, control, timeline, None);
     }
@@ -110,7 +111,7 @@ pub(super) fn set_meeting_media_hold(
 pub(super) async fn sync_meeting_hold(
     s: &mut DriveState,
     options: &CallOptions,
-    live: &Live,
+    live: &mut Live,
     control: &mut CallControl,
     timeline: &Timeline,
 ) {

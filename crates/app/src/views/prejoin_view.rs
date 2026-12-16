@@ -320,23 +320,29 @@ impl PrejoinView {
 
     fn pick_camera(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.camera = choice.clone();
-        self.app
-            .update(cx, |state, _| state.save_call_camera(choice));
+        if !self.separate_window {
+            self.app
+                .update(cx, |state, _| state.save_call_camera(choice));
+        }
         self.sync_preview(cx);
         cx.notify();
     }
 
     fn pick_input(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.input = choice.clone();
-        self.app
-            .update(cx, |state, _| state.save_call_input(choice));
+        if !self.separate_window {
+            self.app
+                .update(cx, |state, _| state.save_call_input(choice));
+        }
         cx.notify();
     }
 
     fn pick_output(&mut self, choice: DeviceChoice, cx: &mut Context<Self>) {
         self.output = choice.clone();
-        self.app
-            .update(cx, |state, _| state.save_call_output(choice));
+        if !self.separate_window {
+            self.app
+                .update(cx, |state, _| state.save_call_output(choice));
+        }
         cx.notify();
     }
 
@@ -344,6 +350,12 @@ impl PrejoinView {
         self.preview.stop(cx);
         let options = self.options.clone();
         self.app.update(cx, |state, cx| {
+            state.set_preview_devices(
+                self.pending_id,
+                self.camera.clone(),
+                self.input.clone(),
+                self.output.clone(),
+            );
             state.confirm_prejoin(self.pending_id, options, cx)
         });
     }
