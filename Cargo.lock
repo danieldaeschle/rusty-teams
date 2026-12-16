@@ -318,6 +318,7 @@ version = "0.10.1"
 dependencies = [
  "agents",
  "base64 0.22.1",
+ "block2 0.6.2",
  "calling",
  "chatsvc",
  "chrono",
@@ -334,6 +335,9 @@ dependencies = [
  "libpulse-simple-binding",
  "log",
  "mcp",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "raw-window-handle",
  "resvg 0.46.0",
  "ring",

@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use zbus::Connection;
 use zbus::zvariant::{OwnedValue, Value};
 
+use super::{BusNotification, NotificationEvent, NotificationImage};
 use crate::linux_desktop::DESKTOP_ID;
 use crate::notify::wake::Waker;
 
@@ -19,43 +20,6 @@ const INTERFACE: &str = "org.freedesktop.Notifications";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 static MISSING_DAEMON_LOGGED: AtomicBool = AtomicBool::new(false);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NotificationImage {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BusNotification {
-    pub logical_key: String,
-    pub message_count: Option<u32>,
-    pub replace_key: String,
-    pub summary: String,
-    pub body: String,
-    pub actions: Vec<(String, String)>,
-    pub timeout_ms: i32,
-    pub urgency: u8,
-    pub category: String,
-    pub image: Option<NotificationImage>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotificationEvent {
-    Action {
-        logical_key: String,
-        action_id: String,
-    },
-    Reply {
-        logical_key: String,
-        text: String,
-    },
-    Closed {
-        logical_key: String,
-        reason: u32,
-    },
-}
 
 enum Command {
     Sync {
