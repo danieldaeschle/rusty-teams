@@ -40,7 +40,7 @@ esac
 
 rustup target add "$target" >/dev/null
 
-buildArguments=(build --release)
+buildArguments=(build --release --locked)
 slicePathInTarget="release"
 if [ -n "$binaryName" ] && [ -f "$crateDir/examples/$binaryName.rs" ]; then
   buildArguments+=(--example "$binaryName")
