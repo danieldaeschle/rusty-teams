@@ -170,7 +170,7 @@ pub(super) async fn promote_escalation(
         }
         // A microphone that is not live yet starts in `settle_microphone`, with this new peer.
         if s.remote_audio.is_some()
-            && !s.audio_disabled
+            && s.playout_enabled()
             && (s.software_audio.is_some() || !s.mic.pending())
         {
             sync_software_audio(
@@ -1688,7 +1688,7 @@ pub(super) async fn on_peer_event(
             timeline.record("remote audio track", "receiving");
             remote_track.set_enabled(s.playout_enabled());
             let had_far_end = s.remote_audio.replace(remote_track.clone()).is_some();
-            if !had_far_end && s.software_audio.is_some() {
+            if !had_far_end && s.software_audio.is_some() && s.playout_enabled() {
                 sync_software_audio(
                     &s.factory,
                     options,

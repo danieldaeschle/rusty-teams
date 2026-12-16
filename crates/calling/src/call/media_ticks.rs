@@ -318,76 +318,125 @@ pub(super) async fn on_device_settle(
     report: &mut CallReport,
 ) -> Result<DriveStep> {
     if let Some(touched_ids) = s.device_debounce.take_due_devices(Instant::now()) {
-        let previous = std::mem::replace(&mut s.device_lists, devices::list_devices(&s.factory));
-        control.send(CallUpdate::Devices(s.device_lists.clone()));
-        if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
-            let input_before = s.applied_input.clone();
-            let input_started = std::cell::Cell::new(true);
-            let input_changed = follow_device_change(
-                Flow::Capture,
-                (&previous.inputs, &s.device_lists.inputs),
-                &s.input,
-                &mut s.applied_input,
-                &touched_ids,
-                |index| {
-                    let started = devices::select_input_index(&s.factory, index);
-                    input_started.set(started);
-                    started
-                },
-                timeline,
-                control,
-            );
-            let output_changed = follow_device_change(
-                Flow::Render,
-                (&previous.outputs, &s.device_lists.outputs),
-                &s.output,
-                &mut s.applied_output,
-                &touched_ids,
-                |index| devices::select_output_index(&s.factory, index),
-                timeline,
-                control,
-            );
-            super::mic_start::note_input_switch(s, input_started.get());
-            // Opening a Bluetooth microphone can itself touch the endpoint. While it opens, only
-            // another device starts a new open, or the open would never finish.
-            if s.applied_input != input_before {
-                s.mic.reopen_changed(&s.input);
-            } else if input_changed {
-                s.mic.retry_failed(&s.input);
-            }
-            if input_changed || output_changed {
-                record_audio_devices(
-                    timeline,
-                    &s.device_lists,
-                    s.applied_input.as_ref(),
-                    s.applied_output.as_ref(),
-                );
-            }
-            if input_changed && s.software_audio.is_some() {
-                sync_software_audio(
-                    &s.factory,
-                    options,
-                    &s.input,
-                    s.muted || s.local_hold,
-                    s.remote_audio.clone(),
-                    &s.current.peer,
-                    &s.track,
-                    software_wanted(
-                        s.mic_settings,
-                        s.share_sound_wanted,
-                        &s.local_video,
-                        live.audio.as_ref(),
-                    ),
-                    true,
-                    &mut s.software_audio,
-                    control,
-                    timeline,
-                );
-            }
-        }
+        refresh_devices(s, options, live, control, timeline, Some(&touched_ids));
     }
 
     Ok(DriveStep::Stay)
+}
+
+// Device lists are per call, but the actual selection is shared. Force a
+// fresh selection on Resume even when the device list did not change.
+fn prepare_device_refresh(
+    owns_devices: bool,
+    resuming: bool,
+    input: &mut Option<AppliedDevice>,
+    output: &mut Option<AppliedDevice>,
+) -> bool {
+    if !owns_devices {
+        return false;
+    }
+    if resuming {
+        *input = None;
+        *output = None;
+    }
+    true
+}
+
+pub(super) fn refresh_devices(
+    s: &mut DriveState,
+    options: &CallOptions,
+    live: &Live,
+    control: &CallControl,
+    timeline: &Timeline,
+    notification: Option<&[String]>,
+) {
+    use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
+    let resuming = notification.is_none();
+    let touched_ids = notification.unwrap_or_default();
+    let previous = std::mem::replace(&mut s.device_lists, devices::list_devices(&s.factory));
+    control.send(CallUpdate::Devices(s.device_lists.clone()));
+    let Some(audio) = live.audio.as_ref() else {
+        return;
+    };
+    if !prepare_device_refresh(
+        s.playout_enabled() && audio.uses_platform_playout(),
+        resuming,
+        &mut s.applied_input,
+        &mut s.applied_output,
+    ) {
+        return;
+    }
+    let input_before = s.applied_input.clone();
+    // Do not start a closed microphone here. The normal warm-up opens it
+    // with this call's choice when the user is ready to be heard.
+    let restore_capture = resuming && audio.uses_devices() && s.factory.adm_recording_enabled();
+    let input_started = std::cell::Cell::new(!restore_capture);
+    let input_changed = (restore_capture || (!resuming && audio.uses_devices()))
+        && follow_device_change(
+            Flow::Capture,
+            (&previous.inputs, &s.device_lists.inputs),
+            &s.input,
+            &mut s.applied_input,
+            touched_ids,
+            |index| {
+                let started = devices::select_input_index(&s.factory, index);
+                input_started.set(started);
+                started
+            },
+            timeline,
+            control,
+        );
+    let output_changed = follow_device_change(
+        Flow::Render,
+        (&previous.outputs, &s.device_lists.outputs),
+        &s.output,
+        &mut s.applied_output,
+        touched_ids,
+        |index| devices::select_output_index(&s.factory, index),
+        timeline,
+        control,
+    );
+    super::mic_start::note_input_switch(s, input_started.get());
+    // Opening a Bluetooth microphone can itself touch the endpoint. While it opens, only
+    // another device starts a new open, or the open would never finish.
+    if s.applied_input != input_before {
+        s.mic.reopen_changed(&s.input);
+    } else if input_changed {
+        s.mic.retry_failed(&s.input);
+    }
+    if input_changed || output_changed {
+        record_audio_devices(
+            timeline,
+            &s.device_lists,
+            s.applied_input.as_ref(),
+            s.applied_output.as_ref(),
+        );
+    }
+    if resuming {
+        crate::noise_stage::apply_for_outgoing(s.mic_settings, s.software_audio.is_none());
+    }
+    if (resuming || input_changed) && s.software_audio.is_some() {
+        sync_software_audio(
+            &s.factory,
+            options,
+            &s.input,
+            resuming || s.muted || s.local_hold,
+            s.remote_audio.clone(),
+            &s.current.peer,
+            &s.track,
+            software_wanted(
+                s.mic_settings,
+                s.share_sound_wanted,
+                &s.local_video,
+                live.audio.as_ref(),
+            ),
+            true,
+            &mut s.software_audio,
+            s.mic_settings,
+            control,
+            timeline,
+        );
+    }
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
@@ -574,6 +623,7 @@ pub(super) async fn on_glare(
             &s.media_leg_id,
             &s.media_links,
             &mut s.negotiator,
+            s.is_meeting && matches!(resend.change, Change::Hold { .. } | Change::Resume),
         )
         .await
         {
@@ -722,6 +772,7 @@ async fn send_restart_offer(
         &s.media_leg_id,
         &s.media_links,
         &mut s.negotiator,
+        false,
     )
     .await?;
     s.same_peer = Some(SamePeerOffer {
@@ -876,6 +927,60 @@ async fn discard_restart_offer(peer: &PeerConnection, negotiator: &mut MediaNego
     negotiator.same_peer_offer_failed();
     if peer.signaling_state() == SignalingState::HaveLocalOffer {
         rollback_offer(peer).await;
+    }
+}
+
+#[cfg(test)]
+mod device_refresh_tests {
+    use super::*;
+
+    #[test]
+    fn parked_watchers_leave_the_adm_alone_and_resume_reselects_both_devices() {
+        let mic = AudioDevice {
+            index: 2,
+            guid: "mic".into(),
+            name: "Mic".into(),
+        };
+        let speaker = AudioDevice {
+            index: 3,
+            guid: "speaker".into(),
+            name: "Speaker".into(),
+        };
+        let cached = |device: &AudioDevice| {
+            Some(AppliedDevice {
+                index: device.index,
+                key: device.key(),
+            })
+        };
+        let (mut input, mut output) = (cached(&mic), cached(&speaker));
+        assert!(!prepare_device_refresh(
+            false,
+            false,
+            &mut input,
+            &mut output
+        ));
+        assert!(!prepare_device_refresh(
+            false,
+            true,
+            &mut input,
+            &mut output
+        ));
+        assert!(prepare_device_refresh(true, false, &mut input, &mut output));
+        assert_eq!(input, cached(&mic));
+        assert_eq!(output, cached(&speaker));
+        assert!(prepare_device_refresh(true, true, &mut input, &mut output));
+        for (applied, device) in [(input, mic), (output, speaker)] {
+            let choice = DeviceChoice::Device(device.key());
+            assert_eq!(
+                devices::reselect(
+                    applied.as_ref(),
+                    std::slice::from_ref(&device),
+                    &choice,
+                    None,
+                ),
+                Reselect::Select(device.index)
+            );
+        }
     }
 }
 

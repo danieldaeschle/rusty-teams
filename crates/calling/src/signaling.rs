@@ -218,6 +218,15 @@ fn success_line(status: u16, traced: bool) -> Option<String> {
     (!traced).then(|| format!("HTTP {status}"))
 }
 
+fn delivery_uncertain(response: &Result<ApiResponse>) -> bool {
+    match response {
+        // Native HTTP reports a transport failure as status zero.
+        Ok(response) => matches!(response.status, 0 | 408 | 500..=599),
+        Err(Error::Session(session::Error::WriteInterrupted(_) | session::Error::Cdp(_))) => true,
+        Err(_) => false,
+    }
+}
+
 /// Status plus a short body excerpt for the timeline and `Error::Signaling`.
 pub(crate) fn signaling_failure_detail(status: u16, body: &str) -> String {
     let reason: String = body.chars().take(FAILURE_BODY_CHARS).collect();
@@ -340,18 +349,36 @@ impl Signaling {
         &self,
         session: &Session,
         label: &str,
+        request: Request,
+        trace: Option<&RequestTrace>,
+    ) -> Result<ApiResponse> {
+        let response = self.exchange_raw(session, request, trace).await?;
+        self.check_response(label, response, trace.is_some())
+    }
+
+    async fn exchange_raw(
+        &self,
+        session: &Session,
         mut request: Request,
         trace: Option<&RequestTrace>,
     ) -> Result<ApiResponse> {
         request.url = routed_url(&request.url)?;
         let requests = [request];
-        let response = match trace {
+        Ok(match trace {
             Some(trace) => session.batch_traced(&requests, &ic3_scope(), trace).await?,
             None => session.batch(&requests, &ic3_scope()).await?,
         }
-        .remove(0);
+        .remove(0))
+    }
+
+    fn check_response(
+        &self,
+        label: &str,
+        response: ApiResponse,
+        traced: bool,
+    ) -> Result<ApiResponse> {
         if response.is_success() {
-            if let Some(line) = success_line(response.status, trace.is_some()) {
+            if let Some(line) = success_line(response.status, traced) {
                 self.timeline.record(label, line);
             }
             return Ok(response);
@@ -359,6 +386,20 @@ impl Signaling {
         let detail = signaling_failure_detail(response.status, &response.body.to_string());
         self.timeline.record(label, detail.clone());
         Err(Error::Signaling(format!("{label} answered {detail}")))
+    }
+
+    /// A lost HTTP response does not cancel the offer. Its tagged answer
+    /// or rejection can still arrive through the callback channel.
+    pub(crate) async fn post_meeting_offer(&self, url: &str, body: Value) -> Result<()> {
+        let label = "POST mediaRenegotiation (same peer)";
+        let request = self.request(Method::Post, url, Some(body));
+        let response = self.exchange_raw(&self.session, request, None).await;
+        if delivery_uncertain(&response) {
+            self.timeline
+                .record(label, "delivery uncertain, awaiting callback");
+            return Ok(());
+        }
+        self.check_response(label, response?, false).map(|_| ())
     }
 
     async fn send(
@@ -1711,6 +1752,28 @@ pub async fn ensure_echo_bot_thread(session: &Session, self_object_id: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_meeting_offers_wait_for_a_callback_but_rejections_do_not() {
+        let response = |status| {
+            Ok(ApiResponse {
+                status,
+                body: Value::Null,
+                retry_after: None,
+            })
+        };
+        for status in [0, 408, 502, 504] {
+            assert!(delivery_uncertain(&response(status)));
+        }
+        let interrupted = session::Error::WriteInterrupted("connection lost".into());
+        assert!(delivery_uncertain(&Err(Error::Session(interrupted))));
+        for status in [200, 400, 403, 409] {
+            assert!(!delivery_uncertain(&response(status)));
+        }
+        assert!(!delivery_uncertain(&Err(Error::Session(
+            session::Error::NoAppTab
+        ))));
+    }
 
     #[test]
     fn only_an_untraced_success_writes_a_plain_status_line() {

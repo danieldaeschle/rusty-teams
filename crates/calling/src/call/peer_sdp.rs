@@ -695,6 +695,7 @@ pub(super) async fn offer_same_peer(
     media_leg_id: &str,
     media_links: &BTreeMap<String, String>,
     negotiator: &mut MediaNegotiator,
+    meeting_hold_change: bool,
 ) -> Result<(String, SignaledOffer, Vec<String>)> {
     let direct = layout == Layout::OneToOne && negotiator.path() == MediaPath::Direct;
     let url = media_links
@@ -737,11 +738,15 @@ pub(super) async fn offer_same_peer(
         direct,
     );
     let reply_tags = offer_reply_tags(&body);
-    if let Err(error) = remote
-        .signaling
-        .post_json("POST mediaRenegotiation (same peer)", &url, body)
-        .await
-    {
+    let posted = if meeting_hold_change {
+        remote.signaling.post_meeting_offer(&url, body).await
+    } else {
+        remote
+            .signaling
+            .post_json("POST mediaRenegotiation (same peer)", &url, body)
+            .await
+    };
+    if let Err(error) = posted {
         negotiator.same_peer_offer_failed();
         rollback_offer(&session.peer).await;
         return Err(error);

@@ -129,25 +129,28 @@ pub(super) struct DriveState {
 #[derive(Default)]
 pub(super) struct MeetingHold {
     mixer_held: bool,
+    uncertain: bool,
     pub(super) requested: Option<bool>,
 }
 
 impl MeetingHold {
     pub(super) fn on_new_peer(&mut self) {
         self.mixer_held = false;
+        self.uncertain = false;
         self.requested.get_or_insert(true);
     }
 
-    // A lost answer is not a rejection. The mixer may have applied Hold,
-    // so require a successful Resume before opening the local tracks again.
+    // Either direction may have been applied. Keep unrelated renegotiations
+    // inactive and require an answer even if the next request repeats a state.
     pub(super) fn answer_missing(&mut self, change: &Change) {
-        if matches!(change, Change::Hold { .. }) {
-            self.mixer_held = true;
+        if matches!(change, Change::Hold { .. } | Change::Resume) {
+            self.uncertain = true;
         }
     }
 
     pub(super) fn answered(&mut self, held: bool) -> bool {
         self.mixer_held = held;
+        self.uncertain = false;
         // An old Resume must never open this mic after a newer switch away.
         !held && self.requested != Some(true)
     }
@@ -155,14 +158,14 @@ impl MeetingHold {
     pub(super) fn take_offer(&mut self) -> Option<bool> {
         self.requested
             .take()
-            .filter(|&hold| hold != self.mixer_held)
+            .filter(|&hold| self.uncertain || hold != self.mixer_held)
     }
 }
 
 impl DriveState {
     pub(super) fn signaling_hold(&self) -> bool {
         if self.is_meeting {
-            self.meeting_hold.mixer_held
+            self.meeting_hold.mixer_held || self.meeting_hold.uncertain
         } else {
             self.local_hold
         }
@@ -975,6 +978,23 @@ mod meeting_hold_tests {
         hold.requested = Some(false);
         assert_eq!(hold.take_offer(), Some(false));
         assert!(hold.answered(false));
+        assert_eq!(hold.take_offer(), None);
+    }
+
+    #[test]
+    fn lost_resume_answer_requires_a_fresh_hold_even_when_already_parked() {
+        let mut hold = MeetingHold::default();
+        assert!(!hold.answered(true));
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        hold.requested = Some(true);
+        hold.answer_missing(&Change::Resume);
+        assert_eq!(hold.take_offer(), Some(true));
+        // Even a rejection of the new Hold cannot resolve the previous Resume.
+        hold.requested = Some(false);
+        assert_eq!(hold.take_offer(), Some(false));
+        assert!(hold.answered(false));
+        hold.requested = Some(false);
         assert_eq!(hold.take_offer(), None);
     }
 
