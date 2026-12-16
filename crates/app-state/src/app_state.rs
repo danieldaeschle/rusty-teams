@@ -98,6 +98,7 @@ pub enum AppEvent {
     Saved,
     CallHistory,
     Translation,
+    Spellcheck,
     Forward,
     ForwardSelection,
     MediaViewer {
@@ -310,6 +311,8 @@ pub struct AppState {
     pub calendar_expanded_groups: Vec<String>,
     /// Mailbox time zone name, written back unchanged with the work hours.
     pub mailbox_time_zone: Option<String>,
+    /// Outlook category name to color preset, from the mailbox's master categories.
+    pub category_presets: HashMap<String, u8>,
     /// Bumped when the hour grid should align to local «now» (open / Today / day-week span).
     pub calendar_scroll_to_now: u64,
     pub call_backgrounds: crate::call::BackgroundLibrary,
@@ -320,6 +323,7 @@ pub struct AppState {
     pub live_meetings: HashMap<String, LiveMeeting>,
     pub live_refreshing: HashSet<String>,
     pub translation: TranslationState,
+    pub spellcheck: crate::spellcheck::SpellcheckState,
     pub section_changes: crate::section_actions::SectionChanges,
 }
 
@@ -567,6 +571,11 @@ impl AppState {
             calendar_mini_month: None,
             calendar_expanded_groups: Vec::new(),
             mailbox_time_zone: None,
+            category_presets: if mode.demo {
+                crate::call::week::demo_category_presets()
+            } else {
+                HashMap::new()
+            },
             calendar_scroll_to_now: 0,
             call_backgrounds: if mode.demo {
                 crate::call::demo_library()
@@ -580,6 +589,7 @@ impl AppState {
             live_meetings: HashMap::new(),
             live_refreshing: HashSet::new(),
             translation: TranslationState::default(),
+            spellcheck: Default::default(),
             section_changes: crate::section_actions::SectionChanges::default(),
         };
         state.local_previews = load_local_previews(&state.store);
@@ -603,6 +613,7 @@ impl AppState {
         state.join_options = crate::call::load_join_options(&state.store);
         state.call_backgrounds.customs = crate::call::load_custom_backgrounds(&state.store);
         state.load_cached_translation_settings();
+        state.load_spellcheck_settings();
         if !mode.demo {
             state.directory.load_cached_presence(&state.store);
             state.reload_directory();
@@ -2030,6 +2041,7 @@ impl AppState {
                 }
                 self.run_pending_calendar_load(cx);
                 self.load_work_hours(cx);
+                self.load_categories(cx);
                 self.resend_outbox(cx);
                 self.refresh_scheduled(cx);
                 self.refresh_translation_settings(cx);

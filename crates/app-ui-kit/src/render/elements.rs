@@ -899,7 +899,7 @@ fn is_word_char(c: char) -> bool {
                 | ':'
                 | ';'
         )
-        || matches!(c, '!' | ')' | ']' | '}' | '"' | '”' | '»' | '…')
+        || matches!(c, '!' | '?' | ')' | ']' | '}' | '"' | '”' | '»' | '…')
         || matches!(c, '⋯')
         || is_glue_char(c)
 }
@@ -1463,7 +1463,8 @@ mod tests {
         assert_eq!(line_and_word_width(&tens("ab cd\u{a0}?")).1, 41.);
         assert_eq!(line_and_word_width(&tens("ab cd\u{202f}?")).1, 41.);
         assert_eq!(line_and_word_width(&tens("ab cd\u{2011}/")).1, 41.);
-        assert_eq!(line_and_word_width(&tens("ab cd?")).1, 31.);
+        // `?` never starts a line, glue or not.
+        assert_eq!(line_and_word_width(&tens("ab cdef?")).1, 51.);
         assert_eq!(line_and_word_width(&tens("好world")).1, 61.);
         assert_eq!(line_and_word_width(&tens("ab (cd)")).1, 41.);
         assert_eq!(line_and_word_width(&[]), (0., 0.));

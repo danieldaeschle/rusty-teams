@@ -2,6 +2,7 @@ use agents::{
     ChatMessage, ChatReply, McpEndpoint, RunEvent, RunOutcome, RunStatus, RunUpdate, ToolSpec,
     next_turn,
 };
+use app_base::ui_locale::tr_with;
 use tokio::sync::{mpsc, oneshot};
 
 use mcp::{ListedTool, ToolSession};
@@ -26,8 +27,9 @@ pub async fn run_chat(
             {
                 Ok(session) => Some(session),
                 Err(error) => {
-                    let _ = events.send(RunUpdate::Event(RunEvent::Step(format!(
-                        "MCP tools unavailable: {error}"
+                    let _ = events.send(RunUpdate::Event(RunEvent::Step(tr_with(
+                        "agent_run.mcp_tools_unavailable",
+                        &[("error", &error.to_string())],
                     ))));
                     None
                 }

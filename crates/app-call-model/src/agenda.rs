@@ -106,7 +106,7 @@ fn agenda_row(event: &CalendarEvent, offset: FixedOffset) -> AgendaRow {
         key: event.object_id.clone(),
         time_label: time_label(event, offset),
         subject: if event.subject.is_empty() {
-            "(No title)".to_owned()
+            app_base::ui_locale::tr("calendar.peek.no_title")
         } else {
             event.subject.clone()
         },

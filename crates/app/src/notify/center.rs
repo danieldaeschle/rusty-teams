@@ -4,7 +4,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local, Offset, Utc};
+#[cfg(target_os = "linux")]
+use chrono::Offset;
+use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
 use store::Sidebar;
 use teams_core::{ForcedAvailability, ForcedKind};
@@ -624,6 +626,13 @@ impl NotificationCenter {
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) {
+        let own_elsewhere = self
+            .sources
+            .iter()
+            .filter(|known| known.state != *source)
+            .filter_map(|known| known.state.read(cx).directory.me.as_ref())
+            .map(|me| me.user_id.clone())
+            .collect();
         let Some(tracker) = self
             .sources
             .iter_mut()
@@ -632,6 +641,7 @@ impl NotificationCenter {
         else {
             return;
         };
+        tracker.set_own_elsewhere(own_elsewhere);
         let state = source.read(cx);
         let my_user_id = state.directory.me.as_ref().map(|me| me.user_id.clone());
         let found = tracker.collect(
@@ -1013,6 +1023,7 @@ impl NotificationCenter {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn call_cards_while_desktop_connected(toasts: &[(CallToast, f32)]) -> Vec<(CallToast, f32)> {
     toasts
         .iter()
@@ -1035,6 +1046,7 @@ impl NotificationCenter {
                 .is_some_and(|window| window.anchored.is_some())
     }
 
+    #[cfg(target_os = "linux")]
     fn sync_ring_cards(&mut self, cx: &mut Context<Self>) {
         let rings = call_cards_while_desktop_connected(&self.call_toasts(cx));
         let stale: Vec<CallToast> = self
@@ -1067,6 +1079,8 @@ impl NotificationCenter {
                 self.queue_desktop_close(DesktopKey::Ring(ring_id));
             }
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = ring_id;
         self.sync_windows(cx);
     }
 
@@ -1483,7 +1497,8 @@ impl NotificationCenter {
         }
         self.poll_tray(cx);
         if single_instance::take_activation() {
-            self.raise_main_window(cx);
+            let token = single_instance::take_activation_token();
+            self.raise_main_window_for_launch(token, cx);
         }
         for command in single_instance::take_commands() {
             self.calls
@@ -1981,16 +1996,29 @@ impl NotificationCenter {
     }
 
     fn raise_main_window(&mut self, cx: &mut Context<Self>) {
+        self.raise_main_window_for_launch(None, cx);
+    }
+
+    /// `activation_token` is the one the desktop gave a second instance whose launch asked
+    /// for the window. Showing the window with it ends that launch (on GNOME, its busy cursor).
+    fn raise_main_window_for_launch(
+        &mut self,
+        activation_token: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if crate::main_window::is_hidden(cx) {
-            crate::main_window::show(cx);
+            crate::main_window::show_for_launch(activation_token, cx);
             return;
         }
         if let Some(native) = self.main_native {
             platform::restore_and_raise(native);
         }
         self.main_window
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |_, window, _| {
+                crate::main_window::hand_activation_token(activation_token);
+                window.activate_window();
+            })
             .ok();
         cx.activate(true);
     }
@@ -2284,7 +2312,6 @@ impl NotificationCenter {
         self.raise_main_window(cx);
         let state = self.app.read(cx);
         let selection = selection_for_or_store(&state.sidebar, &state.store, conversation_id);
-        drop(state);
         if let Some(selection) = selection {
             self.app.update(cx, |state, cx| {
                 if !message_id.is_empty() {
@@ -2389,7 +2416,7 @@ impl NotificationCenter {
             chat_title: "Mara Lindqvist".to_owned(),
             sender_id: None,
             sender_name: "Mara Lindqvist".to_owned(),
-            preview: Preview::Text("This is a test notification.".to_owned()),
+            preview: Preview::Text(tr("notify.test_message")),
             mentions_me: false,
             muted: false,
             signals: Default::default(),

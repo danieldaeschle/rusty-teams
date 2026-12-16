@@ -8,6 +8,7 @@ use mcp::{MessageAction, Outcome, ReactionOutcome};
 
 use super::{ConversationView, ReactionAttempt, ReactionChange};
 use crate::agent_api::{self, ProposalEntry};
+use crate::i18n::tr;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
 use crate::views::composer::ComposerEvent;
@@ -222,14 +223,14 @@ impl ConversationView {
         let state = self.app.read(cx);
         let destination = Destination::of(Some(&conversation_id), &state.store);
         let refusal = if state.mode.read_only || state.mode.demo {
-            Some("read-only mode")
+            Some(tr("proposal.read_only"))
         } else if state.engine.is_none() {
-            Some("not connected yet")
+            Some(tr("proposal.not_connected"))
         } else {
             None
         };
         if let Some(reason) = refusal {
-            agent_api::fail_proposal(&conversation_id, reason.to_owned(), cx);
+            agent_api::fail_proposal(&conversation_id, reason, cx);
             return;
         }
         if needs_upload(&entry, destination) {

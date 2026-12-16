@@ -420,6 +420,7 @@ fn to_calendar_event(
         source_link: None,
         web_link: None,
         calendar_name: calendar_name.map(str::to_owned),
+        categories: Vec::new(),
     }
 }
 

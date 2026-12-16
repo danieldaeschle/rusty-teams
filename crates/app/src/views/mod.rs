@@ -58,6 +58,7 @@ pub mod emoji_popup;
 pub mod find_panel;
 pub mod format_toolbar;
 pub mod forward_dialog;
+pub mod forward_meeting_dialog;
 pub mod fun_picker;
 pub mod group_name;
 pub mod group_picture;

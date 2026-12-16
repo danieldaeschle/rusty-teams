@@ -119,6 +119,7 @@ fn parse_event(
         source_link: google_source_link(entry),
         web_link: text(entry, "htmlLink"),
         calendar_name: None,
+        categories: Vec::new(),
     })
 }
 

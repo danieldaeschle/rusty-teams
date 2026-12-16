@@ -24,6 +24,7 @@ use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme;
 use crate::views::avatar::{spec_avatar, with_presence};
 use crate::views::composer::submitted_text;
+use crate::views::shortcuts::display_keys;
 use crate::views::widgets::symbol;
 
 const CLOSE_SIZE: f32 = 24.;
@@ -392,7 +393,7 @@ impl ToastView {
                         this.submit(window, cx);
                     }))
             });
-        let hint = |keys: &'static str, action: String| {
+        let hint = |keys: String, action: String| {
             h_flex()
                 .gap(px(4.))
                 .child(div().text_color(theme::text_soft()).child(keys))
@@ -433,9 +434,12 @@ impl ToastView {
                     .justify_end()
                     .text_size(px(11.))
                     .text_color(theme::text_muted())
-                    .child(hint("Enter", tr("notify.hint_send")))
-                    .child(hint("Shift+Enter", tr("notify.hint_new_line")))
-                    .child(hint("Esc", tr("notify.hint_close"))),
+                    .child(hint(display_keys("enter"), tr("notify.hint_send")))
+                    .child(hint(
+                        display_keys("shift-enter"),
+                        tr("notify.hint_new_line"),
+                    ))
+                    .child(hint(display_keys("escape"), tr("notify.hint_close"))),
             )
     }
 

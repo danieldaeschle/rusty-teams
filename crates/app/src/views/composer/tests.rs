@@ -268,9 +268,14 @@ mod keys {
     use super::super::Composer;
     use crate::app_state::{AppState, Mode};
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
+    const REDO: &str = if cfg!(target_os = "macos") {
+        "cmd-shift-z"
+    } else {
+        "ctrl-y"
+    };
+
     #[gpui_kit::test]
-    fn ctrl_a_selects_the_whole_draft(cx: &mut TestAppContext) {
+    fn select_all_selects_the_whole_draft(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let mode = Mode {
@@ -293,7 +298,7 @@ mod keys {
                 window.input("first line", cx);
                 window.press("shift-enter", cx);
                 window.input("second line", cx);
-                window.press("ctrl-a", cx);
+                window.press("secondary-a", cx);
                 window.input("X", cx);
                 composer.read(cx).input.read(cx).value()
             })
@@ -378,7 +383,7 @@ mod keys {
                 gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png_bytes(side)),
             )],
         });
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
     }
 
     fn image_ids(composer: &Composer) -> usize {
@@ -404,7 +409,6 @@ mod keys {
         })
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn a_pasted_image_sits_at_the_cursor_and_is_sent_there(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -454,14 +458,13 @@ mod keys {
                 gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, wide_png_bytes()),
             )],
         });
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         typist.act(|window, _| window.refresh());
         typist.type_text("and then more text");
         typist.act(|window, _| window.refresh());
         assert!(caret_is_visible(&mut typist));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn deleting_the_token_drops_the_image_and_undo_brings_it_back(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -474,13 +477,12 @@ mod keys {
         let outgoing = typist.outgoing();
         assert!(outgoing.images.is_empty());
         assert_eq!(outgoing.html(), "ab");
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "a\u{FFFC}b");
         assert_eq!(image_tokens(&mut typist), vec![(1..4, true)]);
         assert_eq!(typist.outgoing().images.len(), 1);
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn the_remove_button_drops_the_image_and_one_undo_brings_it_back(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -500,20 +502,23 @@ mod keys {
         assert_eq!(typist.value(), "abcd");
         assert!(image_tokens(&mut typist).is_empty());
         assert!(typist.outgoing().images.is_empty());
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "ab\u{FFFC}cd");
         assert_eq!(image_tokens(&mut typist), vec![(2..5, true)]);
         assert_eq!(typist.outgoing().images.len(), 1);
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn images_are_sent_in_the_order_they_appear_in_the_text(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("x");
         paste_image(&mut typist, 2);
         typist.type_text("y");
-        typist.press("ctrl-home");
+        typist.press(if cfg!(target_os = "macos") {
+            "cmd-up"
+        } else {
+            "ctrl-home"
+        });
         paste_image(&mut typist, 4);
         assert_eq!(typist.value(), "\u{FFFC}x\u{FFFC}y");
         let outgoing = typist.outgoing();
@@ -532,7 +537,6 @@ mod keys {
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn an_image_alone_can_be_sent_and_never_leaks_into_copied_text(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -543,12 +547,11 @@ mod keys {
         assert_eq!(outgoing.text(), "");
         assert_eq!(outgoing.images.len(), 1);
         typist.type_text("hi");
-        typist.press("ctrl-a ctrl-c");
+        typist.press("secondary-a secondary-c");
         let copied = typist.cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some("hi"));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn an_inserted_gif_alone_can_be_sent_and_undo_removes_it(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -578,7 +581,7 @@ mod keys {
                 .starts_with("<img src=\"https://media0.giphy.com/")
         );
         assert!(outgoing.extras().images.is_empty());
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "");
         assert!(!typist.cx.update(|cx| composer.read(cx).can_send(cx)));
     }
@@ -768,13 +771,12 @@ mod keys {
         assert_eq!(typist.value(), "hi :delayed-cat:! ");
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn replacing_a_converted_emoji_does_not_restore_its_shortcode(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text(":team-party:");
         assert!(typist.outgoing().html().contains("team-party;demo-party"));
-        typist.press("ctrl-a");
+        typist.press("secondary-a");
         typist.type_text(":team-wa");
         typist.press("tab");
         assert!(typist.outgoing().html().contains("team-wave;demo-wave"));
@@ -867,14 +869,13 @@ mod keys {
         assert_eq!(typist.value(), "a\u{1F44D}b");
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn pasted_text_loses_object_marks(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("a\u{FFFC}b".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         assert_eq!(typist.value(), "ab");
     }
 
@@ -1063,19 +1064,17 @@ mod keys {
         assert!(typist.draft().marks().is_empty());
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
-    fn ctrl_z_takes_an_autolink_back(cx: &mut TestAppContext) {
+    fn undo_takes_an_autolink_back(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("https://a.b ");
         assert_eq!(typist.draft().marks().len(), 1);
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert!(typist.draft().marks().is_empty());
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
-    fn pasted_url_is_linked_and_ctrl_z_restores_the_raw_text(cx: &mut TestAppContext) {
+    fn pasted_url_is_linked_and_undo_restores_the_raw_text(cx: &mut TestAppContext) {
         use teams_core::{Mark, MarkKind};
 
         let mut typist = typist(cx);
@@ -1084,7 +1083,7 @@ mod keys {
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                 "x https://a.b y".to_owned(),
             ));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         assert_eq!(typist.value(), "x https://a.b y");
         assert_eq!(
             typist.draft().marks(),
@@ -1093,12 +1092,11 @@ mod keys {
                 kind: MarkKind::Link("https://a.b".into())
             }]
         );
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "x https://a.b y");
         assert!(typist.draft().marks().is_empty());
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn pasted_windows_lines_link_their_urls(cx: &mut TestAppContext) {
         use teams_core::MarkKind;
@@ -1111,7 +1109,7 @@ mod keys {
 two https://c.d"
                     .to_owned(),
             ));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         assert_eq!(
             typist.value(),
             "one https://a.b
@@ -1203,7 +1201,6 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn a_url_only_paste_links_without_the_paste_hint(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -1212,7 +1209,7 @@ two https://c.d"
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                 "x https://a.b y".to_owned(),
             ));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         assert_eq!(typist.draft().marks().len(), 1);
         let composer = typist.composer.clone();
         assert!(
@@ -1220,7 +1217,7 @@ two https://c.d"
                 .cx
                 .update(|cx| composer.read(cx).paste_hint.is_none())
         );
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert!(typist.draft().marks().is_empty());
     }
 
@@ -1323,16 +1320,15 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
-    fn pasted_markdown_converts_and_ctrl_z_restores_the_raw_text(cx: &mut TestAppContext) {
+    fn pasted_markdown_converts_and_undo_restores_the_raw_text(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                 "**hi** there".to_owned(),
             ));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         assert_eq!(typist.value(), "hi there");
         let composer = typist.composer.clone();
         assert!(
@@ -1340,12 +1336,11 @@ two https://c.d"
                 .cx
                 .update(|cx| composer.read(cx).paste_hint.is_some())
         );
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "**hi** there");
         assert!(typist.draft().marks().is_empty());
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn pasted_tab_separated_text_stays_text_like_in_teams(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -1353,7 +1348,7 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string(pasted.to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         assert_eq!(typist.value(), pasted);
         assert!(
             typist
@@ -1364,28 +1359,26 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn copy_and_paste_inside_the_composer_keeps_formatting(cx: &mut TestAppContext) {
         use teams_core::{FormatState, MarkKind};
 
         let mut typist = typist(cx);
         typist.type_text("`code` ");
-        typist.press("ctrl-a ctrl-c end ctrl-v");
+        typist.press("secondary-a secondary-c end secondary-v");
         assert_eq!(typist.value(), "code code ");
         assert_eq!(typist.draft().state(5..9, &MarkKind::Code), FormatState::On);
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn undo_brings_the_formatting_back_with_the_text(cx: &mut TestAppContext) {
         use teams_core::{FormatState, MarkKind};
 
         let mut typist = typist(cx);
         typist.type_text("~~old~~");
-        typist.press("ctrl-a");
+        typist.press("secondary-a");
         typist.type_text("new");
-        typist.press("ctrl-z ctrl-z");
+        typist.press("secondary-z secondary-z");
         assert_eq!(typist.value(), "old");
         assert_eq!(
             typist.draft().state(0..3, &MarkKind::Strike),
@@ -1417,22 +1410,20 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
-    fn ctrl_z_takes_back_bold_before_the_typing_and_ctrl_y_redoes_it(cx: &mut TestAppContext) {
+    fn undo_takes_back_bold_before_the_typing_and_redo_restores_it(cx: &mut TestAppContext) {
         use teams_core::{FormatState, MarkKind};
 
         let mut typist = typist(cx);
         typist.type_text("hello");
         typist.press("shift-left shift-left ctrl-b");
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "hello");
         assert!(typist.draft().marks().is_empty());
-        typist.press("ctrl-y");
+        typist.press(REDO);
         assert_eq!(typist.draft().state(3..5, &MarkKind::Bold), FormatState::On);
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn undo_after_typing_undoes_the_typing_not_an_older_bold(cx: &mut TestAppContext) {
         use teams_core::{FormatState, MarkKind};
@@ -1443,7 +1434,7 @@ two https://c.d"
         typist.type_text(" x");
         typist.press("backspace backspace");
         assert_eq!(typist.value(), "hello");
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_ne!(typist.value(), "hello");
         assert_eq!(typist.draft().state(3..5, &MarkKind::Bold), FormatState::On);
     }
@@ -1580,13 +1571,12 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn copied_code_has_no_padding_in_the_plain_text(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("```");
         typist.type_text("  x");
-        typist.press("ctrl-a ctrl-c");
+        typist.press("secondary-a secondary-c");
         let text = typist.cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(text.as_deref(), Some("  x"));
     }
@@ -1595,7 +1585,7 @@ two https://c.d"
     fn a_refused_link_keeps_the_field_open_and_says_why(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("docs");
-        typist.press("ctrl-a ctrl-k");
+        typist.press("secondary-a ctrl-k");
         typist.type_text("javascript:alert(1)");
         typist.press("enter");
         let composer = typist.composer.clone();
@@ -1617,14 +1607,13 @@ two https://c.d"
         }));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn undo_takes_back_a_list_toggle_then_the_bold_before_it(cx: &mut TestAppContext) {
         use teams_core::{FormatState, LineKind, MarkKind};
 
         let mut typist = typist(cx);
         typist.type_text("hello");
-        typist.press("ctrl-a ctrl-b");
+        typist.press("secondary-a ctrl-b");
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
             composer.update(cx, |composer, cx| {
@@ -1632,27 +1621,26 @@ two https://c.d"
             })
         });
         assert_eq!(typist.value(), "• hello");
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "hello");
         assert_eq!(typist.draft().state(0..5, &MarkKind::Bold), FormatState::On);
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert!(typist.draft().marks().is_empty());
         assert_eq!(typist.draft().lines(), [LineKind::Text]);
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn redo_brings_back_typing_and_bold_in_order(cx: &mut TestAppContext) {
         use teams_core::{FormatState, MarkKind};
 
         let mut typist = typist(cx);
         typist.type_text("hello");
-        typist.press("ctrl-a ctrl-b ctrl-z ctrl-z");
+        typist.press("secondary-a ctrl-b secondary-z secondary-z");
         assert_eq!(typist.value(), "");
-        typist.press("ctrl-y");
+        typist.press(REDO);
         assert_eq!(typist.value(), "hello");
         assert!(typist.draft().marks().is_empty());
-        typist.press("ctrl-y");
+        typist.press(REDO);
         assert_eq!(typist.draft().state(0..5, &MarkKind::Bold), FormatState::On);
     }
 
@@ -1663,7 +1651,6 @@ two https://c.d"
             .update(|cx| composer.read(cx).input.read(cx).cursor())
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn typing_elsewhere_is_its_own_undo_step_and_undo_puts_the_caret_there(
         cx: &mut TestAppContext,
@@ -1672,10 +1659,10 @@ two https://c.d"
         typist.type_text("hello");
         typist.press("home");
         typist.type_text("X");
-        typist.press("end ctrl-z");
+        typist.press("end secondary-z");
         assert_eq!(typist.value(), "hello");
         assert_eq!(cursor(&mut typist), 0);
-        typist.press("ctrl-y");
+        typist.press(REDO);
         assert_eq!(typist.value(), "Xhello");
         assert_eq!(cursor(&mut typist), 1);
     }
@@ -1697,18 +1684,17 @@ two https://c.d"
         typist.act(|window, cx| window.render_frame(cx));
         let before = scroll(&mut typist);
         assert!(before < gpui_kit::px(0.));
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         typist.act(|window, cx| window.render_frame(cx));
         assert_eq!(scroll(&mut typist), before);
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
-    fn a_smiley_taken_back_with_ctrl_z_is_sent_as_typed(cx: &mut TestAppContext) {
+    fn a_smiley_taken_back_with_undo_is_sent_as_typed(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("ok :) ");
         assert!(typist.value().contains('🙂'));
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "ok :) ");
         assert_eq!(typist.outgoing().text(), "ok :)");
     }
@@ -1716,12 +1702,11 @@ two https://c.d"
     #[gpui_kit::test]
     fn an_undo_with_nothing_to_undo_leaves_conversions_working(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         typist.type_text("**a**");
         assert_eq!(typist.value(), "a");
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn code_blocks_take_markdown_and_smileys_literally(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -1730,7 +1715,7 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("**x**".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         assert_eq!(
             typist.value(),
             format!("{}:) :team-wave: **x**", teams_core::CODE_HEADER_MARK)
@@ -1844,6 +1829,79 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn the_mention_picker_filters_while_an_ime_composes(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        let mark = |typist: &mut Typist<'_>, text: &str| {
+            let input = typist.cx.update(|cx| composer.read(cx).input.clone());
+            typist.act(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.replace_and_mark_text_in_range(None, text, None, window, cx)
+                })
+            });
+        };
+        let names = |typist: &mut Typist<'_>| -> Vec<String> {
+            typist.cx.update(|cx| {
+                let popup = composer.read(cx).popup.as_ref().expect("an open picker");
+                popup
+                    .candidates
+                    .iter()
+                    .map(|candidate| candidate.display_name().to_owned())
+                    .collect()
+            })
+        };
+
+        typist.type_text("@");
+        let everybody = names(&mut typist);
+        assert!(everybody.len() > 1);
+        mark(&mut typist, "m");
+        mark(&mut typist, "ma");
+        assert_eq!(names(&mut typist), ["Mara Lindqvist"]);
+        mark(&mut typist, "");
+        assert_eq!(names(&mut typist), everybody);
+
+        mark(&mut typist, "ma");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.accept_mention(window, cx))
+        });
+        assert_eq!(typist.value(), "@Mara Lindqvist ");
+        assert_eq!(typist.draft().text(), "@Mara Lindqvist ");
+        assert_eq!(typist.outgoing().mentions.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_closed_mention_picker_stays_closed_while_an_ime_composes(cx: &mut TestAppContext) {
+        use gpui_kit::EntityInputHandler as _;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.conversation_id = Some("demo-chat-release".to_owned())
+            })
+        });
+        typist.type_text("@");
+        let input = typist.cx.update(|cx| composer.read(cx).input.clone());
+        typist.act(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, "ma", None, window, cx)
+            })
+        });
+        assert!(typist.cx.update(|cx| composer.read(cx).popup_is_open()));
+        typist.act(|_, cx| composer.update(cx, |composer, _| composer.close_popup()));
+        typist.act(|_, cx| input.update(cx, |_, cx| cx.notify()));
+        let open = typist.cx.update(|cx| composer.read(cx).popup.is_some());
+        assert!(!open, "a caret blink must not reopen the picker");
+    }
+
+    #[gpui_kit::test]
     fn a_table_takes_tab_grows_a_row_at_the_end_and_sends_as_teams_html(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("before");
@@ -1894,12 +1952,11 @@ two https://c.d"
         assert!(!format_bar_open(&mut typist));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn ctrl_alt_x_strikes_through_now_that_ctrl_shift_x_is_format(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         typist.type_text("gone");
-        typist.press("ctrl-a ctrl-alt-x");
+        typist.press("secondary-a ctrl-alt-x");
         assert_eq!(typist.outgoing().html(), "<s>gone</s>");
         assert!(!format_bar_open(&mut typist));
     }
@@ -1983,9 +2040,8 @@ two https://c.d"
         assert_eq!(shape(&mut typist), (1, 1));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
-    fn ctrl_a_highlights_a_table_like_selected_text(cx: &mut TestAppContext) {
+    fn select_all_highlights_a_table_like_selected_text(cx: &mut TestAppContext) {
         use gpui_kit::VisualTestContext;
 
         use super::super::table::SELECTED_TABLE_TAG;
@@ -2000,7 +2056,7 @@ two https://c.d"
         let mut visual = VisualTestContext::from_window(handle, typist.cx);
         visual.update(|window, cx| window.render_frame(cx));
         assert!(visual.debug_bounds(SELECTED_TABLE_TAG).is_none());
-        visual.simulate_keystrokes("ctrl-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.run_until_parked();
         visual.update(|window, cx| window.render_frame(cx));
         assert!(visual.debug_bounds(SELECTED_TABLE_TAG).is_some());
@@ -2019,7 +2075,6 @@ two https://c.d"
         assert!(typist.draft().lines().iter().all(|kind| !kind.is_table()));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn a_pasted_markdown_table_becomes_a_table(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2028,7 +2083,7 @@ two https://c.d"
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                 "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
             ));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         assert!(typist.draft().lines()[0].is_table());
         assert_eq!(
             typist.outgoing().html(),
@@ -2038,7 +2093,6 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn typing_after_a_pasted_table_goes_below_it(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2047,7 +2101,7 @@ two https://c.d"
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                 "| A | B |\n|---|---|\n| 1 | 2 |".to_owned(),
             ));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         typist.type_text("x");
         let draft = typist.draft();
         assert!(draft.lines()[0].is_table());
@@ -2059,7 +2113,6 @@ two https://c.d"
         assert!(draft.text().ends_with("\nx"));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn plain_text_pasted_in_a_table_cell_stays_in_the_cell(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2069,12 +2122,11 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("pasted".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         let html = typist.outgoing().html();
         assert!(html.contains("<td>apasted</td>"), "{html}");
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn markdown_mode_pastes_html_as_plain_text(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2093,7 +2145,7 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("A\tB\n1\t2".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert!(!typist.draft().lines()[0].is_table());
         let html = typist.outgoing().html();
@@ -2119,7 +2171,6 @@ two https://c.d"
         cx.update(|cx| assert_eq!(composer.read(cx).draft.text(), ""));
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn a_format_switched_in_a_cell_does_not_follow_a_row_insert(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2139,7 +2190,6 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn pasted_html_keeps_its_formatting_like_teams(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2157,7 +2207,7 @@ two https://c.d"
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                 "Created\nAgent: AI__MCP__DEV\nCheck\tResult\nSync\tRan SV__X".to_owned(),
             ));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(
             typist.outgoing().html(),
@@ -2169,7 +2219,6 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn an_image_in_pasted_html_goes_in_at_its_place(cx: &mut TestAppContext) {
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -2184,7 +2233,7 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("see !".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(typist.value(), "xsee \u{FFFC}!y");
         let outgoing = typist.outgoing();
@@ -2749,7 +2798,6 @@ two https://c.d"
 
     const ONE_BY_ONE_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn an_image_pasted_after_bold_text_is_not_bold(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2761,7 +2809,7 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("boldplain".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(
             typist.outgoing().html(),
@@ -2770,7 +2818,6 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn an_image_only_paste_while_editing_pastes_its_text(cx: &mut TestAppContext) {
         use super::super::{EditPreview, Outgoing};
@@ -2799,7 +2846,7 @@ two https://c.d"
                 composer.begin_edit(draft, window, cx);
             });
         });
-        typist.press("ctrl-a");
+        typist.press("secondary-a");
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
             *html.borrow_mut() = Some(format!(
                 "<p><img alt=\"logo\" src=\"data:image/png;base64,{ONE_BY_ONE_PNG_B64}\"></p>"
@@ -2808,7 +2855,7 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("logo".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(
             typist.value(),
@@ -2818,7 +2865,6 @@ two https://c.d"
         );
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn pasted_images_that_cannot_be_fetched_take_no_attachment_slot(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2834,7 +2880,7 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("Header".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|slot| slot.borrow_mut().take());
         let outgoing = typist.outgoing();
         let composer = typist.composer.clone();
@@ -2926,7 +2972,6 @@ two https://c.d"
         });
     }
 
-    #[cfg_attr(target_os = "macos", ignore = "needs Ctrl bindings")]
     #[gpui_kit::test]
     fn one_undo_takes_back_a_paste_with_its_pictures(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
@@ -2939,12 +2984,12 @@ two https://c.d"
         typist
             .cx
             .write_to_clipboard(gpui_kit::ClipboardItem::new_string("hello".to_owned()));
-        typist.press("ctrl-v");
+        typist.press("secondary-v");
         super::super::upload::TEST_CLIPBOARD_HTML.with(|html| html.borrow_mut().take());
         assert_eq!(typist.outgoing().images.len(), 1);
-        typist.press("ctrl-z");
+        typist.press("secondary-z");
         assert_eq!(typist.value(), "hi ");
-        typist.press("ctrl-y");
+        typist.press(REDO);
         assert_eq!(typist.outgoing().images.len(), 1);
     }
 

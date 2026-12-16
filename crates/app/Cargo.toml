@@ -55,6 +55,7 @@ webview.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 browser.workspace = true
+gpui-pre-linux = { version = "=0.3.8", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 browser.workspace = true

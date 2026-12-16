@@ -241,6 +241,10 @@ fn reply_url(event_id: &str, reply: Reply) -> String {
     format!("{}/{}", event_item_url(event_id), reply.action())
 }
 
+fn forward_url(event_id: &str) -> String {
+    format!("{}/forward", event_item_url(event_id))
+}
+
 fn lookup_url(ical_uid: &str) -> String {
     format!(
         "{}?$filter={}&$select=id&$top=1",
@@ -351,6 +355,28 @@ impl<T: CardTransport> Calendar<T> {
         Err(api_error(retried, &reply_url(&graph_id, reply)))
     }
 
+    pub async fn forward(
+        &self,
+        event_id: &str,
+        ical_uid: Option<&str>,
+        recipients: &[Attendee],
+        comment: &str,
+    ) -> Result<()> {
+        let answer = self.send_forward(event_id, recipients, comment).await?;
+        if answer.is_success() {
+            return Ok(());
+        }
+        let Some(ical_uid) = ical_uid.filter(|_| answer.status == NOT_FOUND) else {
+            return Err(api_error(answer, &forward_url(event_id)));
+        };
+        let graph_id = self.graph_event_id(ical_uid).await?;
+        let retried = self.send_forward(&graph_id, recipients, comment).await?;
+        if retried.is_success() {
+            return Ok(());
+        }
+        Err(api_error(retried, &forward_url(&graph_id)))
+    }
+
     pub async fn event_details(&self, event_id: &str, ical_uid: Option<&str>) -> Result<Value> {
         let answer = self.fetch_event(event_id).await?;
         if answer.is_success() {
@@ -427,6 +453,27 @@ impl<T: CardTransport> Calendar<T> {
             json!({
                 "comment": if send_response { comment } else { "" },
                 "sendResponse": send_response,
+            }),
+        );
+        self.transport
+            .send(request, Scope::graph(CALENDARS_SCOPE))
+            .await
+    }
+
+    async fn send_forward(
+        &self,
+        event_id: &str,
+        recipients: &[Attendee],
+        comment: &str,
+    ) -> Result<session::ApiResponse> {
+        let request = Request::with_body(
+            Method::Post,
+            forward_url(event_id),
+            json!({
+                "toRecipients": recipients.iter().map(|recipient| json!({
+                    "emailAddress": {"address": recipient.address, "name": recipient.name},
+                })).collect::<Vec<_>>(),
+                "comment": comment,
             }),
         );
         self.transport
@@ -749,6 +796,52 @@ mod tests {
         assert_eq!(
             sent[0].2,
             Some(json!({"comment": "See you there", "sendResponse": true}))
+        );
+    }
+
+    #[tokio::test]
+    async fn forward_posts_the_recipients_and_note() {
+        let calendar = Calendar::with_transport(Scripted::new(vec![(202, Value::Null)]), "emea");
+        let ada = Attendee {
+            name: "Ada Example".into(),
+            address: "ada@example.com".into(),
+        };
+        calendar
+            .forward("AAMk=", None, &[ada], "Join us")
+            .await
+            .unwrap();
+        let sent = calendar.transport.sent.lock().unwrap();
+        assert_eq!(
+            sent[0].1,
+            "https://graph.microsoft.com/v1.0/me/events/AAMk%3D/forward"
+        );
+        assert_eq!(
+            sent[0].2,
+            Some(json!({
+                "toRecipients": [{"emailAddress": {"address": "ada@example.com", "name": "Ada Example"}}],
+                "comment": "Join us",
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn forward_retries_by_ical_uid_when_the_id_is_gone() {
+        let calendar = Calendar::with_transport(
+            Scripted::new(vec![
+                (404, Value::Null),
+                (200, json!({"value": [{"id": "fresh"}]})),
+                (202, Value::Null),
+            ]),
+            "emea",
+        );
+        calendar
+            .forward("stale", Some("uid-1"), &[], "")
+            .await
+            .unwrap();
+        let sent = calendar.transport.sent.lock().unwrap();
+        assert_eq!(
+            sent[2].1,
+            "https://graph.microsoft.com/v1.0/me/events/fresh/forward"
         );
     }
 

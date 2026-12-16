@@ -903,7 +903,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if matches!(result, Ok(Ok(Delivered::WithoutBanner))) {
-            self.notice = Some(POSTED_WITHOUT_BANNER.to_owned());
+            self.notice = Some(tr("conversation.notice.posted_without_banner"));
         }
         if let Ok(Ok(Delivered::Complete {
             message_id: Some(message_id),

@@ -136,6 +136,20 @@ fn play_on_rodio(
 
 #[cfg(target_os = "linux")]
 fn open_default_and_play(bytes: Vec<u8>, looped: bool, stop: &AtomicBool) -> Result<(), String> {
+    if let Ok(decoded) = decode(&bytes) {
+        match play_on_pulse(None, &decoded, looped, stop) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                if stop.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                note_missing_once(
+                    "pulse:default",
+                    format!("sound: default pulse output failed ({error}), trying ALSA default"),
+                );
+            }
+        }
+    }
     let mut sink = rodio::DeviceSinkBuilder::open_default_sink()
         .map_err(|error| format!("cannot open audio output: {error}"))?;
     play_on_rodio(&mut sink, bytes, looped, stop)
@@ -369,7 +383,7 @@ fn pulse_sinks() -> Option<Vec<PulseSink>> {
 
 #[cfg(target_os = "linux")]
 fn play_on_pulse(
-    sink_name: &str,
+    sink_name: Option<&str>,
     decoded: &Decoded,
     looped: bool,
     stop: &AtomicBool,
@@ -391,17 +405,18 @@ fn play_on_pulse(
             decoded.rate, decoded.channels
         ));
     }
+    let label = sink_name.unwrap_or("default");
     let simple = Simple::new(
         None,
         "rusty-teams",
         Direction::Playback,
-        Some(sink_name),
+        sink_name,
         "call tone",
         &spec,
         None,
         None,
     )
-    .map_err(|error| format!("pulse open {sink_name}: {error}"))?;
+    .map_err(|error| format!("pulse open {label}: {error}"))?;
     let frame = decoded.channels as usize;
     let chunk = (decoded.rate as usize / 10).max(1) * frame.max(1);
     loop {
@@ -437,7 +452,7 @@ fn play_linux(bytes: Vec<u8>, looped: bool, stop: &AtomicBool) -> Result<(), Str
             Some(sinks) => {
                 if let Some(sink) = matching_sink(&sinks, &key) {
                     let decoded = decode(&bytes)?;
-                    match play_on_pulse(&sink.name, &decoded, looped, stop) {
+                    match play_on_pulse(Some(&sink.name), &decoded, looped, stop) {
                         Ok(()) => return Ok(()),
                         Err(error)
                             if error.starts_with("pulse open ")

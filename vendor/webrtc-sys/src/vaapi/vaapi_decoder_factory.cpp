@@ -17,6 +17,7 @@
 #include "absl/strings/match.h"
 #include "api/video_codecs/av1_profile.h"
 #include "api/video_codecs/h264_profile_level_id.h"
+#include "livekit/vaapi_probe.h"
 #include "media/base/media_constants.h"
 #include "modules/video_coding/codecs/av1/av1_svc_config.h"
 #include "modules/video_coding/codecs/h264/include/h264.h"
@@ -129,6 +130,9 @@ VaapiDecodeProbeResult ProbeVaapiDecode() {
   }
 
   for (const char* path : kDrmRenderNodes) {
+    if (!livekit_ffi::IsVaapiDrmNodeSafe(path)) {
+      continue;
+    }
     const int fd = open(path, O_RDWR | O_CLOEXEC);
     if (fd < 0) {
       continue;

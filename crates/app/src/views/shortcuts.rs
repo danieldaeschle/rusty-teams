@@ -281,6 +281,15 @@ pub fn keys_for_label(label: &str) -> Option<String> {
 }
 
 pub fn display_keys(keys: &str) -> String {
+    format_keys(keys, true)
+}
+
+/// Keep English key names searchable when a different UI language is selected.
+pub(super) fn english_display_keys(keys: &str) -> String {
+    format_keys(keys, false)
+}
+
+fn format_keys(keys: &str, localized: bool) -> String {
     let (modifiers, key) = match keys.strip_suffix("--") {
         Some(modifiers) => (modifiers, "-"),
         None => keys.rsplit_once('-').unwrap_or(("", keys)),
@@ -289,22 +298,30 @@ pub fn display_keys(keys: &str) -> String {
         .split('-')
         .filter(|part| !part.is_empty())
         .chain([key])
-        .map(|part| match part {
-            "ctrl" => "Ctrl".to_owned(),
-            "cmd" => "Cmd".to_owned(),
-            "alt" => "Alt".to_owned(),
-            "shift" => "Shift".to_owned(),
-            "up" => "Up".to_owned(),
-            "down" => "Down".to_owned(),
-            "enter" => "Enter".to_owned(),
-            "space" => "Space".to_owned(),
-            "pageup" => "Page Up".to_owned(),
-            "pagedown" => "Page Down".to_owned(),
-            "home" => "Home".to_owned(),
-            "end" => "End".to_owned(),
-            "=" => "Plus".to_owned(),
-            "-" => "Minus".to_owned(),
-            other => other.to_uppercase(),
+        .map(|part| {
+            let (catalog_key, english) = match part {
+                "ctrl" => return "Ctrl".to_owned(),
+                "cmd" => return "Cmd".to_owned(),
+                "alt" => return "Alt".to_owned(),
+                "shift" => ("shortcuts.key.shift", "Shift"),
+                "up" => ("shortcuts.key.up", "Up"),
+                "down" => ("shortcuts.key.down", "Down"),
+                "enter" => ("shortcuts.key.enter", "Enter"),
+                "space" => ("shortcuts.key.space", "Space"),
+                "pageup" => ("shortcuts.key.page_up", "Page Up"),
+                "pagedown" => ("shortcuts.key.page_down", "Page Down"),
+                "home" => ("shortcuts.key.home", "Home"),
+                "end" => ("shortcuts.key.end", "End"),
+                "=" => ("shortcuts.key.plus", "Plus"),
+                "-" => ("shortcuts.key.minus", "Minus"),
+                "escape" => ("shortcuts.key.escape", "Esc"),
+                other => return other.to_uppercase(),
+            };
+            if localized {
+                tr(catalog_key)
+            } else {
+                english.to_owned()
+            }
         })
         .collect::<Vec<_>>()
         .join("+")
@@ -343,7 +360,7 @@ mod tests {
 
     use gpui_kit::{KeyContext, Keystroke, TestAppContext};
 
-    use super::{Group, SHORTCUTS, Scope, Shortcut, display_keys, shortcuts_in};
+    use super::{Group, SHORTCUTS, Scope, Shortcut, display_keys, label_text, shortcuts_in};
     use crate::views::shell::bind_keys;
 
     fn bound_action(cx: &mut TestAppContext, keys: &str, contexts: &[&str]) -> Option<String> {
@@ -368,6 +385,39 @@ mod tests {
 
     fn action_name(shortcut: &Shortcut) -> String {
         shortcut.bindings()[0].action().name().to_owned()
+    }
+
+    #[test]
+    fn shortcut_keys_are_displayed_in_french() {
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        assert_eq!(display_keys("ctrl-shift-a"), "Ctrl+Maj+A");
+        assert_eq!(display_keys("pageup"), "Page préc.");
+        assert_eq!(display_keys("home"), "Début");
+        assert_eq!(display_keys("alt-shift--"), "Alt+Maj+Moins");
+    }
+
+    #[test]
+    fn every_shortcut_label_resolves_in_english_german_and_french() {
+        let _guard = crate::i18n::locale_test_lock();
+        for locale in ["en", "de", "fr"] {
+            app_base::ui_locale::apply_locale(locale);
+            for shortcut in SHORTCUTS {
+                let text = label_text(shortcut.label);
+                assert!(
+                    !text.starts_with("shortcuts.label.") && !text.is_empty(),
+                    "{locale}: {} resolved to {text}",
+                    shortcut.label
+                );
+                if locale == "en" {
+                    assert_eq!(text, shortcut.label);
+                }
+            }
+        }
+        assert_eq!(
+            label_text("Scroll messages to the top"),
+            "Aller au début de la conversation"
+        );
     }
 
     #[gpui_kit::test]

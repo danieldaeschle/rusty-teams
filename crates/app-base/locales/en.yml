@@ -121,6 +121,7 @@ settings:
     theme: THEME
     appearance_and_sound: APPEARANCE AND SOUND
     sound: SOUND
+    spellcheck: SPELL CHECK
     access: "ACCESS"
     audio_devices: "AUDIO DEVICES"
     camera: "CAMERA"
@@ -253,6 +254,12 @@ settings:
     behavior_auto: Auto-translate all messages
     behavior_never: Never translate
     never_translate: Never translate messages in these languages
+    spellcheck: Spell check
+    spellcheck_detail: Underline misspelled words in the compose box
+    spellcheck_languages: Languages
+    spellcheck_languages_detail: Dictionaries the system lacks are downloaded from GitHub (wooorm/dictionaries)
+    spellcheck_download_failed: "Couldn't download: %{languages}"
+    spellcheck_downloading: "%{language} (downloading...)"
   notifications:
     flash_taskbar: Flash taskbar when notifications are received
     flash_taskbar_detail: "On new messages, until you open the window"
@@ -412,8 +419,10 @@ settings:
 rail:
   activity: Activity
   chat: Chat
+  chat_short: Chat
   teams: Teams
   calendar: Calendar
+  calendar_short: Calendar
   calls: Calls
   agents: Agents
   shortcut_activity: Open Activity
@@ -483,6 +492,7 @@ notify:
   join: Join
   snooze: Snooze
   reply_placeholder: Reply ...
+  test_message: "This is a test notification."
   mention: Mention
   new_count: "%{count} new"
   hint_send: send
@@ -565,6 +575,9 @@ calls:
     no_calls: No calls yet
     video_starts_once_connected: Video starts once the call is connected
     call_transferred: Call transferred
+    call_transferred_to: "Call transferred to %{name}"
+    hand_raised: "Your hand is raised"
+    pick_background_picture: "Pick a JPG or PNG picture"
     transfer_failed: The transfer did not go through
     recording_join_failed: The recording service could not join
     echo_test_failed: The test call could not start
@@ -831,6 +844,7 @@ calls:
     call_ended: "Call ended"
     call_cancelled: "Call cancelled"
     call_failed: "Call failed: %{message}"
+    unexpected_stop: "The call stopped unexpectedly"
     peer_declined: "%{name} declined"
     no_answer: "No answer"
     peer_unavailable: "%{name} is not available"
@@ -1033,6 +1047,9 @@ calendar:
     email_guests: Email guests
     canceled_prefix: "Canceled: "
     no_title: (No title)
+    forward: Forward
+    forward_occurrence: Forward occurrence
+    forward_series: Forward series
   view:
     title: Calendar
     today: Today
@@ -1095,6 +1112,12 @@ calendar:
     m12: December
   dialog:
     request_cancelled: "The request was cancelled."
+  forward:
+    title: Forward meeting
+    series_title: Forward series
+    note_placeholder: Add a note (optional)
+    err_no_people: Add at least one person.
+    err_read_only: "Read-only mode: meeting not forwarded"
 agents:
   start:
     new_session: New session
@@ -1354,6 +1377,19 @@ shortcuts:
   search: "Search by action or keys"
   empty: "No matching shortcuts"
   title: Keyboard shortcuts
+  key:
+    shift: "Shift"
+    up: "Up"
+    down: "Down"
+    enter: "Enter"
+    space: "Space"
+    page_up: "Page Up"
+    page_down: "Page Down"
+    home: "Home"
+    end: "End"
+    plus: "Plus"
+    minus: "Minus"
+    escape: "Esc"
   group:
     general: General
     navigation: Navigation
@@ -1413,6 +1449,10 @@ shortcuts:
     reset_zoom_on_shared_content: "Reset zoom on shared content"
     schedule_send: "Schedule send"
     search_and_switch_chats: "Search and switch chats"
+    scroll_messages_up_one_page: "Scroll messages up one page"
+    scroll_messages_down_one_page: "Scroll messages down one page"
+    scroll_messages_to_the_top: "Scroll messages to the top"
+    scroll_messages_to_the_bottom: "Scroll messages to the bottom"
     send_expanded_compose_box: "Send (expanded compose box)"
     set_presence_status_to_available: "Set presence status to Available"
     set_presence_status_to_away: "Set presence status to Away"
@@ -1556,6 +1596,16 @@ conversation:
   notes:
     text: "This chat is just for you...with you. Use it for drafts, send files to yourself, or get to know chat features a little better."
     title: "This is your space"
+  drop:
+    one_file: "1 file"
+    files: "%{count} files"
+    attach_to: "Drop to attach to %{title}"
+    chat_detail: "%{files}. Images go into the message, other files to your OneDrive."
+    channel_detail: "%{files}. Images go into the message, other files to the channel's Files."
+    upload_to: "Drop to upload to %{title}"
+    library_detail: "%{files}. Files go into the folder you have open."
+    new_chat: "Drop to attach to the new chat"
+    new_chat_detail: "%{files}. Images go into the message. Files can be added once the chat exists."
   notice:
     add_person: "Add at least one person first"
     create_failed: "Couldn't create the chat."
@@ -1572,6 +1622,7 @@ conversation:
     message_not_found: "Could not find the message"
     no_access: "No access to this chat"
     not_connected: "not connected"
+    posted_without_banner: "Posted, but Teams did not take the banner."
     not_connected_nothing_sent: "Not connected yet: nothing was sent"
     not_sent: "Not sent: %{error}"
     reaction_failed: "Reaction failed: %{error}"
@@ -1594,6 +1645,7 @@ conversation:
     search_transcript: "Search transcript"
   shared:
     folder_name: "Folder name"
+    not_uploaded: "%{name} not uploaded"
   jump_to_newest: "Jump to newest"
   select_chat: "Select a chat or channel"
   loading_older: "Loading older messages"
@@ -1609,6 +1661,8 @@ proposal:
   duration_hours: "%{hours} h"
   duration_hours_minutes: "%{hours} h %{minutes} min"
   free_writing: "%{agent} writes here without review until %{time}"
+  free_writing_request: "%{agent} asks to keep writing here without review for %{duration}"
+  free_writing_request_reason: "%{agent} asks to keep writing here without review for %{duration}: %{reason}"
   just_now: just now
   minutes_ago: "%{count} min ago"
   hours_ago: "%{count} h ago"
@@ -1617,6 +1671,8 @@ proposal:
   proposes_reply: "%{agent} proposes a reply"
   outdated: "%{agent}'s reply is outdated - you answered at %{time}"
   could_not_send: "Could not send - %{reason}"
+  read_only: "read-only mode"
+  not_connected: "not connected yet"
   mentions: "Mentions: %{names}"
   edit: Edit
   discard: Discard
@@ -1629,6 +1685,15 @@ composer:
   placeholder: Type a message
   message_to: "Message %{name}"
   reply_in_thread: Reply in thread
+  spelling:
+    finding_suggestions: Finding suggestions...
+    no_suggestions: No suggestions
+    add_to_dictionary: Add to dictionary
+  menu:
+    cut: Cut
+    copy: Copy
+    paste: Paste
+    select_all: Select all
   attach:
     attach_failed: "Couldn't attach %{name}."
     button: "Attach file"
@@ -1768,6 +1833,7 @@ composer:
     switch_hint: "Choose another model under Settings > Agents, Write with."
     text_only: "%{name} rewrites text only. Move images and tables out of the message first."
     with: "Rewrite with %{name}"
+    writing: "%{name} is writing ..."
   schedule:
     bad_time: "Enter a time like 14:30."
     blocked_blank: "Nothing to schedule yet"
@@ -2303,6 +2369,7 @@ emoji_popup:
   select: "select"
 forward:
   action: "Forward"
+  sent_to: "Forwarded to %{title}"
   attachment: "Attachment"
   message_placeholder: "Add a message (optional)"
   not_connected: "Not connected"
@@ -2464,6 +2531,7 @@ shared_tab:
   saved: "Saved"
   size: "Size"
 switcher:
+  message_in_conversation: "in %{conversation}"
   group_channels: "Channels"
   group_chat_subtitle: "Group chat, %{count} participants"
   group_chats: "Chats"
@@ -2506,6 +2574,12 @@ window_zoom:
 agent_run:
   queued: "Queued"
   starting: "Starting"
+  api_retry_message: "API not responding - retrying (%{message})"
+  api_retry_minutes: "API not responding - retrying in %{count} min"
+  api_retry_seconds: "API not responding - retrying in %{count} s"
+  mcp_unavailable: "MCP server is not running - the agent cannot reply"
+  mcp_tools_unavailable: "MCP tools unavailable: %{error}"
+  mcp_off: "MCP server is off - no reply proposal possible"
   stopping: "Stopping"
   done: "Done"
   done_line: "Done - %{line}"
@@ -2622,6 +2696,7 @@ errors:
   agent:
     no_pipes: "cannot attach to the process pipes"
     no_result: "exited without a result"
+    too_many_tool_calls: "stopped after too many tool calls"
     no_answer: "no answer within 10 seconds"
     not_chat_api: "this agent is a command, not a chat API"
     is_command: "this agent is a command"

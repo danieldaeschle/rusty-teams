@@ -42,6 +42,9 @@ const ZONES: &[(&str, i32, Dst)] = &[
     ("FLE Standard Time", 120, Dst::Europe),
     ("Turkey Standard Time", 180, Dst::None),
     ("Arab Standard Time", 180, Dst::None),
+    ("Arabic Standard Time", 180, Dst::None),
+    ("Jordan Standard Time", 180, Dst::None),
+    ("Syria Standard Time", 180, Dst::None),
     ("Russian Standard Time", 180, Dst::None),
     ("E. Africa Standard Time", 180, Dst::None),
     ("Iran Standard Time", 210, Dst::None),
@@ -247,6 +250,23 @@ mod tests {
             clock("UTC", 2026, 7, 1, 12, 0).as_deref(),
             Some("12:00 +0000")
         );
+    }
+
+    #[test]
+    fn amman_baghdad_and_damascus_keep_utc_plus_three_year_round() {
+        for zone in [
+            "Jordan Standard Time",
+            "Arabic Standard Time",
+            "Syria Standard Time",
+        ] {
+            for month in [1, 7] {
+                assert_eq!(
+                    clock(zone, 2026, month, 1, 12, 0).as_deref(),
+                    Some("15:00 +0300"),
+                    "{zone} in month {month}"
+                );
+            }
+        }
     }
 
     #[test]
