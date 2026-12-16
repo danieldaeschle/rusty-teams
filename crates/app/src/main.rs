@@ -275,6 +275,7 @@ fn main() {
             return;
         }
         sign_out_notice = sign_out::finish_pending(&account);
+        views::image_viewer::remove_opened_pictures(&account);
     }
     #[cfg(any(windows, target_os = "linux"))]
     updater::clean_up_old_binary();

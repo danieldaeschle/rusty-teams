@@ -36,7 +36,7 @@ const LOCAL_IMAGE_PREFIX: &str = "../hostedContents/";
 const LOCAL_IMAGE_SUFFIX: &str = "/$value";
 
 pub type FileActivate = Rc<dyn Fn(usize, &mut App)>;
-/// Opens the file in the text viewer; false when the file is not opened in the viewer.
+/// Opens the file in the image or text viewer; false when the app has no viewer for it.
 pub type FilePreview = Rc<dyn Fn(usize, &mut Window, &mut App) -> bool>;
 /// Opens the image viewer, or plays the clip for a video thumbnail.
 pub type ImageOpen = Rc<dyn Fn(&ImageRef, &mut App)>;
