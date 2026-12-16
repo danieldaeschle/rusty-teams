@@ -1001,11 +1001,23 @@ impl EventPeek {
         controls
     }
 
-    /// The overflow menu with Delete.
+    /// The overflow menu with Forward (occurrence and series, as Teams) and Delete.
     fn more_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let peek = cx.entity();
         let delete_state = self.state.clone();
         let delete_key = self.event.object_id.clone();
+        let forwards: Vec<(&'static str, bool)> = if !crate::call::can_forward(&self.event) {
+            Vec::new()
+        } else if self.event.series_master_id.is_some() {
+            vec![
+                ("calendar.peek.forward_occurrence", false),
+                ("calendar.peek.forward_series", true),
+            ]
+        } else {
+            vec![("calendar.peek.forward", false)]
+        };
+        let forward_state = self.state.clone();
+        let forward_event = self.event.clone();
         Button::new("calendar-peek-more")
             .ghost()
             .icon(IconName::Ellipsis)
@@ -1013,6 +1025,25 @@ impl EventPeek {
                 let delete_state = delete_state.clone();
                 let delete_key = delete_key.clone();
                 let delete_peek = peek.clone();
+                let menu = forwards.iter().fold(menu, |menu, (label, series)| {
+                    let (state, event, series) =
+                        (forward_state.clone(), forward_event.clone(), *series);
+                    let forward_peek = peek.clone();
+                    menu.item(
+                        PopupMenuItem::new(tr(label))
+                            .icon(IconName::Forward)
+                            .on_click(move |_, window, cx| {
+                                forward_peek.update(cx, |peek, cx| peek.close(cx));
+                                super::forward_meeting_dialog::open_forward_meeting(
+                                    state.clone(),
+                                    event.clone(),
+                                    series,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    )
+                });
                 menu.item(
                     PopupMenuItem::new(tr("common.delete"))
                         .icon(IconName::Trash)
