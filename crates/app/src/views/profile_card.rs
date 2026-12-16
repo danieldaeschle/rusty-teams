@@ -286,7 +286,7 @@ impl ProfileCard {
             .rounded(px(6.))
             .bg(background)
             .text_color(foreground)
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .line_height(relative(1.4))
             .child(
                 div()
@@ -438,7 +438,7 @@ impl ProfileCard {
             .gap(px(4.))
             .items_center()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_muted())
             .child(icon(
@@ -518,7 +518,7 @@ impl ProfileCard {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.5))
+                    .text_size(theme::text_small())
                     .text_color(theme::text())
                     .child(self.text(
                         &format!("contact-{index}"),
@@ -578,7 +578,7 @@ impl ProfileCard {
             .child(
                 div()
                     .truncate()
-                    .text_size(px(12.5))
+                    .text_size(theme::text_small())
                     .text_color(theme::text())
                     .child(name),
             )
@@ -627,7 +627,7 @@ impl ProfileCard {
                     .py(px(3.))
                     .items_center()
                     .cursor_pointer()
-                    .text_size(px(12.5))
+                    .text_size(theme::text_small())
                     .text_color(theme::text_soft())
                     .child(label)
                     .child(icon(
@@ -676,7 +676,7 @@ impl ProfileCard {
     fn failure(&self, cx: &mut Context<Self>) -> Div {
         h_flex()
             .gap(px(6.))
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .text_color(theme::red_soft())
             .child(tr("profile_card.load_failed"))
             .child(
@@ -731,7 +731,7 @@ struct EntryState {
 
 fn muted_text(text: impl IntoElement) -> Div {
     div()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .text_color(theme::text_muted())
         .child(text)
 }
@@ -789,7 +789,7 @@ fn action_button(id: &'static str, label: String, glyph: IconName, filled: bool)
         .cursor_pointer()
         .bg(background)
         .text_color(foreground)
-        .text_size(px(12.5))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .hover(|button| button.opacity(0.9))
         .child(icon(glyph, 14., foreground))
@@ -820,7 +820,7 @@ impl Render for ProfileCard {
                 .gap(px(4.))
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .hover(|button| button.text_color(theme::text()))
                 .child(icon(IconName::ArrowLeft, 14., theme::text_muted()))

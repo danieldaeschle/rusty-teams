@@ -337,7 +337,7 @@ impl ReactionPicker {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(20.))
+            .text_size(theme::text_title())
             .font_family(theme::EMOJI_FONT_FAMILY)
             .cursor_pointer()
             .when(selected, |cell| cell.bg(theme::reaction_on_own()))
@@ -358,7 +358,7 @@ impl ReactionPicker {
                     None => cell.child(
                         div()
                             .truncate()
-                            .text_size(px(11.))
+                            .text_size(theme::text_caption())
                             .child(emoji.name.to_owned()),
                     ),
                 }
@@ -448,7 +448,7 @@ impl Render for ReactionPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let header = h_flex()
             .gap(px(12.))
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::text_muted());
         let header = if self.query.is_empty() && !self.custom(cx).is_empty() {
             header
