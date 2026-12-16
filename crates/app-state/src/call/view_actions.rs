@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use calling::CallCommand;
+use calling::{CallCommand, VideoKey};
 use gpui_kit::*;
 
 use super::actions::CallChatTarget;
@@ -131,6 +131,7 @@ impl AppState {
             measured_stage(call),
             drawn_scale(call, Instant::now()),
             &call.sent_wants,
+            |mri| call.pictures.size(&VideoKey::Person(mri.to_owned())),
         );
         if wants != call.sent_wants {
             let _ = call

@@ -98,7 +98,7 @@ impl TileDetail {
         }
     }
 
-    /// The smallest request that fills a tile `physical_width` device pixels wide. A tile that
+    /// The smallest request that fills a 16:9 tile `physical_width` device pixels wide. A tile that
     /// had a larger request (`previous`) keeps it until it is clearly smaller.
     pub fn for_width(physical_width: f32, previous: Option<TileDetail>) -> Self {
         let needed = physical_width / UPSCALE_ALLOWED;

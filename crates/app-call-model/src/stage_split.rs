@@ -173,28 +173,52 @@ fn device_width(width: f32, scale: f32) -> u32 {
     ((width * scale).max(0.).ceil() as u32).div_ceil(16) * 16
 }
 
+/// The width of a 16:9 picture with the same area as a picture drawn at `drawn`. The requests limit
+/// the area (`max-fs`) and their steps are widths of 16:9 pictures: an upright 360x640 picture is
+/// as large a request as 640x360.
+fn landscape_width(drawn: (f32, f32)) -> f32 {
+    (drawn.0 * drawn.1 * VIDEO_ASPECT.0 / VIDEO_ASPECT.1)
+        .sqrt()
+        .round()
+}
+
+/// The size of a picture that fills `tile`, with the parts the tile cuts off.
+fn cover_size(tile: (f32, f32), picture: (f32, f32)) -> (f32, f32) {
+    let scale = (tile.0 / picture.0).max(tile.1 / picture.1);
+    (picture.0 * scale, picture.1 * scale)
+}
+
 /// What each visible remote tile asks the mixer for, sized to the tile as drawn: filmstrip
 /// tiles small, gallery tiles by their cell, the speaker by the stage. `scale` turns layout
 /// pixels into device pixels and is `None` while the stage is not drawn (call hidden or
 /// minimized, mini window): then every tile asks for the small picture. `previous` are the
 /// wants sent last, so a tile keeps its size around a step (see [`TileDetail::for_width`]).
+/// `picture` gives the pixels of a person's last picture. Its shape decides how large it is drawn;
+/// before the first one, 16:9 is assumed.
 /// Shared content has its own request and stays at full size.
 pub fn video_wants(
     model: &CallModel,
     stage: (f32, f32),
     scale: Option<f32>,
     previous: &[VideoWant],
+    picture: impl Fn(&str) -> Option<(u32, u32)>,
 ) -> Vec<VideoWant> {
-    let sized = |tile_mri: &str, width: f32| match scale {
+    let shape = |tile_mri: &str| {
+        picture(tile_mri)
+            .filter(|(width, height)| *width > 0 && *height > 0)
+            .map(|(width, height)| (width as f32, height as f32))
+    };
+    let sized = |tile_mri: &str, width: f32, drawn: Option<(f32, f32)>| match scale {
         Some(scale) => {
             let held = previous
                 .iter()
                 .find(|want| want.mri == tile_mri)
                 .map(|want| want.detail);
+            let needed = device_width(drawn.map_or(width, landscape_width), scale);
             let width = device_width(width, scale);
             VideoWant {
                 mri: tile_mri.to_owned(),
-                detail: TileDetail::for_width(width as f32, held),
+                detail: TileDetail::for_width(needed as f32, held),
                 width,
             }
         }
@@ -213,12 +237,13 @@ pub fn video_wants(
     }
     if model.effective_layout() == CallLayout::Speaker {
         let split = speaker_split(model, stage);
-        let focus_width = contain_size(split.focus_size(stage), VIDEO_ASPECT).0;
-        let stage_person = split
-            .focus
-            .iter()
-            .filter(|focus| !focus.own)
-            .map(|focus| sized(&focus.mri, focus_width));
+        let focus_size = split.focus_size(stage);
+        let focus_width = contain_size(focus_size, VIDEO_ASPECT).0;
+        let stage_person = split.focus.iter().filter(|focus| !focus.own).map(|focus| {
+            // The speaker is always shown whole.
+            let drawn = shape(&focus.mri).map(|picture| contain_size(focus_size, picture));
+            sized(&focus.mri, focus_width, drawn)
+        });
         return stage_person
             .chain(
                 split.others[..split.plan.overflow.shown]
@@ -231,7 +256,17 @@ pub fn video_wants(
     let tile_width = gallery_page_grid(&page, stage).tile_width.floor();
     page.tiles
         .iter()
-        .map(|tile| sized(&tile.mri, tile_width))
+        .map(|tile| {
+            let size = (tile_width, tile_width * VIDEO_ASPECT.1 / VIDEO_ASPECT.0);
+            let drawn = shape(&tile.mri).map(|picture| {
+                if model.is_fitted(&tile.mri) {
+                    contain_size(size, picture)
+                } else {
+                    cover_size(size, picture)
+                }
+            });
+            sized(&tile.mri, tile_width, drawn)
+        })
         .collect()
 }
 
@@ -251,13 +286,22 @@ mod tests {
 
     use super::{
         FILMSTRIP_TILE_MAX, GRID_PADDING, STRIP_GAP, TILE_GAP, speaker_split, strip_split,
-        video_wants,
     };
     use crate::model::CallModel;
     use crate::stage_layout::{filmstrip, first_page_size};
     use crate::view_settings::CallLayout;
 
     const STAGE: (f32, f32) = (1400., 800.);
+
+    /// Before any picture arrived.
+    fn video_wants(
+        model: &CallModel,
+        stage: (f32, f32),
+        scale: Option<f32>,
+        previous: &[VideoWant],
+    ) -> Vec<VideoWant> {
+        super::video_wants(model, stage, scale, previous, |_| None)
+    }
 
     fn person(index: usize, has_video: bool) -> RosterEntry {
         RosterEntry {
@@ -395,6 +439,47 @@ mod tests {
                 .iter()
                 .all(|detail| *detail == TileDetail::Small)
         );
+    }
+
+    #[test]
+    fn an_upright_picture_asks_for_what_its_tile_needs_to_be_filled() {
+        // 2x2 grid of 650 px tiles. 360 px drawn 650 px wide is too small, 720x1280 is enough.
+        let mut model = crowd(3);
+        let upright = model.tiles[0].mri.clone();
+        let wants = |model: &CallModel, picture: (u32, u32)| {
+            super::video_wants(model, STAGE, Some(1.), &[], |mri| {
+                Some(if mri == upright { picture } else { (640, 360) })
+            })
+        };
+        for picture in [(360, 640), (720, 1280)] {
+            for want in wants(&model, picture) {
+                let expected = if want.mri == upright {
+                    TileDetail::Medium
+                } else {
+                    TileDetail::Small
+                };
+                assert_eq!((want.detail, want.width), (expected, 656), "{}", want.mri);
+            }
+        }
+        // "Fit to frame" shows it whole, about 206 px wide.
+        model.toggle_fit(&upright);
+        assert!(
+            details(&wants(&model, (360, 640)))
+                .iter()
+                .all(|detail| *detail == TileDetail::Small)
+        );
+    }
+
+    #[test]
+    fn an_upright_speaker_is_shown_whole_and_needs_less() {
+        let mut model = crowd(5);
+        model.view.choose(CallLayout::Speaker);
+        model.refresh_layout(Instant::now());
+        let detail =
+            |picture| super::video_wants(&model, STAGE, Some(1.), &[], |_| Some(picture))[0].detail;
+        assert_eq!(detail((640, 360)), TileDetail::Medium);
+        // Up to the height of the stage: about 340 to 420 px wide.
+        assert_eq!(detail((360, 640)), TileDetail::Small);
     }
 
     #[test]
