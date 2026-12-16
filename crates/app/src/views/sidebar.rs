@@ -172,6 +172,7 @@ pub fn section_header_selector(section_id: &str) -> String {
 struct DraggedChat {
     id: String,
     title: String,
+    folder_id: Option<String>,
 }
 
 struct DragGhost {
@@ -927,10 +928,9 @@ impl SidebarView {
         let drop_target = drop_target(section);
         let toggle_id = section.id.clone();
         let menu_state = self.state.clone();
-        let selector = section_header_selector(&section.id);
         h_flex()
             .id(SharedString::from(format!("section-{}", section.id)))
-            .debug_selector(move || selector)
+            .debug_selector(|| section_header_selector(&section.id))
             .h(px(SECTION_HEIGHT))
             .mt(px(SECTION_GAP))
             .mx(px(6.))
@@ -949,6 +949,10 @@ impl SidebarView {
                             .border_color(theme::accent())
                     })
                     .on_drop(cx.listener(move |this, dragged: &DraggedChat, _, cx| {
+                        // Already in this section: moving would only push it to the end of the order.
+                        if dragged.folder_id == drop_target {
+                            return;
+                        }
                         let target = drop_target.clone();
                         this.state.update(cx, |state, cx| {
                             state.move_chat(&dragged.id, target.as_deref(), cx)
@@ -1276,6 +1280,7 @@ impl SidebarView {
         let dragged = DraggedChat {
             id: item.id.clone(),
             title: item.title.clone(),
+            folder_id: item.folder_id.clone(),
         };
         let menu_context = menu.clone();
         let drop_folder = item
@@ -1334,8 +1339,12 @@ impl SidebarView {
                 let (drop_state, target_id) = (self.state.clone(), item.id.clone());
                 row.drag_over::<DraggedChat>(|style, _, _, _| style.bg(theme::drop_background()))
                     .on_drop(move |dragged: &DraggedChat, _, cx| {
+                        // Teams reorders only under Custom; elsewhere the chat just joins the section.
+                        let in_section = dragged.folder_id.as_deref() == Some(folder_id.as_str());
+                        if !reorderable && in_section {
+                            return;
+                        }
                         drop_state.update(cx, |state, cx| {
-                            // Teams reorders only under Custom; elsewhere the chat just joins the section.
                             if reorderable {
                                 state.drop_chat_on(&dragged.id, &target_id, &folder_id, cx)
                             } else {
