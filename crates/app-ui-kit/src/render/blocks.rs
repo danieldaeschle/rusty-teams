@@ -142,6 +142,17 @@ impl Inline {
             .collect()
     }
 
+    /// True when the last line starts with a letter of a right-to-left script (Hebrew, Arabic, ...). That line
+    /// runs right to left, so its logical end, where trailing room goes, is the visual left.
+    pub fn is_rtl(&self) -> bool {
+        self.text
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .and_then(|line| line.chars().find(|c| c.is_alphabetic()))
+            .is_some_and(is_rtl_letter)
+    }
+
     pub fn with_trailing_room(&self, width_in_spaces: usize) -> Inline {
         let mut padded = self.clone();
         padded.push(
@@ -383,6 +394,13 @@ impl Block {
             _ => None,
         }
     }
+}
+
+fn is_rtl_letter(letter: char) -> bool {
+    matches!(
+        letter,
+        '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}' | '\u{10800}'..='\u{10FFF}'
+    )
 }
 
 fn unlink(blocks: &mut [Block]) {
@@ -984,6 +1002,22 @@ mod tests {
 
     fn text(value: &str) -> Span {
         Span::Text(value.to_owned())
+    }
+
+    #[test]
+    fn a_paragraph_starting_with_a_right_to_left_letter_is_rtl() {
+        assert!(Inline::plain("\u{05d6}\u{05d4} C++").is_rtl());
+        assert!(Inline::plain("1. \u{0645}\u{0631}\u{062d}\u{0628}\u{0627}").is_rtl());
+        assert!(!Inline::plain("hello \u{05d6}\u{05d4}").is_rtl());
+        assert!(!Inline::plain("@John \u{05e9}\u{05dc}\u{05d5}\u{05dd}").is_rtl());
+        assert!(!Inline::plain("123").is_rtl());
+    }
+
+    #[test]
+    fn the_last_line_decides_the_direction() {
+        assert!(Inline::plain("hello\n\u{05e9}\u{05dc}\u{05d5}\u{05dd}").is_rtl());
+        assert!(!Inline::plain("\u{05e9}\u{05dc}\u{05d5}\u{05dd}\nhello").is_rtl());
+        assert!(Inline::plain("hello\n\u{05e9}\u{05dc}\u{05d5}\u{05dd}\n").is_rtl());
     }
 
     #[test]
