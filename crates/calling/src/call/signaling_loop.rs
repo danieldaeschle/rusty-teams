@@ -50,6 +50,13 @@ pub(super) async fn promote_escalation(
     report: &mut CallReport,
 ) -> Result<DriveStep> {
     let possible = video_possible(s.remote_set, s.layout, s.negotiator.path());
+    // A successful escalation clears deferred changes. On failure the direct peer still needs the stop.
+    if take_share_stop_retry(&mut s.deferred_changes, s.next.is_some())
+        && s.negotiator.path() == MediaPath::Direct
+        && !s.local_video.sharing()
+    {
+        commands::offer_share_stop(s, timeline).await;
+    }
     // Whatever stopped the preview also turned the button off: drop the queued start.
     s.start_camera_pending =
         queued_camera_holds(s.start_camera_pending, s.local_video.camera_previewing());
@@ -1277,22 +1284,14 @@ pub(super) async fn on_callback(
                 resend.at = Instant::now();
             }
         }
-        Ok(CallEvent::Rejection(_))
-            if !s
-                .same_peer
+        Ok(CallEvent::Rejection(body)) => match reject_matching_offer(
+            &mut s.negotiator,
+            &callback.path,
+            s.same_peer
                 .as_ref()
-                .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags))
-                && !s
-                    .next
-                    .as_ref()
-                    .is_some_and(|pending| answers_offer(&callback.path, &pending.reply_tags)) =>
-        {
-            timeline.record(
-                "rejection ignored",
-                "it names an offer that is no longer pending",
-            );
-        }
-        Ok(CallEvent::Rejection(body)) => match s.negotiator.on_rejection() {
+                .map(|pending| pending.reply_tags.as_slice()),
+            s.next.as_ref().map(|pending| pending.reply_tags.as_slice()),
+        ) {
             RejectedOffer::SamePeer => {
                 s.same_peer_deadline = None;
                 s.same_peer_grace_until = None;
@@ -1310,7 +1309,24 @@ pub(super) async fn on_callback(
                         timeline.record("glare", "our offer met theirs, it goes out again");
                     } else {
                         rollback_offer(&s.current.peer).await;
-                        undo_change(pending.change, &mut s.local_video, control);
+                        if pending.change == Change::Share(false)
+                            && s.layout == Layout::OneToOne
+                            && s.negotiator.path() == MediaPath::Direct
+                        {
+                            match retire_rejected_share_stop(
+                                &body,
+                                &mut s.local_video,
+                                &mut s.layout_plan,
+                            ) {
+                                Ok(true) => s.deferred_changes.push(Change::Share(false)),
+                                Err(error) => {
+                                    timeline.record("share stop failed", error.to_string())
+                                }
+                                Ok(false) => {}
+                            }
+                        } else {
+                            undo_change(pending.change, &mut s.local_video, control);
+                        }
                     }
                 }
             }
@@ -1319,7 +1335,7 @@ pub(super) async fn on_callback(
                     pending.session.peer.close();
                 }
                 share_carry_failed(s, options, live, control, timeline);
-                if s.layout == Layout::OneToOne {
+                if s.layout == Layout::OneToOne && s.negotiator.path() != MediaPath::Direct {
                     s.start_camera_pending = false;
                     drop_local_media(&mut s.local_video, control);
                     // Its capture is gone: starting it later would capture
@@ -1331,7 +1347,10 @@ pub(super) async fn on_callback(
                     "offer rejected, staying on the old peer connection",
                 );
             }
-            RejectedOffer::None => {}
+            RejectedOffer::None => timeline.record(
+                "rejection ignored",
+                "it names an offer that is no longer pending",
+            ),
         },
         Ok(CallEvent::MediaAcknowledgement(ack)) => {
             if let Some(pending) = s.next.as_mut() {

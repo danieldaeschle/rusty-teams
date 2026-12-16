@@ -695,7 +695,7 @@ pub(super) fn settle_failed_escalation(
         for change in deferred.drain(..) {
             undo_change(change, local_video, control);
         }
-    } else if layout == Layout::OneToOne {
+    } else if layout == Layout::OneToOne && negotiator.path() != MediaPath::Direct {
         drop_local_media(local_video, control);
     }
 }
