@@ -2338,6 +2338,36 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn picking_a_new_mention_during_an_edit_skips_an_earlier_literal(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-channel-1-1", window, cx);
+                composer.set_text("@Mara Lindqvist asked", window, cx);
+                let mut draft = composer.compose(cx);
+                draft.edit = Some(super::super::EditPreview {
+                    message_id: "reply".into(),
+                    excerpt: draft.text(),
+                    scheduled: None,
+                    post: false,
+                });
+                composer.begin_edit(draft, window, cx);
+            });
+        });
+        typist.press("end");
+        typist.type_text(" @Mara");
+        typist.press("tab");
+        let outgoing = typist.outgoing();
+        let (html, placed) = teams_core::apply_mentions(&outgoing.html(), &outgoing.mentions);
+        assert_eq!(
+            html,
+            r#"@Mara Lindqvist asked <at id="0">Mara Lindqvist</at>"#
+        );
+        assert_eq!(placed.len(), 1);
+    }
+
+    #[gpui_kit::test]
     fn editing_keeps_the_attachments_and_hides_them_from_the_edit(cx: &mut TestAppContext) {
         use super::super::{EditPreview, Outgoing};
 

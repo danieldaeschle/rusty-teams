@@ -1197,6 +1197,18 @@ impl Composer {
     fn compose(&self, cx: &App) -> Outgoing {
         let state = self.input.read(cx);
         let mut draft = self.current_draft(cx);
+        let mentions: Vec<MentionInput> = state
+            .tokens()
+            .iter()
+            .filter_map(|span| {
+                let input = self.mention_inputs.get(span.token().id().as_ref())?.clone();
+                if self.editing.is_some() {
+                    input.at_offset(&draft, span.range().start)
+                } else {
+                    Some(input)
+                }
+            })
+            .collect();
         let image_spans: Vec<(Range<usize>, u64)> = state
             .tokens()
             .iter()
@@ -1224,12 +1236,6 @@ impl Composer {
             draft.replace(range, glyph);
             draft.take_edits();
         }
-        let mentions: Vec<MentionInput> = state
-            .tokens()
-            .iter()
-            .filter_map(|span| self.mention_inputs.get(span.token().id().as_ref()))
-            .cloned()
-            .collect();
         if self.app.read(cx).markdown_mode && mentions.is_empty() && image_ids.is_empty() {
             draft = draft.into_markdown();
         }
@@ -1351,10 +1357,7 @@ impl Composer {
         let text = draft.text();
         let mut cursor = 0;
         for mention in mentions {
-            let Some(range) = teams_core::plain_mention_spans(draft, &mention.text, false)
-                .into_iter()
-                .find(|span| span.start >= cursor)
-            else {
+            let Some(range) = mention.draft_range(draft, cursor) else {
                 continue;
             };
             self.mention_counter += 1;
