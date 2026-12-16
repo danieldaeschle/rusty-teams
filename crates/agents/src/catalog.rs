@@ -42,7 +42,9 @@ pub fn scan_clis() -> Vec<CliHit> {
             cursor: false,
         },
         Template {
-            names: &["qoder"],
+            // `qodercli` is the binary, `qoder` the dispatcher the IDE installs
+            // in front of it. Either one on PATH is the same CLI.
+            names: &["qodercli", "qoder"],
             build: AgentProfile::qoder_host,
             cursor: false,
         },

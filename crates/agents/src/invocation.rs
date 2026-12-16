@@ -489,6 +489,27 @@ mod tests {
             .map(String::from)
         );
         assert_eq!(plan.run.stdin.as_deref(), Some("hi there"));
+        let directory = tempfile::tempdir().unwrap();
+        let with_mcp = build_invocation(
+            &profile,
+            &action,
+            "hi there",
+            "sid-4",
+            Some(&endpoint()),
+            Some(directory.path()),
+        )
+        .unwrap();
+        let flag = with_mcp
+            .run
+            .args
+            .iter()
+            .position(|arg| arg == "--mcp-config")
+            .unwrap();
+        assert_eq!(
+            with_mcp.run.args[flag + 1],
+            directory.path().join("mcp-sid-4.json").to_string_lossy()
+        );
+        assert!(!with_mcp.run.args.iter().any(|arg| arg.contains("tok")));
         let resume = resume_invocation(&profile, &action, "go on", "sid-4", None, None).unwrap();
         assert_eq!(resume.run.stdin.as_deref(), Some("go on"));
         assert!(!resume.run.args.contains(&"--session-id".to_string()));

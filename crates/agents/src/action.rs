@@ -63,8 +63,9 @@ fn rejects_claude_flags(command: &str) -> bool {
 }
 
 /// True for the Qoder CLI, which reads the Claude Code rules under kebab-case flags.
+/// `qodercli` is the binary and `qoder` the dispatcher that runs it.
 fn uses_qoder_rules(command: &str) -> bool {
-    program_name(command) == "qoder"
+    matches!(program_name(command).as_str(), "qoder" | "qodercli")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,12 +289,13 @@ mod tests {
         assert_eq!(edited.extra_args_for(&qoder), "--model lite");
         for command in [
             "qoder -p",
+            "qodercli -p",
             "/usr/local/bin/qoder -p {prompt}",
             r#""C:\Program Files\Qoder\qoder.exe" -p"#,
         ] {
             assert!(uses_qoder_rules(command), "{command}");
         }
-        for command in ["claude -p", "qodercli -p", ""] {
+        for command in ["claude -p", "agy -p", ""] {
             assert!(!uses_qoder_rules(command), "{command}");
         }
     }
