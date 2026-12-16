@@ -15,7 +15,7 @@ Feature parity with the Microsoft Teams desktop client.
 | [Message actions](#message-actions) | 100 % | 5 | 0 | 0 |
 | [Channels](#channels) | 100 % | 7 | 0 | 0 |
 | [Notifications](#notifications) | 100 % | 9 | 0 | 0 |
-| [Search and navigation](#search-and-navigation) | 100 % | 6 | 0 | 0 |
+| [Search and navigation](#search-and-navigation) | 100 % | 7 | 0 | 0 |
 | [Presence and people](#presence-and-people) | 100 % | 4 | 0 | 0 |
 | [Look and settings](#look-and-settings) | 100 % | 5 | 0 | 0 |
 | [Calls and meetings](#calls-and-meetings) | 63 % | 17 | 20 | 6 |
@@ -149,6 +149,7 @@ Feature parity with the Microsoft Teams desktop client.
 | Jump to a message from search | Done |  |
 | Server search over the full history like Teams | Done | Ctrl+K palette and the title bar search dropdown merge Substrate hits (typeahead, people, messages) with the local index; Find in chat and channel query the server |
 | Esc closes the open conversation or editor | Done | Back to the channel keeps the feed position |
+| Back and Forward through visited places | Done | Arrows in the title bar, mouse side buttons, Alt+Left / Alt+Right (Cmd+[ / Cmd+] on macOS). Per window: rail tab, open chat or channel, open channel thread; at most 50, places that are gone are skipped. Saved, drafts, mentions, a new chat and Manage team are not places: Back closes them first. Dialogs block a step |
 | Keyboard shortcuts like Teams | Done | Ctrl+1 Activity, 2 Chats, 3 Channels, 4 Saved; Alt+Up/Down previous and next chat or channel in the visible list, also while typing; calls Ctrl+Shift+A accept, D decline, H hang up, O camera, E share menu, K raise hand, Y lobby, M mute, J join from a meeting reminder, Space held with Ctrl to talk while muted, F11 full screen, Alt+Shift+A / V start an audio / video call in the open chat; Ctrl+. lists all shortcuts. Ctrl+5..9 not used |
 
 ## Presence and people

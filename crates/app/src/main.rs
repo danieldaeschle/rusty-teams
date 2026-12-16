@@ -29,6 +29,7 @@ mod loaded_orgs;
 mod mac_terminate;
 mod main_window;
 mod mermaid;
+mod nav_history;
 pub mod notify;
 mod quit;
 mod reopen_view;
