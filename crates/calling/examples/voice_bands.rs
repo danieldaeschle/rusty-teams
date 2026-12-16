@@ -1,7 +1,8 @@
 //! Compares the spectral shape of speech recordings (48 kHz mono 16-bit WAV). The first file is the
 //! reference; every other column shows how far each band moved against it.
 //! An Echo test call recording holds the bot's prompt, a pause while it records, then our speech
-//! played back: `--part prompt` or `--part echo` measures only one side of the longest pause.
+//! played back: `--part prompt` or `--part echo` measures only one side of the longest pause
+//! between sounds (silence at the start and end does not count).
 //! Usage: cargo run -p calling --release --example voice_bands -- [--part prompt|echo] <reference.wav> [other.wav ...]
 
 use calling::audio::read_wav;
@@ -98,9 +99,11 @@ fn split_at_longest_pause(samples: &[i16], after: bool) -> &[i16] {
         })
         .collect();
     let (mut best_start, mut best_length, mut run_start) = (0, 0, None);
-    for (index, &is_quiet) in quiet.iter().chain(std::iter::once(&false)).enumerate() {
+    let mut heard_sound = false;
+    for (index, &is_quiet) in quiet.iter().enumerate() {
         match (is_quiet, run_start) {
-            (true, None) => run_start = Some(index),
+            (true, None) if heard_sound => run_start = Some(index),
+            (false, None) => heard_sound = true,
             (false, Some(start)) => {
                 if index - start > best_length {
                     (best_start, best_length) = (start, index - start);
