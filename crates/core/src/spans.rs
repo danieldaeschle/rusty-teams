@@ -124,6 +124,252 @@ pub fn html_to_spans(html: &str) -> Vec<Span> {
     spans
 }
 
+/// One piece of a calendar event body, in document order: formatted content or a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CalendarBodyPart {
+    Content(Vec<Span>),
+    Image {
+        url: String,
+        link: Option<String>,
+        alt: Option<String>,
+        width: Option<u32>,
+        height: Option<u32>,
+    },
+}
+
+/// Splits a calendar event body into formatted content and pictures, keeping the link around
+/// an image (an Outlook "Click here" button) and the image's alt text and declared size.
+const MAX_CALENDAR_DEPTH: usize = 64;
+const CALENDAR_WRAPPERS: [&str; 26] = [
+    "p",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "s",
+    "strike",
+    "span",
+    "blockquote",
+    "ul",
+    "ol",
+    "li",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "td",
+    "th",
+];
+
+#[derive(Clone)]
+struct CalendarWrapper {
+    open: String,
+    close: String,
+}
+
+pub fn calendar_body_parts(html: &str) -> Vec<CalendarBodyPart> {
+    let fragment = Html::parse_fragment(html);
+    let mut parts = Vec::new();
+    let mut pending = String::new();
+    let mut wrappers = Vec::new();
+    collect_calendar_children(
+        fragment.root_element(),
+        None,
+        &mut parts,
+        &mut pending,
+        &mut wrappers,
+        0,
+    );
+    flush_calendar_content(&mut pending, &mut parts, &wrappers);
+    parts
+}
+
+fn collect_calendar_children(
+    element: ElementRef<'_>,
+    link: Option<&str>,
+    parts: &mut Vec<CalendarBodyPart>,
+    pending: &mut String,
+    wrappers: &mut Vec<CalendarWrapper>,
+    depth: usize,
+) {
+    for child in element.children() {
+        match child.value() {
+            Node::Text(text) => append_calendar_text(text, link, pending),
+            Node::Element(_) => {
+                if let Some(child_element) = ElementRef::wrap(child) {
+                    collect_calendar_element(
+                        child_element,
+                        link,
+                        parts,
+                        pending,
+                        wrappers,
+                        depth + 1,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_calendar_element(
+    element: ElementRef<'_>,
+    link: Option<&str>,
+    parts: &mut Vec<CalendarBodyPart>,
+    pending: &mut String,
+    wrappers: &mut Vec<CalendarWrapper>,
+    depth: usize,
+) {
+    if depth > MAX_CALENDAR_DEPTH {
+        let text = element.text().collect::<String>();
+        append_calendar_text(&text, link, pending);
+        return;
+    }
+    let value = element.value();
+    if value.name() == "img" {
+        let is_emoji = value
+            .attr("itemtype")
+            .is_some_and(|itemtype| itemtype.contains("schema.skype.com/Emoji"));
+        if is_emoji {
+            append_calendar_html(&element.html(), link, pending);
+            return;
+        }
+        let url = value
+            .attr("src")
+            .map(str::trim)
+            .filter(|url| !url.is_empty());
+        let alt = value
+            .attr("alt")
+            .map(str::trim)
+            .filter(|alt| !alt.is_empty())
+            .map(str::to_owned);
+        if let Some(url) = url {
+            flush_calendar_content(pending, parts, wrappers);
+            parts.push(CalendarBodyPart::Image {
+                url: url.to_owned(),
+                link: link.map(str::to_owned),
+                alt,
+                width: pixel_attribute(value.attr("width")),
+                height: pixel_attribute(value.attr("height")),
+            });
+        } else if let Some(alt) = alt {
+            append_calendar_text(&alt, link, pending);
+        } else if let Some(href) = link {
+            append_calendar_text(href, link, pending);
+        }
+        return;
+    }
+    let has_image = element
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .any(|descendant| descendant.value().name() == "img");
+    if !has_image {
+        append_calendar_html(&element.html(), link, pending);
+        return;
+    }
+    let next_link = if value.name() == "a" {
+        value
+            .attr("href")
+            .map(str::trim)
+            .filter(|href| !href.is_empty())
+            .or(link)
+    } else {
+        link
+    };
+    flush_calendar_content(pending, parts, wrappers);
+    let wrapper = calendar_wrapper(element);
+    if let Some(wrapper) = wrapper.clone() {
+        wrappers.push(wrapper);
+    }
+    collect_calendar_children(element, next_link, parts, pending, wrappers, depth);
+    flush_calendar_content(pending, parts, wrappers);
+    if wrapper.is_some() {
+        wrappers.pop();
+    }
+}
+
+fn calendar_wrapper(element: ElementRef<'_>) -> Option<CalendarWrapper> {
+    let value = element.value();
+    let name = value.name();
+    if !CALENDAR_WRAPPERS.contains(&name) {
+        return None;
+    }
+    let mut open = format!("<{name}");
+    for attribute in ["style", "align", "dir"] {
+        if let Some(attribute_value) = value.attr(attribute) {
+            open.push_str(&format!(
+                " {attribute}=\"{}\"",
+                crate::markdown::escape_html(attribute_value)
+            ));
+        }
+    }
+    open.push('>');
+    Some(CalendarWrapper {
+        open,
+        close: format!("</{name}>"),
+    })
+}
+
+fn append_calendar_text(text: &str, link: Option<&str>, pending: &mut String) {
+    if text.is_empty() {
+        return;
+    }
+    append_calendar_html(&crate::markdown::escape_html(text), link, pending);
+}
+
+fn append_calendar_html(html: &str, link: Option<&str>, pending: &mut String) {
+    if let Some(href) = link {
+        pending.push_str(&format!(
+            "<a href=\"{}\">{html}</a>",
+            crate::markdown::escape_html(href)
+        ));
+    } else {
+        pending.push_str(html);
+    }
+}
+
+fn flush_calendar_content(
+    pending: &mut String,
+    parts: &mut Vec<CalendarBodyPart>,
+    wrappers: &[CalendarWrapper],
+) {
+    let html = pending.trim();
+    if html.is_empty() {
+        pending.clear();
+        return;
+    }
+    let mut wrapped = html.to_owned();
+    for wrapper in wrappers.iter().rev() {
+        wrapped = format!("{}{wrapped}{}", wrapper.open, wrapper.close);
+    }
+    let spans = html_to_spans(&wrapped);
+    pending.clear();
+    if !spans.is_empty() {
+        parts.push(CalendarBodyPart::Content(spans));
+    }
+}
+
+fn pixel_attribute(value: Option<&str>) -> Option<u32> {
+    let raw = value?.trim();
+    let raw = raw
+        .strip_suffix("px")
+        .or_else(|| raw.strip_suffix("PX"))
+        .unwrap_or(raw)
+        .trim();
+    let parsed = raw.parse::<f32>().ok()?;
+    (parsed.is_finite() && parsed > 0. && parsed <= 10_000.)
+        .then(|| parsed.round() as u32)
+        .filter(|value| *value > 0)
+}
+
 pub(crate) fn pasted_html_to_spans(html: &str) -> Vec<Span> {
     let mut fragment = Html::parse_fragment(html);
     word_lists::normalize(&mut fragment);
