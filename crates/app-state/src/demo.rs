@@ -1289,6 +1289,10 @@ pub fn seed_directory(state: &mut AppState) {
         &teams_core::chat_picture_key(RELEASE_PICTURE_URL),
         crate::data::avatar_state_from("image/png", release_picture_png(), false),
     );
+    directory.set_avatar(
+        &format!("{}{BOT_ID}", store::BOT_MRI_PREFIX),
+        crate::data::avatar_state_from("image/png", bot_icon_png(), true),
+    );
     for (user_id, kind) in [
         (MARA_ID, PresenceKind::Available),
         (JONAS_ID, PresenceKind::Busy),
@@ -2952,6 +2956,24 @@ pub(crate) fn new_group_picture_url() -> String {
         "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-{}/views/avatar_fullsize",
         Utc::now().timestamp_millis()
     )
+}
+
+/// A white page on teal, the kind of icon an organization gives its own Teams app.
+fn bot_icon_png() -> Vec<u8> {
+    let scale = PHOTO_SIZE as f32 / DEMO_PHOTO_SIDE as f32;
+    encode_rgb(DEMO_PHOTO_SIDE, DEMO_PHOTO_SIDE, |column, row| {
+        let (x, y) = ((column as f32 + 0.5) * scale, (row as f32 + 0.5) * scale);
+        let page = (14.0..34.).contains(&x) && (10.0..38.).contains(&y);
+        let line =
+            (18.0..30.).contains(&x) && [16., 22., 28.].iter().any(|top| (y - top).abs() < 1.);
+        if page && line {
+            [0x03, 0x83, 0x87]
+        } else if page {
+            [0xf5, 0xf5, 0xf4]
+        } else {
+            [0x00, 0x99, 0x9e]
+        }
+    })
 }
 
 /// A rocket over a dusk sky, the kind of picture a team sets on its group chat.
