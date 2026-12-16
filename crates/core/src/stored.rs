@@ -316,12 +316,21 @@ pub fn message_quote(record: &MessageRecord) -> Option<QuoteInfo> {
         .or_else(|| inline_reply_quote(record))
 }
 
-fn is_reply_itemtype(itemtype: &str) -> bool {
+pub(crate) fn is_reply_itemtype(itemtype: &str) -> bool {
     itemtype.split_whitespace().any(|token| {
         token == REPLY_ITEMTYPE
             || token == "http://schema.skype.com/Reply"
             || token == "https://schema.skype.com/Reply"
     })
+}
+
+fn is_reply_blockquote(element: &ElementRef<'_>) -> bool {
+    element.value().name() == "blockquote"
+        && element.attr("itemtype").is_some_and(is_reply_itemtype)
+        && !element
+            .ancestors()
+            .filter_map(ElementRef::wrap)
+            .any(|ancestor| ancestor.value().name() == "blockquote")
 }
 
 fn inline_reply_quote(record: &MessageRecord) -> Option<QuoteInfo> {
@@ -330,17 +339,7 @@ fn inline_reply_quote(record: &MessageRecord) -> Option<QuoteInfo> {
         .root_element()
         .descendants()
         .filter_map(ElementRef::wrap)
-        .find(|element| {
-            element.value().name() == "blockquote"
-                && element
-                    .value()
-                    .attr("itemtype")
-                    .is_some_and(is_reply_itemtype)
-                && !element
-                    .ancestors()
-                    .filter_map(ElementRef::wrap)
-                    .any(|ancestor| ancestor.value().name() == "blockquote")
-        })?;
+        .find(is_reply_blockquote)?;
     let text_of = |property: &str| {
         blockquote
             .descendants()
@@ -410,11 +409,64 @@ pub struct EditPreserved {
     pub kept: Vec<graph::KeptAttachment>,
 }
 
-/// What an edit must carry over: the `<img>` elements, an inline reply quote, the file attachments and the quote or card attachments, each matched to its `<attachment id>` tag.
+impl EditPreserved {
+    /// Keep the attachment markers the renderer and the next edit match against the stored metadata.
+    pub fn wrap_body_html(&self, text_html: &str) -> String {
+        let mut html = self.quote_html.clone();
+        for attachment in &self.kept {
+            html.push_str(&format!(
+                r#"<attachment id="{}"></attachment>"#,
+                escape_html(&attachment.id)
+            ));
+        }
+        html.push_str(text_html);
+        html.push_str(&self.images_html);
+        for file in &self.files {
+            html.push_str(&format!(
+                r#"<attachment id="{}"></attachment>"#,
+                escape_html(&file.attachment_id)
+            ));
+        }
+        html
+    }
+}
+
+fn restore_cached_sender_name(attachment: &mut AttachmentInfo) {
+    let Some(name) = attachment
+        .quote
+        .as_ref()
+        .and_then(|quote| quote.sender_name.as_deref())
+    else {
+        return;
+    };
+    let Some(content) = &mut attachment.content else {
+        return;
+    };
+    let Ok(mut reference @ serde_json::Value::Object(_)) = serde_json::from_str(content) else {
+        return;
+    };
+    let sender = &mut reference["messageSender"];
+    let kind = if sender["application"].is_object() {
+        "application"
+    } else {
+        "user"
+    };
+    if sender.is_null() {
+        *sender = serde_json::json!({"user":{"displayName":name}});
+    } else if sender[kind].is_object() && sender[kind]["displayName"].is_null() {
+        sender[kind]["displayName"] = name.into();
+    } else {
+        return;
+    }
+    *content = reference.to_string();
+}
+
+/// Inline replies, pictures and attachments outside the editable text.
 pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
     let fragment = Html::parse_fragment(&record.body_html);
     let mut preserved = EditPreserved::default();
     let mut tag_ids: Vec<&str> = Vec::new();
+    let mut inline_quotes = Vec::new();
     for element in fragment
         .root_element()
         .descendants()
@@ -423,13 +475,7 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
         if element
             .ancestors()
             .filter_map(ElementRef::wrap)
-            .any(|ancestor| {
-                ancestor.value().name() == "blockquote"
-                    && ancestor
-                        .value()
-                        .attr("itemtype")
-                        .is_some_and(is_reply_itemtype)
-            })
+            .any(|ancestor| is_reply_blockquote(&ancestor))
         {
             continue;
         }
@@ -438,6 +484,12 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
             itemtype.contains(EMOJI_ITEMTYPE) || itemtype == crate::emoticon_tags::CUSTOM_ITEMTYPE
         });
         match value.name() {
+            "blockquote" if is_reply_blockquote(&element) => {
+                if let Some((_, quote, time)) = crate::native::inline_quotes(&element.html()).next()
+                {
+                    inline_quotes.push((quote, time));
+                }
+            }
             "img" if !is_emoji && value.attr("src").is_some_and(|src| !src.is_empty()) => {
                 preserved
                     .images_html
@@ -446,9 +498,6 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
             "attachment" => tag_ids.extend(value.attr("id")),
             _ => {}
         }
-    }
-    if let Some(quote) = inline_reply_quote(record) {
-        preserved.quote_html = quote_html(&quote);
     }
     let stored = attachments(record);
     let attachment_id = |attachment: &AttachmentInfo| {
@@ -468,7 +517,9 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
             })
         })
         .collect();
-    for attachment in stored {
+    let mut quote_ids = HashSet::new();
+    let mut fallback_quotes = Vec::new();
+    for mut attachment in stored {
         if attachment.is_file() {
             let id = match attachment_id(&attachment) {
                 Some(id) if tag_ids.contains(&id.as_str()) => id,
@@ -483,10 +534,27 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
                     name: attachment.name.unwrap_or_default(),
                 });
             }
-        } else if let Some(id) = attachment_id(&attachment)
-            && tag_ids.contains(&id.as_str())
-            && attachment.content.is_some()
-        {
+        } else if let Some(id) = attachment_id(&attachment) {
+            let is_quote = attachment.content_type.as_deref() == Some("messageReference");
+            if attachment.content.is_none() {
+                if is_quote && let Some(quote) = attachment.quote {
+                    fallback_quotes.push(quote);
+                }
+                continue;
+            }
+            let quote_id = attachment
+                .quote
+                .as_ref()
+                .map_or(id.as_str(), |quote| &quote.message_id);
+            if !is_quote && !tag_ids.contains(&id.as_str()) {
+                continue;
+            }
+            if is_quote && !quote_ids.insert(quote_id.to_owned()) {
+                continue;
+            }
+            if is_quote {
+                restore_cached_sender_name(&mut attachment);
+            }
             preserved.kept.push(graph::KeptAttachment {
                 id,
                 content_type: attachment.content_type,
@@ -495,6 +563,34 @@ pub fn edit_preserved(record: &MessageRecord) -> EditPreserved {
                 name: attachment.name,
                 teams_app_id: attachment.teams_app_id,
             });
+        }
+    }
+    for (quote, time) in inline_quotes {
+        if quote_ids.insert(quote.message_id.clone()) {
+            preserved.quote_html.push_str(
+                &crate::teams_quote::render_quote(
+                    &quote.message_id,
+                    quote.sender_mri.as_deref(),
+                    quote.sender_name.as_deref(),
+                    time.or_else(|| quote.message_id.parse().ok()),
+                    &quote.preview,
+                )
+                .html,
+            );
+        }
+    }
+    for quote in fallback_quotes {
+        if quote_ids.insert(quote.message_id.clone()) {
+            preserved.quote_html.push_str(
+                &crate::teams_quote::render_quote(
+                    &quote.message_id,
+                    None,
+                    quote.sender_name.as_deref(),
+                    quote.message_id.parse().ok(),
+                    &quote.preview,
+                )
+                .html,
+            );
         }
     }
     preserved
@@ -816,6 +912,15 @@ fn spans_with_mentions(record: &MessageRecord, infos: &[MentionInfo]) -> Vec<Spa
     spans
 }
 
+fn has_inline_reply_quote(html: &str, message_id: &str) -> bool {
+    let fragment = Html::parse_fragment(html);
+    fragment
+        .root_element()
+        .descendants()
+        .filter_map(ElementRef::wrap)
+        .any(|element| is_reply_blockquote(&element) && element.attr("itemid") == Some(message_id))
+}
+
 fn with_inline_quotes(
     record: &MessageRecord,
     quoted_text: &dyn Fn(&str) -> Option<String>,
@@ -833,7 +938,7 @@ fn with_inline_quotes(
         let block = quote_html(&quote);
         if html.contains(&tag) {
             html = html.replacen(&tag, &block, 1);
-        } else {
+        } else if !has_inline_reply_quote(&html, &quote.message_id) {
             html.insert_str(0, &block);
         }
     }
@@ -1298,6 +1403,37 @@ mod tests {
     }
 
     #[test]
+    fn repeated_edits_keep_only_the_reply_and_the_attached_picture() {
+        let quote = r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"><p itemprop="preview">it's hello</p></blockquote>"#;
+        let mut message = record(
+            &format!("{quote}<blockquote>old text</blockquote><img src=\"mine\">"),
+            "[]",
+        );
+        for text in ["after", "again"] {
+            message.body_html = edit_preserved(&message).wrap_body_html(text);
+            assert_eq!(message.body_html.matches("<blockquote").count(), 1);
+            assert_eq!(message_quote(&message).unwrap().preview, "it's hello");
+            assert!(
+                message
+                    .body_html
+                    .ends_with(&format!("</blockquote>{text}<p><img src=\"mine\"></p>"))
+            );
+        }
+    }
+
+    #[test]
+    fn editing_does_not_copy_the_quoted_picture_into_the_answer() {
+        let original = record(
+            r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="42"><p itemprop="preview"><img src="quoted"></p></blockquote><p><img src="mine"></p>"#,
+            "[]",
+        );
+        assert_eq!(
+            edit_preserved(&original).images_html,
+            r#"<p><img src="mine"></p>"#
+        );
+    }
+
+    #[test]
     fn edits_keep_images_and_match_files_to_their_attachment_tags() {
         let html = "<p>text</p><p><img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\"></p><attachment id=\"G1\"></attachment>";
         let attachments = r#"[{"content_type":"reference","name":"a.pdf","url":"https://x/a.pdf","text":null,"id":"G1"}]"#;
@@ -1317,11 +1453,21 @@ mod tests {
 
     #[test]
     fn edits_keep_an_inline_reply_quote_and_ignore_a_plain_blockquote() {
-        let quote = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="170" onclick="evil()"><strong itemprop="mri">Bob Sample</strong><span itemprop="time">12:01</span><p itemprop="preview">original</p><script>alert(1)</script><img src="https://eu-api.asm.skype.com/v1/objects/0-p/views/imgo"></blockquote>"#;
+        let quote = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="170" onclick="evil()"><strong itemprop="mri" itemid="8:orgid:bob">Bob Sample</strong><span itemprop="time" itemid="1700000000000">12:01</span><p itemprop="preview">original</p><script>alert(1)</script><img src="https://eu-api.asm.skype.com/v1/objects/0-p/views/imgo"></blockquote>"#;
         let preserved = edit_preserved(&record(&format!("{quote}<p>answer</p>"), "[]"));
         assert!(preserved.quote_html.starts_with("<blockquote"));
         assert!(preserved.quote_html.contains(r#"itemid="170""#));
         assert!(preserved.quote_html.contains("Bob Sample"));
+        assert!(
+            preserved
+                .quote_html
+                .contains(r#"itemprop="mri" itemid="8:orgid:bob""#)
+        );
+        assert!(
+            preserved
+                .quote_html
+                .contains(r#"<span itemprop="time" itemid="1700000000000"></span>"#)
+        );
         assert!(preserved.quote_html.contains("original"));
         assert!(!preserved.quote_html.contains("answer"));
         assert!(!preserved.quote_html.contains("onclick"));
@@ -1342,12 +1488,47 @@ mod tests {
         "<attachment id=\"Q1\"></attachment><p>answer</p><attachment id=\"F1\"></attachment>";
 
     #[test]
+    fn optimistic_edit_keeps_file_forward_and_card_for_the_work_edit() {
+        let mut message = record(
+            r#"<attachment id="forward"></attachment><attachment id="card"></attachment>old<attachment id="file"></attachment>"#,
+            r#"[
+                {"content_type":"forwardedMessageReference","id":"forward","content":"{}"},
+                {"content_type":"application/vnd.microsoft.card.adaptive","id":"card","content":"{}"},
+                {"content_type":"reference","id":"file","name":"notes.pdf","url":"https://example.test/notes.pdf"}
+            ]"#,
+        );
+        message.body_html = edit_preserved(&message).wrap_body_html("changed");
+        let work = edit_preserved(&message);
+        assert_eq!(work.files.len(), 1);
+        assert_eq!(work.files[0].attachment_id, "file");
+        assert_eq!(work.kept.len(), 2);
+        assert_eq!(work.kept[0].id, "forward");
+        assert_eq!(work.kept[1].id, "card");
+    }
+
+    #[test]
     fn a_quoted_reply_keeps_its_quote_and_pairs_the_file_by_id() {
         let attachments = r#"[
             {"content_type":"messageReference","name":null,"url":null,"text":null,"id":"Q1","content":"{\"messageId\":\"Q1\",\"messagePreview\":\"hi\"}","quote":{"message_id":"Q1","preview":"hi","sender_name":null}},
             {"content_type":"reference","name":"a.pdf","url":"https://x/a.pdf","text":null,"id":"F1"}
         ]"#;
         let preserved = edit_preserved(&record(QUOTED_HTML, attachments));
+        let mut message = record(
+            &format!(
+                r#"<blockquote itemtype="http://schema.skype.com/Reply" itemid="Q1">hi</blockquote>{QUOTED_HTML}"#
+            ),
+            attachments,
+        );
+        for text in ["after", "again"] {
+            message.body_html = edit_preserved(&message).wrap_body_html(&format!("<p>{text}</p>"));
+            assert_eq!(message.body_html, QUOTED_HTML.replace("answer", text));
+            assert_eq!(
+                with_inline_quotes(&message, &|_| None)
+                    .matches("<blockquote")
+                    .count(),
+                1
+            );
+        }
         assert_eq!(preserved.files.len(), 1);
         assert_eq!(preserved.files[0].attachment_id, "F1");
         assert_eq!(preserved.kept.len(), 1);
@@ -1368,12 +1549,46 @@ mod tests {
     #[test]
     fn records_cached_before_content_was_stored_leave_the_quote_out() {
         let attachments = r#"[
-            {"content_type":"messageReference","name":null,"url":null,"text":null,"quote":{"message_id":"Q1","preview":"hi","sender_name":null}},
+            {"content_type":"messageReference","name":null,"url":null,"text":null,"quote":{"message_id":"Q1","preview":"hi","sender_name":"Bob Sample"}},
             {"content_type":"reference","name":"a.pdf","url":"https://x/a.pdf","text":null}
         ]"#;
-        let preserved = edit_preserved(&record(QUOTED_HTML, attachments));
+        let mut message = record(QUOTED_HTML, attachments);
+        let preserved = edit_preserved(&message);
         assert_eq!(preserved.files[0].attachment_id, "F1");
         assert!(preserved.kept.is_empty());
+        assert!(preserved.quote_html.contains(r#"itemid="Q1""#));
+        assert!(preserved.quote_html.contains("Bob Sample"));
+        let (wire_html, quoted) =
+            crate::chatsvc_kept_html(&preserved.kept, &preserved.quote_html, "8:live:");
+        assert!(wire_html.contains(r#"itemid="Q1""#));
+        assert!(quoted.unwrap().contains(r#""messageId":"Q1""#));
+        message.body_html = preserved.wrap_body_html("<p>edited</p>");
+        assert_eq!(
+            with_inline_quotes(&message, &|_| None)
+                .matches("<blockquote")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn editing_a_tagless_message_reference_still_keeps_its_quote_once() {
+        let attachments = r#"[{"content_type":"messageReference","id":"1700000001000","content":"{\"messageId\":\"1700000001000\",\"messagePreview\":\"original\",\"messageSender\":{\"user\":{\"id\":\"8:orgid:ada\",\"displayName\":\"Ada\"}}}","quote":{"message_id":"1700000001000","preview":"original","sender_name":"Ada"}}]"#;
+        let mut message = record("<p>answer</p>", attachments);
+        let preserved = edit_preserved(&message);
+        assert_eq!(preserved.kept.len(), 1);
+        assert_eq!(preserved.kept[0].id, "1700000001000");
+        let (wire_html, quoted) =
+            crate::chatsvc_kept_html(&preserved.kept, &preserved.quote_html, "8:orgid:");
+        assert!(wire_html.contains(r#"itemid="1700000001000""#));
+        assert!(quoted.unwrap().contains(r#""sender":"8:orgid:ada""#));
+        message.body_html = preserved.wrap_body_html("<p>changed</p>");
+        assert_eq!(
+            with_inline_quotes(&message, &|_| None)
+                .matches("<blockquote")
+                .count(),
+            1
+        );
     }
 
     #[test]

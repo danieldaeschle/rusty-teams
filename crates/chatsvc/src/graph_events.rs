@@ -295,6 +295,7 @@ pub fn unescape(text: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&#39;", "'")
+        .replace("&#x27;", "'")
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
 }

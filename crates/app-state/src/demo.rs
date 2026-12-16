@@ -2345,6 +2345,16 @@ fn release_messages() -> Vec<MessageRecord> {
         ),
         message(
             chat,
+            "m11b",
+            None,
+            me,
+            at(0, 13, 51) + Duration::seconds(30),
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="m8"><strong itemprop="mri">Jonas Ortega</strong><p itemprop="preview">Big news: the release notes are out.</p></blockquote><p>Got it, checking the links now.</p>"#,
+            "[]",
+            false,
+        ),
+        message(
+            chat,
             "m12",
             None,
             (LEA_ID, lea_name),
