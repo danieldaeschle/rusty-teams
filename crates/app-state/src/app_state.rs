@@ -658,16 +658,85 @@ impl AppState {
     }
 
     pub fn mark_all_chats_read(&mut self, cx: &mut Context<Self>) {
-        let unread: Vec<String> = self
+        if self.mode.read_only {
+            return;
+        }
+        let unread: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = self
             .sidebar
             .chats
             .iter()
             .filter(|chat| chat.unread)
-            .map(|chat| chat.id.clone())
+            .map(|chat| (chat.id.clone(), chat.last_message_at))
             .collect();
-        for conversation_id in unread {
-            self.mark_chat_read(&conversation_id, cx);
+        if unread.is_empty() {
+            return;
         }
+        if let Some(keep) = self.keep_unread.as_deref()
+            && unread.iter().any(|(id, _)| id == keep)
+        {
+            self.keep_unread = None;
+        }
+        if self.mode.demo {
+            let mut updated: Vec<store::ChatRecord> = self
+                .sidebar
+                .chats
+                .iter()
+                .filter(|chat| chat.unread)
+                .cloned()
+                .collect();
+            for chat in &mut updated {
+                chat.unread = false;
+            }
+            let _ = self.store.upsert_chats(&updated);
+            self.reload_sidebar(cx);
+            return;
+        }
+        let now = chrono::Utc::now();
+        let ids: Vec<String> = unread.iter().map(|(id, _)| id.clone()).collect();
+        let _ = self.store.mark_chats_read(&ids, now);
+        self.reload_sidebar(cx);
+        if let Some(session) = self.personal_session.clone() {
+            for (conversation_id, last_message_at) in unread {
+                let horizon =
+                    chatsvc::read_horizon::read_up_to(last_message_at.unwrap_or(now), now);
+                let session = session.clone();
+                let pending = self.pending_receipts.clone();
+                pending
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .insert(conversation_id.clone(), horizon.clone());
+                drop(crate::runtime::spawn(async move {
+                    match chatsvc::personal::read_horizon::set_read_horizon(
+                        &session,
+                        &conversation_id,
+                        &horizon,
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            pending
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner())
+                                .remove(&conversation_id);
+                        }
+                        Err(error) => {
+                            app_base::diagnostics::record(format!(
+                                "personal read horizon: {error}"
+                            ));
+                        }
+                    }
+                }));
+            }
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        drop(crate::runtime::spawn(async move {
+            for conversation_id in ids {
+                let _ = engine.mark_read(&conversation_id).await;
+            }
+        }));
     }
 
     pub fn older_chats(&self) -> (bool, bool) {

@@ -121,8 +121,12 @@ impl Store {
     }
 
     fn from_connection(mut connection: Connection) -> Result<Self> {
+        connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "temp_store", "MEMORY")?;
+        connection.pragma_update(None, "cache_size", -16_000_i64)?;
+        connection.pragma_update(None, "mmap_size", 67_108_864_i64)?;
         migrations::migrate(&mut connection)?;
         Ok(Store {
             connection: Mutex::new(connection),
@@ -189,6 +193,9 @@ fn open_reader(path: &Path) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     connection.busy_timeout(Duration::from_secs(5))?;
+    connection.pragma_update(None, "temp_store", "MEMORY")?;
+    connection.pragma_update(None, "cache_size", -8_000_i64)?;
+    connection.pragma_update(None, "mmap_size", 67_108_864_i64)?;
     Ok(connection)
 }
 

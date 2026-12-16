@@ -9,35 +9,34 @@ use crate::time::{from_millis, to_millis};
 impl Store {
     pub fn avatar(&self, user_id: &str) -> Result<Option<AvatarRecord>> {
         let connection = self.read()?;
-        Ok(connection
-            .query_row(
-                "SELECT user_id, bytes, content_type, fetched_at FROM avatars WHERE user_id = ?1",
-                [user_id],
-                |row| {
-                    Ok(AvatarRecord {
-                        user_id: row.get(0)?,
-                        bytes: row.get(1)?,
-                        content_type: row.get(2)?,
-                        fetched_at: from_millis(row.get(3)?),
-                    })
-                },
-            )
+        let mut statement = connection.prepare_cached(
+            "SELECT user_id, bytes, content_type, fetched_at FROM avatars WHERE user_id = ?1",
+        )?;
+        Ok(statement
+            .query_row([user_id], |row| {
+                Ok(AvatarRecord {
+                    user_id: row.get(0)?,
+                    bytes: row.get(1)?,
+                    content_type: row.get(2)?,
+                    fetched_at: from_millis(row.get(3)?),
+                })
+            })
             .optional()?)
     }
 
     pub fn upsert_avatar(&self, avatar: &AvatarRecord) -> Result<()> {
         let connection = self.lock()?;
-        connection.execute(
+        let mut statement = connection.prepare_cached(
             "INSERT INTO avatars (user_id, bytes, content_type, fetched_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (user_id) DO UPDATE SET
                 bytes = excluded.bytes, content_type = excluded.content_type, fetched_at = excluded.fetched_at",
-            params![
-                avatar.user_id,
-                avatar.bytes,
-                avatar.content_type,
-                to_millis(avatar.fetched_at)
-            ],
         )?;
+        statement.execute(params![
+            avatar.user_id,
+            avatar.bytes,
+            avatar.content_type,
+            to_millis(avatar.fetched_at)
+        ])?;
         Ok(())
     }
 

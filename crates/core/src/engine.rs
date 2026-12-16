@@ -848,11 +848,18 @@ impl<R: Remote> SyncEngine<R> {
                 record.links_json.clone_from(&cached.links_json);
             }
         }
-        if keep_newer {
-            let kept = self.store.upsert_older_messages(&records)?;
-            records.retain(|record| !kept.contains(&record.message_id));
-        } else {
-            self.store.upsert_messages(&records)?;
+        let changed_records: Vec<MessageRecord> = records
+            .iter()
+            .filter(|record| existing.get(&record.message_id) != Some(*record))
+            .cloned()
+            .collect();
+        if !changed_records.is_empty() {
+            if keep_newer {
+                let kept = self.store.upsert_older_messages(&changed_records)?;
+                records.retain(|record| !kept.contains(&record.message_id));
+            } else {
+                self.store.upsert_messages(&changed_records)?;
+            }
         }
         self.update_chat_preview(&records, fill_unknown)?;
         let mut delta = Delta::default();

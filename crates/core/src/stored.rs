@@ -255,21 +255,29 @@ impl GroupMentionKind {
 }
 
 pub fn attachments(record: &MessageRecord) -> Vec<AttachmentInfo> {
+    if matches!(record.attachments_json.trim(), "" | "[]") {
+        return Vec::new();
+    }
     let mut attachments: Vec<AttachmentInfo> =
         serde_json::from_str(&record.attachments_json).unwrap_or_default();
-    let mut seen_ids = HashSet::new();
-    attachments.retain(|attachment| {
-        attachment
-            .id
-            .as_ref()
-            .is_none_or(|id| seen_ids.insert(id.clone()))
-    });
+    if attachments.len() > 1 {
+        let mut seen_ids = HashSet::new();
+        attachments.retain(|attachment| {
+            attachment
+                .id
+                .as_ref()
+                .is_none_or(|id| seen_ids.insert(id.clone()))
+        });
+    }
     attachments
 }
 
 pub fn adaptive_cards(record: &MessageRecord) -> Vec<AdaptiveCard> {
-    attachments(record)
-        .iter()
+    adaptive_cards_from_attachments(&attachments(record))
+}
+
+pub fn adaptive_cards_from_attachments(all: &[AttachmentInfo]) -> Vec<AdaptiveCard> {
+    all.iter()
         .filter_map(AttachmentInfo::adaptive_card)
         .collect()
 }
@@ -282,10 +290,16 @@ pub fn card_texts(record: &MessageRecord) -> Vec<String> {
 }
 
 pub fn reactions(record: &MessageRecord) -> Vec<ReactionInfo> {
+    if matches!(record.reactions_json.trim(), "" | "[]") {
+        return Vec::new();
+    }
     serde_json::from_str(&record.reactions_json).unwrap_or_default()
 }
 
 pub fn mentions(record: &MessageRecord) -> Vec<MentionInfo> {
+    if matches!(record.mentions_json.trim(), "" | "[]") {
+        return Vec::new();
+    }
     let mut infos: Vec<MentionInfo> =
         serde_json::from_str(&record.mentions_json).unwrap_or_default();
     for (index, info) in infos.iter_mut().enumerate() {
@@ -355,15 +369,35 @@ fn inline_reply_quote(record: &MessageRecord) -> Option<QuoteInfo> {
     })
 }
 
+fn has_media_tag(html: &str) -> bool {
+    let bytes = html.as_bytes();
+    bytes
+        .windows(4)
+        .any(|window| window.eq_ignore_ascii_case(b"<img"))
+        || bytes
+            .windows(6)
+            .any(|window| window.eq_ignore_ascii_case(b"<video"))
+}
+
 pub fn images(record: &MessageRecord) -> Vec<ImageRef> {
     if record.deleted {
         return Vec::new();
     }
-    let fragment = Html::parse_fragment(&inline_forwards(
-        record,
-        record.body_html.clone(),
-        &no_forward_header,
-    ));
+    let html = if record
+        .attachments_json
+        .contains(crate::forwarded::FORWARDED_CONTENT_TYPE)
+    {
+        inline_forwards(record, record.body_html.clone(), &no_forward_header)
+    } else {
+        if !has_media_tag(&record.body_html) {
+            return Vec::new();
+        }
+        record.body_html.clone()
+    };
+    if !has_media_tag(&html) {
+        return Vec::new();
+    }
+    let fragment = Html::parse_fragment(&html);
     let mut found: Vec<ImageRef> = Vec::new();
     for element in fragment
         .root_element()
@@ -622,7 +656,10 @@ impl FileCard {
 
 /// File attachments (`reference` type) with a name and a URL. `size` is rarely known; Graph does not send it for these.
 pub fn files(record: &MessageRecord) -> Vec<FileCard> {
-    let all = attachments(record);
+    files_from_attachments(&attachments(record))
+}
+
+pub fn files_from_attachments(all: &[AttachmentInfo]) -> Vec<FileCard> {
     all.iter()
         .filter(|attachment| attachment.is_file())
         .map(|attachment| FileCard {

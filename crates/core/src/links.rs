@@ -1,4 +1,5 @@
 use std::net::Ipv4Addr;
+use std::sync::LazyLock;
 
 use chatsvc::{LinkInfo, is_link_image_url};
 use scraper::{Html, Selector};
@@ -107,8 +108,27 @@ pub fn has_stored_links(links_json: &str) -> bool {
     !matches!(links_json, "" | EMPTY_LINKS)
 }
 
+static ANCHOR_SELECTOR: LazyLock<Selector> =
+    LazyLock::new(|| Selector::parse("a[href]").expect("anchor selector"));
+
 pub fn link_preview(record: &MessageRecord) -> Option<LinkPreview> {
-    if record.deleted || has_link_unfurl_card(record) {
+    if record.deleted || !has_stored_links(&record.links_json) || has_link_unfurl_card(record) {
+        return None;
+    }
+    let first_link = first_link(&record.body_html)?;
+    select_preview(&record.links_json).filter(|preview| same_link(&preview.url, &first_link))
+}
+
+pub fn link_preview_with_attachments(
+    record: &MessageRecord,
+    parsed_attachments: &[AttachmentInfo],
+) -> Option<LinkPreview> {
+    if record.deleted
+        || !has_stored_links(&record.links_json)
+        || parsed_attachments
+            .iter()
+            .any(AttachmentInfo::is_link_unfurl_card)
+    {
         return None;
     }
     let first_link = first_link(&record.body_html)?;
@@ -127,9 +147,15 @@ fn has_link_unfurl_card(record: &MessageRecord) -> bool {
 }
 
 fn first_link(html: &str) -> Option<String> {
-    let selector = Selector::parse("a[href]").ok()?;
+    if !html
+        .as_bytes()
+        .windows(2)
+        .any(|window| window.eq_ignore_ascii_case(b"<a"))
+    {
+        return None;
+    }
     Html::parse_fragment(html)
-        .select(&selector)
+        .select(&ANCHOR_SELECTOR)
         .find_map(|anchor| anchor.value().attr("href"))
         .map(str::to_owned)
 }
