@@ -673,7 +673,13 @@ fn html_entities(input: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         let after = &rest[at + 1..];
-        if let Some(end) = after.find(';')
+        // Entity names and numeric references are short; only look ahead a bounded window
+        // so a body full of bare ampersands stays linear.
+        let window_end = after
+            .char_indices()
+            .nth(33)
+            .map_or(after.len(), |(index, _)| index);
+        if let Some(end) = after[..window_end].find(';')
             && let Some(decoded) = decode_entity(&after[..end])
         {
             out.push_str(&decoded);
