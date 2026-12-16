@@ -1218,6 +1218,10 @@ fn stream_ssrc_attributes(teams_line: &Media, stream_index: u32, role: LineRole)
     let (Some(primary), retransmission) = stream_ssrcs(teams_line, stream_index) else {
         return Vec::new();
     };
+    ssrc_attributes(primary, retransmission, role)
+}
+
+fn ssrc_attributes(primary: u32, retransmission: Option<u32>, role: LineRole) -> Vec<Attribute> {
     let stream = format!("{}-{primary}", role.stream_prefix());
     let mut attributes = Vec::new();
     for ssrc in [Some(primary), retransmission].into_iter().flatten() {
@@ -1433,7 +1437,7 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
         let carrier = source.mid().unwrap_or_default().to_owned();
         let folded = source
             .value("x-multi-stream")
-            .and_then(|value| value.split(' ').next()?.parse::<usize>().ok())
+            .and_then(|value| value.split_ascii_whitespace().next()?.parse::<usize>().ok())
             .filter(|count| *count > 1);
         let mids = match folded {
             Some(count) => folded_mids(&carrier, count, &taken),
@@ -1448,7 +1452,12 @@ pub fn from_teams_offer(teams_sdp: &str) -> Result<RemoteOffer> {
                     source,
                     mid,
                     role,
-                    folded.is_some(),
+                    // folded_mids places the carrier last, but for a share it
+                    // receives the base SSRC and the extra mids start at one.
+                    folded.map(|count| match role {
+                        LineRole::ScreenShare => (index + 1) % count,
+                        _ => index,
+                    }),
                     index == 0 && lines.is_empty(),
                     &teams.session,
                 )
@@ -1513,7 +1522,7 @@ fn browser_rtp_from_teams(
     source: &Media,
     mid: &str,
     role: LineRole,
-    folded: bool,
+    folded_index: Option<usize>,
     carries_candidate: bool,
     session: &Session,
 ) -> Media {
@@ -1546,13 +1555,13 @@ fn browser_rtp_from_teams(
             }
             "ssrc" => {
                 let placeholder = value.contains("fake_attribute") || value.starts_with("1 ");
-                if !folded && !placeholder {
+                if folded_index.is_none() && !placeholder {
                     signals_ssrc = true;
                     attributes.push(attribute.clone());
                 }
             }
             "ssrc-group" => {
-                if !folded {
+                if folded_index.is_none() {
                     ssrc_groups.push(attribute.clone());
                 }
             }
@@ -1599,7 +1608,16 @@ fn browser_rtp_from_teams(
     attributes.push(Attribute::new("mid", mid));
     if signals_ssrc {
         attributes.extend(ssrc_groups);
-    } else if !folded {
+    } else if let Some(index) = folded_index {
+        if role == LineRole::ScreenShare
+            && source.port != "0"
+            && let Some((primary, rtx)) = folded_share_ssrcs(source, index)
+        {
+            // A shared media-level track id would override the per-stream msids.
+            attributes.retain(|attribute| attribute.name != "msid");
+            attributes.extend(ssrc_attributes(primary, rtx, role));
+        }
+    } else {
         attributes.extend(stream_ssrc_attributes(source, 0, role));
     }
     attributes.push(Attribute::flag("rtcp-mux"));
@@ -1616,6 +1634,40 @@ fn browser_rtp_from_teams(
         bandwidths: Vec::new(),
         attributes,
     }
+}
+
+/// Teams web assigns substream zero to the original presentation mid. Unlike
+/// gallery lines, additional presentation streams follow it in SSRC order.
+fn folded_share_ssrcs(source: &Media, index: usize) -> Option<(u32, Option<u32>)> {
+    let mut fields = source
+        .value("x-multi-stream")?
+        .split_ascii_whitespace()
+        .skip(1);
+    let start = fields.next()?.parse::<u32>().ok()?;
+    let stride = fields.next()?.parse::<u32>().ok()?;
+    let offset = stride.checked_mul(u32::try_from(index).ok()?)?;
+    let base = start.checked_add(offset)?;
+    let end = base.checked_add(stride.checked_sub(1)?)?;
+    if let Some(delta) = fields
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&delta| delta > 0 && delta < stride)
+    {
+        return Some((base, Some(base + delta)));
+    }
+    for group in source.values("ssrc-group") {
+        let mut parts = group.split_ascii_whitespace();
+        if parts.next() == Some("FID")
+            && let Some(primary) = parts.next().and_then(|s| s.parse::<u32>().ok())
+            && let Some(rtx) = parts.next().and_then(|s| s.parse::<u32>().ok())
+            && parts.next().is_none()
+            && primary != rtx
+            && (base..=end).contains(&primary)
+        {
+            return Some((primary, Some(rtx)));
+        }
+    }
+    Some((base, None))
 }
 
 fn browser_rtpmap(value: &str) -> String {
@@ -2017,6 +2069,66 @@ mod tests {
         format!(
             "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 1 2 5 3 4\r\nm=audio 1234 RTP/SAVP 111\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:111 opus/48000/2\r\na=mid:1\r\na=sendrecv\r\na=label:main-audio\r\na=ice-ufrag:u\r\na=ice-pwd:p\r\na=fingerprint:sha-256 AA\r\na=setup:actpass\r\nm=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:102 H264/90000\r\na=mid:2\r\na=sendrecv\r\na=label:main-video\r\nm=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:102 H264/90000\r\na=mid:5\r\na=sendrecv\r\na=label:main-video\r\nm=video 1234 RTP/SAVP 102\r\nc=IN IP4 10.10.10.10\r\na=rtpmap:102 H264/90000\r\na=mid:3\r\na=sendrecv\r\na=label:{label}\r\na=x-multi-stream:2 1 1 1\r\nm=x-data 1234 RTP/SAVP 127\r\nc=IN IP4 10.10.10.10\r\na=mid:4\r\na=sendrecv\r\na=label:data\r\n"
         )
+    }
+
+    #[test]
+    fn a_mixer_reoffer_routes_the_base_share_stream_to_the_subscribed_carrier() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=x-multi-stream:2 5000 80 40\r\na=x-source-streamid:72\r\na=msid:shared track",
+        );
+        let remote = from_teams_offer(&offer).unwrap();
+        let streams = stream_lines(&offer, &remote.lines).unwrap();
+        let carrier = streams
+            .iter()
+            .find(|s| s.source_stream_id == Some(72))
+            .unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        let line = |mid: &str| browser.media.iter().find(|m| m.mid() == Some(mid)).unwrap();
+        assert_eq!(carrier.browser_mid, "3");
+        assert_eq!(
+            line(&carrier.browser_mid).value("ssrc-group"),
+            Some("FID 5000 5040")
+        );
+        assert_eq!(line("3-0").value("ssrc-group"), Some("FID 5080 5120"));
+        assert_eq!(line("3").values("ssrc").count(), 4);
+        assert!(!line("3").has("msid") && !line("3-0").has("msid"));
+        assert!(!line("3").has("x-multi-stream"));
+    }
+
+    #[test]
+    fn a_folded_share_keeps_only_the_matching_explicit_retransmission_pair() {
+        let offer = folded_carrier_neighbor_taken("applicationsharing-video").replace(
+            "a=x-multi-stream:2 1 1 1",
+            "a=x-multi-stream:2 6000 100\r\na=ssrc-group:FID 6000 6050",
+        );
+        let remote = from_teams_offer(&offer).unwrap();
+        let browser = parse(&remote.browser_sdp).unwrap();
+        let extra = browser
+            .media
+            .iter()
+            .find(|m| m.mid() == Some("3-0"))
+            .unwrap();
+        assert!(!extra.has("ssrc-group"));
+        assert!(extra.value("ssrc").unwrap().starts_with("6100 "));
+        let carrier = browser.media.iter().find(|m| m.mid() == Some("3")).unwrap();
+        assert_eq!(carrier.value("ssrc-group"), Some("FID 6000 6050"));
+    }
+
+    #[test]
+    fn malformed_folded_share_ranges_do_not_invent_streams() {
+        for fields in ["2", "2 0 0", "2 4294967290 100 50"] {
+            let offer = folded_carrier_neighbor_taken("applicationsharing-video")
+                .replace("2 1 1 1", fields);
+            let remote = from_teams_offer(&offer).unwrap();
+            let browser = parse(&remote.browser_sdp).unwrap();
+            assert!(
+                browser
+                    .media
+                    .iter()
+                    .all(|m| !m.has("ssrc") && !m.has("ssrc-group"))
+            );
+        }
     }
 
     #[test]
