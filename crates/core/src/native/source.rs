@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, Once};
 
-use chatsvc::{ChatListing, UserProfile, UserProfiles};
+use chatsvc::{ChatListing, UserProfile, UserProfiles, messages::MessageTransport};
 use chrono::{DateTime, Utc};
 use futures_util::{StreamExt, stream};
 use graph::{Chat, Member, Message};
@@ -27,7 +27,7 @@ static EXTERNAL: LazyLock<Mutex<HashMap<String, Option<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static TENANTS: LazyLock<Mutex<HashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-/// Thread members by chat, kept while the thread's roster version stays the same.
+/// Thread members by chat, keyed by the roster version and any latest membership activity.
 static ROSTERS: LazyLock<Mutex<HashMap<String, (String, Vec<NativeMember>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Profiles that came from the store and were not fetched in this run.
@@ -41,6 +41,25 @@ static CACHES_DIRTY: AtomicBool = AtomicBool::new(false);
 static CACHES_LOADED: Once = Once::new();
 const META_ROSTERS: &str = "native_rosters";
 const META_PROFILES: &str = "native_profiles";
+
+fn roster_key(conversation: &Value) -> String {
+    let version = &conversation["threadProperties"]["rosterVersion"];
+    let last = &conversation["lastMessage"];
+    let kind = last["messagetype"]
+        .as_str()
+        .or_else(|| last["messageType"].as_str());
+    // A membership event can arrive without a new rosterVersion. Include its
+    // identity so the next listing refreshes once, even after a restart.
+    match kind {
+        Some(
+            "ThreadActivity/AddMember"
+            | "ThreadActivity/MemberJoined"
+            | "ThreadActivity/DeleteMember"
+            | "ThreadActivity/MemberLeft",
+        ) => serde_json::json!([version, kind, last["id"]]).to_string(),
+        _ => version.to_string(),
+    }
+}
 
 /// Chats, members and messages read from the Teams chat service instead of Graph.
 pub struct NativeChats<'a> {
@@ -70,12 +89,12 @@ impl<'a> NativeChats<'a> {
             .map(|conversation| {
                 (
                     conversation["id"].as_str().unwrap_or_default().to_owned(),
-                    conversation["threadProperties"]["rosterVersion"].to_string(),
+                    roster_key(conversation),
                 )
             })
             .collect();
         let rosters: Vec<Vec<NativeMember>> = stream::iter(keys)
-            .map(|(chat_id, version)| self.roster(&listing, chat_id, version))
+            .map(|(chat_id, version)| Self::roster(&listing, chat_id, version))
             .buffered(THREADS_IN_FLIGHT)
             .collect()
             .await;
@@ -199,8 +218,7 @@ impl<'a> NativeChats<'a> {
     }
 
     async fn roster(
-        &self,
-        listing: &ChatListing,
+        listing: &ChatListing<impl MessageTransport>,
         chat_id: String,
         version: String,
     ) -> Vec<NativeMember> {
@@ -237,8 +255,17 @@ impl<'a> NativeChats<'a> {
             Err(_) => ROSTERS
                 .lock()
                 .unwrap()
-                .get(chat_id)
-                .map(|(_, members)| members.clone())
+                .get_mut(chat_id)
+                .map(|(known, members)| {
+                    // Keep the fallback, but retry even if a text message
+                    // replaces the membership event before the next sync.
+                    // A serialized roster key is never empty.
+                    if !known.is_empty() && *known != version {
+                        known.clear();
+                        CACHES_DIRTY.store(true, Ordering::Relaxed);
+                    }
+                    members.clone()
+                })
                 .unwrap_or_default(),
         }
     }
@@ -491,6 +518,76 @@ fn profile_email(user_id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_membership_events_break_a_matching_roster_version() {
+        use serde_json::json;
+
+        let key = |kind: &str, id, version| {
+            super::roster_key(&json!({
+                "threadProperties": {"rosterVersion": version},
+                "lastMessage": {"messageType": kind, "id": id}
+            }))
+        };
+        let ordinary = key("Text", 1, 7);
+        assert_eq!(ordinary, "7");
+        assert_eq!(key("RichText/Html", 2, 7), ordinary);
+        assert_eq!(key("ThreadActivity/TopicUpdate", 3, 7), ordinary);
+        for kind in [
+            "ThreadActivity/AddMember",
+            "ThreadActivity/MemberJoined",
+            "ThreadActivity/DeleteMember",
+            "ThreadActivity/MemberLeft",
+        ] {
+            assert_ne!(key(kind, 1, 7), ordinary);
+            assert_ne!(key(kind, 1, 7), key(kind, 2, 7));
+            assert_ne!(key(kind, 1, 7), key(kind, 1, 8));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removal_refreshes_an_unversioned_roster_and_retries_after_failure() {
+        use super::{ChatListing, MessageTransport, NativeChats, roster_key};
+        use serde_json::json;
+        use std::cell::Cell;
+
+        struct Thread(Cell<usize>);
+        impl MessageTransport for &Thread {
+            async fn send(&self, _: session::Request) -> chatsvc::Result<session::ApiResponse> {
+                let attempt = self.0.get() + 1;
+                self.0.set(attempt);
+                let count = if attempt == 1 { 7 } else { 5 };
+                let members: Vec<_> = (0..count)
+                    .map(|i| json!({"id": format!("8:orgid:member-{i}")}))
+                    .collect();
+                Ok(session::ApiResponse {
+                    status: if attempt == 2 { 503 } else { 200 },
+                    body: json!({"members": members}),
+                    retry_after: None,
+                })
+            }
+        }
+
+        let thread = Thread(Cell::new(0));
+        let listing = ChatListing::with_transport(&thread, "emea");
+        let id = "19:roster-removal@thread.v2";
+        let before = json!({"lastMessage": {"id": "11", "messagetype": "Text"}});
+        let removed =
+            json!({"lastMessage": {"id": "12", "messagetype": "ThreadActivity/DeleteMember"}});
+        let after = json!({"lastMessage": {"id": "13", "messagetype": "Text"}});
+        let read = |chat| NativeChats::roster(&listing, id.to_owned(), roster_key(chat));
+        assert_eq!(read(&before).await.len(), 7);
+        assert_eq!(read(&removed).await.len(), 7);
+        assert_eq!(read(&after).await.len(), 5);
+        assert_eq!(read(&after).await.len(), 5);
+        assert_eq!(thread.0.get(), 3);
+        let joined =
+            json!({"lastMessage": {"id": "14", "messagetype": "ThreadActivity/MemberJoined"}});
+        assert_eq!(read(&joined).await.len(), 5);
+        assert_eq!(read(&joined).await.len(), 5);
+        assert_eq!(thread.0.get(), 4);
+        super::ROSTERS.lock().unwrap().remove(id);
+    }
+
     #[test]
     fn a_chat_member_of_another_tenant_is_external() {
         super::remember_tenants(&serde_json::json!({"members": [
