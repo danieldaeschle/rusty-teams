@@ -225,7 +225,9 @@ fn bundle_id(executable: &Path) -> Option<String> {
 /// Edge Stable's desktop file is `microsoft-edge.desktop` while the executable is
 /// `microsoft-edge-stable`. Brave's desktop file is `brave-browser.desktop` while the
 /// executable on some distributions is `brave`. Vivaldi's desktop file is `vivaldi-stable.desktop`
-/// while `vivaldi` and `vivaldi-stable` are the same program, listed as `vivaldi`.
+/// while `vivaldi` and `vivaldi-stable` are the same program, listed as `vivaldi`. Fedora's
+/// `firefox` package ships `org.mozilla.firefox.desktop`, the Flathub app id, so that entry
+/// falls back to `firefox` on PATH when the Flatpak is not installed.
 fn desktop_entry_match<'a>(
     entry: &str,
     installed: &'a [InstalledBrowser],
@@ -236,6 +238,7 @@ fn desktop_entry_match<'a>(
         "brave-browser" => &["brave", "brave-browser", "brave-browser-stable"],
         "brave-origin" => &["brave-origin", "brave-origin-stable"],
         "vivaldi-stable" => &["vivaldi", "vivaldi-stable"],
+        "org.mozilla.firefox" => &["org.mozilla.firefox", "firefox"],
         other => return installed.iter().find(|browser| browser.name == other),
     };
     names
@@ -421,6 +424,22 @@ mod tests {
                 .map(|browser| browser.name.as_str()),
             Some("org.mozilla.firefox")
         );
+    }
+
+    #[test]
+    fn matches_the_packaged_firefox_by_its_reverse_dns_desktop_entry() {
+        let root = Path::new("/usr/bin");
+        let system = Path::new("/var/lib/flatpak/exports/bin");
+        let installed = installed_in(
+            Platform::Linux,
+            None,
+            &[system.to_path_buf()],
+            &std::env::join_paths([root]).unwrap(),
+            &|path| path == root.join("firefox") || path == system.join("com.google.Chrome"),
+        );
+        let found = desktop_entry_match("org.mozilla.firefox.desktop\n", &installed)
+            .expect("Fedora's firefox package must match org.mozilla.firefox.desktop");
+        assert_eq!(found.path, root.join("firefox"));
     }
 
     #[test]
