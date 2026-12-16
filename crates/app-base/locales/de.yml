@@ -436,7 +436,7 @@ settings:
     no_server: "Tragen Sie oben einen Broker ein, um mit dem Veröffentlichen zu beginnen"
     off: "Aus - es wird nichts gesendet"
     password: "Passwort"
-    password_detail: "Auf diesem Computer gespeichert; nie in Protokollen"
+    password_detail: "Im Systemschlüsselbund gespeichert, wenn vorhanden; nie in Protokollen"
     port: "Port"
     port_detail: "Meist 1883, oder 8883 mit TLS"
     port_invalid: "Geben Sie einen Port von 1 bis 65535 ein. Es wurde nichts gespeichert."

@@ -436,7 +436,7 @@ settings:
     no_server: "Add a broker above to start publishing"
     off: "Off - nothing is sent"
     password: "Password"
-    password_detail: "Stored on this computer; never written to logs"
+    password_detail: "Kept in the system keyring when there is one; never written to logs"
     port: "Port"
     port_detail: "Usually 1883, or 8883 with TLS"
     port_invalid: "Enter a port from 1 to 65535. Nothing was saved."

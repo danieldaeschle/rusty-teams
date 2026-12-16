@@ -57,6 +57,7 @@ settings:
     devices: Appareils
     agents: Agents
     mcp: MCP
+    mqtt: MQTT
     help: Aide
     about: À propos
     agent_runs: "Exécutions des agents"
@@ -129,11 +130,13 @@ settings:
     chat_list: "LISTE DES CONVERSATIONS"
     chats: "CONVERSATIONS"
     diagnostics: "DIAGNOSTICS"
+    home_assistant: "HOME ASSISTANT"
     install: "INSTALLATION"
     meetings_and_calls: "RÉUNIONS ET APPELS"
     people: "PERSONNES"
     ringtones: "SONNERIES"
     server: "SERVEUR"
+    status: "STATUT"
     teams_and_channels: "ÉQUIPES ET CANAUX"
   calendar:
     section_google: GOOGLE
@@ -418,6 +421,33 @@ settings:
     write: "Écrire des messages et des réactions"
     write_detail: "Les agents peuvent répondre dans les conversations et canaux ci-dessus"
     wsl_warning: "Les agents WSL ne peuvent pas joindre 127.0.0.1 sous Windows. Ajoutez networkingMode=mirrored à .wslconfig, puis exécutez wsl --shutdown."
+  mqtt:
+    connected: "Connecté à %{host}:%{port}"
+    connecting: "En attente du broker"
+    connection: "Connexion"
+    control_warning: "Toute personne pouvant publier sur le broker peut activer votre caméra, votre microphone et lever votre main."
+    enabled: "Publier mon statut"
+    enabled_detail: "La présence et l'état des appels sont envoyés au broker"
+    home_assistant: "Découverte Home Assistant"
+    home_assistant_detail: "Crée les capteurs de statut et les commutateurs caméra, microphone et lever de main"
+    host: "Broker"
+    host_detail: "Nom d'hôte ou adresse IP"
+    last_error: "Connexion impossible : %{error}"
+    no_server: "Ajoutez un broker ci-dessus pour commencer à publier"
+    off: "Désactivé - rien n'est envoyé"
+    password: "Mot de passe"
+    password_detail: "Conservé dans le trousseau du système ; stocké dans les paramètres uniquement sans trousseau. Jamais écrit dans les journaux"
+    port: "Port"
+    port_detail: "Généralement 1883, ou 8883 avec TLS"
+    port_invalid: "Saisissez un port de 1 à 65535. Rien n'a été enregistré."
+    tls: "TLS"
+    tls_detail: "Connexion chiffrée au broker"
+    topic_prefix: "Préfixe des topics"
+    topic_prefix_detail: "Les topics sont sous <préfixe>/<nœud> ; les commutateurs écrivent dans /camera/set, /microphone/set et /raise_hand/set"
+    topic_prefix_invalid: "Un préfixe de topic ne peut pas contenir +, # ou un caractère nul. Rien n'a été enregistré."
+    topics: "Topics"
+    username: "Nom d'utilisateur"
+    username_detail: "Laissez vide pour un broker anonyme"
   search_placeholder: "Rechercher dans les paramètres"
   sound_choice:
     default: "Par défaut"
