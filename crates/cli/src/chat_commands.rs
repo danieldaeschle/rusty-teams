@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chatsvc::{EventKind, MessageEvent, Realtime, RealtimeEvent, StatusKind};
@@ -76,12 +77,6 @@ fn format_message(record: &MessageRecord, time: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
-fn print_message(record: &MessageRecord) {
-    if let Some(text) = format_message(record, &local_time(record.created_at)) {
-        println!("{text}");
-    }
-}
-
 pub async fn read(
     graph: Graph,
     database: Option<PathBuf>,
@@ -124,7 +119,7 @@ pub async fn send(
     Ok(())
 }
 
-/// Reactions and deletes on a channel reply need its post id, which only the cached record has.
+/// A channel reply needs its post id, which only the cached record has.
 async fn cached_message(
     engine: &SyncEngine,
     target: &Target,
@@ -142,7 +137,7 @@ async fn cached_message(
     engine.fetch_newer(&target.id).await?;
     lookup()?.ok_or_else(|| {
         format!(
-            "message {message_id} is not in the cache of {}; open it in the app first",
+            "message {message_id} is not among the cached messages of {}; only recent messages can be used",
             target.title
         )
         .into()
@@ -158,7 +153,9 @@ pub async fn react(
 ) -> BoxedResult<()> {
     let engine = engine(graph, database)?;
     let target = resolve(&engine, chat, Ambiguity::Refuse).await?;
-    cached_message(&engine, &target, message_id).await?;
+    if target.is_channel {
+        cached_message(&engine, &target, message_id).await?;
+    }
     engine.set_reaction(&target.id, message_id, emoji).await?;
     println!("reacted {emoji} to {message_id} in {}", target.title);
     Ok(())
@@ -174,6 +171,7 @@ pub async fn delete(
     let target = resolve(&engine, chat, Ambiguity::Refuse).await?;
     let record = cached_message(&engine, &target, message_id).await?;
     // Owners can delete other people's channel posts; Teams offers Delete only on your own.
+    // `SyncEngine::can_delete` needs a user id cached by an earlier sync, so ask for it here.
     let me = engine.remote().me().await?;
     if !teams_core::can_delete(&record, &me.id) {
         return Err(format!("message {message_id} is not yours or is already deleted").into());
@@ -183,9 +181,9 @@ pub async fn delete(
     Ok(())
 }
 
-/// Runs until Ctrl-C.
+/// Runs until Ctrl-C. Restarts the live connection when it ends, as the app does.
 pub async fn watch(graph: Graph, database: Option<PathBuf>, chat: Option<&str>) -> BoxedResult<()> {
-    let engine = engine(graph, database)?;
+    let engine = Arc::new(engine(graph, database)?);
     let filter = match chat {
         Some(needle) => Some(resolve(&engine, needle, Ambiguity::First).await?),
         None => None,
@@ -194,35 +192,64 @@ pub async fn watch(graph: Graph, database: Option<PathBuf>, chat: Option<&str>) 
         Some(target) => eprintln!("watching {} (Ctrl-C to stop)", target.title),
         None => eprintln!("watching all chats and channels (Ctrl-C to stop)"),
     }
-    let mut realtime = Realtime::start(engine.remote().session()).await?;
-    while let Some(event) = realtime.recv().await {
-        match event {
-            RealtimeEvent::Message(event) => {
-                if let Some((conversation_id, message_id)) = arrival(&event, filter.as_ref())
-                    && let Err(error) =
-                        print_arrival(&engine, filter.is_none(), &conversation_id, &message_id)
-                            .await
+    let mut backoff = RESTART_DELAY_MIN;
+    loop {
+        match Realtime::start(engine.remote().session()).await {
+            Ok(mut realtime) => {
+                backoff = RESTART_DELAY_MIN;
+                while let Some(event) = realtime.recv().await {
+                    handle_event(&engine, filter.as_ref(), event);
+                }
+                eprintln!("watch: live connection ended, restarting");
+            }
+            Err(error) => eprintln!("watch: could not connect ({error})"),
+        }
+        tokio::time::sleep(backoff).await;
+        backoff = (backoff * 2).min(RESTART_DELAY_MAX);
+    }
+}
+
+const RESTART_DELAY_MIN: Duration = Duration::from_secs(2);
+const RESTART_DELAY_MAX: Duration = Duration::from_secs(30);
+
+fn handle_event(engine: &Arc<SyncEngine>, filter: Option<&Target>, event: RealtimeEvent) {
+    match event {
+        RealtimeEvent::Message(event) => {
+            let Some((conversation_id, message_id)) = arrival(&event, filter) else {
+                return;
+            };
+            // Each arrival waits for its message on its own, so a slow one holds up no other.
+            let engine = Arc::clone(engine);
+            let with_title = filter.is_none();
+            tokio::spawn(async move {
+                if let Err(error) =
+                    print_arrival(&engine, with_title, &conversation_id, &message_id).await
                 {
                     eprintln!("watch: {error}");
                 }
-            }
-            // The connection reconnects by itself; say when messages may have been missed.
-            RealtimeEvent::Status(status) if status.kind != StatusKind::Connected => {
-                eprintln!("watch: {:?} {}", status.kind, status.detail);
-            }
-            _ => {}
+            });
         }
+        // Like the app, no notice for MessageLoss: it also comes with every fresh connection.
+        RealtimeEvent::Status(status)
+            if matches!(status.kind, StatusKind::Disconnected | StatusKind::Error) =>
+        {
+            eprintln!("watch: {:?} {}", status.kind, status.detail);
+        }
+        _ => {}
     }
-    Err("the live connection ended".into())
 }
 
-/// Only new messages are printed: edits, reactions and read receipts name existing ones.
+/// Only new messages in chats and channels are printed: edits, reactions and read
+/// receipts name existing messages, and `48:` streams (notifications, call logs) are not chats.
 fn arrival(event: &MessageEvent, filter: Option<&Target>) -> Option<(String, String)> {
     if event.kind != EventKind::NewMessage {
         return None;
     }
     let conversation_id = event.conversation_id.clone()?;
     let message_id = event.message_id.clone()?;
+    if conversation_id.starts_with("48:") {
+        return None;
+    }
     if filter.is_some_and(|target| target.id != conversation_id) {
         return None;
     }
@@ -235,6 +262,7 @@ async fn print_arrival(
     conversation_id: &str,
     message_id: &str,
 ) -> BoxedResult<()> {
+    engine.fetch_newer(conversation_id).await?;
     engine
         .fetch_until_cached(conversation_id, message_id, &ARRIVAL_RETRY_DELAYS)
         .await?;
@@ -243,16 +271,21 @@ async fn print_arrival(
         .messages_by_id(conversation_id, &[message_id.to_owned()])?
         .remove(message_id)
     else {
+        return Err(format!("message {message_id} in {conversation_id} did not arrive").into());
+    };
+    let Some(text) = format_message(&record, &local_time(record.created_at)) else {
         return Ok(());
     };
+    // One print per arrival, so concurrent arrivals do not interleave.
     if with_title {
         let title = all_targets(&engine.sidebar()?)
             .into_iter()
             .find(|target| target.id == conversation_id)
             .map_or_else(|| conversation_id.to_owned(), |target| target.title);
-        println!("-- {title} --");
+        println!("-- {title} --\n{text}");
+    } else {
+        println!("{text}");
     }
-    print_message(&record);
     Ok(())
 }
 
@@ -344,6 +377,10 @@ mod tests {
         for kind in [EventKind::MessageUpdate, EventKind::ReadReceipt] {
             assert_eq!(arrival(&event(kind, "19:design"), None), None);
         }
+        assert_eq!(
+            arrival(&event(EventKind::NewMessage, "48:notifications"), None),
+            None
+        );
     }
 
     #[test]

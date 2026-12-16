@@ -70,7 +70,7 @@ enum Command {
         #[arg(long)]
         database: Option<PathBuf>,
     },
-    /// Delete one of your own messages, as Teams does (it can be undone in Teams).
+    /// Delete one of your own messages (a soft delete, like Teams).
     Delete {
         chat: String,
         message_id: String,
