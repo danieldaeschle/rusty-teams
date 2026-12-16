@@ -384,7 +384,7 @@ impl VideoViewer {
                 div()
                     .max_w(px(ERROR_TEXT_MAX_WIDTH))
                     .text_center()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(white().opacity(0.8))
                     .child(message),
             )
@@ -400,7 +400,7 @@ impl VideoViewer {
                     .bg(theme::accent())
                     .cursor_pointer()
                     .hover(|button| button.opacity(0.9))
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(white())
                     .child(symbol("open_in_new", 16., white()))
                     .child(tr("video_viewer.open_externally"))
@@ -499,7 +499,7 @@ impl VideoViewer {
                         .flex_none()
                         .truncate()
                         .text_center()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .text_color(white().opacity(0.9))
                         .child(self.request.caption.clone()),
                 )
@@ -522,7 +522,7 @@ impl VideoViewer {
                         div()
                             .w(px(TIMECODE_WIDTH))
                             .flex_none()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(white().opacity(0.8))
                             .child(timecode),
                     )
