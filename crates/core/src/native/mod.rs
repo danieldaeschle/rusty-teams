@@ -5,7 +5,7 @@ mod source;
 
 pub use chat::{
     NativeMember, aggregator_members, chat_type, graph_chat, graph_chat_from_aggregator,
-    graph_member,
+    graph_member, one_on_one_ids,
 };
 pub(crate) use markup::inline_quotes;
 pub use message::graph_message;

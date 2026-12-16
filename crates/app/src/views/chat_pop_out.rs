@@ -42,9 +42,9 @@ impl ChatPopOutView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let closing_chat_id = chat_id.clone();
+        let handle = window.window_handle();
         window.on_window_should_close(cx, move |_, cx| {
-            forget(&closing_chat_id, cx);
+            forget(handle, cx);
             true
         });
         let selection = Selection::Chat(chat_id);
@@ -78,9 +78,20 @@ impl Render for ChatPopOutView {
     }
 }
 
-fn forget(chat_id: &str, cx: &mut App) {
+fn forget(handle: AnyWindowHandle, cx: &mut App) {
     if cx.has_global::<ChatPopOuts>() {
-        cx.global_mut::<ChatPopOuts>().windows.remove(chat_id);
+        cx.global_mut::<ChatPopOuts>()
+            .windows
+            .retain(|_, window| *window != handle);
+    }
+}
+
+pub(super) fn rekey_window(old_id: &str, new_id: &str, cx: &mut App) {
+    if cx.has_global::<ChatPopOuts>() {
+        let windows = &mut cx.global_mut::<ChatPopOuts>().windows;
+        if let Some(handle) = windows.remove(old_id) {
+            windows.entry(new_id.to_owned()).or_insert(handle);
+        }
     }
 }
 
@@ -136,7 +147,7 @@ pub fn return_to_main_window(
     window: &mut Window,
     cx: &mut App,
 ) {
-    forget(chat_id, cx);
+    forget(window.window_handle(), cx);
     let selection = Selection::Chat(chat_id.to_owned());
     app.update(cx, |state, cx| state.select(selection, cx));
     let main_window = cx

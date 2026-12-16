@@ -241,6 +241,7 @@ pub struct Composer {
     uploads: HashMap<u64, UploadHandle>,
     demo_failed: HashSet<u64>,
     carry_images_into: Option<String>,
+    preserve_stored_draft: Option<String>,
     draft_save: Option<Task<()>>,
     draft_writes: drafts::DraftWrites,
     saved_images: Option<drafts::ImageFingerprint>,
@@ -394,6 +395,7 @@ impl Composer {
             uploads: HashMap::new(),
             demo_failed: HashSet::new(),
             carry_images_into: None,
+            preserve_stored_draft: None,
             draft_save: None,
             draft_writes: drafts::DraftWrites::default(),
             saved_images: None,
@@ -1091,6 +1093,7 @@ impl Composer {
         self.set_placeholder(&tr("composer.placeholder"), window, cx);
         if self.conversation_id.as_deref() != Some(conversation_id) {
             self.save_draft_now(cx);
+            self.preserve_stored_draft = None;
             self.draft_save = None;
             self.saved_images = None;
             self.draft_before_edit = None;
@@ -1123,6 +1126,8 @@ impl Composer {
                 self.load_stored_draft(window, cx);
             }
             cx.notify();
+        } else {
+            self.carry_images_into = None;
         }
     }
 

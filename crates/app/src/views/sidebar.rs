@@ -457,6 +457,9 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) -> Self {
         let subscription = cx.subscribe(&state, |this, state, event: &AppEvent, cx| {
+            if let AppEvent::ChatRekeyed { old_id, new_id, .. } = event {
+                this.last_views.rekey_chat(old_id, new_id);
+            }
             if matches!(event, AppEvent::Selection) {
                 if let Some(selection) = &state.read(cx).selection {
                     this.last_views.remember(selection);

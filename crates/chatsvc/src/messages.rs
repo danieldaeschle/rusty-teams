@@ -401,23 +401,23 @@ pub(crate) fn ensure_success(answer: &ApiResponse) -> Result<()> {
     }
 }
 
-/// `errorCode` 209 whose `message` is a JSON string with `subCode` `AclCheckFailed`.
-pub(crate) fn acl_check_failed(body: &Value) -> bool {
-    if body.get("errorCode").and_then(Value::as_i64) != Some(209) {
-        return false;
-    }
+fn has_sub_code(body: &Value, expected: &str) -> bool {
     let Some(message) = body.get("message").and_then(Value::as_str) else {
         return false;
     };
     serde_json::from_str::<Value>(message)
         .ok()
-        .and_then(|inner| {
-            inner
-                .get("subCode")
-                .and_then(Value::as_str)
-                .map(|code| code == "AclCheckFailed")
-        })
-        .unwrap_or(false)
+        .is_some_and(|inner| inner["subCode"] == expected)
+}
+
+/// `errorCode` 209 whose `message` is a JSON string with `subCode` `AclCheckFailed`.
+pub(crate) fn acl_check_failed(body: &Value) -> bool {
+    body.get("errorCode").and_then(Value::as_i64) == Some(209)
+        && has_sub_code(body, "AclCheckFailed")
+}
+
+pub fn missing_thread(status: u16, body: &Value) -> bool {
+    status == 404 && has_sub_code(body, "LocationLookupFailed")
 }
 
 #[cfg(test)]
@@ -441,6 +441,15 @@ mod acl_check_tests {
             &json!({"errorCode": 209, "message": "{\"subCode\":\"Other\"}"})
         ));
         assert!(!acl_check_failed(&json!({"errorCode": 403})));
+    }
+
+    #[test]
+    fn missing_thread_does_not_include_roster_denials_or_unrelated_errors() {
+        let missing = json!({"message":r#"{"subCode":"LocationLookupFailed"}"#});
+        assert!(super::missing_thread(404, &missing));
+        assert!(!super::missing_thread(403, &missing));
+        assert!(!super::missing_thread(403, &denied()));
+        assert!(!super::missing_thread(404, &denied()));
     }
 
     #[test]

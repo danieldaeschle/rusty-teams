@@ -136,7 +136,7 @@ pub async fn deliver(
     if let Some(preview) = outgoing.link_preview.clone() {
         let (engine, conversation_id, message_id) = (
             engine.clone(),
-            conversation_id.to_owned(),
+            record.conversation_id,
             record.message_id.clone(),
         );
         runtime::handle().spawn(async move {
@@ -194,10 +194,16 @@ fn is_duplicate(
 
 async fn already_sent(
     engine: &Engine,
-    record: &OutboxRecord,
+    record: &mut OutboxRecord,
     outgoing: &Outgoing,
 ) -> teams_core::Result<bool> {
-    engine.fetch_newer(&record.conversation_id).await?;
+    if let Err(error) = engine.fetch_newer(&record.conversation_id).await {
+        let chat = engine
+            .recover_one_on_one(&record.conversation_id, error)
+            .await?;
+        record.conversation_id = chat.conversation_id;
+        engine.fetch_newer(&record.conversation_id).await?;
+    }
     let Some(me) = engine.me() else {
         return Ok(false);
     };
@@ -214,7 +220,7 @@ async fn already_sent(
 
 async fn attempt(
     engine: &Arc<Engine>,
-    record: &OutboxRecord,
+    record: &mut OutboxRecord,
     outgoing: &Outgoing,
 ) -> teams_core::Result<Delivered> {
     // Graph has no idempotency key: a send cut off by the quit may have gone through.
@@ -233,7 +239,7 @@ async fn attempt(
 
 async fn resend(
     engine: &Arc<Engine>,
-    record: &OutboxRecord,
+    record: &mut OutboxRecord,
     outgoing: &Outgoing,
 ) -> Result<(), String> {
     let mut failure = String::new();
@@ -244,6 +250,16 @@ async fn resend(
         {
             tokio::time::sleep(delay).await;
         }
+        // A previous send may have rekeyed this queued row, even if the retry failed.
+        if let Some(id) = engine
+            .store()
+            .outbox_conversation(&record.id)
+            .map_err(|e| short_error(&e))?
+        {
+            record.conversation_id = id;
+        } else {
+            return Ok(());
+        }
         match attempt(engine, record, outgoing).await {
             Ok(_) => return Ok(()),
             Err(error) if is_permanent(&error) => return Err(short_error(&error)),
@@ -253,16 +269,26 @@ async fn resend(
     Err(failure)
 }
 
-async fn resend_record(engine: &Arc<Engine>, record: OutboxRecord) {
+async fn resend_record(engine: &Arc<Engine>, mut record: OutboxRecord) -> String {
     let store = engine.store();
     let outcome = match outgoing_of(&record) {
-        Some(outgoing) => resend(engine, &record, &outgoing).await,
+        Some(outgoing) => resend(engine, &mut record, &outgoing).await,
         None => Err(app_base::ui_locale::tr("state.outbox.unreadable")),
     };
+    settle_resend(store, record, outcome)
+}
+
+fn settle_resend(store: &Store, record: OutboxRecord, outcome: Result<(), String>) -> String {
+    let conversation_id = store
+        .outbox_conversation(&record.id)
+        .ok()
+        .flatten()
+        .unwrap_or(record.conversation_id);
     match outcome {
         Ok(()) => store.delete_outbox(&record.id).ok(),
         Err(error) => store.mark_outbox_failed(&record.id, &error).ok(),
     };
+    conversation_id
 }
 
 /// Files have no personal upload yet, so they are refused instead of being left out silently.
@@ -538,17 +564,14 @@ async fn personal_resend_record(
     store: &store::Store,
     record: OutboxRecord,
     display_name: &str,
-) {
+) -> String {
     let outcome = match outgoing_of(&record) {
         Some(outgoing) => {
             personal_resend(session, messages, store, &record, &outgoing, display_name).await
         }
         None => Err(app_base::ui_locale::tr("state.outbox.unreadable")),
     };
-    match outcome {
-        Ok(()) => store.delete_outbox(&record.id).ok(),
-        Err(error) => store.mark_outbox_failed(&record.id, &error).ok(),
-    };
+    settle_resend(store, record, outcome)
 }
 
 /// The store keeps `created_at` in whole milliseconds: a row saved later in the same millisecond
@@ -604,12 +627,11 @@ impl AppState {
             let Ok(records) = store.sending_outbox() else {
                 return;
             };
-            for (conversation_id, records) in saved_before(records, cutoff) {
+            for (_, records) in saved_before(records, cutoff) {
                 let (engine, finished) = (engine.clone(), finished.clone());
                 runtime::handle().spawn(async move {
                     for record in records {
-                        resend_record(&engine, record).await;
-                        let _ = finished.send(conversation_id.clone());
+                        let _ = finished.send(resend_record(&engine, record).await);
                     }
                 });
             }
@@ -637,7 +659,7 @@ impl AppState {
             let Ok(records) = store.sending_outbox() else {
                 return;
             };
-            for (conversation_id, records) in saved_before(records, cutoff) {
+            for (_, records) in saved_before(records, cutoff) {
                 let (session, store, display_name, finished) = (
                     session.clone(),
                     store.clone(),
@@ -648,9 +670,15 @@ impl AppState {
                 runtime::handle().spawn(async move {
                     let messages = chatsvc::personal::messages(&session);
                     for record in records {
-                        personal_resend_record(&session, &messages, &store, record, &display_name)
-                            .await;
-                        let _ = finished.send(conversation_id.clone());
+                        let conversation_id = personal_resend_record(
+                            &session,
+                            &messages,
+                            &store,
+                            record,
+                            &display_name,
+                        )
+                        .await;
+                        let _ = finished.send(conversation_id);
                     }
                 });
             }
@@ -794,6 +822,23 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let html = with_personal_quote(&store, &sending("a", "a", 0), &outgoing, body.clone());
         assert!(html.ends_with(&body) && html.contains("earlier"));
+    }
+
+    #[test]
+    fn resend_settles_under_the_rekeyed_conversation_on_success_and_failure() {
+        let store = Store::open_in_memory().unwrap();
+        let sent = sending("sent", "old", 1);
+        let failed = sending("failed", "old", 2);
+        store.put_outbox(&sent).unwrap();
+        store.put_outbox(&failed).unwrap();
+        store.rekey_chat("old", "new").unwrap();
+
+        assert_eq!(settle_resend(&store, sent, Ok(())), "new");
+        assert_eq!(settle_resend(&store, failed, Err("refused".into())), "new");
+        let rows = store.outbox_for_conversation("new").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "failed");
+        assert_eq!(rows[0].state, OutboxState::Failed);
     }
 
     #[test]

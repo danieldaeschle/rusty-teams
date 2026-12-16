@@ -157,6 +157,11 @@ fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) {
             Ok(Err(error)) => Some(short_error(&error)),
             Err(error) => Some(short_error(&error)),
         };
+        let conversation_id = store
+            .outbox_conversation(&outbox_id)
+            .ok()
+            .flatten()
+            .unwrap_or(conversation_id);
         match failure {
             None => store.delete_outbox(&outbox_id).ok(),
             Some(error) => store.mark_outbox_failed(&outbox_id, &error).ok(),

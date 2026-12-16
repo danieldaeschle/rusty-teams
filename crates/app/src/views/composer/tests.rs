@@ -2514,6 +2514,32 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn scheduling_clears_the_rekeyed_message_but_keeps_the_target_draft(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("new", window, cx);
+                composer.set_text("keep this", window, cx);
+                composer.set_conversation("old", window, cx);
+                composer.set_text("later", window, cx);
+                composer.scheduling = Some(composer.compose(cx).html());
+                composer.scheduling_for = Some("old".into());
+                let store = composer.app.read(cx).store.clone();
+                let recovered = teams_core::RecoveredChat {
+                    conversation_id: "new".into(),
+                    kept_target_draft: store.rekey_chat("old", "new").unwrap(),
+                };
+                composer.finish_schedule("old", Some(&recovered), window, cx);
+                assert_eq!(composer.conversation_id.as_deref(), Some("new"));
+                assert!(composer.current_draft(cx).is_blank());
+                assert_eq!(store.draft("new").unwrap().unwrap().preview, "keep this");
+                assert!(store.draft("old").unwrap().is_none());
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
     fn each_conversation_keeps_its_own_draft(cx: &mut TestAppContext) {
         let (handle, composer) = demo_composer(cx);
         cx.update_window(handle, |_, window, cx| {
