@@ -598,6 +598,7 @@ pub fn reaction_chips(reactions: &[ReactionInfo], context: &RowContext) -> Vec<R
         chip.reactors.push(Reactor {
             user_id: reaction.user_id.clone(),
             name: reactor_name(reaction, context),
+            is_own: my_user_id.is_some() && reaction.user_id.as_deref() == my_user_id,
             created_at: reaction.created_at,
         });
     }
@@ -2075,6 +2076,27 @@ mod tests {
             Some("👍🏼")
         );
         assert_eq!(reaction_glyph("yes-tone5"), "👍🏿");
+    }
+
+    #[test]
+    fn optimistic_reactor_name_is_localized_without_changing_cached_data() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        let mut context = context();
+        context.my_user_id = Some("me".to_owned());
+        let reaction = ReactionInfo {
+            reaction_type: "like".into(),
+            user_id: Some("me".into()),
+            user_name: Some("You".into()),
+            created_at: None,
+        };
+        let chips = reaction_chips(std::slice::from_ref(&reaction), &context);
+        let reactor = &chips[0].reactors[0];
+        assert_eq!(reactor.name, "You");
+        assert_eq!(reactor.display_name(), "Vous");
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(reactor.display_name(), "You");
+        assert_eq!(reaction.user_name.as_deref(), Some("You"));
     }
 
     #[test]

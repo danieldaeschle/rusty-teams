@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use app_base::ui_locale::localize_notice;
+use app_base::ui_locale::{localize_notice, tr, tr_with};
 use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
@@ -835,9 +835,10 @@ impl AppState {
         ));
         let consult = call.consult.take();
         let notice = match &consult {
-            Some(consult) if consult.transfer == ConsultTransfer::Done => {
-                format!("Call transferred to {}", consult.target.1)
-            }
+            Some(consult) if consult.transfer == ConsultTransfer::Done => tr_with(
+                "calls.notice.call_transferred_to",
+                &[("name", &consult.target.1)],
+            ),
             Some(_) if self.held_call.is_some() => {
                 app_base::ui_locale::tr("calls.notice.consult_ended")
             }
@@ -1146,7 +1147,7 @@ impl AppState {
         call.model.own_hand = raised.then_some(u64::MAX);
         self.send_call_command(CallCommand::SetHand(raised));
         if raised {
-            self.raise_notice("Your hand is raised".to_owned(), None, cx);
+            self.raise_notice(tr("calls.notice.hand_raised"), None, cx);
         }
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -1447,7 +1448,7 @@ impl AppState {
             };
             this.update(cx, |state, cx| {
                 if !is_image_file(&path) {
-                    state.raise_notice("Pick a JPG or PNG picture".to_owned(), None, cx);
+                    state.raise_notice(tr("calls.notice.pick_background_picture"), None, cx);
                     return;
                 }
                 state.call_backgrounds.add_custom(path.clone());

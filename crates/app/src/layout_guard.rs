@@ -3339,6 +3339,17 @@ mod frames {
     }
 
     #[gpui_kit::test]
+    fn settings_dialog_keeps_its_inset_in_french(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        let sections: Vec<_> = SETTINGS_SECTIONS
+            .into_iter()
+            .filter(|section| *section != SettingsSection::Devices)
+            .collect();
+        check_settings_dialog(cx, &sections);
+    }
+
+    #[gpui_kit::test]
     fn settings_dialog_keeps_its_inset_in_the_teams_scheme(cx: &mut TestAppContext) {
         crate::theme::set_thread_scheme(Some("teams"));
         check_settings_dialog(cx, &[SettingsSection::Appearance, SettingsSection::General]);

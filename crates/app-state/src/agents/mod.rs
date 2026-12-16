@@ -106,10 +106,7 @@ pub fn start_run_when_mcp_ready(
         }
         cx.update(|cx| {
             if mcp_bridge::endpoint(cx).is_none() {
-                raise_notice(
-                    "MCP server is not running - the agent cannot reply".to_owned(),
-                    cx,
-                );
+                raise_notice(tr("agent_run.mcp_unavailable"), cx);
             }
             start_run(
                 &action_id,

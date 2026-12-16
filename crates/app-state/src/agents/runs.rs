@@ -208,15 +208,20 @@ pub fn format_elapsed(duration: Duration) -> String {
 
 fn api_retry_text(message: &str, retry_in: Option<Duration>) -> String {
     let Some(retry_in) = retry_in else {
-        return format!("API not responding - retrying ({message})");
+        return tr_with("agent_run.api_retry_message", &[("message", message)]);
     };
     let seconds = retry_in.as_secs();
-    let wait = if seconds >= 60 {
-        format!("{} min", seconds.div_ceil(60))
+    if seconds >= 60 {
+        tr_with(
+            "agent_run.api_retry_minutes",
+            &[("count", &seconds.div_ceil(60).to_string())],
+        )
     } else {
-        format!("{seconds} s")
-    };
-    format!("API not responding - retrying in {wait}")
+        tr_with(
+            "agent_run.api_retry_seconds",
+            &[("count", &seconds.to_string())],
+        )
+    }
 }
 
 fn first_line(text: &str) -> &str {
@@ -444,13 +449,13 @@ impl AgentRuns {
             .iter()
             .find(|action| action.id == run.action_id)
             .cloned()
-            .ok_or("the action no longer exists")?;
+            .ok_or_else(|| tr("agent_run.action_gone"))?;
         let profile = self
             .settings
             .agents
             .iter()
             .find(|profile| profile.id == run.agent_id)
-            .ok_or("the agent no longer exists")?;
+            .ok_or_else(|| tr("agent_run.agent_gone"))?;
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
             ..action
@@ -688,7 +693,7 @@ impl AgentRuns {
         if mcp_bridge::endpoint(cx).is_none()
             && let Some(run) = self.run_mut(run_id)
         {
-            run.push_step("MCP server is off - no reply proposal possible".to_owned());
+            run.push_step(tr("agent_run.mcp_off"));
         }
         match inbox {
             Some(inbox) => self.deliver(run_id, inbox, profile.environment.clone(), prompt, cx),
@@ -924,13 +929,13 @@ impl AgentRuns {
             .iter()
             .find(|action| action.id == run.action_id)
             .cloned()
-            .ok_or("the action no longer exists")?;
+            .ok_or_else(|| tr("agent_run.action_gone"))?;
         let profile = self
             .settings
             .agents
             .iter()
             .find(|profile| profile.id == run.agent_id)
-            .ok_or("the agent no longer exists")?;
+            .ok_or_else(|| tr("agent_run.agent_gone"))?;
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
             ..action
@@ -2396,6 +2401,24 @@ pub(super) mod tests {
         assert_eq!(
             api_retry_text("x", Some(Duration::from_secs(120))),
             "API not responding - retrying in 2 min"
+        );
+    }
+
+    #[test]
+    fn api_retry_text_is_localized_in_french() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        app_base::ui_locale::apply_locale("fr");
+        assert_eq!(
+            api_retry_text("timeout", None),
+            "L'API ne répond pas : nouvelle tentative (timeout)"
+        );
+        assert_eq!(
+            api_retry_text("timeout", Some(Duration::from_secs(45))),
+            "L'API ne répond pas : nouvelle tentative dans 45 s"
+        );
+        assert_eq!(
+            api_retry_text("timeout", Some(Duration::from_secs(61))),
+            "L'API ne répond pas : nouvelle tentative dans 2 min"
         );
     }
 
