@@ -431,7 +431,7 @@ impl AppState {
         })
     }
 
-    /// Called while a bot message has no known app: once the chat's apps are in, the user's apps are next.
+    /// A call for a chat whose apps are in means the bot is not among them.
     pub fn request_chat_apps(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
         if self.bot_apps.contains_key(conversation_id) {
             self.request_user_apps(cx);
@@ -531,23 +531,29 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app_state = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
         let chat = "19:me_bot@unq.gbl.spaces";
-        let identity = cx.update(|cx| {
+        let cdn = "https://res.cdn.office.net/teamsappdata/polls.png";
+        let ams = "https://eu-api.asyncgw.teams.microsoft.com/v1/objects/0-x/views/imgpsh_fullsize";
+        let (before, notices, polls) = cx.update(|cx| {
             app_state.update(cx, |state, _| {
-                state
-                    .bot_apps
-                    .insert(chat.into(), vec![app("app-polls", "Polls", &["bot-polls"])]);
+                let mut polls = app("app-polls", "Polls", &["bot-polls"]);
+                polls.small_image_url = Some(cdn.into());
+                state.bot_apps.insert(chat.into(), vec![polls]);
                 let before = state.bot_identity(chat, "28:bot-notices");
                 let mut notices = app("app-notices", "Notices", &["bot-notices"]);
-                notices.small_image_url =
-                    Some("https://eu-api.asyncgw.teams.microsoft.com/v1/objects/0-x/views/imgpsh_fullsize".into());
-                state.user_apps = Some(vec![notices]);
-                (before, state.bot_identity(chat, "28:bot-notices"))
+                notices.small_image_url = Some(ams.into());
+                state.user_apps = Some(vec![app("app-other", "Other", &["bot-polls"]), notices]);
+                (
+                    before,
+                    state.bot_identity(chat, "28:bot-notices").unwrap(),
+                    state.bot_identity(chat, "28:bot-polls").unwrap(),
+                )
             })
         });
-        assert!(identity.0.is_none());
-        let bot = identity.1.unwrap();
-        assert_eq!(bot.name, "Notices");
-        assert_eq!(bot.icon_url, None);
+        assert!(before.is_none());
+        assert_eq!(notices.name, "Notices");
+        assert_eq!(notices.icon_url, None);
+        assert_eq!(polls.name, "Polls");
+        assert_eq!(polls.icon_url.as_deref(), Some(cdn));
     }
 
     fn finish(cx: &mut TestAppContext, answer: CardAnswer) -> (UrlDialogNext, Option<String>) {
