@@ -2389,7 +2389,7 @@ impl NotificationCenter {
             chat_title: "Mara Lindqvist".to_owned(),
             sender_id: None,
             sender_name: "Mara Lindqvist".to_owned(),
-            preview: Preview::Text("This is a test notification.".to_owned()),
+            preview: Preview::Text(tr("notify.test_message")),
             mentions_me: false,
             muted: false,
             signals: Default::default(),

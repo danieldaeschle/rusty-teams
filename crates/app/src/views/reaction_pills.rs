@@ -69,7 +69,7 @@ fn face(position: usize, reactor: &Reactor, ring: Hsla, directory: &Directory) -
         .child(person_avatar(
             directory,
             reactor.user_id.as_deref(),
-            &reactor.name,
+            &reactor.display_name(),
             FACE_SIZE,
         ))
 }
@@ -247,7 +247,7 @@ fn entry_row(entry: &ReactionEntry, directory: &Directory) -> Div {
         .child(person_avatar(
             directory,
             entry.reactor.user_id.as_deref(),
-            &entry.reactor.name,
+            &entry.reactor.display_name(),
             ENTRY_AVATAR_SIZE,
         ))
         .child(
@@ -259,7 +259,7 @@ fn entry_row(entry: &ReactionEntry, directory: &Directory) -> Div {
                         .text_size(px(13.5))
                         .text_color(theme::text())
                         .truncate()
-                        .child(entry.reactor.name.clone()),
+                        .child(entry.reactor.display_name()),
                 )
                 .children(
                     entry

@@ -400,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn every_key_resolves_in_english_and_german() {
+    fn every_key_resolves_in_english_german_and_french() {
         let _guard = locale_test_lock();
         let catalogs = catalogs();
         assert!(
@@ -408,7 +408,7 @@ mod tests {
             "only {} keys found",
             catalogs["en"].len()
         );
-        for locale in ["en", "de"] {
+        for locale in ["en", "de", "fr"] {
             apply_locale(locale);
             let raw: Vec<_> = catalogs[locale]
                 .keys()
@@ -496,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn locale_files_share_placeholders_and_german_is_complete() {
+    fn locale_files_share_placeholders_and_german_and_french_are_complete() {
         let catalogs = catalogs();
         let english = &catalogs["en"];
         for (code, keys) in &catalogs {
@@ -508,12 +508,12 @@ mod tests {
                 .filter(|key| !english.contains_key(*key))
                 .collect();
             assert!(extra.is_empty(), "{code} has unknown keys: {extra:?}");
-            if code == "de" {
+            if code == "de" || code == "fr" {
                 let missing: Vec<_> = english
                     .keys()
                     .filter(|key| !keys.contains_key(*key))
                     .collect();
-                assert!(missing.is_empty(), "de is missing keys: {missing:?}");
+                assert!(missing.is_empty(), "{code} is missing keys: {missing:?}");
             }
             if code == "de" || code.starts_with("de-") {
                 let sharp_s: Vec<_> = keys
@@ -669,6 +669,20 @@ mod tests {
         assert_eq!(tr("common.cancel"), "Cancel");
         apply_locale("de");
         assert_eq!(tr("common.cancel"), "Abbrechen");
+    }
+
+    #[test]
+    fn help_signed_in_status_resolves_in_all_three_languages() {
+        let _guard = locale_test_lock();
+        for (locale, yes, no) in [
+            ("en", "Yes", "No"),
+            ("de", "Ja", "Nein"),
+            ("fr", "Oui", "Non"),
+        ] {
+            apply_locale(locale);
+            assert_eq!(tr("settings.help.yes"), yes);
+            assert_eq!(tr("settings.help.no"), no);
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::channel_files::{
     library_file, shared_items, sorted_entries,
 };
 use crate::downloads::DownloadKey;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::runtime;
 use crate::views::attachment_tray::{display_name, read_attachment};
@@ -687,7 +687,8 @@ impl ConversationView {
                 };
                 this.update(cx, |this, cx| {
                     this.shared.uploads_running = this.shared.uploads_running.saturating_sub(1);
-                    let failure = format!("{name} not uploaded");
+                    let failure =
+                        tr_with("conversation.shared.not_uploaded", &[("name", &name)]);
                     if this.shared.uploads_running == 0 || outcome.is_err() {
                         this.finish_change(&folder, outcome, &failure, cx);
                     } else {

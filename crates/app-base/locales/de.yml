@@ -490,6 +490,7 @@ notify:
   join: Teilnehmen
   snooze: Schlummern
   reply_placeholder: Antworten ...
+  test_message: "Dies ist eine Testbenachrichtigung."
   mention: Erwähnung
   new_count: "%{count} neu"
   hint_send: senden
@@ -572,6 +573,9 @@ calls:
     no_calls: Noch keine Anrufe
     video_starts_once_connected: "Video startet, sobald der Anruf verbunden ist"
     call_transferred: Anruf weitergeleitet
+    call_transferred_to: "Anruf weitergeleitet an %{name}"
+    hand_raised: "Ihre Hand ist gehoben"
+    pick_background_picture: "Wählen Sie ein JPG- oder PNG-Bild"
     transfer_failed: Die Weiterleitung ist fehlgeschlagen
     recording_join_failed: Der Aufzeichnungsdienst konnte nicht beitreten
     echo_test_failed: Der Testanruf konnte nicht gestartet werden
@@ -838,6 +842,7 @@ calls:
     call_ended: "Anruf beendet"
     call_cancelled: "Anruf abgebrochen"
     call_failed: "Anruf fehlgeschlagen: %{message}"
+    unexpected_stop: "Der Anruf wurde unerwartet beendet"
     peer_declined: "%{name} hat abgelehnt"
     no_answer: "Keine Antwort"
     peer_unavailable: "%{name} ist nicht verfügbar"
@@ -1361,6 +1366,19 @@ shortcuts:
   search: "Aktion oder Tastenkombination suchen"
   empty: "Keine passenden Tastenkombinationen"
   title: Tastenkürzel
+  key:
+    shift: "Umschalt"
+    up: "Nach oben"
+    down: "Nach unten"
+    enter: "Eingabe"
+    space: "Leertaste"
+    page_up: "Bild auf"
+    page_down: "Bild ab"
+    home: "Pos 1"
+    end: "Ende"
+    plus: "Plus"
+    minus: "Minus"
+    escape: "Esc"
   group:
     general: Allgemein
     navigation: Navigation
@@ -1420,6 +1438,10 @@ shortcuts:
     reset_zoom_on_shared_content: "Zoom für freigegebene Inhalte zurücksetzen"
     schedule_send: "Senden planen"
     search_and_switch_chats: "Chats suchen und wechseln"
+    scroll_messages_up_one_page: "Nachrichten eine Seite nach oben scrollen"
+    scroll_messages_down_one_page: "Nachrichten eine Seite nach unten scrollen"
+    scroll_messages_to_the_top: "Zum Anfang der Unterhaltung scrollen"
+    scroll_messages_to_the_bottom: "Zum Ende der Unterhaltung scrollen"
     send_expanded_compose_box: "Senden (erweitertes Eingabefeld)"
     set_presence_status_to_available: "Anwesenheitsstatus auf „Verfügbar“ setzen"
     set_presence_status_to_away: "Anwesenheitsstatus auf „Abwesend“ setzen"
@@ -1563,6 +1585,16 @@ conversation:
   notes:
     text: "Dieser Chat ist nur für Sie ... mit Ihnen. Nutzen Sie ihn für Entwürfe, senden Sie sich Dateien oder lernen Sie die Chatfunktionen besser kennen."
     title: "Das ist Ihr Bereich"
+  drop:
+    one_file: "1 Datei"
+    files: "%{count} Dateien"
+    attach_to: "Ablegen, um Dateien an %{title} anzuhängen"
+    chat_detail: "%{files}. Bilder werden in die Nachricht eingefügt, andere Dateien in Ihr OneDrive hochgeladen."
+    channel_detail: "%{files}. Bilder werden in die Nachricht eingefügt, andere Dateien in den Dateibereich des Kanals hochgeladen."
+    upload_to: "Ablegen, um Dateien in %{title} hochzuladen"
+    library_detail: "%{files}. Die Dateien werden in den geöffneten Ordner hochgeladen."
+    new_chat: "Ablegen, um Dateien an den neuen Chat anzuhängen"
+    new_chat_detail: "%{files}. Bilder werden in die Nachricht eingefügt. Dateien können hinzugefügt werden, sobald der Chat besteht."
   notice:
     add_person: "Fügen Sie zuerst mindestens eine Person hinzu"
     create_failed: "Chat konnte nicht erstellt werden."
@@ -1579,6 +1611,7 @@ conversation:
     message_not_found: "Nachricht nicht gefunden"
     no_access: "Kein Zugriff auf diesen Chat"
     not_connected: "nicht verbunden"
+    posted_without_banner: "Veröffentlicht, aber Teams hat das Banner nicht übernommen."
     not_connected_nothing_sent: "Noch nicht verbunden: Es wurde nichts gesendet"
     not_sent: "Nicht gesendet: %{error}"
     reaction_failed: "Reaktion fehlgeschlagen: %{error}"
@@ -1601,6 +1634,7 @@ conversation:
     search_transcript: "Protokoll durchsuchen"
   shared:
     folder_name: "Ordnername"
+    not_uploaded: "%{name} nicht hochgeladen"
   jump_to_newest: "Zum Neuesten springen"
   select_chat: "Wählen Sie einen Chat oder Kanal aus"
   loading_older: "Ältere Nachrichten werden geladen"
@@ -1613,6 +1647,8 @@ proposal:
   duration_hours: "%{hours} Std."
   duration_hours_minutes: "%{hours} Std. %{minutes} Min."
   free_writing: "%{agent} schreibt hier bis %{time} ohne Prüfung"
+  free_writing_request: "%{agent} bittet darum, hier für %{duration} ohne Prüfung weiterzuschreiben"
+  free_writing_request_reason: "%{agent} bittet darum, hier für %{duration} ohne Prüfung weiterzuschreiben: %{reason}"
   just_now: gerade eben
   minutes_ago: "vor %{count} Min."
   hours_ago: "vor %{count} Std."
@@ -1621,6 +1657,8 @@ proposal:
   proposes_reply: "%{agent} schlägt eine Antwort vor"
   outdated: "Die Antwort von %{agent} ist veraltet - Sie haben um %{time} geantwortet"
   could_not_send: "Senden fehlgeschlagen - %{reason}"
+  read_only: "schreibgeschützter Modus"
+  not_connected: "noch nicht verbunden"
   mentions: "Erwähnungen: %{names}"
   edit: Bearbeiten
   discard: Verwerfen
@@ -1711,10 +1749,10 @@ composer:
     italic: "Kursiv (Ctrl+I)"
     underline: "Unterstrichen (Ctrl+U)"
     strike: "Durchgestrichen (Ctrl+Alt+X)"
-    superscript: "Hochgestellt (Ctrl+Shift+=)"
+    superscript: "Hochgestellt (Ctrl+Umschalt+=)"
     subscript: "Tiefgestellt (Ctrl+=)"
     size_normal: "Normaler Text"
-    code: "Code (Ctrl+Shift+C)"
+    code: "Code (Ctrl+Umschalt+C)"
     link: "Link (Ctrl+K)"
     bulleted: "Aufzählungsliste"
     numbered: "Nummerierte Liste"
@@ -1728,7 +1766,7 @@ composer:
     clear: "Gesamte Formatierung löschen"
     outdent: "Einzug verkleinern"
     indent: "Einzug vergrössern"
-    code_block: "Codeblock (Ctrl+Shift+B)"
+    code_block: "Codeblock (Ctrl+Umschalt+B)"
     rule: "Horizontale Linie einfügen"
     font_size: "Schriftgrösse"
     more: "Weitere Optionen"
@@ -1781,6 +1819,7 @@ composer:
     switch_hint: "Wählen Sie unter Einstellungen > Agenten, Schreiben mit ein anderes Modell."
     text_only: "%{name} schreibt nur Text um. Entfernen Sie zuerst Bilder und Tabellen aus der Nachricht."
     with: "Mit %{name} umschreiben"
+    writing: "%{name} schreibt ..."
   schedule:
     bad_time: "Geben Sie eine Uhrzeit wie 14:30 ein."
     blocked_blank: "Noch nichts zu planen"
@@ -2316,6 +2355,7 @@ emoji_popup:
   select: "auswählen"
 forward:
   action: "Weiterleiten"
+  sent_to: "Weitergeleitet an %{title}"
   attachment: "Anhang"
   message_placeholder: "Nachricht hinzufügen (optional)"
   not_connected: "Nicht verbunden"
@@ -2477,6 +2517,7 @@ shared_tab:
   saved: "Gespeichert"
   size: "Grösse"
 switcher:
+  message_in_conversation: "in %{conversation}"
   group_channels: "Kanäle"
   group_chat_subtitle: "Gruppenchat, %{count} Teilnehmende"
   group_chats: "Chats"
@@ -2519,6 +2560,12 @@ window_zoom:
 agent_run:
   queued: "In Warteschlange"
   starting: "Wird gestartet"
+  api_retry_message: "API antwortet nicht - neuer Versuch (%{message})"
+  api_retry_minutes: "API antwortet nicht - neuer Versuch in %{count} Min."
+  api_retry_seconds: "API antwortet nicht - neuer Versuch in %{count} Sek."
+  mcp_unavailable: "MCP-Server läuft nicht - der Agent kann nicht antworten"
+  mcp_tools_unavailable: "MCP-Werkzeuge nicht verfügbar: %{error}"
+  mcp_off: "MCP-Server ist ausgeschaltet - kein Antwortvorschlag möglich"
   stopping: "Wird beendet"
   done: "Fertig"
   done_line: "Fertig - %{line}"
@@ -2632,6 +2679,7 @@ errors:
   agent:
     no_pipes: "Verbindung zu den Prozess-Pipes nicht möglich"
     no_result: "ohne Ergebnis beendet"
+    too_many_tool_calls: "nach zu vielen Werkzeugaufrufen abgebrochen"
     no_answer: "keine Antwort innerhalb von 10 Sekunden"
     not_chat_api: "dieser Agent ist ein Befehl, keine Chat-API"
     is_command: "dieser Agent ist ein Befehl"
