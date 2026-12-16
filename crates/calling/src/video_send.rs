@@ -903,14 +903,11 @@ impl LocalVideo {
         .reporting_size(self.camera.frame_size.clone())
     }
 
-    /// Local share frames go to the encoder and to the window in the chat.
+    /// Local share frames go straight to the encoder; the UI never displays a local screen preview.
     fn screen_sink(&self) -> LocalSink {
-        LocalSink::new(
-            self.screen.source.clone(),
-            Some((self.hub.clone(), VideoKey::LocalScreen)),
-        )
-        .with_standout(self.blur.clone())
-        .reporting_size(self.screen.frame_size.clone())
+        LocalSink::new(self.screen.source.clone(), None)
+            .with_standout(self.blur.clone())
+            .reporting_size(self.screen.frame_size.clone())
     }
 
     /// A capture thread that was replaced meanwhile must not switch off its successor.

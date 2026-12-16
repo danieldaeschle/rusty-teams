@@ -141,6 +141,7 @@ impl AppState {
             other => {
                 let sharer_before = held.model.screen_sharer.clone();
                 held.model.apply(other);
+                held.model.drop_evicted_thumbnails(cx);
                 if held.model.screen_sharer != sharer_before {
                     // `VideoReady` is ignored while held, so the old sharer's
                     // frame may still wait in the hub to be drained on resume.
@@ -157,6 +158,7 @@ impl AppState {
             return;
         };
         ended.pictures.clear(cx);
+        ended.model.clear_share_thumbnails(cx);
         let consult = self.call.as_mut().and_then(|call| {
             let transferred = call
                 .consult

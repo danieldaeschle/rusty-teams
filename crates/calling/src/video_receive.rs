@@ -1,9 +1,9 @@
-use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 use futures_util::StreamExt;
+use libwebrtc::video_frame::BoxVideoFrame;
 use libwebrtc::video_stream::native::NativeVideoStream;
 use libwebrtc::video_track::RtcVideoTrack;
 use tokio::sync::mpsc;
@@ -12,12 +12,15 @@ use tokio::task::JoinHandle;
 use crate::roster::Roster;
 use crate::signaling::Signaling;
 use crate::timeline::Timeline;
-use crate::video_frame::{FrameGate, VideoHub, VideoKey, picture_from_frame};
+use crate::video_frame::{VideoHub, VideoKey, picture_from_frame};
 use crate::video_layout::{
     Assignment, SlotTable, SourceRequest, TileDetail, VideoRouter, VideoWant, plan_receive,
     prioritize, requests_for,
 };
 use crate::video_quality::VideoQuality;
+
+mod receive_gate;
+use receive_gate::ReceiveGate;
 
 const HISTORY_LIMIT: usize = 16;
 const REQUEST_LABEL: &str = "POST applyChannelParameters";
@@ -26,6 +29,61 @@ const REQUEST_LABEL: &str = "POST applyChannelParameters";
 pub struct VideoCounters {
     pub received: AtomicU64,
     pub published: AtomicU64,
+}
+
+struct SlotState {
+    pending: Option<(BoxVideoFrame, VideoKey, u64)>,
+    closed: bool,
+}
+
+struct LatestVideoFrame {
+    state: Mutex<SlotState>,
+    wake: Condvar,
+}
+
+struct CloseOnDrop(Arc<LatestVideoFrame>);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().expect("video slot lock");
+        state.closed = true;
+        drop(state);
+        self.0.wake.notify_one();
+    }
+}
+
+fn spawn_convert_worker(
+    mid: String,
+    router: VideoRouter,
+    hub: Arc<VideoHub>,
+    counters: Arc<VideoCounters>,
+    slot: Arc<LatestVideoFrame>,
+) {
+    let name = format!("video-rx-{mid}");
+    let _ = std::thread::Builder::new().name(name).spawn(move || {
+        loop {
+            let next = {
+                let mut state = slot.state.lock().expect("video slot lock");
+                while state.pending.is_none() && !state.closed {
+                    state = slot.wake.wait(state).expect("video slot condvar");
+                }
+                state.pending.take()
+            };
+            let Some((frame, key, generation)) = next else {
+                break;
+            };
+            if !router.is_current(&mid, generation) {
+                continue;
+            }
+            let Some(picture) = picture_from_frame(frame, key.max_width()) else {
+                continue;
+            };
+            // A frame fetched before the route changed must not land after the switch.
+            if hub.publish_if(key, picture, || router.is_current(&mid, generation)) {
+                counters.published.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    });
 }
 
 pub fn spawn_video_pump(
@@ -37,25 +95,49 @@ pub fn spawn_video_pump(
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut stream = NativeVideoStream::new(track);
-        let mut gates: HashMap<VideoKey, FrameGate> = HashMap::new();
+        let mut last_gate: Option<(VideoKey, ReceiveGate)> = None;
+        let mut worker: Option<CloseOnDrop> = None;
         while let Some(frame) = stream.next().await {
             counters.received.fetch_add(1, Ordering::Relaxed);
             let Some((key, generation)) = router.route_for(&mid) else {
                 continue;
             };
-            let gate = gates
-                .entry(key.clone())
-                .or_insert_with(|| FrameGate::new(key.max_fps()));
+            if last_gate
+                .as_ref()
+                .is_none_or(|(cached_key, _)| *cached_key != key)
+            {
+                let fps = key.max_fps();
+                last_gate = Some((key.clone(), ReceiveGate::new(fps)));
+            }
+            let gate = &mut last_gate.as_mut().expect("video gate initialized").1;
             if !gate.admit(Instant::now()) {
                 continue;
             }
-            let Some(picture) = picture_from_frame(frame, key.max_width()) else {
-                continue;
-            };
-            // A frame fetched before the route changed must not land after the switch.
-            if hub.publish_if(key, picture, || router.is_current(&mid, generation)) {
-                counters.published.fetch_add(1, Ordering::Relaxed);
+            // Offload scaling and YUV->BGRA conversion off Tokio workers, keeping only the newest frame.
+            let slot = &worker
+                .get_or_insert_with(|| {
+                    let slot = Arc::new(LatestVideoFrame {
+                        state: Mutex::new(SlotState {
+                            pending: None,
+                            closed: false,
+                        }),
+                        wake: Condvar::new(),
+                    });
+                    spawn_convert_worker(
+                        mid.clone(),
+                        router.clone(),
+                        hub.clone(),
+                        counters.clone(),
+                        slot.clone(),
+                    );
+                    CloseOnDrop(slot)
+                })
+                .0;
+            {
+                let mut state = slot.state.lock().expect("video slot lock");
+                state.pending = Some((frame, key, generation));
             }
+            slot.wake.notify_one();
         }
     })
 }

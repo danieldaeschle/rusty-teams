@@ -55,6 +55,7 @@ pub struct CallWindowView {
     last_stage_mode: Option<StageMode>,
     last_stage_size: Option<(f32, f32)>,
     last_maximized: Option<bool>,
+    last_title: String,
     _app_subscription: Subscription,
     _media_subscription: Option<Subscription>,
     _activation_subscription: Subscription,
@@ -96,6 +97,7 @@ impl CallWindowView {
             last_stage_mode: None,
             last_stage_size: None,
             last_maximized: None,
+            last_title: String::new(),
             _app_subscription: app_subscription,
             _media_subscription: media_subscription,
             _activation_subscription: activation_subscription,
@@ -263,7 +265,10 @@ impl Render for CallWindowView {
         .filter(|open| *open)
         .count();
         let title = call_window_title(state);
-        window.set_window_title(&title);
+        if self.last_title != title {
+            window.set_window_title(&title);
+            self.last_title.clone_from(&title);
+        }
         let window_width = f32::from(window.viewport_size().width);
         // The row is inset by ISLAND_GAP on both sides except in fullscreen.
         let call_width = if fullscreen {

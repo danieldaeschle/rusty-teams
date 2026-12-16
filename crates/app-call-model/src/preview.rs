@@ -6,7 +6,7 @@ use calling::background::BackgroundPicture;
 use calling::blur::BlurSettings;
 use calling::camera::{CameraCaptureStats, start_camera};
 use calling::capture::Capture;
-use calling::video_frame::picture_from_i420;
+use calling::video_frame::{FrameGate, PERSON_FPS, picture_from_i420};
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{BackgroundChoice, CallUpdate, CameraEffects, DeviceChoice, VideoHub, VideoKey};
 use gpui_kit::*;
@@ -73,6 +73,7 @@ impl CameraPreview {
         let frames = self.frames.clone();
         let failure = self.failure.clone();
         let mirror = self.blur.clone();
+        let mut gate = FrameGate::new(PERSON_FPS);
         let started = start_camera(
             choice,
             quality,
@@ -81,6 +82,9 @@ impl CameraPreview {
             |_label| {},
             move |buffer| {
                 frames.fetch_add(1, Ordering::Relaxed);
+                if !gate.admit(Instant::now()) {
+                    return;
+                }
                 if let Some(mut picture) = picture_from_i420(buffer, PREVIEW_MAX_WIDTH) {
                     if mirror.effects().mirror {
                         picture.flip_horizontally();

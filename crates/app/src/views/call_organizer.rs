@@ -410,14 +410,12 @@ fn restriction_items(
 
 fn more_overlay(
     app: &Entity<AppState>,
-    model: &CallModel,
     mri: &str,
     name: &str,
     own: bool,
     group: SharedString,
 ) -> Div {
-    let (app, model, mri_owned, name) =
-        (app.clone(), model.clone(), mri.to_owned(), name.to_owned());
+    let (app, mri_owned, name) = (app.clone(), mri.to_owned(), name.to_owned());
     div()
         .absolute()
         .top(px(8.))
@@ -434,8 +432,12 @@ fn more_overlay(
                 .bg(black().opacity(0.55))
                 .text_color(theme::white())
                 .tooltip(tr("calls.organizer.more"))
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-                    tile_menu(popup, &app, &model, &mri_owned, &name, own)
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, cx| {
+                    let state = app.read(cx);
+                    let Some(call) = state.call.as_ref() else {
+                        return popup;
+                    };
+                    tile_menu(popup, &app, &call.model, &mri_owned, &name, own)
                 }),
         )
 }
@@ -444,22 +446,25 @@ fn more_overlay(
 pub fn attach_tile_menu(
     tile: Stateful<Div>,
     app: &Entity<AppState>,
-    model: &CallModel,
+    _model: &CallModel,
     mri: &str,
     name: &str,
     own: bool,
 ) -> AnyElement {
     let group = SharedString::from(format!("call-tile-group-{mri}"));
-    let (context_app, context_model, context_mri, context_name) =
-        (app.clone(), model.clone(), mri.to_owned(), name.to_owned());
+    let (context_app, context_mri, context_name) = (app.clone(), mri.to_owned(), name.to_owned());
     tile.group(group.clone())
         .relative()
-        .child(more_overlay(app, model, mri, name, own, group))
-        .context_menu(move |popup, _, _| {
+        .child(more_overlay(app, mri, name, own, group))
+        .context_menu(move |popup, _, cx| {
+            let state = context_app.read(cx);
+            let Some(call) = state.call.as_ref() else {
+                return popup;
+            };
             tile_menu(
                 popup,
                 &context_app,
-                &context_model,
+                &call.model,
                 &context_mri,
                 &context_name,
                 own,
@@ -497,7 +502,6 @@ pub fn more_button(
         return None;
     }
     let app = app.clone();
-    let model = model.clone();
     let folded = folded.clone();
     let unread = folded.chat_unread;
     let chat_folded = folded.folds(Foldable::Chat);
@@ -516,6 +520,9 @@ pub fn more_button(
             }),
         )
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, window, cx| {
+            let Some(model) = app.read(cx).call.as_ref().map(|call| call.model.clone()) else {
+                return popup;
+            };
             more_menu(popup, window, cx, &app, &model, &folded)
         })
         .into_any_element(),
@@ -626,20 +633,20 @@ fn meeting_items(
     transcript_and_settings_items(popup, app)
 }
 
-pub fn camera_menu_button(
-    app: &Entity<AppState>,
-    model: &CallModel,
-    backgrounds: CameraMenu,
-) -> Option<AnyElement> {
+pub fn camera_menu_button(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
     if !model.can_use_camera() {
         return None;
     }
     let app = app.clone();
-    let model = model.clone();
     Some(
         split_chevron("call-camera-menu", "call-camera-menu-face")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-                camera_menu(popup, &app, &model, &backgrounds)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, cx| {
+                let state = app.read(cx);
+                let Some(call) = state.call.as_ref() else {
+                    return popup;
+                };
+                let backgrounds = CameraMenu::of(state);
+                camera_menu(popup, &app, &call.model, &backgrounds)
             })
             .into_any_element(),
     )

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -250,26 +251,33 @@ pub(crate) fn fit_share_size(width: u32, height: u32, max_fs: u32) -> (u32, u32)
     (target_width, target_height)
 }
 
-fn scale_bgra_to(
+thread_local! {
+    static SCALE_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn scale_bgra_into(
     bytes: &[u8],
     width: u32,
     height: u32,
     stride: u32,
     target_width: u32,
     target_height: u32,
-) -> Vec<u8> {
-    let mut scaled = vec![0u8; target_width as usize * target_height as usize * 4];
+    scaled: &mut Vec<u8>,
+) {
+    let needed = target_width as usize * target_height as usize * 4;
+    if scaled.len() != needed {
+        scaled.resize(needed, 0);
+    }
     argb_scale(
         bytes,
         stride,
         width as i32,
         height as i32,
-        &mut scaled,
+        scaled,
         target_width * 4,
         target_width as i32,
         target_height as i32,
     );
-    scaled
 }
 
 fn share_frame(bytes: &[u8], width: u32, height: u32, stride: u32) -> Option<I420Buffer> {
@@ -281,13 +289,24 @@ fn share_frame(bytes: &[u8], width: u32, height: u32, stride: u32) -> Option<I42
     if target_width == width && target_height == height {
         return Some(i420_from_bgra(bytes, width, height, stride));
     }
-    let scaled = scale_bgra_to(bytes, width, height, stride, target_width, target_height);
-    Some(i420_from_bgra(
-        &scaled,
-        target_width,
-        target_height,
-        target_width * 4,
-    ))
+    SCALE_SCRATCH.with(|cell| {
+        let mut scaled = cell.borrow_mut();
+        scale_bgra_into(
+            bytes,
+            width,
+            height,
+            stride,
+            target_width,
+            target_height,
+            &mut scaled,
+        );
+        Some(i420_from_bgra(
+            &scaled,
+            target_width,
+            target_height,
+            target_width * 4,
+        ))
+    })
 }
 
 fn i420_from_bgra(bytes: &[u8], width: u32, height: u32, stride: u32) -> I420Buffer {
