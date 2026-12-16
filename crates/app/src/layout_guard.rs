@@ -6079,6 +6079,11 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "input field",
     ),
     (
+        "views/forward_meeting_dialog.rs",
+        "theme::border()",
+        "input field",
+    ),
+    (
         "views/call_mini_window.rs",
         "theme::border_strong()",
         "self view over live video, needs an edge on any picture",
