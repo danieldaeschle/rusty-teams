@@ -157,7 +157,7 @@ impl ConversationView {
             self.show_notice(&message, cx);
             return ReactionAttempt::Blocked;
         }
-        let my_user_id = self.row_context(cx).my_user_id;
+        let my_user_id = self.my_user_id(cx);
         let Some(mut record) = store
             .messages_by_id(&conversation_id, &[message_id.to_owned()])
             .ok()
@@ -299,7 +299,7 @@ impl ConversationView {
             );
         }
         if outcome.is_ok() {
-            let my_user_id = self.row_context(cx).my_user_id;
+            let my_user_id = self.my_user_id(cx);
             if let Some(mut record) = store
                 .messages_by_id(conversation_id, &[message_id.to_owned()])
                 .ok()

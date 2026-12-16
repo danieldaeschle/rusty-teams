@@ -93,9 +93,29 @@ impl Composer {
             self.link.reset();
             return;
         }
-        let draft = self.current_draft(cx);
-        let meeting = teams_core::meeting_link_in_html(&draft.to_html());
-        if let Some(url) = self.link.observe(draft_link(&draft), draft.is_blank()) {
+        let value = self.input.read(cx).value();
+        let fallback;
+        let draft: &Draft = if self.draft.text() == value.as_ref() {
+            &self.draft
+        } else {
+            fallback = Draft::plain(&value);
+            &fallback
+        };
+        // Every host in `MEETING_HOSTS` contains "teams.", so this skips HTML parsing
+        // for text that cannot be a Teams join link.
+        let has_teams_hint = |text: &str| {
+            text.as_bytes()
+                .windows(6)
+                .any(|window| window.eq_ignore_ascii_case(b"teams."))
+        };
+        let maybe_meeting = has_teams_hint(draft.text())
+            || draft.marks().iter().any(
+                |mark| matches!(&mark.kind, teams_core::MarkKind::Link(url) if has_teams_hint(url)),
+            );
+        let meeting = maybe_meeting
+            .then(|| teams_core::meeting_link_in_html(&draft.to_html()))
+            .flatten();
+        if let Some(url) = self.link.observe(draft_link(draft), draft.is_blank()) {
             self.fetch_link_preview(url, cx);
         }
         self.link.meeting = meeting;

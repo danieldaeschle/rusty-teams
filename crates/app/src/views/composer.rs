@@ -1271,8 +1271,17 @@ impl Composer {
         }
     }
 
+    fn is_draft_blank(&self, cx: &App) -> bool {
+        let value = self.input.read(cx).value();
+        if self.draft.text() == value.as_ref() {
+            self.draft.is_blank()
+        } else {
+            Draft::plain(&value).is_blank()
+        }
+    }
+
     fn can_send(&self, cx: &App) -> bool {
-        let has_text = !self.current_draft(cx).is_blank();
+        let has_text = !self.is_draft_blank(cx);
         if self.editing.is_some() {
             return has_text;
         }

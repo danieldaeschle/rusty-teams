@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use store::Store;
 
@@ -26,14 +26,40 @@ pub fn local_names(state: &AppState) -> HashMap<String, String> {
 }
 
 pub fn resolve_names(state: &AppState, user_ids: &[String]) -> HashMap<String, String> {
-    let mut names = local_names(state);
-    names.retain(|user_id, _| user_ids.contains(user_id));
-    let missing: Vec<String> = user_ids
-        .iter()
-        .filter(|user_id| !names.contains_key(*user_id))
-        .cloned()
-        .collect();
-    names.extend(stored_names(&state.store, &missing));
+    if user_ids.is_empty() {
+        return HashMap::new();
+    }
+    let wanted: HashSet<&str> = user_ids.iter().map(String::as_str).collect();
+    let mut names: HashMap<String, String> = HashMap::with_capacity(wanted.len());
+    if let Some(me) = state.directory.me.as_ref()
+        && wanted.contains(me.user_id.as_str())
+    {
+        names.insert(me.user_id.clone(), me.display_name.clone());
+    }
+    if names.len() < wanted.len() {
+        'chats: for chat in &state.sidebar.chats {
+            for member in &chat.members {
+                if let Some(user_id) = member.user_id.as_deref()
+                    && wanted.contains(user_id)
+                {
+                    names
+                        .entry(user_id.to_owned())
+                        .or_insert_with(|| member.display_name.clone());
+                    if names.len() == wanted.len() {
+                        break 'chats;
+                    }
+                }
+            }
+        }
+    }
+    if names.len() < wanted.len() {
+        let missing: Vec<String> = wanted
+            .into_iter()
+            .filter(|user_id| !names.contains_key(*user_id))
+            .map(str::to_owned)
+            .collect();
+        names.extend(stored_names(&state.store, &missing));
+    }
     names
 }
 

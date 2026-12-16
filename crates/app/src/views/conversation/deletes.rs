@@ -145,7 +145,7 @@ impl ConversationView {
 
     fn deleted_own_record(&self, message_id: &str, cx: &App) -> Option<MessageRecord> {
         let conversation_id = self.conversation_id()?;
-        let my_user_id = self.row_context(cx).my_user_id?;
+        let my_user_id = self.my_user_id(cx)?;
         self.app
             .read(cx)
             .store
