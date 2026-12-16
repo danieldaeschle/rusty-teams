@@ -34,12 +34,12 @@ common:
   open_link: Bağlantıyı aç
   copy_link: Bağlantıyı kopyala
   preview: Önizleme
-  search: Ara
+  search: "Ara..."
   unknown: Bilinmiyor
 notice:
   generic_detail: "Bir sorun oluştu: %{detail}"
   refused_org_no_sign_in: "%{name}, Rusty Teams'in burada henüz gösteremediği bir oturum açma istiyor; bu yüzden ana kuruluşunuz açık"
-  refused_org: "%{name} oturum açma işlemi tamamlanmadı; bu yüzden ana kuruluşunuz açık. Yeniden denemek için tekrar %{name} kuruluşuna geçin."
+  refused_org: "%{name} için oturum açma tamamlanmadı; bu yüzden ana kuruluşunuz açık. Yeniden denemek için tekrar %{name} kuruluşuna geçin."
   personal_reaction_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: tepki gönderilmedi"
   personal_delete_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: ileti silinmedi"
   personal_reply_unavailable: "Kişisel Teams Free'de henüz kullanılamıyor: yalnızca düz sohbet iletileri gönderilebilir"
@@ -226,7 +226,7 @@ settings:
   general:
     auto_start: Teams'i otomatik başlat
     open_in_background: Uygulamayı arka planda aç
-    reopen_last_view: Kaldığın yerden devam et
+    reopen_last_view: "Kaldığınız yerden devam et"
     reopen_last_view_detail: Uygulama başladığında son sohbeti, kanalı veya görünümü açar. Kapalıyken Sohbet ile başlar. Yalnızca bu kuruluş için geçerlidir
     show_in_tray: Simgeyi sistem tepsisinde göster
     show_in_tray_detail: macOS menü çubuğunda veya sistem tepsisinde. Kapalıyken pencereyi kapatmak uygulamadan çıkar
@@ -582,8 +582,8 @@ calls:
     resume_failed: Arama sürdürülemedi
     transfer_not_allowed: Bu arama aktarılamaz
     transfer_call_failed: Arama aktarılamadı
-    transferring: "%{detail} kişisine aktarılıyor..."
-    whiteboards_meetings_only: Beyaz tahtalar toplantılara aittir
+    transferring: "Aktarılıyor: %{detail}..."
+    whiteboards_meetings_only: "Beyaz tahta yalnızca toplantılarda kullanılabilir"
     whiteboard_open_failed: Beyaz tahta açılamadı
     reaction_failed: Tepki gönderilemedi
     recording_not_started: Kayıt başlamadı
@@ -614,7 +614,7 @@ calls:
     bad_meeting_id: Davetteki toplantı kimliğini girin.
     consult_hung_up: "%{name} aramayı kapattı"
     moving_main: Ana toplantıya geri taşınıyorsunuz
-    moving_room: "%{room} odasına taşınıyorsunuz"
+    moving_room: "Şu odaya taşınıyorsunuz: %{room}"
     service_unreachable: Teams arama hizmetine ulaşılamadı. Bağlantınızı kontrol edip yeniden deneyin.
     captions_no_chat: Bu aramada altyazılar ve kayıt için sohbet yok
     mic_default_fallback: Seçilen mikrofon ses paylaşılırken yakalanamadı, varsayılan mikrofon kullanılıyor
@@ -693,7 +693,7 @@ calls:
     soft_focus: Yumuşak odak
     background: Arka plan
     background_none: Yok
-    background_blur: Bulanıklaştır
+    background_blur: "Bulanık"
     add_image: Resim ekle...
     mic: Mikrofon
     camera: Kamera
@@ -725,7 +725,7 @@ calls:
     date: Tarih
     start: Başlangıç
     end: Bitiş
-    repeat: Yinele
+    repeat: "Yinelenme"
     details: Ayrıntılar
     details_placeholder: Ayrıntı ekleyin
     teams_link_added: Teams toplantı bağlantısı eklendi
@@ -1254,7 +1254,7 @@ status:
   clear_message: İletiyi temizle
 status_menu:
   guest_org: "%{name} (Konuk)"
-  org_sign_in: Bu kuruluşla ilgili bir sorun oluştu. Ayrıntılar için ona geçin.
+  org_sign_in: "Bu kuruluşla ilgili bir sorun oluştu. Ayrıntılar için bu kuruluşa geçin."
   view_account: Hesabı görüntüle
   sign_out: Oturumu kapat
   switch_account: Hesap değiştir
@@ -1264,7 +1264,7 @@ status_menu:
   translation: Çeviri
   notification_settings: Bildirim ayarları
   test_call: Test araması yap
-  simulate_incoming: Gelen aramayı taklit et
+  simulate_incoming: "Gelen aramayı simüle et"
   duration: Süre
   reset_status: Durumu sıfırla
   work_location_today: Bugün için çalışma konumunu ayarla
@@ -1543,11 +1543,11 @@ conversation:
   undo_delete: Geri al
   older_failed: Eski iletiler yüklenemedi
   copilot:
-    close: "%{name} kapat"
+    close: "%{name} panelini kapat"
     failed: "%{name} yanıt veremedi:"
     greeting: Merhaba, nasıl yardımcı olabilirim?
     message_to: "%{name} için ileti"
-    open: "%{name} aç"
+    open: "%{name} panelini aç"
     reading: "%{name} sohbeti okuyor ..."
     suggest_decisions: Hangi kararlar alındı?
     suggest_open: Açık konular neler?
@@ -1589,7 +1589,7 @@ conversation:
     send_failed: İleti gönderilemedi.
     sent: Gönderildi
     still_creating: Sohbet hâlâ oluşturuluyor
-    uploading: "%{count} yükleniyor ..."
+    uploading: "%{count} dosya yükleniyor ..."
   recap:
     search_transcript: Dökümde ara
   shared:
@@ -1617,13 +1617,13 @@ proposal:
 composer:
   emoji_gifs_stickers: Emoji, GIF'ler ve Çıkartmalar
   placeholder: Bir ileti yazın
-  message_to: "%{name} kişisine ileti"
+  message_to: "%{name} için ileti"
   reply_in_thread: Konuda yanıtla
   attach:
     attach_failed: "%{name} eklenemedi."
     button: Dosya ekle
     cloud_files: Bulut dosyaları ekle
-    failed: Dosyalar yüklenemedi.
+    failed: "Dosyalar getirilemedi."
     loading: Yükleniyor ...
     no_recent: Son dosyalarınız burada görünür.
     no_results: Dosya bulunamadı.
@@ -1639,10 +1639,10 @@ composer:
     search: Bulut dosyalarında ara
     upload: Bu cihazdan karşıya yükle
   cloud:
-    col_modified: Değiştirilme
+    col_modified: "Değiştirilme tarihi"
     col_modified_by: Değiştiren
     col_name: Ad
-    col_opened: Açılma
+    col_opened: "Açılma tarihi"
     col_owner: Sahip
     col_shared_by: Paylaşan
     col_shared_date: Paylaşılma tarihi
@@ -1662,22 +1662,22 @@ composer:
     image: Resim
   format:
     automatic: Otomatik
-    color_eucalyptus: Eucalyptus
-    color_faded_jade: Faded jade
-    color_fun_blue: Fun blue
-    color_goldenrod: Goldenrod
-    color_kobi_red: Kobi red
-    color_mantis: Mantis
-    color_pale_rose: Pale rose
-    color_pear: Pear
-    color_periwinkle_grey: Periwinkle grey
-    color_primrose: Primrose
-    color_red: Red
-    color_regent_blue: Regent St. blue
-    color_rose_bud: Rose bud
-    color_sunglow: Sunglow
-    color_tuscan_orange: Tuscan orange
-    color_tyrian_purple: Tyrian purple
+    color_eucalyptus: "Okaliptüs"
+    color_faded_jade: "Soluk yeşim"
+    color_fun_blue: "Canlı mavi"
+    color_goldenrod: "Altın sarısı"
+    color_kobi_red: "Kobi kırmızısı"
+    color_mantis: "Çimen yeşili"
+    color_pale_rose: "Soluk gül"
+    color_pear: "Armut yeşili"
+    color_periwinkle_grey: "Lavanta grisi"
+    color_primrose: "Çuha çiçeği"
+    color_red: "Kırmızı"
+    color_regent_blue: "Regent mavisi"
+    color_rose_bud: "Gül goncası"
+    color_sunglow: "Güneş sarısı"
+    color_tuscan_orange: "Toskana turuncusu"
+    color_tyrian_purple: "Tyr moru"
     no_highlight: Vurgu yok
     size_large: Büyük
     size_medium: Orta
@@ -1752,7 +1752,7 @@ composer:
     disclaimer: Yapay zekâ tarafından oluşturulan içerik yanlış olabilir
     empty: Önce bir ileti yazın, ardından %{name} yeniden yazsın.
     failed: "%{name} bunu yeniden yazamadı:"
-    proofread: Düzelt
+    proofread: "Yazımı denetle"
     replace: Değiştir
     rewrite: Yeniden yaz
     switch_hint: Ayarlar > Agent'lar, Şununla yaz altından başka bir model seçin.
@@ -1787,12 +1787,12 @@ composer:
     desc_settings: Ayarları açın
     desc_shortcuts: Klavye kısayollarını açın
     desc_unmute: Sohbetin sesini açın
-    done_available: Durumunuz uygun olarak ayarlandı.
-    done_away: Durumunuz uzakta olarak ayarlandı.
-    done_brb: Durumunuz hemen döneceğim olarak ayarlandı.
-    done_busy: Durumunuz meşgul olarak ayarlandı.
-    done_dnd: Durumunuz rahatsız etmeyin olarak ayarlandı.
-    done_offline: Durumunuz çevrimdışı olarak ayarlandı.
+    done_available: "Durumunuz \"Uygun\" olarak ayarlandı."
+    done_away: "Durumunuz \"Uzakta\" olarak ayarlandı."
+    done_brb: "Durumunuz \"Hemen döneceğim\" olarak ayarlandı."
+    done_busy: "Durumunuz \"Meşgul\" olarak ayarlandı."
+    done_dnd: "Durumunuz \"Rahatsız etmeyin\" olarak ayarlandı."
+    done_offline: "Durumunuz \"Çevrimdışı\" olarak ayarlandı."
     done_reset: Durumunuz sıfırlandı.
     header: Komutlar
     no_results: Sonuç yok
@@ -2193,7 +2193,7 @@ activity:
   mark_read: Okundu olarak işaretle
   mentioned_channel: "%{names} kanaldan bahsetti"
   mentioned_everyone: "%{names} herkesten bahsetti"
-  mentioned_name: "%{names}, %{target} adına bahsetti"
+  mentioned_name: "%{names} şundan bahsetti: %{target}"
   mentioned_team: "%{names} ekipten bahsetti"
   mentioned_you: "%{names} sizden bahsetti"
   missed_call_from: "%{actor} kişisinden cevapsız arama"
@@ -2204,7 +2204,7 @@ activity:
   replied: "%{names} yanıtladı"
   replied_to_message: "%{names} iletiyi yanıtladı"
   replied_to_post: "%{names} gönderinizi yanıtladı"
-  voicemail_from: "%{actor} kişisinden sesli mesaj"
+  voicemail_from: "%{actor} kişisinden sesli posta"
 add_people:
   all_history: Tüm sohbet geçmişini dahil et
   no_history: Sohbet geçmişini dahil etme
@@ -2523,7 +2523,7 @@ agent_run:
   idle: Boşta
   idle_age: Boşta - %{age}
   action_answer: Bunu yanıtla
-  action_build: Bunu yap
+  action_build: "Bunu oluştur"
 agent_api:
   not_installed: "%{target} bu makinede yüklü değil"
   cannot_access: "%{path} erişilemiyor: %{error}"
