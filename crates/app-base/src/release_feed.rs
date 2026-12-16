@@ -365,7 +365,7 @@ pub fn find_update(
                 tag: release.tag_name.clone(),
                 asset: asset.clone(),
                 signature_url: signature_asset(release, asset),
-                notes: release.body.clone(),
+                notes: release.body.as_deref().filter(|s| !s.trim().is_empty()).map(str::to_owned),
             }),
         )
     })
